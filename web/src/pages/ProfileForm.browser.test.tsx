@@ -327,6 +327,48 @@ describe("profile settings", () => {
     ]);
   });
 
+  // GEL-111: the status ends, or another device renames the account, while
+  // the form is open. Neither is an edit made here.
+  it("saves only what was edited after the account changed elsewhere", async () => {
+    const until = new Date(Date.now() + 90 * 60_000).toISOString();
+    const { preview, form } = await renderForm({
+      ...ADA,
+      status_text: "Im Zug",
+      status_emoji: "🚆",
+      status_until: until,
+    });
+    const text = form.getByRole("textbox", { name: "Statustext" });
+    await expect.element(text).toHaveValue("Im Zug");
+
+    session.user = {
+      ...session.user!,
+      name: "Ada Neu",
+      username: "ada.neu",
+      avatar_url: "https://cdn.example/neu.png",
+      accent_color: "#112233",
+      avatar_decoration: "ring",
+      status_text: null,
+      status_emoji: null,
+      status_until: null,
+    };
+    session.render!(session.user);
+    await expect.element(text).toHaveValue("");
+    await expect
+      .element(form.getByRole("textbox", { name: "Name", exact: true }))
+      .toHaveValue("Ada Neu");
+    await expect.element(preview.getByText("Ada Neu")).toBeVisible();
+    const save = form.getByRole("button", { name: "Speichern" });
+    await expect.element(save).not.toBeInTheDocument();
+
+    await userEvent.fill(
+      form.getByRole("textbox", { name: "Über mich" }),
+      "Hallo",
+    );
+    await userEvent.click(save);
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
+    expect(session.patches).toEqual([{ bio: "Hallo" }]);
+  });
+
   // GEL-191: only the operators' conversation is called "… (Operator)".
   it("says why a name ending in (Operator) is refused", async () => {
     session.refusal = new ApiError("validation_failed", 422, "", {
@@ -652,7 +694,10 @@ describe("profile settings", () => {
           ),
           ...recent.list.filter((item) => item !== chosen),
         ];
-        return { ...session.user!, avatar_url: chosen.url };
+        // As the real call does, the answer goes into the session too.
+        session.user = { ...session.user!, avatar_url: chosen.url };
+        session.render?.(session.user);
+        return session.user;
       });
       const { form } = await renderForm({ ...ADA, avatar_url: CURRENT });
       await use.nth(1).click();

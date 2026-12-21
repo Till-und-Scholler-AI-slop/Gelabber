@@ -45,6 +45,21 @@ export function statusDraftOf(
   return { text, emoji, end: text || emoji ? "never" : "today" };
 }
 
+/** What the editor shows: the saved status, live, until something is
+ * edited. An edit that keeps the saved end shows "Heute" once that end has
+ * passed or is gone. */
+export function openStatusDraft(
+  edited: StatusDraft | undefined,
+  saved: SavedStatus,
+  now = new Date(),
+): StatusDraft {
+  if (!edited) return statusDraftOf(saved, now);
+  const until = saved.status_until ? Date.parse(saved.status_until) : 0;
+  return edited.end === "kept" && until <= now.getTime()
+    ? { ...edited, end: "today" }
+    : edited;
+}
+
 /** The next midnight on this device after `now`. */
 export function nextMidnight(now: Date): Date {
   const midnight = new Date(now);

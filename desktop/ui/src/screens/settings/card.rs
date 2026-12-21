@@ -528,6 +528,40 @@ impl Form {
         }
     }
 
+    /// Takes over what the account changed from `loaded`, as last shown, to
+    /// `saved`, in every field not edited here: a change made elsewhere or
+    /// the end of the status is no edit to save (GEL-111).
+    fn follow(&mut self, loaded: &Self, saved: &Self) {
+        fn field<T: PartialEq + Clone>(shown: &mut T, loaded: &T, saved: &T) {
+            if shown == loaded {
+                shown.clone_from(saved);
+            }
+        }
+        field(&mut self.name, &loaded.name, &saved.name);
+        field(&mut self.username, &loaded.username, &saved.username);
+        field(&mut self.avatar_url, &loaded.avatar_url, &saved.avatar_url);
+        field(&mut self.bio, &loaded.bio, &saved.bio);
+        field(&mut self.pronouns, &loaded.pronouns, &saved.pronouns);
+        self.status
+            .follow(&loaded.status, &saved.status, chrono::Local::now());
+        field(
+            &mut self.accent_color,
+            &loaded.accent_color,
+            &saved.accent_color,
+        );
+        field(
+            &mut self.banner_color,
+            &loaded.banner_color,
+            &saved.banner_color,
+        );
+        field(
+            &mut self.avatar_decoration,
+            &loaded.avatar_decoration,
+            &saved.avatar_decoration,
+        );
+        field(&mut self.style, &loaded.style, &saved.style);
+    }
+
     /// `profilePatch`: only the fields that differ, normalised. An
     /// unchanged avatar stays out, so a stale form cannot undo an upload.
     fn patch(&self, saved: &User) -> ProfilePatch {
@@ -663,6 +697,8 @@ impl Image {
 #[derive(Default)]
 pub struct CardState {
     form: Option<Form>,
+    /// The saved account as the form last showed it ([`Form::follow`]).
+    loaded: Option<Form>,
     /// Read by the navigation guard.
     pub dirty: bool,
     saved: bool,
@@ -840,6 +876,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .client
         .with_state(|st| st.recent_avatars.clone())
         .unwrap_or_default();
+    let saved_form = Form::of(&user);
+    if let Some(loaded) = &s.loaded {
+        form.follow(loaded, &saved_form);
+    }
+    s.loaded = Some(saved_form);
     let patch = form.patch(&user);
     let dirty = !is_empty_patch(&patch);
     let bio_max = bio_max(app.client.http().server_version().as_deref());
@@ -2034,13 +2075,25 @@ mod tests {
     /// The PATCHes the page sent, and the API answering them as Lena with
     /// `start` applied; each one is applied on top.
     fn profile_api(start: serde_json::Value) -> (FakeApi, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let (route, patches) = profile_route(start);
+        (FakeApi::start(true, route), patches)
+    }
+
+    /// The answers of [`profile_api`], and the PATCHes it got.
+    #[allow(clippy::type_complexity)]
+    fn profile_route(
+        start: serde_json::Value,
+    ) -> (
+        impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
+        Arc<Mutex<Vec<serde_json::Value>>>,
+    ) {
         let patches: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
         let user = Arc::new(Mutex::new(lena()));
         for (key, value) in start.as_object().expect("fields") {
             user.lock()[key] = value.clone();
         }
         let kept = patches.clone();
-        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+        let route = move |method: &str, path: &str, body: &str| match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
                 "user": user.lock().clone(), "csrf_token": "csrf", "operator": false
             }))),
@@ -2058,8 +2111,8 @@ mod tests {
                 Some(Reply::json(current.clone()))
             }
             _ => None,
-        });
-        (api, patches)
+        };
+        (route, patches)
     }
 
     /// A card with `bio` as "About me", 320 wide at (10, 10), as the
@@ -2638,6 +2691,42 @@ mod tests {
         assert!(
             until >= before - chrono::Duration::seconds(5) + hour && until <= after + hour,
             "{until}"
+        );
+    }
+
+    /// GEL-111: a status that ends while the page is open is no edit: no
+    /// save bar comes up, and saving the pronouns sends the pronouns alone.
+    #[test]
+    fn a_status_that_ends_while_the_page_is_open_is_not_sent() {
+        let _config = TempConfig::new("profile-status-ends");
+        let until = chrono::Utc::now() + chrono::Duration::hours(30);
+        let (route, patches) = profile_route(serde_json::json!({
+            "status_text": "Im Zug", "status_emoji": "🚆", "status_until": until,
+        }));
+        let api = FakeApi::with_gateway(true, route);
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the status", |h| {
+            h.query_by_label("Statustext").is_some() && value(h, "Statustext") == "Im Zug"
+        });
+        let me = lena();
+        api.gateway.push(serde_json::json!({"op": "pf", "p": {
+            "user_id": me["id"], "name": "Lena", "username": "lena", "avatar_url": null,
+            "status_text": null, "status_emoji": null, "accent_color": null,
+            "avatar_decoration": null
+        }}));
+        wait_for(&mut harness, "the ended status to go", |h| {
+            value(h, "Statustext").is_empty()
+        });
+        assert!(harness.query_by_label("Speichern").is_none(), "no save bar");
+        type_into(&mut harness, "Pronomen", "sie/ihr");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({"pronouns": "sie/ihr"})]
         );
     }
 

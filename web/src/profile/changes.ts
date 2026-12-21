@@ -121,6 +121,8 @@ function applyOwnProfile(profile: ProfileChange): void {
       status_emoji: profile.status_emoji,
       accent_color: profile.accent_color,
       avatar_decoration: profile.avatar_decoration,
+      name_font: profile.name_font,
+      name_color: profile.name_color,
       ...(ended ? { status_until: null } : {}),
     },
   });

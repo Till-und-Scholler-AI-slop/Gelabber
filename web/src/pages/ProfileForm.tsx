@@ -25,11 +25,14 @@ import {
   PRONOUNS_MAX,
   avatarFieldAfterRemoval,
   fieldMessage,
-  profileFieldsOf,
+  editedProfileFields,
   profilePatch,
   profileTextLength,
   validateAvatarUrl,
   validateProfileFields,
+  withoutProfileEdit,
+  withProfileEdit,
+  type ProfileEdits,
   type ProfileFields,
 } from "../auth/rules.ts";
 import { isUploadedAvatar } from "../auth/avatarUrl.ts";
@@ -118,7 +121,8 @@ export function ProfileForm({ user }: { user: User }) {
   const tChat = useT(chat);
   const tRoles = useT(serverSettings);
   const nameColorId = useId();
-  const [form, setForm] = useState<ProfileFields>(() => profileFieldsOf(user));
+  const [edits, setEdits] = useState<ProfileEdits>({});
+  const form = editedProfileFields(user, edits);
   const [saved, setSaved] = useState(false);
   const [avatarSaved, setAvatarSaved] = useState(false);
   const [bannerSaved, setBannerSaved] = useState(false);
@@ -156,7 +160,7 @@ export function ProfileForm({ user }: { user: User }) {
     field: K,
     value: ProfileFields[K],
   ) => {
-    setForm((current) => ({ ...current, [field]: value }));
+    setEdits((current) => withProfileEdit(current, field, value, user));
     setSaved(false);
     clearField(field);
   };
@@ -177,8 +181,8 @@ export function ProfileForm({ user }: { user: User }) {
         release();
       }
     },
-    onSuccess: (updated, { patch }) => {
-      setForm(profileFieldsOf(updated));
+    onSuccess: (_updated, { patch }) => {
+      setEdits({});
       setSaved(true);
       if (patch.avatar_url !== undefined) refreshRecent();
     },
@@ -192,11 +196,8 @@ export function ProfileForm({ user }: { user: User }) {
   const [avatarImage, setAvatarImage] = useState<ImageBitmap | null>(null);
   // An animated one waits in its own dialog, uncropped.
   const [animated, setAnimated] = useState<AnimatedPick | null>(null);
-  const avatarApplied = (updated: User) => {
-    setForm((current) => ({
-      ...current,
-      avatar_url: updated.avatar_url ?? "",
-    }));
+  const avatarApplied = () => {
+    setEdits((current) => withoutProfileEdit(current, "avatar_url"));
     clearField("avatar_url");
     setAvatarSaved(true);
     refreshRecent();
@@ -237,10 +238,11 @@ export function ProfileForm({ user }: { user: User }) {
       }
     },
     onSuccess: (_updated, { removed }) => {
-      setForm((current) => ({
-        ...current,
-        avatar_url: avatarFieldAfterRemoval(current.avatar_url, removed),
-      }));
+      setEdits((current) =>
+        avatarFieldAfterRemoval(current.avatar_url ?? "", removed)
+          ? current
+          : withoutProfileEdit(current, "avatar_url"),
+      );
       clearField("avatar_url");
       setAvatarSaved(true);
     },
@@ -428,7 +430,9 @@ export function ProfileForm({ user }: { user: User }) {
     event.preventDefault();
     if (busy) return;
     setSaved(false);
-    const codes = validateProfileFields(form);
+    // As of now: the saved status may have ended since the last render.
+    const current = editedProfileFields(user, edits);
+    const codes = validateProfileFields(current);
     const fields: Record<string, string> = {};
     for (const [field, code] of Object.entries(codes)) {
       if (code) fields[field] = fieldMessage(field, code);
@@ -438,7 +442,8 @@ export function ProfileForm({ user }: { user: User }) {
       return;
     }
     const release = claimProfileWrite();
-    if (release) mutation.mutate({ patch: profilePatch(form, user), release });
+    if (release)
+      mutation.mutate({ patch: profilePatch(current, user), release });
   };
 
   // The preview trails typing so the browser does not fetch every
@@ -919,7 +924,7 @@ export function ProfileForm({ user }: { user: User }) {
                 variant="ghost"
                 disabled={mutation.isPending}
                 onClick={() => {
-                  setForm(profileFieldsOf(user));
+                  setEdits({});
                   clear();
                 }}
               >

@@ -300,6 +300,34 @@ describe("the status card", () => {
       .toBeDisabled();
   });
 
+  it("has nothing to save once the saved status ends while it is open", async () => {
+    const user = useSession.getState().user!;
+    useSession.setState({
+      user: {
+        ...user,
+        status_text: "Im Zug",
+        status_emoji: "🚆",
+        status_until: new Date(Date.now() + 90 * 60_000).toISOString(),
+      },
+    });
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    const text = page.getByRole("textbox", { name: "Statustext" });
+    await expect.element(text).toHaveValue("Im Zug");
+    useSession.setState({
+      user: {
+        ...user,
+        status_text: null,
+        status_emoji: null,
+        status_until: null,
+      },
+    });
+    await expect.element(text).toHaveValue("");
+    await expect
+      .element(page.getByRole("button", { name: "Speichern" }))
+      .toBeDisabled();
+  });
+
   it("closes the emoji picker on Esc and keeps the menu open", async () => {
     await render(<Sidebar loaded={true} />);
     await profile().click();

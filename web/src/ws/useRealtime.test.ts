@@ -2125,13 +2125,22 @@ describe("live profile changes (GEL-278)", () => {
         queryClient,
         "user-b",
         1,
-        parseProfileChange(profile({ status_text: null, status_emoji: null }))!,
+        parseProfileChange(
+          profile({
+            status_text: null,
+            status_emoji: null,
+            name_font: "italic",
+            name_color: "teal",
+          }),
+        )!,
       );
       expect(useSession.getState().user).toMatchObject({
         name: "Bea Neu",
         status_text: null,
         status_emoji: null,
         status_until: null,
+        name_font: "italic",
+        name_color: "teal",
       });
     } finally {
       useSession.setState({ status: "unknown", user: null });

@@ -149,6 +149,23 @@ impl StatusDraft {
         }
     }
 
+    /// Follows the saved status from `loaded`, as last shown, to `saved`,
+    /// as it is at `now`, unless it was edited. An edit stays, but an end it
+    /// kept that has passed is "Heute" again.
+    pub(crate) fn follow(&mut self, loaded: &Self, saved: &Self, now: DateTime<Local>) {
+        if self == loaded {
+            self.clone_from(saved);
+            return;
+        }
+        let passed = |until: DateTime<Utc>| until <= now.with_timezone(&Utc);
+        if self.kept.is_some_and(passed) {
+            self.kept = None;
+        }
+        if matches!(self.clear, Some(ClearAfter::Kept(until)) if passed(until)) {
+            self.clear = None;
+        }
+    }
+
     /// The choices of "Löschen nach": the kept end first, if any.
     fn choices(&self) -> Vec<ClearAfter> {
         self.kept
@@ -506,6 +523,40 @@ mod tests {
             assert_eq!(patch.status_text.as_deref(), Some("Zurück am Montag"));
             assert_eq!(patch.status_emoji.as_deref(), Some("🌴"));
             assert_eq!(patch.status_until, Some(sent), "{until:?}");
+        }
+    }
+
+    /// GEL-111: a status that ends while its editor is open is no edit, by
+    /// the clock and by the server's word, whichever end it had. One edited
+    /// before that stays and ends today, not at the end that has passed.
+    #[test]
+    fn a_status_that_ends_while_open_is_no_edit() {
+        let morning = Local::now();
+        let midnight = ClearAfter::Today.until(morning).expect("an end");
+        let in_an_hour = morning.with_timezone(&Utc) + chrono::Duration::hours(1);
+        for until in [midnight, in_an_hour] {
+            let user = saved(Some(until));
+            let mut taken_away = user.clone();
+            taken_away.status_text = None;
+            taken_away.status_emoji = None;
+            taken_away.status_until = Some(None);
+            let later = (until + chrono::Duration::seconds(1)).with_timezone(&Local);
+            let loaded = StatusDraft::of_at(&user, morning);
+            for account in [&user, &taken_away] {
+                let fresh = StatusDraft::of_at(account, later);
+                let mut draft = loaded.clone();
+                draft.follow(&loaded, &fresh, later);
+                assert!(!draft.changed(account, later), "{until}");
+                assert_eq!(draft.text, "");
+
+                let mut edited = loaded.clone();
+                edited.text = "Im Bus".to_owned();
+                edited.follow(&loaded, &fresh, later);
+                let mut patch = ProfilePatch::default();
+                edited.apply(account, later, &mut patch);
+                assert_eq!(patch.status_text.as_deref(), Some("Im Bus"));
+                assert_eq!(patch.status_until, Some(ClearAfter::Today.until(later)));
+            }
         }
     }
 

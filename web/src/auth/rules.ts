@@ -24,6 +24,7 @@ import { nameFont } from "../people/nameStyle.ts";
 import { paletteColor } from "../servers/roles.ts";
 import type { PaletteColor } from "../servers/types.ts";
 import {
+  openStatusDraft,
   statusDraftOf,
   statusPatch,
   type StatusDraft,
@@ -254,8 +255,7 @@ function normalisedCardValue(
 
 /**
  * The card fields that differ from the saved profile, as the API stores
- * them. Unchanged fields stay out of the PATCH, so a form loaded earlier
- * does not undo a change made since in another tab.
+ * them. Unchanged fields stay out of the PATCH.
  */
 export function profileCardPatch(
   form: CardForm,
@@ -291,11 +291,56 @@ export function profileFieldsOf(user: User, now = new Date()): ProfileFields {
   };
 }
 
+/** The fields edited on the profile page since it opened or last saved. */
+export type ProfileEdits = Partial<ProfileFields>;
+
+/** `edits` with nothing edited in `field`. */
+export function withoutProfileEdit(
+  edits: ProfileEdits,
+  field: keyof ProfileFields,
+): ProfileEdits {
+  const others = { ...edits };
+  delete others[field];
+  return others;
+}
+
+/** `edits` with `value` in `field`; one put back to what is saved is no
+ * edit any more. */
+export function withProfileEdit<K extends keyof ProfileFields>(
+  edits: ProfileEdits,
+  field: K,
+  value: ProfileFields[K],
+  saved: User,
+  now = new Date(),
+): ProfileEdits {
+  const unchanged =
+    JSON.stringify(value) ===
+    JSON.stringify(profileFieldsOf(saved, now)[field]);
+  return unchanged
+    ? withoutProfileEdit(edits, field)
+    : { ...edits, [field]: value };
+}
+
 /**
- * The fields of the profile page that differ from the saved profile.
- * Unchanged fields stay out, so a form loaded earlier does not undo a
- * change made since in another tab (#218 review), an upload included.
+ * The profile page's fields: the edits over the saved profile as it is
+ * now. A field nobody edited follows a change made elsewhere, or the end
+ * of the status, instead of undoing it with the next save (#218 review,
+ * GEL-111).
  */
+export function editedProfileFields(
+  saved: User,
+  edits: ProfileEdits,
+  now = new Date(),
+): ProfileFields {
+  return {
+    ...profileFieldsOf(saved, now),
+    ...edits,
+    status: openStatusDraft(edits.status, saved, now),
+  };
+}
+
+/** The fields of the profile page that differ from the saved profile, an
+ * upload included. Unchanged fields stay out. */
 export function profilePatch(
   form: ProfileFields,
   saved: User,

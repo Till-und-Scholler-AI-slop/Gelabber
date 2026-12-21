@@ -32,6 +32,8 @@ const STATUS_FIELD: &str = "user-status-text";
 struct StatusDraft {
     open: bool,
     status: super::status_editor::StatusDraft,
+    /// The saved status as `status` last showed it.
+    loaded: super::status_editor::StatusDraft,
     saved: Option<bool>,
     saving: bool,
     /// Focus the field on the next frame (the popover's initial focus).
@@ -244,6 +246,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
             .client
             .with_state(|s| s.me().map(super::status_editor::StatusDraft::of))
             .unwrap_or_default();
+        draft.loaded = draft.status.clone();
         draft.saved = None;
         draft.focus = draft.open;
         draft.asking = None;
@@ -1114,6 +1117,13 @@ fn account_popover(
             draft.status = status_editor::StatusDraft::of(user);
         }
     }
+    // An end while the card is open is no edit (GEL-111).
+    if let Some(user) = &saved_user {
+        let now = chrono::Local::now();
+        let shown = status_editor::StatusDraft::of_at(user, now);
+        draft.status.follow(&draft.loaded, &shown, now);
+        draft.loaded = shown;
+    }
     let field_id = crate::widgets::field::field_id(STATUS_FIELD);
     // Asked again until the field holds it: the click that opened the
     // card settles focus in the same frame.
@@ -1554,6 +1564,36 @@ mod tests {
         let until: chrono::DateTime<chrono::Utc> =
             serde_json::from_value(sent["status_until"].clone()).expect("an end");
         assert_eq!(until, next_midnight());
+    }
+
+    /// GEL-111: the saved status ends while the card is open: the field
+    /// empties and there is nothing to save.
+    #[test]
+    fn a_status_that_ends_leaves_the_status_card_nothing_to_save() {
+        let _config = TempConfig::new("status-card-ends");
+        let mut user = crate::app::testkit::lena();
+        user["status_text"] = "Im Zug".into();
+        user["status_until"] = serde_json::json!(chrono::Utc::now() + chrono::Duration::hours(30));
+        let id = user["id"].clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            crate::app::testkit::account(&user, method, path)
+        });
+        let text = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.get_by_label("Statustext").accesskit_node().value()
+        };
+        let mut harness = launcher(&api, "/");
+        open_menu(&mut harness);
+        assert_eq!(text(&harness).as_deref(), Some("Im Zug"));
+        api.gateway.push(serde_json::json!({"op": "pf", "p": {
+            "user_id": id, "name": "Lena", "username": "lena", "avatar_url": null,
+            "status_text": null, "status_emoji": null, "accent_color": null,
+            "avatar_decoration": null
+        }}));
+        wait_for(&mut harness, "the ended status to go", |h| {
+            text(h).as_deref().unwrap_or_default().is_empty()
+        });
+        let save = harness.get_by_role_and_label(Role::Button, "Speichern");
+        assert!(save.accesskit_node().is_disabled());
     }
 
     /// GEL-111: a v0.28 server sends no `status_until`; the card offers

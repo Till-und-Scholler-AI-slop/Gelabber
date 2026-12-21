@@ -3,10 +3,12 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
 import {
-  cardFormOf,
+  editedProfileFields,
   fieldMessage,
   fieldMessages,
   validateCardForm,
+  withProfileEdit,
+  type ProfileEdits,
 } from "../auth/rules.ts";
 import {
   claimProfileWrite,
@@ -40,7 +42,7 @@ import { Button } from "./ui/Button.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
-import { statusDraftOf, statusLine, statusPatch } from "../profile/status.ts";
+import { statusLine, statusPatch } from "../profile/status.ts";
 import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -361,7 +363,9 @@ function StatusCard({
 }) {
   const t = useT(shell);
   const tc = useT(common);
-  const [draft, setDraft] = useState(() => statusDraftOf(user));
+  // Until it is edited the card shows the saved status as it is now.
+  const [edits, setEdits] = useState<ProfileEdits>({});
+  const draft = editedProfileFields(user, edits).status;
   const [errors, setErrors] = useState<StatusErrors>({});
   const [saving, setSaving] = useState(false);
   const status = useInlineStatus();
@@ -370,11 +374,12 @@ function StatusCard({
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!changed) return;
-    const code = validateCardForm({
-      ...cardFormOf(user),
-      status: draft,
-    }).status_text;
+    // As of now: the saved status may have ended since the last render.
+    const now = new Date();
+    const fields = editedProfileFields(user, edits, now);
+    const patch = statusPatch(fields.status, user, now);
+    if (Object.keys(patch).length === 0) return;
+    const code = validateCardForm(fields).status_text;
     if (code) {
       setErrors({ status_text: fieldMessage("status_text", code) });
       return;
@@ -386,8 +391,8 @@ function StatusCard({
     setSaving(true);
     try {
       // "Heute" and the lengths count from now, not from opening the menu.
-      const updated = await updateProfile(statusPatch(draft, user));
-      setDraft(statusDraftOf(updated));
+      await updateProfile(patch);
+      setEdits({});
       status.show({ tone: "success", message: tc("saved") });
     } catch (error) {
       if (error instanceof ApiError && Object.keys(error.fields).length > 0)
@@ -422,7 +427,9 @@ function StatusCard({
           label={t("userPanel.status")}
           value={draft}
           onChange={(next) => {
-            setDraft(next);
+            setEdits((current) =>
+              withProfileEdit(current, "status", next, user),
+            );
             setErrors({});
           }}
           savedUntil={user.status_until}
