@@ -1778,6 +1778,8 @@ fn the_rail_shows_unread_dms_newest_first() {
         request: None,
         blocked: false,
         last_message: None,
+        pinned_at: None,
+        closed_at: None,
     };
     let mut s = State {
         dms: (1..=7).map(dm).collect(),
@@ -1809,6 +1811,14 @@ fn the_rail_shows_unread_dms_newest_first() {
         vec![(id(3), 1), (id(1), 2), (id(4), 3), (id(7), 1)]
     );
     assert_eq!(ids(&s, 2), vec![(id(3), 1), (id(1), 2)]);
+    // A pin (GEL-282) leads the list, not the rail.
+    let mut pinned = s.dms.remove(6);
+    pinned.pinned_at = Some(now);
+    s.dms.insert(0, pinned);
+    assert_eq!(
+        ids(&s, 5),
+        vec![(id(3), 1), (id(1), 2), (id(4), 3), (id(7), 1)]
+    );
     // The one being read leaves the rail.
     s.view.channel = Some(id(3));
     assert_eq!(ids(&s, 2), vec![(id(1), 2), (id(4), 3)]);

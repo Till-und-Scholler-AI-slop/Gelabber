@@ -20,6 +20,7 @@ mod voice;
 
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
+pub use dm_list::{dm_list_order, dm_recency_order};
 pub use history::{ChannelMessages, excerpt, plain_excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
 pub(crate) use live_previews::LiveKey;
@@ -149,6 +150,9 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "alt" => chat::alt_save_failed(),
         "gif_star" => chat::gif_star_failed(),
         "dm" => dms::open_failed(),
+        "dm_pin" => dms::row_not_pinned(),
+        "dm_unpin" => dms::row_not_unpinned(),
+        "dm_close" => dms::row_not_closed(),
         "friend_send" => friends::send_failed(),
         "friend_accept" | "friend_decline" | "friend_withdraw" | "friend_remove" | "dm_accept"
         | "dm_decline" => friends::action_failed(),
@@ -287,6 +291,9 @@ pub enum Undo {
     Notifications(NotificationSetting),
     /// A mark read (GEL-225): the read positions it moved away from.
     Read(Vec<ReadPosition>),
+    /// A DM closed (GEL-282): its peer, with whom `POST /api/dms` opens it
+    /// again.
+    ClosedDm { peer: Uuid },
 }
 
 /// A one-off message for a toast.

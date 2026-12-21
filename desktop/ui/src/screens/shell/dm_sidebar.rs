@@ -2,6 +2,7 @@
 //! index.css `.dm-sidebar`): "Direktnachrichten" with "Neue Nachricht", then
 //! one 44px row per conversation in a 48px slot: the name and the time of
 //! the last message, under them the message or the peer's status (GEL-279).
+//! Pinned conversations lead the list with a pin by the name (GEL-282).
 
 use std::collections::HashMap;
 
@@ -354,6 +355,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         None,
                     );
                     right = r.left() - 10.0;
+                }
+                if dm.pinned_at.is_some() {
+                    let pin =
+                        Rect::from_min_size(pos2(right - 13.0, first_y - 6.5), Vec2::splat(13.0));
+                    crate::icons::paint(ui.painter(), Icon::Pin, pin.min, 13.0, c.muted);
+                    let mark = ui.interact(pin, item.with("pinned"), egui::Sense::hover());
+                    crate::widgets::announce(&mark, egui::Role::Label, dm_texts::row_pinned());
+                    mark.on_hover_text(dm_texts::row_pinned());
+                    right = pin.left() - 10.0;
                 }
                 if let Some(tip) = &bell {
                     right =
@@ -728,6 +738,197 @@ mod tests {
             "ep": crate::app::testkit::EPOCH, "i": LAST
         }));
         wait_for(&mut h, "the list read again", |_| reads() > before);
+    }
+
+    const MARA: &str = "00000000-0000-4000-8000-00000000007d";
+    const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
+    const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
+
+    /// A listed DM whose last message (`n`) came at `at`.
+    fn listed(id: &str, peer: &str, name: &str, n: u8, at: &str) -> serde_json::Value {
+        json!({
+            "id": id, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "peer": {"id": peer, "name": name, "avatar_url": null},
+            "last_message": {"id": format!("00000000-0000-4000-8000-0000000000e{n}"),
+                             "author_id": peer, "excerpt": "Hallo", "kind": "text",
+                             "created_at": at}
+        })
+    }
+
+    fn jonas() -> serde_json::Value {
+        listed(WITH_JONAS, JONAS, "Jonas", 1, "2026-01-02T10:00:00Z")
+    }
+
+    fn mara() -> serde_json::Value {
+        listed(WITH_MARA, MARA, "Mara", 2, "2026-01-02T09:00:00Z")
+    }
+
+    /// The row of `name` in the list.
+    fn row(h: &egui_kittest::Harness<'_, crate::setup::Launcher>, name: &str) -> egui::Rect {
+        h.get_by_role_and_label(egui::accesskit::Role::Link, name)
+            .rect()
+    }
+
+    fn has_row(h: &egui_kittest::Harness<'_, crate::setup::Launcher>, name: &str) -> bool {
+        h.query_by_role_and_label(egui::accesskit::Role::Link, name)
+            .is_some()
+    }
+
+    fn menu(h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, name: &str, entry: &str) {
+        h.get_by_role_and_label(egui::accesskit::Role::Link, name)
+            .click_secondary();
+        wait_for_label(h, entry);
+        crate::app::testkit::click(h, entry);
+    }
+
+    /// GEL-282: "Anheften" puts a conversation on top with a pin by its
+    /// name; "Lösen" puts it back among the others by its last message.
+    #[test]
+    fn a_pinned_conversation_leads_the_list() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-pin");
+        let pinned = std::sync::Arc::new(AtomicBool::new(false));
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            let mara = || {
+                let mut dm = mara();
+                if pinned.load(Ordering::SeqCst) {
+                    dm["pinned_at"] = json!("2026-12-21T08:00:00Z");
+                }
+                dm
+            };
+            let pin = format!("/dms/{WITH_MARA}/pin");
+            match (method, path) {
+                ("GET", "/dms") if pinned.load(Ordering::SeqCst) => {
+                    Some(Reply::json(json!([mara(), jonas()])))
+                }
+                ("GET", "/dms") => Some(Reply::json(json!([jonas(), mara()]))),
+                ("PUT" | "DELETE", p) if p == pin => {
+                    pinned.store(method == "PUT", Ordering::SeqCst);
+                    Some(Reply::json(mara()))
+                }
+                _ => workspace(method, path),
+            }
+        });
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "both rows", |h| {
+            has_row(h, "Jonas") && has_row(h, "Mara")
+        });
+        let (first, second) = (row(&h, "Jonas"), row(&h, "Mara"));
+        assert!(h.query_by_label("Angeheftet").is_none());
+
+        menu(&mut h, "Mara", "Anheften");
+        wait_for(&mut h, "Mara on top", |h| row(h, "Mara") == first);
+        assert_eq!(row(&h, "Jonas"), second);
+        assert!(first.contains_rect(h.get_by_label("Angeheftet").rect()));
+
+        menu(&mut h, "Mara", "Lösen");
+        wait_for(&mut h, "Jonas on top again", |h| row(h, "Jonas") == first);
+        assert!(h.query_by_label("Angeheftet").is_none());
+        let seen = api.seen.lock().clone();
+        let pins: Vec<_> = seen.iter().filter(|r| r.ends_with("/pin")).collect();
+        assert_eq!(
+            pins,
+            [
+                &format!("PUT /dms/{WITH_MARA}/pin"),
+                &format!("DELETE /dms/{WITH_MARA}/pin")
+            ]
+        );
+    }
+
+    /// GEL-282: closing the open conversation takes its row away at once,
+    /// asks nothing and leads to the list's page; "Rückgängig" opens it
+    /// again with the peer, and so does following a link to it.
+    #[test]
+    fn a_closed_conversation_comes_back_by_undo_or_a_link() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-close");
+        let closed = std::sync::Arc::new(AtomicBool::new(false));
+        let api = FakeApi::with_gateway(true, move |method, path, body| {
+            let jonas_dm = format!("/dms/{WITH_JONAS}");
+            match (method, path) {
+                ("GET", "/dms") if closed.load(Ordering::SeqCst) => {
+                    Some(Reply::json(json!([mara()])))
+                }
+                ("GET", "/dms") => Some(Reply::json(json!([jonas(), mara()]))),
+                ("GET", p) if p == jonas_dm => {
+                    let mut dm = jonas();
+                    if closed.load(Ordering::SeqCst) {
+                        dm["closed_at"] = json!("2026-12-21T08:00:00Z");
+                    }
+                    Some(Reply::json(dm))
+                }
+                ("POST", p) if p == format!("{jonas_dm}/close") => {
+                    closed.store(true, Ordering::SeqCst);
+                    Some(Reply::status(204, serde_json::Value::Null))
+                }
+                ("POST", "/dms") if body.contains(JONAS) => {
+                    closed.store(false, Ordering::SeqCst);
+                    Some(Reply::json(jonas()))
+                }
+                _ => workspace(method, path),
+            }
+        });
+        let mut h = launcher(&api, &format!("/d/{WITH_JONAS}"));
+        wait_for(&mut h, "both rows", |h| {
+            has_row(h, "Jonas") && has_row(h, "Mara")
+        });
+        let first = row(&h, "Jonas");
+        let reopened = || api.seen.lock().iter().filter(|r| *r == "POST /dms").count();
+
+        menu(&mut h, "Jonas", "Unterhaltung schließen");
+        crate::app::testkit::wait_for_path(&mut h, "/d");
+        assert!(!has_row(&h, "Jonas"), "gone at once");
+        assert_eq!(row(&h, "Mara"), first);
+        wait_for_label(&mut h, "Unterhaltung geschlossen.");
+        crate::app::testkit::click(&mut h, "Rückgängig");
+        wait_for(&mut h, "Jonas back on top", |h| {
+            has_row(h, "Jonas") && row(h, "Jonas") == first
+        });
+        assert_eq!(reopened(), 1);
+
+        menu(&mut h, "Jonas", "Unterhaltung schließen");
+        wait_for(&mut h, "the close", |_| {
+            api.seen
+                .lock()
+                .iter()
+                .filter(|r| r.ends_with("/close"))
+                .count()
+                == 2
+        });
+        assert!(!has_row(&h, "Jonas"));
+        h.state_mut()
+            .app()
+            .expect("the app")
+            .navigate(&format!("/d/{WITH_JONAS}"));
+        wait_for(&mut h, "Jonas back by the link", |h| {
+            has_row(h, "Jonas") && row(h, "Jonas") == first
+        });
+        assert_eq!(reopened(), 2);
+    }
+
+    /// GEL-282: a v0.27 server can neither pin nor close a conversation;
+    /// its menu offers neither (remove in v0.29).
+    #[test]
+    fn a_v0_27_server_offers_no_pin_and_no_close() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-pin-v027");
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(json!({
+                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                "operator": false, "server_version": "0.27.1"
+            }))),
+            ("GET", "/dms") => Some(Reply::json(json!([jonas()]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the row", |h| has_row(h, "Jonas"));
+        h.get_by_role_and_label(egui::accesskit::Role::Link, "Jonas")
+            .click_secondary();
+        wait_for_label(&mut h, "Als gelesen markieren");
+        assert!(h.query_by_label("Anheften").is_none());
+        assert!(h.query_by_label("Unterhaltung schließen").is_none());
     }
 
     /// "Freunde" and "Anfragen" as the web draws them (friends.css
