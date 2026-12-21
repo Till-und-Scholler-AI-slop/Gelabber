@@ -101,12 +101,13 @@ pub(crate) fn unread_groups(
             .dms
             .iter()
             .filter_map(|dm| {
-                let (unread, mentions) = row_of(dm.id)?;
+                let (unread, mentions) = row_of(dm.id())?;
+                let (name, avatar) = s.conversation_face(dm.id())?;
                 Some(UnreadRow {
-                    channel: dm.id,
+                    channel: dm.id(),
                     place: Place::Dm,
-                    name: dm.peer.name.clone(),
-                    avatar: dm.peer.avatar_url.clone(),
+                    name,
+                    avatar,
                     unread,
                     mentions,
                 })
@@ -195,7 +196,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
         .filter(|m| !s.blocks_user(m.message.author.id))
         .map(|m| {
             let message = &m.message;
-            let dm = s.dm(message.channel_id);
+            let dm = s.conversation_face(message.channel_id);
             let place = match (m.server_name.as_deref(), m.channel_kind) {
                 (Some(server), ChannelKind::Voice) => format!(
                     "{server} · {}",
@@ -207,7 +208,8 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                 (None, _) => format!(
                     "{} · {}",
                     shell::switcher_dm_detail(),
-                    dm.map_or(message.author.name.as_str(), |d| d.peer.name.as_str())
+                    dm.as_ref()
+                        .map_or(message.author.name.as_str(), |(name, _)| name.as_str())
                 ),
             };
             let mut names: HashMap<String, String> = m
@@ -218,8 +220,11 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             if let Some((id, name)) = &me {
                 names.entry(id.to_string()).or_insert_with(|| name.clone());
             }
-            if let Some(dm) = dm {
-                names.insert(dm.peer.id.to_string(), dm.peer.name.clone());
+            for (id, name) in s
+                .conversation_people(message.channel_id)
+                .unwrap_or_default()
+            {
+                names.insert(id.to_string(), name);
             }
             let readable = poll::one_line(message, &names, &channels);
             let text = super::message_toasts::preview_text(

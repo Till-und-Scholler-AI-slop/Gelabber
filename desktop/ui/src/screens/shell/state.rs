@@ -154,6 +154,8 @@ pub enum Dialog {
     },
     /// The status of a voice channel's call (GEL-162).
     CallStatus(super::call_status::Edit),
+    /// A group's name, members and leaving (GEL-311).
+    Group(Box<super::groups::GroupDialog>),
     NewMessage {
         picker: super::overlays::picker::PickerState,
         /// The person picked; the dialog waits for their DM.
@@ -163,6 +165,12 @@ pub enum Dialog {
         /// Who to write to (GEL-85), until everyone is known: the DM opens
         /// when exactly one person has that name.
         to: Option<String>,
+        /// Whom the user picked (GEL-311), from a server that knows groups.
+        pick: super::groups::Pick,
+        /// The name of the group to create.
+        name: String,
+        /// The group was asked for; the dialog waits to open it.
+        creating: bool,
     },
 }
 

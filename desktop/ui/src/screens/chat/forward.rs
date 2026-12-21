@@ -402,12 +402,15 @@ fn conversations(
     let me = s.me().map(|me| me.id).unwrap_or_default();
     let writes = |entry: &Entry| match entry.target {
         Target::Server(_) => false,
-        Target::Dm(id) => s.dm(id).is_some_and(|dm| {
-            let asked = dm.request.as_ref();
-            !dm.blocked
-                && !dm.peer.deleted
-                && asked.is_none_or(|r| !r.incoming && r.remaining > 0 && text_only)
-        }),
+        Target::Dm(id) => {
+            s.group(id).is_some()
+                || s.dm(id).is_some_and(|dm| {
+                    let asked = dm.request.as_ref();
+                    !dm.blocked
+                        && !dm.peer.deleted
+                        && asked.is_none_or(|r| !r.incoming && r.remaining > 0 && text_only)
+                })
+        }
         Target::Channel(server, id) => s.detail(server).is_some_and(|detail| {
             let can = |permission| detail.server.can(permission);
             // A voice channel's list is about speaking (GEL-92).

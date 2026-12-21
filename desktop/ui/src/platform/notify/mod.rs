@@ -1260,8 +1260,11 @@ fn names(state: &State, server: Uuid, channel: Uuid, dm: bool) -> HashMap<String
         if let Some(me) = state.me() {
             names.insert(me.id.to_string(), me.name.clone());
         }
-        if let Some(d) = state.dms.iter().find(|d| d.id == channel) {
+        if let Some(d) = state.dm(channel) {
             names.insert(d.peer.id.to_string(), d.peer.shown_name().to_owned());
+        }
+        for m in state.group(channel).iter().flat_map(|g| &g.members) {
+            names.insert(m.id.to_string(), m.shown_name().to_owned());
         }
     } else if let Some(detail) = state.server_details.get(&server) {
         names = crate::screens::chat::mentions::server_names(detail);

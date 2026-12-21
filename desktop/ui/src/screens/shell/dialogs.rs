@@ -164,6 +164,9 @@ pub fn open_new_message_to(ctx: &egui::Context, name: &str) {
             waiting: None,
             loaded: false,
             to: Some(name.to_owned()).filter(|name| !name.is_empty()),
+            pick: super::groups::Pick::default(),
+            name: String::new(),
+            creating: false,
         });
     });
 }
@@ -242,12 +245,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             },
         ),
         Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
+        Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage {
             picker,
             waiting,
             loaded,
             to,
-        } => new_message(ui, app, picker, waiting, loaded, to),
+            pick,
+            name,
+            creating,
+        } => new_message(
+            ui,
+            app,
+            NewMessage {
+                picker,
+                waiting,
+                loaded,
+                to,
+                pick,
+                name,
+                creating,
+            },
+        ),
     };
     if keep {
         let dropped = state::with(ui.ctx(), |s| {
@@ -1508,22 +1527,45 @@ fn apply_offer(ui: &mut Ui, apply: &mut bool, channels: &[(Uuid, String)]) {
     });
 }
 
+/// The new-message dialog's state, borrowed from [`Dialog::NewMessage`].
+struct NewMessage<'a> {
+    picker: &'a mut PickerState,
+    waiting: &'a mut Option<Uuid>,
+    loaded: &'a mut bool,
+    to: &'a mut Option<String>,
+    pick: &'a mut super::groups::Pick,
+    name: &'a mut String,
+    creating: &'a mut bool,
+}
+
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you
-/// share, picked with the keyboard or a click, then their DM.
-fn new_message(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    picker: &mut PickerState,
-    waiting: &mut Option<Uuid>,
-    loaded: &mut bool,
-    to: &mut Option<String>,
-) -> bool {
+/// share, picked with the keyboard or a click, then their DM. From a
+/// server that knows groups (GEL-311) a click checks a person, up to nine
+/// friends, and the footer's button writes to one or creates the group.
+fn new_message(ui: &mut Ui, app: &mut AppCtx, form: NewMessage) -> bool {
+    let NewMessage {
+        picker,
+        waiting,
+        loaded,
+        to,
+        pick,
+        name: group_name,
+        creating,
+    } = form;
     let ctx = ui.ctx().clone();
+    let groups = app.client.knows_groups();
+    if *creating {
+        if let Some(group) = app.client.take_created_group() {
+            app.nav.navigate(&format!("/d/{group}"));
+            return false;
+        }
+        let state = app.client.with_state(|s| s.op("group_create").cloned());
+        if !matches!(state, Some(OpState::Pending)) {
+            *creating = false;
+        }
+    }
     if let Some(user) = *waiting {
-        if let Some(dm) = app
-            .client
-            .with_state(|s| s.dms.iter().find(|d| d.peer.id == user).map(|d| d.id))
-        {
+        if let Some(dm) = app.client.with_state(|s| s.dm_with(user).map(|d| d.id)) {
             app.nav.navigate(&format!("/d/{dm}"));
             return false;
         }
@@ -1596,7 +1638,11 @@ fn new_message(
         }
         let mut recent = Vec::new();
         // A deleted account (GEL-291) takes no new message.
-        for dm in s.dms.iter().filter(|dm| !dm.peer.deleted) {
+        let listed = s
+            .dms
+            .iter()
+            .filter_map(gelabber_client::Conversation::as_dm);
+        for dm in listed.filter(|dm| !dm.peer.deleted) {
             // An accepted DM stays open whatever the two share now.
             add(
                 &mut people,
@@ -1611,8 +1657,8 @@ fn new_message(
         }
         people.sort_by_cached_key(|p| (!p.4, gelabber_client::store::collation_key(&p.1)));
         recent.extend(people);
-        // id, name, avatar, detail, note.
-        type Shown = (Uuid, String, Option<String>, String, Option<String>);
+        // id, name, avatar, detail, note, friend.
+        type Shown = (Uuid, String, Option<String>, String, Option<String>, bool);
         let rows: Vec<Shown> = recent
             .into_iter()
             .map(|(id, name, avatar, servers, friend, dm)| {
@@ -1633,7 +1679,7 @@ fn new_message(
                         )),
                     )
                 };
-                (id, name, avatar, detail, note)
+                (id, name, avatar, detail, note, friend)
             })
             .collect();
         (rows, missing)
@@ -1645,9 +1691,7 @@ fn new_message(
         *loaded = true;
     }
     let write = |app: &mut AppCtx, waiting: &mut Option<Uuid>, user: Uuid| {
-        let dm = app
-            .client
-            .with_state(|s| s.dms.iter().find(|d| d.peer.id == user).map(|d| d.id));
+        let dm = app.client.with_state(|s| s.dm_with(user).map(|d| d.id));
         match dm {
             Some(dm) => app.nav.navigate(&format!("/d/{dm}")),
             None => {
@@ -1687,7 +1731,7 @@ fn new_message(
     let shown: Vec<_> = scored.iter().map(|(_, i)| &people[*i]).collect();
     let rows: Vec<Row> = shown
         .iter()
-        .map(|(_, name, avatar, detail, note)| Row {
+        .map(|(id, name, avatar, detail, note, friend)| Row {
             label: name.clone(),
             detail: Some(detail.clone()),
             note: note.clone(),
@@ -1698,8 +1742,8 @@ fn new_message(
                 presence: None,
             },
             badge: gelabber_client::Badge::default(),
-            checked: None,
-            disabled: false,
+            checked: groups.then(|| pick.is_chosen(*id)),
+            disabled: groups && !pick.allows(*id, *friend),
         })
         .collect();
     let nobody = missing.is_empty() && people.is_empty();
@@ -1714,17 +1758,44 @@ fn new_message(
     let discover = nobody && crate::screens::discover::enabled(&ctx, app) == Some(true);
     let mut picked = None;
     let mut way = None;
-    let busy = waiting.is_some();
+    let busy = waiting.is_some() || *creating;
+    let outcome = pick.outcome();
+    let chosen: Vec<&str> = pick
+        .chosen()
+        .filter_map(|id| people.iter().find(|p| p.0 == id).map(|p| p.1.as_str()))
+        .collect();
+    let refused = app.client.with_state(|s| match s.op("group_create") {
+        Some(OpState::Failed(e)) if !*creating => Some(e.said().to_owned()),
+        _ => None,
+    });
+    let mut go = false;
+    let mut footer = |ui: &mut Ui| {
+        let (label, ready) = match &outcome {
+            super::groups::Outcome::Group(_) => (dms::group_create(), true),
+            super::groups::Outcome::Dm(_) => (dms::new_message_write(), true),
+            super::groups::Outcome::Nothing => (dms::new_message_write(), false),
+        };
+        let button = Button::new(label)
+            .primary()
+            .disabled(!ready)
+            .pending(busy.then_some(label));
+        go |= ui.add(button).clicked() && ready && !busy;
+    };
     let output = Modal::new("new-message", dms::new_message()).show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            let label = if groups {
+                dms::new_message_people()
+            } else {
+                dms::new_message_person()
+            };
             picked = super::overlays::picker::show(
                 ui,
                 app.images,
                 "new-message-query",
                 picker,
-                dms::new_message_person(),
+                label,
                 dms::new_message_placeholder(),
                 &rows,
                 &empty,
@@ -1733,8 +1804,29 @@ fn new_message(
             if nobody {
                 way = nobody_actions(ui, discover);
             }
+            if groups && !nobody {
+                let c = Theme::of(ui.ctx()).c;
+                ui.add_space(8.0);
+                let hint = if pick.full() {
+                    dms::new_message_limit().to_owned()
+                } else if chosen.is_empty() {
+                    dms::new_message_group_hint().to_owned()
+                } else {
+                    gelabber_i18n::intl::and_list(&chosen)
+                };
+                text::label(ui, &hint, text::META, c.muted);
+            }
+            if matches!(outcome, super::groups::Outcome::Group(_)) {
+                ui.add_space(12.0);
+                TextField::new("new-group-name", group_name)
+                    .label(dms::group_name())
+                    .placeholder(dms::group_name_placeholder())
+                    .char_limit(gelabber_client::GROUP_NAME_MAX)
+                    .error(refused.as_deref())
+                    .show(ui);
+            }
         },
-        None,
+        groups.then_some(&mut footer as &mut dyn FnMut(&mut Ui)),
     );
     match way {
         Some(Way::FriendCode) => {
@@ -1748,10 +1840,24 @@ fn new_message(
         }
         None => {}
     }
-    if let Some(i) = picked
-        && write(app, waiting, shown[i].0)
-    {
-        return false;
+    match picked {
+        Some(i) if groups => pick.toggle(shown[i].0, shown[i].5),
+        Some(i) if write(app, waiting, shown[i].0) => return false,
+        _ => {}
+    }
+    if go {
+        match outcome {
+            super::groups::Outcome::Dm(user) => {
+                if write(app, waiting, user) {
+                    return false;
+                }
+            }
+            super::groups::Outcome::Group(users) => {
+                app.client.create_group(users, group_name.clone());
+                *creating = true;
+            }
+            super::groups::Outcome::Nothing => {}
+        }
     }
     !output.close_requested
 }

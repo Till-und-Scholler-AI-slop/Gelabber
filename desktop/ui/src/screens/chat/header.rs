@@ -32,6 +32,13 @@ pub enum Title<'a> {
         /// presence, only the name.
         deleted: bool,
     },
+    /// A group of friends (GEL-311): two members' avatars stacked and its
+    /// name; a click opens its name and members.
+    Group {
+        name: &'a str,
+        faces: &'a [(String, Option<String>)],
+        count: usize,
+    },
     /// The chat of a voice channel (GEL-211, components/VoiceChat.tsx).
     VoiceChat {
         /// The channel, for the bell.
@@ -175,7 +182,7 @@ pub fn show(
     // Where the name starts, after the icon or the avatar.
     let (icon, gap_after) = match title {
         Title::Channel { .. } => (18.0, 10.0),
-        Title::Dm { .. } => (32.0, 10.0),
+        Title::Dm { .. } | Title::Group { .. } => (32.0, 10.0),
         Title::VoiceChat { .. } => (18.0, 8.0),
     };
     let icon_left = rect.left() + lead + 20.0;
@@ -212,7 +219,7 @@ pub fn show(
     // the person.
     let bell_name = match &title {
         Title::Channel { name, .. } => texts::header_bell_label(&format!("#{name}"), muted),
-        Title::Dm { name, .. } | Title::VoiceChat { name, .. } => {
+        Title::Dm { name, .. } | Title::Group { name, .. } | Title::VoiceChat { name, .. } => {
             texts::header_bell_label(name, muted)
         }
     };
@@ -223,7 +230,7 @@ pub fn show(
         Title::Channel { voice: false, .. } => Some(Icon::Hash),
         Title::Channel { .. } | Title::VoiceChat { column: false, .. } => Some(Icon::Speaker),
         Title::VoiceChat { .. } => Some(Icon::ChatLines),
-        Title::Dm { .. } => None,
+        Title::Dm { .. } | Title::Group { .. } => None,
     };
     // The glyph only where it stays clear of the search's button.
     let glyph = glyph.filter(|_| !narrow || icon_left + icon + gap <= right - 34.0);
@@ -316,6 +323,64 @@ pub fn show(
                 Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
                 out.peer_clicked = response.clicked();
             }
+        }
+        Title::Group { name, faces, count } => {
+            let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
+            let right = block
+                .as_ref()
+                .map_or(icon_left + 32.0, |b| name_left + b.width());
+            let button = Rect::from_min_max(
+                pos2(icon_left - 6.0, mid - 20.0),
+                pos2(right + 6.0, mid + 20.0),
+            );
+            let response = ui.interact(
+                button,
+                egui::Id::unique(("gelabber-group-head", channel)),
+                Sense::click(),
+            );
+            let members = gelabber_i18n::dms::group_member_count(count);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {members}"))
+            });
+            let fill = eased(
+                ui.ctx(),
+                response.id.with("hover"),
+                response.hovered(),
+                Color32::TRANSPARENT,
+                c.hover,
+            );
+            ui.painter().rect_filled(button, corner(7.0), fill);
+            let size = 22.0;
+            let spots = [
+                Rect::from_min_size(pos2(icon_left, mid - 16.0), Vec2::splat(size)),
+                Rect::from_min_size(
+                    pos2(icon_left + 32.0 - size, mid + 16.0 - size),
+                    Vec2::splat(size),
+                ),
+            ];
+            for (i, ((face, url), spot)) in faces.iter().zip(spots).enumerate() {
+                if i > 0 {
+                    ui.painter()
+                        .circle_filled(spot.center(), size / 2.0 + 2.0, c.bg);
+                }
+                Avatar::new(face)
+                    .image(url.as_deref(), images)
+                    .paint(ui, spot);
+            }
+            if let Some(block) = block {
+                block.paint(ui.painter(), pos2(name_left, name_top));
+                out.title_right = name_left + block.width();
+                name_shown = Some((name, block.width()));
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            Tooltip::new(&format!(
+                "{}, {members}",
+                gelabber_i18n::dms::group_details()
+            ))
+            .on_hover(&response, Side::Below);
+            out.peer_clicked = response.clicked();
         }
         // In the stage's place it names the channel as the stage's header
         // did, with "Chat" after it (`.voice-chat-title.is-named`).

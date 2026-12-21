@@ -66,18 +66,25 @@ pub(crate) fn entries_of(
     now: gelabber_client::Timestamp,
 ) -> (Vec<Entry>, Vec<Uuid>) {
     let mut out = Vec::new();
-    for dm in &s.dms {
-        if Some(dm.id) == current {
+    for conversation in &s.dms {
+        let id = conversation.id();
+        if Some(id) == current {
             continue;
         }
+        let Some((label, avatar)) = s.conversation_face(id) else {
+            continue;
+        };
+        let dm = conversation.as_dm();
         out.push(Entry {
             kind: Kind::Dm,
-            label: dm.peer.shown_name().to_owned(),
+            label,
             detail: shell::switcher_dm_detail().into(),
-            target: Target::Dm(dm.id),
-            badge: s.channel_badge(dm.id, now),
-            avatar: dm.peer.avatar_url.clone(),
-            presence: (!dm.peer.deleted).then(|| s.presence_of(dm.id, dm.peer.id)),
+            target: Target::Dm(id),
+            badge: s.channel_badge(id, now),
+            avatar,
+            presence: dm
+                .filter(|dm| !dm.peer.deleted)
+                .map(|dm| s.presence_of(id, dm.peer.id)),
         });
     }
     let mut missing = Vec::new();

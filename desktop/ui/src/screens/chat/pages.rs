@@ -3,7 +3,8 @@ use super::mentions::{self, Member};
 use super::pane::Start;
 use super::start_note::StartNote;
 use super::{
-    Closed, Conversation, DmPeer, chat_state, denied, ensure_workspace, notice, show_conversation,
+    Closed, Conversation, DmPeer, GroupHead, chat_state, denied, ensure_workspace, notice,
+    show_conversation,
 };
 use crate::app::AppCtx;
 use crate::theme::Theme;
@@ -105,6 +106,7 @@ fn server_conversation(
                 members: mentions::server_members(detail),
                 emoji: detail.emoji.clone(),
                 peer: None,
+                group: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
                 mentionable: Member::with_nicknames(mentions::mentionable(detail, ch), s),
                 limited: ch.limited,
@@ -157,6 +159,64 @@ fn server_conversation(
     false
 }
 
+/// A group of friends (GEL-311): as a DM, with every member to mention and
+/// no one person in the header.
+fn group_conversation(
+    s: &gelabber_client::State,
+    group: &gelabber_client::Group,
+    now: gelabber_client::Timestamp,
+) -> Conversation {
+    let me = s.me().map(|u| u.id).unwrap_or_default();
+    let title = s.group_label(group);
+    let members: Vec<Member> = group
+        .members
+        .iter()
+        .map(|m| {
+            Member::person(m.id, m.shown_name()).with_face(mentions::Face {
+                avatar: m.avatar_url.clone(),
+                username: None,
+                nickname: None,
+            })
+        })
+        .collect();
+    let faces = group
+        .others(me)
+        .take(2)
+        .map(|m| (m.shown_name().to_owned(), m.avatar_url.clone()))
+        .collect();
+    Conversation {
+        channel: group.id,
+        server: None,
+        title: title.clone(),
+        mention: '@',
+        start: Start::Group { name: title },
+        can_send: true,
+        only_roles: None,
+        held: None,
+        preview: false,
+        preview_writes: false,
+        can_react: true,
+        can_send_files: true,
+        can_moderate: false,
+        can_pin: true,
+        can_ban: false,
+        can_everyone: false,
+        mentionable: Member::with_nicknames(members.clone(), s),
+        members,
+        emoji: Vec::new(),
+        group: Some(GroupHead {
+            faces,
+            count: group.members.len(),
+        }),
+        peer: None,
+        muted: s.read.get(&group.id).is_some_and(|r| r.is_muted(now)),
+        limited: false,
+        request: None,
+        closed: None,
+        voice_chat: None,
+    }
+}
+
 /// A DM conversation: header and body, drawn into `ui.max_rect()`.
 pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     let chat = chat_state(ui.ctx());
@@ -165,11 +225,14 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     let today = now.with_timezone(&chrono::Local).date_naive();
     let waving = chat.lock().panes.get(&channel).is_some_and(|p| p.waving);
     let found = app.client.with_state(|s| {
-        let dm = s.dm(channel)?;
         // No message yet, and none older to load (GEL-289).
         let empty = s
             .messages(channel)
             .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
+        if let Some(group) = s.group(channel) {
+            return Some((group_conversation(s, group, now), empty));
+        }
+        let dm = s.dm(channel)?;
         let me = s.me();
         let presence = crate::screens::shell::common::presence(s.presence_of(channel, dm.peer.id));
         let name = dm.peer.shown_name().to_owned();
@@ -218,6 +281,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             mentionable: Member::with_nicknames(members.clone(), s),
             members,
             emoji: Vec::new(),
+            group: None,
             peer: Some(DmPeer {
                 name,
                 avatar: dm.peer.avatar_url.clone(),

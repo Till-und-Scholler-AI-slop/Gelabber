@@ -17,6 +17,7 @@ mod dm_index;
 mod dm_sidebar;
 mod edges;
 pub mod friends;
+pub mod groups;
 mod home;
 mod joins_pause;
 pub(crate) mod member_messages;
@@ -828,7 +829,10 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
                 | Route::Dm(_)
         ) =>
         {
-            s.dms.iter().map(|d| d.id).collect()
+            s.dms
+                .iter()
+                .map(gelabber_client::Conversation::id)
+                .collect()
         }
         None => Vec::new(),
     });

@@ -80,6 +80,10 @@ pub enum ConfirmAction {
     LeaveServer {
         server: Uuid,
     },
+    /// Leaves a group of friends (GEL-311).
+    LeaveGroup {
+        group: Uuid,
+    },
     /// Signing out (components/logout.tsx). With nothing to lose,
     /// `dont_ask` is the checkbox that ends the question on this device.
     Logout {
@@ -272,6 +276,17 @@ impl Question {
             message.as_deref(),
             shell::accounts_sign_out_all_confirm(),
             ConfirmAction::SignOutAll,
+        )
+    }
+
+    /// "„{name}“ verlassen?" for a group (GEL-311): one's own messages
+    /// stay.
+    pub fn leave_group(group: Uuid, name: &str) -> Self {
+        Self::danger(
+            gelabber_i18n::dms::group_leave_title(name),
+            Some(gelabber_i18n::dms::group_leave_note()),
+            gelabber_i18n::dms::group_leave(),
+            ConfirmAction::LeaveGroup { group },
         )
     }
 
@@ -755,6 +770,12 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             app.client.leave_server(server);
             if in_server(app.nav.route(), server) {
                 app.nav.replace("/");
+            }
+        }
+        ConfirmAction::LeaveGroup { group } => {
+            app.client.leave_group(group);
+            if *app.nav.route() == Route::Dm(group) {
+                app.nav.replace("/d");
             }
         }
         ConfirmAction::Logout { dont_ask } => {

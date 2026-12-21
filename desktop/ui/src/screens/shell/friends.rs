@@ -504,9 +504,7 @@ fn friend_rows(
 
 /// "Nachricht": the known DM, else open one and go there.
 pub(crate) fn message(app: &mut AppCtx, user: Uuid) {
-    let known = app
-        .client
-        .with_state(|s| s.dms.iter().find(|d| d.peer.id == user).map(|d| d.id));
+    let known = app.client.with_state(|s| s.dm_with(user).map(|d| d.id));
     match known {
         Some(dm) => app.nav.navigate(&format!("/d/{dm}")),
         None => app.client.start_dm(user),
@@ -872,7 +870,7 @@ fn request_lines(app: &AppCtx, dm: &DirectMessage) -> (Option<String>, Option<St
             name: &me.1,
             channels: &channels,
         };
-        super::dm_sidebar::message_text(dm, first, &reader)
+        super::dm_sidebar::message_text(&[(dm.peer.id, dm.peer.shown_name())], first, &reader)
     });
     let now = app.client.http().server_now();
     let when =
