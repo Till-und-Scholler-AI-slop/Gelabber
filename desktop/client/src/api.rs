@@ -2041,6 +2041,12 @@ impl Http {
         self.get(&format!("/directory/listings{qs}")).await
     }
 
+    /// One listing, as the search shows it: what a server tag opens
+    /// (GEL-98). 404 when the caller may not see it.
+    pub async fn listing(&self, server: Uuid) -> Result<Listing> {
+        self.get(&format!("/directory/listings/{server}")).await
+    }
+
     /// An open server: the caller becomes a member; the answer is the list
     /// row. Also `200` when already a member.
     pub async fn join_listing(&self, server: Uuid) -> Result<Server> {
@@ -2500,6 +2506,53 @@ mod tests {
         .to_string()
     }
 
+    /// The server tag's own routes (GEL-98); 404 is a server without them.
+    #[test]
+    fn a_server_tag_is_read_chosen_and_opened() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            let choices = r#"{"server_id":"00000000-0000-0000-0000-000000000001","tags":[{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"text":"FILM","emoji":null}]}"#;
+            let listing = r#"{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"description":"Filme.","language":"de","member_count":3,"join_mode":"open","member":false,"request":null}"#;
+            match line {
+                l if l.starts_with("PUT /api/me/server-tag") => ("200 OK", choices.to_owned()),
+                l if l.starts_with("GET /api/directory/listings/") => {
+                    ("200 OK", listing.to_owned())
+                }
+                _ => (
+                    "404 Not Found",
+                    r#"{"error":{"code":"not_found","message":"Not found."}}"#.to_owned(),
+                ),
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let film = Uuid::from_u128(1);
+        runtime.block_on(async {
+            assert_eq!(http.server_tags().await.unwrap(), None);
+            let chosen = http.set_server_tag(Some(film)).await.unwrap();
+            assert_eq!(chosen.worn().unwrap().text, "FILM");
+            http.set_server_tag(None).await.unwrap();
+            assert_eq!(http.listing(film).await.unwrap().name, "Filmclub");
+        });
+        assert_eq!(
+            *seen.lock(),
+            [
+                ("GET /api/me/server-tag HTTP/1.1".to_owned(), String::new()),
+                (
+                    "PUT /api/me/server-tag HTTP/1.1".to_owned(),
+                    format!(r#"{{"server_id":"{film}"}}"#)
+                ),
+                (
+                    "PUT /api/me/server-tag HTTP/1.1".to_owned(),
+                    r#"{"server_id":null}"#.to_owned()
+                ),
+                (
+                    format!("GET /api/directory/listings/{film} HTTP/1.1"),
+                    String::new()
+                ),
+            ]
+        );
+    }
+
     /// The search's query, as the web's `listingsPath` writes it.
     #[test]
     fn the_search_leaves_out_what_is_not_set() {
@@ -2676,6 +2729,8 @@ mod tests {
                 description: "Filme.".into(),
                 language: "de".into(),
                 join_mode: JoinMode::Open,
+                tag: Some("FILM".into()),
+                tag_emoji: Some(String::new()),
             };
             let saved = http.put_listing_settings(server, &form).await.unwrap();
             assert_eq!(saved.join_mode, JoinMode::Open);
@@ -2727,7 +2782,7 @@ mod tests {
             (format!("GET /api/servers/{s}/listing"), ""),
             (
                 format!("PUT /api/servers/{s}/listing"),
-                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open"}"#,
+                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":""}"#,
             ),
             (format!("GET /api/servers/{s}/join-requests"), ""),
             (

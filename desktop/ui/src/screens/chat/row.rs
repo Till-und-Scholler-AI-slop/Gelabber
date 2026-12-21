@@ -26,6 +26,7 @@ use super::{system, time};
 use crate::icons::{self, Icon};
 use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
+use crate::server_tag::{self as chip, Chip};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -279,6 +280,9 @@ pub enum RowAction {
         anchor: Rect,
         menu: bool,
     },
+    /// The server tag after the author's name (GEL-98): its server's
+    /// listing.
+    ServerTag(Uuid),
     /// A moderator's menu of one emoji's reactions, under its chip
     /// (GEL-149).
     Reactions(Uuid, String, Rect),
@@ -313,6 +317,7 @@ struct Head {
     name: Block,
     /// The author's style: the role's dot and icon after the name.
     styled: crate::name::Name,
+    tag: Option<Chip>,
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
@@ -578,6 +583,10 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.head = Some(Head {
             name: styled.single(ui, cx.author_shown(), c.text),
             styled,
+            tag: cx
+                .author_style
+                .and_then(|style| style.tag.as_ref())
+                .map(|tag| Chip::new(ui, tag, chip::LINE)),
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
@@ -1267,10 +1276,21 @@ pub fn paint(
             actions.extend(author_links(ui, cx, id, avatar, name));
         }
         let name_end = x + head.name.width();
-        let marks = head
-            .styled
-            .paint_marks(ui, id, name_end, y + NAME.line_px() / 2.0);
-        let tx = name_end + marks + 8.0;
+        let mid = y + NAME.line_px() / 2.0;
+        let marks = head.styled.paint_marks(ui, id, name_end, mid);
+        let mut tx = name_end + marks + 8.0;
+        if let Some(tag) = &head.tag {
+            // No control of the message: the keyboard reaches the tag on
+            // the profile card.
+            let sense = Sense::CLICK;
+            if tag
+                .show(ui, id.with("server-tag"), pos2(tx, mid), sense)
+                .clicked()
+            {
+                actions.push(RowAction::ServerTag(tag.server()));
+            }
+            tx += tag.width() + 8.0;
+        }
         match (&head.status, &cx.send) {
             (Some(status), Some(SendState::Sending { visible, .. })) => {
                 if *visible {

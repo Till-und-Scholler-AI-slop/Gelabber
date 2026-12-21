@@ -121,7 +121,7 @@ fn card_of(
             avatar_decoration: me.avatar_decoration.clone(),
             deactivated: false,
             nickname: None,
-            name_style: NameStyle::personal(me.style),
+            name_style: NameStyle::personal(&s.my_style().unwrap_or_default()),
             badges,
         };
     }
@@ -149,7 +149,7 @@ fn card_of(
         avatar_decoration: p.avatar_decoration.clone(),
         deactivated: p.deactivated,
         nickname,
-        name_style: NameStyle::personal(p.style),
+        name_style: NameStyle::personal(&p.style),
         badges,
     }
 }
@@ -170,6 +170,9 @@ fn card(
     let painted = laid.paint(ui, app.images, rect.min);
     if let Some(click) = painted.bio {
         click.apply(&ui.ctx().clone(), app, revealed);
+    }
+    if let Some(server) = painted.tag {
+        super::open_listing(ui.ctx(), server);
     }
     enlarge_avatar(ui, painted.avatar, person);
     if let Some(line) = painted.deactivated {
@@ -1124,7 +1127,7 @@ impl UserBody {
                 CardPerson {
                     name: dm.peer.name.clone(),
                     avatar_url: dm.peer.avatar_url.clone(),
-                    name_style: NameStyle::personal(dm.peer.style),
+                    name_style: NameStyle::personal(&dm.peer.style),
                     ..CardPerson::default()
                 },
                 s.presence_of(dm.id, user),
@@ -1134,7 +1137,7 @@ impl UserBody {
                     CardPerson {
                         name: friend.user.name.clone(),
                         avatar_url: friend.user.avatar_url.clone(),
-                        name_style: NameStyle::personal(friend.user.style),
+                        name_style: NameStyle::personal(&friend.user.style),
                         ..CardPerson::default()
                     },
                     friend

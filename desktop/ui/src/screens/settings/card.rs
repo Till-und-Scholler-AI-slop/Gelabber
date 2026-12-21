@@ -29,6 +29,7 @@ use crate::screens::chat::emoji::{self, PickerEvent};
 use crate::screens::chat::emoji_usage;
 use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::shell::status_editor::{StatusDraft, StatusEditor};
+use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, control, corner, hex, mix};
 use crate::username;
@@ -119,6 +120,8 @@ pub struct PaintedCard {
     pub badges: Pos2,
     /// What a click in "About me" asked for.
     pub bio: Option<BioClick>,
+    /// The server whose tag was clicked (GEL-98).
+    pub tag: Option<Uuid>,
 }
 
 /// A click in a card's "About me" (GEL-87): its links and spoilers are all
@@ -151,6 +154,7 @@ pub struct LaidCard<'a> {
     name: Block,
     /// The role's dot and icon after the name's last line.
     styled: crate::name::Name,
+    tag: Option<Chip>,
     /// The lines under the name, each with its top below the name's.
     lines: Vec<(Block, f32)>,
     /// The badges' top below the name's.
@@ -177,7 +181,10 @@ pub fn lay_card<'a>(
     let inner_w = width - 2.0 - 36.0;
     let title = person.nickname.as_deref().unwrap_or(&person.name);
     let styled = crate::name::Name::new(ui, &person.name_style, NAME);
-    let name = styled.wrapped(ui, title, c.text, inner_w - styled.marks_width());
+    let tag = person.name_style.tag.as_ref();
+    let tag = tag.map(|tag| Chip::new(ui, tag, chip::CARD));
+    let after = styled.marks_width() + tag.as_ref().map_or(0.0, |tag| 8.0 + tag.width());
+    let name = styled.wrapped(ui, title, c.text, inner_w - after);
     let mut lines: Vec<(Block, f32)> = Vec::new();
     let mut h = name.height();
     if person.nickname.is_some() {
@@ -238,6 +245,7 @@ pub fn lay_card<'a>(
         height: 1.0 + 96.0 + 46.0 + h + status_h + about_h + 18.0 + 1.0,
         name,
         styled,
+        tag,
         lines,
         badges_top,
         head_h: h,
@@ -259,6 +267,7 @@ impl LaidCard<'_> {
             height,
             name,
             styled,
+            tag,
             lines,
             badges_top,
             head_h,
@@ -344,7 +353,13 @@ impl LaidCard<'_> {
         name.paint(&painter, pos2(x, y));
         let last = name.galley.rows.last().map_or(0.0, |r| r.size.x);
         let mid = y + (name.rows() as f32 - 0.5) * NAME.line_px();
-        styled.paint_marks(ui, ui.scope_id().with("card-name"), x + last, mid);
+        let end = x + last;
+        let end = end + styled.paint_marks(ui, ui.scope_id().with("card-name"), end, mid);
+        let tag = tag.filter(|tag| {
+            let id = ui.scope_id().with("card-tag");
+            tag.show(ui, id, pos2(end + 8.0, mid), Sense::click())
+                .clicked()
+        });
         for (b, dy) in &lines {
             b.paint(&painter, pos2(x, y + dy));
         }
@@ -383,6 +398,7 @@ impl LaidCard<'_> {
             deactivated,
             badges,
             bio,
+            tag: tag.map(|tag| tag.server()),
         }
     }
 }
@@ -541,7 +557,7 @@ impl Form {
             accent_color: u.accent_color.clone().unwrap_or_default(),
             banner_color: u.banner_color.clone().unwrap_or_default(),
             avatar_decoration: u.avatar_decoration.clone().unwrap_or_default(),
-            style: u.style,
+            style: u.style.clone(),
         }
     }
 
@@ -1508,7 +1524,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
         deactivated: false,
         nickname: None,
-        name_style: gelabber_client::NameStyle::personal(form.style),
+        name_style: gelabber_client::NameStyle::personal(&form.style),
         badges: BadgeFacts {
             created_at: Some(user.created_at),
             operator: app.client.with_state(|st| {
@@ -1534,8 +1550,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         click.apply(&ui.ctx().clone(), app, &mut s.revealed);
     }
     s.form = Some(form);
-    ui.add_space(16.0);
-    badges::overview(ui);
 }
 
 /// "oder Bild hierher ziehen", muted, under the upload buttons.
@@ -1620,7 +1634,7 @@ fn name_style_fields(ui: &mut Ui, style: &mut gelabber_client::PersonStyle, name
     controls::paragraph(ui, texts::card_name_color_hint(), text::META, c.muted, w);
     ui.add_space(12.0);
     heading(ui, texts::card_name_preview());
-    let preview = gelabber_client::NameStyle::personal(*style);
+    let preview = gelabber_client::NameStyle::personal(style);
     let styled = crate::name::Name::new(ui, &preview, text::BODY.weight(600.0));
     let block = styled.single(ui, name, c.text);
     let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());

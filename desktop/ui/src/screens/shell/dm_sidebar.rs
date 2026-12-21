@@ -471,7 +471,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 // label, a deleted account and a muted row stay plain.
                 let name_style = match conversation {
                     Conversation::Dm(dm) if !dm.peer.deleted && !muted => {
-                        gelabber_client::NameStyle::personal(dm.peer.style)
+                        gelabber_client::NameStyle::personal(&dm.peer.style)
                     }
                     _ => Default::default(),
                 };

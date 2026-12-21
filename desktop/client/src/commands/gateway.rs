@@ -338,6 +338,10 @@ impl Client {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
             ServerFrame::Profile { p, u } => {
+                // Only the account's own profile has an end of the status.
+                if u.is_some() {
+                    self.load_server_tags();
+                }
                 self.write(|s| {
                     s.apply_profile(&p);
                     if let Some(until) = u {

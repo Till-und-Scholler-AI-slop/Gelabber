@@ -21,6 +21,11 @@ crate::strings! {
     sidebar_label = "Entdecken" | "Discover";
     sidebar_language = "Sprache" | "Language";
     sidebar_all = "Alle" | "All";
+    /// The listing behind a server tag (GEL-98).
+    card_title = "Server im Verzeichnis" | "Server in the directory";
+    card_unavailable = "Dieser Server ist nicht verfügbar." | "This server is not available.";
+    card_load_failed = "Der Eintrag konnte nicht geladen werden."
+        | "The listing couldn’t be loaded.";
     actions_join = "Beitreten" | "Join";
     actions_joining = "Tritt bei…" | "Joining…";
     actions_request = "Beitritt anfragen" | "Request to join";

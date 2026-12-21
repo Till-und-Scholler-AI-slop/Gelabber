@@ -319,6 +319,9 @@ pub(super) fn row_action(
             anchor,
             menu,
         } => person(ui, app, conv, user, name, anchor, menu),
+        RowAction::ServerTag(server) => {
+            crate::screens::shell::overlays::open_listing(ui.ctx(), server);
+        }
         RowAction::Reactions(id, emoji, anchor) => {
             pane.menu = None;
             pane.reaction_menu = Some((id, emoji, anchor));

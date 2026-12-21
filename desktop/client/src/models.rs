@@ -1307,10 +1307,23 @@ impl NameFont {
     }
 }
 
-/// A person's own name style (GEL-82), on every payload that carries their
-/// name where it is drawn styled. A v0.28 server sends neither field, and a
-/// value this client does not know reads as none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The tag of a listed server that a member chose to wear after their name
+/// (GEL-98). The server sends it only while the tag may show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerTag {
+    pub server_id: Uuid,
+    /// 2 to 4 letters or digits.
+    pub text: String,
+    /// One standard emoji before the text.
+    #[serde(default)]
+    pub emoji: Option<String>,
+}
+
+/// What a person chose to show with their name: font and colour (GEL-82)
+/// and a server's tag (GEL-98), on every payload that carries their name
+/// where it is drawn styled. An older server sends none of the fields, and
+/// a value this client does not know reads as none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonStyle {
     #[serde(
         default,
@@ -1325,6 +1338,12 @@ pub struct PersonStyle {
         skip_serializing_if = "Option::is_none"
     )]
     pub name_color: Option<RoleColor>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tag: Option<ServerTag>,
 }
 
 /// A custom role (`servers/roles.rs`).
@@ -3799,15 +3818,30 @@ pub struct ListingSettings {
     /// `manage_server` only (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delisting: Option<Measure>,
+    /// The server tag (GEL-98), `Some(None)` for none. `None` from a v0.28
+    /// server, which has no tags (remove in v0.30).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tag: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_emoji: Option<String>,
 }
 
-/// `PUT /api/servers/{id}/listing`: all four fields are required.
+/// `PUT /api/servers/{id}/listing`: the first four fields are required.
+/// Without `tag` and `tag_emoji` the server tag stays; empty ones clear it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListingSettingsBody {
     pub listed: bool,
     pub description: String,
     pub language: String,
     pub join_mode: JoinMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_emoji: Option<String>,
 }
 
 /// `POST /api/directory/listings/{id}/request`: `201` new, `200` when it

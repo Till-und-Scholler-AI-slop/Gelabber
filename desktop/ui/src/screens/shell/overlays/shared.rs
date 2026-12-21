@@ -126,7 +126,7 @@ fn server_entry(ui: &mut Ui, images: &Images, server: &MutualServer) -> bool {
 fn friend_entry(ui: &mut Ui, images: &Images, person: &FriendPerson, shown: &str) -> bool {
     let c = Theme::of(ui.ctx()).c;
     let room = ui.max_rect().width() - NAME_X - NAME_RIGHT;
-    let name = Name::new(ui, &NameStyle::personal(person.style), text::BODY);
+    let name = Name::new(ui, &NameStyle::personal(&person.style), text::BODY);
     let name = name.line(ui, shown, c.text, room);
     let id = ("mutual-friend", person.id);
     let (picture, clicked) = entry(ui, id, Role::Button, shown, &name);

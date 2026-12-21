@@ -1,11 +1,11 @@
 //! The member panel beside channels and the overview
 //! (components/MemberPanel.tsx, index.css `.member-panel`): the roles
 //! shown apart, then Online, Abwesend and Offline groups with counts, one
-//! row per member with presence, name in their style (GEL-82), the owner's
-//! crown, status line, voice line and voice state icons. In a limited
+//! row per member with presence, name in their style (GEL-82), server tag
+//! (GEL-98), the owner's crown, status line, voice line and voice state icons. In a limited
 //! channel only who sees it, under "Zugriff: {summary}" (GEL-99).
 
-use egui::{Id, Rect, Ui, Vec2, pos2};
+use egui::{Id, PointerButton, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::store::MemberHeading;
 use gelabber_client::{NameStyle, PresenceStatus};
 use gelabber_i18n::{members, roles};
@@ -15,6 +15,7 @@ use super::access::List;
 use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{hairline_h, hairline_v};
@@ -188,7 +189,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         let style = match own {
                             Some(u) => NameStyle::member(
                                 &gelabber_client::Member {
-                                    style: u.style,
+                                    // The tag comes with the member row.
+                                    style: gelabber_client::PersonStyle {
+                                        tag: m.style.tag.clone(),
+                                        ..u.style.clone()
+                                    },
                                     ..m.clone()
                                 },
                                 detail,
@@ -347,6 +352,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     } else {
                         members::row_profile_label(&e.shown)
                     };
+                    if let Some(tag) = &e.style.tag {
+                        label = format!("{label}, {}", members::tag_label(&tag.text));
+                    }
                     if e.deactivated {
                         label = format!("{label}, {}", members::deactivated());
                     }
@@ -436,18 +444,31 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let du_w = du.as_ref().map_or(0.0, Block::width);
                     // `.member-owner`: 4px gap, 14px.
                     let marks_w = styled.marks_width();
+                    let tag = e.style.tag.as_ref().map(|t| Chip::new(ui, t, chip::LINE));
+                    let tag_w = tag.as_ref().map_or(0.0, |t| 6.0 + t.width());
                     let crown_w = if e.owner { 4.0 + 14.0 } else { 0.0 };
                     let clock_w = if e.timeout.is_some() { 4.0 + 14.0 } else { 0.0 };
                     let name = styled.line(
                         ui,
                         &e.shown,
                         if offline { c.muted } else { c.text },
-                        text_right - text_left - du_w - marks_w - crown_w - clock_w,
+                        text_right - text_left - du_w - marks_w - tag_w - crown_w - clock_w,
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
                     let mut nx = text_left + name.width();
                     let mid = ty + 21.0 / 2.0;
                     nx += styled.paint_marks(ui, Id::unique(("member-name", e.id)), nx, mid);
+                    if let Some(tag) = tag {
+                        // Hover only: a click there is the row's, whose
+                        // label names the tag, and opens the listing in
+                        // place of the profile.
+                        let id = Id::unique(("member-tag", server, e.id));
+                        let chip = tag.show(ui, id, pos2(nx + 6.0, mid), Sense::hover());
+                        if chip.contains_pointer() && response.clicked_by(PointerButton::Primary) {
+                            super::overlays::open_listing(ui.ctx(), tag.server());
+                        }
+                        nx += tag_w;
+                    }
                     if e.owner {
                         let crown =
                             Rect::from_min_size(pos2(nx + 4.0, mid - 7.0), Vec2::splat(14.0));
