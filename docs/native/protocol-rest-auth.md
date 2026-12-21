@@ -473,7 +473,7 @@ All card keys are always present (serialised `null` when unset). Key order on th
 |---|---|---|---|---|
 | `GET /api/me` | after a (re)connect of the gateway (v0.29, GEL-111); else the session payload is used | — | `200 User` | 401 |
 | `PATCH /api/me` | `session.ts:425` | any subset of `{name, username, username_chosen, avatar_url, bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color}` (all `Option<String>`, `profile.rs:26-39`). Absent or `null` = unchanged; `""` = clear (not allowed for `name` and `username`). `username_chosen: true` keeps a generated username, `false` does nothing. | `200 User` (fresh row). Empty/no-op patch returns current user. | `422` codes: name required/too_long/invalid; username as in §3.1a; avatar_url too_long(>2048)/invalid(not `https://host…`)/stale (an `/api/avatars/…` URL other than the current one); bio/pronouns/status_text too_long/invalid (control or bidi chars U+202A–202E, U+2066–2069); colours invalid; banner_url invalid/stale (only `""` or the current value accepted); avatar_decoration invalid; name_font/name_color invalid (v0.29). `409 username_change_limit`: nothing of the patch is saved. `401` if the row vanished. |
-| `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile`; v0.28 (GEL-320) with `can_message: bool` and `can_friend: bool` for the viewer (§5.6) | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
+| `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile`; v0.28 (GEL-320) with `can_message: bool` and `can_friend: bool` for the viewer (§5.6); v0.29 (GEL-102) with `friends_since: ts\|null`, `mutual_servers` and `mutual_friends` (§5.7) | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
 | `PUT /api/me/avatar` | `session.ts:450,460` | raw image bytes; web sends 256×256 WebP (quality 0.85), else JPEG 0.85 or PNG (`web/src/auth/avatarImage.ts:2-15,87-114`); `Content-Type` = blob type, server ignores it and sniffs | `200 User` with new `avatar_url` | `400 bad_request` not PNG/JPEG/WebP/GIF or declared size > 256×256; body > 512 KiB → 413 (plain text). v0.29 (GEL-330): a GIF or animated WebP is stored as it is when its headers prove it square, ≤ 512×512, ≤ 200 frames and ≤ 2 MiB (else `400`, over 2 MiB `413`); the server stores a 256×256 PNG of its first frame as the still and answers a URL whose file is a version-8 UUID; a one-frame GIF becomes a still. A second animated upload of the same account while one is decoded: `429 rate_limited`. A v0.28 server takes no GIF (clients send the first frame, remove in v0.30). `429` up bucket / `quota_exceeded`; not optimistic |
 | `GET /api/me/avatars` | `profile/queries.ts` (v0.29, GEL-332) | — | `200 [ {file, url, replaced_at} ]` (an animated one's `file` is a version-8 UUID, v0.29): the uploaded avatars the person replaced, newest first, at most 6. Replacing an upload by an upload, a recent one or a link keeps it here; clearing the avatar deletes it | `401`; a v0.28 server answers `404` (desktop hides the list, remove in v0.30) |
 | `PUT /api/me/avatar/{file}` | `session.ts` `chooseRecentAvatar` (v0.29) | no body | `200 User`; the recent one is current again, the replaced upload joins the list. No upload quota, not in the `up` bucket | `404` when `{file}` is not in the caller's list |
@@ -481,7 +481,7 @@ All card keys are always present (serialised `null` when unset). Key order on th
 | `PUT /api/me/banner` | `session.ts:455` | raw bytes, web 960×320 WebP/JPEG | `200 User` with new `banner_url` | as avatar, max 960×320, body ≤ 1 MiB |
 | `GET /api/avatars/{user}/{file}` | `<img src>` | cookie | `200` image bytes; `Content-Type` sniffed (`image/png|jpeg|webp`), `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` (`avatars.rs:327-363`) | `401` without session; `404` unknown/oversized. Any signed-in user may load someone's current avatar; v0.29 (GEL-332): a recent (replaced) one only its owner, others get `404`. |
 | `GET /api/avatars/{user}/{file}/animated` | `<img src>`, desktop image cache (v0.29, GEL-330) | cookie | `200` the animated GIF or WebP, same headers and visibility as the still | `404` when `{file}` is not a version-8 UUID, unknown or oversized (> 512×512) |
-| `GET /api/banners/{user}/{file}` | `<img src>` | cookie | same headers | `404` unless the card is visible to the viewer (same rule as `/api/users/{id}`) |
+| `GET /api/banners/{user}/{file}` | `<img src>` | cookie | same headers | `404` unless the viewer reads the whole card (§5.7) |
 | `GET /api/me/presence` | `presence/mode.ts` (`getPresenceMode`) | — | `200 {"mode":"auto"\|"idle"\|"dnd"\|"invisible","until":"<RFC 3339>"\|null}`; a mode whose end passed reads `auto` | `401 unauthenticated` |
 | `PUT /api/me/presence` | `presence/mode.ts` (`setPresenceMode`, account menu) | `{"mode":"dnd","duration":"15m"\|"1h"\|"3h"\|"8h"\|"24h"\|"3d"\|"forever"}`; `duration` defaults to `forever`, `auto` ignores it | `200` as GET; every socket of the account gets `{"op":"pm",…}`, other members see `i`/`d`/offline (protocol-gateway §6.1) | `422 validation_failed` with `fields.mode` `required` \| `invalid`, `fields.duration` `invalid`; `401 unauthenticated`; `403 csrf_invalid` |
 | `PUT /api/me/locale` | `pages/AppearanceSettings.tsx` (Sprache) | `{"locale":"en"}` | `200 {"locale":"en"}`; every socket of the account gets `{"op":"lc","l":"en"}` (protocol-gateway §3). Push titles and account mail follow from the next one on | `422 validation_failed` with `fields.locale` `required` (missing or `null`) \| `invalid`; `401 unauthenticated` (also if the row vanished); `403 csrf_invalid` |
@@ -572,6 +572,7 @@ account.json                                { id, email, name, username (v0.22),
                                               blocks: [ {id, name, avatar_url, created_at} ],            v0.11, newest first
                                               nicknames: [ {id, name, nickname, updated_at} ],           v0.28, oldest change first
                                               message_requests: bool,                                    v0.28 (GEL-320), §5.6
+                                              card_friends_only: bool,                                   v0.29 (GEL-102), §5.6
                                               friend_requests_from: "everyone" | "servers" | "code" | "none",   v0.28 (GEL-320), §5.6
                                               gif_favourites: [ {gif, created_at} ] }                    v0.23
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
@@ -1059,7 +1060,7 @@ A nickname stays when the friendship ends, until its owner removes it, and goes 
 
 ### 5.6 Who may send requests (v0.28, GEL-320, `backend/api/src/privacy.rs`)
 
-`Privacy`: `{"message_requests": bool, "friend_requests": "everyone"|"servers"|"code"|"none"}`, by default `true` and `"everyone"`, the rules from before.
+`Privacy`: `{"message_requests": bool, "friend_requests": "everyone"|"servers"|"code"|"none", "card_friends_only": bool}`, by default `true`, `"everyone"` and `false`, the rules from before. `card_friends_only` (v0.29, GEL-102) is about the profile card, not requests: §5.7.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
@@ -1071,7 +1072,21 @@ A nickname stays when the friendship ends, until its owner removes it, and goes 
 - A sender refused by either setting hears what a stranger or an unknown person hears, never the setting.
 - A change goes to the account's sockets as `{"op":"pv"}` (protocol-gateway §3), which read `GET /api/privacy` again.
 - `GET /api/users/{id}` (§3.2) carries for the viewer: `can_message`, `true` when `POST /api/dms` would not refuse them as a stranger (a DM between the two exists; or they are friends; or they share a server and the person takes message requests; or a pause covers each shared server, which answers `dms_paused` itself), `false` for oneself, a block either way and a deactivated account. `can_friend`, `true` when a friend request by `user_id` would not be refused as unknown, blocked, deactivated or already friends: either one has a request pending to the other, or the person's `friend_requests` admits a request by profile. Clients hide "Nachricht senden" and "Freund hinzufügen" while it is `false`.
-- A server before v0.28 answers `404` for `GET /api/privacy` and sends neither profile field: clients then hide the settings and offer both buttons as before.
+- A server before v0.28 answers `404` for `GET /api/privacy` and sends neither profile field: clients then hide the settings and offer both buttons as before. A v0.28 server sends no `card_friends_only`: the desktop app leaves the switch out (remove in v0.30).
+
+### 5.7 Who reads the whole card, and what a profile shows as shared (v0.29, GEL-102, `backend/api/src/auth/user.rs`, `mutual.rs`)
+
+Someone who may see a person's card (§3.2, `GET /api/users/{id}`) reads it whole unless the person blocks them (GEL-316), or keeps it to friends (`card_friends_only: true`) and they are no friend. Everyone else reads it reduced: `bio`, `pronouns`, `status_text`, `status_emoji`, `accent_color`, `banner_color` and `banner_url` are `null`. Name, username, picture, avatar decoration, name style, roles, join date, `created_at` and the presence stay; a block hides the presence too. The person always reads their own card whole.
+
+One rule (`card_whole!`) and one list of the fields that stay (`ProfileCard::reduced`) serve every answer that carries card fields: `GET /api/users/{id}`, the banner download, member rows, the friend list, DMs and message requests, a report's copy of the profile, and on the gateway server events and `pf` (protocol-gateway §6.1). Clients of any version get the reduced card. Starting or ending a friendship and switching the setting send the card again to those it changes for.
+
+`GET /api/users/{id}` carries for a viewer who reads the whole card:
+
+- `friends_since`: since when the two are friends, `null` when they are not.
+- `mutual_servers`: `{"items": [{"id", "name", "icon_url": string|null}], "more": int}`, the servers both are members of.
+- `mutual_friends`: `{"items": [{"id", "name", "username", "avatar_url", "name_font", "name_color"}], "more": int}`, the viewer's friends who are the person's friends too. Someone deleted or deactivated is left out, and anyone who blocks the viewer or the person or is blocked by either.
+
+`items` holds the first 20 by name, `more` how many come after them. For a reduced card and for oneself both lists are empty and `friends_since` is `null`. A v0.28 server sends none of the three (remove in v0.30).
 
 ## 6. Messages (`backend/api/src/messages/mod.rs`; web `web/src/messages/api.ts`, `types.ts`)
 

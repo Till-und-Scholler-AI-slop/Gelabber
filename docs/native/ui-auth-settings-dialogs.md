@@ -757,17 +757,19 @@ Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
 
 ### 8.2 UserProfileDialog (DM peer) (`components/UserProfileDialog.tsx:11-36`)
 
-Modal **"Profil von {name}"** (448; card 398px wide); body `.member-profile` column gap 22: card, the person's voice channel (v0.26, GEL-241), actions (flex wrap gap 12) ghost **"Schließen"**.
+Modal **"Profil von {name}"** (448; card 398px wide); body `.member-profile` column gap 22: card, the details of §8.3, 2 with **"Konto erstellt"** and, for a friend, **"Befreundet seit"** (v0.29, GEL-102), the person's voice channel (v0.26, GEL-241), what both share, actions (flex wrap gap 12) ghost **"Schließen"**.
 
 The voice channel is the row of §8.3, 3 with the server's name after it, "In {channel} · {server}" / "Live in {channel} · {server}". One line at most: the channel they are live in, otherwise the first in the order of the server list. Only servers both share and channels the viewer may see count, since the gateway tells of no others; nothing for someone the viewer blocks.
+
+What both share (v0.29, GEL-102, `components/ProfileShared.tsx`, desktop `shell/overlays/shared.rs`): **"Gemeinsame Server"**, then **"Gemeinsame Freunde"**, each left out when it is empty. Heading 13px muted, 8 under it the entries, wrapping with gap 8: height 40, border 1, radius 9, padding 5/11/5/5, a 28px picture (server radius sm, friend round), gap 8, the name 14px on one line, hover bg hover. After more than 20: 13px muted **"und {n} weitere"**. A server opens at the channel last open there, or at its overview while someone is in voice there; a friend opens their own profile. Both close the dialog, the profile column (GEL-324) stays.
 
 ### 8.3 MemberProfileDialog (`components/MemberProfileDialog.tsx:19-154`, `overview.css:249-305`)
 
 Modal title **"Dein Profil"** (self) or **"Profil von {name}"**. Body column gap 22:
 1. ProfileCardView with presence.
-2. Details `dl` grid gap 12; rows flex baseline space-between gap 20; dt 13px muted, dd 14px right-aligned: **"Server"** {name}; **"Mitgliedschaft"** "Inhaber"/"Mitglied"; **"Dabei seit"** `dd.mm.yyyy` (de-DE medium).
+2. Details `dl` grid gap 12; rows flex baseline space-between gap 20; dt 13px muted, dd 14px right-aligned: **"Server"** {name}; **"Mitgliedschaft"** "Inhaber"/"Mitglied"; **"Dabei seit"** `dd.mm.yyyy` (de-DE medium); then the roles, **"Konto erstellt"** and, for a friend, **"Befreundet seit"** (v0.29, GEL-102).
 3. If in voice: link (flex gap 10, accent-text) `SpeakerIcon 20` "In {channel}". While they are live there (GEL-234): `LiveIcon 20` "Live in {channel}", and 16 after it the small secondary button "Zuschauen" / "Zum Kanal" (ui-voice §8), which joins and watches and closes the dialog; missing for oneself, without `join_voice` and while their Live already plays. Without a Live (v0.26, GEL-241) the button is "Beitreten", in another call "Hierher wechseln"; missing for oneself, without `join_voice` and in the same call. No row for someone the viewer blocks (`components/ProfilePlace.tsx`).
-4. If in your call: per-user volume control (voice spec).
+4. If in your call: per-user volume control (voice spec). Then what both share, as in §8.2.
 5. Actions flex wrap gap 12: `.lr-primary` (inline-flex gap 10, padding 12/18, radius **9**, 650 14px, accent bg/ink, hover brightness 1.08, disabled opacity .55): self → **"Profil bearbeiten"**; others → `ChatIcon 19` **"Nachricht senden"** (pending "Unterhaltung wird geöffnet…"); with `manage_messages` or `moderate_members`, self included (v0.24, GEL-144), secondary **"Nachrichten von {name}"**: opens the server's search with `from:{username}` in the channel last open there; then ghost **"Schließen"**.
 6. Moderation disclosure (managers, not owner/self) (`components/MemberActions.tsx:62-86`, `memberActions.css:2-40`): padding-top 12, border-top 1; summary min-height 32, caps 11px muted **"MODERATION"** + `ChevronIcon 14` (margin-left 4, rotated 180° open), hover text; actions margin-top 8 flex gap 8: sm danger-outline **"Vom Server entfernen"**, sm danger **"Sperren"**.
 
