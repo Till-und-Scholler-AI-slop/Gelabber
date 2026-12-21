@@ -19,3 +19,15 @@ export const acceptRequest = (id: string) =>
 
 export const declineRequest = (id: string) =>
   api<void>(`/dms/${id}/decline`, { method: "POST" });
+
+/** Pins the DM to the top of the signed-in user's list (GEL-282). */
+export const pinDm = (id: string) =>
+  api<DirectMessage>(`/dms/${id}/pin`, { method: "PUT" });
+
+export const unpinDm = (id: string) =>
+  api<DirectMessage>(`/dms/${id}/pin`, { method: "DELETE" });
+
+/** Takes the DM out of the signed-in user's list and reads it; `openDm`
+ *  brings it back (GEL-282). */
+export const closeDm = (id: string) =>
+  api<void>(`/dms/${id}/close`, { method: "POST" });

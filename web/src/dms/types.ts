@@ -27,6 +27,12 @@ export type DirectMessage = {
   /** The newest message the viewer can read here (GEL-279), absent when
    *  there is none. The list is ordered by its `created_at`, newest first. */
   last_message?: LastMessage;
+  /** While the viewer has it pinned (GEL-282): pinned DMs lead the list,
+   *  the most recently pinned first (queries.ts `inListOrder`). */
+  pinned_at?: string;
+  /** While the viewer has it closed (GEL-282). Only a DM read by id says
+   *  so: the list leaves closed ones out, and `POST /api/dms` reopens. */
+  closed_at?: string;
 };
 
 /** What a message is besides its text. One that is several is the first

@@ -2,7 +2,7 @@ import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { Badge as Pill } from "./ui/Badge.tsx";
 import { useBadge } from "../messages/useBadge.ts";
 import { useChannelMute } from "../messages/notificationSettings.ts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,11 +10,13 @@ import { createPortal } from "react-dom";
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { lastMessageTime, rowPreview } from "../dms/preview.ts";
+import { useCloseDm, usePinDm } from "../dms/queries.ts";
+import { dmEntries } from "../dms/rowMenu.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { formatTyping, presenceOf, usePresenceStore } from "../ws/live.ts";
-import { MoreIcon, PencilIcon, PlusIcon } from "./Icons.tsx";
+import { MoreIcon, PencilIcon, PinIcon, PlusIcon } from "./Icons.tsx";
 import { NewMessageDialog } from "./NewMessageDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { TypingDots } from "./TypingDots.tsx";
@@ -244,6 +246,12 @@ function DmRowText({ dm, name }: { dm: DirectMessage; name: string }) {
     <span className="dm-row-text">
       <span className="dm-row-heading">
         <span className="dm-row-name">{name}</span>
+        {dm.pinned_at ? (
+          <span className="dm-row-pin" title={t("row.pinned")}>
+            <PinIcon size={12} />
+            <span className="sr-only">{t("row.pinned")}</span>
+          </span>
+        ) : null}
         {at ? (
           <time className="dm-row-time" dateTime={at} title={formatFull(at)}>
             {lastMessageTime(at)}
@@ -281,8 +289,11 @@ export function DmRow({
   const badge = useBadge({ channelId: dm.id });
   // The open conversation shows its draft in the composer already.
   const draft = useHasDraft(useUserId(), dm.id) && !active;
-  // Its menu: mark read, mute, the notification dialog.
+  // Its menu: mark read, mute, the notification dialog; pin, close.
   const menu = useRowMenu();
+  const pin = usePinDm();
+  const close = useCloseDm();
+  const navigate = useNavigate();
   const roving = useRovingRow(true, tabStop, true);
   const coarse = useMediaQuery("(pointer: coarse)");
   const name = personName(dm.peer);
@@ -346,6 +357,13 @@ export function DmRow({
           }}
           anchor={menu.anchor}
           onClose={menu.close}
+          extra={dmEntries(dm, {
+            pin: (on) => pin.mutate({ id: dm.id, pin: on }),
+            close: () =>
+              void close(dm).then(() => {
+                if (active) void navigate({ to: "/d" });
+              }),
+          })}
         />
       ) : null}
     </div>

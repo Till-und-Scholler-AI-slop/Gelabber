@@ -32,6 +32,7 @@ vi.mock("../dms/queries.ts", async (importOriginal) => ({
   useDm: () => fixture.dm,
   useDms: () => fixture.dms,
   forgetDm: () => {},
+  useReopenClosedDm: () => {},
 }));
 
 // The pane is MessagePane's tests'; here, what the conversation hands it.

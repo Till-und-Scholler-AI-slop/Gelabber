@@ -20,7 +20,7 @@ import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
 import { useLastDm } from "../dms/lastDm.ts";
 import { isGoneError } from "../dms/open.ts";
 import { DmStart } from "../dms/DmStart.tsx";
-import { forgetDm, useDm, useDms } from "../dms/queries.ts";
+import { forgetDm, useDm, useDms, useReopenClosedDm } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { useTypingInput } from "../ws/useLive.ts";
@@ -59,6 +59,7 @@ export function DmChannelPage() {
   useEffect(() => {
     if (dm && userId) remember(userId, dm.id);
   }, [dm, remember, userId]);
+  useReopenClosedDm(dm);
 
   useEffect(() => {
     if (gone !== "lost") return;

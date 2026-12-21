@@ -21,11 +21,13 @@ import {
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
+  CloseIcon,
   EyeIcon,
   GearIcon,
   LinkIcon,
   PencilIcon,
   PhoneIcon,
+  PinIcon,
   PlusIcon,
   SmileIcon,
   TrashIcon,
@@ -59,6 +61,8 @@ const ICONS = {
   eye: EyeIcon,
   users: UsersIcon,
   "arrow-right": ArrowRightIcon,
+  pin: PinIcon,
+  close: CloseIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {

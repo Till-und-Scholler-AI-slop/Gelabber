@@ -1,12 +1,16 @@
 // GEL-279: the DM list follows the messages its conversations get, from the
-// events this viewer receives; the server orders it by the last message.
+// events this viewer receives; the server orders it by the last message,
+// after the pinned ones (GEL-282).
 
 import { QueryClient } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { takeStamp } from "../auth/scope.ts";
+import { useSession } from "../auth/store.ts";
 
 import { applyChannelEvent } from "../messages/queries.ts";
 import type { Message } from "../messages/types.ts";
-import { dmKeys } from "./queries.ts";
+import { cacheOpenedDm, dmKeys } from "./queries.ts";
 import type { DirectMessage, LastMessage } from "./types.ts";
 
 const USER = "u-ada";
@@ -142,5 +146,65 @@ describe("the DM list on a delete", () => {
     event("d", "dm-b", "m-older");
     event("d", "channel-1", "m-a");
     expect(stale()).toBe(false);
+  });
+});
+
+// GEL-282: pinned conversations lead the list, the most recently pinned
+// first, wherever the client places a row itself.
+describe("the DM list with pinned conversations", () => {
+  const pinned = (dm: DirectMessage, at: string): DirectMessage => ({
+    ...dm,
+    pinned_at: at,
+  });
+  const ids = () => rows()?.map((dm) => dm.id);
+  // What the server answered to pin, unpin or `POST /api/dms`.
+  const answered = (dm: DirectMessage) =>
+    cacheOpenedDm(client, takeStamp(), dm);
+
+  afterEach(() => useSession.setState({ status: "unknown", user: null }));
+  beforeEach(() => {
+    useSession.setState({
+      status: "authenticated",
+      user: { id: USER, name: "Ada" } as never,
+    });
+    client.setQueryData<DirectMessage[]>(list, [
+      pinned(row("dm-c"), "2026-12-20T00:00:00Z"),
+      pinned(
+        row("dm-b", last("m-b", "2026-12-21T10:00:00Z")),
+        "2026-12-19T00:00:00Z",
+      ),
+      row("dm-a", last("m-a", "2026-12-21T11:00:00Z")),
+      row("dm-d", last("m-d", "2026-12-21T09:00:00Z")),
+    ]);
+  });
+
+  it("moves a conversation with a new message up only to below the pinned ones", () => {
+    event("c", "dm-d", "m-new", message("m-new", "dm-d"));
+    expect(ids()).toEqual(["dm-c", "dm-b", "dm-d", "dm-a"]);
+  });
+
+  it("keeps the pinned ones by when they were pinned on a new message", () => {
+    event("c", "dm-b", "m-new", message("m-new", "dm-b"));
+    expect(ids()).toEqual(["dm-c", "dm-b", "dm-a", "dm-d"]);
+  });
+
+  it("puts a newly pinned conversation first", () => {
+    answered(
+      pinned(
+        row("dm-d", last("m-d", "2026-12-21T09:00:00Z")),
+        "2026-12-21T12:00:00Z",
+      ),
+    );
+    expect(ids()).toEqual(["dm-d", "dm-c", "dm-b", "dm-a"]);
+  });
+
+  it("puts an unpinned conversation back by its last message", () => {
+    answered(row("dm-c"));
+    expect(ids()).toEqual(["dm-b", "dm-a", "dm-d", "dm-c"]);
+  });
+
+  it("puts a reopened conversation back in its place, not on top", () => {
+    answered(row("dm-e", last("m-e", "2026-12-21T10:30:00Z")));
+    expect(ids()).toEqual(["dm-c", "dm-b", "dm-a", "dm-e", "dm-d"]);
   });
 });
