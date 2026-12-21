@@ -19,6 +19,7 @@ import {
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { UserProfilePanel } from "../components/UserProfilePanel.tsx";
 import { WorkspaceDrawer } from "../components/WorkspaceNavigation.tsx";
+import { useOwnServerTag } from "../discover/serverTag.ts";
 import { personalStyles } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { PanePersonPlace, type PanePlace } from "../people/panePlace.ts";
@@ -207,9 +208,10 @@ function DmChat({
   );
 
   // Names take their own style here (GEL-82).
+  const ownTag = useOwnServerTag();
   const authorStyles = useMemo(
-    () => personalStyles([dm.peer, ...(me ? [me] : [])]),
-    [dm.peer, me],
+    () => personalStyles([dm.peer, ...(me ? [{ ...me, tag: ownTag }] : [])]),
+    [dm.peer, me, ownTag],
   );
 
   return (

@@ -22,6 +22,10 @@ export const members = defineCatalog(
     // The member list and the profile card of a deactivated account (GEL-287).
     deactivated: "Deaktiviert",
 
+    // The server tag after a name (GEL-98).
+    "tag.label": "Server-Tag {tag}",
+    "tag.title": "Server-Tag {tag}: Server ansehen",
+
     "card.away": "Abwesend",
     "card.dnd": "Nicht stören",
     "card.about": "Über mich",
@@ -127,6 +131,9 @@ export const members = defineCatalog(
     "row.aVoiceChannel": "a voice channel",
     "row.inVoice": "In a voice channel",
     deactivated: "Deactivated",
+
+    "tag.label": "server tag {tag}",
+    "tag.title": "Server tag {tag}: view server",
 
     "card.away": "Away",
     "card.dnd": "Do not disturb",

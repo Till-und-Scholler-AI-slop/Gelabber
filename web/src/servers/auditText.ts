@@ -139,6 +139,8 @@ const FIELDS: Record<string, Field> = {
   description: { label: "audit.field.description" },
   language: { label: "audit.field.language" },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
+  tag: { label: "audit.field.tag" },
+  tag_emoji: { label: "audit.field.tagEmoji" },
   mention_limit: { label: "audit.field.mentionLimit" },
   blocked_name_words: { label: "audit.field.blockedNameWords", show: "set" },
   wait_minutes: {

@@ -245,6 +245,9 @@ export type ListingReportSnapshot = {
   /** An ISO 639-1 code from the directory's list. */
   language: string;
   join_mode: "open" | "request";
+  /** The server tag (GEL-98); reports from before it have none. */
+  tag?: string | null;
+  tag_emoji?: string | null;
 };
 
 /** A message as it was when reported, kept after an edit or deletion. */

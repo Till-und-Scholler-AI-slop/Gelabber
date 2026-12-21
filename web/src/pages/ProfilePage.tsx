@@ -2,6 +2,7 @@ import { useSession } from "../auth/session.ts";
 import { BadgeOverview } from "../components/ProfileBadges.tsx";
 import { FriendCodeCard } from "../friends/FriendCodeCard.tsx";
 import { ProfileForm } from "./ProfileForm.tsx";
+import { ServerTagSetting } from "./ServerTagSetting.tsx";
 import "./settings.css";
 
 /**
@@ -16,6 +17,7 @@ export function ProfileArea() {
   return (
     <>
       <ProfileForm key={user.id} user={user} />
+      <ServerTagSetting />
       <FriendCodeCard />
       <BadgeOverview />
     </>

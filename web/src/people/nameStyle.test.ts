@@ -128,6 +128,20 @@ describe("nameStyle (GEL-321, GEL-82)", () => {
   });
 });
 
+describe("the server tag (GEL-98)", () => {
+  const film = { server_id: "s-film", text: "FILM", emoji: null };
+
+  it("goes with the name, also of someone offline", () => {
+    expect(nameStyle({ tag: film }).tag).toEqual(film);
+    expect(nameStyle({ tag: film }, null, { offline: true }).tag).toEqual(film);
+    expect(nameStyle({ tag: null }).tag).toBeUndefined();
+  });
+
+  it("is none for a shape this client cannot show", () => {
+    expect(nameStyle({ tag: { text: "FILM" } as never }).tag).toBeUndefined();
+  });
+});
+
 describe("personalStyles", () => {
   it("styles each person by id, without roles", () => {
     const styles = personalStyles([

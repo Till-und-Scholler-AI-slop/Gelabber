@@ -137,6 +137,17 @@ export const settings = defineCatalog(
     "profile.animated.offer":
       "Du kannst stattdessen sein erstes Bild zuschneiden und verwenden.",
     "profile.animated.firstFrame": "Erstes Bild verwenden",
+    // pages/ServerTagSetting.tsx (GEL-98)
+    "profile.tag.title": "Server-Tag",
+    "profile.tag.label": "Tag hinter deinem Namen",
+    "profile.tag.hint":
+      "Es steht in Nachrichten, in der Mitgliederliste und in deinem Profil. Alle, die deinen Namen dort sehen, sehen damit auch, dass du zu diesem Server gehörst.",
+    "profile.tag.none": "Kein Tag",
+    "profile.tag.option": "{tag} · {server}",
+    "profile.tag.hidden": "Zurzeit nicht sichtbar",
+    "profile.tag.hiddenHint":
+      "Der Server deines Tags steht gerade nicht im Verzeichnis oder hat kein Tag mehr. Das Tag erscheint wieder, sobald sich das ändert.",
+    "profile.tag.failed": "Die Auswahl konnte nicht gespeichert werden.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
     // The address stays masked until "Anzeigen" (GEL-273).
@@ -501,6 +512,16 @@ export const settings = defineCatalog(
       "Animated profile pictures must be square and at most {side} × {side} pixels, {megabytes} MB and {frames} frames. This one isn’t.",
     "profile.animated.offer": "You can crop and use its first frame instead.",
     "profile.animated.firstFrame": "Use first frame",
+    "profile.tag.title": "Server tag",
+    "profile.tag.label": "Tag after your name",
+    "profile.tag.hint":
+      "It shows in messages, in the member list and on your profile. Everyone who sees your name there also sees that you belong to this server.",
+    "profile.tag.none": "No tag",
+    "profile.tag.option": "{tag} · {server}",
+    "profile.tag.hidden": "Not visible at the moment",
+    "profile.tag.hiddenHint":
+      "The server of your tag is not in the directory at the moment or no longer has a tag. Your tag shows again once that changes.",
+    "profile.tag.failed": "The choice couldn’t be saved.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
     "security.email.show": "Show",

@@ -386,6 +386,20 @@ describe("an audit entry's text", () => {
     expect(
       auditText(
         entry({
+          action: "server.listing",
+          changes: {
+            tag: { old: null, new: "FILM" },
+            tag_emoji: { old: null, new: "🎬" },
+          },
+        }),
+      ).changes,
+    ).toEqual([
+      "Server-Tag: keine → FILM",
+      "Emoji des Server-Tags: keine → 🎬",
+    ]);
+    expect(
+      auditText(
+        entry({
           action: "role.reorder",
           changes: { order: { old: ["A", "B"], new: ["B", "A"] } },
         }),

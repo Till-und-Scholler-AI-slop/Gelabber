@@ -17,6 +17,14 @@
 .server-directory-modes legend {
   margin-bottom: 8px;
 }
+.server-directory-tag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.server-directory-tag > .ui-field {
+  width: 10ch;
+}
 .server-directory-preview {
   display: flex;
   flex-direction: column;

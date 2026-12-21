@@ -155,6 +155,8 @@ export const auth = defineCatalog(
     "fieldLabel.avatarDecoration": "Avatar-Rahmen",
     "fieldLabel.nameFont": "Schrift des Namens",
     "fieldLabel.nameColor": "Farbe des Namens",
+    "fieldLabel.tag": "Server-Tag",
+    "fieldLabel.tagEmoji": "Emoji des Server-Tags",
     "fieldLabel.kind": "Kanaltyp",
     "fieldLabel.categoryId": "Kategorie",
     "fieldLabel.memberPermissions": "Rechte",
@@ -680,6 +682,8 @@ export const auth = defineCatalog(
     "fieldLabel.avatarDecoration": "Avatar frame",
     "fieldLabel.nameFont": "Name font",
     "fieldLabel.nameColor": "Name colour",
+    "fieldLabel.tag": "Server tag",
+    "fieldLabel.tagEmoji": "Server tag emoji",
     "fieldLabel.kind": "Channel type",
     "fieldLabel.categoryId": "Category",
     "fieldLabel.memberPermissions": "Permissions",
@@ -790,7 +794,8 @@ export const auth = defineCatalog(
     "fieldError.wordInvalid": "A word contains characters that aren’t allowed.",
     "fieldError.untilInvalid": "Not a valid time.",
     "fieldError.statusEmojiInvalid": "Choose an emoji from the list.",
-    "fieldError.statusUntilInvalid": "The status must end within the next 7 days.",
+    "fieldError.statusUntilInvalid":
+      "The status must end within the next 7 days.",
     "fieldError.untilPast": "The end has to be in the future.",
     "fieldError.nameReserved":
       "Names ending in “(Operator)” are reserved for the operators.",

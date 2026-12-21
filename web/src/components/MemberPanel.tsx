@@ -39,6 +39,7 @@ import {
 import { toggleMemberPanel, useMemberPanelHidden } from "./memberPanelState.ts";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
+import { ServerTagChip } from "./ServerTagChip.tsx";
 import { StyledName } from "./StyledName.tsx";
 import {
   LIST_ROW,
@@ -441,8 +442,10 @@ function MemberRow({
   const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
     name,
   });
+  const style = nameStyle(member, server, { offline: status === "x" });
   const deactivated = listed.deactivated ? t("deactivated") : null;
-  const label = [profileLabel, deactivated, timeoutMark]
+  const tagLabel = style.tag ? t("tag.label", { tag: style.tag.text }) : null;
+  const label = [profileLabel, tagLabel, deactivated, timeoutMark]
     .filter(Boolean)
     .join(", ");
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
@@ -474,11 +477,8 @@ function MemberRow({
         />
         <span className="member-description">
           <strong>
-            <StyledName
-              style={nameStyle(member, server, { offline: status === "x" })}
-            >
-              {name}
-            </StyledName>
+            <StyledName style={style}>{name}</StyledName>
+            {style.tag ? <ServerTagChip tag={style.tag} inside /> : null}
             {owner && (
               <span className="member-owner" title={tr("owner")}>
                 <CrownIcon size={14} />

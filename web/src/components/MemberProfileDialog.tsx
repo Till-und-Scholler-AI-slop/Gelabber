@@ -139,7 +139,12 @@ export function MemberProfileDialog({
             person={person}
             shownName={shown !== person.name ? shown : undefined}
             nameStyle={nameStyle(
-              { ...person, role_ids: member.role_ids },
+              // The session has no tag; your member row does.
+              {
+                ...person,
+                role_ids: member.role_ids,
+                ...(self ? { tag: member.tag } : {}),
+              },
               server,
             )}
             presence={presence}
@@ -152,6 +157,7 @@ export function MemberProfileDialog({
               },
               serverNow(),
             )}
+            onLeave={close}
           />
           <dl className="member-profile__details">
             <div>

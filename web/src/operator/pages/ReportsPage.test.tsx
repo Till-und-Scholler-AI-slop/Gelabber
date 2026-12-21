@@ -8,6 +8,7 @@ import { setLocale } from "../../i18n/locale.ts";
 import type { MenuEntry } from "../../components/rowMenuEntries.ts";
 import type {
   AccountReport,
+  ListingReportSnapshot,
   MessageReport,
   OperatorOverview,
   Report,
@@ -293,7 +294,10 @@ describe("Meldungen page", () => {
 
   it("shows the listing as it was when reported", () => {
     const at = "2026-11-03T18:05:00Z";
-    const listing = (join_mode: "open" | "request") =>
+    const listing = (
+      join_mode: "open" | "request",
+      tag: Partial<ListingReportSnapshot> = {},
+    ) =>
       text(
         renderToStaticMarkup(
           <ListingSnapshot
@@ -303,6 +307,7 @@ describe("Meldungen page", () => {
               description: "Jeden Freitag ein Film.\nPopcorn mitbringen.",
               language: "de",
               join_mode,
+              ...tag,
             }}
             reportedAt={at}
           />,
@@ -312,6 +317,13 @@ describe("Meldungen page", () => {
       /^Verzeichniseintrag zur Zeit der Meldung \(03\.11\.2026, \d\d:05\) Name Filmclub Beschreibung Jeden Freitag ein Film\. Popcorn mitbringen\. Sprache Deutsch Beitritt Offen$/,
     );
     expect(listing("request")).toContain("Beitritt Auf Anfrage");
+    // Reports from before server tags (GEL-98) say nothing of one.
+    expect(listing("open", { tag: "FILM", tag_emoji: "🎬" })).toMatch(
+      /Beitritt Offen Server-Tag 🎬 FILM$/,
+    );
+    expect(listing("open", { tag: null, tag_emoji: null })).toMatch(
+      /Beitritt Offen$/,
+    );
     setLocale("en", { persist: false });
     expect(listing("request")).toMatch(
       /^Directory listing at the time of the report \(3 Nov 2026, \d\d:05\) Name Filmclub Description .* Language German Joining On request$/,

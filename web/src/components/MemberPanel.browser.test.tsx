@@ -3,11 +3,12 @@
 // where the theme reads it as text, else the role's dot follows the name.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
 import { formatUntil } from "../i18n/format.ts";
+import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { contrast, derivedColors, ROLE_HEX } from "../theme/model.ts";
 import { BUILTIN_THEMES } from "../theme/presets.ts";
@@ -88,13 +89,37 @@ const nameOf = (name: string) =>
     .element()
     .querySelector<HTMLElement>(`[aria-label^="Profil von ${name}"] strong`)!;
 
-afterEach(() => resetLiveStores());
+afterEach(() => {
+  resetLiveStores();
+  closeListingCard();
+});
 
 it("says a member's username on hover (GEL-269)", async () => {
   await show([member("Ada")], []);
   await expect
     .element(page.getByRole("button", { name: "Profil von Ada, Inhaber" }))
     .toHaveAttribute("title", "Profil von Ada, Inhaber · @ada");
+});
+
+// GEL-98: the tag is part of the row's name; a click on it opens the
+// server's listing card in place of the profile.
+it("shows a member's server tag, which opens its server", async () => {
+  const tag = { server_id: "s-film", text: "FILM", emoji: "🎬" };
+  await show([{ ...member("Ada"), tag }, member("Bob")], []);
+  const chip = page.getByTitle("Server-Tag FILM: Server ansehen");
+  await expect.element(chip).toHaveTextContent("🎬FILM");
+  expect(chip.elements()).toHaveLength(1);
+  await expect
+    .element(
+      page.getByRole("button", {
+        name: "Profil von Ada, Inhaber, Server-Tag FILM",
+      }),
+    )
+    .toBeVisible();
+
+  await userEvent.click(chip);
+  expect(useListingCardTarget.getState().serverId).toBe("s-film");
+  expect(page.getByRole("dialog").elements()).toHaveLength(0);
 });
 
 // GEL-111: a row's dot shows the member's own presence, not the group's,

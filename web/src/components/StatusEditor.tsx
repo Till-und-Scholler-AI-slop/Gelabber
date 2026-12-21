@@ -11,12 +11,8 @@ import {
   type StatusDraft,
   type StatusEnd,
 } from "../profile/status.ts";
-import { SmileIcon } from "./Icons.tsx";
-import { Modal } from "./Modal.tsx";
 import { MUTES } from "./notificationActions.ts";
-import { EmojiPickerLoader } from "./ReactionBar.tsx";
-import { NO_SERVER_EMOJI, ServerEmojiContext } from "./serverEmojiContext.ts";
-import { Button } from "./ui/Button.tsx";
+import { StandardEmojiButton } from "./StandardEmojiButton.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { Input } from "./ui/Input.tsx";
 import { Select } from "./ui/Select.tsx";
@@ -59,7 +55,6 @@ export function StatusEditor({
   action?: ReactNode;
 }) {
   const t = useT(shell);
-  const [picking, setPicking] = useState(false);
   const textError = errors.status_text ?? errors.status_emoji;
   const endId = `${id}-end`;
   // Taken when the editor opens, like the draft it edits.
@@ -86,24 +81,11 @@ export function StatusEditor({
         {label}
       </label>
       <div className="status-editor__text">
-        <button
-          type="button"
-          className="status-editor__emoji"
-          aria-haspopup="dialog"
-          aria-label={
-            value.emoji
-              ? t("status.emoji.change", { emoji: value.emoji })
-              : t("status.emoji")
-          }
-          title={t("status.emoji")}
-          onClick={() => setPicking(true)}
-        >
-          {value.emoji ? (
-            <span aria-hidden="true">{value.emoji}</span>
-          ) : (
-            <SmileIcon size={18} />
-          )}
-        </button>
+        <StandardEmojiButton
+          title={t("status.emoji.title")}
+          value={value.emoji}
+          onChange={(emoji) => onChange({ ...value, emoji })}
+        />
         <Input
           id={id}
           value={value.text}
@@ -148,38 +130,6 @@ export function StatusEditor({
           {errors.status_until}
         </p>
       ) : null}
-      <Modal
-        open={picking}
-        onClose={() => setPicking(false)}
-        title={t("status.emoji.title")}
-        wide
-        footer={
-          value.emoji ? (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                onChange({ ...value, emoji: "" });
-                setPicking(false);
-              }}
-            >
-              {t("status.emoji.remove")}
-            </Button>
-          ) : undefined
-        }
-      >
-        {picking ? (
-          // The standard set only: a status is seen outside any server.
-          <ServerEmojiContext.Provider value={NO_SERVER_EMOJI}>
-            <EmojiPickerLoader
-              marked={value.emoji ? new Set([value.emoji]) : undefined}
-              onSelect={(emoji) => {
-                onChange({ ...value, emoji });
-                setPicking(false);
-              }}
-            />
-          </ServerEmojiContext.Provider>
-        ) : null}
-      </Modal>
     </div>
   );
 }

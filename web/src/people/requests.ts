@@ -35,6 +35,18 @@ export const openProfile = (target: FriendPerson) =>
 
 export const closeProfile = () => useProfileTarget.setState({ target: null });
 
+/** Whose listing card `ListingCardHost` shows: the server of a clicked
+ * server tag (GEL-98). */
+export const useListingCardTarget = create<{ serverId: string | null }>(() => ({
+  serverId: null,
+}));
+
+export const openListingCard = (serverId: string) =>
+  useListingCardTarget.setState({ serverId });
+
+export const closeListingCard = () =>
+  useListingCardTarget.setState({ serverId: null });
+
 /** A moderator's action on a member that asks first: `ModerationHost`
  * asks the member profile's questions. */
 export type ModerationRequest = {

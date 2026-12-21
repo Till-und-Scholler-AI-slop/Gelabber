@@ -14,10 +14,12 @@ import { useProfileWrites } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
 import type { AvatarDecoration, NameFont } from "../auth/types.ts";
 import { isDecoration } from "../components/profileStyle.ts";
+import { directoryKeys } from "../discover/queries.ts";
 import { applyPeerProfile } from "../dms/queries.ts";
 import { applyFriendProfile } from "../friends/queries.ts";
 import { applyAuthorProfile } from "../messages/queries.ts";
 import { nameFont } from "../people/nameStyle.ts";
+import { serverTag, type ServerTag } from "../people/serverTag.ts";
 import { paletteColor } from "../servers/roles.ts";
 import { applyMemberProfile, serverKeys } from "../servers/queries.ts";
 import type { PaletteColor } from "../servers/types.ts";
@@ -36,11 +38,13 @@ export type ProfileChange = {
   /** Absent from a v0.28 server: none (remove in v0.30). */
   name_font: NameFont | null;
   name_color: PaletteColor | null;
+  /** The server tag they wear (GEL-98). */
+  tag: ServerTag | null;
 };
 
 /** The profile a frame carries, or `null` (reported once) for a shape this
- * client cannot show. A decoration, font or colour it does not know shows
- * as none. */
+ * client cannot show. A decoration, font, colour or tag it does not know
+ * shows as none. */
 export function parseProfileChange(raw: unknown): ProfileChange | null {
   if (
     !record(raw) ||
@@ -72,6 +76,7 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
       : null,
     name_font: nameFont(raw.name_font as string | null | undefined),
     name_color: paletteColor(raw.name_color as string | null | undefined),
+    tag: serverTag(raw.tag),
   };
 }
 
@@ -113,7 +118,14 @@ export function applyProfileFrame(
   const profile = parseProfileChange(frame.p);
   if (!profile) return;
   applyProfileChanged(client, userId, generation, profile);
-  if (frame.u === null || text(frame.u)) applyOwnProfile(profile, frame.u);
+  if (frame.u === null || text(frame.u)) {
+    applyOwnProfile(profile, frame.u);
+    // Your own tag may have changed: chosen on another device, or changed
+    // or hidden by its server.
+    void client.invalidateQueries({
+      queryKey: directoryKeys.tag(userId, generation),
+    });
+  }
 }
 
 /** Your own account after an edit on any device or the end of its status

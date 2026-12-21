@@ -473,6 +473,8 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Beschreibung",
     "audit.field.language": "Sprache",
     "audit.field.joinMode": "Beitritt",
+    "audit.field.tag": "Server-Tag",
+    "audit.field.tagEmoji": "Emoji des Server-Tags",
     "audit.field.mentionLimit": "Erwähnungen pro Nachricht",
     "audit.field.blockedNameWords": "Gesperrte Wörter in Namen",
     "audit.field.waitMinutes": "Wartezeit für neue Mitglieder",
@@ -517,6 +519,15 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "Auf Anfrage",
     "directory.joinRequestHint":
       "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an.",
+    // The server tag (GEL-98), offered while the server is listed.
+    "directory.tag": "Server-Tag",
+    "directory.tagHint":
+      "2 bis 4 Buchstaben oder Ziffern. Mitglieder können das Tag hinter ihrem Namen zeigen. Leer: kein Tag.",
+    "directory.tagEmoji": "Emoji für das Server-Tag",
+    "directory.tagRequired":
+      "Ein Emoji allein reicht nicht. Bitte 2 bis 4 Buchstaben oder Ziffern eingeben.",
+    "directory.tagInvalid":
+      "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen.",
     "directory.preview": "Vorschau",
     "directory.saving": "Speichert…",
     "directory.unchanged": "Keine Änderungen.",
@@ -998,6 +1009,8 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Description",
     "audit.field.language": "Language",
     "audit.field.joinMode": "Joining",
+    "audit.field.tag": "Server tag",
+    "audit.field.tagEmoji": "Server tag emoji",
     "audit.field.mentionLimit": "Mentions per message",
     "audit.field.blockedNameWords": "Blocked words in names",
     "audit.field.waitMinutes": "Waiting period for new members",
@@ -1040,6 +1053,14 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "On request",
     "directory.joinRequestHint":
       "You or anyone who may moderate members accepts requests.",
+    "directory.tag": "Server tag",
+    "directory.tagHint":
+      "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.",
+    "directory.tagEmoji": "Emoji for the server tag",
+    "directory.tagRequired":
+      "An emoji alone is not enough. Please enter 2 to 4 letters or digits.",
+    "directory.tagInvalid":
+      "Please use 2 to 4 letters or digits, without spaces or special characters.",
     "directory.preview": "Preview",
     "directory.saving": "Saving…",
     "directory.unchanged": "No changes.",

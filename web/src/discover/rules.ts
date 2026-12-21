@@ -6,6 +6,8 @@ import type { DirectoryLanguage, JoinMode, Listing } from "./types.ts";
 export const DESCRIPTION_MAX = 300;
 export const MESSAGE_MAX = 300;
 export const QUERY_MAX = 100;
+export const TAG_MIN = 2;
+export const TAG_MAX = 4;
 /** The directory answers this many listings at a time. */
 export const PAGE_SIZE = 30;
 /** Typing in the search waits this long before it asks. */
@@ -41,6 +43,16 @@ export function validateMessage(raw: string): FieldCode | null {
 /** A search: empty means none; otherwise 1–100 characters on one line. */
 export function validateQuery(raw: string): FieldCode | null {
   return line(raw, QUERY_MAX);
+}
+
+/** A server tag (GEL-98): 2–4 letters or digits, or empty for none. An
+ * emoji alone is no tag. */
+export function validateTag(raw: string, emoji: string): FieldCode | null {
+  const tag = raw.trim();
+  if (tag.length === 0) return emoji ? "required" : null;
+  if (/[^\p{Alphabetic}\p{N}]/u.test(tag)) return "invalid";
+  if (chars(tag) < TAG_MIN) return "too_short";
+  return chars(tag) > TAG_MAX ? "too_long" : null;
 }
 
 /** One of the languages `GET /api/directory` names. */

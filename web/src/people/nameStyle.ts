@@ -1,11 +1,14 @@
 // How a person's name is drawn (GEL-82): their own font, the colour of
 // their highest coloured role or else their own, and the icon of their
-// highest role with one. Whether a colour reads in the active theme is the
+// highest role with one, and the server tag they wear (GEL-98), which only
+// messages, the member list and profile cards show (`ServerTagChip`).
+// Whether a colour reads in the active theme is the
 // theme's to say (`--lr-role-*-name` in theme/model.ts), not this.
 
 import type { NameFont, PersonNameStyle } from "../auth/types.ts";
 import { paletteColor, rolesOf } from "../servers/roles.ts";
 import type { PaletteColor, ServerDetail } from "../servers/types.ts";
+import { serverTag, type ServerTag } from "./serverTag.ts";
 
 export type NamePaint =
   | { kind: "plain" }
@@ -17,6 +20,7 @@ export type NameStyle = {
   paint: NamePaint;
   /** Read out as the role's name. */
   icon: { emoji: string; role: string } | null;
+  tag?: ServerTag | undefined;
 };
 
 /** The fonts "Schrift des Namens" offers after "Standard". */
@@ -43,7 +47,7 @@ export function nameFont(value: string | null | undefined): NameFont | null {
  * The style of `person`'s name: on `server` their highest role with a
  * colour gives it, with its gradient; elsewhere, or with no coloured role,
  * their own colour. The font is always their own. `offline` (the member
- * list) keeps only the font.
+ * list) keeps only the font and the tag.
  */
 export function nameStyle(
   person: StyledPerson,
@@ -51,7 +55,8 @@ export function nameStyle(
   { offline = false }: { offline?: boolean } = {},
 ): NameStyle {
   const font = nameFont(person.name_font);
-  if (offline) return { ...PLAIN_NAME, font };
+  const tag = serverTag(person.tag) ?? undefined;
+  if (offline) return { ...PLAIN_NAME, font, tag };
   const roles = server
     ? rolesOf({ role_ids: person.role_ids ?? [] }, server)
     : [];
@@ -67,6 +72,7 @@ export function nameStyle(
       font,
       paint: { kind: "role", color, color2: color2 === color ? null : color2 },
       icon,
+      tag,
     };
   }
   const own = paletteColor(person.name_color);
@@ -74,6 +80,7 @@ export function nameStyle(
     font,
     paint: own ? { kind: "own", color: own } : PLAIN_NAME.paint,
     icon,
+    tag,
   };
 }
 

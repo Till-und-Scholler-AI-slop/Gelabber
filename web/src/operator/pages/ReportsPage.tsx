@@ -610,8 +610,8 @@ function SnapshotToggle({
 }
 
 /**
- * The listing as the reporter saw it: name, description, language and join
- * mode, headed by when that was, so it does not read as the current one.
+ * The listing as the reporter saw it: name, description, language, join
+ * mode and server tag, headed by when that was, so it does not read as the current one.
  */
 export function ListingSnapshot({
   id,
@@ -647,6 +647,14 @@ export function ListingSnapshot({
           <dt>{t("reports.snapshot.joinMode")}</dt>
           <dd>{t(`reports.snapshot.join.${snapshot.join_mode}`)}</dd>
         </div>
+        {snapshot.tag ? (
+          <div>
+            <dt>{t("reports.snapshot.tag")}</dt>
+            <dd>
+              {[snapshot.tag_emoji, snapshot.tag].filter(Boolean).join(" ")}
+            </dd>
+          </div>
+        ) : null}
       </dl>
     </div>
   );
