@@ -378,6 +378,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         ui,
                         app.images,
                         avatar,
+                        Some(e.id),
                         &e.name,
                         e.avatar.as_deref(),
                         13.0,

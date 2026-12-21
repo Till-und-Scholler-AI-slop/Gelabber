@@ -5,6 +5,7 @@
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::chat as texts;
+use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::Images;
@@ -26,6 +27,7 @@ pub enum Title<'a> {
         limited: bool,
     },
     Dm {
+        id: Uuid,
         name: &'a str,
         avatar: Option<&'a str>,
         presence: Presence,
@@ -37,7 +39,7 @@ pub enum Title<'a> {
     /// open its name and members, and its name.
     Group {
         name: &'a str,
-        faces: &'a [(String, Option<String>)],
+        faces: &'a [(Uuid, String, Option<String>)],
         count: usize,
     },
     /// The chat of a voice channel (GEL-211, components/VoiceChat.tsx).
@@ -279,6 +281,7 @@ pub fn show(
             }
         }
         Title::Dm {
+            id,
             name,
             avatar,
             presence,
@@ -320,7 +323,7 @@ pub fn show(
             );
             ui.painter().rect_filled(button, corner(7.0), fill);
             let avatar_rect = Rect::from_min_size(pos2(icon_left, mid - 16.0), Vec2::splat(32.0));
-            Avatar::new(name)
+            Avatar::new(Some(id), name)
                 .image(avatar, images)
                 .presence((!deleted).then_some(presence))
                 .paint(ui, avatar_rect);
@@ -370,12 +373,12 @@ pub fn show(
                     Vec2::splat(size),
                 ),
             ];
-            for (i, ((face, url), spot)) in faces.iter().zip(spots).enumerate() {
+            for (i, ((id, face, url), spot)) in faces.iter().zip(spots).enumerate() {
                 if i > 0 {
                     ui.painter()
                         .circle_filled(spot.center(), size / 2.0 + 2.0, c.bg);
                 }
-                Avatar::new(face)
+                Avatar::new(Some(*id), face)
                     .image(url.as_deref(), images)
                     .paint(ui, spot);
             }

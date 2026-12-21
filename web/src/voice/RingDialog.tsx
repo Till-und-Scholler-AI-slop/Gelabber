@@ -125,7 +125,12 @@ function RingPicker({ server, channelId }: RingDialogProps) {
           value: member,
           label: member.name,
           icon: (
-            <Avatar name={member.name} url={member.avatar_url} decorative />
+            <Avatar
+              id={member.user_id}
+              name={member.name}
+              url={member.avatar_url}
+              decorative
+            />
           ),
           trailing: asked ? (
             <span className="shell-picker-badge">{t("ring.asked")}</span>

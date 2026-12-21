@@ -1704,6 +1704,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             note: note.clone(),
             trailing: None,
             icon: RowIcon::Avatar {
+                id: Some(*id),
                 name: name.clone(),
                 url: avatar.clone(),
                 presence: None,

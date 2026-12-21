@@ -159,6 +159,7 @@ export function AccountTable({
               <th scope="row" className="is-title">
                 <span className="operator-person">
                   <Avatar
+                    id={account.id}
                     name={account.name}
                     url={account.avatar_url}
                     decorative

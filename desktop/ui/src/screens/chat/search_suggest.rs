@@ -123,7 +123,7 @@ fn look_of(person: &Member) -> Suggestion {
     let Kind::Person(face) = &person.kind else {
         return Suggestion::default();
     };
-    Suggestion::person(&person.name, face)
+    Suggestion::person(person.id, &person.name, face)
 }
 
 impl Suggest {

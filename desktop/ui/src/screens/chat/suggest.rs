@@ -105,6 +105,7 @@ pub struct Suggestion {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Avatar {
+    id: Uuid,
     name: String,
     url: Option<String>,
 }
@@ -119,10 +120,11 @@ impl Suggestion {
         }
     }
 
-    pub fn person(name: &str, face: &Face) -> Self {
+    pub fn person(id: Uuid, name: &str, face: &Face) -> Self {
         Self {
             label: name.to_owned(),
             avatar: Some(Avatar {
+                id,
                 name: name.to_owned(),
                 url: face.avatar.clone(),
             }),
@@ -241,6 +243,7 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                         }) => {
                             row.note = username.filter(|_| twin).map(|name| format!("@{name}"));
                             row.avatar = Some(Avatar {
+                                id: member.id,
                                 name: initials,
                                 url: avatar,
                             });
@@ -501,7 +504,7 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
     }
     let style = TextStyle::new(14.0, 400.0, 1.5);
     let mut left = r.left() + 10.0;
-    if let Some(Avatar { name, url }) = &row.avatar {
+    if let Some(Avatar { id, name, url }) = &row.avatar {
         // `.lr-mention-list .gel-avatar`: 21px, then the gap of 8.
         let face = Rect::from_center_size(pos2(left + 10.5, r.center().y), Vec2::splat(21.0));
         let under = if lit { c.hover } else { c.panel };
@@ -509,6 +512,7 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
             ui,
             images,
             face,
+            Some(*id),
             name,
             url.as_deref(),
             9.0,

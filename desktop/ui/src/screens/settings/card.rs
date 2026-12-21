@@ -9,6 +9,7 @@ use egui::{
 };
 use gelabber_client::{ProfilePatch, User};
 use gelabber_i18n::{auth, common, settings as texts};
+use uuid::Uuid;
 
 use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
@@ -69,6 +70,8 @@ pub fn color_hex(c: Color32) -> String {
 /// What a card shows (`CardPerson`).
 #[derive(Clone, Debug, Default)]
 pub struct CardPerson {
+    /// The account, whose tint the initials sit on.
+    pub id: Option<Uuid>,
     pub name: String,
     /// `None` until the profile is there.
     pub username: Option<String>,
@@ -299,6 +302,7 @@ impl LaidCard<'_> {
             ui,
             images,
             av,
+            person.id,
             &person.name,
             person.avatar_url.as_deref(),
             person.avatar_decoration.as_deref(),
@@ -358,6 +362,7 @@ pub fn paint_decorated(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     decoration: Option<&str>,
@@ -418,7 +423,7 @@ pub fn paint_decorated(
         }
         _ => {}
     }
-    let avatar = Avatar::new(name)
+    let avatar = Avatar::new(id, name)
         .image(url, images)
         .size(AvatarSize::Px(rect.width().round() as u16))
         .presence(presence)
@@ -657,6 +662,9 @@ pub struct CardState {
     /// Where the banner block was last frame: a file dropped there is the
     /// banner, anywhere else on the page the picture.
     banner_rect: Option<Rect>,
+    /// Where the picture block was last frame, marked while a file dragged
+    /// over the page would land there.
+    picture_rect: Option<Rect>,
 }
 
 const ORDER: [&str; 9] = [
@@ -757,18 +765,25 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     if !crate::widgets::modal::any_open(ui.ctx()) {
         crate::drops::form_takes(ui.ctx());
     }
+    // A file dropped with the pointer on the banner's block is the banner,
+    // anywhere else on the page the picture.
+    let at = ui.input(|i| i.pointer.latest_pos());
+    let drop_on = if at.zip(s.banner_rect).is_some_and(|(p, r)| r.contains(p)) {
+        Image::Banner
+    } else {
+        Image::Avatar
+    };
     if s.running.is_none()
         && s.image.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
-        let at = ui.input(|i| i.pointer.latest_pos());
-        let image = if at.zip(s.banner_rect).is_some_and(|(p, r)| r.contains(p)) {
-            Image::Banner
-        } else {
-            Image::Avatar
-        };
-        s.image = Some((image, ImageFlow::open(ui.ctx(), file, image.target())));
+        s.image = Some((drop_on, ImageFlow::open(ui.ctx(), file, drop_on.target())));
     }
+    let drop_target = (s.running.is_none()
+        && s.image.is_none()
+        && crate::drops::hovering(ui.ctx())
+        && !crate::widgets::modal::any_open(ui.ctx()))
+    .then_some(drop_on);
     // The client may hold a newer user than the one passed.
     let user = app
         .client
@@ -846,6 +861,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ui.add_space(20.0);
 
         // The picture: an lg avatar and its actions.
+        let picture_top = ui.cursor().min;
+        let picture_mark = ui.painter().add(Shape::Noop);
         controls::paint(
             ui,
             ui.cursor().min,
@@ -856,59 +873,86 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         controls::row(ui, 16.0, 64.0, |ui| {
             ui.add(
-                Avatar::new(&preview_name)
+                Avatar::new(Some(user.id), &preview_name)
                     .image(preview_avatar.as_deref(), app.images)
                     .size(AvatarSize::Lg),
             );
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let uploading = s.running == Some("avatar-upload");
-            let upload_clicked = ui
-                .add(
-                    Button::new(texts::profile_upload())
-                        .small()
-                        .disabled(busy && !uploading)
-                        .pending(uploading.then_some(texts::profile_uploading())),
-                )
-                .clicked();
-            if upload_clicked && !busy && s.image.is_none() {
-                let flow =
-                    ImageFlow::pick(ui.ctx(), texts::profile_pick_label(), CropTarget::AVATAR);
-                s.image = Some((Image::Avatar, flow));
-            }
-            if let Some(saved) = user.avatar_url.clone() {
-                let removing = s.running == Some("avatar-remove");
-                let remove = ui
-                    .add(
-                        Button::new(common::remove())
-                            .small()
-                            .ghost()
-                            .disabled(busy && !removing)
-                            .pending(removing.then_some(texts::profile_removing())),
-                    )
-                    .clicked();
-                if remove && !busy {
-                    s.avatar_saved = false;
-                    s.errors.clear_field("avatar_url");
-                    s.running = Some("avatar-remove");
-                    s.removing_avatar = saved;
-                    app.client.update_profile(ProfilePatch {
-                        avatar_url: Some(String::new()),
-                        ..ProfilePatch::default()
-                    });
-                }
-            }
-            if s.avatar_saved {
-                ui.add(InlineStatus::new(
-                    Some(texts::profile_picture_saved()),
-                    StatusTone::Success,
-                ));
-            }
+            // The buttons, and under them the hint that a drop works too.
+            let height = control::SM + 4.0 + controls::HINT.line_px();
+            let stack = Rect::from_min_size(
+                pos2(ui.cursor().min.x, ui.max_rect().center().y - height / 2.0),
+                vec2(ui.available_width(), height),
+            );
+            let layout = egui::Layout::top_down(egui::Align::Min);
+            controls::place(ui, UiBuilder::new().max_rect(stack).layout(layout), |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                controls::row(ui, 8.0, control::SM, |ui| {
+                    let uploading = s.running == Some("avatar-upload");
+                    let upload_clicked = ui
+                        .add(
+                            Button::new(texts::profile_upload())
+                                .small()
+                                .disabled(busy && !uploading)
+                                .pending(uploading.then_some(texts::profile_uploading())),
+                        )
+                        .clicked();
+                    if upload_clicked && !busy && s.image.is_none() {
+                        let flow = ImageFlow::pick(
+                            ui.ctx(),
+                            texts::profile_pick_label(),
+                            CropTarget::AVATAR,
+                        );
+                        s.image = Some((Image::Avatar, flow));
+                    }
+                    if let Some(saved) = user.avatar_url.clone() {
+                        let removing = s.running == Some("avatar-remove");
+                        let remove = ui
+                            .add(
+                                Button::new(common::remove())
+                                    .small()
+                                    .ghost()
+                                    .disabled(busy && !removing)
+                                    .pending(removing.then_some(texts::profile_removing())),
+                            )
+                            .clicked();
+                        if remove && !busy {
+                            s.avatar_saved = false;
+                            s.errors.clear_field("avatar_url");
+                            s.running = Some("avatar-remove");
+                            s.removing_avatar = saved;
+                            app.client.update_profile(ProfilePatch {
+                                avatar_url: Some(String::new()),
+                                ..ProfilePatch::default()
+                            });
+                        }
+                    }
+                    if s.avatar_saved {
+                        ui.add(InlineStatus::new(
+                            Some(texts::profile_picture_saved()),
+                            StatusTone::Success,
+                        ));
+                    }
+                });
+                drop_hint(ui);
+            });
         });
+        s.picture_rect = Some(Rect::from_min_max(
+            picture_top,
+            pos2(picture_top.x + form_w, ui.cursor().min.y),
+        ));
         ui.add_space(20.0);
         if !recent.is_empty() {
             let busy = busy || op_pending(app, "recent_avatar_remove");
-            let pick =
-                recent_avatars::section(ui, app, &recent, &preview_name, busy, s.choosing, form_w);
+            let pick = recent_avatars::section(
+                ui,
+                app,
+                &recent,
+                user.id,
+                &preview_name,
+                busy,
+                s.choosing,
+                form_w,
+            );
             match pick {
                 Some(Pick::Use(file)) => {
                     s.avatar_saved = false;
@@ -955,6 +999,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
 
         // Banner.
         let banner_top = ui.cursor().min;
+        let banner_mark = ui.painter().add(Shape::Noop);
         controls::paint(ui, ui.cursor().min, texts::card_banner(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         controls::row(ui, 8.0, 32.0, |ui| {
@@ -1005,6 +1050,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 ));
             }
         });
+        ui.add_space(4.0);
+        drop_hint(ui);
         ui.add_space(6.0);
         match s.errors.field("banner_url") {
             Some(e) => controls::paragraph(ui, e, text::META, c.danger, form_w),
@@ -1014,6 +1061,17 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             banner_top,
             pos2(banner_top.x + form_w, ui.cursor().min.y),
         ));
+        // Files dragged over the page: the block a drop lands on, under its
+        // text and buttons.
+        let mark = match drop_target {
+            Some(Image::Avatar) => Some((picture_mark, s.picture_rect)),
+            Some(Image::Banner) => Some((banner_mark, s.banner_rect)),
+            None => None,
+        };
+        if let Some((slot, Some(block))) = mark {
+            ui.painter().set(slot, drop_mark(&theme, block));
+            ui.ctx().request_repaint();
+        }
         ui.add_space(20.0);
 
         // Two colours side by side.
@@ -1107,6 +1165,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 ui,
                 app.images,
                 av,
+                Some(user.id),
                 &preview_name,
                 preview_avatar.as_deref(),
                 Some(deco).filter(|d| !d.is_empty()).copied(),
@@ -1315,6 +1374,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
 
     // The preview sticks 24px under the top while the form scrolls.
     let person = CardPerson {
+        id: Some(user.id),
         name: preview_name,
         username: Some(username::normalise(&form.username))
             .filter(|typed| !typed.is_empty())
@@ -1342,6 +1402,29 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         click.apply(&ui.ctx().clone(), app, &mut s.revealed);
     }
     s.form = Some(form);
+}
+
+/// "oder Bild hierher ziehen", muted, under the upload buttons.
+fn drop_hint(ui: &mut Ui) {
+    let text = texts::profile_drop_hint();
+    let block = Block::single(ui, text, controls::HINT, Theme::of(ui.ctx()).c.muted);
+    let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
+    block.paint(ui.painter(), rect.min);
+    crate::widgets::announce(&response, egui::Role::Label, text);
+}
+
+/// The block a file dragged over the page lands on: a faint accent fill
+/// and an accent outline 8px around it.
+fn drop_mark(theme: &Theme, block: Rect) -> Shape {
+    let c = &theme.c;
+    egui::epaint::RectShape::new(
+        block.expand(8.0),
+        corner(theme.radius.md),
+        c.accent.gamma_multiply(0.08),
+        Stroke::new(2.0, c.accent),
+        StrokeKind::Inside,
+    )
+    .into()
 }
 
 /// Puts `emoji` into `text`, the field `field`'s, in place of what the
@@ -1484,11 +1567,14 @@ mod tests {
 
     use parking_lot::Mutex;
 
+    use egui::accesskit::Role;
+
     use crate::app::testkit::{
-        FakeApi, Reply, click, launcher, lena, wait_for, wait_for_path, wait_for_text,
+        FakeApi, Reply, click, click_role, launcher, lena, wait_for, wait_for_path, wait_for_text,
     };
     use crate::platform::paths::testing::TempConfig;
-    use crate::screens::auth::tests::{input, type_into};
+    use crate::screens::auth::tests::{input, type_into, value};
+    use crate::screens::settings::controls;
     use egui_kittest::kittest::{NodeT, Queryable};
 
     #[derive(Debug)]
@@ -1652,6 +1738,60 @@ mod tests {
         assert!(!crop_open(&harness));
         assert!(!api.saw("PUT /me/avatar"));
         assert!(uploads.lock().is_empty());
+    }
+
+    /// The accent outlines the last frame painted.
+    fn accent_outlines(h: &egui_kittest::Harness<'_, crate::Launcher>) -> Vec<egui::Rect> {
+        let accent = crate::theme::Theme::of(&h.ctx).c.accent;
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) if r.stroke.color == accent && r.stroke.width > 0.0 => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// GEL-326: "oder Bild hierher ziehen" beside both upload buttons; a
+    /// file dragged over the page outlines the block a drop lands on: the
+    /// banner's with the pointer on it, else the picture's.
+    #[test]
+    fn a_dragged_file_outlines_where_it_lands() {
+        let (_config, _api, _uploads, mut harness) = avatar_page("drop-outline");
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert_eq!(
+            harness
+                .query_all_by_label("oder Bild hierher ziehen")
+                .count(),
+            2
+        );
+        let picture = harness.get_by_label("Bild hochladen").rect();
+        let banner = harness.get_by_label("Bannerbild hochladen").rect();
+        let around = |h: &egui_kittest::Harness<'_, crate::Launcher>, block: egui::Rect| {
+            accent_outlines(h).iter().any(|r| r.contains_rect(block))
+        };
+        assert!(!around(&harness, picture) && !around(&harness, banner));
+
+        harness.input_mut().hovered_files.push(egui::HoveredFile {
+            path: Some("bild.png".into()),
+            mime: String::new(),
+        });
+        harness.event(egui::Event::PointerMoved(picture.center()));
+        harness.run_steps(2);
+        assert!(around(&harness, picture), "the picture's block is outlined");
+        assert!(!around(&harness, banner));
+
+        harness.event(egui::Event::PointerMoved(banner.center()));
+        harness.run_steps(2);
+        assert!(around(&harness, banner), "the banner's block is outlined");
+        assert!(!around(&harness, picture));
+
+        harness.input_mut().hovered_files.clear();
+        harness.run_steps(2);
+        assert!(!around(&harness, picture) && !around(&harness, banner));
     }
 
     /// The PATCHes the page sent, and the API answering them as Lena with
@@ -2095,6 +2235,72 @@ mod tests {
             *patches.lock(),
             vec![serde_json::json!({ "name": "Lenaa", "pronouns": "sie/ihr" })]
         );
+    }
+
+    fn path(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) -> String {
+        harness.state_mut().app().expect("app").nav().route().path()
+    }
+
+    /// GEL-326: another settings area asks first while the profile has
+    /// changes; "no" keeps the page and what was typed, "yes" goes there.
+    #[test]
+    fn another_area_asks_before_dropping_a_changed_name() {
+        let _config = TempConfig::new("profile-leave-asks");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        type_into(&mut harness, "Name", " Marie");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click_role(&mut harness, Role::Link, "Sicherheit");
+        wait_for(&mut harness, "the question", |h| {
+            h.query_by_label("Ungespeicherte Änderungen verwerfen?")
+                .is_some()
+        });
+        assert_eq!(path(&mut harness), "/settings/profile");
+
+        controls::answer_for_test(&harness.ctx.clone(), "card-leave", false);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert_eq!(path(&mut harness), "/settings/profile");
+        assert_eq!(value(&harness, "Name"), "Lena Marie");
+        assert!(harness.query_by_label("Speichern").is_some());
+
+        click_role(&mut harness, Role::Link, "Sicherheit");
+        wait_for(&mut harness, "the question again", |h| {
+            h.query_by_label("Ungespeicherte Änderungen verwerfen?")
+                .is_some()
+        });
+        controls::answer_for_test(&harness.ctx.clone(), "card-leave", true);
+        wait_for_path(&mut harness, "/settings/security");
+        assert!(patches.lock().is_empty(), "nothing was saved");
+    }
+
+    /// GEL-326: "Verwerfen" puts the name and the picture's link back to
+    /// what is saved, and the save bar goes.
+    #[test]
+    fn verwerfen_restores_the_saved_name_and_link() {
+        let _config = TempConfig::new("profile-discard");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        type_into(&mut harness, "Name", " Marie");
+        type_into(&mut harness, AVATAR_LINK, "https://127.0.0.1:9/lena.png");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Verwerfen");
+        wait_for(&mut harness, "the save bar to go", |h| {
+            h.query_by_label("Speichern").is_none()
+        });
+        assert_eq!(value(&harness, "Name"), "Lena");
+        assert_eq!(value(&harness, AVATAR_LINK), "");
+        assert_eq!(path(&mut harness), "/settings/profile");
+        assert!(patches.lock().is_empty(), "nothing was saved");
     }
 
     /// GEL-269: the username goes along only when it changed, as the server

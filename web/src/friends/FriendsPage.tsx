@@ -298,6 +298,7 @@ function FriendRow({
         onClick={onProfile}
       >
         <PresenceAvatar
+          id={user.id}
           name={user.name}
           url={user.avatar_url}
           status={status}
@@ -391,6 +392,7 @@ function PendingRows({
             {incoming.map((request) => (
               <li key={request.user.id} className="friend-row">
                 <PresenceAvatar
+                  id={request.user.id}
                   name={request.user.name}
                   url={request.user.avatar_url}
                   status="x"
@@ -428,6 +430,7 @@ function PendingRows({
             {outgoing.map((request) => (
               <li key={request.user.id} className="friend-row">
                 <PresenceAvatar
+                  id={request.user.id}
                   name={request.user.name}
                   url={request.user.avatar_url}
                   status="x"

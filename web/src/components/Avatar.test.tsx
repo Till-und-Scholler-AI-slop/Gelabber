@@ -2,28 +2,56 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { Avatar } from "./Avatar.tsx";
+import { personTint } from "./initials.ts";
+
+const ADA = "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60";
+const BEA = "3796349f-6f8f-4bcf-826f-d2237e2fe9d3";
+
+const tint = (html: string) => html.match(/--avatar-tint:([^;"]+)/)?.[1];
 
 describe("avatar", () => {
   it("loads foreign avatar URLs without a referrer", () => {
     const html = renderToStaticMarkup(
-      <Avatar name="Ada" url="https://upload.wikimedia.org/ada.png" />,
+      <Avatar id={ADA} name="Ada" url="https://upload.wikimedia.org/ada.png" />,
     );
     expect(html).toContain('referrerPolicy="no-referrer"');
   });
 });
 
 describe("avatar tint", () => {
-  it("puts initials on a tile tint picked by the name", () => {
-    const html = renderToStaticMarkup(<Avatar name="Ada" url={null} />);
+  it("puts initials on one of the tile tints", () => {
+    const html = renderToStaticMarkup(
+      <Avatar id={ADA} name="Ada" url={null} />,
+    );
     expect(html).toMatch(/--avatar-tint:var\(--lr-tile-[1-8]\)/);
     expect(
-      renderToStaticMarkup(<Avatar name="Ada" url="" size="lg" />),
+      renderToStaticMarkup(<Avatar id={ADA} name="Ada" url="" size="lg" />),
     ).toContain(html.match(/--avatar-tint:[^;"]+/)?.[0]);
+  });
+
+  it("is picked by the account id, whatever the name", () => {
+    const ada = renderToStaticMarkup(<Avatar id={ADA} name="Kim" url={null} />);
+    const bea = renderToStaticMarkup(<Avatar id={BEA} name="Kim" url={null} />);
+    expect(tint(ada)).toBe("var(--lr-tile-3)");
+    expect(tint(bea)).toBe("var(--lr-tile-6)");
+    const renamed = renderToStaticMarkup(
+      <Avatar id={ADA} name="Ada Lovelace" url={null} />,
+    );
+    expect(tint(renamed)).toBe(tint(ada));
+    expect(renamed).toContain("AL");
+  });
+
+  it("is picked by the name where no id is known", () => {
+    const html = renderToStaticMarkup(
+      <Avatar id={null} name="Ada" url={null} />,
+    );
+    expect(tint(html)).toBe(personTint("Ada"));
+    expect(tint(html)).not.toBe(personTint(ADA));
   });
 
   it("leaves a picture without a tint", () => {
     const html = renderToStaticMarkup(
-      <Avatar name="Ada" url="https://example.org/ada.png" />,
+      <Avatar id={ADA} name="Ada" url="https://example.org/ada.png" />,
     );
     expect(html).not.toContain("--avatar-tint");
   });
@@ -32,7 +60,12 @@ describe("avatar tint", () => {
 describe("decorative avatar", () => {
   it("is hidden from assistive technology next to a written name", () => {
     const html = renderToStaticMarkup(
-      <Avatar name="Ada" url="https://example.org/ada.png" decorative />,
+      <Avatar
+        id={ADA}
+        name="Ada"
+        url="https://example.org/ada.png"
+        decorative
+      />,
     );
     expect(html).toContain('alt=""');
     expect(html).toContain('aria-hidden="true"');
@@ -41,7 +74,7 @@ describe("decorative avatar", () => {
 
   it("keeps its name when it stands alone", () => {
     const html = renderToStaticMarkup(
-      <Avatar name="Ada" url="https://example.org/ada.png" />,
+      <Avatar id={ADA} name="Ada" url="https://example.org/ada.png" />,
     );
     expect(html).toContain('alt="Avatar von Ada"');
     expect(html).not.toContain("aria-hidden");

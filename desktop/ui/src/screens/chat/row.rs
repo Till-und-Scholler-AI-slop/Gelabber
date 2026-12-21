@@ -734,6 +734,7 @@ pub fn paint_avatar(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     font: f32,
@@ -763,7 +764,7 @@ pub fn paint_avatar(
         painter.circle_filled(
             rect.center(),
             rect.width() / 2.0,
-            theme.tile(person_tone(name)),
+            theme.tile(person_tone(id, name)),
         );
         let style = TextStyle::new(font, 600.0, 1.5);
         let block = Block::single(ui, &initials(name), style, theme.c.text);
@@ -1204,6 +1205,7 @@ pub fn paint(
             ui,
             cx.images,
             Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR)),
+            Some(msg.author.id),
             msg.author.shown_name(),
             cx.author_avatar(),
             12.0,

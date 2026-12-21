@@ -445,7 +445,7 @@ fn person(ui: &mut Ui, images: &Images, voter: &Author) {
         pos2(rect.left(), rect.center().y - size.px() / 2.0),
         vec2(size.px(), size.px()),
     );
-    Avatar::new(&voter.name)
+    Avatar::new(Some(voter.id), &voter.name)
         .image(voter.avatar_url.as_deref(), images)
         .size(size)
         .paint(ui, avatar);

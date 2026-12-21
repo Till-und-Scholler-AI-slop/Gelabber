@@ -142,6 +142,9 @@ crate::strings! {
     profile_uploading = "Lädt hoch…" | "Uploading…";
     profile_removing = "Entfernt…" | "Removing…";
     profile_pick_label = "Avatar-Bild auswählen" | "Choose avatar picture";
+    /// Beside the picture's and the banner's upload buttons: a file dropped
+    /// on the page uploads too (GEL-326).
+    profile_drop_hint = "oder Bild hierher ziehen" | "or drop an image here";
     profile_name = "Name" | "Name";
     profile_username_hint = "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert."
         | "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.";

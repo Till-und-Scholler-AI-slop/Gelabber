@@ -217,10 +217,10 @@ fn row(ui: &mut Ui, app: &AppCtx, e: &AuditEntry) {
     let deleted = texts::audit_deleted_account();
     let avatar = Rect::from_min_size(pos2(top.x, top.y + pad), vec2(32.0, 32.0));
     match &e.actor {
-        Some(p) => Avatar::new(&p.name)
+        Some(p) => Avatar::new(Some(p.id), &p.name)
             .image(p.avatar_url.as_deref(), app.images)
             .paint(ui, avatar),
-        None => Avatar::new(deleted).paint(ui, avatar),
+        None => Avatar::new(None, deleted).paint(ui, avatar),
     }
     let column = Rect::from_min_size(
         pos2(top.x + indent, top.y + pad),

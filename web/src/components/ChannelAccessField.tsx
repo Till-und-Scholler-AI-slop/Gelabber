@@ -225,7 +225,12 @@ export function ChannelAccessMembers({
         <ul className="channel-members__list">
           {added.map((member) => (
             <li key={member.user_id} className="channel-members__row">
-              <Avatar name={member.name} url={member.avatar_url} decorative />
+              <Avatar
+                id={member.user_id}
+                name={member.name}
+                url={member.avatar_url}
+                decorative
+              />
               <span className="channel-members__name">{member.name}</span>
               <IconButton
                 label={t("channel.removeMember", { name: member.name })}
@@ -288,7 +293,12 @@ export function ChannelAccessMembers({
                   search.current?.focus();
                 }}
               >
-                <Avatar name={member.name} url={member.avatar_url} decorative />
+                <Avatar
+                  id={member.user_id}
+                  name={member.name}
+                  url={member.avatar_url}
+                  decorative
+                />
                 {member.name}
               </button>
             ))}
@@ -360,7 +370,12 @@ function SeenByRow({
   const tr = useT(rolesCatalog);
   return (
     <li className="channel-seen-by__row">
-      <Avatar name={member.name} url={member.avatar_url} decorative />
+      <Avatar
+        id={member.user_id}
+        name={member.name}
+        url={member.avatar_url}
+        decorative
+      />
       <span className="channel-seen-by__name">
         {member.name}
         {mark === "owner" ? (

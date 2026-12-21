@@ -100,6 +100,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
               button's name, which starts with the person's name. */}
           <span className="user-panel-avatar" aria-hidden="true">
             <PresenceAvatar
+              id={user.id}
               name={user.name}
               url={user.avatar_url}
               status={presence}
@@ -400,6 +401,7 @@ function StatusCard({
     <div className="user-status-card">
       <div className="user-status-card__who">
         <PresenceAvatar
+          id={user.id}
           name={user.name}
           url={user.avatar_url}
           status={presence}

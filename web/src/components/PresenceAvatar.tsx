@@ -6,6 +6,7 @@ import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 
 export function PresenceAvatar({
+  id,
   name,
   url,
   status,
@@ -15,6 +16,8 @@ export function PresenceAvatar({
   accent,
   decorative = false,
 }: {
+  /** The account id; see `Avatar`. */
+  id: string | null;
   name: string;
   url: string | null;
   /** `v`: you, invisible (#590); only your own avatar shows it. */
@@ -30,7 +33,13 @@ export function PresenceAvatar({
   return (
     <span className={`gel-presence-avatar ${className}`}>
       <AvatarFrame decoration={decoration} accent={accent}>
-        <Avatar name={name} url={url} size={size} decorative={decorative} />
+        <Avatar
+          id={id}
+          name={name}
+          url={url}
+          size={size}
+          decorative={decorative}
+        />
       </AvatarFrame>
       <span
         className={`gel-presence-dot gel-presence-${status}`}

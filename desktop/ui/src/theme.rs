@@ -391,7 +391,6 @@ impl Theme {
             })
     }
 
-    /// `--lr-tile-N` for a 1-based tone from `initials::tile_tone`/`person_tint`.
     /// A name's colour for its role (GEL-321): the role's colour where the
     /// theme reads it as text, else `None` (the name keeps its own colour
     /// and the role's dot follows it). A role without a colour gives none.
@@ -402,6 +401,7 @@ impl Theme {
         self.c.role_names[at]
     }
 
+    /// `--lr-tile-N` for a 1-based tone from `initials::tile_tone`/`person_tone`.
     pub fn tile(&self, tone: usize) -> Color32 {
         self.c.tiles[(tone.clamp(1, 8)) - 1]
     }

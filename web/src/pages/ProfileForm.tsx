@@ -78,6 +78,7 @@ import {
   useRecentAvatars,
   type RecentAvatar,
 } from "../profile/queries.ts";
+import { useImageDrop } from "./imageDrop.ts";
 
 /** What a color picker shows while no color is set. */
 const PICKER_DEFAULT = "#7c6cf2";
@@ -111,6 +112,8 @@ export function ProfileForm({ user }: { user: User }) {
   const dirty = Object.keys(profilePatch(form, user)).length > 0;
   const bioCountId = useId();
   const recentId = useId();
+  const pictureId = useId();
+  const bannerId = useId();
   const queryClient = useQueryClient();
   const recentKey = recentAvatarsKey(user.id, scopeGeneration());
   const recent = useRecentAvatars(user.id);
@@ -256,10 +259,8 @@ export function ProfileForm({ user }: { user: User }) {
     setAvatarSaved(false);
     recentChoice.mutate({ file, release });
   };
-  const onPickAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  // From the file chooser or dropped on the picture's block.
+  const takeAvatarFile = async (file: File) => {
     setAvatarSaved(false);
     try {
       setAvatarImage(await loadImage(file));
@@ -267,6 +268,11 @@ export function ProfileForm({ user }: { user: User }) {
       if (!(error instanceof AvatarImageError)) throw error;
       setFields({ avatar_url: avatarImageMessage(error) });
     }
+  };
+  const onPickAvatar = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void takeAvatarFile(file);
   };
   const onApplyAvatar = (crop: CropRect) => {
     if (!avatarImage) return;
@@ -326,10 +332,7 @@ export function ProfileForm({ user }: { user: User }) {
     },
     onError: fromError,
   });
-  const onPickBanner = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const takeBannerFile = async (file: File) => {
     setBannerSaved(false);
     try {
       setBannerImage(await loadImage(file));
@@ -337,6 +340,11 @@ export function ProfileForm({ user }: { user: User }) {
       if (!(error instanceof AvatarImageError)) throw error;
       setFields({ banner_url: avatarImageMessage(error) });
     }
+  };
+  const onPickBanner = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void takeBannerFile(file);
   };
   const onApplyBanner = (crop: CropRect) => {
     if (!bannerImage) return;
@@ -355,6 +363,12 @@ export function ProfileForm({ user }: { user: User }) {
     setBannerSaved(false);
     bannerRemoval.mutate(release);
   };
+
+  // Not while a write runs, as the upload buttons, nor while a picture
+  // waits in the crop dialog.
+  const canDrop = !busy && avatarImage === null && bannerImage === null;
+  const avatarDrop = useImageDrop((file) => void takeAvatarFile(file), canDrop);
+  const bannerDrop = useImageDrop((file) => void takeBannerFile(file), canDrop);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -415,6 +429,7 @@ export function ProfileForm({ user }: { user: User }) {
         aria-label={t("card.previewLabel")}
       >
         <ProfileCardView
+          id={user.id}
           preview
           person={{
             ...form,
@@ -460,10 +475,22 @@ export function ProfileForm({ user }: { user: User }) {
           hint={t("profile.usernameHint")}
         />
 
-        <div className="ui-form-field">
-          <span className="ui-label">{t("profile.picture")}</span>
+        <div
+          className={`ui-form-field settings-drop-zone${avatarDrop.over ? " is-drop-target" : ""}`}
+          role="group"
+          aria-labelledby={pictureId}
+          {...avatarDrop.handlers}
+        >
+          <span id={pictureId} className="ui-label">
+            {t("profile.picture")}
+          </span>
           <div className="settings-avatar-row">
-            <Avatar name={previewName} url={previewAvatar} size="lg" />
+            <Avatar
+              id={user.id}
+              name={previewName}
+              url={previewAvatar}
+              size="lg"
+            />
             <div className="settings-actions">
               <Button
                 size="sm"
@@ -486,6 +513,9 @@ export function ProfileForm({ user }: { user: User }) {
                   {tc("remove")}
                 </Button>
               ) : null}
+              <span className="settings-drop-hint">
+                {t("profile.dropHint")}
+              </span>
               <InlineStatus
                 status={
                   avatarSaved
@@ -501,7 +531,7 @@ export function ProfileForm({ user }: { user: User }) {
             accept="image/png,image/jpeg,image/webp,image/gif"
             hidden
             aria-label={t("profile.pickLabel")}
-            onChange={(event) => void onPickAvatar(event)}
+            onChange={onPickAvatar}
           />
         </div>
         {recent.data && recent.data.length > 0 ? (
@@ -524,6 +554,7 @@ export function ProfileForm({ user }: { user: User }) {
                     onClick={() => onChooseRecent(item.file)}
                   >
                     <Avatar
+                      id={user.id}
                       name={previewName}
                       url={item.url}
                       size="lg"
@@ -568,8 +599,15 @@ export function ProfileForm({ user }: { user: User }) {
           }
         />
 
-        <div className="ui-form-field">
-          <span className="ui-label">{t("card.banner")}</span>
+        <div
+          className={`ui-form-field settings-drop-zone${bannerDrop.over ? " is-drop-target" : ""}`}
+          role="group"
+          aria-labelledby={bannerId}
+          {...bannerDrop.handlers}
+        >
+          <span id={bannerId} className="ui-label">
+            {t("card.banner")}
+          </span>
           <div className="settings-actions">
             <Button
               size="sm"
@@ -592,6 +630,7 @@ export function ProfileForm({ user }: { user: User }) {
                 {t("card.banner.remove")}
               </Button>
             ) : null}
+            <span className="settings-drop-hint">{t("profile.dropHint")}</span>
             <InlineStatus
               status={
                 bannerSaved
@@ -606,7 +645,7 @@ export function ProfileForm({ user }: { user: User }) {
             accept="image/png,image/jpeg,image/webp,image/gif"
             hidden
             aria-label={t("card.banner.pickLabel")}
-            onChange={(event) => void onPickBanner(event)}
+            onChange={onPickBanner}
           />
           {errors.fields.banner_url ? (
             <p role="alert" className="ui-field-error">
@@ -665,6 +704,7 @@ export function ProfileForm({ user }: { user: User }) {
                   accent={form.accent_color || null}
                 >
                   <Avatar
+                    id={user.id}
                     name={previewName}
                     url={previewAvatar}
                     size="md"

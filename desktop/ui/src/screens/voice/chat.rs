@@ -349,6 +349,8 @@ pub struct Preview {
     /// Their account name, which the picture's initials keep.
     pub account: String,
     pub avatar: Option<String>,
+    /// Whose picture it has: its initials sit on their tint.
+    pub person: Option<Uuid>,
     pub text: String,
     pub mentioned: bool,
 }
@@ -497,6 +499,7 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
         ui,
         app.images,
         avatar,
+        preview.person,
         &preview.account,
         preview.avatar.as_deref(),
         12.0,
@@ -571,6 +574,7 @@ mod tests {
             author: "Ada".into(),
             account: "Ada".into(),
             avatar: None,
+            person: None,
             text: text.into(),
             mentioned: false,
         }

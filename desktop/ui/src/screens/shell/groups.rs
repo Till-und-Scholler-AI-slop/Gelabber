@@ -160,6 +160,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
                 note: None,
                 trailing: None,
                 icon: RowIcon::Avatar {
+                    id: Some(*id),
                     name: name.clone(),
                     url: avatar.clone(),
                     presence: None,
@@ -210,6 +211,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
                         ui,
                         app.images,
                         rect,
+                        Some(m.id),
                         &name,
                         m.avatar_url.as_deref(),
                         9.0,

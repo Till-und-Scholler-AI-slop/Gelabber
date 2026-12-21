@@ -61,6 +61,9 @@ pub(crate) struct UnreadRow {
     pub place: Place,
     pub name: String,
     pub avatar: Option<String>,
+    /// A DM's other person, whose tint its initials sit on; `None` for a
+    /// group, which goes by its name.
+    pub person: Option<Uuid>,
     pub unread: i64,
     pub mentions: i64,
 }
@@ -108,6 +111,7 @@ pub(crate) fn unread_groups(
                     place: Place::Dm,
                     name,
                     avatar,
+                    person: s.dm(dm.id()).map(|dm| dm.peer.id),
                     unread,
                     mentions,
                 })
@@ -139,6 +143,7 @@ pub(crate) fn unread_groups(
                     },
                     name: ch.name.clone(),
                     avatar: None,
+                    person: None,
                     unread,
                     mentions,
                 })
@@ -179,6 +184,7 @@ pub(crate) fn mention_path(m: &InboxMention) -> String {
 
 struct MentionRow {
     path: String,
+    author_id: Uuid,
     author: String,
     avatar: Option<String>,
     place: String,
@@ -234,6 +240,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             );
             MentionRow {
                 path: mention_path(m),
+                author_id: message.author.id,
                 author: message.author.name.clone(),
                 avatar: message.author.avatar_url.clone(),
                 place,
@@ -436,7 +443,7 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         common::focus_visible(ui, &response, rect, theme.radius.md);
-        Avatar::new(&row.author)
+        Avatar::new(Some(row.author_id), &row.author)
             .image(row.avatar.as_deref(), app.images)
             .size(AvatarSize::Md)
             .paint(
@@ -603,7 +610,7 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
         Vec2::splat(32.0),
     );
     match row.place {
-        Place::Dm => Avatar::new(&row.name)
+        Place::Dm => Avatar::new(row.person, &row.name)
             .image(row.avatar.as_deref(), app.images)
             .size(AvatarSize::Sm)
             .paint(ui, sign),

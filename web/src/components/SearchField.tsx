@@ -104,6 +104,7 @@ export function SearchField({
       row: (
         <>
           <Avatar
+            id={person.id}
             name={person.name}
             url={person.avatar_url ?? null}
             decorative

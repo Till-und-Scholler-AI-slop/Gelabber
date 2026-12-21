@@ -144,6 +144,7 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
                 ui,
                 app.images,
                 at,
+                Some(person.id),
                 &person.name,
                 person.avatar_url.as_deref(),
                 10.0,

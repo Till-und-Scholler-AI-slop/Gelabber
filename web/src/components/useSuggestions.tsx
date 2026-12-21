@@ -171,7 +171,12 @@ function useMentionTrigger(
               {suggestion.kind === "role" ? (
                 <RoleDot color={suggestion.color} />
               ) : (
-                <Avatar name={name} url={suggestion.avatar_url} decorative />
+                <Avatar
+                  id={id}
+                  name={name}
+                  url={suggestion.avatar_url}
+                  decorative
+                />
               )}
               <span>@{name}</span>
               {suggestion.kind === "user" && suggestion.nickname ? (

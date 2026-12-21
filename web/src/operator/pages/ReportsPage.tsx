@@ -341,7 +341,11 @@ function ReportTarget({ report }: { report: Report }) {
       const { author, server, channel } = report.snapshot;
       return (
         <>
-          <Person name={author.name} avatarUrl={author.avatar_url} />
+          <Person
+            id={author.id}
+            name={author.name}
+            avatarUrl={author.avatar_url}
+          />
           <span className="operator-report-place operator-muted">
             {server
               ? t("reports.place.channel", {
@@ -357,6 +361,7 @@ function ReportTarget({ report }: { report: Report }) {
       return (
         <>
           <Person
+            id={report.snapshot.id}
             name={report.snapshot.name}
             avatarUrl={report.snapshot.avatar_url}
           />
@@ -369,15 +374,17 @@ function ReportTarget({ report }: { report: Report }) {
 }
 
 function Person({
+  id,
   name,
   avatarUrl,
 }: {
+  id: string;
   name: string;
   avatarUrl: string | null;
 }) {
   return (
     <span className="operator-person">
-      <Avatar name={name} url={avatarUrl} decorative />
+      <Avatar id={id} name={name} url={avatarUrl} decorative />
       <span className="operator-server-name">{name}</span>
     </span>
   );

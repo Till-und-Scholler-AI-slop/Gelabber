@@ -619,6 +619,7 @@ fn alone(
 
 /// Someone in a call of "Im Anruf".
 struct Seated {
+    id: Uuid,
     /// As the viewer sees them in the server (GEL-91).
     name: String,
     /// The account's name, for the avatar's initials.
@@ -686,6 +687,7 @@ fn calls(app: &AppCtx, detail: &ServerDetail) -> Vec<CallRoom> {
                     .iter()
                     .map(|p| {
                         let seated = Seated {
+                            id: p.id,
                             name: p.name.clone(),
                             account: p.account.clone(),
                             avatar: p.avatar.clone(),
@@ -943,6 +945,7 @@ fn calls_block(
                 ui,
                 app.images,
                 *rect,
+                Some(person.id),
                 &person.account,
                 person.avatar.as_deref(),
                 10.0,
@@ -1163,6 +1166,7 @@ fn streams_block(
                         ui,
                         app.images,
                         avatar,
+                        Some(st.owner),
                         &st.account,
                         st.avatar.as_deref(),
                         16.0,
@@ -1222,6 +1226,7 @@ fn streams_block(
             ui,
             app.images,
             Rect::from_min_size(pos2(x, y0), Vec2::splat(20.0)),
+            Some(st.owner),
             &st.account,
             st.avatar.as_deref(),
             9.0,
@@ -1964,6 +1969,7 @@ fn message_row(
         ui,
         app.images,
         Rect::from_min_size(pos2(left, y), Vec2::splat(32.0)),
+        Some(m.author.id),
         m.author.shown_name(),
         m.author.avatar_url.as_deref(),
         12.0,
@@ -2485,6 +2491,7 @@ fn shared_column(
             ui,
             app.images,
             Rect::from_min_size(pos2(at.x, cy - 9.0), Vec2::splat(18.0)),
+            Some(f.author.id),
             f.author.shown_name(),
             f.author.avatar_url.as_deref(),
             8.0,

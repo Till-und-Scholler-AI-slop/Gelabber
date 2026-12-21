@@ -235,6 +235,7 @@ export function Participant({
         >
           <Avatar
             // Initials and colour stay the account's (GEL-313).
+            id={id}
             name={member?.name ?? name}
             url={member?.avatar_url ?? fallbackAvatar}
             size="lg"

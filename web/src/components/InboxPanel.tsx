@@ -290,6 +290,7 @@ function MentionRow({
       {where}
       <span className="inbox-mention__message">
         <Avatar
+          id={message.author.id}
           name={message.author.name}
           url={message.author.avatar_url}
           decorative
@@ -484,6 +485,7 @@ function UnreadSection({
               <span className="inbox-unread__icon">
                 {entry.kind === "dm" ? (
                   <Avatar
+                    id={entry.peerId ?? null}
                     name={entry.name}
                     url={entry.avatar ?? null}
                     decorative

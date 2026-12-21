@@ -183,7 +183,7 @@ fn group_conversation(
     let faces = group
         .others(me)
         .take(2)
-        .map(|m| (m.shown_name().to_owned(), m.avatar_url.clone()))
+        .map(|m| (m.id, m.shown_name().to_owned(), m.avatar_url.clone()))
         .collect();
     Conversation {
         channel: group.id,
@@ -266,6 +266,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             title: s.display_name(dm.peer.id, &name).to_owned(),
             mention: '@',
             start: Start::Dm {
+                id: dm.peer.id,
                 name: name.clone(),
                 avatar: dm.peer.avatar_url.clone(),
                 note: DmNote::of(s, dm, empty, waving, today),
@@ -286,6 +287,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             emoji: Vec::new(),
             group: None,
             peer: Some(DmPeer {
+                id: dm.peer.id,
                 name,
                 avatar: dm.peer.avatar_url.clone(),
                 presence,

@@ -4,6 +4,7 @@
 
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::{chat, shell};
+use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images};
@@ -256,6 +257,7 @@ pub fn avatar(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     font: f32,
@@ -289,7 +291,11 @@ pub fn avatar(
         painter.add(shape);
         return;
     }
-    painter.circle_filled(rect.center(), radius, fade(theme.tile(person_tone(name))));
+    painter.circle_filled(
+        rect.center(),
+        radius,
+        fade(theme.tile(person_tone(id, name))),
+    );
     let style = TextStyle::new(font, 600.0, 1.5);
     let block = Block::single(ui, &initials(name), style, fade(theme.c.text));
     block.paint(

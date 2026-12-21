@@ -131,6 +131,7 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
   return (
     <li className="server-settings-row server-audit-row">
       <Avatar
+        id={entry.actor?.id ?? null}
         name={personName(entry.actor)}
         url={entry.actor?.avatar_url ?? null}
         decorative

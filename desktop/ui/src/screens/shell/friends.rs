@@ -300,6 +300,7 @@ fn empty(ui: &mut Ui, message: &str, width: f32) {
 
 /// Who a [`person_row`] shows.
 pub(crate) struct RowPerson<'a> {
+    pub id: Uuid,
     pub name: &'a str,
     pub avatar_url: Option<&'a str>,
     /// The line under the name ("@lena · Online").
@@ -331,6 +332,7 @@ fn request_person_row(
 ) -> Option<Hit> {
     let under = format!("@{}", person.username);
     let person = RowPerson {
+        id: person.id,
         name: &person.name,
         avatar_url: person.avatar_url.as_deref(),
         under: Some(&under),
@@ -375,7 +377,7 @@ pub(crate) fn person_row(
         }
     }
     let avatar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 18.0), Vec2::splat(36.0));
-    Avatar::new(person.name)
+    Avatar::new(Some(person.id), person.name)
         .image(person.avatar_url, app.images)
         .size(AvatarSize::Md)
         .presence(presence)
@@ -484,6 +486,7 @@ fn friend_rows(
                 .disabled(removing),
         ];
         let person = RowPerson {
+            id: friend.user.id,
             name: &friend.user.name,
             avatar_url: friend.user.avatar_url.as_deref(),
             under: Some(&under),
@@ -832,6 +835,7 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
     ];
     let (text, meta) = request_lines(app, dm);
     let person = RowPerson {
+        id: dm.peer.id,
         name: dm.peer.shown_name(),
         avatar_url: dm.peer.avatar_url.as_deref(),
         under: text.as_deref().or(meta.as_deref()),

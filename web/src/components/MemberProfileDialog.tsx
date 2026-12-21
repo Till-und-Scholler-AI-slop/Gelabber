@@ -132,6 +132,7 @@ export function MemberProfileDialog({
       {member && person ? (
         <div className="member-profile">
           <ProfileCardView
+            id={member.user_id}
             person={person}
             shownName={shown !== person.name ? shown : undefined}
             presence={presence}
