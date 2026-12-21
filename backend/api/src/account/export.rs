@@ -35,7 +35,8 @@
 //!   diagnostics sent along and the replies to it in `feedback.json`, and
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191);
-//! - **messages:** their own messages per channel under `messages/`, those
+//! - **messages:** their own messages per channel under `messages/`, with
+//!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
 //!   `bookmarks.json` (GEL-120), and which they pinned and when they last
@@ -1007,14 +1008,20 @@ impl Archive {
         Ok(())
     }
 
-    /// Every channel the person wrote in: the files they sent there and one
-    /// entry with their messages, each if the request chose it.
+    /// Every channel the person wrote in, and every group they are a member
+    /// of (GEL-707): the files they sent there and one entry with their
+    /// messages, each if the request chose it.
     fn channels(&mut self) -> Result<(), ApiError> {
         let user_id = self.user_id;
         let db = self.db.clone();
         let channels: Vec<Uuid> = self.wait(
             sqlx::query_scalar(
-                "SELECT DISTINCT channel_id FROM messages WHERE author_id = $1 ORDER BY channel_id",
+                "SELECT channel_id FROM messages WHERE author_id = $1 \
+                 UNION \
+                 SELECT m.channel_id FROM channel_members m \
+                 JOIN channels c ON c.id = m.channel_id AND c.kind = 'group' \
+                 WHERE m.user_id = $1 \
+                 ORDER BY channel_id",
             )
             .bind(user_id)
             .fetch_all(&db),

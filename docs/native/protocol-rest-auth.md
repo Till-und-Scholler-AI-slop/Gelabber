@@ -570,7 +570,8 @@ account.json                                { id, email, name, username (v0.22),
                                               gif_favourites: [ {gif, created_at} ] }                    v0.23
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 messages/servers/<server-id>/<channel-id>.json
-messages/dms/<channel-id>.json
+messages/dms/<channel-id>.json              a DM or group the person wrote in; v0.28 (GEL-707): also every group they are
+                                              a member of, with no messages of theirs
 scheduled_messages.json                     v0.23: { messages: [ {id, channel_id, target, created_at, send_at, failure, content,
                                               reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
@@ -592,7 +593,8 @@ servers/<server-id>.json                    v0.22: a server the person owns (bel
 A channel file:
 
 ```json
-{ "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null },
+{ "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null,
+               "members": [ {"id","name","joined_at"} ] },                                  v0.28, a group only (GEL-311)
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
                   "poll": <Poll> | null, "system": {"kind", "params"} | null,                            v0.23
                   "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null,
