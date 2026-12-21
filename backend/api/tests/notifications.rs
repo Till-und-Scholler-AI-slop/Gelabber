@@ -892,6 +892,9 @@ async fn ignoring_crowds_keeps_personal_mentions(pool: PgPool) {
     let mut online = ws::connect(addr, &b).await;
     ws::send(&mut online, json!({"op": "s", "s": server})).await;
     ws::until(&mut online, |f| f["op"] == "ok").await;
+    // Bob stays online through the HTTP requests below, which on a slow
+    // machine take longer than the presence TTL (GEL-717).
+    ws::answer_heartbeats(online);
     ws::until(&mut watch, |f| {
         f["op"] == "p" && f["u"] == bob.as_str() && f["st"] == "o"
     })

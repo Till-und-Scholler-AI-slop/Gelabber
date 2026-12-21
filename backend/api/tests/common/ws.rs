@@ -119,6 +119,30 @@ async fn next_before(ws: &mut Ws, deadline: Instant) -> Option<Value> {
     }
 }
 
+/// Hands `ws` to a background task that answers the server's heartbeats
+/// until the socket closes, so its account stays online however long the
+/// test goes on without waiting on it. Every other frame is dropped.
+#[allow(dead_code)]
+pub fn answer_heartbeats(mut ws: Ws) {
+    tokio::spawn(async move {
+        while let Some(Ok(message)) = ws.next().await {
+            let Message::Text(text) = message else {
+                continue;
+            };
+            let heartbeat =
+                serde_json::from_str::<Value>(text.as_str()).is_ok_and(|frame| frame["op"] == "h");
+            if heartbeat
+                && ws
+                    .send(Message::Text(json!({ "op": "h" }).to_string().into()))
+                    .await
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+
 /// The next text frame within [`WAIT`].
 #[track_caller]
 pub fn recv(ws: &mut Ws) -> impl Future<Output = Value> + '_ {
