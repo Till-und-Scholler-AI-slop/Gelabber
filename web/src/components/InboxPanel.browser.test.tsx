@@ -293,6 +293,13 @@ describe("the inbox's mentions", () => {
             channel_name: null,
             channel_kind: "dm",
           },
+          {
+            message: message(2, "g-wander", [BO, "Bo"], `Samstag? <@${ME}>`),
+            server_id: null,
+            server_name: null,
+            channel_name: null,
+            channel_kind: "group",
+          },
         ],
         has_more: false,
       },
@@ -302,12 +309,12 @@ describe("the inbox's mentions", () => {
   it("lists them newest first without blocked people, and asks for the next page below the last one", async () => {
     await mount();
     showInbox({ tab: "mentions" });
-    await expect.poll(mentionLinks).toHaveLength(3);
+    await expect.poll(mentionLinks).toHaveLength(4);
     expect(fixture.asked).toEqual([
       "/me/mentions?limit=30",
       "/me/mentions?before=7&limit=30",
     ]);
-    const [first, voice, dm] = mentionLinks();
+    const [first, voice, dm, group] = mentionLinks();
     // Channel, server, author and the text with the mention named.
     expect(first).toContain("allgemein");
     expect(first).toContain("Wohnzimmer");
@@ -315,13 +322,15 @@ describe("the inbox's mentions", () => {
     expect(voice).toContain("Sofa");
     expect(dm).toContain("Direktnachrichten");
     expect(dm).toContain("Alte Nachricht @Lena");
+    // A group's mention (GEL-311) is listed like a direct message's.
+    expect(group).toContain("Samstag? @Lena");
     expect(mentionLinks().join()).not.toContain("Troll");
   });
 
   it("opens the message an entry shows and closes", async () => {
     const router = await mount();
     showInbox({ tab: "mentions" });
-    await expect.poll(mentionLinks).toHaveLength(3);
+    await expect.poll(mentionLinks).toHaveLength(4);
     const links = [
       ...document.querySelectorAll<HTMLAnchorElement>("a.inbox-mention"),
     ];
