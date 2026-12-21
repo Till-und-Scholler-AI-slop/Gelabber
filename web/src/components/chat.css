@@ -413,6 +413,10 @@ button.dm-peer-button:hover {
   font-style: italic;
   cursor: default;
 }
+/* A quote of someone the user blocks, folded (GEL-316). */
+.lr-reply-header.is-blocked {
+  cursor: default;
+}
 .lr-reply-author {
   flex-shrink: 0;
   font-weight: 600;
