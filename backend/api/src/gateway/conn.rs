@@ -18,7 +18,7 @@ use super::protocol::{
     Topic,
 };
 use crate::auth::session::{CurrentSession, EndReason};
-use crate::auth::user::User;
+use crate::auth::user::{User, whole_cards};
 use crate::error::ApiError;
 use crate::servers::channel;
 use crate::servers::membership;
@@ -891,6 +891,13 @@ async fn subscribe(
                 .into_iter()
                 .filter_map(|event| ServerFrame::event(event).for_user(user.id, blockers))
                 .collect();
+            let owners: Vec<Uuid> = frames.iter().filter_map(ServerFrame::card_owner).collect();
+            let whole = whole_cards(&mut *db, user.id, &owners).await?;
+            for frame in &mut frames {
+                if frame.card_owner().is_some_and(|id| !whole.contains(&id)) {
+                    frame.reduce_card();
+                }
+            }
             // A replayed poll carries the choice of whoever voted last; what
             // this account chose meanwhile on another device is read anew.
             let polls: Vec<Uuid> = frames.iter().filter_map(ServerFrame::poll).collect();
@@ -1260,6 +1267,12 @@ async fn deliver(
         checked = true;
         let mut allowed = HashMap::new();
         let mut hidden: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        let owners: Vec<Uuid> = run
+            .iter()
+            .filter_map(|(frame, _)| frame.card_owner())
+            .collect();
+        // An error ends the socket, so nobody's card goes out unchecked.
+        let whole = whole_cards(&mut db, user_id, &owners).await?;
         let mut out = Vec::with_capacity(run.len());
         for (frame, json) in run {
             if !state.gateway.wants_frame(conn, &frame).await {
@@ -1288,6 +1301,10 @@ async fn deliver(
             let Some((mut frame, mut json)) = read_from(frame, json, from)? else {
                 continue;
             };
+            if frame.card_owner().is_some_and(|id| !whole.contains(&id)) {
+                frame.reduce_card();
+                json = to_json(&frame)?;
+            }
             if let Some(id) = frame.forward()
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?

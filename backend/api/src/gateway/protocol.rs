@@ -1099,8 +1099,9 @@ pub struct BlockChange {
 impl BlockChange {
     /// Updates `blockers`, whom the socket's account is blocked by, and
     /// returns the frames that show `u` anew: its presence on each of `at`
-    /// and its profile. They still pass [`ServerFrame::for_user`], so after
-    /// a block they read offline and reduced.
+    /// and its profile. They still pass [`ServerFrame::for_user`] and
+    /// [`ServerFrame::reduce_card`], so after a block they read offline and
+    /// reduced.
     pub fn apply(self, blockers: &mut HashSet<Uuid>) -> Vec<ServerFrame> {
         if self.on {
             blockers.insert(self.u);
@@ -1373,9 +1374,9 @@ impl ServerFrame {
     }
 
     /// The frame as `user` may read it, whom `blockers` block (GEL-316):
-    /// each of them reads offline, is left out of presence snapshots, and
-    /// has the reduced summary ([`ProfileSummary::reduced`]) in `pf` and in
-    /// a server event's profile or member row. A message event names under
+    /// each of them reads offline and is left out of presence snapshots.
+    /// What of a profile `user` may read is [`Self::reduce_card`]'s part. A
+    /// message event names under
     /// [`HIDDEN_MENTIONS`] whom it mentions without showing it to others
     /// (GEL-43): that list never goes out, and `user`, when on it, reads
     /// themselves among the `mentions`, in their stored (ascending) order.
@@ -1501,40 +1502,40 @@ impl ServerFrame {
                     snap: Some(snap),
                 }
             }
-            Self::Profile { p, u } if blockers.contains(&p.user_id) => {
-                Self::Profile { p: p.reduced(), u }
-            }
-            Self::Event {
-                t,
-                s,
-                c,
-                n,
-                ep,
-                i,
-                d: Some(mut d),
-                r,
-            } => {
-                for key in ["profile", "member"] {
-                    let blocker = d[key]["user_id"]
-                        .as_str()
-                        .and_then(|id| id.parse().ok())
-                        .is_some_and(|id| blockers.contains(&id));
-                    if blocker {
-                        reduce_summary(&mut Arc::make_mut(&mut d)[key]);
+            frame => frame,
+        }
+    }
+
+    /// Whose card fields the frame carries: a changed profile (`pf`), or the
+    /// profile or member row of a server event.
+    pub fn card_owner(&self) -> Option<Uuid> {
+        match self {
+            Self::Profile { p, .. } => Some(p.user_id),
+            Self::Event { d: Some(d), .. } => CARD_KEYS
+                .iter()
+                .find_map(|key| d[*key]["user_id"].as_str()?.parse().ok()),
+            _ => None,
+        }
+    }
+
+    /// Reduces the card fields for a reader who does not see
+    /// [`Self::card_owner`]'s card whole
+    /// ([`whole_cards`](crate::auth::user::whole_cards)). The socket's task
+    /// asks for each such frame as it sends it, so a block, a friendship and
+    /// the setting (GEL-102) hold from their commit on, for replayed events
+    /// too.
+    pub fn reduce_card(&mut self) {
+        match self {
+            Self::Profile { p, .. } => *p = p.clone().reduced(),
+            Self::Event { d: Some(d), .. } => {
+                let delta = Arc::make_mut(d);
+                for key in CARD_KEYS {
+                    if delta[key].is_object() {
+                        reduce_summary(&mut delta[key]);
                     }
                 }
-                Self::Event {
-                    t,
-                    s,
-                    c,
-                    n,
-                    ep,
-                    i,
-                    d: Some(d),
-                    r,
-                }
             }
-            frame => frame,
+            _ => {}
         }
     }
 
@@ -1603,6 +1604,10 @@ impl ServerFrame {
         serde_json::to_string(self)
     }
 }
+
+/// The keys of a server event's delta that hold a [`ProfileSummary`], alone
+/// or in a member row.
+const CARD_KEYS: [&str; 2] = ["profile", "member"];
 
 /// `row`, a profile summary or a member row of an event, with the fields
 /// [`ProfileSummary::reduced`] clears emptied.
@@ -1993,12 +1998,13 @@ mod tests {
         assert!(json.starts_with(r#"{"op":"e","t":"c""#));
     }
 
-    /// GEL-316: whom the reader is blocked by reads offline, leaves the
-    /// snapshot and has the reduced summary in `pf`, in the profile event
-    /// and in the member row of a join; everyone else is untouched. Their
-    /// nickname in the server (GEL-91) stays.
+    /// GEL-316, GEL-102: whom the reader is blocked by reads offline and
+    /// leaves the snapshot; whose card the reader does not see whole has the
+    /// reduced summary in `pf`, in the profile event and in the member row
+    /// of a join. Everyone else is untouched. Their nickname in the server
+    /// (GEL-91) stays.
     #[test]
-    fn frames_about_a_blocker_read_offline_and_reduced() {
+    fn frames_about_a_blocker_read_offline_and_hidden_cards_reduced() {
         let (reader, blocker, other, s) = (
             Uuid::from_u128(1),
             Uuid::from_u128(2),
@@ -2007,7 +2013,11 @@ mod tests {
         );
         let blockers = HashSet::from([blocker]);
         let read = |frame: ServerFrame| {
-            serde_json::to_value(frame.for_user(reader, &blockers).unwrap()).unwrap()
+            let mut frame = frame.for_user(reader, &blockers).unwrap();
+            if frame.card_owner() == Some(blocker) {
+                frame.reduce_card();
+            }
+            serde_json::to_value(frame).unwrap()
         };
         let summary = |user: Uuid| ProfileSummary {
             user_id: user,

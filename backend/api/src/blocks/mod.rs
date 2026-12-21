@@ -27,13 +27,15 @@
 //!
 //! One thing lets B notice (GEL-316): to B, A is offline and has the
 //! reduced card ([`crate::auth::user::ProfileCard::reduced`]: name,
-//! username, picture, decoration). So read `GET /api/users/{id}` and the
+//! username, picture, decoration), as someone has who shows theirs only to
+//! friends (GEL-102); [`crate::card_whole!`] is the rule of both. So read `GET /api/users/{id}` and the
 //! server member list, which still lists A, and the DM list (`GET
 //! /api/dms`); A's banner is `404` to B; and
-//! on B's sockets every presence frame and snapshot, `pf` and server event
-//! that carries A's profile or member row (`ServerFrame::for_user`). Each
-//! socket holds whom its account is blocked by ([`blockers_of`]), read when
-//! it opens. A block or unblock tells B's sockets with the internal user
+//! on B's sockets every presence frame and snapshot
+//! (`ServerFrame::for_user`), `pf` and server event that carries A's profile
+//! or member row (`ServerFrame::reduce_card`). For presence each socket
+//! holds whom its account is blocked by ([`blockers_of`]), read when it
+//! opens; a card is checked as its frame is sent. A block or unblock tells B's sockets with the internal user
 //! frame `bb` ([`BlockChange`]), which also sends A's presence and profile
 //! anew, so the change shows at once. Nothing is hidden from A, and voice
 //! is as it was.
@@ -287,6 +289,7 @@ async fn block(
         for who in [user.id, them] {
             dms::publish(&state, who, UserFrame::Friends { n: None }).await;
         }
+        crate::profile::publish_friendship(&state, user.id, them).await;
     }
     if cut.request {
         // Only the blocker's incoming list changed.

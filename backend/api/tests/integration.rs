@@ -81,6 +81,7 @@ mod server_nicknames;
 mod servers;
 mod session_lifetime;
 mod shared_files;
+mod shared_profile;
 mod signal;
 mod status;
 mod storage_lifecycle;

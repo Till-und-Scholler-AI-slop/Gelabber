@@ -1,7 +1,7 @@
 //! `/api/me`: read and edit the signed-in user's own profile (names,
 //! avatar, profile card). `/api/users/{id}`: someone else's profile card,
 //! with whether the viewer may write them or ask them to be friends
-//! (GEL-320).
+//! (GEL-320) and what the two share (GEL-102, `crate::mutual`).
 
 use axum::Router;
 use axum::extract::State;
@@ -19,6 +19,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
 use crate::i18n::Locale;
 use crate::json::Body;
+use crate::mutual::{self, Mutual};
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -177,6 +178,8 @@ pub struct ProfileView {
     /// A friend request by profile would not be refused
     /// (`friends::can_friend`).
     pub can_friend: bool,
+    #[serde(flatten)]
+    pub mutual: Mutual,
 }
 
 /// Visible to the person themselves, members of a shared server, DM peers
@@ -186,12 +189,18 @@ async fn profile_of(
     CurrentUser(viewer): CurrentUser,
     Id(target): Id,
 ) -> Result<Json<ProfileView>, ApiError> {
-    let profile = user::public_profile(&state.db, viewer.id, target)
+    let seen = user::public_profile(&state.db, viewer.id, target)
         .await?
         .ok_or(ApiError::NotFound)?;
     let mut conn = state.db.acquire().await?;
+    let mutual = if seen.whole && viewer.id != target {
+        mutual::between(&mut conn, viewer.id, target).await?
+    } else {
+        Mutual::default()
+    };
     Ok(Json(ProfileView {
-        profile,
+        profile: seen.profile,
+        mutual,
         can_message: crate::dms::can_message(&mut conn, viewer.id, target).await?,
         can_friend: crate::friends::can_friend(&mut conn, viewer.id, target).await?,
     }))
@@ -301,6 +310,36 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
         if let Err(err) = state.gateway.publish_user(peer, &frame).await {
             tracing::warn!(error = err.code(), "profile change frame not published");
         }
+    }
+}
+
+/// After `a` and `b` became or stopped being friends: whoever of them shows
+/// their card only to friends (GEL-102) goes to the other's sockets as `pf`,
+/// which read it whole or reduced from now on. Best effort, like
+/// [`publish_changed`].
+pub(crate) async fn publish_friendship(state: &AppState, a: Uuid, b: Uuid) {
+    let limited: Vec<User> = match sqlx::query_as(concat!(
+        "SELECT ",
+        crate::user_columns!(),
+        " FROM users u WHERE u.id IN ($1, $2) AND u.card_friends_only AND u.deleted_at IS NULL"
+    ))
+    .bind(a)
+    .bind(b)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(limited) => limited,
+        Err(err) => {
+            tracing::warn!(error = %err, "friendship change: cards not read");
+            return;
+        }
+    };
+    for user in &limited {
+        let frame = UserFrame::Profile {
+            p: ProfileSummary::from(user),
+            u: None,
+        };
+        crate::dms::publish(state, if user.id == a { b } else { a }, frame).await;
     }
 }
 

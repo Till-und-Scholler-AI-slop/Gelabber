@@ -390,7 +390,10 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         .send(
             Method::PUT,
             "/api/privacy",
-            Some(json!({ "message_requests": false, "friend_requests": "code" })),
+            Some(
+                json!({ "message_requests": false, "friend_requests": "code",
+                         "card_friends_only": true }),
+            ),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -472,6 +475,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["live_notices"], true);
     assert_eq!(account["message_requests"], false, "{account}");
     assert_eq!(account["friend_requests_from"], "code", "{account}");
+    assert_eq!(account["card_friends_only"], true, "{account}");
     assert_eq!(account["typing_style"], "dots");
     assert_eq!(account["status_text"], "Im Zug", "{account}");
     assert_eq!(account["status_emoji"], "🚆", "{account}");

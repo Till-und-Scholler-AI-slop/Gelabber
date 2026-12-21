@@ -371,36 +371,40 @@ async fn get_server(
 async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, ApiError> {
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji, blockers) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
-        list_members(db, server_id),
+        list_members(db, server_id, member.user_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
-        crate::blocks::blockers_of(db, member.user_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
-        .map(|mut user| {
-            let id = user.profile.user_id;
-            if !moderates && id != member.user_id {
-                user.timeout_until = None;
-            }
-            // Listed all the same, with the card of someone blocked (GEL-316).
-            if blockers.contains(&id) {
-                user.profile = user.profile.reduced();
-            }
-            Member {
-                role: if id == owner_id {
-                    Role::Owner
-                } else {
-                    Role::Member
-                },
-                user,
-            }
-        })
+        .map(
+            |ListedMember {
+                 row: mut user,
+                 card_whole,
+             }| {
+                let id = user.profile.user_id;
+                if !moderates && id != member.user_id {
+                    user.timeout_until = None;
+                }
+                // Listed all the same, with the reduced card.
+                if !card_whole {
+                    user.profile = user.profile.reduced();
+                }
+                Member {
+                    role: if id == owner_id {
+                        Role::Owner
+                    } else {
+                        Role::Member
+                    },
+                    user,
+                }
+            },
+        )
         .collect();
     Ok(ServerDetail {
         server: member.into(),
@@ -437,9 +441,13 @@ fn visible_to(
     (categories, channels)
 }
 
-/// The member list's columns, for every member of server `$1`.
+/// The member list's columns, and `$more` ones, for every member of server
+/// `$1`.
 macro_rules! member_rows {
     () => {
+        member_rows!("")
+    };
+    ($($more:expr),+) => {
         concat!(
             "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, m.joined_at, ",
             $crate::status_columns!(),
@@ -452,20 +460,36 @@ macro_rules! member_rows {
              (SELECT t.until FROM server_timeouts t \
                WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
                  AND t.until > now()) AS timeout_until, \
-             u.deactivated_at IS NOT NULL AS deactivated \
-         FROM server_members m JOIN users u ON u.id = m.user_id \
+             u.deactivated_at IS NOT NULL AS deactivated",
+            $($more,)+
+            " FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
         )
     };
 }
 
-async fn list_members(db: &PgPool, server_id: Uuid) -> Result<Vec<MemberRow>, ApiError> {
-    Ok(
-        sqlx::query_as::<_, MemberRow>(concat!(member_rows!(), " ORDER BY m.joined_at, m.user_id"))
-            .bind(server_id)
-            .fetch_all(db)
-            .await?,
-    )
+/// A member as stored, and whether the viewer reads their card whole
+/// ([`card_whole!`](crate::card_whole)).
+#[derive(FromRow)]
+struct ListedMember {
+    #[sqlx(flatten)]
+    row: MemberRow,
+    card_whole: bool,
+}
+
+async fn list_members(
+    db: &PgPool,
+    server_id: Uuid,
+    viewer: Uuid,
+) -> Result<Vec<ListedMember>, ApiError> {
+    Ok(sqlx::query_as::<_, ListedMember>(concat!(
+        member_rows!(", ", crate::card_whole!("$2"), " AS card_whole"),
+        " ORDER BY m.joined_at, m.user_id"
+    ))
+    .bind(server_id)
+    .bind(viewer)
+    .fetch_all(db)
+    .await?)
 }
 
 /// After the commit of a join (invite, open listing, accepted request):

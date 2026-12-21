@@ -277,7 +277,7 @@ async fn send_request(
             }
             // Someone the sender can see; a stranger is as unknown as a
             // missing id.
-            if !user::card_visible(&state.db, user.id, id).await? {
+            if !user::reachable(&state.db, user.id, id).await? {
                 return Err(ApiError::NotFound);
             }
             (id, None, Via::Profile)
@@ -358,6 +358,9 @@ async fn send_request(
     };
     let notice = news.map(|(event, _)| RequestNotice::new(event, Person::from(&user), None));
     announce(&state, user.id, target, dm, notice).await;
+    if outcome == Outcome::Friends {
+        crate::profile::publish_friendship(&state, user.id, target).await;
+    }
     if created {
         info!(user_id = %user.id, to = %target, "friend request sent");
     }
@@ -614,6 +617,7 @@ async fn accept(
     info!(user_id = %user.id, with = %sender, "friend request accepted");
     let notice = RequestNotice::new(RequestEvent::Accepted, Person::from(&user), None);
     announce(&state, user.id, sender, dm, Some(notice)).await;
+    crate::profile::publish_friendship(&state, user.id, sender).await;
     crate::push::invite(&state, sender, &user.name, Invite::FriendAccepted);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -694,6 +698,7 @@ async fn remove(
     }
     info!(user_id = %user.id, with = %friend, "friend removed");
     announce(&state, user.id, friend, false, None).await;
+    crate::profile::publish_friendship(&state, user.id, friend).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
