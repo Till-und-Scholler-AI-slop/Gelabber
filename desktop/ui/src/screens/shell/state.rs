@@ -176,6 +176,9 @@ pub struct NewMessage {
     pub name: String,
     /// The group was asked for; the dialog waits to open it.
     pub creating: bool,
+    /// This dialog asked for a group: only then is a refusal of
+    /// `group_create` its own, not one left from an earlier dialog.
+    pub asked: bool,
 }
 
 /// The channel dialog's lists and what they opened with, for the dirty

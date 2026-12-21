@@ -214,3 +214,49 @@ fn the_group_dialog_renames_adds_and_leaves() {
             .any(|(r, _)| *r == format!("DELETE /dms/{GROUP}/members/me"))
     });
 }
+
+/// GEL-311: a refused group says why in the dialog that asked; the next
+/// "Neue Nachricht" starts without the old refusal.
+#[test]
+fn a_refusal_shows_once_and_not_in_the_next_dialog() {
+    let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+    let _config = TempConfig::new("group-refused");
+    const REFUSED: &str = "Ben kann nicht hinzugefügt werden.";
+    let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+        ("GET", "/auth/session") => Some(session("0.28.0")),
+        ("GET", "/friends") => Some(Reply::json(friends())),
+        ("POST", "/dms/groups") => Some(Reply::status(
+            403,
+            json!({"error": "group_member_refused", "message": REFUSED}),
+        )),
+        _ => workspace(method, path),
+    });
+    let mut h = launcher(&api, "/d");
+    let pick_two = |h: &mut egui_kittest::Harness<'static, crate::Launcher>| {
+        open_new_message(h);
+        click(h, "Anna");
+        wait_for_label(h, "Nachricht schreiben");
+        click(h, "Ben");
+        wait_for_label(h, "Gruppe erstellen");
+    };
+    pick_two(&mut h);
+    click(&mut h, "Gruppe erstellen");
+    wait_for(&mut h, "the refusal is shown", |h| shows(h, REFUSED));
+    // "Neue Nachricht" again, as from the sidebar: a fresh dialog.
+    pick_two(&mut h);
+    wait_until_idle(&mut h);
+    assert!(!shows(&h, REFUSED), "the old refusal is gone");
+}
+
+/// Some node says `text`: its label, value or description (a field's
+/// error).
+fn shows(h: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
+    h.query_all_by(|n| {
+        [n.label(), n.value(), n.description()]
+            .into_iter()
+            .flatten()
+            .any(|said| said.contains(text))
+    })
+    .next()
+    .is_some()
+}

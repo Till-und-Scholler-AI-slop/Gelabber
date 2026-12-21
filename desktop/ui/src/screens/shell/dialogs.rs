@@ -1516,6 +1516,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         pick,
         name: group_name,
         creating,
+        asked,
     } = form;
     let ctx = ui.ctx().clone();
     let groups = app.client.knows_groups();
@@ -1730,7 +1731,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         .filter_map(|id| people.iter().find(|p| p.0 == id).map(|p| p.1.as_str()))
         .collect();
     let refused = app.client.with_state(|s| match s.op("group_create") {
-        Some(OpState::Failed(e)) if !*creating => Some(e.said().to_owned()),
+        Some(OpState::Failed(e)) if *asked && !*creating => Some(e.said().to_owned()),
         _ => None,
     });
     let mut go = false;
@@ -1820,6 +1821,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             super::groups::Outcome::Group(users) => {
                 app.client.create_group(users, group_name.clone());
                 *creating = true;
+                *asked = true;
             }
             super::groups::Outcome::Nothing => {}
         }

@@ -83,6 +83,10 @@ pub struct GroupDialog {
     picker: PickerState,
     pick: Pick,
     adding: bool,
+    /// This dialog renamed or added: only then is a refusal its own, not
+    /// one left from an earlier dialog of the group.
+    asked_rename: bool,
+    asked_add: bool,
 }
 
 /// Opens the dialog of `group`, its `name` (if it has one) filled in.
@@ -96,6 +100,8 @@ pub fn open(ctx: &egui::Context, group: Uuid, name: Option<String>) {
             picker: PickerState::with_list_max(200.0),
             pick: Pick::default(),
             adding: false,
+            asked_rename: false,
+            asked_add: false,
         })));
     });
 }
@@ -169,7 +175,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let error = failed(&rename_state).filter(|_| !d.renaming);
+            let error = failed(&rename_state).filter(|_| d.asked_rename && !d.renaming);
             let field = TextField::new("group-name", &mut d.name)
                 .label(dms::group_name())
                 .placeholder(dms::group_name_placeholder())
@@ -230,7 +236,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
                     dms::group_add_none(),
                     d.adding,
                 );
-                if let Some(error) = failed(&add_state).filter(|_| !d.adding) {
+                if let Some(error) = failed(&add_state).filter(|_| d.asked_add && !d.adding) {
                     ui.add_space(space::S1_5);
                     ui.add(FormError::new(&error));
                 }
@@ -254,10 +260,12 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
     }
     if save {
         d.renaming = true;
+        d.asked_rename = true;
         app.client.rename_group(d.group, d.name.clone());
     }
     if add {
         d.adding = true;
+        d.asked_add = true;
         app.client.add_to_group(d.group, d.pick.chosen().collect());
     }
     if leave {
