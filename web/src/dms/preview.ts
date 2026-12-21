@@ -11,6 +11,7 @@ import { isImageType } from "../messages/rules.ts";
 import { pollLine } from "../messages/system.ts";
 import { asGif, lineExcerpt, type Message } from "../messages/types.ts";
 import { personName } from "../components/personName.ts";
+import { statusLine } from "../profile/status.ts";
 import type { Conversation, LastMessage, LastMessageKind } from "./types.ts";
 
 /** The row's second line: the last message, the peer's status text, or
@@ -96,7 +97,7 @@ export function rowPreview(
         text,
       };
   }
-  const status = dm.kind === "dm" ? dm.peer.status_text?.trim() : undefined;
+  const status = dm.kind === "dm" ? statusLine(dm.peer) : undefined;
   return status ? { kind: "status", text: status } : { kind: "none" };
 }
 

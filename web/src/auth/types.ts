@@ -24,6 +24,8 @@ export type ProfileCard = {
   bio?: string | null;
   pronouns?: string | null;
   status_text?: string | null;
+  /** One standard emoji shown before the status text (GEL-111). */
+  status_emoji?: string | null;
   /** `#rrggbb`. */
   accent_color?: string | null;
   /** `#rrggbb`, shown when there is no banner image. */
@@ -45,6 +47,8 @@ export type User = ProfileCard & {
   created_at: string;
   /** The account's language: the interface, push texts and mail. */
   locale: Locale;
+  /** When the status text and emoji end (GEL-111); `null` for never. */
+  status_until?: string | null;
 };
 
 /** `GET /api/users/{id}`: another member's card, without the e-mail. */
@@ -108,7 +112,13 @@ export type ProfilePatch = {
   /** Empty strings clear the card fields below. */
   bio?: string;
   pronouns?: string;
+  /** The status is one unit (GEL-111): sending any of these three replaces
+   * all of them, and one left out counts as empty. */
   status_text?: string;
+  /** One standard emoji, or `""` for none. */
+  status_emoji?: string;
+  /** When the status ends; `null` for never. */
+  status_until?: string | null;
   accent_color?: string;
   banner_color?: string;
   /** Only `""` (remove) or the current upload. */

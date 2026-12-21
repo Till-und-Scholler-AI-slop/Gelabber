@@ -28,6 +28,7 @@ import {
   reportedServerPath,
 } from "../format.ts";
 import { usePaging } from "../paging.ts";
+import { statusLine } from "../../profile/status.ts";
 import { AppLink, Pager, RowMenuButton, ServerName } from "../parts.tsx";
 import {
   useOperatorAction,
@@ -505,7 +506,7 @@ export function AccountSnapshot({
   const t = useT(operator);
   const rows = [
     ["reports.accountSnapshot.pronouns", snapshot.pronouns],
-    ["reports.accountSnapshot.status", snapshot.status_text],
+    ["reports.accountSnapshot.status", statusLine(snapshot)],
   ] as const;
   return (
     <div className="operator-snapshot">

@@ -39,6 +39,7 @@ import { InlineStatus } from "./ui/InlineStatus.tsx";
 import { Input } from "./ui/Input.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
+import { statusLine } from "../profile/status.ts";
 import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -114,7 +115,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
           </span>
           <span>
             <strong>{user.name}</strong>
-            <small>{panelSubtitle(line, user.status_text)}</small>
+            <small>{panelSubtitle(line, statusLine(user))}</small>
             {unread ? (
               <span className="sr-only">
                 {", "}

@@ -26,6 +26,7 @@ import {
 } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
 import { showsMuted } from "../voice/voiceStore.ts";
+import { statusLine } from "../profile/status.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { ClockIcon, CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
@@ -422,6 +423,7 @@ function MemberRow({
           username: meUser.username,
           avatar_url: meUser.avatar_url,
           status_text: meUser.status_text,
+          status_emoji: meUser.status_emoji,
           accent_color: meUser.accent_color,
           avatar_decoration: meUser.avatar_decoration,
           name_font: meUser.name_font,
@@ -444,6 +446,7 @@ function MemberRow({
     .filter(Boolean)
     .join(", ");
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
+  const statusText = statusLine(member);
   const isLive = isLiveIn(live, member.user_id);
   return (
     <>
@@ -491,9 +494,9 @@ function MemberRow({
           </strong>
           {/* The group's heading says who is online; a row repeats only what
             is its own. */}
-          {member.status_text ? (
-            <span className="member-status-text" title={member.status_text}>
-              {member.status_text}
+          {statusText ? (
+            <span className="member-status-text" title={statusText}>
+              {statusText}
             </span>
           ) : null}
           {isLive ? (

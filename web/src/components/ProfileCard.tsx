@@ -10,6 +10,7 @@ import { members } from "../i18n/catalogs/members.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { nameStyle, type NameStyle } from "../people/nameStyle.ts";
+import { statusLine } from "../profile/status.ts";
 import { copyText } from "../servers/clipboard.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -175,8 +176,8 @@ export function ProfileCardView({
             <p className="profile-card__presence">{presenceLabel[presence]}</p>
           ) : null}
         </div>
-        {person.status_text ? (
-          <p className="profile-card__status">{person.status_text}</p>
+        {statusLine(person) ? (
+          <p className="profile-card__status">{statusLine(person)}</p>
         ) : null}
         {person.bio ? (
           <section className="profile-card__about">

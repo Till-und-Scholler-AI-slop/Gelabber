@@ -13,6 +13,8 @@ export type DmPeer = {
   /** Their status text from the profile card (GEL-279). Absent when none
    *  is set, when the viewer blocks the peer and for a deleted account. */
   status_text?: string;
+  /** The emoji before it (GEL-111), absent or `null` alike. */
+  status_emoji?: string | null;
 } & PersonNameStyle;
 
 /** A 1:1 DM as the signed-in user sees it. `peer` is the other person. */

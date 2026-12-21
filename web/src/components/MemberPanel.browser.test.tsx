@@ -138,9 +138,8 @@ describe("member list presence dots", () => {
       </div>,
     );
     const shape = (status: string) =>
-      getComputedStyle(
-        document.querySelector(`[data-status="${status}"]`)!,
-      ).backgroundImage;
+      getComputedStyle(document.querySelector(`[data-status="${status}"]`)!)
+        .backgroundImage;
     const shapes = ["o", "i", "d", "x"].map(shape);
     expect(new Set(shapes).size).toBe(4);
     expect(shape("o")).toBe("none");
