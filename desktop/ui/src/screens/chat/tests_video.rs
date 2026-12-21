@@ -312,9 +312,14 @@ fn a_playing_video_has_its_controls_and_a_paused_one_waits() {
     ] {
         assert!(bench.has(role, label), "{role:?} {label}");
     }
-    let shown = bench.call.video(CLIP).picture.expect("a picture");
-    let micros = gelabber_call::fakes::picture_micros(&shown);
-    assert!((800_000..=1_000_000).contains(&micros), "{micros}");
+    // The slider reads the sound; the pictures catch up on their own thread.
+    let micros = || {
+        let shown = bench.call.video(CLIP).picture?;
+        Some(gelabber_call::fakes::picture_micros(&shown))
+    };
+    eventually("the picture at 0:01", || micros() >= Some(800_000));
+    let micros = micros().expect("a picture");
+    assert!(micros <= 1_000_000, "{micros}");
 
     bench.pause();
     assert_eq!(bench.phase(), VideoPhase::Paused);
