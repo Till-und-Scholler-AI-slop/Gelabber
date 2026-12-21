@@ -21,6 +21,10 @@ pub enum Route {
     Dms,
     /// `/d/friends` (#563): the friend list, requests and the friend code.
     Friends,
+    /// `/friend/<code>` (GEL-285): the link to a friend code. Signed in,
+    /// it opens [`Route::Friends`] with "Hinzufügen" open and the code in
+    /// its field; nothing is sent before "Anfrage senden".
+    Friend(String),
     /// `/d/requests` (#563): incoming message requests.
     DmRequests,
     /// `/d/operator` (GEL-191): the official messages from the operators,
@@ -146,6 +150,7 @@ impl Route {
             ["settings", area] => Self::Settings(Some((*area).to_owned())),
             ["d"] => Self::Dms,
             ["d", "friends"] => Self::Friends,
+            ["friend", code] => Self::Friend((*code).to_owned()),
             ["d", "requests"] => Self::DmRequests,
             ["d", "operator"] => Self::OperatorMessages,
             ["d", c] => id(c).map_or_else(|| Self::NotFound(path.to_owned()), Self::Dm),
@@ -189,6 +194,7 @@ impl Route {
             Self::Settings(Some(area)) => format!("/settings/{area}"),
             Self::Dms => "/d".into(),
             Self::Friends => "/d/friends".into(),
+            Self::Friend(code) => format!("/friend/{code}"),
             Self::DmRequests => "/d/requests".into(),
             Self::OperatorMessages => "/d/operator".into(),
             Self::Dm(c) => format!("/d/{c}"),
@@ -245,6 +251,7 @@ mod tests {
             Route::OperatorMessages,
             Route::Dm(c),
             Route::Invite("abc".into()),
+            Route::Friend("K7QX-M2PD".into()),
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }
@@ -353,6 +360,28 @@ mod tests {
         ] {
             assert_eq!(Route::parse(&route.path()), route);
         }
+    }
+
+    /// GEL-285: `/friend/<code>` names one code; without one, or with more,
+    /// it is no page.
+    #[test]
+    fn a_friend_link_names_its_code() {
+        assert_eq!(
+            Route::parse("/friend/K7QX-M2PD"),
+            Route::Friend("K7QX-M2PD".into())
+        );
+        assert_eq!(
+            Route::parse("/friend/K7QX-M2PD/"),
+            Route::Friend("K7QX-M2PD".into())
+        );
+        assert_eq!(
+            Route::Friend("K7QX-M2PD".into()).path(),
+            "/friend/K7QX-M2PD"
+        );
+        for path in ["/friend", "/friend/a/b"] {
+            assert_eq!(Route::parse(path), Route::NotFound(path.into()), "{path}");
+        }
+        assert!(!Route::Friend("x".into()).is_anonymous());
     }
 
     /// The operator area's paths.

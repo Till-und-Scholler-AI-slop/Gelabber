@@ -1932,9 +1932,13 @@ pub struct FriendPerson {
 pub struct Friend {
     pub user: FriendPerson,
     pub since: Timestamp,
-    /// Online or idle; absent when offline or not known.
+    /// Online, idle or do not disturb; absent when offline or not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PresenceStatus>,
+    /// The line the friend set under their name, whatever their presence;
+    /// absent when they set none, and from a server before v0.28.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -5009,6 +5013,28 @@ impl PublicPages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GEL-285: a friend carries their status text; a server that sends
+    /// none (v0.27) leaves it empty.
+    #[test]
+    fn a_friend_carries_their_status_text() {
+        let person = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000007", "name": "Jonas",
+            "username": "jonas", "avatar_url": null
+        });
+        let with: Friend = serde_json::from_value(serde_json::json!({
+            "user": person, "since": "2026-01-01T00:00:00Z", "status": "d",
+            "status_text": "Bin im Urlaub"
+        }))
+        .unwrap();
+        assert_eq!(with.status, Some(PresenceStatus::Dnd));
+        assert_eq!(with.status_text.as_deref(), Some("Bin im Urlaub"));
+        let without: Friend = serde_json::from_value(serde_json::json!({
+            "user": person, "since": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!((without.status, without.status_text), (None, None));
+    }
 
     /// The rule the backend and the web follow too (GEL-273).
     #[test]

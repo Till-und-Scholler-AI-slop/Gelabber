@@ -203,6 +203,12 @@ impl GelabberApp {
                 self.nav
                     .replace(&location.redirect().unwrap_or_else(|| "/".into()));
             }
+            // A friend code's link (GEL-285): "Hinzufügen" with the code
+            // in its field; signed out, the sign-in comes first.
+            Route::Friend(code) if signed_in => {
+                screens::shell::friends::open_code(&self.ctx, code);
+                self.nav.replace(&Route::Friends.path());
+            }
             Route::Invite(_) if !signed_in => {
                 self.nav
                     .replace(&with_query("/register", &[("redirect", &location.href())]));
@@ -702,6 +708,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Settings(_)
             | Route::Dms
             | Route::Friends
+            | Route::Friend(_)
             | Route::DmRequests
             | Route::OperatorMessages
             | Route::Dm(_)

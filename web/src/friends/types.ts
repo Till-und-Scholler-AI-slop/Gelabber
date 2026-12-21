@@ -11,8 +11,12 @@ export type FriendPerson = {
 export type Friend = {
   user: FriendPerson;
   since: string;
-  /** `o` online, `i` idle; absent when offline or not known. */
+  /** `o` online, `i` idle, `d` do not disturb; absent when offline or not
+   * known. */
   status?: "o" | "i" | "d";
+  /** What the friend says of themselves (GEL-285), whatever the presence;
+   * absent when they set none, and from servers before v0.28. */
+  status_text?: string;
 };
 
 export type FriendRequest = {

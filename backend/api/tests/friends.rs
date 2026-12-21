@@ -806,6 +806,35 @@ async fn asking_back_accepts(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn the_list_shows_a_friends_status_text(pool: PgPool) {
+    let mut w = world(pool).await;
+    let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
+    ask(&mut w.ada, json!({ "user_id": bob })).await;
+    ask(&mut w.bob, json!({ "user_id": ada })).await;
+    let code = code_of(&mut w.ada).await;
+    ask(&mut w.cara, json!({ "code": code })).await;
+    ask(&mut w.ada, json!({ "username": "cara" })).await;
+    let res = w
+        .bob
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "status_text": "Bin im Urlaub" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let list = friends(&mut w.ada).await;
+    let [bob, cara] = list["friends"].as_array().unwrap().as_slice() else {
+        panic!("two friends: {list}");
+    };
+    assert_eq!(bob["user"]["name"], "Bob");
+    assert_eq!(bob["status_text"], "Bin im Urlaub");
+    assert_eq!(cara["user"]["name"], "Cara");
+    assert!(cara.get("status_text").is_none(), "{cara}");
+}
+
+#[sqlx::test]
 async fn becoming_friends_accepts_a_pending_message_request(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;

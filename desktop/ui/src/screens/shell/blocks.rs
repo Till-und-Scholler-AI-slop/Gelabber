@@ -150,6 +150,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
             avatar_url: person.avatar_url.as_deref(),
             under: Some(&since),
             note: None,
+            clickable: false,
         };
         if person_row(ui, app, &row, None, buttons, width).is_some() {
             app.client.unblock_user(user);

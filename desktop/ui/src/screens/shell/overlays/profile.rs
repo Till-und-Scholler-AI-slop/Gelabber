@@ -876,18 +876,37 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
     }
     app.client.load_calls(Some(d.user));
     let data = app.client.with_state(|s| {
-        let dm = s.dms.iter().find(|x| x.peer.id == d.user)?;
-        let person = card_of(
-            s,
-            d.user,
-            CardPerson {
-                name: dm.peer.name.clone(),
-                avatar_url: dm.peer.avatar_url.clone(),
-                ..CardPerson::default()
-            },
-        );
-        let presence = common::presence(s.presence_of(dm.id, d.user));
-        Some((person, presence, s.person_call(d.user)))
+        // A DM peer, or a friend without a DM (the friend list's avatar,
+        // GEL-285).
+        let (name, avatar_url, status) = match s.dms.iter().find(|x| x.peer.id == d.user) {
+            Some(dm) => (
+                &dm.peer.name,
+                &dm.peer.avatar_url,
+                s.presence_of(dm.id, d.user),
+            ),
+            None => {
+                let friend = s
+                    .friends
+                    .as_ref()?
+                    .friends
+                    .iter()
+                    .find(|f| f.user.id == d.user)?;
+                (
+                    &friend.user.name,
+                    &friend.user.avatar_url,
+                    friend
+                        .status
+                        .unwrap_or(gelabber_client::PresenceStatus::Offline),
+                )
+            }
+        };
+        let known = CardPerson {
+            name: name.clone(),
+            avatar_url: avatar_url.clone(),
+            ..CardPerson::default()
+        };
+        let person = card_of(s, d.user, known);
+        Some((person, common::presence(status), s.person_call(d.user)))
     });
     let Some((person, presence, place)) = data else {
         return false;
