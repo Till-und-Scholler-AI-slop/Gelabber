@@ -255,13 +255,29 @@ fn private_file(path: &Path) -> io::Result<()> {
     }
 }
 
+/// The longest file name [`safe_file_name`] gives, in bytes.
+const MAX_NAME: usize = 200;
+/// An extension longer than this is no file type and may be cut.
+const MAX_EXTENSION: usize = 16;
+
+/// Without spaces around, dots at its end or at its start.
+fn trimmed(name: &str) -> &str {
+    name.trim().trim_end_matches('.').trim_start_matches('.')
+}
+
+/// The first characters of `text` that fit in `bytes`.
+fn cut(text: &str, bytes: usize) -> &str {
+    let mut end = bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// A file name from the server as a name on this system: no path, nothing
 /// Windows refuses, no leading dot, never empty. The save dialog suggests
 /// it too.
 pub fn safe_file_name(name: &str) -> String {
-    // 200 bytes, not characters: file systems count bytes (255 at most),
-    // and " (2)" may still follow.
-    let mut bytes = 0;
     let cleaned: String = name
         .chars()
         .map(|c| {
@@ -271,12 +287,19 @@ pub fn safe_file_name(name: &str) -> String {
                 c
             }
         })
-        .take_while(|c| {
-            bytes += c.len_utf8();
-            bytes <= 200
-        })
         .collect();
-    let cleaned = cleaned.trim().trim_end_matches('.').trim_start_matches('.');
+    let cleaned = trimmed(&cleaned);
+    // 200 bytes, not characters: file systems count bytes (255 at most),
+    // and " (2)" may still follow. A long name loses the end of its stem,
+    // never its extension: the type the row was checked by and the program
+    // that opens it go by the extension (GEL-271).
+    let shortened = match cleaned.rsplit_once('.') {
+        Some((stem, kind)) if !stem.is_empty() && kind.len() <= MAX_EXTENSION => {
+            format!("{}.{kind}", cut(stem, MAX_NAME - 1 - kind.len()))
+        }
+        _ => cut(cleaned, MAX_NAME).to_owned(),
+    };
+    let cleaned = trimmed(&shortened);
     let stem = cleaned
         .split('.')
         .next()
@@ -569,5 +592,19 @@ mod tests {
         let wide = safe_file_name(&"😀".repeat(100));
         assert_eq!(wide.len(), 200);
         assert_eq!(safe_file_name(&format!("a{}", "😀".repeat(100))).len(), 197);
+    }
+
+    /// A long name keeps the extension "Öffnen" was offered for: cutting
+    /// it must not leave another type (here a program) at the end.
+    #[test]
+    fn a_long_name_keeps_its_extension() {
+        let name = format!("{}.exe.mp4", "a".repeat(195));
+        let safe = safe_file_name(&name);
+        assert!(safe.ends_with(".mp4"), "{safe}");
+        assert_eq!(safe.len(), 200);
+        let wide = safe_file_name(&format!("{}.webm", "😀".repeat(100)));
+        assert!(wide.ends_with("😀.webm") && wide.len() <= 200, "{wide}");
+        // No extension, or one too long to be a type: cut as any name.
+        assert_eq!(safe_file_name(&format!("x.{}", "b".repeat(300))).len(), 200);
     }
 }
