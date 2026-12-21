@@ -219,6 +219,12 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     .execute(&pool)
     .await
     .unwrap();
+    // Her badge as an operator (GEL-106).
+    sqlx::query("INSERT INTO operator_preferences (user_id, profile_badge) VALUES ($1, true)")
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO gif_favourites (user_id, slug, gif) VALUES \
          ($1, 'hammer', '{\"slug\": \"hammer\", \"title\": \"Hammer\"}')",
@@ -476,6 +482,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["message_requests"], false, "{account}");
     assert_eq!(account["friend_requests_from"], "code", "{account}");
     assert_eq!(account["card_friends_only"], true, "{account}");
+    assert_eq!(account["operator_badge"], true, "{account}");
     assert_eq!(account["typing_style"], "dots");
     assert_eq!(account["status_text"], "Im Zug", "{account}");
     assert_eq!(account["status_emoji"], "🚆", "{account}");

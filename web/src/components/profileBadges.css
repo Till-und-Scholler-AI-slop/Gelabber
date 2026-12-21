@@ -1,0 +1,75 @@
+/* The badges of a profile card and their overview (ProfileBadges.tsx,
+   GEL-106). */
+.profile-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.profile-badges > li {
+  display: inline-flex;
+}
+.profile-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--lr-surface);
+  color: var(--lr-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.profile-badge:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
+.profile-badge.is-operator {
+  color: var(--lr-accent-text);
+}
+/* As in the member list (GEL-321). */
+.profile-badge.is-owner {
+  color: var(--lr-warning);
+}
+
+.badge-overview {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+}
+.badge-overview h2 {
+  margin-bottom: 8px;
+  font: var(--lr-type-title-sm);
+}
+.badge-overview__hint {
+  color: var(--lr-muted);
+}
+.badge-overview > ul {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.badge-overview li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.badge-overview li > .profile-badge {
+  justify-self: center;
+}
+.badge-overview strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.badge-overview li p {
+  color: var(--lr-muted);
+  font-size: 13px;
+}

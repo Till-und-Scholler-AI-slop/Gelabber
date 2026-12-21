@@ -10,9 +10,10 @@ use std::collections::HashSet;
 
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
+use gelabber_client::badges::BadgeFacts;
 use gelabber_client::store::PersonCall;
 use gelabber_client::{
-    NameStyle, OpState, Permission, PublicProfile, Role, RoleColor, status_line,
+    NameStyle, OpState, Permission, PublicProfile, Role, RoleColor, Timestamp, status_line,
 };
 use gelabber_i18n::{intl, members};
 use uuid::Uuid;
@@ -23,6 +24,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
+use crate::screens::settings::badges;
 use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_uploaded_avatar;
 use crate::screens::shell::{common, member_messages};
@@ -85,9 +87,25 @@ impl UserDialog {
 }
 
 /// `withCard`: what the list knows (`known`), or the whole card from
-/// `GET /api/users/{id}` once it is in.
-fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPerson {
-    if let Some(me) = s.me().filter(|m| m.id == user) {
+/// `GET /api/users/{id}` once it is in. `owner`: of the server the profile
+/// was opened from.
+fn card_of(
+    s: &gelabber_client::State,
+    user: Uuid,
+    known: CardPerson,
+    owner: bool,
+    now: Timestamp,
+) -> CardPerson {
+    let me = s.me().filter(|m| m.id == user);
+    let profile = s.profiles.get(&user);
+    let badges = BadgeFacts {
+        created_at: me.map(|m| m.created_at).or(profile.map(|p| p.created_at)),
+        operator: profile.is_some_and(|p| p.operator == Some(true)),
+        owner,
+        deactivated: profile.map_or(known.deactivated, |p| p.deactivated),
+    }
+    .badges(now);
+    if let Some(me) = me {
         // Your own card comes from the session, which every save updates.
         return CardPerson {
             id: Some(user),
@@ -104,14 +122,16 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
             deactivated: false,
             nickname: None,
             name_style: NameStyle::personal(me.style),
+            badges,
         };
     }
     // The viewer's nickname as the title (GEL-313).
     let nickname = s.nickname(user).map(str::to_owned);
-    let Some(p) = s.profiles.get(&user) else {
+    let Some(p) = profile else {
         return CardPerson {
             id: Some(user),
             nickname,
+            badges,
             ..known
         };
     };
@@ -130,6 +150,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         deactivated: p.deactivated,
         nickname,
         name_style: NameStyle::personal(p.style),
+        badges,
     }
 }
 
@@ -155,9 +176,14 @@ fn card(
         let read = ui.interact(line, ui.scope_id().with("card-deactivated"), Sense::hover());
         crate::widgets::announce(&read, egui::Role::Label, members::deactivated());
     }
-    let Some((line, username)) = painted.username.zip(person.username.as_deref()) else {
-        return;
-    };
+    if let Some((line, username)) = painted.username.zip(person.username.as_deref()) {
+        username_line(ui, app, line, username);
+    }
+    badges::row(ui, &person.badges, painted.badges);
+}
+
+/// "@lena" as painted in `line`, read out, and the copy button behind it.
+fn username_line(ui: &mut Ui, app: &mut AppCtx, line: Rect, username: &str) {
     let read = ui.interact(line, ui.scope_id().with("card-username"), Sense::hover());
     crate::widgets::announce(&read, egui::Role::Label, &format!("@{username}"));
     let at = Rect::from_center_size(
@@ -682,6 +708,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 deactivated: m.deactivated,
                 ..CardPerson::default()
             },
+            m.role == Role::Owner,
+            now,
         );
         // Inside the server the card's title is the name shown there
         // (GEL-91), the account's beneath it.
@@ -731,7 +759,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     };
     if !d.requested {
         d.requested = true;
-        if !data.me {
+        // Of one's own only an operator needs it: whether their badge shows.
+        if !data.me || app.session.operator() {
             app.client.load_profile(d.member);
         }
     }
@@ -1076,7 +1105,7 @@ struct UserBody {
 }
 
 impl UserBody {
-    fn of(s: &gelabber_client::State, user: Uuid) -> Option<Self> {
+    fn of(s: &gelabber_client::State, user: Uuid, now: Timestamp) -> Option<Self> {
         // A DM peer, also of a message request, a friend without a DM (the
         // friend list's avatar, GEL-285), or someone of a server they left
         // once their profile is in (GEL-313).
@@ -1126,7 +1155,7 @@ impl UserBody {
         };
         let profile = s.profiles.get(&user);
         Some(Self {
-            person: card_of(s, user, known),
+            person: card_of(s, user, known, false, now),
             created: profile.map(|p| medium_date(&p.created_at)),
             friends_since: friends_since(profile),
             shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
@@ -1223,7 +1252,8 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
         app.client.load_profile(d.user);
     }
     app.client.load_calls(Some(d.user));
-    let Some(body) = app.client.with_state(|s| UserBody::of(s, d.user)) else {
+    let now = app.client.http().server_now();
+    let Some(body) = app.client.with_state(|s| UserBody::of(s, d.user, now)) else {
         // Kept open while the profile loads.
         return matches!(
             app.client
@@ -1308,7 +1338,8 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
     ui.ctx()
         .data_mut(|d| d.insert_temp(shown_id, (user, frame)));
     app.client.load_calls(Some(user));
-    let Some(body) = app.client.with_state(|s| UserBody::of(s, user)) else {
+    let now = app.client.http().server_now();
+    let Some(body) = app.client.with_state(|s| UserBody::of(s, user, now)) else {
         return;
     };
 
@@ -1548,6 +1579,60 @@ mod tests {
                     .is_some(),
                 deactivated
             );
+        }
+    }
+
+    /// The names of the badges on the card, left to right.
+    fn badges(h: &egui_kittest::Harness<'_, crate::setup::Launcher>) -> Vec<String> {
+        let mut shown: Vec<_> = h
+            .query_all_by_role(Role::Image)
+            .filter_map(|n| Some((n.rect().min.x, n.accesskit_node().label()?)))
+            .filter_map(|(x, label)| Some((x, label.split_once(": ")?.0.to_owned())))
+            .collect();
+        shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+        shown.into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// GEL-106: the operator, the server's owner and the account's age, in
+    /// this order; the owner only in the profile opened from the server.
+    /// A v0.28 server does not name operators (remove in v0.30).
+    #[test]
+    fn the_card_shows_the_badges_of_its_person() {
+        for operator in [Some(true), Some(false), None] {
+            let _config = TempConfig::new("member-profile-badges");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if path == format!("/users/{JONAS}") {
+                    reply.body["created_at"] = "2020-03-04T12:00:00Z".into();
+                    if let Some(operator) = operator {
+                        reply.body["operator"] = operator.into();
+                    }
+                }
+                if path == format!("/servers/{HOME}") {
+                    for member in reply.body["members"].as_array_mut()? {
+                        let owner = member["user_id"] == JONAS;
+                        member["role"] = if owner { "owner" } else { "member" }.into();
+                    }
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            let shown = |rest: &[&str]| -> Vec<String> {
+                let operator = (operator == Some(true)).then_some("Betreiber");
+                let all = operator.into_iter().chain(rest.iter().copied());
+                all.map(str::to_owned).collect()
+            };
+            wait_for(&mut harness, "the badges in the server", |h| {
+                badges(h) == shown(&["Server-Inhaber", "5 Jahre dabei"])
+            });
+            super::super::open_user(&ctx, JONAS.parse().unwrap());
+            wait_for(&mut harness, "the badges outside it", |h| {
+                badges(h) == shown(&["5 Jahre dabei"])
+            });
         }
     }
 

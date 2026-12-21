@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 
+import { serverNow } from "../api/client.ts";
 import {
   AVATAR_TARGET,
   AvatarImageError,
@@ -45,6 +46,7 @@ import {
   uploadBanner,
   useProfileWrites,
 } from "../auth/session.ts";
+import { useSession } from "../auth/store.ts";
 import type { AvatarDecoration, ProfilePatch, User } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { normaliseUsername } from "../auth/username.ts";
@@ -85,10 +87,12 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { NAME_FONTS, nameStyle, PLAIN_NAME } from "../people/nameStyle.ts";
 import { PALETTE_COLORS } from "../servers/roles.ts";
+import { badgesOf } from "../profile/badges.ts";
 import {
   recentAvatarsKey,
   removeRecentAvatar,
   useRecentAvatars,
+  useUserProfile,
   type RecentAvatar,
 } from "../profile/queries.ts";
 import { useImageDrop } from "./imageDrop.ts";
@@ -454,6 +458,13 @@ export function ProfileForm({ user }: { user: User }) {
       ? settledAvatarUrl
       : null;
   const previewName = form.name.trim() || user.name;
+  // Only an operator can have the one badge the session does not know.
+  const operator = useSession((state) => state.operator);
+  const shown = useUserProfile(user.id, operator).data;
+  const badges = badgesOf(
+    { created_at: user.created_at, operator: shown?.operator },
+    serverNow(),
+  );
   const uploaded = isUploadedAvatar(form.avatar_url);
 
   const bioLength = profileTextLength(form.bio);
@@ -502,6 +513,7 @@ export function ProfileForm({ user }: { user: User }) {
             avatar_url: previewAvatar,
             banner_url: user.banner_url ?? null,
           }}
+          badges={badges}
         />
         {/* Phones show a strip of the card while editing; this opens all of it. */}
         <button

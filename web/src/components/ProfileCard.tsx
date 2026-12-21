@@ -10,6 +10,7 @@ import { members } from "../i18n/catalogs/members.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { nameStyle, type NameStyle } from "../people/nameStyle.ts";
+import type { ProfileBadge } from "../profile/badges.ts";
 import { statusLine } from "../profile/status.ts";
 import { copyText } from "../servers/clipboard.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
@@ -17,6 +18,7 @@ import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
+import { ProfileBadges } from "./ProfileBadges.tsx";
 import { accentStyle, bannerOf } from "./profileStyle.ts";
 import { StyledName } from "./StyledName.tsx";
 import { notify } from "./toasts.ts";
@@ -47,6 +49,7 @@ export function ProfileCardView({
   shownName,
   nameStyle: style = nameStyle(person),
   presence,
+  badges = [],
   preview = false,
   children,
 }: {
@@ -60,6 +63,8 @@ export function ProfileCardView({
   /** How the name is drawn where it is not by their own style: in a
    * server, by their roles there (GEL-82). */
   nameStyle?: NameStyle;
+  /** What `badgesOf` says of them (GEL-106). */
+  badges?: readonly ProfileBadge[];
   /** Of a form not saved yet: nothing to copy. */
   preview?: boolean;
   presence?: PresenceStatus | undefined;
@@ -175,6 +180,7 @@ export function ProfileCardView({
           ) : presence ? (
             <p className="profile-card__presence">{presenceLabel[presence]}</p>
           ) : null}
+          <ProfileBadges badges={badges} />
         </div>
         {statusLine(person) ? (
           <p className="profile-card__status">{statusLine(person)}</p>

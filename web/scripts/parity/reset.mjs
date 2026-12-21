@@ -6,8 +6,8 @@
 // (say.mjs theme), notification settings, the servers' own emoji (say.mjs
 // emoji), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
 // go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
-// fixture account has a data export (say.mjs export) or a friend (say.mjs
-// friends); every presence mode is automatic again (call.mjs away, dnd).
+// fixture account has a data export (say.mjs export), a friend (say.mjs
+// friends) or badges by age and as operator (say.mjs badges); every presence mode is automatic again (call.mjs away, dnd).
 // Feedback goes back to the seeded entries and threads: anything a scene
 // added is deleted, and Tom's reply is unread again. The seeded running
 // poll has its time again.
@@ -84,6 +84,10 @@ delete from account_exports where user_id in (${people});
 delete from friendships where user_low in (${people}) or user_high in (${people});
 update users set presence_mode = 'auto', presence_mode_until = null
 where id in (${people}) and presence_mode <> 'auto';
+-- Badges (say.mjs badges); Jonas' account is as old as every seeded one.
+delete from operator_preferences where user_id in (${people});
+update users set created_at = (select created_at from users where id = ${jonas})
+where id in (${people}) and created_at < '2021-01-01';
 -- Feedback (seed.mjs): Tom's problem with Lena's one reply, unread; Jonas'
 -- idea; Mira's praise, done. Anything else a scene added goes.
 delete from feedback where not ((user_id = ${tom} and kind = 'problem')

@@ -558,6 +558,7 @@ struct AccountRow {
     message_requests: bool,
     friend_requests_from: String,
     card_friends_only: bool,
+    operator_badge: Option<bool>,
     locale: Locale,
     avatar_url: Option<String>,
     banner_url: Option<String>,
@@ -837,6 +838,8 @@ impl Archive {
                         accent_color, banner_color, avatar_decoration, name_font, name_color, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
                         message_requests, friend_requests_from, card_friends_only, \
+                        (SELECT profile_badge FROM operator_preferences p \
+                         WHERE p.user_id = u.id) AS operator_badge, \
                         locale, avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users u WHERE id = $1"
             ))
@@ -999,6 +1002,8 @@ impl Archive {
                 "message_requests": row.message_requests,
                 "friend_requests_from": row.friend_requests_from,
                 "card_friends_only": row.card_friends_only,
+                // An operator's own setting (GEL-106); null while never set.
+                "operator_badge": row.operator_badge,
                 "typing_style": row.typing_style,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.

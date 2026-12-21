@@ -10,6 +10,7 @@ import {
   uploadAvatar,
   uploadBanner,
 } from "../auth/session.ts";
+import { useSession } from "../auth/store.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
 import { testGif } from "../auth/testImages.ts";
 
@@ -116,6 +117,8 @@ beforeEach(() => {
             : Response.json(recent.list),
         );
       }
+      if (key === `GET /api/users/${ADA.id}`)
+        return Promise.resolve(Response.json({ id: ADA.id, operator: true }));
       const removed = /^DELETE \/api\/me\/avatars\/(.+)$/.exec(key);
       if (removed) {
         recent.list = recent.list.filter((item) => item.file !== removed[1]);
@@ -746,5 +749,25 @@ describe("profile settings", () => {
       expect(list.query()).toBeNull();
       expect(form.getByRole("alert").query()).toBeNull();
     });
+  });
+
+  // GEL-106: the session does not say whether an operator shows theirs.
+  it("shows one's own badges on the preview", async () => {
+    useSession.setState({ user: ADA, operator: true });
+    try {
+      const { preview } = await renderForm({
+        ...ADA,
+        created_at: "2000-01-01T00:00:00Z",
+      });
+      const badges = preview
+        .getByRole("list", { name: "Abzeichen" })
+        .getByRole("img");
+      await expect.element(badges.first()).toHaveAccessibleName(/^Betreiber:/);
+      await expect
+        .element(badges.nth(1))
+        .toHaveAccessibleName(/^5 Jahre dabei:/);
+    } finally {
+      useSession.setState({ user: null, operator: false });
+    }
   });
 });

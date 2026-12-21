@@ -212,6 +212,58 @@ describe("member profile in a server (GEL-91)", () => {
   });
 });
 
+describe("badges in a server's profile (GEL-106)", () => {
+  afterEach(() => {
+    fixture.card = undefined;
+  });
+  const badges = (html: string) =>
+    [...html.matchAll(/role="img" aria-label="([^":]+): /g)].map(
+      (match) => match[1],
+    );
+  const card = (id: string, more: Partial<PublicProfile> = {}) => ({
+    id,
+    name: id,
+    username: id,
+    avatar_url: null,
+    created_at: "2000-03-04T00:00:00Z",
+    deactivated: false,
+    can_message: true,
+    can_friend: true,
+    ...more,
+  });
+
+  it("shows the operator, the server's owner and the account's age", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = card("lena", { operator: true });
+    expect(badges(render("lena"))).toEqual([
+      "Betreiber",
+      "Server-Inhaber",
+      "5 Jahre dabei",
+    ]);
+    // Before the profile is there, and from a v0.28 server (remove in v0.30).
+    fixture.card = undefined;
+    expect(badges(render("lena"))).toEqual(["Server-Inhaber"]);
+    fixture.card = card("mira");
+    expect(badges(render("mira"))).toEqual(["5 Jahre dabei"]);
+  });
+
+  it("shows one's own, and none for a deactivated account", () => {
+    fixture.user = {
+      ...user("lena", "Lena"),
+      created_at: "2000-03-04T00:00:00Z",
+    };
+    fixture.card = card("lena", { operator: true });
+    expect(badges(render("lena"))).toEqual([
+      "Betreiber",
+      "Server-Inhaber",
+      "5 Jahre dabei",
+    ]);
+    fixture.user = user("max", "Max");
+    fixture.card = card("lena", { operator: false, deactivated: true });
+    expect(badges(render("lena"))).toEqual([]);
+  });
+});
+
 describe("member profile, roles and account (GEL-88)", () => {
   afterEach(() => {
     fixture.card = undefined;

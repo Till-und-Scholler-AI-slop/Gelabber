@@ -534,6 +534,17 @@
       ]
     },
     {
+      "name": "member-profile-badges",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "badges lena",
+      "actions": [
+        {
+          "click": "Profil von Lena"
+        }
+      ]
+    },
+    {
       "name": "member-moderation",
       "path": "/s/{home}",
       "user": "lena",

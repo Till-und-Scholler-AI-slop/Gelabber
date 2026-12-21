@@ -11,17 +11,15 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../components/Avatar.tsx";
 import { CloseIcon } from "../../components/Icons.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
-import { notifyError } from "../../components/toasts.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
-import { Switch } from "../../components/ui/Switch.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
-import * as remote from "../api.ts";
+import { PreferenceSwitch } from "../PreferenceSwitch.tsx";
 import {
   conversationPath,
   formatLanguage,
@@ -30,11 +28,7 @@ import {
 import { usePaging } from "../paging.ts";
 import { statusLine } from "../../profile/status.ts";
 import { AppLink, Pager, RowMenuButton, ServerName } from "../parts.tsx";
-import {
-  useOperatorAction,
-  useOperatorOverview,
-  useOperatorReports,
-} from "../queries.ts";
+import { useOperatorOverview, useOperatorReports } from "../queries.ts";
 import {
   dismissRequest,
   reportMenuEntries,
@@ -211,27 +205,12 @@ function ServerFilter({
  */
 function ReportMailSwitch() {
   const t = useT(operator);
-  const overview = useOperatorOverview().data;
-  const update = useOperatorAction(remote.updatePreferences);
-  if (!overview?.mail) return null;
-  const checked = update.isPending
-    ? update.variables.report_mail
-    : overview.report_mail;
+  if (!useOperatorOverview().data?.mail) return null;
   return (
-    <Switch
-      className="operator-report-mail"
+    <PreferenceSwitch
+      preference="report_mail"
       label={t("reports.mail.label")}
       description={t("reports.mail.description")}
-      checked={checked}
-      disabled={update.isPending}
-      onChange={(event) =>
-        update.mutate(
-          { report_mail: event.target.checked },
-          {
-            onError: (error) => notifyError(error, t("reports.mail.failed")),
-          },
-        )
-      }
     />
   );
 }

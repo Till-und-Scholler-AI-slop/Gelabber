@@ -430,6 +430,7 @@ describe("Meldungen page", () => {
       open_reports: 0,
       open_feedback: 0,
       report_mail: true,
+      profile_badge: false,
       warnings: [],
     } satisfies OperatorOverview;
     fixture.overview = overview;

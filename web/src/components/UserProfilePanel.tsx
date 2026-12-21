@@ -1,3 +1,4 @@
+import { serverNow } from "../api/client.ts";
 import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { FriendButton } from "../friends/FriendButton.tsx";
@@ -5,6 +6,7 @@ import { NicknameActions } from "../people/NicknameActions.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import { badgesOf } from "../profile/badges.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
 import { personCall } from "../voice/activeCalls.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
@@ -55,6 +57,7 @@ export function UserProfilePanel({
         person={person}
         shownName={nickname}
         presence={presence}
+        badges={badgesOf(card ?? {}, serverNow())}
       />
       {query.isError && !card ? (
         <Button
