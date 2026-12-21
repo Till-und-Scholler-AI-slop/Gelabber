@@ -180,7 +180,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // Whom the account is blocked by (GEL-316), read once the socket is
     // attached: a later change waits in the queue as `BlockedBy`. Without
     // it the socket would show them, so it ends and the client reconnects.
-    let mut blockers = match crate::blocks::blockers_of(&state.db, user.id).await {
+    let mut blockers = match crate::blocks::blockers_of(&state.gateway_db, user.id).await {
         Ok(blockers) => blockers,
         Err(err) => {
             warn!(error = err.code(), user_id = %user.id, "blockers not read");

@@ -778,6 +778,16 @@ subscribes again (a marker key `p:mc:<user>` that goes with the copy keeps
 that to about one database read per account; while it is still `pending`,
 other sockets of the account check too, so none announces itself first).
 
+Blocks (v0.28, GEL-316, `backend/api/src/blocks/mod.rs`): the sockets of
+someone that A blocks read A as offline. A `p` frame about A arrives with
+`st:"x"`, and presence snapshots leave A out. A's `pf` frame and A's
+`profile` or `member` row in a server event carry no `status_text` and no
+`accent_color` (`ServerFrame::for_user`). Each socket reads whom its account
+is blocked by when it opens. A block or an unblock sends that socket A's
+`p` on each server and DM A is announced on, and A's `pf`, also without a
+shared DM, so the change shows at once. Nothing is hidden from A, and voice
+(`sig`) is unchanged.
+
 Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 `desktop/client/src/presence.rs`):
 
