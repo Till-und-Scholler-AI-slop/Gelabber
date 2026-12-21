@@ -1497,3 +1497,82 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
     assert_eq!(file["channel"]["members"], json!([]));
     assert_eq!(file["messages"][0]["content"], "Gern");
 }
+
+/// GEL-707: every group the person is a member of has its file with the
+/// name and members, also one they never wrote in or only pinned; a group
+/// they left is not one of theirs any more. (A group cannot be closed.)
+#[sqlx::test]
+async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let mut cara = signed_up(&state, "cara@example.com", "Cara").await;
+    let mut dave = signed_up(&state, "dave@example.com", "Dave").await;
+    for friend in [bob.user_id(), cara.user_id(), dave.user_id()] {
+        ada.befriend(friend).await;
+    }
+    let knows = |builder: &mut axum::http::request::Builder| {
+        builder
+            .headers_mut()
+            .unwrap()
+            .insert("x-gelabber-knows", "groups".parse().unwrap());
+    };
+    let user_ids = [bob.user_id(), cara.user_id(), dave.user_id()];
+    let created = ada
+        .send_with(
+            Method::POST,
+            "/api/dms/groups",
+            Some(json!({ "user_ids": user_ids, "name": "Kino" })),
+            knows,
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let group = id_of(&created.body);
+    for (client, method, path) in [
+        (&mut bob, Method::PUT, format!("/api/dms/{group}/pin")),
+        (
+            &mut dave,
+            Method::DELETE,
+            format!("/api/dms/{group}/members/me"),
+        ),
+    ] {
+        let res = client.send_with(method, &path, None, knows).await;
+        assert!(res.status.is_success(), "{}", res.body);
+    }
+
+    // Ada created it, Bob pinned it, Cara did nothing; none of them wrote.
+    for client in [&mut ada, &mut bob, &mut cara] {
+        request_parts(client, json!({ "messages": true })).await;
+        assert_eq!(built(&state, uuid(client.user_id())).await, "ready");
+        let file = json_entry(
+            &download(client).await,
+            &format!("messages/dms/{group}.json"),
+        );
+        assert_eq!(file["channel"]["kind"], "group");
+        assert_eq!(file["channel"]["name"], "Kino");
+        let members = file["channel"]["members"].as_array().unwrap();
+        let mut names: Vec<&str> = members
+            .iter()
+            .map(|member| member["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Ada", "Bob", "Cara"]);
+        let me = members
+            .iter()
+            .find(|member| member["id"] == client.user_id())
+            .unwrap();
+        assert!(me["joined_at"].is_string(), "{file}");
+        assert_eq!(file["messages"], json!([]));
+    }
+
+    // Dave left: only the line that says so, no name and no members.
+    request_parts(&mut dave, json!({ "messages": true })).await;
+    assert_eq!(built(&state, uuid(dave.user_id())).await, "ready");
+    let file = json_entry(
+        &download(&mut dave).await,
+        &format!("messages/dms/{group}.json"),
+    );
+    assert!(file["channel"]["name"].is_null(), "{file}");
+    assert_eq!(file["channel"]["members"], json!([]));
+    assert_eq!(file["messages"].as_array().unwrap().len(), 1, "{file}");
+}
