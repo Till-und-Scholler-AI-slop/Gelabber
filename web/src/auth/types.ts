@@ -42,6 +42,12 @@ export type PublicProfile = ProfileCard & {
   created_at: string;
   /** Its owner deactivated the account (GEL-287). */
   deactivated: boolean;
+  /** The viewer may write to them: a DM exists, or the server would open
+   * one or send a message request (GEL-320). */
+  can_message: boolean;
+  /** A friend request from the viewer by profile would not be refused
+   * (GEL-320); false once they are friends. */
+  can_friend: boolean;
 };
 
 export type SessionResponse = {

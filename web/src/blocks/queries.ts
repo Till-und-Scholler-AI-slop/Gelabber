@@ -20,6 +20,7 @@ import { confirmAction } from "../components/confirm.ts";
 import { notify, notifyError } from "../components/toasts.ts";
 import { dmKeys } from "../dms/queries.ts";
 import { friendKeys } from "../friends/queries.ts";
+import { profileKeys } from "../profile/queries.ts";
 import { translate } from "../i18n/catalog.ts";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { getGateway } from "../ws/client.ts";
@@ -67,7 +68,8 @@ export function useBlockedIds(): ReadonlySet<string> {
   return useMemo(() => new Set((data ?? []).map((b) => b.id)), [data]);
 }
 
-/** Reads the blocks and everything they shape again: DMs, friends. */
+/** Reads the blocks and everything they shape again: DMs, friends, and
+ * what the open profiles offer (GEL-320). */
 export function refreshBlocks(
   client: QueryClient,
   userId: string,
@@ -81,6 +83,9 @@ export function refreshBlocks(
     }),
     client.invalidateQueries({
       queryKey: friendKeys.requests(userId, generation),
+    }),
+    client.invalidateQueries({
+      queryKey: profileKeys.all(userId, generation),
     }),
   ]).then(() => undefined);
 }

@@ -44,7 +44,8 @@ export const settings = defineCatalog(
     "area.notifications.description":
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.privacy.label": "Datenschutz",
-    "area.privacy.description": "Vertrauenswürdige Domains",
+    "area.privacy.description":
+      "Wer dir Anfragen schicken darf und welchen Domains du vertraust.",
     "area.advanced.label": "Erweitert",
     "area.advanced.description": "Konto-ID für Support-Anfragen.",
     "area.app.label": "App",
@@ -326,6 +327,21 @@ export const settings = defineCatalog(
     "about.licences.hint":
       "Lizenztexte der mitgelieferten Schriften, Emoji-Daten und Audiofilter.",
 
+    "privacy.requests.title": "Nachrichten- und Freundschaftsanfragen",
+    "privacy.requests.messages":
+      "Nachrichtenanfragen von Mitgliedern gemeinsamer Server",
+    "privacy.requests.messagesHint":
+      "Aus: Nur Freunde können dir eine neue Direktnachricht schreiben. Bestehende Unterhaltungen und Anfragen bleiben.",
+    "privacy.requests.friends": "Freundschaftsanfragen von",
+    "privacy.requests.friendsHint":
+      "Wer dich bereits angefragt hat, kannst du immer zurück anfragen.",
+    "privacy.requests.friends.everyone": "Allen",
+    "privacy.requests.friends.servers": "Mitgliedern gemeinsamer Server",
+    "privacy.requests.friends.code": "Nur mit meinem Freundescode",
+    "privacy.requests.friends.none": "Niemandem",
+    "privacy.requests.failed":
+      "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
+
     "privacy.trusted.title": "Vertrauenswürdige Domains",
     "privacy.trusted.hint":
       "Links zu diesen Domains öffnen sich ohne Rückfrage.",
@@ -370,7 +386,8 @@ export const settings = defineCatalog(
     "area.notifications.description":
       "Alerts for new messages and when you count as away.",
     "area.privacy.label": "Privacy",
-    "area.privacy.description": "Trusted domains",
+    "area.privacy.description":
+      "Who may send you requests and which domains you trust.",
     "area.advanced.label": "Advanced",
     "area.advanced.description": "Account ID for support requests.",
     "area.app.label": "App",
@@ -641,6 +658,20 @@ export const settings = defineCatalog(
     "about.licences.title": "Third-party licences",
     "about.licences.hint":
       "Licence texts of the bundled fonts, emoji data and audio filters.",
+
+    "privacy.requests.title": "Message and friend requests",
+    "privacy.requests.messages":
+      "Message requests from members of shared servers",
+    "privacy.requests.messagesHint":
+      "Off: only friends can start a new direct message with you. Existing conversations and requests stay.",
+    "privacy.requests.friends": "Friend requests from",
+    "privacy.requests.friendsHint":
+      "You can always ask back someone who has already asked you.",
+    "privacy.requests.friends.everyone": "Everyone",
+    "privacy.requests.friends.servers": "Members of shared servers",
+    "privacy.requests.friends.code": "Only with my friend code",
+    "privacy.requests.friends.none": "Nobody",
+    "privacy.requests.failed": "The setting could not be saved. Try again.",
 
     "privacy.trusted.title": "Trusted domains",
     "privacy.trusted.hint": "Links to these domains open without asking.",

@@ -68,7 +68,6 @@ export const SETTINGS_AREAS = [
   },
   {
     id: "privacy",
-    scope: "device",
     group: "app",
   },
   {

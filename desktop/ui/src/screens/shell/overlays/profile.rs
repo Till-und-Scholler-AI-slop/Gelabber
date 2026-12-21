@@ -221,17 +221,21 @@ fn actions(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
 /// request sent, accept theirs, or already friends; none while the user
 /// blocks the person (GEL-316). "Befreundet" opens a menu with the
 /// nickname's entries and "Freund entfernen" (asked first), "Anfrage
-/// gesendet" one with "Anfrage zurückziehen" (GEL-313). `name` is the
+/// gesendet" one with "Anfrage zurückziehen" (GEL-313). No "Freund
+/// hinzufügen" where the server would refuse it (GEL-320). `name` is the
 /// account's.
 fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, name: &str, height: f32) {
     use gelabber_client::{FriendAction, FriendTarget, OpState, Relation};
     use gelabber_i18n::friends as t;
     let (relation, sending, accepting, withdrawing, nickname) = app.client.with_state(|s| {
+        // A v0.27 server does not say: offered (remove in v0.29).
+        let can_add = s.profiles.get(&user).and_then(|p| p.can_friend) != Some(false);
         (
             s.friends
                 .as_ref()
                 .filter(|_| !s.blocks_user(user))
-                .map(|f| f.relation(user)),
+                .map(|f| f.relation(user))
+                .filter(|relation| can_add || *relation != Relation::None),
             matches!(s.op("friend_send"), Some(OpState::Pending)),
             matches!(s.op(&FriendAction::Accept.op(user)), Some(OpState::Pending)),
             matches!(
@@ -571,6 +575,9 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         timed_out: bool,
         busy: bool,
         dm: Option<Uuid>,
+        /// "Nachricht senden": not where the server would refuse the DM
+        /// (GEL-320).
+        can_message: bool,
     }
     let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
@@ -646,6 +653,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     )
                 }),
             dm: s.dm_with(m.user_id).map(|x| x.id),
+            // A v0.27 server does not say: offered (remove in v0.29).
+            can_message: s.profiles.get(&m.user_id).and_then(|p| p.can_message) != Some(false),
         })
     });
     // Gone from the detail (kicked, left): the dialog closes.
@@ -740,38 +749,57 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             }
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {
-                    lr_primary(ui, None, members::profile_edit(), false)
+                    Some(lr_primary(ui, None, members::profile_edit(), false))
                 } else if d.opening {
-                    lr_primary(ui, Some(Icon::Chat), members::profile_opening(), true)
+                    Some(lr_primary(
+                        ui,
+                        Some(Icon::Chat),
+                        members::profile_opening(),
+                        true,
+                    ))
+                } else if data.can_message {
+                    Some(lr_primary(
+                        ui,
+                        Some(Icon::Chat),
+                        members::profile_message(),
+                        false,
+                    ))
                 } else {
-                    lr_primary(ui, Some(Icon::Chat), members::profile_message(), false)
+                    None
                 };
-                if first && data.place.is_none() {
-                    primary.request_focus();
-                }
-                if primary.clicked() {
-                    if data.me {
-                        go = Some("/settings/profile".into());
-                    } else if let Some(dm) = data.dm {
-                        go = Some(format!("/d/{dm}"));
-                    } else {
-                        app.client.start_dm(d.member);
-                        d.opening = true;
+                let height = primary.as_ref().map_or(PRIMARY_H, |p| p.rect.height());
+                if let Some(primary) = &primary {
+                    if first && data.place.is_none() {
+                        primary.request_focus();
+                    }
+                    if primary.clicked() {
+                        if data.me {
+                            go = Some("/settings/profile".into());
+                        } else if let Some(dm) = data.dm {
+                            go = Some(format!("/d/{dm}"));
+                        } else {
+                            app.client.start_dm(d.member);
+                            d.opening = true;
+                        }
                     }
                 }
                 if search_in.is_some() {
                     let label = members::profile_messages(&data.name);
                     let button = Button::new(&label)
-                        .height(primary.rect.height())
+                        .height(height)
                         .max_width(ui.max_rect().width());
                     show_messages = ui.add(button).clicked();
                 }
                 if !data.me {
-                    friend_button(ui, app, d.member, &data.name, primary.rect.height());
-                    block_button(ui, app, d.member, &data.name, primary.rect.height());
-                    report_button(ui, d.member, &data.name, primary.rect.height());
+                    friend_button(ui, app, d.member, &data.name, height);
+                    block_button(ui, app, d.member, &data.name, height);
+                    report_button(ui, d.member, &data.name, height);
                 }
-                if close_button(ui, primary.rect.height()).clicked() {
+                let close = close_button(ui, height);
+                if first && data.place.is_none() && primary.is_none() {
+                    close.request_focus();
+                }
+                if close.clicked() {
                     done = true;
                 }
             });
@@ -1294,6 +1322,56 @@ mod tests {
             button(h, "Blockieren") && button(h, "Freund hinzufügen")
         });
         assert!(!button(&harness, "Befreundet"));
+    }
+
+    /// GEL-320: Jonas's profile offers "Nachricht senden" and "Freund
+    /// hinzufügen" unless the server says it would refuse them; a v0.27
+    /// server says nothing, and both are offered (remove in v0.29).
+    #[test]
+    fn the_profile_offers_only_what_the_server_allows() {
+        for (can_message, can_friend) in [
+            (None, None),
+            (Some(true), Some(true)),
+            (Some(false), Some(true)),
+            (Some(true), Some(false)),
+        ] {
+            let _config = TempConfig::new("member-profile-can");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if path == format!("/users/{JONAS}") {
+                    if let Some(can) = can_message {
+                        reply.body["can_message"] = can.into();
+                    }
+                    if let Some(can) = can_friend {
+                        reply.body["can_friend"] = can.into();
+                    }
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+                h.query_by_role_and_label(Role::Button, label).is_some()
+            };
+            wait_for(&mut harness, "his profile", |h| {
+                dd_of(h, "Konto erstellt").is_some() && button(h, "Blockieren")
+            });
+            wait_until_idle(&mut harness);
+            let case = format!("{can_message:?} {can_friend:?}");
+            assert_eq!(
+                button(&harness, "Nachricht senden"),
+                can_message != Some(false),
+                "{case}"
+            );
+            assert_eq!(
+                button(&harness, "Freund hinzufügen"),
+                can_friend != Some(false),
+                "{case}"
+            );
+        }
     }
 
     /// A member without "Server verwalten" sees Jonas's roles but cannot

@@ -969,6 +969,11 @@ pub enum ServerFrame {
     /// account's own sockets; the person named is not told.
     #[serde(rename = "nn")]
     Nicknames,
+    /// Whom the account takes message and friend requests from changed
+    /// (GEL-320), on some device. Fetch `/api/privacy` again. Only to the
+    /// account's own sockets.
+    #[serde(rename = "pv")]
+    Privacy,
     /// The account's scheduled messages changed (GEL-96): one was added,
     /// edited, deleted, sent or failed. Fetch `/api/me/scheduled` again.
     #[serde(rename = "sc")]
@@ -1702,6 +1707,8 @@ pub enum UserFrame {
     Blocks,
     #[serde(rename = "nn")]
     Nicknames,
+    #[serde(rename = "pv")]
+    Privacy,
     #[serde(rename = "sc")]
     Scheduled,
     #[serde(rename = "bm")]
@@ -1776,6 +1783,7 @@ impl UserFrame {
             UserFrame::MessageRequests { n } => ServerFrame::MessageRequests { n },
             UserFrame::Blocks => ServerFrame::Blocks,
             UserFrame::Nicknames => ServerFrame::Nicknames,
+            UserFrame::Privacy => ServerFrame::Privacy,
             UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
@@ -2589,6 +2597,7 @@ mod tests {
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
+            (super::UserFrame::Privacy, r#"{"op":"pv"}"#),
             (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
             (super::UserFrame::Bookmarks { n: None }, r#"{"op":"bm"}"#),
             (

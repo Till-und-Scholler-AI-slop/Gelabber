@@ -18,6 +18,7 @@ pub mod oidc;
 mod outbox;
 pub mod presence;
 pub mod preview;
+mod privacy;
 pub mod rank;
 pub mod store;
 pub mod version;
@@ -43,6 +44,7 @@ pub use models::*;
 pub use network::NetworkFault;
 pub use nicknames::{NICKNAME_MAX, Nickname, nickname_input};
 pub use preview::{Preview, preview_detail};
+pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
     PendingMessage, SendError, SendStatus, Session, SessionEnd, State, StatusRights, StoredSend,

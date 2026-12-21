@@ -32,6 +32,7 @@ pub mod password;
 pub mod path;
 pub mod presence;
 pub mod previews;
+pub mod privacy;
 pub mod profile;
 pub mod push;
 pub mod request_id;
@@ -100,6 +101,7 @@ pub fn app(state: AppState) -> Router {
         .merge(attachments::router())
         .merge(gifs::router())
         .merge(notifications::router())
+        .merge(privacy::router())
         .merge(push::router())
         .merge(previews::router())
         .merge(operator::router())

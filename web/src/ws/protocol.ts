@@ -268,6 +268,11 @@ export type AccountFrame =
       op: "nn";
     }
   | {
+      /** Who may send the account message and friend requests changed
+       * (GEL-320): fetch `/api/privacy` again. */
+      op: "pv";
+    }
+  | {
       /** The account's scheduled messages changed (GEL-96): fetch them
        * again. */
       op: "sc";
@@ -433,6 +438,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "mr" ||
     op === "bl" ||
     op === "nn" ||
+    op === "pv" ||
     op === "sc" ||
     op === "bm" ||
     op === "nf" ||

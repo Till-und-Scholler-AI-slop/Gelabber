@@ -450,6 +450,10 @@ pub struct State {
     /// The account's nicknames by person (GEL-313); `None` until read,
     /// and from a server that keeps none (v0.27, remove in v0.29).
     pub nicknames: Option<HashMap<Uuid, String>>,
+    /// Who may send the account message and friend requests (GEL-320);
+    /// `None` until read, and from a server that keeps neither (v0.27,
+    /// remove in v0.29).
+    pub privacy: Option<crate::Privacy>,
     /// The account's scheduled messages (GEL-96); `None` until read, and
     /// from a server that has none: nothing of them shows then.
     pub scheduled: Option<ScheduledList>,

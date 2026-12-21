@@ -201,7 +201,7 @@ export function MemberProfileDialog({
               >
                 {t("profile.edit")}
               </Link>
-            ) : (
+            ) : card?.can_message === false ? null : (
               <button
                 type="button"
                 className="lr-primary"
@@ -227,6 +227,7 @@ export function MemberProfileDialog({
                 <FriendButton
                   userId={member.user_id}
                   name={nickname ?? member.name}
+                  canFriend={card?.can_friend}
                 />
                 <NicknameActions userId={member.user_id} name={member.name} />
                 <BlockButton

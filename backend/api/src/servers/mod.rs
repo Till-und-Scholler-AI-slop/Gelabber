@@ -923,23 +923,20 @@ pub(crate) async fn account_alive(
     Ok(found.is_some())
 }
 
-/// `409 user_deactivated` while the owner of `user_id` deactivated the
-/// account (GEL-287): nothing new reaches it, no DM and no friend request.
-/// After [`account_alive`], which waits for a deactivation in progress.
-pub(crate) async fn refuse_deactivated(
+/// Whether the owner of `user_id` deactivated the account (GEL-287):
+/// nothing new reaches it, no DM and no friend request (`409
+/// user_deactivated`). After [`account_alive`], which waits for a
+/// deactivation in progress.
+pub(crate) async fn deactivated(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,
-) -> Result<(), ApiError> {
-    let deactivated: bool = sqlx::query_scalar(
+) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deactivated_at IS NOT NULL)",
     )
     .bind(user_id)
     .fetch_one(&mut *conn)
-    .await?;
-    if deactivated {
-        return Err(ApiError::UserDeactivated);
-    }
-    Ok(())
+    .await?)
 }
 
 /// Whether an account can take over a server ([`account_usable`]).

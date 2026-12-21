@@ -1137,6 +1137,7 @@ mod tests {
             ("mr", ServerFrame::MessageRequests { n: None }),
             ("bl", ServerFrame::Blocks),
             ("nn", ServerFrame::Nicknames),
+            ("pv", ServerFrame::Privacy),
             ("sc", ServerFrame::Scheduled),
         ] {
             let text = format!(r#"{{"op":"{op}"}}"#);

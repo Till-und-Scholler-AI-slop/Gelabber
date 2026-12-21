@@ -549,6 +549,8 @@ struct AccountRow {
     reaction_notices: String,
     typing_style: String,
     live_notices: bool,
+    message_requests: bool,
+    friend_requests_from: String,
     locale: Locale,
     avatar_url: Option<String>,
     banner_url: Option<String>,
@@ -821,6 +823,7 @@ impl Archive {
                         age_confirmed_at, bio, pronouns, \
                         status_text, accent_color, banner_color, avatar_decoration, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
+                        message_requests, friend_requests_from, \
                         locale, avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users WHERE id = $1",
             )
@@ -962,6 +965,9 @@ impl Archive {
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
                 "live_notices": row.live_notices,
+                // Whom the person takes requests from (GEL-320).
+                "message_requests": row.message_requests,
+                "friend_requests_from": row.friend_requests_from,
                 "typing_style": row.typing_style,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.

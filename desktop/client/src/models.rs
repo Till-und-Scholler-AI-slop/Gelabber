@@ -175,6 +175,14 @@ pub struct PublicProfile {
     pub avatar_decoration: Option<String>,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
+    /// The viewer may start a direct message with them (GEL-320). `None`
+    /// from a v0.27 server, which offers it as before (remove in v0.29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_message: Option<bool>,
+    /// The viewer may send them a friend request from the profile
+    /// (GEL-320). `None` from a v0.27 server (remove in v0.29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_friend: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4865,6 +4873,10 @@ pub enum ServerFrame {
     /// the nicknames.
     #[serde(rename = "nn")]
     Nicknames,
+    /// Who may send the account requests changed (GEL-320): fetch
+    /// `/privacy`.
+    #[serde(rename = "pv")]
+    Privacy,
     /// The account's scheduled messages changed (GEL-96): fetch them.
     #[serde(rename = "sc")]
     Scheduled,
