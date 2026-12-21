@@ -26,6 +26,7 @@ pub(crate) mod operator_messages;
 pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
+pub(crate) mod person_menu;
 pub(crate) mod preview;
 mod rail;
 pub(crate) mod row_menu;

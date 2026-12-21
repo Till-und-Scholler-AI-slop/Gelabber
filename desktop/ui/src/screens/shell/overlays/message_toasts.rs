@@ -880,7 +880,10 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             dm: dm.is_some(),
             voice_chat,
             label,
-            author: message.author.name.clone(),
+            // The viewer's nickname for them (GEL-313).
+            author: s
+                .display_name(message.author.id, &message.author.name)
+                .to_owned(),
             avatar: message.author.avatar_url.clone(),
             mentioned,
             preview,

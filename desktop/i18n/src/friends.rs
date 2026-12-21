@@ -80,6 +80,24 @@ crate::strings! {
     new_message_friend = "Freund" | "Friend";
     /// Above the sender in the popup of a friend request (GEL-242).
     toast_label = "Freundschaftsanfrage" | "Friend request";
+    /// The person menu's and the profile's way to end a friendship
+    /// (GEL-313).
+    action_unfriend = "Freund entfernen" | "Remove friend";
+    /// A nickname only the account sees (GEL-313).
+    nickname_set = "Spitzname festlegen" | "Set nickname";
+    nickname_remove = "Spitzname entfernen" | "Remove nickname";
+    nickname_label = "Spitzname" | "Nickname";
+    nickname_hint = "Nur du siehst diesen Namen. Andere sehen weiter den Namen des Kontos."
+        | "Only you see this name. Others keep seeing the account’s name.";
+    nickname_failed = "Der Spitzname wurde nicht gespeichert." | "The nickname wasn’t saved.";
+}
+
+/// The title of the nickname dialog (GEL-313).
+pub fn nickname_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Spitzname für {name}"),
+        Locale::En => format!("Nickname for {name}"),
+    }
 }
 
 /// "über Atelier, Club und 2 weitere" (GEL-318): the servers someone who

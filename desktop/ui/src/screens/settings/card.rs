@@ -71,6 +71,9 @@ pub struct CardPerson {
     pub avatar_decoration: Option<String>,
     /// Deactivated by its owner (GEL-287): said in place of the presence.
     pub deactivated: bool,
+    /// The viewer's nickname for them (GEL-313): the card's title, with
+    /// the account's name beneath it.
+    pub nickname: Option<String>,
 }
 
 const NAME: TextStyle = TextStyle::new(22.0, 650.0, 1.5);
@@ -100,9 +103,15 @@ pub fn paint_card(
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let inner_w = width - 2.0 - 36.0;
-    let name = Block::wrapped(ui, &person.name, NAME, c.text, inner_w);
+    let title = person.nickname.as_deref().unwrap_or(&person.name);
+    let name = Block::wrapped(ui, title, NAME, c.text, inner_w);
     let mut lines: Vec<(Block, f32)> = Vec::new();
     let mut h = name.height();
+    if person.nickname.is_some() {
+        let b = Block::wrapped(ui, &person.name, SMALL, c.text, inner_w);
+        lines.push((b, h + 2.0));
+        h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
+    }
     let nonempty = |v: &Option<String>| {
         v.as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -1103,6 +1112,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         bio: Some(form.bio.clone()),
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
         deactivated: false,
+        nickname: None,
     };
     let x = top.x + form_w + 40.0;
     // Sticky inside the editor: it stops where the form ends.

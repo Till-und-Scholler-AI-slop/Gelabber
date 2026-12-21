@@ -13,6 +13,7 @@ pub mod http;
 pub mod media_cache;
 pub mod models;
 pub mod network;
+mod nicknames;
 pub mod oidc;
 mod outbox;
 pub mod presence;
@@ -40,6 +41,7 @@ pub use http::{ApiError, Download, DownloadError, Http, LimitScope, Progress, er
 pub use media_cache::{FetchError, MediaCache};
 pub use models::*;
 pub use network::NetworkFault;
+pub use nicknames::{NICKNAME_MAX, Nickname, nickname_input};
 pub use preview::{Preview, preview_detail};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,

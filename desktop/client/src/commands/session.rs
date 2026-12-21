@@ -326,6 +326,7 @@ impl Client {
             self.load_friends();
             self.load_dm_requests();
             self.load_blocks();
+            self.load_nicknames();
             self.load_scheduled();
             self.load_bookmarks();
             // Before the socket: an outage may keep it from opening.

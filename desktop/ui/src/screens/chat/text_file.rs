@@ -743,7 +743,9 @@ fn paint_rendered(ui: &mut Ui, file: &str, view: &mut TextView) -> Option<String
             view.copied = Some((index, clipboard::copy(ui.ctx(), &text), now));
         }
         // Without names there are no such chips.
-        ContentAction::RoleCard(..) | ContentAction::OpenChannel(..) => {}
+        ContentAction::RoleCard(..)
+        | ContentAction::OpenChannel(..)
+        | ContentAction::Person { .. } => {}
     }
     None
 }

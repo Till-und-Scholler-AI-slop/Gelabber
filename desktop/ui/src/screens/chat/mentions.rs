@@ -39,6 +39,9 @@ pub enum Kind {
 pub struct Face {
     pub username: Option<String>,
     pub avatar: Option<String>,
+    /// The viewer's nickname for them (GEL-313): the suggestions find them
+    /// by it too, and still insert the account's name.
+    pub nickname: Option<String>,
 }
 
 /// Someone, a role, a channel or a server's emoji a draft can name.
@@ -62,6 +65,7 @@ impl Member {
         let face = Face {
             username: Some(member.username.clone()),
             avatar: member.avatar_url.clone(),
+            nickname: None,
         };
         Self::person(member.user_id, member.name.clone()).with_face(face)
     }
@@ -111,6 +115,31 @@ impl Member {
     }
 
     /// Whether an `@Name` can name it.
+    /// Whether its name, or a person's nickname (GEL-313), lower-cased,
+    /// `fits` the lower-cased query `q`.
+    fn matches(&self, q: &str, fits: impl Fn(&str, &str) -> bool) -> bool {
+        let nickname = match &self.kind {
+            Kind::Person(face) => face.nickname.as_deref(),
+            _ => None,
+        };
+        std::iter::once(self.name.as_str())
+            .chain(nickname)
+            .any(|name| fits(&name.to_lowercase(), q))
+    }
+
+    /// The viewer's nicknames on the people among `members` (GEL-313).
+    pub fn with_nicknames(members: Vec<Member>, s: &gelabber_client::State) -> Vec<Member> {
+        members
+            .into_iter()
+            .map(|mut m| {
+                if let Kind::Person(face) = &mut m.kind {
+                    face.nickname = s.nickname(m.id).map(str::to_owned);
+                }
+                m
+            })
+            .collect()
+    }
+
     fn is_mentioned(&self) -> bool {
         matches!(self.kind, Kind::Person(_) | Kind::Role(_))
     }
@@ -610,8 +639,8 @@ pub fn emoji_suggestions<'a>(query: &str, members: &'a [Member]) -> Vec<&'a Memb
 fn matching<'a>(query: &str, members: impl Iterator<Item = &'a Member>) -> Vec<&'a Member> {
     let q = query.to_lowercase();
     let (starts, rest): (Vec<&Member>, Vec<&Member>) = members
-        .filter(|m| m.name.to_lowercase().contains(&q))
-        .partition(|m| m.name.to_lowercase().starts_with(&q));
+        .filter(|m| m.matches(&q, |name, q| name.contains(q)))
+        .partition(|m| m.matches(&q, |name, q| name.starts_with(q)));
     starts.into_iter().chain(rest).take(8).collect()
 }
 
@@ -668,7 +697,7 @@ pub fn suggestions(
             .copied()
             .filter(|m| matches!(m.kind, Kind::Role(_)) == role)
             .collect();
-        let starts = |m: &&Member| m.name.to_lowercase().starts_with(&q);
+        let starts = |m: &&Member| m.matches(&q, |name, q| name.starts_with(q));
         out.extend(
             kind.iter()
                 .copied()
@@ -679,7 +708,7 @@ pub fn suggestions(
         out.extend(
             kind.iter()
                 .copied()
-                .filter(|m| !starts(m) && m.name.to_lowercase().contains(&q))
+                .filter(|m| !starts(m) && m.matches(&q, |name, q| name.contains(q)))
                 .cloned()
                 .map(Suggestion::Named),
         );

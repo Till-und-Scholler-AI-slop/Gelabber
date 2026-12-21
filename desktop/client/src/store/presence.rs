@@ -183,9 +183,12 @@ impl State {
         let names: Vec<String> = self
             .typers(channel, now)
             .into_iter()
-            .map(|u| {
-                self.name_of(channel, u)
-                    .unwrap_or_else(|| shell::someone().into())
+            .map(|u| match self.nickname(u) {
+                // The viewer's nickname for them (GEL-313).
+                Some(nickname) => nickname.to_owned(),
+                None => self
+                    .name_of(channel, u)
+                    .unwrap_or_else(|| shell::someone().into()),
             })
             .collect();
         typing_text(&names)

@@ -315,6 +315,7 @@ impl Client {
             ServerFrame::Friends { n } => self.friends_changed(n),
             ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
+            ServerFrame::Nicknames => self.load_nicknames(),
             ServerFrame::Scheduled => self.load_scheduled(),
             ServerFrame::Bookmarks { n } => {
                 if let Some(notice) = n {

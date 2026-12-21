@@ -441,6 +441,9 @@ pub struct State {
     pub dm_requests: Option<Vec<DirectMessage>>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
+    /// The account's nicknames by person (GEL-313); `None` until read,
+    /// and from a server that keeps none (v0.27, remove in v0.29).
+    pub nicknames: Option<HashMap<Uuid, String>>,
     /// The account's scheduled messages (GEL-96); `None` until read, and
     /// from a server that has none: nothing of them shows then.
     pub scheduled: Option<ScheduledList>,

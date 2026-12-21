@@ -458,6 +458,18 @@ pub fn open_pending(ctx: &egui::Context, channel: Uuid) -> bool {
         .any(|at| at.elapsed() < JUMP_TTL)
 }
 
+/// "Erwähnen" of the person menu (GEL-313): `@name ` into the composer of
+/// `channel`, which takes the keyboard.
+pub fn mention(ctx: &egui::Context, channel: Uuid, user: Uuid, name: &str) {
+    chat_state(ctx)
+        .lock()
+        .composers
+        .entry(channel)
+        .or_default()
+        .mention(name, user);
+    ctx.request_repaint();
+}
+
 /// Requests since the last call, for whoever draws those dialogs.
 pub fn take_requests(ctx: &egui::Context) -> Vec<ChatRequest> {
     std::mem::take(&mut chat_state(ctx).lock().requests)
@@ -1534,6 +1546,7 @@ fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
             Member::person(peer.id, peer.name.clone()).with_face(mentions::Face {
                 username: None,
                 avatar: peer.avatar_url.clone(),
+                nickname: None,
             })
         });
         me.chain(peers).collect()
@@ -1649,6 +1662,8 @@ mod tests_links;
 mod tests_moderation;
 #[cfg(test)]
 mod tests_open;
+#[cfg(test)]
+mod tests_people;
 #[cfg(test)]
 mod tests_pins;
 #[cfg(test)]

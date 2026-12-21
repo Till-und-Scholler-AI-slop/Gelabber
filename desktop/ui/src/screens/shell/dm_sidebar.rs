@@ -276,7 +276,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     ui.scroll_to_rect(row, None);
                 }
                 let response = common::click_stop(ui, row, item, stop);
-                let owner = || Owner::Dm(dm.id, dm.peer.shown_name().to_owned());
+                // The viewer's nickname for the person (GEL-313).
+                let shown = app
+                    .client
+                    .with_state(|s| s.display_name(dm.peer.id, dm.peer.shown_name()).to_owned());
+                let owner = || Owner::Dm(dm.id, shown.clone());
                 if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
                     row_menu::open(ui.ctx(), owner(), row, Some(item));
                 }
@@ -312,7 +316,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     egui::WidgetInfo::labeled(
                         egui::Role::Link,
                         true,
-                        common::with_unread(dm.peer.shown_name(), badge),
+                        common::with_unread(&shown, badge),
                     )
                 });
                 let unread = badge.count > 0 || badge.dot;
@@ -397,11 +401,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     );
                     typing_dots(ui, dots.left_center(), style, c.muted);
                     let mark = ui.interact(dots, item.with("typing"), egui::Sense::hover());
-                    crate::widgets::announce(
-                        &mark,
-                        egui::Role::Label,
-                        &shell::typing_one(dm.peer.shown_name()),
-                    );
+                    crate::widgets::announce(&mark, egui::Role::Label, &shell::typing_one(&shown));
                     right = dots.left() - 10.0;
                 }
                 let color = if lit || is_active || unread {
@@ -417,7 +417,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 let left = avatar.right() + 10.0;
                 let name = line(
                     ui,
-                    dm.peer.shown_name(),
+                    &shown,
                     style,
                     mix(under, color, fade.into()),
                     right - left,
@@ -452,7 +452,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     );
                     let more_stop =
                         roved.is_stop(i, 1) && within || ui.memory(|m| m.has_focus(more_id));
-                    let label = shell::channel_actions_label(dm.peer.shown_name());
+                    let label = shell::channel_actions_label(&shown);
                     let pressed = super::channel_sidebar::shell_icon_button_stop(
                         ui,
                         more,

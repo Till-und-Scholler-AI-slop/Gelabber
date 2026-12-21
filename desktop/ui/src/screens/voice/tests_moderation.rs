@@ -112,7 +112,7 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
     );
 
     click_role(&mut h, Role::Button, "Optionen für Mira");
-    wait_for_label(&mut h, "Profil ansehen");
+    wait_for_label(&mut h, "Profil");
     for entry in ["Trennen", "Für alle stummschalten", "Verschieben nach …"] {
         assert!(
             h.query_by_label(entry).is_none(),
@@ -121,7 +121,7 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
     }
     h.key_press(egui::Key::Escape);
     wait_for(&mut h, "Mira's menu to close", |h| {
-        h.query_by_label("Profil ansehen").is_none()
+        h.query_by_label("Profil").is_none()
     });
 
     let menu = |h: &mut _| {

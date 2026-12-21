@@ -88,10 +88,13 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
             bio: me.bio.clone(),
             avatar_decoration: me.avatar_decoration.clone(),
             deactivated: false,
+            nickname: None,
         };
     }
+    // The viewer's nickname as the title (GEL-313).
+    let nickname = s.nickname(user).map(str::to_owned);
     let Some(p) = s.profiles.get(&user) else {
-        return known;
+        return CardPerson { nickname, ..known };
     };
     CardPerson {
         name: p.name.clone(),
@@ -105,6 +108,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         bio: p.bio.clone(),
         avatar_decoration: p.avatar_decoration.clone(),
         deactivated: p.deactivated,
+        nickname,
     }
 }
 
@@ -215,11 +219,14 @@ fn actions(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
 
 /// The profile card's friend button (`FriendButton`, #563): add, the
 /// request sent, accept theirs, or already friends; none while the user
-/// blocks the person (GEL-316).
-fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, height: f32) {
+/// blocks the person (GEL-316). "Befreundet" opens a menu with the
+/// nickname's entries and "Freund entfernen" (asked first), "Anfrage
+/// gesendet" one with "Anfrage zurückziehen" (GEL-313). `name` is the
+/// account's.
+fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, name: &str, height: f32) {
     use gelabber_client::{FriendAction, FriendTarget, OpState, Relation};
     use gelabber_i18n::friends as t;
-    let (relation, sending, accepting) = app.client.with_state(|s| {
+    let (relation, sending, accepting, withdrawing, nickname) = app.client.with_state(|s| {
         (
             s.friends
                 .as_ref()
@@ -227,6 +234,11 @@ fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, height: f32) {
                 .map(|f| f.relation(user)),
             matches!(s.op("friend_send"), Some(OpState::Pending)),
             matches!(s.op(&FriendAction::Accept.op(user)), Some(OpState::Pending)),
+            matches!(
+                s.op(&FriendAction::Withdraw.op(user)),
+                Some(OpState::Pending)
+            ),
+            s.nicknames_supported().then(|| s.nickname(user).is_some()),
         )
     });
     let Some(relation) = relation else {
@@ -234,19 +246,60 @@ fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, height: f32) {
     };
     let (label, enabled) = match relation {
         Relation::None => (t::card_add(), !sending),
-        Relation::Outgoing => (t::card_pending(), false),
+        Relation::Outgoing => (t::card_pending(), !withdrawing),
         Relation::Incoming => (t::card_incoming(), !accepting),
-        Relation::Friend => (t::card_friends(), false),
+        Relation::Friend => (t::card_friends(), true),
     };
-    let clicked = ui
-        .add(Button::new(label).height(height).disabled(!enabled))
-        .clicked();
-    if clicked {
+    let button = ui.add(Button::new(label).height(height).disabled(!enabled));
+    let open_id = button.id.with("menu");
+    let open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    if button.clicked() {
         match relation {
             Relation::None => app.client.send_friend_request(FriendTarget::User(user)),
             Relation::Incoming => app.client.friend_action(FriendAction::Accept, user),
-            _ => {}
+            Relation::Outgoing | Relation::Friend => {
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, !open));
+            }
         }
+    }
+    if !open || !matches!(relation, Relation::Outgoing | Relation::Friend) {
+        return;
+    }
+    use super::super::person_menu::Act;
+    let picks: Vec<Act> = match relation {
+        Relation::Outgoing => vec![Act::Withdraw],
+        _ => [
+            nickname.map(|_| Act::SetNickname),
+            nickname.filter(|has| *has).map(|_| Act::RemoveNickname),
+            Some(Act::Unfriend),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    };
+    let shown = crate::widgets::Popover::new(("profile-friend-menu", user), button.rect)
+        .min_width(218.0)
+        .show(ui.ctx(), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut picked = None;
+            for act in &picks {
+                if member_menu_item(ui, act.label(), false).clicked() {
+                    picked = Some(*act);
+                }
+            }
+            picked
+        });
+    if shown.is_none_or(|picked| picked.is_some()) {
+        ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+    }
+    match shown.flatten() {
+        Some(Act::Withdraw) => app.client.friend_action(FriendAction::Withdraw, user),
+        Some(Act::Unfriend) => super::ask(ui.ctx(), Question::remove_friend(user, name)),
+        Some(Act::SetNickname) => super::open_nickname(ui.ctx(), app, user, name),
+        Some(Act::RemoveNickname) => app.client.remove_nickname(user),
+        _ => {}
     }
 }
 
@@ -620,7 +673,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let title = if data.me {
         members::profile_own().to_owned()
     } else {
-        members::profile_title(&data.name)
+        members::profile_title(data.person.nickname.as_deref().unwrap_or(&data.name))
     };
     let mut done = false;
     let mut go: Option<String> = None;
@@ -714,7 +767,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     show_messages = ui.add(button).clicked();
                 }
                 if !data.me {
-                    friend_button(ui, app, d.member, primary.rect.height());
+                    friend_button(ui, app, d.member, &data.name, primary.rect.height());
                     block_button(ui, app, d.member, &data.name, primary.rect.height());
                     report_button(ui, d.member, &data.name, primary.rect.height());
                 }
@@ -876,42 +929,60 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
     }
     app.client.load_calls(Some(d.user));
     let data = app.client.with_state(|s| {
-        // A DM peer, or a friend without a DM (the friend list's avatar,
-        // GEL-285).
-        let (name, avatar_url, status) = match s.dms.iter().find(|x| x.peer.id == d.user) {
+        // A DM peer, a friend without a DM (the friend list's avatar,
+        // GEL-285), or someone of a server they left once their profile is
+        // in (GEL-313).
+        let friend = || {
+            s.friends
+                .as_ref()?
+                .friends
+                .iter()
+                .find(|f| f.user.id == d.user)
+        };
+        let (known, status) = match s.dms.iter().find(|x| x.peer.id == d.user) {
             Some(dm) => (
-                &dm.peer.name,
-                &dm.peer.avatar_url,
+                CardPerson {
+                    name: dm.peer.name.clone(),
+                    avatar_url: dm.peer.avatar_url.clone(),
+                    ..CardPerson::default()
+                },
                 s.presence_of(dm.id, d.user),
             ),
-            None => {
-                let friend = s
-                    .friends
-                    .as_ref()?
-                    .friends
-                    .iter()
-                    .find(|f| f.user.id == d.user)?;
-                (
-                    &friend.user.name,
-                    &friend.user.avatar_url,
+            None => match friend() {
+                Some(friend) => (
+                    CardPerson {
+                        name: friend.user.name.clone(),
+                        avatar_url: friend.user.avatar_url.clone(),
+                        ..CardPerson::default()
+                    },
                     friend
                         .status
                         .unwrap_or(gelabber_client::PresenceStatus::Offline),
-                )
-            }
-        };
-        let known = CardPerson {
-            name: name.clone(),
-            avatar_url: avatar_url.clone(),
-            ..CardPerson::default()
+                ),
+                None => (
+                    CardPerson {
+                        name: s.profiles.get(&d.user)?.name.clone(),
+                        ..CardPerson::default()
+                    },
+                    s.presence
+                        .values()
+                        .find_map(|people| people.get(&d.user).copied())
+                        .unwrap_or(gelabber_client::PresenceStatus::Offline),
+                ),
+            },
         };
         let person = card_of(s, d.user, known);
         Some((person, common::presence(status), s.person_call(d.user)))
     });
     let Some((person, presence, place)) = data else {
-        return false;
+        // Kept open while the profile loads.
+        let key = format!("profile:{}", d.user);
+        return matches!(
+            app.client.with_state(|s| s.op(&key).cloned()),
+            Some(OpState::Pending)
+        );
     };
-    let title = members::profile_title(&person.name);
+    let title = members::profile_title(person.nickname.as_deref().unwrap_or(&person.name));
     let mut done = false;
     let mut taken = None;
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-user-open"));
@@ -924,7 +995,7 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
                 taken = place_row(ui, app, d.user, place, true, first);
             }
             actions(ui, 36.0, |ui| {
-                friend_button(ui, app, d.user, 36.0);
+                friend_button(ui, app, d.user, &person.name, 36.0);
                 block_button(ui, app, d.user, &person.name, 36.0);
                 report_button(ui, d.user, &person.name, 36.0);
                 let close = close_button(ui, 36.0);

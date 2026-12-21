@@ -189,6 +189,18 @@ impl Question {
         }
     }
 
+    /// Ends a friendship (#563): the friend list's question, which the
+    /// person menu and the profile ask too (GEL-313).
+    pub fn remove_friend(user: Uuid, name: &str) -> Self {
+        use gelabber_i18n::friends as t;
+        Self::danger(
+            t::action_remove_confirm(name),
+            Some(t::action_remove_hint()),
+            t::action_remove(),
+            ConfirmAction::RemoveFriend { user },
+        )
+    }
+
     /// `confirmBlock` (blocks/queries.ts, #565).
     pub fn block(user: Uuid, name: &str) -> Self {
         Self::danger(

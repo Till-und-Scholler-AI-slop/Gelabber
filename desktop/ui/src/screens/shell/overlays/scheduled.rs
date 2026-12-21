@@ -177,6 +177,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
                 Member::person(p.id, p.shown_name()).with_face(mentions::Face {
                     avatar: p.avatar_url.clone(),
                     username: None,
+                    nickname: None,
                 })
             });
             let me = me.map(|me| Member::person(me.id, &me.name));

@@ -28,6 +28,7 @@ use uuid::Uuid;
 use super::call_status;
 use super::common::{self, paint_mid};
 use super::overlays::{self, Target, notify};
+use super::person_menu::{self, Person, Surface};
 use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -57,6 +58,8 @@ pub enum Owner {
     /// A server in Entdecken: its id, name and whether the caller's
     /// request to join is pending.
     Listing(Uuid, String, bool),
+    /// Someone (GEL-313): the person menu.
+    Person(Box<Person>),
 }
 
 impl Owner {
@@ -69,6 +72,7 @@ impl Owner {
             Owner::AllDms => Uuid::nil(),
             Owner::Live { user, .. } => *user,
             Owner::Listing(id, ..) => *id,
+            Owner::Person(p) => p.user,
         }
     }
 
@@ -87,7 +91,7 @@ impl Owner {
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
-            Owner::Live { .. } | Owner::Listing(..) => None,
+            Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => None,
         }
     }
 
@@ -101,6 +105,7 @@ impl Owner {
             Owner::Live { name, .. } => name.clone(),
             Owner::AllDms => shell::rail_dms().into(),
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
+            Owner::Person(p) => voice::participant_options_label(&p.name),
         }
     }
 }
@@ -202,6 +207,8 @@ enum Act {
     /// schließen" (GEL-282).
     PinDm(bool),
     CloseDm,
+    /// The person menu's (GEL-313).
+    Person(person_menu::Act),
 }
 
 #[derive(Clone, Debug)]
@@ -549,7 +556,7 @@ fn until_next_minute(
 
 /// Every entry of `owner`'s menu; `manage` whether the user manages
 /// channels (edit and delete).
-fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
+fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
     let now = app.client.http().server_now();
     let manage = match owner {
         Owner::Channel(server, _) | Owner::Category(server, _) => app.client.with_state(|s| {
@@ -654,6 +661,26 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 ));
             }
         }
+        Owner::Person(person) => out.extend(person_leaves(ctx, app, person)),
+        // A conversation's menu: its own entries (GEL-282), then the
+        // person's (GEL-313).
+        Owner::Dm(id, _) | Owner::RailDm(id, _) => {
+            if matches!(owner, Owner::Dm(..))
+                && app.client.arranges_dms()
+                && let Some(dm) = app
+                    .client
+                    .with_state(|s| s.dms.iter().find(|d| d.id == *id).cloned())
+            {
+                out.extend(dm_entries(&dm));
+            }
+            if let Some(person) = dm_person(app, *id) {
+                let leaves = person_leaves(ctx, app, &person);
+                if !leaves.is_empty() {
+                    out.push(Entry::Leaf(Leaf::Separator));
+                    out.extend(leaves);
+                }
+            }
+        }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
         Owner::Listing(_, _, pending) => {
@@ -676,14 +703,6 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                     gelabber_i18n::discovery::actions_withdraw(),
                     Act::Withdraw,
                 ));
-            }
-        }
-        Owner::Dm(id, _) if app.client.arranges_dms() => {
-            if let Some(dm) = app
-                .client
-                .with_state(|s| s.dms.iter().find(|d| d.id == *id).cloned())
-            {
-                out.extend(dm_entries(&dm));
             }
         }
         _ => {}
@@ -732,6 +751,34 @@ fn dm_entries(dm: &gelabber_client::DirectMessage) -> Vec<Entry> {
         out.push(item(dms::row_close(), Icon::Close, Act::CloseDm));
     }
     out
+}
+
+/// The person menu's entries as the menu's own.
+fn person_leaves(ctx: &egui::Context, app: &AppCtx, person: &Person) -> Vec<Entry> {
+    person_menu::entries(ctx, app, person)
+        .into_iter()
+        .map(|entry| {
+            Entry::Leaf(match entry {
+                person_menu::Entry::Act(act) => Leaf::Item {
+                    label: act.label().to_owned(),
+                    icon: Some(act.icon()),
+                    hint: None,
+                    danger: act.danger(),
+                    disabled: false,
+                    act: Act::Person(act),
+                },
+                person_menu::Entry::Separator => Leaf::Separator,
+            })
+        })
+        .collect()
+}
+
+/// The person a DM is with.
+fn dm_person(app: &AppCtx, dm: Uuid) -> Option<Person> {
+    app.client.with_state(|s| {
+        let peer = &s.dm(dm)?.peer;
+        Some(Person::new(peer.id, peer.name.clone(), Surface::DmRow).deleted(peer.deleted))
+    })
 }
 
 pub(crate) fn item_id(level: usize, index: usize) -> Id {
@@ -805,7 +852,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let Some(open) = state::with(&ctx, |s| s.row_menu.clone()) else {
         return;
     };
-    let entries = entries(app, &open.owner);
+    let entries = entries(&ctx, app, &open.owner);
     if entries.is_empty() {
         state::with(&ctx, |s| s.row_menu = None);
         return;
@@ -1175,6 +1222,12 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             }
             app.client.close_dm(*id, dms::row_closed().to_owned());
         }
+        (Owner::Person(person), Act::Person(act)) => person_menu::run(ctx, app, person, act),
+        (Owner::Dm(dm, _) | Owner::RailDm(dm, _), Act::Person(act)) => {
+            if let Some(person) = dm_person(app, *dm) {
+                person_menu::run(ctx, app, &person, act);
+            }
+        }
         _ => {}
     }
 }
@@ -1524,7 +1577,14 @@ mod tests {
             public_pages: None,
         };
         let home: Uuid = HOME.parse().expect("an id");
-        let menu = |app: &AppCtx| outline(&entries(app, &Owner::Server(home, "Wohnzimmer".into())));
+        let egui = egui::Context::default();
+        let menu = |app: &AppCtx| {
+            outline(&entries(
+                &egui,
+                app,
+                &Owner::Server(home, "Wohnzimmer".into()),
+            ))
+        };
 
         let own = menu(&app);
         assert!(own.iter().any(|e| e == "Leute einladen"), "{own:?}");
