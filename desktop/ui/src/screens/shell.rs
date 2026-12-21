@@ -33,6 +33,8 @@ mod rail;
 pub(crate) mod row_menu;
 mod state;
 #[cfg(test)]
+mod tests_groups;
+#[cfg(test)]
 mod tests_narrow;
 pub mod top_notices;
 mod unread_edges;

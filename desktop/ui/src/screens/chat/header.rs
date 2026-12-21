@@ -32,8 +32,8 @@ pub enum Title<'a> {
         /// presence, only the name.
         deleted: bool,
     },
-    /// A group of friends (GEL-311): two members' avatars stacked and its
-    /// name; a click opens its name and members.
+    /// A group of friends (GEL-311): two members' avatars stacked, which
+    /// open its name and members, and its name.
     Group {
         name: &'a str,
         faces: &'a [(String, Option<String>)],
@@ -326,12 +326,11 @@ pub fn show(
         }
         Title::Group { name, faces, count } => {
             let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
-            let right = block
-                .as_ref()
-                .map_or(icon_left + 32.0, |b| name_left + b.width());
-            let button = Rect::from_min_max(
+            // As a DM's: the name opens the details, the avatars the
+            // group's own dialog.
+            let button = Rect::from_min_size(
                 pos2(icon_left - 6.0, mid - 20.0),
-                pos2(right + 6.0, mid + 20.0),
+                vec2(6.0 + 32.0 + 6.0, 40.0),
             );
             let response = ui.interact(
                 button,
