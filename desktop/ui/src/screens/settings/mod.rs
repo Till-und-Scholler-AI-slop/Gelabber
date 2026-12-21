@@ -6,7 +6,7 @@ pub mod about;
 pub mod advanced;
 mod animated_avatar;
 pub mod appearance;
-mod badges;
+pub mod badges;
 pub mod card;
 mod chat;
 pub(crate) mod close;

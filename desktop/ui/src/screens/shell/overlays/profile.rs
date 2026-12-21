@@ -24,6 +24,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
+use crate::screens::settings::badges;
 use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_uploaded_avatar;
 use crate::screens::shell::{common, member_messages};
@@ -175,9 +176,14 @@ fn card(
         let read = ui.interact(line, ui.scope_id().with("card-deactivated"), Sense::hover());
         crate::widgets::announce(&read, egui::Role::Label, members::deactivated());
     }
-    let Some((line, username)) = painted.username.zip(person.username.as_deref()) else {
-        return;
-    };
+    if let Some((line, username)) = painted.username.zip(person.username.as_deref()) {
+        username_line(ui, app, line, username);
+    }
+    badges::row(ui, &person.badges, painted.badges);
+}
+
+/// "@lena" as painted in `line`, read out, and the copy button behind it.
+fn username_line(ui: &mut Ui, app: &mut AppCtx, line: Rect, username: &str) {
     let read = ui.interact(line, ui.scope_id().with("card-username"), Sense::hover());
     crate::widgets::announce(&read, egui::Role::Label, &format!("@{username}"));
     let at = Rect::from_center_size(

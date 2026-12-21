@@ -114,6 +114,9 @@ pub struct PaintedCard {
     pub username: Option<Rect>,
     /// The line "Deaktiviert", for a deactivated account.
     pub deactivated: Option<Rect>,
+    /// Where [`badges::row`] goes: the caller draws it, after the buttons
+    /// that Tab reaches first.
+    pub badges: Pos2,
     /// What a click in "About me" asked for.
     pub bio: Option<BioClick>,
 }
@@ -345,7 +348,7 @@ impl LaidCard<'_> {
         for (b, dy) in &lines {
             b.paint(&painter, pos2(x, y + dy));
         }
-        badges::row(ui, &person.badges, pos2(x, y + badges_top));
+        let badges = pos2(x, y + badges_top);
         y += head_h;
         if let Some(b) = status {
             y += 12.0;
@@ -378,6 +381,7 @@ impl LaidCard<'_> {
             avatar: av,
             username,
             deactivated,
+            badges,
             bio,
         }
     }
@@ -1524,7 +1528,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .max(viewport.top() + 24.0)
         .min(form_bottom - card.height)
         .max(top.y);
-    if let Some(click) = card.paint(ui, app.images, pos2(x, y)).bio {
+    let painted = card.paint(ui, app.images, pos2(x, y));
+    badges::row(ui, &person.badges, painted.badges);
+    if let Some(click) = painted.bio {
         click.apply(&ui.ctx().clone(), app, &mut s.revealed);
     }
     s.form = Some(form);
