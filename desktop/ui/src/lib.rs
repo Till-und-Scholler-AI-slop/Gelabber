@@ -9,6 +9,7 @@ mod icons_generated;
 pub mod images;
 pub mod initials;
 pub mod links;
+pub mod name;
 pub mod platform;
 pub mod route;
 pub mod rules;
