@@ -238,7 +238,7 @@ pub fn occupants(
                     let name = |u: &Uuid| {
                         s.detail(server)
                             .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
-                            .map(|m| collation_key(&m.name))
+                            .map(|m| collation_key(s.shown_member(m).name))
                             .unwrap_or_default()
                     };
                     out.sort_by_cached_key(|(u, _)| (name(u), *u));
@@ -529,6 +529,10 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             own.then(|| me_user.and_then(|u| u.avatar_url.clone()))
                 .flatten()
         });
+        // As the viewer sees them in the server (GEL-313, GEL-91); the
+        // avatar's initials and the person menu keep the account's name.
+        let shown = s.shown(Some(server), id, &name, avatar.as_deref());
+        let (shown_name, avatar) = (shown.name.to_owned(), shown.avatar_url.map(str::to_owned));
         let p = participant(id);
         let camera = here
             && if own {
@@ -552,10 +556,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         );
         room.occupants.push(Person {
             id,
-            // The viewer's nickname for them (GEL-313); the avatar's
-            // initials and the person menu keep the account's name.
-            name: s.display_name(id, &name).to_owned(),
-            account: name.clone(),
+            name: shown_name.clone(),
+            account: name,
             avatar,
             me: own,
             member: member.is_some(),
@@ -572,13 +574,17 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         });
         if !own {
             let summary_name =
-                member.map_or(texts::people_someone().to_owned(), |m| m.name.clone());
+                member.map_or(texts::people_someone().to_owned(), |_| shown_name.clone());
             room.others.push(summary_name.clone());
             if live {
                 room.others_live.push(summary_name);
             }
         }
-        let shown = if own { texts::people_you(&name) } else { name };
+        let shown = if own {
+            texts::people_you(&shown_name)
+        } else {
+            shown_name
+        };
         if sharing {
             room.shares.push(Picture {
                 id: PicId {

@@ -107,6 +107,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
             | Some(super::state::Dialog::Category { server: id, .. }) => server == Some(*id),
             Some(super::state::Dialog::Invite(invite)) => server == Some(invite.server),
             Some(super::state::Dialog::CallStatus(edit)) => server == Some(edit.server),
+            Some(super::state::Dialog::ServerProfile(edit)) => server == Some(edit.server),
             Some(super::state::Dialog::NewMessage(_)) => dms,
             // A group's dialog stays on its page (GEL-311).
             Some(super::state::Dialog::Group(group)) => *route == Route::Dm(group.group),

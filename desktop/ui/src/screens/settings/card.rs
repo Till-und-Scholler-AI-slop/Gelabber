@@ -82,8 +82,9 @@ pub struct CardPerson {
     pub avatar_decoration: Option<String>,
     /// Deactivated by its owner (GEL-287): said in place of the presence.
     pub deactivated: bool,
-    /// The viewer's nickname for them (GEL-313): the card's title, with
-    /// the account's name beneath it.
+    /// The name shown in place of the account's: the viewer's nickname
+    /// for them (GEL-313), inside a server their nickname there (GEL-91).
+    /// The card's title, with the account's name beneath it.
     pub nickname: Option<String>,
 }
 

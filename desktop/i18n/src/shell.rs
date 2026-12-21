@@ -215,6 +215,8 @@ crate::strings! {
     server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
+    /// The dialog for the name the user goes by in this server (GEL-91).
+    server_menu_profile = "Serverprofil bearbeiten" | "Edit server profile";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
     server_menu_leave = "Server verlassen" | "Leave server";

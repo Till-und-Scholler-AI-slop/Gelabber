@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 40] = [
+const PHRASES: [(&str, Text, Option<Text>); 41] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -283,6 +283,12 @@ const PHRASES: [(&str, Text, Option<Text>); 40] = [
     (
         "member.timeout_lift",
         texts::audit_member_timeout_lift,
+        None,
+    ),
+    // A moderator took a member's nickname in the server away (GEL-91).
+    (
+        "member.nickname_reset",
+        texts::audit_member_nickname_reset,
         None,
     ),
     (
@@ -399,8 +405,9 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 25] = [
+const FIELDS: [(&str, Text, Shape); 26] = [
     ("name", texts::audit_field_name, Shape::Value),
+    ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
     ("category", texts::audit_field_category, Shape::Value),
     ("user_limit", texts::audit_field_user_limit, Shape::Value),
@@ -988,6 +995,28 @@ mod tests {
         assert_eq!(describe(&lifted).sentence, "Ada lifted Bob’s timeout");
     }
 
+    /// GEL-91: a nickname a moderator reset names whose it was, and the
+    /// nickname it was.
+    #[test]
+    fn a_reset_nickname_names_whose_it_was() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let bob = json!({"id": Uuid::from_u128(2), "name": "Bob", "avatar_url": null});
+        let e = entry(json!({
+            "action": "member.nickname_reset", "user": bob,
+            "changes": {"nickname": {"old": "Bobby", "new": null}}
+        }));
+        let d = describe(&e);
+        assert_eq!(d.sentence, "Ada hat den Spitznamen von Bob zurückgesetzt");
+        assert_eq!(d.changes.len(), 1);
+        assert!(
+            d.changes[0].starts_with("Spitzname: Bobby"),
+            "{:?}",
+            d.changes
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(describe(&e).sentence, "Ada reset Bob’s nickname");
+    }
+
     /// GEL-149: a reaction a moderator took off names whose it was and its
     /// emoji; clearing an emoji names only the emoji.
     #[test]
@@ -1176,6 +1205,7 @@ mod tests {
             "member.prune",
             "member.timeout",
             "member.timeout_lift",
+            "member.nickname_reset",
             "server.joins_pause",
             "server.joins_resume",
             "member.voice_disconnect",

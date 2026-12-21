@@ -1309,6 +1309,19 @@ pub struct Member {
     pub timeout_until: Option<Timestamp>,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
+    /// The member's nickname in this server (GEL-91), which everyone there
+    /// sees in place of [`Self::name`]. A v0.28 server sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
+}
+
+impl Member {
+    /// The name everyone in the server sees: the nickname there, else the
+    /// account's. The viewer's own nickname for them comes on top
+    /// ([`crate::State::shown_member`]).
+    pub fn server_name(&self) -> &str {
+        self.nickname.as_deref().unwrap_or(&self.name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -5074,6 +5087,17 @@ impl EventFrame {
             return None;
         }
         serde_json::from_value(self.d.as_ref()?.get("profile")?.clone()).ok()
+    }
+
+    /// The member's nickname in the event's server that a member event
+    /// carries (GEL-91): from v0.29 every one says the current one, `null`
+    /// for none. Absent, as from a v0.28 server, it is none.
+    pub fn member_nickname(&self) -> Option<String> {
+        self.d
+            .as_ref()?
+            .get("nickname")?
+            .as_str()
+            .map(str::to_owned)
     }
 
     /// `d.k` of a server-level event: why a member left (`k` kick, `b`

@@ -220,9 +220,14 @@ pub struct RowCx<'a> {
     pub author_role: Option<RoleColor>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
-    /// The author as the reader calls them: their nickname (GEL-313);
-    /// `None`: the account's name.
-    pub author_name: Option<&'a str>,
+    /// The author as the reader sees them
+    /// ([`gelabber_client::State::shown`]): the reader's nickname for them
+    /// (GEL-313), in a server their nickname there (GEL-91); `None`: the
+    /// account's name and picture.
+    pub author: Option<gelabber_client::Shown<'a>>,
+    /// The quoted message's author as the reader sees them, as
+    /// [`Self::author`]; `None`: the account's name.
+    pub reply_author: Option<&'a str>,
 }
 
 impl RowCx<'_> {
@@ -230,10 +235,16 @@ impl RowCx<'_> {
         self.send.is_some()
     }
 
-    /// The author's name as the reader sees it ([`Self::author_name`]).
+    /// The author's name as the reader sees it ([`Self::author`]).
     pub fn author_shown(&self) -> &str {
-        self.author_name
-            .unwrap_or_else(|| self.msg.author.shown_name())
+        self.author
+            .map_or_else(|| self.msg.author.shown_name(), |a| a.name)
+    }
+
+    /// The author's picture as the reader sees it ([`Self::author`]).
+    fn author_avatar(&self) -> Option<&str> {
+        self.author
+            .map_or(self.msg.author.avatar_url.as_deref(), |a| a.avatar_url)
     }
 
     fn name_of(&self, user: Uuid) -> Option<String> {
@@ -520,7 +531,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 let author = r
                     .author
                     .as_ref()
-                    .map(|a| a.shown_name().to_owned())
+                    .map(|a| cx.reply_author.unwrap_or(a.shown_name()).to_owned())
                     .unwrap_or_default();
                 let excerpt = r.excerpt.as_deref();
                 let question = excerpt.filter(|_| r.has_poll).map(polls::summary);
@@ -1194,7 +1205,7 @@ pub fn paint(
             cx.images,
             Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR)),
             msg.author.shown_name(),
-            msg.author.avatar_url.as_deref(),
+            cx.author_avatar(),
             12.0,
         );
         let mut y = top;
@@ -1992,7 +2003,8 @@ mod tests {
             invites: Vec::new(),
             author_role: None,
             saved: false,
-            author_name: None,
+            author: None,
+            reply_author: None,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -2083,7 +2095,8 @@ mod tests {
                 invites: Vec::new(),
                 author_role: None,
                 saved: false,
-                author_name: None,
+                author: None,
+                reply_author: None,
             }
         }
     }
@@ -2355,7 +2368,8 @@ mod tests {
                     invites: Vec::new(),
                     author_role: None,
                     saved: false,
-                    author_name: None,
+                    author: None,
+                    reply_author: None,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -2476,7 +2490,8 @@ mod tests {
                         actions: true,
                         author_role: None,
                         saved: false,
-                        author_name: None,
+                        author: None,
+                        reply_author: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -2825,7 +2840,8 @@ mod tests {
                     actions: true,
                     author_role: None,
                     saved: false,
-                    author_name: None,
+                    author: None,
+                    reply_author: None,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -3155,7 +3171,8 @@ mod tests {
                         invites: Vec::new(),
                         author_role: None,
                         saved: false,
-                        author_name: None,
+                        author: None,
+                        reply_author: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

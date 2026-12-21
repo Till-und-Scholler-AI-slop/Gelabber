@@ -129,6 +129,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "unban" => servers::error_member_not_unbanned(),
         "timeout" => servers::error_member_not_timed_out(),
         "lift_timeout" => servers::error_timeout_not_lifted(),
+        "nickname_reset" => servers::error_nickname_not_reset(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
         "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
@@ -1167,9 +1168,12 @@ impl State {
                     detail.channels.retain(|c| c.id != channel);
                 }
             }
+            // A profile change, or a nickname set, cleared or reset in this
+            // server (GEL-91): the frame names the nickname it has now.
             (None, EventKind::E) if event.kind() == Some("m") => {
                 if let Some(profile) = event.profile() {
                     self.apply_profile(&profile);
+                    self.set_server_nickname(event.s, profile.user_id, event.member_nickname());
                 }
             }
             // Ownership moved: the list entry and the detail name the new
@@ -1467,3 +1471,5 @@ fn group_of(status: PresenceStatus) -> PresenceStatus {
 mod tests;
 #[cfg(test)]
 mod tests_polls;
+#[cfg(test)]
+mod tests_server_nicknames;

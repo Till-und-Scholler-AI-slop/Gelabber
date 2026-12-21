@@ -279,7 +279,8 @@ impl State {
         (watching, not_watching)
     }
 
-    /// Who sits in a voice channel, sorted by name like the sidebar.
+    /// Who sits in a voice channel, sorted by name like the sidebar: as
+    /// each is shown in the server ([`State::shown_member`]).
     pub fn voice_occupants(&self, server: Uuid, channel: Uuid) -> Vec<(Uuid, VoiceOccupant)> {
         let mut out: Vec<(Uuid, VoiceOccupant)> = self
             .voice
@@ -296,7 +297,7 @@ impl State {
                 .server_details
                 .get(&server)
                 .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
-                .map(|m| collation_key(&m.name))
+                .map(|m| collation_key(self.shown_member(m).name))
                 .unwrap_or_default();
             (name, *u)
         });

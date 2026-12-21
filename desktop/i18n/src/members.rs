@@ -53,6 +53,8 @@ crate::strings! {
     /// its button.
     moderation_timeout = "Auszeit …" | "Timeout …";
     moderation_timeout_lift = "Auszeit aufheben" | "Lift timeout";
+    /// Takes the member's nickname in the server away (GEL-91).
+    moderation_nickname_reset = "Spitznamen zurücksetzen" | "Reset nickname";
     moderation_timeout_give = "Auszeit geben" | "Give timeout";
     moderation_timeout_duration = "Dauer" | "Duration";
     moderation_timeout_60s = "60 Sekunden" | "60 seconds";

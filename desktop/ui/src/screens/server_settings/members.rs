@@ -481,6 +481,10 @@ fn row(
         if crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some() {
             picks.push(Pick::Lift);
         }
+        // Only a v0.29 server sends nicknames (GEL-91).
+        if m.nickname.is_some() {
+            picks.push(Pick::ResetNickname);
+        }
         picks.extend([Pick::Kick, Pick::Ban]);
     }
     // Without a "…" its column stays for a moderator, so the badge and the
@@ -562,6 +566,7 @@ fn row(
             }
         }
         Some(Pick::Lift) => app.client.lift_timeout(server, m.user_id),
+        Some(Pick::ResetNickname) => app.client.reset_server_nickname(server, m.user_id),
         Some(Pick::Timeout) => crate::screens::shell::overlays::ask(
             ui.ctx(),
             crate::screens::shell::overlays::Question::timeout(server, m.user_id, &m.name),
@@ -604,6 +609,8 @@ enum Pick {
     Timeout,
     /// While a timeout runs.
     Lift,
+    /// While the member has a nickname in the server (GEL-91).
+    ResetNickname,
     Kick,
     Ban,
 }
@@ -614,6 +621,7 @@ impl Pick {
             Self::Messages => members::profile_messages(name).into(),
             Self::Timeout => members::moderation_timeout().into(),
             Self::Lift => members::moderation_timeout_lift().into(),
+            Self::ResetNickname => members::moderation_nickname_reset().into(),
             Self::Kick => texts::moderation_kick().into(),
             Self::Ban => texts::moderation_ban().into(),
         }
