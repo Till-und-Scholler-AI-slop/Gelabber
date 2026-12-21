@@ -17,7 +17,7 @@ import {
   useUserId,
 } from "../auth/scope.ts";
 import { confirmAction } from "../components/confirm.ts";
-import { notifyError } from "../components/toasts.ts";
+import { notify, notifyError } from "../components/toasts.ts";
 import { dmKeys } from "../dms/queries.ts";
 import { friendKeys } from "../friends/queries.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -85,23 +85,31 @@ export function refreshBlocks(
   ]).then(() => undefined);
 }
 
+/** Who a block or unblock is for; the name goes into its toast. */
+export type BlockTarget = { id: string; name: string };
+
 function useBlockAction(
   run: (userId: string) => Promise<void>,
   failed: "block.failed" | "unblock.failed",
+  done?: "block.done",
 ) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: run,
+    mutationFn: (target: BlockTarget) => run(target.id),
     onMutate: () => takeStamp(),
-    onSettled: (_data, error, _id, stamp) => {
+    onSettled: (_data, error, target, stamp) => {
       if (!stamp || !stampHolds(stamp)) return;
       if (error) notifyError(error, translate(blocksCatalog, failed));
+      else if (done)
+        notify(translate(blocksCatalog, done, { name: target.name }));
       void refreshBlocks(client, stamp.userId);
     },
   });
 }
 
-export const useBlock = () => useBlockAction(remote.block, "block.failed");
+/** Blocks, then "{name} blockiert." once it went through. */
+export const useBlock = () =>
+  useBlockAction(remote.block, "block.failed", "block.done");
 export const useUnblock = () =>
   useBlockAction(remote.unblock, "unblock.failed");
 

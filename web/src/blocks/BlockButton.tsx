@@ -32,7 +32,7 @@ export function BlockButton({
         size="sm"
         variant="ghost"
         disabled={busy}
-        onClick={() => unblock.mutate(userId)}
+        onClick={() => unblock.mutate({ id: userId, name })}
       >
         {t("action.unblock")}
       </Button>
@@ -44,7 +44,11 @@ export function BlockButton({
       disabled={busy}
       onClick={() => {
         void confirmBlock(name).then((ok) => {
-          if (ok) block.mutate(userId, { onSuccess: () => onBlocked?.() });
+          if (ok)
+            block.mutate(
+              { id: userId, name },
+              { onSuccess: () => onBlocked?.() },
+            );
         });
       }}
     >
