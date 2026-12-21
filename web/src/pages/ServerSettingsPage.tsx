@@ -22,8 +22,11 @@ import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
 import {
   AvatarImageError,
+  SERVER_ICON_TARGET,
   avatarImageMessage,
-  prepareAvatar,
+  loadImage,
+  renderCrop,
+  type CropRect,
 } from "../auth/avatarImage.ts";
 import { apiErrorMessage, fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -36,6 +39,7 @@ import { Avatar } from "../components/Avatar.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
+import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
 import { ServerIconFace } from "../components/ServerIcon.tsx";
 import { tileInitials, tileTint } from "../components/initials.ts";
 import { confirmAction } from "../components/confirm.ts";
@@ -613,6 +617,8 @@ function IconRow({ server }: { server: ServerDetail }) {
   const icon = useServerIcon(server.id);
   const status = useInlineStatus();
   const [removing, setRemoving] = useState(false);
+  // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
+  const [picked, setPicked] = useState<ImageBitmap | null>(null);
   const save = (image: Blob | null) => {
     status.clear();
     setRemoving(image === null);
@@ -630,17 +636,34 @@ function IconRow({ server }: { server: ServerDetail }) {
         }),
     });
   };
+  const failed = (error: unknown) => {
+    if (!(error instanceof AvatarImageError)) throw error;
+    status.show({ tone: "error", message: avatarImageMessage(error) });
+  };
   const onPick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || icon.isPending) return;
     try {
-      save(await prepareAvatar(file));
+      setPicked(await loadImage(file));
     } catch (error) {
-      if (error instanceof AvatarImageError)
-        status.show({ tone: "error", message: avatarImageMessage(error) });
-      else throw error;
+      failed(error);
     }
+  };
+  const onApply = async (crop: CropRect) => {
+    if (!picked || icon.isPending) return;
+    setPicked(null);
+    try {
+      save(await renderCrop(picked, crop, SERVER_ICON_TARGET));
+    } catch (error) {
+      failed(error);
+    } finally {
+      picked.close();
+    }
+  };
+  const onCancel = () => {
+    picked?.close();
+    setPicked(null);
   };
   return (
     <div className="settings-avatar-row">
@@ -688,6 +711,12 @@ function IconRow({ server }: { server: ServerDetail }) {
           onChange={(event) => void onPick(event)}
         />
       </div>
+      <ImageCropDialog
+        image={picked}
+        target={SERVER_ICON_TARGET}
+        onApply={(crop) => void onApply(crop)}
+        onCancel={onCancel}
+      />
     </div>
   );
 }

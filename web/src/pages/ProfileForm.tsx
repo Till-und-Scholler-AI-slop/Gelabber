@@ -10,10 +10,13 @@ import {
 } from "react";
 
 import {
+  AVATAR_TARGET,
   AvatarImageError,
+  BANNER_TARGET,
   avatarImageMessage,
-  prepareAvatar,
-  prepareBanner,
+  loadImage,
+  renderCrop,
+  type CropRect,
 } from "../auth/avatarImage.ts";
 import {
   AVATAR_DECORATIONS,
@@ -46,6 +49,7 @@ import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { ChevronIcon, CloseIcon } from "../components/Icons.tsx";
+import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
 import { ProfileCardView } from "../components/ProfileCard.tsx";
 import { DECORATION_LABEL } from "../components/profileStyle.ts";
 import { SubmitButton } from "../components/SubmitButton.tsx";
@@ -62,7 +66,8 @@ import { settings } from "../i18n/catalogs/settings.ts";
 /** What a color picker shows while no color is set. */
 const PICKER_DEFAULT = "#7c6cf2";
 
-type Upload = { file: File; release: () => void };
+/** A picked picture, cropped in the dialog; `image` is closed once sent. */
+type Upload = { image: ImageBitmap; crop: CropRect; release: () => void };
 
 /**
  * The profile editor: names, picture, banner, colors, avatar decoration,
@@ -128,11 +133,14 @@ export function ProfileForm({ user }: { user: User }) {
   // The picture: uploads and removals apply at once, for an uploaded
   // picture and a link alike.
   const avatarPicker = useRef<HTMLInputElement>(null);
+  // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
+  const [avatarImage, setAvatarImage] = useState<ImageBitmap | null>(null);
   const avatarUpload = useMutation({
-    mutationFn: async ({ file, release }: Upload) => {
+    mutationFn: async ({ image, crop, release }: Upload) => {
       try {
-        return await uploadAvatar(await prepareAvatar(file));
+        return await uploadAvatar(await renderCrop(image, crop, AVATAR_TARGET));
       } finally {
+        image.close();
         release();
       }
     },
@@ -175,14 +183,28 @@ export function ProfileForm({ user }: { user: User }) {
     },
     onError: fromError,
   });
-  const onPickAvatar = (event: ChangeEvent<HTMLInputElement>) => {
+  const onPickAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    setAvatarSaved(false);
+    try {
+      setAvatarImage(await loadImage(file));
+    } catch (error) {
+      if (!(error instanceof AvatarImageError)) throw error;
+      setFields({ avatar_url: avatarImageMessage(error) });
+    }
+  };
+  const onApplyAvatar = (crop: CropRect) => {
+    if (!avatarImage) return;
     const release = claimProfileWrite();
     if (!release) return;
-    setAvatarSaved(false);
-    avatarUpload.mutate({ file, release });
+    setAvatarImage(null);
+    avatarUpload.mutate({ image: avatarImage, crop, release });
+  };
+  const onCancelAvatar = () => {
+    avatarImage?.close();
+    setAvatarImage(null);
   };
   const onRemoveAvatar = () => {
     if (!user.avatar_url) return;
@@ -195,11 +217,13 @@ export function ProfileForm({ user }: { user: User }) {
 
   // The banner, by the same rule.
   const bannerPicker = useRef<HTMLInputElement>(null);
+  const [bannerImage, setBannerImage] = useState<ImageBitmap | null>(null);
   const bannerUpload = useMutation({
-    mutationFn: async ({ file, release }: Upload) => {
+    mutationFn: async ({ image, crop, release }: Upload) => {
       try {
-        return await uploadBanner(await prepareBanner(file));
+        return await uploadBanner(await renderCrop(image, crop, BANNER_TARGET));
       } finally {
+        image.close();
         release();
       }
     },
@@ -229,14 +253,28 @@ export function ProfileForm({ user }: { user: User }) {
     },
     onError: fromError,
   });
-  const onPickBanner = (event: ChangeEvent<HTMLInputElement>) => {
+  const onPickBanner = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    setBannerSaved(false);
+    try {
+      setBannerImage(await loadImage(file));
+    } catch (error) {
+      if (!(error instanceof AvatarImageError)) throw error;
+      setFields({ banner_url: avatarImageMessage(error) });
+    }
+  };
+  const onApplyBanner = (crop: CropRect) => {
+    if (!bannerImage) return;
     const release = claimProfileWrite();
     if (!release) return;
-    setBannerSaved(false);
-    bannerUpload.mutate({ file, release });
+    setBannerImage(null);
+    bannerUpload.mutate({ image: bannerImage, crop, release });
+  };
+  const onCancelBanner = () => {
+    bannerImage?.close();
+    setBannerImage(null);
   };
   const onRemoveBanner = () => {
     const release = claimProfileWrite();
@@ -375,7 +413,7 @@ export function ProfileForm({ user }: { user: User }) {
             accept="image/png,image/jpeg,image/webp,image/gif"
             hidden
             aria-label={t("profile.pickLabel")}
-            onChange={onPickAvatar}
+            onChange={(event) => void onPickAvatar(event)}
           />
         </div>
         <Field
@@ -434,7 +472,7 @@ export function ProfileForm({ user }: { user: User }) {
             accept="image/png,image/jpeg,image/webp,image/gif"
             hidden
             aria-label={t("card.banner.pickLabel")}
-            onChange={onPickBanner}
+            onChange={(event) => void onPickBanner(event)}
           />
           {errors.fields.banner_url ? (
             <p role="alert" className="ui-field-error">
@@ -598,6 +636,18 @@ export function ProfileForm({ user }: { user: User }) {
           />
         </div>
       </form>
+      <ImageCropDialog
+        image={avatarImage}
+        target={AVATAR_TARGET}
+        onApply={onApplyAvatar}
+        onCancel={onCancelAvatar}
+      />
+      <ImageCropDialog
+        image={bannerImage}
+        target={BANNER_TARGET}
+        onApply={onApplyBanner}
+        onCancel={onCancelBanner}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { ApiError } from "../api/client.ts";
+import { uploadAvatar, uploadBanner } from "../auth/session.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
 
 /** The signed-in user as the session store holds it; writes replace it. */
@@ -74,7 +75,26 @@ async function renderForm(user: User) {
 beforeEach(() => {
   session.render = undefined;
   session.refusal = undefined;
+  vi.mocked(uploadAvatar).mockReset();
+  vi.mocked(uploadBanner).mockReset();
 });
+
+/** A `width`×`height` PNG in a file. */
+async function picture(width: number, height: number) {
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext("2d")!.fillRect(0, 0, width, height);
+  return new File([await canvas.convertToBlob()], "bild.png", {
+    type: "image/png",
+  });
+}
+
+/** The size of an uploaded picture. */
+async function sizeOf(blob: Blob) {
+  const image = await createImageBitmap(blob);
+  return [image.width, image.height];
+}
+
+const cropDialog = page.getByRole("dialog", { name: "Bild zuschneiden" });
 
 describe("profile settings", () => {
   it("edits name and card on one page, and the preview follows the typing", async () => {
@@ -164,5 +184,71 @@ describe("profile settings", () => {
       .toHaveAccessibleDescription(
         /Namen, die auf „\(Operator\)“ enden, sind den Betreibern vorbehalten\./,
       );
+  });
+
+  // GEL-328
+  it("uploads a picked picture only once its crop is applied", async () => {
+    vi.mocked(uploadAvatar).mockImplementation(async () => ({
+      ...ADA,
+      avatar_url: "/media/avatars/ada.webp",
+    }));
+    const { form } = await renderForm(ADA);
+    await userEvent.upload(
+      page.getByLabelText("Avatar-Bild auswählen"),
+      await picture(400, 300),
+    );
+    await expect.element(cropDialog).toBeVisible();
+    expect(uploadAvatar).not.toHaveBeenCalled();
+
+    await cropDialog.getByRole("button", { name: "Anwenden" }).click();
+    await expect
+      .element(form.getByText("Profilbild gespeichert."))
+      .toBeVisible();
+    await expect.element(cropDialog).not.toBeInTheDocument();
+    expect(uploadAvatar).toHaveBeenCalledOnce();
+    expect(await sizeOf(vi.mocked(uploadAvatar).mock.calls[0]![0])).toEqual([
+      256, 256,
+    ]);
+  });
+
+  it("keeps the old picture when the crop is cancelled", async () => {
+    const { form } = await renderForm(ADA);
+    await userEvent.upload(
+      page.getByLabelText("Bannerbild auswählen"),
+      await picture(900, 1200),
+    );
+    await cropDialog.getByRole("button", { name: "Abbrechen" }).click();
+    await expect.element(cropDialog).not.toBeInTheDocument();
+    expect(uploadBanner).not.toHaveBeenCalled();
+    await expect
+      .element(form.getByText("Banner gespeichert."))
+      .not.toBeInTheDocument();
+  });
+
+  it("uploads the banner at 3 : 1 once applied", async () => {
+    vi.mocked(uploadBanner).mockImplementation(async () => ADA);
+    const { form } = await renderForm(ADA);
+    await userEvent.upload(
+      page.getByLabelText("Bannerbild auswählen"),
+      await picture(900, 1200),
+    );
+    await userEvent.keyboard("{Enter}");
+    await expect.element(form.getByText("Banner gespeichert.")).toBeVisible();
+    expect(await sizeOf(vi.mocked(uploadBanner).mock.calls[0]![0])).toEqual([
+      960, 320,
+    ]);
+  });
+
+  it("says why a file is refused, without the crop dialog", async () => {
+    await renderForm(ADA);
+    await userEvent.upload(
+      page.getByLabelText("Avatar-Bild auswählen"),
+      new File(["kein Bild"], "bild.png", { type: "image/png" }),
+    );
+    await expect
+      .element(page.getByRole("textbox", { name: "Avatar-URL" }))
+      .toHaveAccessibleDescription(/kann der Browser nicht lesen/);
+    await expect.element(cropDialog).not.toBeInTheDocument();
+    expect(uploadAvatar).not.toHaveBeenCalled();
   });
 });
