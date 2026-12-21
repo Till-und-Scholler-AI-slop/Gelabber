@@ -128,6 +128,15 @@ export const settings = defineCatalog(
     "profile.recent.use": "Dieses Bild verwenden",
     "profile.recent.remove": "Dieses Bild entfernen",
     "profile.recent.private": "Nur du siehst diese Bilder.",
+    // components/AnimatedAvatarDialog.tsx (GEL-330)
+    "profile.animated.title": "Animiertes Profilbild",
+    "profile.animated.uncropped":
+      "Animierte Bilder werden nicht zugeschnitten, sondern so verwendet, wie sie sind. Deshalb müssen sie quadratisch sein.",
+    "profile.animated.outside":
+      "Animierte Profilbilder müssen quadratisch sein und dürfen höchstens {side} × {side} Pixel, {megabytes} MB und {frames} Einzelbilder haben. Dieses Bild hält das nicht ein.",
+    "profile.animated.offer":
+      "Du kannst stattdessen sein erstes Bild zuschneiden und verwenden.",
+    "profile.animated.firstFrame": "Erstes Bild verwenden",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
     // The address stays masked until "Anzeigen" (GEL-273).
@@ -482,6 +491,13 @@ export const settings = defineCatalog(
     "profile.recent.use": "Use this picture",
     "profile.recent.remove": "Remove this picture",
     "profile.recent.private": "Only you can see these pictures.",
+    "profile.animated.title": "Animated profile picture",
+    "profile.animated.uncropped":
+      "Animated pictures aren’t cropped, they are used as they are. So they must be square.",
+    "profile.animated.outside":
+      "Animated profile pictures must be square and at most {side} × {side} pixels, {megabytes} MB and {frames} frames. This one isn’t.",
+    "profile.animated.offer": "You can crop and use its first frame instead.",
+    "profile.animated.firstFrame": "Use first frame",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
     "security.email.show": "Show",

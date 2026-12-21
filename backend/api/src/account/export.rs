@@ -955,7 +955,13 @@ impl Archive {
         )?;
         let recent: Vec<Value> = recent_avatars
             .iter()
-            .map(|(recent, replaced_at)| json!({"file": recent.file, "replaced_at": replaced_at}))
+            .map(|(recent, replaced_at)| {
+                json!({
+                    "file": recent.file,
+                    "animated": recent.animated(),
+                    "replaced_at": replaced_at,
+                })
+            })
             .collect();
         self.json(
             "account.json",
@@ -1009,17 +1015,18 @@ impl Archive {
             (ImageKind::Avatar, "avatar", row.avatar_url),
             (ImageKind::Banner, "banner", row.banner_url),
         ];
+        // An animated avatar's animation is `{name}-animated` next to its
+        // still (GEL-330).
         for (kind, name, url) in images {
-            let Some(key) = url.and_then(|url| kind.owned_object_key(user_id, &url)) else {
-                continue;
-            };
-            self.profile_image(&key, &format!("profile/{name}"))?;
+            let Some(url) = url else { continue };
+            for (key, suffix) in kind.owned_objects(user_id, &url) {
+                self.profile_image(&key, &format!("profile/{name}{suffix}"))?;
+            }
         }
         for (recent, _) in recent_avatars {
-            for key in recent.object_keys() {
-                // Named after the key's last part, `{file}` for the picture.
-                let name = key.rsplit_once('/').map_or(key.as_str(), |(_, name)| name);
-                self.profile_image(&key, &format!("profile/recent-avatars/{name}"))?;
+            for (key, suffix) in recent.objects() {
+                let name = format!("profile/recent-avatars/{}{suffix}", recent.file);
+                self.profile_image(&key, &name)?;
             }
         }
         Ok(())

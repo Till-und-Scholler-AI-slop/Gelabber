@@ -7,7 +7,7 @@ use gelabber_i18n::{chat, shell};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
-use crate::images::{ImageState, Images};
+use crate::images::Images;
 use crate::initials::{initials, person_tone};
 pub use crate::text::line;
 use crate::text::{Block, TextStyle};
@@ -269,10 +269,7 @@ pub fn avatar(
     let radius = rect.width() / 2.0;
     let texture = url
         .filter(|u| !u.is_empty())
-        .and_then(|url| match images.get(ui.ctx(), url) {
-            ImageState::Ready(texture) => Some(texture),
-            _ => None,
-        });
+        .and_then(|url| crate::widgets::avatar::texture(ui, images, rect, url, false));
     let fade = |c: Color32| {
         if opacity >= 1.0 {
             c

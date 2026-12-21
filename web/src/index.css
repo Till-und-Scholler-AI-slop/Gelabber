@@ -1930,7 +1930,8 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   --avatar-size: 112px;
   font-size: 32px;
 }
-.gel-avatar img {
+/* A canvas holds the first frame of a linked picture (Avatar.tsx). */
+.gel-avatar :is(img, canvas) {
   width: 100%;
   height: 100%;
   object-fit: cover;

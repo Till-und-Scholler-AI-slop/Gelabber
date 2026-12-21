@@ -189,6 +189,8 @@ const APP_ICON = "/icons/icon-192.png";
 // src/pwa/notifications.ts.
 const BADGE = "/icons/badge-96.png";
 // An uploaded picture (backend/api/src/avatars.rs), nothing else of the API.
+// An animated one (GEL-330) has the same address, which serves its first
+// frame.
 const AVATAR =
   /^\/api\/avatars\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 // As `ICON_MAX_BYTES`, `ICON_LOAD_MS` and `ICON_WAIT_MS` in

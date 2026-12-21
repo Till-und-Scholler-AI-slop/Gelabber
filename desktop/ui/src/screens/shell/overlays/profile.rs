@@ -21,7 +21,7 @@ use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, lay_card};
-use crate::screens::settings::profile::is_uploaded_avatar;
+use crate::screens::settings::profile::{animated_avatar_url, is_uploaded_avatar};
 use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::{hint, session, volume};
@@ -177,7 +177,8 @@ fn card(
 const COPY: f32 = 24.0;
 
 /// An uploaded picture on the card opens large in the image viewer
-/// (GEL-332); initials and a linked picture are not buttons.
+/// (GEL-332), an animated one as its animation (GEL-330); initials and a
+/// linked picture are not buttons.
 fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
     let Some(url) = person
         .avatar_url
@@ -201,7 +202,8 @@ fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
     }
     if open.clicked() {
-        super::open_avatar(ui.ctx(), url, &person.name);
+        let animation = animated_avatar_url(url);
+        super::open_avatar(ui.ctx(), animation.as_deref().unwrap_or(url), &person.name);
     }
 }
 

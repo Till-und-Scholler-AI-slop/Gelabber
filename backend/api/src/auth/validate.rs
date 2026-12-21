@@ -250,7 +250,7 @@ pub fn avatar_url(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>>
     if value.is_empty() {
         return Some(None);
     }
-    if crate::avatars::parse_url(value).is_some() {
+    if crate::avatars::UploadedAvatar::parse(value).is_some() {
         return Some(Some(value.to_owned()));
     }
     if value.chars().count() > AVATAR_URL_MAX {

@@ -9,6 +9,7 @@ import type {
   FieldCode,
   FieldErrors,
 } from "../api/client.ts";
+import { isUploadedAvatar } from "./avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -108,12 +109,6 @@ export function validateName(raw: string): FieldCode | null {
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const UPLOADED_AVATAR = new RegExp(`^/api/avatars/${UUID}/${UUID}$`, "i");
-
-/** An avatar the API stores itself (`PUT /api/me/avatar`), not a link. */
-export function isUploadedAvatar(url: string | null | undefined): boolean {
-  return url != null && UPLOADED_AVATAR.test(url.trim());
-}
 
 /**
  * The avatar link field once an immediate removal succeeded: the removed

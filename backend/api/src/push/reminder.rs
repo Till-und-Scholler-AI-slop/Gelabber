@@ -55,7 +55,7 @@ async fn deliver(
         .from
         .avatar_url
         .as_deref()
-        .filter(|url| crate::avatars::parse_url(url).is_some());
+        .filter(|url| crate::avatars::UploadedAvatar::parse(url).is_some());
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let (title, body, icon) = if target.hide_content {

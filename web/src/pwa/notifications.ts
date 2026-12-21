@@ -4,7 +4,7 @@
 // tap. Where no worker runs (vite dev, plain HTTP) the page shows it directly,
 // as it always did. Either way this only works while the page is alive;
 // delivery to a closed app would need Web Push.
-import { isUploadedAvatar } from "../auth/rules.ts";
+import { isUploadedAvatar } from "../auth/avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { isConversationPath } from "../messages/notify.ts";

@@ -10,7 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.ts";
 import { record, text, type Check } from "../api/shapes.ts";
 import { wholeRows } from "../api/wire.ts";
-import { isUploadedAvatar } from "../auth/rules.ts";
+import { isUploadedAvatar } from "../auth/avatarUrl.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import type { PublicProfile } from "../auth/types.ts";
 

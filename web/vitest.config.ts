@@ -1,5 +1,6 @@
 import { playwright } from "@vitest/browser-playwright";
 import { configDefaults, defineConfig } from "vitest/config";
+import type { Page } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 
 // `*.browser.test.tsx` mounts components in Chromium and drives them with
@@ -31,6 +32,59 @@ const testFrameKnown: BrowserCommand<[url: string]> = ({ page }, url) =>
     check();
   });
 
+// Pictures a test file serves (`serveImages`), by path or whole URL: a GIF's
+// bytes, or null for a failed load. Every request for one is noted, with its
+// Referer, for `servedImages`. Files run side by side, each with its own
+// addresses.
+type ImageRequest = { url: string; referer: string | null };
+type Served = {
+  images: Map<string, number[] | null>;
+  requests: ImageRequest[];
+};
+// Node's, where this file runs; the project has no Node types.
+declare const Buffer: { from(bytes: number[]): Uint8Array };
+const servedByFile = new Map<string | undefined, Served>();
+const routedPages = new WeakSet<Page>();
+function servedImage(url: URL) {
+  const path = `${url.pathname}${url.search}`;
+  for (const served of servedByFile.values()) {
+    for (const key of [url.href, path]) {
+      if (served.images.has(key)) return { served, key };
+    }
+  }
+  return null;
+}
+const serveImages: BrowserCommand<[Record<string, number[] | null>]> = async (
+  { page, testPath },
+  images,
+) => {
+  servedByFile.set(testPath, {
+    images: new Map(Object.entries(images)),
+    requests: [],
+  });
+  if (routedPages.has(page)) return;
+  routedPages.add(page);
+  await page.route(
+    (url) => servedImage(url) !== null,
+    async (route) => {
+      const request = route.request();
+      const found = servedImage(new URL(request.url()));
+      if (!found) return route.continue();
+      const referer = (await request.allHeaders())["referer"] ?? null;
+      found.served.requests.push({ url: found.key, referer });
+      const bytes = found.served.images.get(found.key);
+      if (!bytes) return route.abort();
+      return route.fulfill({
+        contentType: "image/gif",
+        body: Buffer.from(bytes),
+      });
+    },
+  );
+};
+const servedImages: BrowserCommand<[]> = ({ testPath }) => [
+  ...(servedByFile.get(testPath)?.requests ?? []),
+];
+
 export default defineConfig({
   test: {
     projects: [
@@ -54,7 +108,7 @@ export default defineConfig({
             enabled: true,
             headless: true,
             provider: playwright(),
-            commands: { testFrameKnown },
+            commands: { testFrameKnown, serveImages, servedImages },
             // Desktop width: under 640px menus become bottom sheets.
             viewport: { width: 1280, height: 800 },
             instances: [{ browser: "chromium" }],

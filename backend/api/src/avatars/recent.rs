@@ -16,7 +16,7 @@ use serde::Serialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{ImageKind, NewImage, discard, queue_cleanup, save_profile};
+use super::{NewImage, UploadedAvatar, discard, queue_cleanup, save_profile};
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{ProfilePatch, User};
 use crate::error::ApiError;
@@ -25,24 +25,6 @@ use crate::state::AppState;
 
 /// Earlier pictures kept besides the current one.
 pub const KEEP: i64 = 6;
-
-/// One replaced picture: `avatars/{user_id}/{file}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RecentAvatar {
-    pub user_id: Uuid,
-    pub file: Uuid,
-}
-
-impl RecentAvatar {
-    /// Every stored object of this picture.
-    pub fn object_keys(self) -> Vec<String> {
-        vec![ImageKind::Avatar.object_key(self.user_id, self.file)]
-    }
-
-    pub fn url(self) -> String {
-        ImageKind::Avatar.url_for(self.user_id, self.file)
-    }
-}
 
 /// One entry of `GET /api/me/avatars`.
 #[derive(Debug, Serialize)]
@@ -63,7 +45,7 @@ pub fn router() -> Router<AppState> {
 pub async fn newest_first(
     db: impl sqlx::PgExecutor<'_>,
     user_id: Uuid,
-) -> Result<Vec<(RecentAvatar, DateTime<Utc>)>, sqlx::Error> {
+) -> Result<Vec<(UploadedAvatar, DateTime<Utc>)>, sqlx::Error> {
     let rows: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
         "SELECT file, replaced_at FROM user_avatar_history WHERE user_id = $1 \
          ORDER BY replaced_at DESC, file",
@@ -73,29 +55,49 @@ pub async fn newest_first(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(file, replaced_at)| (RecentAvatar { user_id, file }, replaced_at))
+        .map(|(file, replaced_at)| (UploadedAvatar { user_id, file }, replaced_at))
         .collect())
 }
 
-/// Takes `recent` out of the list as it becomes current again; `false`
-/// when it is not there (removed meanwhile, or not the person's). The row
-/// lock decides a race with [`remove`].
-pub(super) async fn take(conn: &mut PgConnection, recent: RecentAvatar) -> Result<bool, ApiError> {
+/// `user_id`'s recent avatar `file`, if it is in the list.
+async fn find(
+    db: impl sqlx::PgExecutor<'_>,
+    user_id: Uuid,
+    file: Uuid,
+) -> Result<Option<UploadedAvatar>, sqlx::Error> {
+    let listed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM user_avatar_history WHERE user_id = $1 AND file = $2)",
+    )
+    .bind(user_id)
+    .bind(file)
+    .fetch_one(db)
+    .await?;
+    Ok(listed.then_some(UploadedAvatar { user_id, file }))
+}
+
+/// Takes `user_id`'s `file` out of the list as it becomes current again or
+/// is removed; `None` when it is not there (removed meanwhile, or not the
+/// person's). The row lock decides a race between the two.
+pub(super) async fn take(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    file: Uuid,
+) -> Result<Option<UploadedAvatar>, ApiError> {
     let taken = sqlx::query("DELETE FROM user_avatar_history WHERE user_id = $1 AND file = $2")
-        .bind(recent.user_id)
-        .bind(recent.file)
+        .bind(user_id)
+        .bind(file)
         .execute(conn)
         .await?
         .rows_affected();
-    Ok(taken == 1)
+    Ok((taken == 1).then_some(UploadedAvatar { user_id, file }))
 }
 
 /// Puts the replaced `recent` first and pushes out what is beyond [`KEEP`].
 /// Returns the pushed-out pictures, whose objects the caller deletes.
 pub(super) async fn keep(
     conn: &mut PgConnection,
-    recent: RecentAvatar,
-) -> Result<Vec<RecentAvatar>, ApiError> {
+    recent: UploadedAvatar,
+) -> Result<Vec<UploadedAvatar>, ApiError> {
     sqlx::query(
         "INSERT INTO user_avatar_history (user_id, file) VALUES ($1, $2) \
          ON CONFLICT (user_id, file) DO UPDATE SET replaced_at = now()",
@@ -117,7 +119,7 @@ pub(super) async fn keep(
     .await?;
     Ok(pushed
         .into_iter()
-        .map(|file| RecentAvatar {
+        .map(|file| UploadedAvatar {
             user_id: recent.user_id,
             file,
         })
@@ -141,17 +143,19 @@ async fn list(
     ))
 }
 
-/// Makes a recent avatar current again; the replaced current upload takes
-/// its place in the list. No upload quota: the bytes are already stored.
+/// Makes a recent avatar current again, animated if it was; the replaced
+/// current upload takes its place in the list. No upload quota: the bytes
+/// are already stored.
 async fn make_current(
     State(state): State<AppState>,
     CurrentUser(current): CurrentUser,
     Id(file): Id,
 ) -> Result<Json<User>, ApiError> {
-    let recent = RecentAvatar {
-        user_id: current.id,
-        file,
-    };
+    // Read before the profile's row lock; `save_profile` takes it out of
+    // the list under that lock, or finds it gone.
+    let recent = find(&state.db, current.id, file)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let patch = ProfilePatch {
         avatar_url: Some(Some(recent.url())),
         ..ProfilePatch::default()
@@ -167,14 +171,10 @@ async fn remove(
     CurrentUser(current): CurrentUser,
     Id(file): Id,
 ) -> Result<StatusCode, ApiError> {
-    let recent = RecentAvatar {
-        user_id: current.id,
-        file,
-    };
     let mut tx = state.db.begin().await?;
-    if !take(&mut tx, recent).await? {
-        return Err(ApiError::NotFound);
-    }
+    let recent = take(&mut tx, current.id, file)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let keys = recent.object_keys();
     for key in &keys {
         queue_cleanup(&mut tx, key).await?;

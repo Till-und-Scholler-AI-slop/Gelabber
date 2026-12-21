@@ -44,3 +44,14 @@
   align-items: center;
   gap: var(--lr-space-3);
 }
+/* "Animiertes Profilbild" (AnimatedAvatarDialog.tsx): the picture as it
+   will be shown, uncropped, above what happens to it. */
+.animated-avatar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--lr-space-4);
+}
+.animated-avatar p {
+  margin: 0;
+}

@@ -24,7 +24,7 @@ use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
 use super::{system, time};
 use crate::icons::{self, Icon};
-use crate::images::{ImageState, Images, cover_uv};
+use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -742,10 +742,7 @@ pub fn paint_avatar(
     let painter = ui.painter();
     let texture = url
         .filter(|u| !u.is_empty())
-        .and_then(|u| match images.get(ui.ctx(), u) {
-            ImageState::Ready(t) => Some(t),
-            _ => None,
-        });
+        .and_then(|u| crate::widgets::avatar::texture(ui, images, rect, u, false));
     if let Some(texture) = texture {
         painter.add(
             egui::epaint::RectShape::filled(

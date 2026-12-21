@@ -2,10 +2,12 @@
 //! `.gel-avatar`, `.gel-presence-dot`): a circle with the picture, or the
 //! initials on the tile tint of the person's account id.
 
-use egui::{Color32, Pos2, Rect, Response, Sense, Ui, Vec2, Widget};
+use std::borrow::Cow;
+
+use egui::{Color32, Pos2, Rect, Response, Sense, TextureHandle, Ui, Vec2, Widget};
 use uuid::Uuid;
 
-use crate::images::{ImageState, Images};
+use crate::images::{Fit, Images};
 use crate::initials::{initials, person_tone};
 use crate::text::{self, Block};
 use crate::theme::Theme;
@@ -119,6 +121,42 @@ impl Presence {
     }
 }
 
+/// Whether an avatar in `rect` plays its animation (GEL-330): in the open
+/// profile card (`open`) and under the pointer, never under reduced motion.
+pub fn plays(ui: &Ui, rect: Rect, open: bool) -> bool {
+    (open || ui.rect_contains_pointer(rect))
+        && !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion
+}
+
+/// What an avatar of `url` in `rect` draws now (GEL-330): its still
+/// picture, or while it [`plays`] its animation, the still standing in
+/// until that is there. The animation is fetched only while it plays: an
+/// uploaded animated avatar's `/animated` file, or a linked picture itself
+/// (its first frame is the still).
+pub fn texture(
+    ui: &Ui,
+    images: &Images,
+    rect: Rect,
+    url: &str,
+    open: bool,
+) -> Option<TextureHandle> {
+    let still = images.get(ui.ctx(), url).texture().cloned();
+    let animation = match crate::screens::settings::profile::animated_avatar_url(url) {
+        Some(animation) => Some(Cow::Owned(animation)),
+        None if !url.starts_with('/') => Some(Cow::Borrowed(url)),
+        None => None,
+    };
+    animation
+        .filter(|_| plays(ui, rect, open))
+        .and_then(|url| {
+            images
+                .frame(ui.ctx(), &url, true, Fit::Full)
+                .texture()
+                .cloned()
+        })
+        .or(still)
+}
+
 #[must_use]
 pub struct Avatar<'a> {
     /// The account whose tint the initials sit on; `None` for authors
@@ -131,6 +169,8 @@ pub struct Avatar<'a> {
     presence: Option<Presence>,
     /// The colour behind the presence dot's 2px ring (`--lr-bg` by default).
     ring: Option<Color32>,
+    /// In the open profile card: an animation plays without the pointer.
+    open: bool,
 }
 
 impl<'a> Avatar<'a> {
@@ -143,6 +183,7 @@ impl<'a> Avatar<'a> {
             size: AvatarSize::Sm,
             presence: None,
             ring: None,
+            open: false,
         }
     }
 
@@ -168,15 +209,18 @@ impl<'a> Avatar<'a> {
         self
     }
 
+    /// Shown in the open profile card: an animated picture plays.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
     /// Paints into `rect` (a square) without allocating.
     pub fn paint(&self, ui: &Ui, rect: Rect) {
         let theme = Theme::of(ui.ctx());
         let painter = ui.painter();
         let texture = match (self.url, self.images) {
-            (Some(url), Some(images)) => match images.get(ui.ctx(), url) {
-                ImageState::Ready(texture) => Some(texture),
-                _ => None,
-            },
+            (Some(url), Some(images)) => texture(ui, images, rect, url, self.open),
             _ => None,
         };
         let radius = rect.width() / 2.0;
@@ -227,5 +271,144 @@ impl Widget for Avatar<'_> {
             Some(presence) => response.on_hover_text(presence.label()),
             None => response,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Pos2, Rect, Vec2, pos2};
+    use egui_kittest::kittest::Queryable;
+    use gelabber_client::Client;
+
+    use super::texture;
+    use crate::app::testkit::{FakeApi, Reply, account, launcher, lena, wait_for, wait_until_idle};
+    use crate::images::Images;
+    use crate::images::tests::{animated_gif, png, serve};
+    use crate::platform::paths::testing::TempConfig;
+
+    /// Lena's animated upload (a version-8 UUID as its file name): its
+    /// address serves the still, the animation is beside it.
+    const STILL: &str =
+        "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d";
+    const AVATAR: &str = STILL;
+    const ANIMATION: &str = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d/animated";
+
+    /// The requests as the stand-in API logs them, without `/api`.
+    fn get(url: &str) -> String {
+        format!("GET {}", url.strip_prefix("/api").expect("an API path"))
+    }
+
+    /// Lena with the animated avatar, both files served.
+    fn api() -> FakeApi {
+        let mut me = lena();
+        me["avatar_url"] = AVATAR.into();
+        FakeApi::start(true, move |method, path, _| {
+            account(&me, method, path).or_else(|| match format!("/api{path}") {
+                p if method == "GET" && p == STILL => Some(Reply::file(png(4, 4))),
+                p if method == "GET" && p == ANIMATION => Some(Reply::file(animated_gif(8, 8, 2))),
+                _ => None,
+            })
+        })
+    }
+
+    /// The middle of Lena's avatar in the user panel.
+    fn panel_avatar(h: &egui_kittest::Harness<'_, crate::Launcher>) -> Pos2 {
+        let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Lena");
+        let rect = button.rect();
+        pos2(rect.left() + 20.0, rect.center().y)
+    }
+
+    /// GEL-330: the user panel shows the still and asks for nothing more;
+    /// the pointer over the avatar fetches the animation.
+    #[test]
+    fn the_animation_is_fetched_only_under_the_pointer() {
+        let _config = TempConfig::new("avatar-hover");
+        let api = api();
+        let mut h = launcher(&api, "/");
+        wait_for(&mut h, "the still", |_| api.saw(&get(STILL)));
+        wait_until_idle(&mut h);
+        assert!(!api.saw(&get(ANIMATION)));
+        let at = panel_avatar(&h);
+        h.event(egui::Event::PointerMoved(at));
+        wait_for(&mut h, "the animation", |_| api.saw(&get(ANIMATION)));
+    }
+
+    /// Under reduced motion nothing plays, not even under the pointer.
+    #[test]
+    fn reduced_motion_never_fetches_the_animation() {
+        let _config = TempConfig::new("avatar-reduced-motion");
+        let api = api();
+        let mut h = launcher(&api, "/");
+        crate::screens::settings::prefs::update(&h.ctx, |p| p.reduced_motion = true);
+        wait_for(&mut h, "the still", |_| api.saw(&get(STILL)));
+        let at = panel_avatar(&h);
+        h.event(egui::Event::PointerMoved(at));
+        wait_until_idle(&mut h);
+        assert!(!api.saw(&get(ANIMATION)));
+    }
+
+    /// The profile card plays the animation without the pointer.
+    #[test]
+    fn the_profile_card_plays_the_animation() {
+        let _config = TempConfig::new("avatar-card");
+        let api = api();
+        let mut h = launcher(&api, "/settings/profile");
+        wait_for(&mut h, "the animation", |_| api.saw(&get(ANIMATION)));
+    }
+
+    /// Under the pointer the frames follow each other, 10 s each; away
+    /// from it the still is back. A linked picture plays itself.
+    #[test]
+    fn under_the_pointer_the_frames_play() {
+        let origin = serve(vec![
+            (AVATAR, png(4, 4)),
+            (ANIMATION, animated_gif(8, 8, 2)),
+            ("/link.gif", animated_gif(6, 6, 2)),
+        ]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(32.0));
+        let draw = |url: &str, time: f64, pointer: Option<Pos2>| {
+            let event = match pointer {
+                Some(at) => egui::Event::PointerMoved(at),
+                None => egui::Event::PointerGone,
+            };
+            let input = egui::RawInput {
+                time: Some(time),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut drawn = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                drawn = texture(ui, &images, rect, url, false);
+            });
+            output.textures_delta.clear();
+            drawn.map(|t| (t.id(), t.resolution()))
+        };
+        let sized = |size: [usize; 2]| {
+            move |d: &Option<(egui::TextureId, [usize; 2])>| d.is_some_and(|(_, s)| s == size)
+        };
+        let settle = |url: &str, time: f64, pointer: Option<Pos2>, size: [usize; 2]| {
+            let mut last = None;
+            crate::app::testkit::eventually("the picture", || {
+                last = draw(url, time, pointer);
+                sized(size)(&last)
+            });
+            last.expect("drawn").0
+        };
+        settle(AVATAR, 0.0, None, [4, 4]);
+        let first = settle(AVATAR, 0.0, Some(rect.center()), [8, 8]);
+        let second = settle(AVATAR, 11.0, Some(rect.center()), [8, 8]);
+        assert_ne!(first, second, "the second frame");
+        settle(AVATAR, 12.0, None, [4, 4]);
+
+        let link = format!("{origin}/link.gif");
+        let first = settle(&link, 20.0, Some(rect.center()), [6, 6]);
+        let second = settle(&link, 31.0, Some(rect.center()), [6, 6]);
+        assert_ne!(first, second, "the link's second frame");
+        // The pass the pointer leaves in still has it.
+        draw(&link, 32.0, None);
+        let still = settle(&link, 33.0, None, [6, 6]);
+        assert_eq!(still, settle(&link, 43.0, None, [6, 6]), "a still");
     }
 }

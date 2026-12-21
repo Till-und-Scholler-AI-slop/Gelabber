@@ -101,7 +101,7 @@ async fn update_me(
     // deleted, or someone else's) would bypass the recent list or point the
     // profile at a missing object.
     if let Some(Some(url)) = &patch.avatar_url
-        && crate::avatars::parse_url(url).is_some()
+        && crate::avatars::UploadedAvatar::parse(url).is_some()
     {
         if current.avatar_url.as_deref() == Some(url.as_str()) {
             patch.avatar_url = None;

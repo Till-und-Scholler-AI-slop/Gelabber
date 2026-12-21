@@ -921,6 +921,8 @@ describe("PWA push: the author's picture and the count", () => {
       "//evil.example/api/avatars/x/y",
       "/api/auth/logout",
       `${AVATAR}/../../auth/logout`,
+      `${AVATAR}/animated`,
+      `${AVATAR}?animated`,
       7,
       undefined,
     ]) {
