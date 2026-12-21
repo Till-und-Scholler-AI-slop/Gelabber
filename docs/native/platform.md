@@ -74,8 +74,9 @@ is read, the notification is clicked or dismissed (`Report::Closed`), or the
 service dropped it: a service that keeps no expired notification (mako)
 counts only what arrives while one still shows.
 
-The sender's picture (`notify/picture.rs`): an avatar this server stores
-(`/api/avatars/…`) is fetched through the session, scaled to 96 px and kept;
+The sender's picture (`notify/picture.rs`), for a server message the one
+they set there (GEL-94): an avatar this server stores
+(`/api/avatars/…`, `/api/server-avatars/…`) is fetched through the session, scaled to 96 px and kept;
 the notice waits up to 2 s for it and shows without one after that. A
 picture still on its way then is not waited for again until its fetch
 ends. Should the window come in front during the wait, the notice does not

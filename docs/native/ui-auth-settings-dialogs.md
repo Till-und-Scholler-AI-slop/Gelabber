@@ -763,6 +763,8 @@ Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
 | status | padding 8/10, border-left 3px profile accent, radius 8, bg surface, 14px |
 | Über mich | h4 650 11px uppercase ls .6px muted mb 4 **"ÜBER MICH"**; p 14px/1.45, keeps line breaks; inline Markdown only (bold, italic, underline, strike, code, spoilers, links), everything else as typed (GEL-87) |
 
+Opened in a server (v0.29, GEL-94), the card shows what the person set for it: name, picture, banner, "Über mich" and pronouns, each in place of the account's. With at least one set, a chip **"Serverprofil"** stands at the right, 12 under the banner (absolute top 108, right 18).
+
 ### 8.2 UserProfileDialog (DM peer) (`components/UserProfileDialog.tsx:11-36`)
 
 Modal **"Profil von {name}"** (448; card 398px wide); body `.member-profile` column gap 22: card, the details of §8.3, 2 with **"Konto erstellt"** and, for a friend, **"Befreundet seit"** (v0.29, GEL-102), the person's voice channel (v0.26, GEL-241), what both share, actions (flex wrap gap 12) ghost **"Schließen"**.
@@ -780,6 +782,14 @@ Modal title **"Dein Profil"** (self) or **"Profil von {name}"**. Body column gap
 4. If in your call: per-user volume control (voice spec). Then what both share, as in §8.2.
 5. Actions flex wrap gap 12: `.lr-primary` (inline-flex gap 10, padding 12/18, radius **9**, 650 14px, accent bg/ink, hover brightness 1.08, disabled opacity .55): self → **"Profil bearbeiten"**; others → `ChatIcon 19` **"Nachricht senden"** (pending "Unterhaltung wird geöffnet…"); with `manage_messages` or `moderate_members`, self included (v0.24, GEL-144), secondary **"Nachrichten von {name}"**: opens the server's search with `from:{username}` in the channel last open there; then ghost **"Schließen"**.
 6. Moderation disclosure (managers, not owner/self) (`components/MemberActions.tsx:62-86`, `memberActions.css:2-40`): padding-top 12, border-top 1; summary min-height 32, caps 11px muted **"MODERATION"** + `ChevronIcon 14` (margin-left 4, rotated 180° open), hover text; actions margin-top 8 flex gap 8: sm danger-outline **"Vom Server entfernen"**, sm danger **"Sperren"**.
+
+### 8.4 ServerProfileDialog (v0.29, GEL-91, GEL-94; `components/ServerProfileDialog.tsx`, desktop `shell/server_profile.rs`)
+
+Modal **"Serverprofil bearbeiten"** from the server's menu, for every member. Under a hint, five fields: **"Profilbild"**, **"Banner"**, **"Spitzname"**, **"Über mich"**, **"Pronomen"**. What is not set shows the account's value: the picture as it is, a text as the field's placeholder. Every field has a small ghost **"Kontowert verwenden"** (its accessible name starts with the field's), off while the account's value shows.
+
+- Pictures: "Bild hochladen" and "Bannerbild hochladen" open the crop dialog of the account's pictures and save at once, as does their "Kontowert verwenden"; "Gespeichert." stands beside the buttons. An animated file gives its first frame.
+- Texts wait for **"Speichern"**, which sends those that changed and closes the dialog. "Kontowert verwenden" empties the field. A refused text keeps the dialog open, with the reason and the focus at its field; a timeout is said under the fields.
+- The desktop app keeps "Speichern" and "Abbrechen" in the dialog's footer, as the fields scroll in a small window.
 
 ---
 
