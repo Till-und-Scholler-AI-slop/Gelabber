@@ -12,8 +12,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, Reply, click_role, focused_label, launcher, wait_for, wait_for_label, wait_until_idle,
-    workspace,
+    FakeApi, HOME, Reply, click_role, focused_label, launcher, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -63,7 +63,15 @@ fn api(failing: Arc<AtomicBool>, gone: bool) -> FakeApi {
                 }
                 profile(MIA, "Mia")
             }
-            _ if path == format!("/users/{KAI}") => profile(KAI, "Kai"),
+            _ if path == format!("/users/{KAI}") => {
+                let mut kai = profile(KAI, "Kai");
+                kai["friends_since"] = json!("2026-11-05T12:00:00Z");
+                kai["mutual_servers"] = json!({"items": [{"id": HOME, "name": "Brettspiele", "icon_url": null}],
+                           "more": 0});
+                kai["mutual_friends"] = json!({"items": [{"id": MIA, "name": "Mia",
+                    "username": "mia", "avatar_url": null}], "more": 0});
+                kai
+            }
             _ => {
                 let of = path.strip_prefix("/channels/");
                 match of.and_then(|rest| rest.split_once('/')) {
@@ -191,6 +199,49 @@ fn the_avatar_moves_the_focus_into_the_open_column() {
         focused_label(&harness).as_deref(),
         Some("Benutzernamen kopieren")
     );
+}
+
+/// GEL-102: the column and the dialog say since when they are friends and
+/// what they share. A shared friend opens their own profile, in the
+/// dialog's place too; a shared server opens the server.
+#[test]
+fn shared_friends_and_servers_open_from_the_profile() {
+    let _config = TempConfig::new("dm-profile-shared");
+    let api = api(Arc::default(), false);
+    let mut harness = open(&api, WITH_KAI);
+    let shares = |h: &Harness<'_>| {
+        ["Konto erstellt", "Befreundet seit"]
+            .iter()
+            .all(|label| h.query_by_role_and_label(Role::Label, label).is_some())
+            && h.query_by_role_and_label(Role::Heading, "Gemeinsame Server")
+                .is_some()
+            && h.query_by_role_and_label(Role::Heading, "Gemeinsame Freunde")
+                .is_some()
+    };
+    // The dialog, while the column is closed.
+    click_role(&mut harness, Role::Button, "Offline Kai");
+    wait_for(&mut harness, "what Kai shares, in the dialog", |h| {
+        dialog(h, "Kai") && shares(h)
+    });
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Mia");
+    wait_for(&mut harness, "Mia's profile in its place", |h| {
+        dialog(h, "Mia") && !dialog(h, "Kai")
+    });
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the dialog closed", |h| !dialog(h, "Mia"));
+
+    click_role(&mut harness, Role::Button, TOGGLE);
+    wait_for(&mut harness, "what Kai shares, in the column", |h| {
+        column(h).is_some() && shares(h)
+    });
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Mia");
+    wait_for(&mut harness, "Mia's profile", |h| dialog(h, "Mia"));
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the dialog closed", |h| !dialog(h, "Mia"));
+    click_role(&mut harness, Role::Link, "Brettspiele");
+    wait_for_path(&mut harness, &format!("/s/{HOME}"));
 }
 
 /// A deleted account has no profile to show: no toggle, and no column

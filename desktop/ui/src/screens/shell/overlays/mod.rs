@@ -18,6 +18,7 @@ pub mod reminder;
 pub mod report;
 pub mod saved;
 pub mod scheduled;
+mod shared;
 pub mod switcher;
 
 use std::sync::Arc;

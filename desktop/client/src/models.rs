@@ -238,6 +238,29 @@ pub struct PublicProfile {
     /// (GEL-320). `None` from a v0.27 server (remove in v0.29).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_friend: Option<bool>,
+    /// Since when the viewer and they are friends (GEL-102).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friends_since: Option<Timestamp>,
+    /// The servers and friends both have (GEL-102). `None` from a v0.28
+    /// server (remove in v0.30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutual_servers: Option<SharedList<MutualServer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutual_friends: Option<SharedList<FriendPerson>>,
+}
+
+/// The first entries by name, and how many come after them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SharedList<T> {
+    pub items: Vec<T>,
+    pub more: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MutualServer {
+    pub id: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

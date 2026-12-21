@@ -6,10 +6,10 @@ use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
-use crate::images::{ImageState, Images};
+use crate::images::Images;
 use crate::screens::shell::common::{self, line};
-use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::text::{self, Block};
+use crate::theme::Theme;
 use crate::widgets::{TextField, count_badge};
 
 /// What sits in a row's 28px icon box.
@@ -272,39 +272,7 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
             initials,
             tint,
             url,
-        } => {
-            let texture = url.as_deref().filter(|u| !u.is_empty()).and_then(|u| {
-                match images.get(ui.ctx(), u) {
-                    ImageState::Ready(t) => Some(t),
-                    _ => None,
-                }
-            });
-            match texture {
-                Some(t) => {
-                    let uv = crate::images::cover_uv(t.resolution_vec2(), icon.size());
-                    painter.add(
-                        egui::epaint::RectShape::filled(
-                            icon,
-                            corner(theme.radius.sm),
-                            Color32::WHITE,
-                        )
-                        .with_texture(t.id(), uv),
-                    );
-                }
-                None => {
-                    common::fill(painter, icon, theme.radius.sm, *tint);
-                    let block =
-                        Block::single(ui, initials, TextStyle::new(12.0, 600.0, 1.0), c.text);
-                    block.paint(
-                        painter,
-                        pos2(
-                            icon.center().x - block.width() / 2.0,
-                            icon.center().y - block.height() / 2.0,
-                        ),
-                    );
-                }
-            }
-        }
+        } => common::server_icon(ui, images, icon, url.as_deref(), initials, *tint, 12.0),
     }
     // The trailing badge first: the text column ends before it.
     let mut right = rect.right() - 8.0;

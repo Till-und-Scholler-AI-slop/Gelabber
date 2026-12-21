@@ -11,11 +11,14 @@ use std::collections::HashSet;
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::store::PersonCall;
-use gelabber_client::{NameStyle, OpState, Permission, Role, RoleColor, status_line};
+use gelabber_client::{
+    NameStyle, OpState, Permission, PublicProfile, Role, RoleColor, status_line,
+};
 use gelabber_i18n::{intl, members};
 use uuid::Uuid;
 
 use super::confirm::Question;
+use super::shared::{Picked, Shared};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
@@ -609,6 +612,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         /// The custom roles, ahead of the picker's writes.
         roles: Vec<(String, RoleColor)>,
         created: Option<String>,
+        friends_since: Option<String>,
+        shared: Shared,
         /// "Rollen bearbeiten": `manage_server`, and never for the owner.
         edit_roles: bool,
         person: CardPerson,
@@ -658,10 +663,11 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             });
         // Your own account from the session, anyone else's from their
         // profile once it is in.
+        let profile = s.profiles.get(&m.user_id).filter(|_| !own);
         let created = if own {
             s.me().map(|u| u.created_at)
         } else {
-            s.profiles.get(&m.user_id).map(|p| p.created_at)
+            profile.map(|p| p.created_at)
         };
         let mut person = card_of(
             s,
@@ -689,6 +695,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             joined: medium_date(&m.joined_at),
             roles: roles::held(&d.roles, &detail, m),
             created: created.as_ref().map(medium_date),
+            friends_since: friends_since(profile),
+            shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
             edit_roles: m.role != Role::Owner && detail.server.can(Permission::ManageServer),
             person,
             presence: common::presence(s.presence_of(d.server, m.user_id)),
@@ -750,6 +758,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let mut ask: Option<Question> = None;
     let mut direct = None;
     let mut show_messages = false;
+    let mut picked = None;
     let search_in = member_messages::channel(&ctx, app, &detail);
     let member = detail.members.iter().find(|m| m.user_id == d.member);
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-member-open"));
@@ -776,6 +785,9 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
                 if let Some(created) = &data.created {
                     detail_row(ui, members::profile_created(), created);
+                }
+                if let Some(since) = &data.friends_since {
+                    detail_row(ui, members::profile_friends_since(), since);
                 }
             });
             if data.edit_roles
@@ -807,6 +819,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     volume::control(ui, app.call, d.member);
                 });
             }
+            picked = data.shared.show(ui, app.images);
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {
                     Some(lr_primary(ui, None, members::profile_edit(), false))
@@ -894,6 +907,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     }
     if let Some((way, place)) = taken.zip(data.place.as_ref()) {
         entry::enter(&ctx, app, way, place.server, place.channel, &[d.member]);
+        return false;
+    }
+    if let Some(picked) = picked {
+        open_shared(&ctx, app, picked);
         return false;
     }
     !(output.close_requested || done)
@@ -1050,6 +1067,9 @@ struct UserBody {
     person: CardPerson,
     presence: Presence,
     place: Option<PersonCall>,
+    created: Option<String>,
+    friends_since: Option<String>,
+    shared: Shared,
     own: bool,
     /// The profile did not load: the card has what is known.
     failed: bool,
@@ -1104,14 +1124,31 @@ impl UserBody {
                 ),
             },
         };
+        let profile = s.profiles.get(&user);
         Some(Self {
             person: card_of(s, user, known),
+            created: profile.map(|p| medium_date(&p.created_at)),
+            friends_since: friends_since(profile),
+            shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
             presence: common::presence(status),
             place: s.person_call(user),
             own: s.me().is_some_and(|me| me.id == user),
-            failed: !s.profiles.contains_key(&user)
+            failed: profile.is_none()
                 && matches!(s.op(&profile_op(user)), Some(OpState::Failed(_))),
         })
+    }
+}
+
+fn friends_since(profile: Option<&PublicProfile>) -> Option<String> {
+    profile?.friends_since.as_ref().map(medium_date)
+}
+
+/// Follows an entry of the shared servers and friends (GEL-102): a friend's
+/// profile takes the place of the dialog it was picked in.
+fn open_shared(ctx: &egui::Context, app: &mut AppCtx, picked: Picked) {
+    match picked {
+        Picked::Server(server) => super::switcher::open_server(ctx, app, server),
+        Picked::Friend(friend) => super::open_user(ctx, friend),
     }
 }
 
@@ -1124,10 +1161,11 @@ fn profile_op(user: Uuid) -> String {
 struct Pressed {
     close: bool,
     taken: Option<Entry>,
+    picked: Option<Picked>,
 }
 
-/// The card, "Erneut versuchen" once the profile failed, the voice place
-/// and the actions; `close`: with the dialog's "Schließen". `first`: the
+/// The card, "Erneut versuchen" once the profile failed, the dates, the
+/// voice place, what both share and the actions; `close`: with the dialog's "Schließen". `first`: the
 /// frame the dialog opened in. `revealed`: the card's.
 fn user_body(
     ui: &mut Ui,
@@ -1147,9 +1185,19 @@ fn user_body(
     {
         app.client.load_profile(user);
     }
+    if let Some(created) = &body.created {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 12.0;
+            detail_row(ui, members::profile_created(), created);
+            if let Some(since) = &body.friends_since {
+                detail_row(ui, members::profile_friends_since(), since);
+            }
+        });
+    }
     if let Some(place) = &body.place {
         pressed.taken = place_row(ui, app, user, place, true, first);
     }
+    pressed.picked = body.shared.show(ui, app.images);
     actions(ui, 36.0, |ui| {
         // My own card has nothing to do to myself.
         if !body.own {
@@ -1195,6 +1243,10 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
     );
     if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
         entry::enter(&ctx, app, way, place.server, place.channel, &[d.user]);
+        return false;
+    }
+    if let Some(picked) = pressed.picked {
+        open_shared(&ctx, app, picked);
         return false;
     }
     !(output.close_requested || pressed.close)
@@ -1296,6 +1348,9 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
     if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
         entry::enter(ui.ctx(), app, way, place.server, place.channel, &[user]);
     }
+    if let Some(picked) = pressed.picked {
+        open_shared(ui.ctx(), app, picked);
+    }
 }
 
 #[cfg(test)]
@@ -1310,6 +1365,7 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
 
     const JONAS: &str = "00000000-0000-4000-8000-000000000038";
+    const MIA: &str = "00000000-0000-4000-8000-000000000039";
 
     type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
@@ -1670,6 +1726,52 @@ mod tests {
                 can_friend != Some(false),
                 "{case}"
             );
+        }
+    }
+
+    /// GEL-102: the profile in a server says since when they are friends and
+    /// lists the shared servers and friends, with the number of the rest;
+    /// a v0.28 server sends none of it, and nothing stands for it (remove
+    /// in v0.30).
+    #[test]
+    fn a_members_profile_shows_what_both_share() {
+        for sent in [true, false] {
+            let _config = TempConfig::new("member-profile-shared");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if sent && path == format!("/users/{JONAS}") {
+                    reply.body["friends_since"] = "2026-11-05T12:00:00Z".into();
+                    reply.body["mutual_servers"] = json!({"items": [{"id": HOME, "name": "Unsere WG", "icon_url": null}], "more": 0});
+                    reply.body["mutual_friends"] = json!({"items": [
+                        {"id": MIA, "name": "Mia", "username": "mia", "avatar_url": null,
+                         "name_font": null, "name_color": null}
+                    ], "more": 3});
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            wait_for(&mut harness, "his account's date", |h| {
+                dd_of(h, "Konto erstellt").is_some()
+            });
+            wait_until_idle(&mut harness);
+            assert_eq!(
+                dd_of(&harness, "Befreundet seit"),
+                sent.then(|| date("2026-11-05T12:00:00Z"))
+            );
+            for (role, label) in [
+                (Role::Heading, "Gemeinsame Server"),
+                (Role::Link, "Unsere WG"),
+                (Role::Heading, "Gemeinsame Freunde"),
+                (Role::Button, "Mia"),
+                (Role::Label, "und 3 weitere"),
+            ] {
+                let shown = harness.query_by_role_and_label(role, label).is_some();
+                assert_eq!(shown, sent, "{label}");
+            }
         }
     }
 

@@ -40,8 +40,8 @@ crate::strings! {
     area_notifications_label = "Benachrichtigungen" | "Notifications";
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
-    area_privacy_description = "Wer dir Anfragen schicken darf und welchen Domains du vertraust."
-        | "Who may send you requests and which domains you trust.";
+    area_privacy_description = "Wer dir Anfragen schicken darf, wer dein ganzes Profil sieht und welchen Domains du vertraust."
+        | "Who may send you requests, who sees your full profile and which domains you trust.";
     area_advanced_label = "Erweitert" | "Advanced";
     area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
@@ -70,7 +70,7 @@ crate::strings! {
     advanced_account_id_copy = "Konto-ID kopieren" | "Copy account ID";
 
     /// Who may send the account requests (GEL-320), kept in the account.
-    privacy_requests_title = "Nachrichten- und Freundschaftsanfragen" | "Message and friend requests";
+    privacy_requests_title = "Anfragen und Profil" | "Requests and profile";
     privacy_requests_messages = "Nachrichtenanfragen von Mitgliedern gemeinsamer Server"
         | "Message requests from members of shared servers";
     privacy_requests_messages_hint = "Aus: Nur Freunde können dir eine neue Direktnachricht schreiben. Bestehende Unterhaltungen und Anfragen bleiben."
@@ -82,6 +82,11 @@ crate::strings! {
     privacy_requests_friends_servers = "Mitgliedern gemeinsamer Server" | "Members of shared servers";
     privacy_requests_friends_code = "Nur mit meinem Freundescode" | "Only with my friend code";
     privacy_requests_friends_none = "Niemandem" | "Nobody";
+    /// Who sees the whole profile card (GEL-102).
+    privacy_card_friends_only = "Vollständige Profilkarte nur Freunden zeigen"
+        | "Show my full profile card only to friends";
+    privacy_card_friends_only_hint = "Alle anderen sehen weiter deinen Namen, dein Bild, ob du online bist, deine Rollen und seit wann es dein Konto gibt. Status, Pronomen, „Über mich“, Banner, Akzentfarbe und gemeinsame Server und Freunde sehen sie nicht."
+        | "Everyone else still sees your name, your picture, whether you are online, your roles and when your account was created. They do not see your status, pronouns, “About me”, banner, accent colour or the servers and friends you share.";
     privacy_requests_failed = "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
         | "The setting could not be saved. Try again.";
 
