@@ -352,7 +352,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 bookmarks.json          welche Nachrichten du dir gespeichert hast\n\
                  \x20 pins.json               welche Nachrichten du angepinnt hast und wann du\n\
                  \x20                         die angepinnten Nachrichten eines Kanals zuletzt\n\
-                 \x20                         geöffnet hast\n",
+                 \x20                         geöffnet hast\n\
+                 \x20 dm_list.json            welche Unterhaltungen du angeheftet oder\n\
+                 \x20                         geschlossen hast, wenn du welche hast\n",
             ),
             (
                 "Gesendete Dateien",
@@ -386,7 +388,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 poll_votes.json         your votes in polls\n\
                  \x20 bookmarks.json          which messages you saved\n\
                  \x20 pins.json               which messages you pinned, and when you last\n\
-                 \x20                         opened the pinned messages of a channel\n",
+                 \x20                         opened the pinned messages of a channel\n\
+                 \x20 dm_list.json            which conversations you pinned or closed, if\n\
+                 \x20                         you have any\n",
             ),
             (
                 "Files you sent",

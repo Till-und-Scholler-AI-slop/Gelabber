@@ -187,6 +187,29 @@ async fn mark_read(
     Id(channel_id): Id,
     Body(body): Body<ReadBody>,
 ) -> Result<Json<ReadState>, ApiError> {
+    Ok(Json(
+        read(&state, &session, channel_id, body.message_id).await?,
+    ))
+}
+
+/// Reads `channel_id` up to its newest message, as "Als gelesen markieren"
+/// does: closing a DM (GEL-282).
+pub(crate) async fn read_latest(
+    state: &AppState,
+    session: &CurrentSession,
+    channel_id: Uuid,
+) -> Result<(), ApiError> {
+    read(state, session, channel_id, None).await.map(drop)
+}
+
+/// Moves the read position of `channel_id` forward to `message_id`, or the
+/// newest message, and tells the account's other sockets.
+async fn read(
+    state: &AppState,
+    session: &CurrentSession,
+    channel_id: Uuid,
+    message_id: Option<Uuid>,
+) -> Result<ReadState, ApiError> {
     let user = &session.user;
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let mut tx = state.db.begin().await?;
@@ -217,7 +240,7 @@ async fn mark_read(
         .await?
         .ok_or(ApiError::NotFound)?
     };
-    let newest: Option<(Uuid, DateTime<Utc>, i64)> = match body.message_id {
+    let newest: Option<(Uuid, DateTime<Utc>, i64)> = match message_id {
         Some(id) => Some(
             sqlx::query_as(
                 "SELECT id,created_at,created_order FROM messages WHERE id=$1 AND channel_id=$2",
@@ -246,7 +269,7 @@ async fn mark_read(
             .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
-        return Ok(Json(row));
+        return Ok(row);
     };
     let moved = sqlx::query("INSERT INTO channel_read_state (user_id,channel_id,membership_at,message_at,message_id,created_order)
         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id,channel_id) DO UPDATE
@@ -263,9 +286,9 @@ async fn mark_read(
         .await?;
     tx.commit().await?;
     if moved {
-        announce_read(&state, &session, std::slice::from_ref(&row), false).await;
+        announce_read(state, session, std::slice::from_ref(&row), false).await;
     }
-    Ok(Json(row))
+    Ok(row)
 }
 
 /// Tells the account's other sockets (other tabs, other devices). Best

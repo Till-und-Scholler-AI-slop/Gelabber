@@ -157,6 +157,9 @@ pub enum ApiError {
     /// 409: the sender of a message request has sent as many messages as a
     /// request allows before it is accepted.
     MessageRequestLimit,
+    /// 409: closing a DM that is still a message request (GEL-282): the
+    /// recipient declines it instead.
+    MessageRequestOpen,
     /// 409: a friend request to someone who is a friend already.
     AlreadyFriends,
     /// 409: the person declined the caller's last friend request, and the
@@ -328,6 +331,7 @@ impl ApiError {
             Self::DmNotAllowed => "dm_not_allowed",
             Self::MessageRequestPending => "message_request_pending",
             Self::MessageRequestLimit => "message_request_limit",
+            Self::MessageRequestOpen => "message_request_open",
             Self::AlreadyFriends => "already_friends",
             Self::FriendRequestDeclined { .. } => "friend_request_declined",
             Self::FriendRequestsFull => "friend_requests_full",
@@ -397,6 +401,7 @@ impl ApiError {
             Self::ExportPending => StatusCode::CONFLICT,
             Self::DmNotAllowed | Self::MessageRequestPending => StatusCode::FORBIDDEN,
             Self::MessageRequestLimit
+            | Self::MessageRequestOpen
             | Self::AlreadyFriends
             | Self::FriendRequestDeclined { .. }
             | Self::FriendRequestsFull
@@ -492,6 +497,7 @@ impl ApiError {
             Self::MessageRequestLimit => {
                 "Wait until your message request is accepted to send more."
             }
+            Self::MessageRequestOpen => "A message request cannot be closed.",
             Self::AlreadyFriends => "You are already friends.",
             Self::FriendRequestDeclined { .. } => "You can send a new friend request later.",
             Self::FriendRequestsFull => {

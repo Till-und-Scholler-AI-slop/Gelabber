@@ -1346,3 +1346,53 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
     assert_eq!(message["attachments"][0]["voice"], Value::Null);
     assert_eq!(entries[&path], b"Plan");
 }
+
+/// GEL-282: the DMs the person pinned or closed in their list, with when,
+/// and nothing of the peer's.
+#[sqlx::test]
+async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let mut cara = signed_up(&state, "cara@example.com", "Cara").await;
+    ada.befriend(bob.user_id()).await;
+    ada.befriend(cara.user_id()).await;
+    let mut ids = Vec::new();
+    for peer in [bob.user_id(), cara.user_id()] {
+        let res = ada
+            .send(Method::POST, "/api/dms", Some(json!({ "user_id": peer })))
+            .await;
+        assert!(res.status.is_success(), "{}", res.body);
+        ids.push(id_of(&res.body));
+    }
+    let [with_bob, with_cara] = <[String; 2]>::try_from(ids).unwrap();
+    for (method, path) in [
+        (Method::PUT, format!("/api/dms/{with_bob}/pin")),
+        (Method::POST, format!("/api/dms/{with_cara}/close")),
+    ] {
+        let res = ada.send(method, &path, None).await;
+        assert!(res.status.is_success(), "{}", res.body);
+    }
+    // Bob's pin is his own.
+    let res = bob
+        .send(Method::PUT, &format!("/api/dms/{with_bob}/pin"), None)
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+
+    request_parts(&mut ada, json!({ "messages": true })).await;
+    assert_eq!(built(&state, uuid(ada.user_id())).await, "ready");
+    let entries = download(&mut ada).await;
+    let rows = json_entry(&entries, "dm_list.json");
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let row = |channel: &str| rows.iter().find(|r| r["channel_id"] == channel).unwrap();
+    assert!(row(&with_bob)["pinned_at"].is_string());
+    assert!(row(&with_bob)["closed_at"].is_null());
+    assert!(row(&with_cara)["closed_at"].is_string());
+    assert!(row(&with_cara)["pinned_at"].is_null());
+
+    // Without any, no file.
+    request_parts(&mut cara, json!({ "messages": true })).await;
+    assert_eq!(built(&state, uuid(cara.user_id())).await, "ready");
+    assert!(!download(&mut cara).await.contains_key("dm_list.json"));
+}
