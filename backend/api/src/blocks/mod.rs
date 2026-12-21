@@ -28,7 +28,8 @@
 //! One thing lets B notice (GEL-316): to B, A is offline and has the
 //! reduced card ([`crate::auth::user::ProfileCard::reduced`]: name,
 //! username, picture, decoration). So read `GET /api/users/{id}` and the
-//! server member list, which still lists A; A's banner is `404` to B; and
+//! server member list, which still lists A, and the DM list (`GET
+//! /api/dms`); A's banner is `404` to B; and
 //! on B's sockets every presence frame and snapshot, `pf` and server event
 //! that carries A's profile or member row (`ServerFrame::for_user`). Each
 //! socket holds whom its account is blocked by ([`blockers_of`]), read when

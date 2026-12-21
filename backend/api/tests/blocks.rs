@@ -1447,10 +1447,23 @@ async fn card(client: &mut Client, user: &str) -> Value {
     res.body
 }
 
+/// The peer of `client`'s DM with `user`, as `GET /api/dms` lists it.
+async fn dm_peer(client: &mut Client, user: &str) -> Value {
+    let res = client.send(Method::GET, "/api/dms", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dm| dm["peer"]["id"] == user)
+        .unwrap_or_else(|| panic!("DM with {user} listed: {}", res.body))["peer"]
+        .clone()
+}
+
 /// Someone blocked reads the blocker's card reduced (GEL-316): no about
-/// text, pronouns, status text, banner or colours, on the card and in the
-/// member list, which still lists the blocker, and the banner does not
-/// load. The blocker reads theirs whole. An unblock gives it all back.
+/// text, pronouns, status text, banner or colours, on the card, in the
+/// member list, which still lists the blocker, and in the DM list, and the
+/// banner does not load. The blocker reads theirs whole. An unblock gives it all back.
 #[sqlx::test]
 async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
@@ -1476,6 +1489,10 @@ async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
     let whole = card(&mut w.bob, &ada).await;
     assert_eq!(whole["bio"], "Über mich", "{whole}");
     assert_eq!(whole["banner_url"], banner.as_str(), "{whole}");
+    let dm = open_dm(&mut w.bob, &ada).await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let peer = dm_peer(&mut w.bob, &ada).await;
+    assert_eq!(peer["status_text"], "Im Urlaub", "{peer}");
 
     assert_eq!(block(&mut w.ada, &bob).await.status, StatusCode::NO_CONTENT);
     let reduced = card(&mut w.bob, &ada).await;
@@ -1500,6 +1517,9 @@ async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
     assert_eq!(row["accent_color"], Value::Null, "{row}");
     assert_eq!(row["avatar_decoration"], "rainbow", "{row}");
     assert_eq!(row["name"], "Ada", "{row}");
+    let peer = dm_peer(&mut w.bob, &ada).await;
+    assert!(peer.get("status_text").is_none(), "{peer}");
+    assert_eq!(peer["name"], "Ada", "{peer}");
 
     // Nothing is hidden from Ada.
     let bobs = card(&mut w.ada, &bob).await;
@@ -1518,6 +1538,8 @@ async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
     assert_eq!(card(&mut w.bob, &ada).await, whole);
     let row = member_row(&mut w.bob, &w.server, &ada).await;
     assert_eq!(row["status_text"], "Im Urlaub", "{row}");
+    let peer = dm_peer(&mut w.bob, &ada).await;
+    assert_eq!(peer["status_text"], "Im Urlaub", "{peer}");
     let (status, _, _) = w.bob.send_raw(Method::GET, &banner, None).await;
     assert_eq!(status, StatusCode::OK, "the banner loads again");
 }

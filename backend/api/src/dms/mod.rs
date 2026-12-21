@@ -123,7 +123,8 @@ pub struct Peer {
     /// otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
-    /// The peer's status text (GEL-279), not for someone the caller blocks.
+    /// The peer's status text (GEL-279), not for someone the caller blocks
+    /// nor for someone who blocks the caller (GEL-316).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
 }
@@ -141,6 +142,8 @@ struct DmRow {
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
     blocked: bool,
+    /// The peer blocks the caller (GEL-316).
+    blocked_by: bool,
     #[sqlx(flatten)]
     last: LastRow,
 }
@@ -213,7 +216,9 @@ impl From<DmRow> for DirectMessage {
                 name: row.peer_name,
                 avatar_url: row.peer_avatar_url,
                 deleted: row.peer_deleted,
-                status_text: row.peer_status_text.filter(|_| !row.blocked),
+                status_text: row
+                    .peer_status_text
+                    .filter(|_| !row.blocked && !row.blocked_by),
             },
             blocked: row.blocked,
             last_message: row.last.into_message(),
@@ -232,6 +237,8 @@ macro_rules! dm_columns {
                 c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, \
+                EXISTS (SELECT 1 FROM user_blocks b \
+                        WHERE b.blocker_id = p.user_id AND b.blocked_id = me.user_id) AS blocked_by, \
                 last.id AS last_id, last.author_id AS last_author_id, \
                 last.created_at AS last_created_at, last.content AS last_content, \
                 last.is_system AS last_system, last.is_poll AS last_poll, \
