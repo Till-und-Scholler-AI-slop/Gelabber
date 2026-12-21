@@ -206,9 +206,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             name,
                             username: own
                                 .map_or_else(|| m.username.clone(), |u| u.username.clone()),
-                            status: own
-                                .map_or_else(|| m.status_text.clone(), |u| u.status_text.clone())
-                                .filter(|t| !t.is_empty()),
+                            status: own.map_or_else(
+                                || {
+                                    gelabber_client::status_line(
+                                        m.status_emoji.as_deref(),
+                                        m.status_text.as_deref(),
+                                    )
+                                },
+                                |u| u.status_at(now),
+                            ),
                             voice: occupant.map(|(ch, muted, deaf)| {
                                 (names(ch).unwrap_or_default(), muted, deaf)
                             }),
@@ -616,6 +622,30 @@ mod tests {
             harness.query_all_by_label_contains("Deaktiviert").count(),
             1
         );
+    }
+
+    /// GEL-111: a member's status line has its emoji in front.
+    #[test]
+    fn a_members_status_shows_its_emoji() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label, workspace};
+        use crate::screens::auth::tests::painted;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-emoji");
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                let members = reply.body["members"].as_array_mut()?;
+                members.push(serde_json::json!({
+                    "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai", "username": "kai",
+                    "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
+                    "status_text": "Urlaub", "status_emoji": "🌴", "accent_color": null,
+                    "avatar_decoration": null, "role": "member", "role_ids": [], "deactivated": false
+                }));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Kai");
+        wait_for(&mut harness, "the status line", |h| painted(h, "🌴 Urlaub"));
     }
 
     /// GEL-82: a member's highest role with an icon puts it after the

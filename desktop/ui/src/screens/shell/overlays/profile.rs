@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::store::PersonCall;
-use gelabber_client::{NameStyle, OpState, Permission, Role, RoleColor};
+use gelabber_client::{NameStyle, OpState, Permission, Role, RoleColor, status_line};
 use gelabber_i18n::{intl, members};
 use uuid::Uuid;
 
@@ -95,7 +95,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
             banner_color: me.banner_color.clone(),
             accent_color: me.accent_color.clone(),
             pronouns: me.pronouns.clone(),
-            status_text: me.status_text.clone(),
+            status: me.status_at(chrono::Utc::now()),
             bio: me.bio.clone(),
             avatar_decoration: me.avatar_decoration.clone(),
             deactivated: false,
@@ -121,7 +121,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         banner_color: p.banner_color.clone(),
         accent_color: p.accent_color.clone(),
         pronouns: p.pronouns.clone(),
-        status_text: p.status_text.clone(),
+        status: status_line(p.status_emoji.as_deref(), p.status_text.as_deref()),
         bio: p.bio.clone(),
         avatar_decoration: p.avatar_decoration.clone(),
         deactivated: p.deactivated,
@@ -671,7 +671,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 username: Some(m.username.clone()),
                 avatar_url: m.avatar_url.clone(),
                 accent_color: m.accent_color.clone(),
-                status_text: m.status_text.clone(),
+                status: status_line(m.status_emoji.as_deref(), m.status_text.as_deref()),
                 avatar_decoration: m.avatar_decoration.clone(),
                 deactivated: m.deactivated,
                 ..CardPerson::default()

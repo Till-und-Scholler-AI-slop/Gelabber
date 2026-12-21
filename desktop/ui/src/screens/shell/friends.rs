@@ -149,19 +149,19 @@ fn presence_label(status: PresenceStatus) -> Option<&'static str> {
     }
 }
 
-/// The line under a friend's name: `@username · presence · status text`,
-/// then where they are in a call (`place`).
+/// The line under a friend's name: `@username · presence · status`, the
+/// status's emoji in front of its text, then where they are in a call
+/// (`place`).
 fn friend_line(friend: &Friend, place: Option<&str>) -> String {
     let handle = format!("@{}", friend.user.username);
-    let status_text = friend
-        .status_text
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let status = gelabber_client::status_line(
+        friend.status_emoji.as_deref(),
+        friend.status_text.as_deref(),
+    );
     [
         Some(handle.as_str()),
         friend.status.and_then(presence_label),
-        status_text,
+        status.as_deref(),
         place,
     ]
     .into_iter()
@@ -1214,6 +1214,30 @@ mod tests {
                 Some(Presence::Offline)
             ]
         );
+    }
+
+    /// GEL-111: a friend's status has its emoji in front of its text; an
+    /// emoji alone is a status too.
+    #[test]
+    fn a_friends_status_shows_its_emoji() {
+        let _config = TempConfig::new("friends-emoji");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [
+                    {"user": {"id": JONAS, "name": "Jonas", "username": "jonas",
+                              "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "o",
+                     "status_text": "Bin im Urlaub", "status_emoji": "🌴"},
+                    {"user": {"id": MIA, "name": "Mia", "username": "mia", "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "i", "status_emoji": "🎧"}
+                ],
+                "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_for_label(&mut h, "@jonas · Online · 🌴 Bin im Urlaub");
+        wait_for_label(&mut h, "@mia · Abwesend · 🎧");
     }
 
     /// GEL-285: the search keeps who matches, says when nobody does, and

@@ -77,24 +77,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         hairline_h(&painter, &theme, inner.left()..=inner.right(), inner.top());
     }
 
-    let (id, name, avatar_url, status_text, presence, mode) = app.client.with_state(|s| {
-        let me = s.me();
-        let id = me.map(|m| m.id);
-        let presence = id.map_or(PresenceStatus::Online, |id| {
-            context
-                .and_then(|ctx| s.presence.get(&ctx).and_then(|m| m.get(&id)).copied())
-                .or_else(|| s.presence.values().find_map(|m| m.get(&id).copied()))
-                .unwrap_or(PresenceStatus::Online)
+    let now = chrono::Utc::now();
+    let (id, name, avatar_url, status_text, shown_status, status_end, presence, mode) =
+        app.client.with_state(|s| {
+            let me = s.me();
+            let id = me.map(|m| m.id);
+            let presence = id.map_or(PresenceStatus::Online, |id| {
+                context
+                    .and_then(|ctx| s.presence.get(&ctx).and_then(|m| m.get(&id)).copied())
+                    .or_else(|| s.presence.values().find_map(|m| m.get(&id).copied()))
+                    .unwrap_or(PresenceStatus::Online)
+            });
+            (
+                id,
+                me.map(|m| m.name.clone()),
+                me.and_then(|m| m.avatar_url.clone()),
+                me.and_then(|m| m.status_text.clone()),
+                me.and_then(|m| m.status_at(now)),
+                me.and_then(|m| m.status_until.flatten()),
+                presence,
+                s.presence_mode,
+            )
         });
-        (
-            id,
-            me.map(|m| m.name.clone()),
-            me.and_then(|m| m.avatar_url.clone()),
-            me.and_then(|m| m.status_text.clone()),
-            presence,
-            s.presence_mode,
-        )
-    });
     // Before the client knows the account, the session's user stands in.
     let session = app.session.user();
     let id = id.or_else(|| {
@@ -123,7 +127,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         ..mode
     };
     let presence = common::own_presence(mode.mode, presence);
-    let subtitle = subtitle(presence, mode, status_text.as_deref());
+    let subtitle = subtitle(presence, mode, shown_status.as_deref());
+    // Your status leaves the line when it ends, before the server says so.
+    if let Some(left) = status_end.and_then(|end| (end - now).to_std().ok()) {
+        ui.ctx().request_repaint_after(left);
+    }
 
     let inner_top = rect.top() + 1.0;
     // Taller beside a call bar with a notice (GEL-515), its row stays in
@@ -872,15 +880,11 @@ fn presence_line(presence: crate::widgets::Presence, mode: ModeState) -> String 
 }
 
 /// The line under your name (`panelSubtitle`): [`presence_line`], so it
-/// says when Do not disturb ends (GEL-199), then the status text if there
-/// is one.
-fn subtitle(
-    presence: crate::widgets::Presence,
-    mode: ModeState,
-    status_text: Option<&str>,
-) -> String {
+/// says when Do not disturb ends (GEL-199), then the status if there is
+/// one, its emoji in front (GEL-111).
+fn subtitle(presence: crate::widgets::Presence, mode: ModeState, status: Option<&str>) -> String {
     let line = presence_line(presence, mode);
-    match status_text.filter(|t| !t.is_empty()) {
+    match status.filter(|t| !t.is_empty()) {
         Some(text) => format!("{line} · {text}"),
         None => line,
     }

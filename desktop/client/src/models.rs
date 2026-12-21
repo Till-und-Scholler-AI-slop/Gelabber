@@ -2059,6 +2059,10 @@ impl Group {
 
 /// An entry of the DM list (GEL-311): a DM with one person or a group.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a list of conversations, moved around whole; a box per DM buys nothing"
+)]
 pub enum Conversation {
     Dm(DirectMessage),
     Group(Group),

@@ -80,7 +80,9 @@ pub struct CardPerson {
     pub banner_color: Option<String>,
     pub accent_color: Option<String>,
     pub pronouns: Option<String>,
-    pub status_text: Option<String>,
+    /// The status line, its emoji in front (GEL-111,
+    /// [`gelabber_client::status_line`]).
+    pub status: Option<String>,
     pub bio: Option<String>,
     pub avatar_decoration: Option<String>,
     /// Deactivated by its owner (GEL-287): said in place of the presence.
@@ -205,7 +207,7 @@ pub fn lay_card<'a>(
         h = top + b.height();
         lines.push((b, top));
     }
-    let status = nonempty(&person.status_text)
+    let status = nonempty(&person.status)
         .map(|t| Block::wrapped(ui, &t, STATUS, c.text, inner_w - 3.0 - 20.0));
     // A profile is no server: spoilers show at once only for "always".
     let spoilers_shown = super::prefs::get(ui.ctx()).spoilers.shown(false);
@@ -1428,7 +1430,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         banner_color: Some(form.banner_color.clone()).filter(|v| !v.is_empty()),
         accent_color: Some(form.accent_color.clone()).filter(|v| !v.is_empty()),
         pronouns: Some(form.pronouns.clone()),
-        status_text: Some(form.status_text.clone()),
+        status: Some(form.status_text.clone()),
         bio: Some(form.bio.clone()),
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
         deactivated: false,
