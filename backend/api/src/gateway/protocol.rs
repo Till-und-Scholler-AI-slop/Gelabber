@@ -958,6 +958,11 @@ pub enum ServerFrame {
     /// blocked person is not told.
     #[serde(rename = "bl")]
     Blocks,
+    /// The account's private nicknames changed (GEL-313): one was set or
+    /// removed on some device. Fetch `/api/me/nicknames` again. Only to the
+    /// account's own sockets; the person named is not told.
+    #[serde(rename = "nn")]
+    Nicknames,
     /// The account's scheduled messages changed (GEL-96): one was added,
     /// edited, deleted, sent or failed. Fetch `/api/me/scheduled` again.
     #[serde(rename = "sc")]
@@ -1689,6 +1694,8 @@ pub enum UserFrame {
     },
     #[serde(rename = "bl")]
     Blocks,
+    #[serde(rename = "nn")]
+    Nicknames,
     #[serde(rename = "sc")]
     Scheduled,
     #[serde(rename = "bm")]
@@ -1762,6 +1769,7 @@ impl UserFrame {
             UserFrame::Friends { n } => ServerFrame::Friends { n },
             UserFrame::MessageRequests { n } => ServerFrame::MessageRequests { n },
             UserFrame::Blocks => ServerFrame::Blocks,
+            UserFrame::Nicknames => ServerFrame::Nicknames,
             UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
@@ -2574,6 +2582,7 @@ mod tests {
                 r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
+            (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
             (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
             (super::UserFrame::Bookmarks { n: None }, r#"{"op":"bm"}"#),
             (

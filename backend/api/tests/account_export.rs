@@ -335,6 +335,22 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             assert_eq!(res.status, StatusCode::NO_CONTENT, "{path} {}", res.body);
         }
     }
+    // The name Ada gives Bob for herself goes with her account (GEL-313),
+    // the one Bob gives her does not.
+    let bob_id = bob.user_id().to_owned();
+    for (client, friend, nickname) in [
+        (&mut ada, bob_id, "Bobbele"),
+        (&mut bob, ada_id.to_string(), "Adalein"),
+    ] {
+        let res = client
+            .send(
+                Method::PUT,
+                &format!("/api/users/{friend}/nickname"),
+                Some(json!({ "nickname": nickname })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    }
     // Whom Ada blocks goes with the account (#565). Blocking ends a
     // friendship, so the block goes to someone else than Bob.
     let cleo = signed_up(&state, "cleo@example.com", "Cleo").await;
@@ -390,6 +406,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         let text = String::from_utf8_lossy(content);
         assert!(!text.contains("geheim von bob"), "{name}");
         assert!(!text.contains("bobs antwort"), "{name}");
+        assert!(!text.contains("Adalein"), "{name}");
         assert!(!text.contains("password"), "{name}");
     }
 
@@ -437,6 +454,12 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(account["blocks"][0]["id"], cleo.user_id());
     assert_eq!(account["blocks"][0]["name"], "Cleo");
+    let nicknames = account["nicknames"].as_array().unwrap();
+    assert_eq!(nicknames.len(), 1, "{account}");
+    assert_eq!(nicknames[0]["id"], bob.user_id());
+    assert_eq!(nicknames[0]["name"], "Bob");
+    assert_eq!(nicknames[0]["nickname"], "Bobbele");
+    assert!(nicknames[0]["updated_at"].is_string());
 
     let channel = json_entry(&entries, &server_file);
     assert_eq!(channel["channel"]["id"], channel_id.as_str());
