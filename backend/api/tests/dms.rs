@@ -558,3 +558,209 @@ async fn the_last_message_is_the_one_the_reader_reads(pool: PgPool) {
     assert_eq!(hers["last_message"]["id"], seen.as_str(), "{hers}");
     assert_eq!(hers["last_message"]["excerpt"], "alter text", "{hers}");
 }
+
+/// The ids of the caller's `GET /api/dms`, in its order.
+async fn list_order(client: &mut Client) -> Vec<String> {
+    let res = client.send(Method::GET, "/api/dms", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dm| dm["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn dm_action(client: &mut Client, method: Method, channel: &str, action: &str) -> Value {
+    let res = client
+        .send(method, &format!("/api/dms/{channel}/{action}"), None)
+        .await;
+    assert!(
+        res.status.is_success(),
+        "{action}: {} {}",
+        res.status,
+        res.body
+    );
+    res.body
+}
+
+/// The caller's unread count in `channel`, 0 when it is not listed.
+async fn unread_in(client: &mut Client, channel: &str) -> i64 {
+    let res = client.send(Method::GET, "/api/messages/unread", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["channel_id"] == channel)
+        .map_or(0, |row| row["unread_count"].as_i64().unwrap())
+}
+
+/// GEL-282: pinned DMs lead the list, the most recently pinned first, and
+/// a new message does not move them past each other. The peer's list does
+/// not change.
+#[sqlx::test]
+async fn pinned_dms_lead_the_list_most_recently_pinned_first(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool.clone()).await;
+    let mut cara = third_user(pool.clone()).await;
+    ada.befriend(cara.user_id()).await;
+    let mut dan = Client::new(pool);
+    dan.bootstrap().await;
+    let res = dan
+        .register("dan@example.com", "test-pass-123", "Dan")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    ada.befriend(dan.user_id()).await;
+    let mut ids = Vec::new();
+    for peer in [bob.user_id(), cara.user_id(), dan.user_id()] {
+        let (_, dm) = open_dm(&mut ada, peer).await;
+        ids.push(dm["id"].as_str().unwrap().to_owned());
+    }
+    let [with_bob, with_cara, with_dan] = <[String; 3]>::try_from(ids).unwrap();
+    say(&mut bob, &with_bob, "1").await;
+    say(&mut cara, &with_cara, "2").await;
+    say(&mut dan, &with_dan, "3").await;
+    assert_eq!(
+        list_order(&mut ada).await,
+        [with_dan.clone(), with_cara.clone(), with_bob.clone()]
+    );
+
+    let pinned = dm_action(&mut ada, Method::PUT, &with_bob, "pin").await;
+    assert!(pinned["pinned_at"].is_string(), "{pinned}");
+    dm_action(&mut ada, Method::PUT, &with_cara, "pin").await;
+    assert_eq!(
+        list_order(&mut ada).await,
+        [with_cara.clone(), with_bob.clone(), with_dan.clone()]
+    );
+    // Pinning again keeps the place; a message moves no pinned DM.
+    let again = dm_action(&mut ada, Method::PUT, &with_bob, "pin").await;
+    assert_eq!(again["pinned_at"], pinned["pinned_at"]);
+    say(&mut bob, &with_bob, "4").await;
+    assert_eq!(
+        list_order(&mut ada).await,
+        [with_cara.clone(), with_bob.clone(), with_dan.clone()]
+    );
+    assert!(listed(&mut bob, &with_bob).await.get("pinned_at").is_none());
+
+    let unpinned = dm_action(&mut ada, Method::DELETE, &with_cara, "pin").await;
+    assert!(unpinned.get("pinned_at").is_none(), "{unpinned}");
+    assert_eq!(
+        list_order(&mut ada).await,
+        [with_bob, with_dan, with_cara.clone()]
+    );
+
+    // Only a participant pins.
+    let res = bob
+        .send(Method::PUT, &format!("/api/dms/{with_cara}/pin"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}
+
+/// GEL-282: closing takes the DM out of the closer's list, read, with its
+/// history; the peer sees nothing. A message from either side brings it
+/// back, and so does opening it again. The pin stays through it all.
+#[sqlx::test]
+async fn a_closed_dm_comes_back_with_a_message_or_when_opened(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    say(&mut bob, &channel, "hallo").await;
+    dm_action(&mut ada, Method::PUT, &channel, "pin").await;
+    assert_eq!(unread_in(&mut ada, &channel).await, 1);
+
+    let res = ada
+        .send(Method::POST, &format!("/api/dms/{channel}/close"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(list_order(&mut ada).await.is_empty());
+    assert_eq!(unread_in(&mut ada, &channel).await, 0);
+    let one = ada
+        .send(Method::GET, &format!("/api/dms/{channel}"), None)
+        .await;
+    assert!(one.body["closed_at"].is_string(), "{}", one.body);
+    let history = ada
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    assert!(
+        history.body.to_string().contains("hallo"),
+        "{}",
+        history.body
+    );
+    let theirs = listed(&mut bob, &channel).await;
+    assert!(theirs.get("closed_at").is_none(), "{theirs}");
+
+    // From the peer.
+    say(&mut bob, &channel, "noch da?").await;
+    let row = listed(&mut ada, &channel).await;
+    assert!(row.get("closed_at").is_none(), "{row}");
+    assert!(row["pinned_at"].is_string(), "the pin stays: {row}");
+    assert_eq!(unread_in(&mut ada, &channel).await, 1);
+
+    // From the closer.
+    dm_action(&mut ada, Method::POST, &channel, "close").await;
+    say(&mut ada, &channel, "doch").await;
+    assert_eq!(list_order(&mut ada).await, std::slice::from_ref(&channel));
+
+    // "Neue Nachricht" with the peer.
+    dm_action(&mut ada, Method::POST, &channel, "close").await;
+    assert!(list_order(&mut ada).await.is_empty());
+    let (status, opened) = open_dm(&mut ada, bob.user_id()).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert!(opened.get("closed_at").is_none(), "{opened}");
+    assert_eq!(list_order(&mut ada).await, std::slice::from_ref(&channel));
+    assert_eq!(list_order(&mut bob).await, [channel]);
+}
+
+/// GEL-282: what the peer writes under the closer's block reaches only the
+/// peer (#619), so it brings nothing back.
+#[sqlx::test]
+async fn a_message_the_closer_does_not_read_leaves_the_dm_closed(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    say(&mut ada, &channel, "hi").await;
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/users/me/blocks/{}", bob.user_id()),
+            None,
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    dm_action(&mut ada, Method::POST, &channel, "close").await;
+    dm_action(&mut bob, Method::POST, &channel, "close").await;
+
+    say(&mut bob, &channel, "hörst du mich?").await;
+    assert!(list_order(&mut ada).await.is_empty());
+    // Bob reads his own message: his side comes back.
+    assert_eq!(list_order(&mut bob).await, [channel]);
+}
+
+/// GEL-282: each change reaches the account's sockets as `dm`, so the
+/// other devices read the list again; the peer hears nothing of it.
+#[sqlx::test]
+async fn pin_close_and_reopen_tell_the_own_sockets(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool.clone()).await;
+    let (addr, _) = common::serve_ws(pool).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    let mut ada_ws = common::ws::connect(addr, &ada).await;
+    let mut bob_ws = common::ws::connect(addr, &bob).await;
+    common::ws::registered(&mut ada_ws).await;
+    common::ws::registered(&mut bob_ws).await;
+    let is_dm = |frame: &Value| frame["op"] == "dm" && frame["c"] == channel.as_str();
+
+    dm_action(&mut ada, Method::PUT, &channel, "pin").await;
+    common::ws::until(&mut ada_ws, is_dm).await;
+    dm_action(&mut ada, Method::POST, &channel, "close").await;
+    common::ws::until(&mut ada_ws, is_dm).await;
+    say(&mut bob, &channel, "hallo").await;
+    common::ws::until(&mut ada_ws, is_dm).await;
+    let leak = common::ws::within(&mut bob_ws, std::time::Duration::from_millis(150), is_dm).await;
+    assert_eq!(leak, None, "the peer hears of no pin or close");
+}

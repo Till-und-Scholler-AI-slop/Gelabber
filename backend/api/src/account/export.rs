@@ -39,7 +39,8 @@
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
 //!   `bookmarks.json` (GEL-120), and which they pinned and when they last
-//!   opened a pin list in `pins.json` (GEL-673);
+//!   opened a pin list in `pins.json` (GEL-673), and the DMs they pinned
+//!   or closed in their list in `dm_list.json` (GEL-282);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -761,6 +762,7 @@ impl Archive {
             self.poll_votes()?;
             self.bookmarks()?;
             self.pins()?;
+            self.dm_list()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1215,6 +1217,26 @@ impl Archive {
         self.json("pins.json", &json!({ "pins": pins, "views": views }))
     }
 
+    /// `dm_list.json`, only if there is any: the DMs the person pinned or
+    /// closed in their list, newest first.
+    fn dm_list(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let rows: Vec<DmListRow> = self.wait(
+            sqlx::query_as(
+                "SELECT m.channel_id, m.pinned_at, m.closed_at FROM channel_members m \
+                 JOIN channels c ON c.id = m.channel_id AND c.kind = 'dm' \
+                 WHERE m.user_id = $1 AND (m.pinned_at IS NOT NULL OR m.closed_at IS NOT NULL) \
+                 ORDER BY GREATEST(m.pinned_at, m.closed_at) DESC, m.channel_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.json("dm_list.json", &rows)
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -1305,6 +1327,14 @@ struct PinRow {
 struct PinViewRow {
     channel_id: Uuid,
     seen_at: DateTime<Utc>,
+}
+
+/// One entry of `dm_list.json`.
+#[derive(Serialize, FromRow)]
+struct DmListRow {
+    channel_id: Uuid,
+    pinned_at: Option<DateTime<Utc>>,
+    closed_at: Option<DateTime<Utc>>,
 }
 
 /// One entry of `operator_messages.json`.

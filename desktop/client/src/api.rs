@@ -1251,6 +1251,19 @@ impl Http {
             .await
     }
 
+    /// Pins the DM to the top of the user's list, or unpins it (GEL-282).
+    pub async fn pin_dm(&self, id: Uuid, pinned: bool) -> Result<DirectMessage> {
+        let method = if pinned { Method::PUT } else { Method::DELETE };
+        self.send_empty(method, &format!("/dms/{id}/pin")).await
+    }
+
+    /// Takes the DM off the user's list (GEL-282); [`Self::open_dm`] with
+    /// the peer brings it back. `409 message_request_open` for a request.
+    pub async fn close_dm(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::POST, &format!("/dms/{id}/close"))
+            .await
+    }
+
     // ------------------------------------------------------------ blocks
 
     /// Whom the user blocks, newest first (#565).
@@ -2921,6 +2934,48 @@ mod tests {
                 (format!("GET {route}"), String::new()),
                 (format!("POST {route}"), format!(r#"{{"user_id":"{ada}"}}"#)),
                 (format!("DELETE {route}"), String::new()),
+            ]
+        );
+    }
+
+    /// GEL-282: pinning, unpinning and closing a DM.
+    #[test]
+    fn dm_pins_and_closes_go_to_their_routes() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("POST ") {
+                return ("204 No Content", String::new());
+            }
+            let pinned = line.starts_with("PUT ").then_some("2026-12-21T08:00:00Z");
+            let dm = serde_json::json!({
+                "id": Uuid::from_u128(3), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+                "peer": {"id": Uuid::from_u128(4), "name": "Jonas", "avatar_url": null},
+                "pinned_at": pinned,
+            });
+            ("200 OK", dm.to_string())
+        });
+        let http = Http::new(&base).unwrap();
+        let dm = Uuid::from_u128(3);
+        runtime.block_on(async {
+            let pinned = http.pin_dm(dm, true).await.unwrap();
+            assert_eq!(
+                pinned.pinned_at.unwrap().to_rfc3339(),
+                "2026-12-21T08:00:00+00:00"
+            );
+            assert_eq!(http.pin_dm(dm, false).await.unwrap().pinned_at, None);
+            http.close_dm(dm).await.unwrap();
+        });
+        let seen: Vec<String> = seen
+            .lock()
+            .iter()
+            .map(|r| r.0.replace(" HTTP/1.1", ""))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                format!("PUT /api/dms/{dm}/pin"),
+                format!("DELETE /api/dms/{dm}/pin"),
+                format!("POST /api/dms/{dm}/close"),
             ]
         );
     }

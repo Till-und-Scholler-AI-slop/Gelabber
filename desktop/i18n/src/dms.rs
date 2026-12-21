@@ -53,6 +53,18 @@ crate::strings! {
     preview_voice = "Sprachnachricht" | "Voice message";
     preview_poll = "Umfrage" | "Poll";
     preview_forward = "Weitergeleitete Nachricht" | "Forwarded message";
+
+    // A conversation's row (GEL-282): the mark of a pinned one, its
+    // menu's entries, the toast once closed (with "Rückgängig") and what a
+    // failure says.
+    row_pinned = "Angeheftet" | "Pinned";
+    row_pin = "Anheften" | "Pin";
+    row_unpin = "Lösen" | "Unpin";
+    row_close = "Unterhaltung schließen" | "Close conversation";
+    row_closed = "Unterhaltung geschlossen." | "Conversation closed.";
+    row_not_closed = "Unterhaltung nicht geschlossen." | "Conversation not closed.";
+    row_not_pinned = "Unterhaltung nicht angeheftet." | "Conversation not pinned.";
+    row_not_unpinned = "Unterhaltung nicht gelöst." | "Conversation not unpinned.";
 }
 
 /// A row's second line for the user's own last message (GEL-279):

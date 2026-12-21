@@ -12,7 +12,8 @@
 //! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
 //! entfernen" for who may (GEL-162).
 //! Someone live in a voice channel has one with "Zuschauen" and their
-//! profile (GEL-234).
+//! profile (GEL-234). A conversation's adds "Anheften" or "Lösen" and
+//! "Unterhaltung schließen" (GEL-282).
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
 //! the submenu first, then the menu, and focus goes back to the row.
 
@@ -21,7 +22,7 @@ use gelabber_client::{
     Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
     Undo,
 };
-use gelabber_i18n::{notifications, shell, voice};
+use gelabber_i18n::{dms, notifications, shell, voice};
 use uuid::Uuid;
 
 use super::call_status;
@@ -197,6 +198,10 @@ enum Act {
     /// Entdecken: "Melden" and "Anfrage zurückziehen".
     Report,
     Withdraw,
+    /// A conversation: "Anheften" (true) or "Lösen", and "Unterhaltung
+    /// schließen" (GEL-282).
+    PinDm(bool),
+    CloseDm,
 }
 
 #[derive(Clone, Debug)]
@@ -673,6 +678,14 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 ));
             }
         }
+        Owner::Dm(id, _) if app.client.arranges_dms() => {
+            if let Some(dm) = app
+                .client
+                .with_state(|s| s.dms.iter().find(|d| d.id == *id).cloned())
+            {
+                out.extend(dm_entries(&dm));
+            }
+        }
         _ => {}
     }
     // "Beitreten" and "Kanal öffnen" lead a voice channel's menu, apart from
@@ -702,6 +715,21 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }
         lead.push(Entry::Leaf(Leaf::Separator));
         out.splice(0..0, lead);
+    }
+    out
+}
+
+/// A conversation row's own entries (GEL-282): "Anheften" or "Lösen" by
+/// its pin, and "Unterhaltung schließen" but for a message request, which
+/// its recipient declines instead.
+fn dm_entries(dm: &gelabber_client::DirectMessage) -> Vec<Entry> {
+    let pin = match dm.pinned_at {
+        Some(_) => item(dms::row_unpin(), Icon::Pin, Act::PinDm(false)),
+        None => item(dms::row_pin(), Icon::Pin, Act::PinDm(true)),
+    };
+    let mut out = vec![Entry::Leaf(Leaf::Separator), pin];
+    if dm.request.is_none() {
+        out.push(item(dms::row_close(), Icon::Close, Act::CloseDm));
     }
     out
 }
@@ -1138,6 +1166,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         ),
         (Owner::Listing(server, ..), Act::Withdraw) => {
             crate::screens::discover::withdraw(ctx, app, *server)
+        }
+        (Owner::Dm(id, _), Act::PinDm(pinned)) => app.client.pin_dm(*id, pinned),
+        (Owner::Dm(id, _), Act::CloseDm) => {
+            // The open conversation gives way to the list's page.
+            if *app.nav.route() == crate::route::Route::Dm(*id) {
+                app.nav.replace("/d");
+            }
+            app.client.close_dm(*id, dms::row_closed().to_owned());
         }
         _ => {}
     }
@@ -1682,6 +1718,35 @@ mod tests {
             )),
             ["Alle Direktnachrichten als gelesen markieren"]
         );
+    }
+
+    /// GEL-282: a conversation offers "Anheften" or "Lösen" by its pin,
+    /// and "Unterhaltung schließen" but for a message request.
+    #[test]
+    fn a_conversation_is_pinned_unpinned_and_closed() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let dm = |extra: serde_json::Value| {
+            let mut dm = serde_json::json!({
+                "id": Uuid::from_u128(3), "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": Uuid::from_u128(4), "name": "Jonas", "avatar_url": null},
+            });
+            dm.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(dm).unwrap()
+        };
+        let open = dm(serde_json::json!({}));
+        assert_eq!(
+            outline(&dm_entries(&open)),
+            ["—", "Anheften", "Unterhaltung schließen"]
+        );
+        let pinned = dm(serde_json::json!({"pinned_at": "2026-12-21T08:00:00Z"}));
+        assert_eq!(
+            outline(&dm_entries(&pinned)),
+            ["—", "Lösen", "Unterhaltung schließen"]
+        );
+        let request = dm(serde_json::json!({"request": {"incoming": false, "remaining": 2}}));
+        assert_eq!(outline(&dm_entries(&request)), ["—", "Anheften"]);
     }
 
     /// GEL-195: a menu's change says what it did once saved, and its

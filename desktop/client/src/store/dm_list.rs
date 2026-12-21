@@ -1,12 +1,67 @@
 //! The DM list's newest messages (GEL-279) kept current from the message
-//! events of the listed DMs, between reads of the list.
+//! events of the listed DMs, between reads of the list, and its order:
+//! pinned ones first (GEL-282).
+
+use std::cmp::Ordering;
+
+use uuid::Uuid;
 
 use super::State;
-use crate::models::{EventFrame, EventKind, LastMessage};
+use crate::models::{DirectMessage, EventFrame, EventKind, LastMessage};
+
+/// The list's order, as `GET /api/dms` sends it (GEL-282): pinned DMs
+/// first, the most recently pinned first, then [`dm_recency_order`].
+pub fn dm_list_order(a: &DirectMessage, b: &DirectMessage) -> Ordering {
+    b.pinned_at
+        .cmp(&a.pinned_at)
+        .then_with(|| dm_recency_order(a, b))
+}
+
+/// Pins aside: the newest message first (the DM's creation without one),
+/// then by id. The rail's avatars (GEL-65) keep it, whatever is pinned.
+pub fn dm_recency_order(a: &DirectMessage, b: &DirectMessage) -> Ordering {
+    let active = |d: &DirectMessage| {
+        d.last_message
+            .as_ref()
+            .map_or(d.created_at, |l| l.created_at)
+    };
+    active(b).cmp(&active(a)).then_with(|| a.id.cmp(&b.id))
+}
 
 impl State {
+    /// Puts `dm` into the list where [`dm_list_order`] has it: a listed one
+    /// is replaced, and moves only when its pin or newest message changed.
+    pub fn put_dm(&mut self, dm: DirectMessage) {
+        let place = |d: &DirectMessage| {
+            let last = d.last_message.as_ref().map(|l| (l.created_at, l.id));
+            (d.pinned_at, last)
+        };
+        if let Some(at) = self.dms.iter().position(|d| d.id == dm.id) {
+            if place(&self.dms[at]) == place(&dm) {
+                self.dms[at] = dm;
+                return;
+            }
+            self.dms.remove(at);
+        }
+        let at = self
+            .dms
+            .iter()
+            .position(|d| dm_list_order(&dm, d).is_lt())
+            .unwrap_or(self.dms.len());
+        self.dms.insert(at, dm);
+    }
+
+    /// Takes the DM `id` off the list at once (closed, GEL-282); a read of
+    /// the list still on its way does not bring it back.
+    pub fn take_dm(&mut self, id: Uuid) -> Option<DirectMessage> {
+        let at = self.dms.iter().position(|d| d.id == id)?;
+        self.dm_list_read_written = self.dm_list_reads_sent;
+        Some(self.dms.remove(at))
+    }
+
     /// A message event of a listed DM: a new message becomes the row's
-    /// last one and moves the row to the top, an edit of the last one
+    /// last one and moves the row to the top, under the pinned ones (a
+    /// pinned row keeps its place among them), an edit of the last one
     /// changes its excerpt. True when the last message was deleted: only
     /// the server knows the one before it, so the list has to be read
     /// again. Any other event changes nothing.
@@ -28,9 +83,9 @@ impl State {
                 if last.is_some_and(|l| (l.created_at, l.id) > (message.created_at, message.id)) {
                     return false;
                 }
-                let mut dm = self.dms.remove(at);
+                let mut dm = self.dms[at].clone();
                 dm.last_message = Some(LastMessage::of(&message));
-                self.dms.insert(0, dm);
+                self.put_dm(dm);
                 false
             }
             EventKind::E => {
@@ -226,6 +281,57 @@ mod tests {
         let newest = written(10, 100, MARA, 50, "");
         assert!(s.patch_dm_list(&event(EventKind::D, 100, &newest)));
         assert_eq!(s.dms, before, "the read brings the one before it");
+    }
+
+    fn pinned(mut dm: DirectMessage, secs: i64) -> DirectMessage {
+        dm.pinned_at = chrono::DateTime::from_timestamp(secs, 0);
+        dm
+    }
+
+    /// GEL-282: pinned rows lead, the newest pin first; a new message
+    /// brings its row to the top of the others, and a pinned row stays
+    /// where its pin has it.
+    #[test]
+    fn pinned_rows_lead_and_new_messages_go_under_them() {
+        const LEA: u128 = 4;
+        let mut s = State {
+            dms: vec![
+                pinned(dm(102, LEA, Some((12, 10))), 900),
+                pinned(dm(101, KAI, Some((11, 40))), 800),
+                dm(100, MARA, Some((10, 50))),
+                dm(103, 5, None),
+            ],
+            ..State::default()
+        };
+        s.patch_dm_list(&event(EventKind::C, 103, &written(13, 103, ME, 60, "neu")));
+        assert_eq!(order(&s), [id(102), id(101), id(103), id(100)]);
+        s.patch_dm_list(&event(EventKind::C, 101, &written(14, 101, KAI, 70, "neu")));
+        assert_eq!(order(&s), [id(102), id(101), id(103), id(100)]);
+        // Unpinned, Kai's row goes back among the others by its message,
+        // here still the newest; Mara's new pin leads.
+        let unpinned = dm(101, KAI, Some((14, 70)));
+        s.put_dm(unpinned.clone());
+        assert_eq!(order(&s), [id(102), id(101), id(103), id(100)]);
+        s.put_dm(pinned(dm(100, MARA, Some((10, 50))), 1000));
+        assert_eq!(order(&s), [id(100), id(102), id(101), id(103)]);
+        // A DM the list did not have (opened again) lands at its place.
+        s.dms.retain(|d| d.id != id(101));
+        s.put_dm(unpinned);
+        assert_eq!(order(&s), [id(100), id(102), id(101), id(103)]);
+    }
+
+    /// GEL-282: a closed DM leaves at once, and an answer to a read of the
+    /// list sent before the close does not bring it back.
+    #[test]
+    fn a_closed_dm_stays_off_the_list() {
+        let mut s = listed();
+        s.dm_list_reads_sent = 1;
+        let closed = s.take_dm(id(100)).unwrap();
+        assert_eq!(closed.peer.id, id(MARA));
+        assert_eq!(order(&s), [id(101)]);
+        s.show_dms(1, listed().dms);
+        assert_eq!(order(&s), [id(101)]);
+        assert!(s.take_dm(id(100)).is_none());
     }
 
     #[test]

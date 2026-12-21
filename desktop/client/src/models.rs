@@ -1793,6 +1793,16 @@ pub struct DirectMessage {
     /// first message, and from a v0.27 server (remove in v0.29).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<LastMessage>,
+    /// While the user has it pinned to the top of their list (GEL-282);
+    /// [`crate::store::dm_list_order`] puts the newest pin first. Absent
+    /// otherwise, and from a v0.27 server (remove in v0.29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<Timestamp>,
+    /// While the user has it closed (GEL-282): only a DM read by id says
+    /// so, the list leaves closed ones out. `POST /api/dms` with the peer
+    /// brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<Timestamp>,
 }
 
 /// A DM's newest message in the list (GEL-279).

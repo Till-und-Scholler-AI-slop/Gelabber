@@ -29,7 +29,9 @@ export type MenuIcon =
   | "smile"
   | "eye"
   | "users"
-  | "arrow-right";
+  | "arrow-right"
+  | "pin"
+  | "close";
 
 export type LeafEntry =
   | {

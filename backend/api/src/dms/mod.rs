@@ -21,6 +21,12 @@
 //! messages only they read (#619, `messages.sender_only`). The history
 //! stays readable.
 //!
+//! Each side pins a DM to the top of their list or closes it (GEL-282),
+//! the other side sees nothing of either. A closed DM keeps its history and
+//! comes back with the next message the closer reads or when they open it
+//! again ([`reopen`]). The account's other sockets hear of a change with
+//! the `dm` frame, which makes them read the list again.
+//!
 //! The protocol `s` field for a DM is the channel id itself, so subscribe
 //! / typing / events stay on the existing frames.
 
@@ -28,14 +34,14 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use tracing::info;
 use uuid::Uuid;
 
-use crate::auth::session::CurrentUser;
+use crate::auth::session::{CurrentSession, CurrentUser};
 use crate::auth::user::{self, User};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
@@ -54,6 +60,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/dms/{id}", get(get_dm))
         .route("/api/dms/{id}/accept", post(accept_request))
         .route("/api/dms/{id}/decline", post(decline_request))
+        .route("/api/dms/{id}/pin", put(pin_dm).delete(unpin_dm))
+        .route("/api/dms/{id}/close", post(close_dm))
 }
 
 /// Public DM as one of the two participants sees it. `peer` is the other
@@ -74,6 +82,15 @@ pub struct DirectMessage {
     /// it: the list orders by it. Absent before the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message: Option<LastMessage>,
+    /// The caller pinned it (GEL-282): pinned DMs lead the list, the most
+    /// recently pinned first. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<DateTime<Utc>>,
+    /// When the caller closed it (GEL-282): only a DM read by id says so,
+    /// the list leaves it out. `POST /api/dms` brings it back. Absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<DateTime<Utc>>,
 }
 
 /// A DM's newest message in the list (GEL-279).
@@ -144,6 +161,8 @@ struct DmRow {
     blocked: bool,
     /// The peer blocks the caller (GEL-316).
     blocked_by: bool,
+    pinned_at: Option<DateTime<Utc>>,
+    closed_at: Option<DateTime<Utc>>,
     #[sqlx(flatten)]
     last: LastRow,
 }
@@ -222,6 +241,8 @@ impl From<DmRow> for DirectMessage {
             },
             blocked: row.blocked,
             last_message: row.last.into_message(),
+            pinned_at: row.pinned_at,
+            closed_at: row.closed_at,
         }
     }
 }
@@ -239,6 +260,7 @@ macro_rules! dm_columns {
                         WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = p.user_id AND b.blocked_id = me.user_id) AS blocked_by, \
+                me.pinned_at, me.closed_at, \
                 last.id AS last_id, last.author_id AS last_author_id, \
                 last.created_at AS last_created_at, last.content AS last_content, \
                 last.is_system AS last_system, last.is_poll AS last_poll, \
@@ -320,7 +342,14 @@ async fn open_dm(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    let (dm, created) = open_or_create(&state.db, user.id, &peer).await?;
+    let (mut dm, created) = open_or_create(&state.db, user.id, &peer).await?;
+    if dm.closed_at.is_some() {
+        let mut tx = state.db.begin().await?;
+        crate::gateway::delivery::lock_channel(&mut tx, dm.id).await?;
+        reopen(&mut tx, dm.id, Some(user.id)).await?;
+        tx.commit().await?;
+        dm.closed_at = None;
+    }
     // Also for an empty request taken over (`take_over_empty`).
     crate::gateway::delivery::wake(&state);
     if created {
@@ -491,6 +520,147 @@ pub(crate) async fn accept_between(
     Ok(true)
 }
 
+/// `PUT /api/dms/{id}/pin`: the DM leads the caller's list (GEL-282). A DM
+/// pinned already keeps its place.
+async fn pin_dm(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(channel_id): Id,
+) -> Result<Json<DirectMessage>, ApiError> {
+    set_pinned(&state, channel_id, user.id, true).await
+}
+
+/// `DELETE /api/dms/{id}/pin`: the DM goes back among the others.
+async fn unpin_dm(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(channel_id): Id,
+) -> Result<Json<DirectMessage>, ApiError> {
+    set_pinned(&state, channel_id, user.id, false).await
+}
+
+async fn set_pinned(
+    state: &AppState,
+    channel_id: Uuid,
+    user_id: Uuid,
+    pinned: bool,
+) -> Result<Json<DirectMessage>, ApiError> {
+    let mut tx = state.db.begin().await?;
+    lock_listed(&mut tx, channel_id, user_id).await?;
+    // Past every other pin of the caller's, so a clock that stepped back
+    // still puts the newest pin first.
+    let changed = sqlx::query(
+        "UPDATE channel_members SET pinned_at = CASE WHEN $3 THEN GREATEST(now(), \
+             (SELECT max(o.pinned_at) + interval '1 microsecond' FROM channel_members o \
+              WHERE o.user_id = $2)) END \
+         WHERE channel_id = $1 AND user_id = $2 AND (pinned_at IS NULL) = $3",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .bind(pinned)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if changed {
+        crate::gateway::delivery::enqueue_dm(&mut tx, user_id, channel_id).await?;
+    }
+    tx.commit().await?;
+    if changed {
+        crate::gateway::delivery::wake(state);
+        info!(channel_id = %channel_id, user_id = %user_id, pinned, "dm pin changed");
+    }
+    Ok(Json(load_one(&state.db, channel_id, user_id).await?))
+}
+
+/// `POST /api/dms/{id}/close`: the DM leaves the caller's list, read up to
+/// its newest message so no badge counts what is not listed (GEL-282). The
+/// history, the pin and the mute stay; the peer sees nothing. A message
+/// request cannot be closed (`409 message_request_open`): its recipient
+/// declines it.
+async fn close_dm(
+    State(state): State<AppState>,
+    session: CurrentSession,
+    Id(channel_id): Id,
+) -> Result<StatusCode, ApiError> {
+    let user_id = session.user.id;
+    let mut tx = state.db.begin().await?;
+    if lock_listed(&mut tx, channel_id, user_id).await?.is_some() {
+        return Err(ApiError::MessageRequestOpen);
+    }
+    let changed = sqlx::query(
+        "UPDATE channel_members SET closed_at = now() \
+         WHERE channel_id = $1 AND user_id = $2 AND closed_at IS NULL",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if changed {
+        crate::gateway::delivery::enqueue_dm(&mut tx, user_id, channel_id).await?;
+    }
+    tx.commit().await?;
+    if changed {
+        crate::gateway::delivery::wake(&state);
+        info!(channel_id = %channel_id, user_id = %user_id, "dm closed");
+    }
+    // After the close: a message in between brings the DM back, read.
+    crate::messages::read_latest(&state, &session, channel_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes the channel lock of DM `channel_id` in the caller's list and
+/// returns who started it while it is a request. `404` for a DM the caller
+/// is not in and for a request sent to them, which is not in their list.
+async fn lock_listed(
+    tx: &mut Transaction<'_, Postgres>,
+    channel_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    crate::gateway::delivery::lock_channel(&mut *tx, channel_id).await?;
+    let request_by: Option<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT c.dm_request_by FROM channels c \
+         JOIN channel_members me ON me.channel_id = c.id AND me.user_id = $2 \
+         WHERE c.id = $1 AND c.kind = 'dm' FOR UPDATE OF me",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match request_by {
+        None => Err(ApiError::NotFound),
+        Some(Some(by)) if by != user_id => Err(ApiError::NotFound),
+        Some(by) => Ok(by),
+    }
+}
+
+/// A message in DM `channel_id` brings it back into the list of each member
+/// who closed it and reads it (GEL-282): `reader` alone for one only they
+/// read (#619), or every member. Opening the DM does the same for the one
+/// who opens it. Each is told with the `dm` frame; the caller holds the
+/// channel lock and wakes delivery after its commit.
+pub(crate) async fn reopen(
+    tx: &mut PgConnection,
+    channel_id: Uuid,
+    reader: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let reopened: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE channel_members SET closed_at = NULL \
+         WHERE channel_id = $1 AND closed_at IS NOT NULL AND ($2::uuid IS NULL OR user_id = $2) \
+         RETURNING user_id",
+    )
+    .bind(channel_id)
+    .bind(reader)
+    .fetch_all(&mut *tx)
+    .await?;
+    for user in reopened {
+        crate::gateway::delivery::enqueue_dm(&mut *tx, user, channel_id).await?;
+    }
+    Ok(())
+}
+
 /// Best effort after a commit: a socket that misses it catches up on its
 /// next fetch.
 pub(crate) async fn publish(state: &AppState, user: Uuid, frame: UserFrame) {
@@ -631,6 +801,8 @@ async fn open_or_create(
             }),
             blocked: false,
             last_message: None,
+            pinned_at: None,
+            closed_at: None,
         },
         true,
     ))
@@ -696,8 +868,8 @@ async fn insert_member<'e>(
     Ok(())
 }
 
-/// The caller's DMs, without requests sent to them (those are
-/// [`list_requests`]).
+/// The caller's DMs, pinned ones first, without those they closed and
+/// requests sent to them (those are [`list_requests`]).
 async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
         dm_columns!(),
@@ -707,7 +879,8 @@ async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, Api
          JOIN users u ON u.id = p.user_id",
         last_message!(),
         "WHERE me.user_id = $1 AND (c.dm_request_by IS NULL OR c.dm_request_by = $1) \
-         ORDER BY COALESCE(last.created_at, c.created_at) DESC, c.id"
+           AND me.closed_at IS NULL \
+         ORDER BY me.pinned_at DESC NULLS LAST, COALESCE(last.created_at, c.created_at) DESC, c.id"
     ))
     .bind(user_id)
     .fetch_all(db)

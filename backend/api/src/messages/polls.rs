@@ -483,6 +483,12 @@ async fn close(
     .bind(sqlx::types::Json(&line))
     .fetch_one(&mut *tx)
     .await?;
+    crate::dms::reopen(
+        &mut *tx,
+        message.channel_id,
+        hidden.then_some(message.author.id),
+    )
+    .await?;
     let mut line = stored(tx, line_id, None).await?;
     persist_event(tx, server, EventKind::C, &mut line, None).await?;
     Ok(true)

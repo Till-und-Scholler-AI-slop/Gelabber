@@ -34,6 +34,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   when a person last opened the pin list of each channel, until the channel
   or their account is deleted. Deleting the account leaves the pin without
   the person.
+- **Pinned and closed conversations:** for each direct message a person pins
+  or closes in their list, the server stores when they did, until they undo
+  it, a new message reopens it or the conversation or account is deleted.
+  The other person does not see it.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The

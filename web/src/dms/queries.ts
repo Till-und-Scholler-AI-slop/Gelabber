@@ -13,6 +13,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 import {
   scopeGeneration,
@@ -20,6 +21,7 @@ import {
   takeStamp,
   useUserId,
 } from "../auth/scope.ts";
+import { confirmWithUndo } from "../components/confirmedActions.ts";
 import { notifyError } from "../components/toasts.ts";
 import type { Message } from "../messages/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
@@ -28,6 +30,7 @@ import { lastMessageOf } from "./preview.ts";
 import type { DirectMessage } from "./types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 
 export const dmKeys = {
   all: (userId: string, generation: number) =>
@@ -83,6 +86,28 @@ export function prefetchDms(client: QueryClient, userId: string): void {
   });
 }
 
+/**
+ * The DM list in the server's order (GEL-282): pinned ones first, the most
+ * recently pinned first, then the newest message first (the conversation's
+ * own start where it has none), then by id. Every client-side change to
+ * the list's order goes through here.
+ */
+function inListOrder(rows: readonly DirectMessage[]): DirectMessage[] {
+  const pinned = (dm: DirectMessage) =>
+    dm.pinned_at ? Date.parse(dm.pinned_at) : -Infinity;
+  const latest = (dm: DirectMessage) =>
+    Date.parse(dm.last_message?.created_at ?? dm.created_at);
+  // Two unpinned ones give NaN, which falls through like 0.
+  return [...rows].sort(
+    (a, b) =>
+      pinned(b) - pinned(a) ||
+      latest(b) - latest(a) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
+/** `dm` as the server answered it, opened, in its place in the list; one
+ *  the viewer has closed leaves the list (GEL-282). */
 function remember(
   client: QueryClient,
   userId: string,
@@ -96,11 +121,9 @@ function remember(
   client.setQueryData<DirectMessage[]>(
     dmKeys.list(userId, generation),
     (current) => {
-      if (!current) return [dm];
-      if (current.some((row) => row.id === dm.id)) {
-        return current.map((row) => (row.id === dm.id ? dm : row));
-      }
-      return [dm, ...current];
+      const others = current?.filter((row) => row.id !== dm.id);
+      if (dm.closed_at) return others;
+      return inListOrder([...(others ?? []), dm]);
     },
   );
 }
@@ -173,9 +196,9 @@ export function applyPeerProfile(
 
 /**
  * A message `channelId` got, as this viewer received it (GEL-279): its row
- * in the list shows it and moves to the top, as the server orders the list
- * by the last message. One older than the row's last message changes
- * nothing.
+ * in the list shows it and moves up to where the server would put it, the
+ * top or, unpinned, below the pinned ones (GEL-282). One older than the
+ * row's last message changes nothing.
  */
 export function applyDmMessageCreated(
   client: QueryClient,
@@ -195,10 +218,14 @@ export function applyDmMessageCreated(
     Date.parse(last.created_at) > Date.parse(message.created_at)
   )
     return;
-  client.setQueryData<DirectMessage[]>(list, [
-    { ...row, last_message: lastMessageOf(message) },
-    ...rows.filter((dm) => dm !== row),
-  ]);
+  client.setQueryData<DirectMessage[]>(
+    list,
+    inListOrder(
+      rows.map((dm) =>
+        dm === row ? { ...row, last_message: lastMessageOf(message) } : dm,
+      ),
+    ),
+  );
 }
 
 /** An edit of the row's last message shows in the list (GEL-279). */
@@ -275,6 +302,81 @@ export function useOpenDm() {
       notifyError(error, translate(dms, "open.failed"));
     },
   });
+}
+
+/**
+ * Opened while closed, from a link or a search hit, a DM is back in the
+ * list (GEL-282): `dm` is the one on screen, as the server last said. One
+ * closed elsewhere while it is on screen stays closed.
+ */
+export function useReopenClosedDm(dm: DirectMessage | undefined): void {
+  const reopen = useOpenDm().mutate;
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (!dm || seen.current === dm.id) return;
+    seen.current = dm.id;
+    if (dm.closed_at) reopen(dm.peer.id);
+  }, [dm, reopen]);
+}
+
+/** Pins a DM to the top of the list or lets it go back among the others
+ *  (GEL-282); the list shows the server's answer. */
+export function usePinDm() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, pin }: { id: string; pin: boolean }) =>
+      pin ? remote.pinDm(id) : remote.unpinDm(id),
+    onMutate: () => takeStamp(),
+    onSuccess: (dm, _change, stamp) => cacheOpenedDm(client, stamp, dm),
+    onError: (error, _change, stamp) => {
+      if (!stampHolds(stamp)) return;
+      notifyError(error, translate(shell, "rowMenu.notSaved"));
+    },
+  });
+}
+
+/**
+ * Closes a DM (GEL-282): its row leaves the list at once and comes back if
+ * the server refuses. Then "Unterhaltung geschlossen" with "Rückgängig",
+ * which opens it again in its place, pinned if it was. Resolves once the
+ * row is gone.
+ */
+export function useCloseDm() {
+  const client = useQueryClient();
+  return async (dm: DirectMessage): Promise<void> => {
+    const stamp = takeStamp();
+    if (!stamp) return;
+    const list = dmKeys.list(stamp.userId, stamp.generation);
+    const detail = dmKeys.detail(stamp.userId, stamp.generation, dm.id);
+    // A list read still on its way would bring the row back.
+    await client.cancelQueries({ queryKey: list, exact: true });
+    if (!stampHolds(stamp)) return;
+    const shown = client.getQueryData<DirectMessage>(detail);
+    client.setQueryData<DirectMessage[]>(list, (rows) =>
+      rows?.filter((row) => row.id !== dm.id),
+    );
+    // Opened again from a link or a search hit, it is reopened.
+    if (shown)
+      client.setQueryData<DirectMessage>(detail, {
+        ...shown,
+        closed_at: new Date().toISOString(),
+      });
+    void remote.closeDm(dm.id).then(
+      () => {
+        if (!stampHolds(stamp)) return;
+        confirmWithUndo(translate(dms, "row.closed"), async () => {
+          const opened = await remote.openDm(dm.peer.id);
+          cacheOpenedDm(client, stamp, opened);
+        });
+      },
+      (error: unknown) => {
+        if (!stampHolds(stamp)) return;
+        remember(client, stamp.userId, stamp.generation, dm);
+        if (shown) client.setQueryData<DirectMessage>(detail, shown);
+        notifyError(error, translate(dms, "row.notClosed"));
+      },
+    );
+  };
 }
 
 /**

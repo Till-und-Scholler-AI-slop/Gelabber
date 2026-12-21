@@ -158,10 +158,7 @@ impl Client {
                 if let Some(list) = &mut s.dm_requests {
                     list.retain(|d| d.id != channel);
                 }
-                match s.dms.iter_mut().find(|d| d.id == dm.id) {
-                    Some(known) => *known = dm,
-                    None => s.dms.insert(0, dm),
-                }
+                s.put_dm(dm);
             },
         );
     }

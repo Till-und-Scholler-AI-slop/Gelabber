@@ -541,7 +541,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -578,6 +578,8 @@ pins.json                                   v0.25: { pins: [ {message_id, channe
                                               views: [ {channel_id, seen_at} ] }, both newest first;
                                               pins: what the person pinned and is still pinned;
                                               views: when they last opened a channel's or DM's pin list
+dm_list.json                                v0.28, only if there are any: [ {channel_id, pinned_at | null, closed_at | null} ],
+                                              the DMs the person pinned or closed in their list, newest first
 files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
@@ -960,6 +962,8 @@ All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol
 
 `DirectMessage`: `{id: uuid (the DM channel id), kind: "dm", created_at: ts, peer: {id, name, avatar_url: nullable}, request?: {incoming: bool, remaining: int}, blocked?: true}`. `blocked` (the caller blocks the peer) is present only while true (v0.11, #565, §5.4). v0.11 also sent `closed` (the peer blocks the caller); since v0.12 (#619) nothing tells the caller. `request` is present only while the DM is a message request (v0.11, #563): `incoming: true` means the peer started it and the caller accepts or declines; otherwise the caller started it and may still send `remaining` messages (0 to 3).
 
+v0.28 (GEL-282): `pinned_at?: ts` is present while the caller has the DM pinned, `closed_at?: ts` while they have it closed (only `GET /api/dms/{id}` and `POST /api/dms` can show it, the list leaves closed DMs out). Both belong to the caller alone: the peer sees neither. A closed DM keeps its history and comes back into the caller's list with the next message they read there (also their own, a scheduled one or a poll's end; not one the peer keeps for themselves under a block, #619) and when they call `POST /api/dms` with the peer. Closing keeps the pin and the mute. Each change reaches the caller's sockets as `{"op":"dm","c":<id>}`, so the list is read again.
+
 ### 5.1 Who may open a DM (v0.11)
 
 - Friends open an ordinary DM.
@@ -975,12 +979,14 @@ All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `GET /api/dms` | `listDms` | — | `200 DirectMessage[]` ordered by newest message time (or channel creation when empty) DESC, then id. Requests sent **to** the caller are not in it | 401 |
+| `GET /api/dms` | `listDms` | — | `200 DirectMessage[]`: v0.28 pinned ones first by `pinned_at` DESC, then by newest message time (or channel creation when empty) DESC, then id. Requests sent **to** the caller and (v0.28) DMs the caller closed are not in it | 401 |
 | `GET /api/dms/{id}` | `getDm` | — | `200 DirectMessage`, also an incoming request | `404` not a participant |
-| `POST /api/dms` | `openDm` | `{user_id: string}` | `201` newly created, `200` existing (idempotent per pair, whatever the relation is now) | `422 user_id: required\|invalid` (also self); `404` unknown user; `403 dm_not_allowed` (v0.11) for a new DM, `403 dms_paused` (v0.20, §5.1) while a pause covers every shared server, with a stranger |
+| `POST /api/dms` | `openDm` | `{user_id: string}` | `201` newly created, `200` existing (idempotent per pair, whatever the relation is now); v0.28 a DM the caller closed is open again | `422 user_id: required\|invalid` (also self); `404` unknown user; `403 dm_not_allowed` (v0.11) for a new DM, `403 dms_paused` (v0.20, §5.1) while a pause covers every shared server, with a stranger |
 | `GET /api/dms/requests` | `listRequests` | — | `200 DirectMessage[]`: requests to the caller that were written into and not declined, newest message first | 401 |
 | `POST /api/dms/{id}/accept` | `acceptRequest` | — | `200 DirectMessage` without `request`; both sides get `{"op":"dm","c":<id>}` | `404` not an incoming request of the caller |
 | `POST /api/dms/{id}/decline` | `declineRequest` | — | `204` | `404` as accept |
+| `PUT /api/dms/{id}/pin`, `DELETE /api/dms/{id}/pin` | `pinDm`, `unpinDm` | — | v0.28 (GEL-282): `200 DirectMessage` pinned (a pinned one keeps its `pinned_at`) or not | `404` not a participant, or an incoming request |
+| `POST /api/dms/{id}/close` | `closeDm` | — | v0.28 (GEL-282): `204`; the DM leaves the caller's list and is read up to its newest message (`rd`, §7) | `404` as pin; `409 message_request_open` for a message request, which its recipient declines instead |
 
 Messages, reads, notification settings and attachments of a DM use the channel routes below with the DM id as `{id}`; permissions do not apply in DMs (both participants may send/upload, within the request rules above), and only the author may delete (`messages/mod.rs`). The recipient of a request hears of it with its first message: `{"op":"mr"}` (protocol-gateway §3) and a push "X möchte dir schreiben" to `/d/requests`, once per request.
 
@@ -1478,6 +1484,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/dms/{id} | yes | 5 |
 | GET | /api/dms/requests | yes | 5.2 (v0.11) |
 | POST | /api/dms/{id}/accept, /api/dms/{id}/decline | yes | 5.2 (v0.11) |
+| PUT, DELETE | /api/dms/{id}/pin | yes | 5.2 (v0.28) |
+| POST | /api/dms/{id}/close | yes | 5.2 (v0.28) |
 | GET | /api/friends | yes | 5.3 (v0.11) |
 | DELETE | /api/friends/{id} | yes | 5.3 (v0.11) |
 | POST | /api/friends/requests | yes | 5.3 (v0.11) |

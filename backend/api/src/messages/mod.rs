@@ -71,6 +71,8 @@ pub mod tokens;
 pub mod validate;
 mod workflows;
 
+pub(crate) use workflows::read_latest;
+
 use std::collections::BTreeMap;
 
 use axum::Router;
@@ -898,6 +900,9 @@ async fn send_message(
         });
     }
     message.sender_only = sender_only;
+    if let MessagingChannel::Dm { .. } = &access {
+        crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
+    }
     persist_event(
         &mut tx,
         access.event_server_id(),

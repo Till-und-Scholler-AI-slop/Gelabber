@@ -1563,6 +1563,13 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   align-items: baseline;
   gap: 8px;
 }
+/* A conversation pinned to the top of the list (GEL-282). */
+.dm-row-pin {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--lr-muted);
+}
 .dm-row-time {
   flex-shrink: 0;
   font-size: 0.8em;

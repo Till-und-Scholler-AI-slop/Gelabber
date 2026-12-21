@@ -191,6 +191,29 @@ async fn people_on_a_shared_server_start_a_message_request(pool: PgPool) {
     assert!(!unread.body.to_string().contains(&dm), "{}", unread.body);
 }
 
+/// GEL-282: a message request is not closed: its recipient declines it,
+/// and it is not in their list to close.
+#[sqlx::test]
+async fn a_message_request_cannot_be_closed(pool: PgPool) {
+    let World {
+        mut ada, mut bob, ..
+    } = world(pool).await;
+    let res = open_dm(&mut ada, bob.user_id()).await;
+    let dm = res.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        text(&mut ada, &dm, "Hi Bob!").await.status,
+        StatusCode::CREATED
+    );
+    let path = format!("/api/dms/{dm}/close");
+    let res = ada.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+    assert_eq!(res.body["error"], "message_request_open");
+    assert_eq!(dm_ids(&mut ada).await, vec![dm.clone()]);
+    let res = bob.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    assert_eq!(requests(&mut bob).await.len(), 1);
+}
+
 #[sqlx::test]
 async fn strangers_cannot_open_a_dm(pool: PgPool) {
     let World {
