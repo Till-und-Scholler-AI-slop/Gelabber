@@ -1869,12 +1869,16 @@ impl Group {
 
     /// What the group is called: its name, else up to three other
     /// members' names (by `name`, which may put a nickname first) and
-    /// "+n" for the rest ("Anna, Ben, Cem +2").
+    /// "+n" for the rest ("Anna, Ben, Cem +2"); "Nur du" once the others
+    /// have left.
     pub fn label<'a>(&'a self, me: Uuid, name: impl Fn(&'a GroupMember) -> &'a str) -> String {
         if let Some(own) = self.name.as_deref().filter(|n| !n.is_empty()) {
             return own.to_owned();
         }
         let others: Vec<&GroupMember> = self.others(me).collect();
+        if others.is_empty() {
+            return gelabber_i18n::dms::group_alone().to_owned();
+        }
         let mut label = others
             .iter()
             .take(3)
@@ -5510,6 +5514,7 @@ mod tests {
             let group: Group = serde_json::from_value(value).unwrap();
             group.label(me, |m| m.name.as_str())
         };
+        assert_eq!(label(group(None, members(1))), "Nur du");
         assert_eq!(label(group(None, members(3))), "Anna, Ben");
         assert_eq!(label(group(None, members(4))), "Anna, Ben, Cem");
         assert_eq!(label(group(None, members(6))), "Anna, Ben, Cem +2");

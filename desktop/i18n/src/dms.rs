@@ -13,6 +13,7 @@ crate::strings! {
         | "This account was deleted. You can read the conversation but not write here any more.";
     list_label = "Unterhaltungen" | "Conversations";
     new_message = "Neue Nachricht" | "New message";
+    group_alone = "Nur du" | "Only you";
     new_message_person = "Person" | "Person";
     new_message_placeholder = "Name suchen" | "Search for a name";
     new_message_continue = "Unterhaltung fortsetzen" | "Continue conversation";
