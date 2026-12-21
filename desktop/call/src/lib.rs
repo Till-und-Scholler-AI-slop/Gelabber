@@ -2224,7 +2224,6 @@ impl Call {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
-            GatewayEvent::LivePreviews(_) => return self.follow_live_preview(),
             _ => {}
         }
         #[cfg(feature = "media")]
@@ -2233,8 +2232,7 @@ impl Call {
 
     fn follow_live_preview(&self) {
         let on = self.inner.settings.read().live_preview;
-        let offered = self.inner.client.with_state(|s| s.live_previews_offered());
-        self.inner.live_preview.follow(on, offered);
+        self.inner.live_preview.follow(on);
     }
 
     /// A moderator took the call's seat (`vr`, GEL-145), or the server moved

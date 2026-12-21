@@ -3837,10 +3837,6 @@ impl Session {
 
     /// Tells the call what limits the own Live, when that changed.
     fn send_live_limit(&self, inner: &Inner, now: Instant) {
-        // remove in v0.27
-        if !inner.client().takes_live_limits() {
-            return;
-        }
         let limit = inner.read(|s| s.live_causes.limit_of(self.me));
         let mut st = self.st.lock();
         let (sent, at) = st.sent_limit;
@@ -6488,8 +6484,7 @@ mod tests {
     }
 
     /// GEL-226: the call hears once what limits the own Live, at most every
-    /// five seconds, again after a new announcement, and never from a v0.25
-    /// server's client.
+    /// five seconds, and again after a new announcement.
     #[test]
     fn the_own_lives_limit_is_told_when_it_changes() {
         use crate::live_causes::LiveHint;
@@ -6527,12 +6522,8 @@ mod tests {
         let cpu = Some(Some(LiveLimit::Cpu));
         call.inner
             .write(|s| s.live_causes.show(session.me, LiveHint::Cpu));
-        assert_eq!(at(0), [], "not live, and no server named");
+        assert_eq!(at(0), [], "not live");
         session.announce(Kind::S, true);
-        assert_eq!(at(0), []);
-        call.client().http().note_server_version("0.25.3");
-        assert_eq!(at(0), [], "a v0.25 server refuses it");
-        call.client().http().note_server_version("0.26.0");
         assert_eq!(at(0), [cpu]);
         assert_eq!(at(60), [], "no change");
         call.inner.write(|s| s.live_causes.live_ended(session.me));

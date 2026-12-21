@@ -30,9 +30,6 @@ pub struct LivePicture {
 
 #[derive(Debug, Default)]
 pub(crate) struct LivePreviews {
-    /// `lp` of the last `ok`. A v0.25 server takes no pictures (remove in
-    /// v0.27).
-    offered: bool,
     /// The last `Live::id` or `LivePicture::serial` given.
     count: u64,
     /// The Lives whose picture was about to be shown.
@@ -58,23 +55,10 @@ impl LivePreviews {
 }
 
 impl State {
-    /// Whether the server takes and shows preview pictures of Lives.
-    pub fn live_previews_offered(&self) -> bool {
-        self.live_previews.offered
-    }
-
-    pub(crate) fn offer_live_previews(&mut self, offered: bool) {
-        self.live_previews.offered = offered;
-        if !offered {
-            self.live_previews.lives.clear();
-        }
-    }
-
     /// Seeing a picture needs what joining does, as the server checks; the
     /// own Live has its local one.
     fn may_see_live_preview(&self, (server, channel, user): LiveKey) -> bool {
-        self.live_previews.offered
-            && !self.previewing(server)
+        !self.previewing(server)
             && self.me().is_some_and(|me| me.id != user)
             && self.is_live(server, channel, user)
             && self

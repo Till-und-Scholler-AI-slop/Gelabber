@@ -4372,10 +4372,6 @@ pub enum ServerFrame {
         /// The server's version, from v0.15 (GEL-283).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<String>,
-        /// It takes preview pictures of Lives (GEL-222). A v0.25 server
-        /// leaves it out (remove in v0.27).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        lp: bool,
     },
     #[serde(rename = "e")]
     Event(EventFrame),
