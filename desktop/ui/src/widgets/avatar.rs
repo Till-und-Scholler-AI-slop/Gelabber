@@ -82,9 +82,11 @@ impl Presence {
         }
     }
 
-    /// `.gel-presence-dot` of `diameter` at `center`, with a 2px `ring`:
-    /// do not disturb red with a bar across, invisible a hollow grey ring
-    /// (index.css `.gel-presence-d`, `.gel-presence-v`).
+    /// `.gel-presence-dot` of `diameter` at `center`, with a 2px `ring`,
+    /// told apart by shape as well as colour (GEL-111, index.css
+    /// `.gel-presence-*`): online a filled green dot, away an orange
+    /// crescent, do not disturb red with a bar across, offline a hollow
+    /// grey ring. Your own invisible avatar looks offline.
     pub fn paint(
         self,
         painter: &egui::Painter,
@@ -96,15 +98,13 @@ impl Presence {
         let outer = diameter / 2.0;
         let inner = outer - 2.0;
         painter.circle_filled(center, outer, ring);
-        let fill = match self {
-            Self::Online => theme.c.online,
-            Self::Away => theme.c.warning,
-            Self::Dnd => theme.c.danger,
-            Self::Invisible | Self::Offline => theme.c.muted,
-        };
-        painter.circle_filled(center, inner, fill);
         match self {
+            Self::Online => {
+                painter.circle_filled(center, inner, theme.c.online);
+            }
+            Self::Away => crescent(painter, center, inner, theme.c.warning),
             Self::Dnd => {
+                painter.circle_filled(center, inner, theme.c.danger);
                 // 56 % wide, 24 % tall, in the ring's colour.
                 let bar = Vec2::new(inner * 2.0 * 0.56, (inner * 2.0 * 0.24).max(1.5));
                 painter.rect_filled(
@@ -113,10 +113,11 @@ impl Presence {
                     ring,
                 );
             }
-            Self::Invisible => {
-                painter.circle_filled(center, inner * 0.38, ring);
+            Self::Invisible | Self::Offline => {
+                // The ring is a quarter of the coloured disc's diameter wide.
+                painter.circle_filled(center, inner, theme.c.muted);
+                painter.circle_filled(center, inner / 2.0, ring);
             }
-            _ => {}
         }
     }
 }
@@ -156,6 +157,68 @@ pub fn texture(
                 .cloned()
         })
         .or(still)
+}
+
+/// The away crescent: the disc of `radius` at `center` without the disc
+/// of 3/4 its radius whose centre lies half a radius up and left of it.
+/// Both arcs run between the two points where the circles cross; the strip
+/// between them is the crescent, and a hairline along its edge in the same
+/// colour smooths it as egui's own shapes are.
+fn crescent(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
+    const STEPS: usize = 24;
+    let cut_center = center - Vec2::splat(radius / 2.0);
+    let cut = radius * 0.75;
+    // The crossing points lie on the line through both centres' normal;
+    // `a` is how far from `center` towards the cut their chord is.
+    let d = (cut_center - center).length();
+    let a = (d * d + radius * radius - cut * cut) / (2.0 * d);
+    let toward = (cut_center - center) / d;
+    let half_chord = (radius * radius - a * a).max(0.0).sqrt();
+    let normal = Vec2::new(-toward.y, toward.x);
+    let base = center + toward * a;
+    let (p1, p2) = (base + normal * half_chord, base - normal * half_chord);
+    let angle = |at: Pos2, of: Pos2| (of - at).y.atan2((of - at).x);
+    // The outer arc goes the long way round (away from the cut), the
+    // inner one the short way, inside the disc.
+    let arc = |at: Pos2, r: f32, from: Pos2, to: Pos2, long: bool| -> Vec<Pos2> {
+        let (start, end) = (angle(at, from), angle(at, to));
+        let mut sweep = end - start;
+        let tau = std::f32::consts::TAU;
+        while sweep <= -std::f32::consts::PI {
+            sweep += tau;
+        }
+        while sweep > std::f32::consts::PI {
+            sweep -= tau;
+        }
+        if long {
+            sweep -= sweep.signum() * tau;
+        }
+        (0..=STEPS)
+            .map(|i| {
+                let t = start + sweep * i as f32 / STEPS as f32;
+                at + r * Vec2::new(t.cos(), t.sin())
+            })
+            .collect()
+    };
+    let outer = arc(center, radius, p1, p2, true);
+    let inner = arc(cut_center, cut, p1, p2, false);
+    let mut mesh = egui::Mesh::default();
+    for (o, i) in outer.iter().zip(&inner) {
+        mesh.colored_vertex(*o, color);
+        mesh.colored_vertex(*i, color);
+    }
+    for k in 0..STEPS as u32 {
+        let (o0, i0, o1, i1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+        mesh.add_triangle(o0, i0, o1);
+        mesh.add_triangle(i0, i1, o1);
+    }
+    painter.add(mesh);
+    let mut edge = outer;
+    edge.extend(inner.into_iter().rev());
+    painter.add(egui::Shape::closed_line(
+        edge,
+        egui::Stroke::new(0.5, color),
+    ));
 }
 
 #[must_use]
@@ -275,13 +338,53 @@ impl Widget for Avatar<'_> {
     }
 }
 
+/// What a presence dot drawn into `image` (at `ppp` pixels per point, the
+/// dot `diameter` points wide at `center`, with its `ring`) shows, read
+/// from a few pixels: the centre, points up left, left and down right. An
+/// invisible dot reads as offline, as it looks. `None`: none of the shapes.
+#[cfg(test)]
+pub(crate) fn drawn_presence(
+    image: &image::RgbaImage,
+    theme: &Theme,
+    ppp: f32,
+    center: Pos2,
+    diameter: f32,
+    ring: Color32,
+) -> Option<Presence> {
+    let inner = diameter / 2.0 - 2.0;
+    let at = |dx: f32, dy: f32| -> [u8; 3] {
+        let p = (center + Vec2::new(dx, dy) * inner) * ppp;
+        let px = image.get_pixel(p.x as u32, p.y as u32).0;
+        [px[0], px[1], px[2]]
+    };
+    let is = |px: [u8; 3], c: Color32| {
+        px.iter()
+            .zip(c.to_array())
+            .all(|(a, b)| a.abs_diff(b) <= 24)
+    };
+    let c = theme.c;
+    let (middle, up_left, left, down_right) =
+        (at(0.0, 0.0), at(-0.35, -0.35), at(-0.8, 0.0), at(0.5, 0.5));
+    if is(middle, c.online) && is(down_right, c.online) {
+        Some(Presence::Online)
+    } else if is(up_left, ring) && is(down_right, c.warning) {
+        Some(Presence::Away)
+    } else if is(middle, ring) && is(left, c.danger) && is(down_right, c.danger) {
+        Some(Presence::Dnd)
+    } else if is(middle, ring) && is(left, c.muted) && is(down_right, c.muted) {
+        Some(Presence::Offline)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use egui::{Pos2, Rect, Vec2, pos2};
     use egui_kittest::kittest::Queryable;
     use gelabber_client::Client;
 
-    use super::texture;
+    use super::*;
     use crate::app::testkit::{FakeApi, Reply, account, launcher, lena, wait_for, wait_until_idle};
     use crate::images::Images;
     use crate::images::tests::{animated_gif, png, serve};
@@ -421,5 +524,48 @@ mod tests {
         let first = settle(LARGEST_AVATAR, 50.0, Some(rect.center()), [256, 256]);
         let second = settle(LARGEST_AVATAR, 61.0, Some(rect.center()), [256, 256]);
         assert_ne!(first, second, "the largest upload's second frame");
+    }
+
+    /// GEL-111: each presence has its own shape, not only its colour, and
+    /// your own invisible dot looks exactly like offline.
+    #[test]
+    fn each_presence_has_its_shape() {
+        const PPP: f32 = 4.0;
+        const ALL: [Presence; 5] = [
+            Presence::Online,
+            Presence::Away,
+            Presence::Dnd,
+            Presence::Offline,
+            Presence::Invisible,
+        ];
+        let center = |i: usize| Pos2::new(20.0 + 30.0 * i as f32, 20.0);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(200.0, 40.0))
+            .with_pixels_per_point(PPP)
+            .renderer(crate::app::testkit::gpu_renderer())
+            .build_ui(move |ui| {
+                crate::theme::set(ui.ctx(), Theme::dark());
+                let theme = Theme::dark();
+                ui.painter().rect_filled(ui.max_rect(), 0.0, theme.c.bg);
+                for (i, presence) in ALL.into_iter().enumerate() {
+                    presence.paint(ui.painter(), &theme, center(i), 10.0, theme.c.bg);
+                }
+            });
+        harness.run_steps(2);
+        let image = harness.render().expect("render");
+        let theme = Theme::dark();
+        let read: Vec<Option<Presence>> = (0..ALL.len())
+            .map(|i| drawn_presence(&image, &theme, PPP, center(i), 10.0, theme.c.bg))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                Some(Presence::Online),
+                Some(Presence::Away),
+                Some(Presence::Dnd),
+                Some(Presence::Offline),
+                Some(Presence::Offline),
+            ]
+        );
     }
 }
