@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { scopeGeneration } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import type { PublicProfile } from "../auth/types.ts";
+import { blockKeys } from "../blocks/queries.ts";
+import type { BlockedUser } from "../blocks/types.ts";
+import { friendKeys } from "../friends/queries.ts";
 import { profileKeys } from "../profile/queries.ts";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 import { withCard } from "./profileStyle.ts";
@@ -59,7 +62,7 @@ describe("card merge (member rows and DM peers)", () => {
 });
 
 describe("DM peer profile dialog", () => {
-  function render(cached?: PublicProfile) {
+  function render(cached?: PublicProfile, blocked: BlockedUser[] = []) {
     const client = new QueryClient();
     // Server rendering reads the session store's initial state (nobody
     // signed in), so the card's query key carries an empty user id.
@@ -68,6 +71,12 @@ describe("DM peer profile dialog", () => {
         profileKeys.detail("", scopeGeneration(), PEER),
         cached,
       );
+    client.setQueryData(friendKeys.list("", scopeGeneration()), {
+      friends: [],
+      incoming: [],
+      outgoing: [],
+    });
+    client.setQueryData(blockKeys.list("", scopeGeneration()), blocked);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <UserProfileDialog
@@ -115,6 +124,23 @@ describe("DM peer profile dialog", () => {
     const mine = actions(render());
     expect(mine).not.toContain("Melden");
     expect(mine).not.toContain("Blockieren");
+  });
+
+  // GEL-316: the block ended any friendship; lifting it offers one again.
+  it("offers no friendship while the peer is blocked", () => {
+    const actions = (html: string) =>
+      [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+    const blocked = actions(
+      render(undefined, [
+        { id: PEER, name: "Bob", avatar_url: null, created_at: "2026-12-01" },
+      ]),
+    );
+    expect(blocked).toContain("Blockierung aufheben");
+    expect(blocked).not.toContain("Freund hinzufügen");
+
+    const lifted = actions(render());
+    expect(lifted).toContain("Blockieren");
+    expect(lifted).toContain("Freund hinzufügen");
   });
 
   it("fills in the fetched card", () => {
