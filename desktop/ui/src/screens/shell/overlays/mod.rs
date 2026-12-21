@@ -31,6 +31,7 @@ use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::chat::attachments::Lightbox;
 use crate::screens::chat::{self, ChatRequest};
+use crate::screens::settings::profile::animated_avatar_url;
 
 pub use confirm::{ConfirmAction, Question, open_link};
 pub use inbox::InboxView;
@@ -246,10 +247,15 @@ pub fn ask(ctx: &egui::Context, question: Question) {
     ctx.request_repaint();
 }
 
-/// Shows the uploaded picture at `url` large, as the chat's image viewer
-/// does, over the profile it was clicked in (GEL-332).
+/// Shows the uploaded avatar at `url` large, as the chat's image viewer
+/// does, over the profile it was clicked in (GEL-332); an animated one
+/// plays there (GEL-330).
 pub fn open_avatar(ctx: &egui::Context, url: &str, name: &str) {
-    shared(ctx).lock().avatar = Some(Lightbox::single(url.to_owned(), name.to_owned()));
+    let name = name.to_owned();
+    shared(ctx).lock().avatar = Some(match animated_avatar_url(url) {
+        Some(animation) => Lightbox::animated_avatar(animation, name),
+        None => Lightbox::single(url.to_owned(), name),
+    });
     ctx.request_repaint();
 }
 

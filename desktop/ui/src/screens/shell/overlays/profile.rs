@@ -21,7 +21,7 @@ use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, lay_card};
-use crate::screens::settings::profile::{animated_avatar_url, is_uploaded_avatar};
+use crate::screens::settings::profile::is_uploaded_avatar;
 use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::{hint, session, volume};
@@ -202,8 +202,7 @@ fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
     }
     if open.clicked() {
-        let animation = animated_avatar_url(url);
-        super::open_avatar(ui.ctx(), animation.as_deref().unwrap_or(url), &person.name);
+        super::open_avatar(ui.ctx(), url, &person.name);
     }
 }
 

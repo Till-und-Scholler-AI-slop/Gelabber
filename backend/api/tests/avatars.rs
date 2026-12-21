@@ -876,6 +876,29 @@ async fn animated_uploads_outside_the_limits_are_refused(pool: PgPool) {
     assert_eq!(used.unwrap_or(0), 0);
 }
 
+/// A WebP frame whose picture is larger than the frame says is refused
+/// before anything is decoded: with an alpha plane the decoder would panic
+/// (a 500), without one it would decode the picture at its own size first.
+/// The same frame with a picture of its size is an ordinary upload.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_webp_frame_with_a_picture_of_another_size_is_refused(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let crafted = pictures::lossy_animated_webp(8);
+    let (status, body) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/webp", crafted)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(cleanup_rows(&pool).await.is_empty());
+
+    let sound = pictures::lossy_animated_webp(16);
+    let url = upload_bytes(&mut ada, "image/webp", &sound).await;
+    let (_, animation) = animated_paths(&url);
+    let (status, _, bytes) = ada.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, sound);
+}
+
 /// A GIF of one frame is an ordinary picture: a still, a plain URL and no
 /// animation.
 #[sqlx::test(migrations = "./migrations")]

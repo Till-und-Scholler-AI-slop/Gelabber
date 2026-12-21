@@ -72,3 +72,37 @@ pub fn animated_webp(edge: u32, frames: usize) -> Vec<u8> {
     bytes.extend_from_slice(&body);
     bytes
 }
+
+/// A 16×16 lossy (`VP8 `) picture in one colour, encoded by Chromium: the
+/// `image` crate writes lossless WebP only.
+const LOSSY_16: [u8; 42] = [
+    0x90, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x10, 0x00, 0x10, 0x00, 0x02, 0xc0, 0x4c, 0x25, 0xa0, 0x02,
+    0x74, 0xba, 0x00, 0x03, 0x98, 0x00, 0xfe, 0xe7, 0x8b, 0xff, 0x42, 0x8d, 0x94, 0x4d, 0x78, 0xff,
+    0xe5, 0x9f, 0xf9, 0xfd, 0xf1, 0x77, 0xb9, 0x80, 0x00, 0x00,
+];
+
+/// An animated WebP of two `edge`×`edge` frames that each hold an alpha
+/// plane (`ALPH`) of that size and the same 16×16 lossy picture: sound for
+/// an `edge` of 16, crafted for any other.
+pub fn lossy_animated_webp(edge: u32) -> Vec<u8> {
+    let le24 = |value: u32| value.to_le_bytes()[..3].to_vec();
+    let chunk = |kind: &[u8], data: &[u8]| {
+        let mut chunk = kind.to_vec();
+        chunk.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        chunk.extend_from_slice(data);
+        chunk.resize(chunk.len().next_multiple_of(2), 0);
+        chunk
+    };
+    // Uncompressed and unfiltered, then one opaque byte per pixel.
+    let mut alpha = vec![0];
+    alpha.resize(1 + (edge * edge) as usize, 255);
+    let size = [le24(edge - 1), le24(edge - 1)].concat();
+    let mut frame = [&[0; 6][..], &size, &[100, 0, 0, 0]].concat();
+    frame.extend(chunk(b"ALPH", &alpha));
+    frame.extend(chunk(b"VP8 ", &LOSSY_16));
+    let mut body = b"WEBP".to_vec();
+    body.extend(chunk(b"VP8X", &[&[0x12, 0, 0, 0][..], &size].concat()));
+    body.extend(chunk(b"ANIM", &[0; 6]));
+    body.extend(chunk(b"ANMF", &frame).repeat(2));
+    chunk(b"RIFF", &body)
+}

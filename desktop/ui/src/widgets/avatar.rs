@@ -140,17 +140,18 @@ pub fn texture(
     url: &str,
     open: bool,
 ) -> Option<TextureHandle> {
-    let still = images.get(ui.ctx(), url).texture().cloned();
-    let animation = match crate::screens::settings::profile::animated_avatar_url(url) {
-        Some(animation) => Some(Cow::Owned(animation)),
-        None if !url.starts_with('/') => Some(Cow::Borrowed(url)),
-        None => None,
+    // A linked picture is one download and one cache entry for both.
+    let (animation, still) = match crate::screens::settings::profile::animated_avatar_url(url) {
+        Some(animation) => (Some(Cow::Owned(animation)), Fit::Full),
+        None if !url.starts_with('/') => (Some(Cow::Borrowed(url)), Fit::Avatar),
+        None => (None, Fit::Full),
     };
+    let still = images.shown(ui.ctx(), url, still).texture().cloned();
     animation
         .filter(|_| plays(ui, rect, open))
         .and_then(|url| {
             images
-                .frame(ui.ctx(), &url, true, Fit::Full)
+                .frame(ui.ctx(), &url, true, Fit::Avatar)
                 .texture()
                 .cloned()
         })
@@ -293,6 +294,10 @@ mod tests {
     const AVATAR: &str = STILL;
     const ANIMATION: &str = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d/animated";
 
+    const LARGEST_AVATAR: &str =
+        "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/2b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d";
+    const LARGEST: &str = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/2b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d/animated";
+
     /// The requests as the stand-in API logs them, without `/api`.
     fn get(url: &str) -> String {
         format!("GET {}", url.strip_prefix("/api").expect("an API path"))
@@ -364,6 +369,8 @@ mod tests {
             (AVATAR, png(4, 4)),
             (ANIMATION, animated_gif(8, 8, 2)),
             ("/link.gif", animated_gif(6, 6, 2)),
+            // The most frames of the largest size the server takes.
+            (LARGEST, animated_gif(512, 512, 200)),
         ]);
         let images = Images::new(Client::new(&origin).expect("client"));
         let ctx = egui::Context::default();
@@ -410,5 +417,9 @@ mod tests {
         draw(&link, 32.0, None);
         let still = settle(&link, 33.0, None, [6, 6]);
         assert_eq!(still, settle(&link, 43.0, None, [6, 6]), "a still");
+
+        let first = settle(LARGEST_AVATAR, 50.0, Some(rect.center()), [256, 256]);
+        let second = settle(LARGEST_AVATAR, 61.0, Some(rect.center()), [256, 256]);
+        assert_ne!(first, second, "the largest upload's second frame");
     }
 }

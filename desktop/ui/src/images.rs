@@ -70,6 +70,8 @@ impl Animation {
 pub enum Fit {
     /// Up to what covers the monitor (the lightbox, artwork, avatars).
     Full,
+    /// Up to what covers [`AVATAR`]: an avatar that plays, wherever it does.
+    Avatar,
     /// Inside the chat: up to what covers [`INLINE`] at the screen's scale.
     Inline,
 }
@@ -77,6 +79,11 @@ pub enum Fit {
 /// The largest box the chat shows a picture in: a link preview's image is
 /// up to 432 wide, a picture up to 240 high.
 pub const INLINE: [f32; 2] = [432.0, 240.0];
+
+/// The size of an uploaded avatar's still, in pixels at every scale: the
+/// 200 frames of up to 512×512 the server takes then hold 50 MiB, inside
+/// [`ANIMATION_MAX`], where they would hold 200 MiB at their own size.
+const AVATAR: [f32; 2] = [256.0, 256.0];
 
 /// Decoded pictures and frames kept at once, in bytes of RGBA.
 const BUDGET: usize = 256 * 1024 * 1024;
@@ -292,6 +299,7 @@ impl Images {
         let scale = ctx.pixels_per_point().max(1.0);
         let cover = match fit {
             Fit::Full => ctx.input(|i| i.viewport().monitor_size).map(|m| m * scale),
+            Fit::Avatar => Some(Vec2::from(AVATAR)),
             Fit::Inline => Some(Vec2::from(INLINE) * scale),
         };
         let limit = Limit {
@@ -325,6 +333,7 @@ impl Images {
                 let bytes: usize = frames.iter().map(|(i, _)| i.pixels().len() * 4).sum();
                 let name = match fit {
                     Fit::Full => url.clone(),
+                    Fit::Avatar => format!("{url}@avatar"),
                     Fit::Inline => format!("{url}@inline"),
                 };
                 let kind = match frames.len() {
@@ -462,7 +471,7 @@ impl Images {
     /// Asks for a picture that failed again ("Erneut laden").
     pub fn retry(&self, url: &str) {
         let mut cache = self.cache.lock();
-        for fit in [Fit::Full, Fit::Inline] {
+        for fit in [Fit::Full, Fit::Avatar, Fit::Inline] {
             let key = (url.to_owned(), fit);
             if matches!(
                 cache.entries.get(&key),

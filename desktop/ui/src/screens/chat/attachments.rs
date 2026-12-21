@@ -292,6 +292,8 @@ pub struct Lightbox {
     pub pan: Vec2,
     /// The message it was opened in; none outside messages.
     pub from: Option<Sender>,
+    /// How large its pictures are decoded.
+    fit: Fit,
 }
 
 impl Lightbox {
@@ -303,6 +305,15 @@ impl Lightbox {
             zoom: 1.0,
             pan: Vec2::ZERO,
             from: None,
+            fit: Fit::Full,
+        }
+    }
+
+    /// An avatar's animation, at the size every avatar plays at.
+    pub fn animated_avatar(url: String, name: String) -> Self {
+        Self {
+            fit: Fit::Avatar,
+            ..Self::single(url, name)
         }
     }
 
@@ -1921,7 +1932,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
             pos2(screen.right() - 16.0, screen.bottom() - 16.0),
         );
         // The original once it is there, else its thumbnail.
-        let texture = match images.frame(ctx, &item.url, play, Fit::Full) {
+        let texture = match images.frame(ctx, &item.url, play, view.fit) {
             ImageState::Ready(t) => Some(t),
             _ => item
                 .preview
@@ -1936,7 +1947,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
         // thumbnail is smaller.
         let natural = item
             .size
-            .or_else(|| images.natural(ctx, &item.url, Fit::Full))
+            .or_else(|| images.natural(ctx, &item.url, view.fit))
             .or_else(|| texture.as_ref().map(|t| t.resolution_vec2()));
         let mut image_rect = None;
         // Where the alt caption was last frame: the wheel scrolls it there.
@@ -1981,7 +1992,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
                 egui::epaint::RectShape::filled(r, CornerRadius::same(7), Color32::WHITE)
                     .with_texture(t.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))),
             );
-            paint_capped_badge(ui, images, &item.url, Fit::Full, r.intersect(stage));
+            paint_capped_badge(ui, images, &item.url, view.fit, r.intersect(stage));
             let picture = ui.interact(
                 r.intersect(stage),
                 egui::Id::unique("gelabber-lightbox-picture"),
@@ -3941,6 +3952,43 @@ mod tests {
         let mut one = Lightbox::single("/x".into(), String::new());
         one.step(1);
         assert_eq!(one.index, 0);
+    }
+
+    /// GEL-330: the largest animation the server takes as an avatar plays
+    /// in the viewer, not marked as too large.
+    #[test]
+    fn the_viewer_plays_the_largest_animated_avatar() {
+        use crate::images::tests::{animated_gif, serve};
+        let origin = serve(vec![("/largest.gif", animated_gif(512, 512, 200))]);
+        let images = Images::new(gelabber_client::Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let mut view = Lightbox::animated_avatar("/largest.gif".into(), "Ada".into());
+        // The textures the viewer paints at `time`.
+        let mut shown = |time: f64| {
+            let input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                lightbox(ui.ctx(), &images, &mut view);
+            });
+            output.textures_delta.clear();
+            let mut painted = output.shapes.into_iter().filter_map(|s| match s.shape {
+                egui::Shape::Rect(r) => r.brush.map(|b| b.fill_texture_id),
+                _ => None,
+            });
+            painted.next_back()
+        };
+        let mut first = None;
+        crate::app::testkit::eventually("the avatar", || {
+            first = shown(0.0);
+            first.is_some()
+        });
+        assert!(!images.capped("/largest.gif", Fit::Avatar));
+        // 10 s per frame.
+        let second = shown(11.0);
+        assert!(second.is_some() && second != first, "the second frame");
     }
 
     #[test]
