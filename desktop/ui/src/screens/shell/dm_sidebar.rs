@@ -3,11 +3,13 @@
 //! one 44px row per conversation in a 48px slot: the name and the time of
 //! the last message, under them the message or the peer's status (GEL-279).
 //! Pinned conversations lead the list with a pin by the name (GEL-282).
+//! A group (GEL-311) has its first two other members' avatars stacked and,
+//! without a message to show, its member count under the name.
 
 use std::collections::HashMap;
 
 use egui::{Color32, Id, Rect, Ui, Vec2, pos2};
-use gelabber_client::{DirectMessage, LastMessage, LastMessageKind};
+use gelabber_client::{Conversation, LastMessage, LastMessageKind};
 use gelabber_i18n::{dms as dm_texts, friends, polls, shell};
 use uuid::Uuid;
 
@@ -41,6 +43,8 @@ pub(crate) enum SecondLine {
     },
     /// The peer's status text.
     Status(String),
+    /// A group's member count (GEL-311).
+    Members(usize),
     None,
 }
 
@@ -50,6 +54,7 @@ impl SecondLine {
         match self {
             Self::Message { own: true, text } => Some(dm_texts::preview_own(text)),
             Self::Message { own: false, text } | Self::Status(text) => Some(text.clone()),
+            Self::Members(count) => Some(dm_texts::group_member_count(*count)),
             Self::None => None,
         }
     }
@@ -62,26 +67,47 @@ pub(crate) struct Reader<'a> {
     pub channels: &'a Channels,
 }
 
-/// The second line of `dm`'s row: its last message while `preview` is on,
-/// else (or without one) the peer's status text, else nothing.
-pub(crate) fn second_line(dm: &DirectMessage, reader: &Reader, preview: bool) -> SecondLine {
-    let message = dm.last_message.as_ref().filter(|_| preview);
+/// The people of a conversation whose mentions read as their names.
+fn people_of(conversation: &Conversation) -> Vec<(Uuid, &str)> {
+    match conversation {
+        Conversation::Dm(dm) => vec![(dm.peer.id, dm.peer.shown_name())],
+        Conversation::Group(group) => group
+            .members
+            .iter()
+            .map(|m| (m.id, m.shown_name()))
+            .collect(),
+    }
+}
+
+/// The second line of a conversation's row: its last message while
+/// `preview` is on, else (or without one) a DM peer's status text or a
+/// group's member count, else nothing.
+pub(crate) fn second_line(
+    conversation: &Conversation,
+    reader: &Reader,
+    preview: bool,
+) -> SecondLine {
+    let message = conversation.last_message().filter(|_| preview);
     if let Some(last) = message
-        && let Some(text) = message_text(dm, last, reader)
+        && let Some(text) = message_text(&people_of(conversation), last, reader)
     {
         let own = last.author_id == reader.id && last.kind != LastMessageKind::System;
         return SecondLine::Message { own, text };
     }
+    let dm = match conversation {
+        Conversation::Dm(dm) => dm,
+        Conversation::Group(group) => return SecondLine::Members(group.members.len()),
+    };
     match dm.peer.status_text.as_deref().map(str::trim) {
         Some(status) if !status.is_empty() => SecondLine::Status(status.to_owned()),
         _ => SecondLine::None,
     }
 }
 
-/// The excerpt as plain text with mentions as `@Name`, as a reply's header
-/// reads it; where it has no text, what the message is.
+/// The excerpt as plain text with mentions of `people` as `@Name`, as a
+/// reply's header reads it; where it has no text, what the message is.
 pub(crate) fn message_text(
-    dm: &DirectMessage,
+    people: &[(Uuid, &str)],
     last: &LastMessage,
     reader: &Reader,
 ) -> Option<String> {
@@ -90,10 +116,11 @@ pub(crate) fn message_text(
         LastMessageKind::System => excerpt.to_owned(),
         LastMessageKind::Poll if !excerpt.is_empty() => polls::summary(excerpt),
         _ if !excerpt.is_empty() => {
-            let names = HashMap::from([
-                (reader.id.to_string(), reader.name.to_owned()),
-                (dm.peer.id.to_string(), dm.peer.shown_name().to_owned()),
-            ]);
+            let mut names: HashMap<String, String> = people
+                .iter()
+                .map(|(id, name)| (id.to_string(), (*name).to_owned()))
+                .collect();
+            names.insert(reader.id.to_string(), reader.name.to_owned());
             mentions::readable(&markdown::plain_text(excerpt), &names, reader.channels)
         }
         LastMessageKind::Image => dm_texts::preview_image().to_owned(),
@@ -240,24 +267,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
             let nav: Vec<common::NavRow> = dms
                 .iter()
                 .map(|dm| {
-                    let item = Id::unique(("dm-row", dm.id));
+                    let item = Id::unique(("dm-row", dm.id()));
                     common::NavRow {
                         key: item,
-                        items: vec![item, Id::unique(("dm-more", dm.id))],
+                        items: vec![item, Id::unique(("dm-more", dm.id()))],
                     }
                 })
                 .collect();
-            let preferred = dms.iter().position(|dm| active == Some(dm.id));
+            let preferred = dms.iter().position(|dm| active == Some(dm.id()));
             let roved = common::rove(ui, Id::unique("dm-list"), &nav, preferred);
             common::list_hint(ui, area, Id::unique("dm-list"), common::list_hint_text());
             let drafts = crate::screens::chat::with_drafts(ui.ctx());
-            for (i, dm) in dms.iter().enumerate() {
+            for (i, conversation) in dms.iter().enumerate() {
+                let id = conversation.id();
                 let row = Rect::from_min_size(
                     pos2(area.left() + 8.0, area.top() + 8.0 + SLOT * i as f32),
                     Vec2::new(area.width() - 16.0, 44.0),
                 );
-                let item = Id::unique(("dm-row", dm.id));
-                let more_id = Id::unique(("dm-more", dm.id));
+                let item = Id::unique(("dm-row", id));
+                let more_id = Id::unique(("dm-more", id));
                 let within = roved.has_focus_within(i);
                 // The "…" hides once focus leaves the row: Tab comes back to
                 // the link.
@@ -276,25 +304,31 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     ui.scroll_to_rect(row, None);
                 }
                 let response = common::click_stop(ui, row, item, stop);
-                // The viewer's nickname for the person (GEL-313).
-                let shown = app
-                    .client
-                    .with_state(|s| s.display_name(dm.peer.id, dm.peer.shown_name()).to_owned());
-                let owner = || Owner::Dm(dm.id, shown.clone());
+                // The viewer's nickname for the person (GEL-313), a group's
+                // name or its members' (GEL-311).
+                let shown = app.client.with_state(|s| match conversation {
+                    Conversation::Dm(dm) => {
+                        s.display_name(dm.peer.id, dm.peer.shown_name()).to_owned()
+                    }
+                    Conversation::Group(group) => s.group_label(group),
+                });
+                let owner = || Owner::Dm(id, shown.clone());
                 if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
                     row_menu::open(ui.ctx(), owner(), row, Some(item));
                 }
-                let menu_open = row_menu::is_open_for(ui.ctx(), dm.id);
-                let is_active = active == Some(dm.id);
-                let (badge, muted, bell, presence, typing) = app.client.with_state(|s| {
-                    let read = s.read.get(&dm.id);
+                let menu_open = row_menu::is_open_for(ui.ctx(), id);
+                let is_active = active == Some(id);
+                let (badge, muted, bell, presence, typing, me) = app.client.with_state(|s| {
+                    let read = s.read.get(&id);
                     let muted = read.is_some_and(|r| r.is_muted(now));
+                    let presence = conversation.as_dm().map(|dm| s.presence_of(id, dm.peer.id));
                     (
-                        s.channel_badge(dm.id, now),
+                        s.channel_badge(id, now),
                         muted,
                         notify::row_bell(muted, read.and_then(|r| r.muted_until), None),
-                        s.presence_of(dm.id, dm.peer.id),
-                        s.typing_style_in(dm.id, std::time::Instant::now()),
+                        presence,
+                        s.typing_style_in(id, std::time::Instant::now()),
+                        s.me().map(|u| u.id),
                     )
                 });
                 // Hover wins over active for DM rows (rule order).
@@ -328,25 +362,39 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     pos2(row.left() + 10.0, row.center().y - 16.0),
                     Vec2::splat(32.0),
                 );
-                common::avatar(
-                    ui,
-                    app.images,
-                    avatar,
-                    dm.peer.shown_name(),
-                    dm.peer.avatar_url.as_deref(),
-                    12.0,
-                    fade,
-                    under,
-                );
-                // A deleted account (GEL-291) is never online.
-                if !dm.peer.deleted {
-                    common::presence_dot(ui.painter(), &theme, avatar, common::presence(presence));
+                match conversation {
+                    Conversation::Dm(dm) => {
+                        common::avatar(
+                            ui,
+                            app.images,
+                            avatar,
+                            dm.peer.shown_name(),
+                            dm.peer.avatar_url.as_deref(),
+                            12.0,
+                            fade,
+                            under,
+                        );
+                        // A deleted account (GEL-291) is never online.
+                        if !dm.peer.deleted
+                            && let Some(presence) = presence
+                        {
+                            let dot = common::presence(presence);
+                            common::presence_dot(ui.painter(), &theme, avatar, dot);
+                        }
+                    }
+                    Conversation::Group(group) => {
+                        let faces = group.others(me.unwrap_or_default()).take(2);
+                        let faces: Vec<(&str, Option<&str>)> = faces
+                            .map(|m| (m.shown_name(), m.avatar_url.as_deref()))
+                            .collect();
+                        stacked_avatars(ui, app, avatar, &faces, fade, under);
+                    }
                 }
-                let second = second_line(dm, &reader, preview).shown();
+                let second = second_line(conversation, &reader, preview).shown();
                 let first_y = row.center().y + if second.is_some() { FIRST_LINE } else { 0.0 };
                 let mut right = row.right() - 10.0;
                 // The time of the last message ends the name's line.
-                if let Some(last) = &dm.last_message {
+                if let Some(last) = conversation.last_message() {
                     let when = time::format_list_time(last.created_at, now);
                     let color = mix(under, c.muted, fade.into());
                     let block = line(ui, &when, text::META, color, row.width() / 2.0);
@@ -364,7 +412,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     );
                     right = r.left() - 10.0;
                 }
-                if dm.pinned_at.is_some() {
+                if conversation.pinned_at().is_some() {
                     let pin =
                         Rect::from_min_size(pos2(right - 13.0, first_y - 6.5), Vec2::splat(13.0));
                     crate::icons::paint(ui.painter(), Icon::Pin, pin.min, 13.0, c.muted);
@@ -377,7 +425,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     right =
                         common::row_bell(ui, ui.painter(), &response, tip, right, first_y) - 10.0;
                 }
-                if drafts.contains(&dm.id) && !is_active {
+                if drafts.contains(&id) && !is_active {
                     // `.channel-row-draft` as in the channel list.
                     let pencil =
                         Rect::from_min_size(pos2(right - 13.0, first_y - 6.5), Vec2::splat(13.0));
@@ -468,10 +516,36 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     }
                 }
                 if response.clicked() {
-                    app.nav.navigate(&format!("/d/{}", dm.id));
+                    app.nav.navigate(&format!("/d/{id}"));
                 }
             }
         });
+}
+
+/// A group's picture (GEL-311): two of its members' avatars in the 32px
+/// box, the second over the first's lower right with a ring in the row's
+/// fill; one alone fills the box.
+pub(crate) fn stacked_avatars(
+    ui: &Ui,
+    app: &AppCtx,
+    rect: Rect,
+    faces: &[(&str, Option<&str>)],
+    fade: f32,
+    under: Color32,
+) {
+    match faces {
+        [] => {}
+        [(name, url)] => common::avatar(ui, app.images, rect, name, *url, 12.0, fade, under),
+        [(first, first_url), (second, second_url), ..] => {
+            let size = rect.width() * 0.68;
+            let back = Rect::from_min_size(rect.min, Vec2::splat(size));
+            common::avatar(ui, app.images, back, first, *first_url, 9.0, fade, under);
+            let front = Rect::from_min_size(rect.max - Vec2::splat(size), Vec2::splat(size));
+            ui.painter()
+                .circle_filled(front.center(), size / 2.0 + 2.0, under);
+            common::avatar(ui, app.images, front, second, *second_url, 9.0, fade, under);
+        }
+    }
 }
 
 // friends.css `.dm-nav`: `padding: 8px 8px 4px`, `gap: 2px` and a 1px
@@ -600,7 +674,7 @@ mod tests {
             name: "Lena",
             channels: &channels,
         };
-        second_line(dm, &reader, preview)
+        second_line(&dm.clone().into(), &reader, preview)
     }
 
     fn message(own: bool, text: &str) -> SecondLine {

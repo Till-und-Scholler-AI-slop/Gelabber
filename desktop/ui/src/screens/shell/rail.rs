@@ -325,17 +325,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         let unread: Vec<(Uuid, String, Option<String>, i64)> = s
             .rail_dms(now, RAIL_DMS_MAX)
             .into_iter()
-            .map(|(dm, count)| {
-                (
-                    dm.id,
-                    dm.peer.shown_name().to_owned(),
-                    dm.peer.avatar_url.clone(),
-                    count,
-                )
+            .filter_map(|(dm, count)| {
+                let (name, avatar) = s.conversation_face(dm.id())?;
+                Some((dm.id(), name, avatar, count))
             })
             .collect();
         let on_rail: Vec<Uuid> = unread.iter().map(|(id, ..)| *id).collect();
-        let last = memory.dm.filter(|id| s.dm(*id).is_some());
+        let last = memory.dm.filter(|id| s.is_conversation(*id));
         (
             unread,
             s.dms_badge(now, &on_rail),

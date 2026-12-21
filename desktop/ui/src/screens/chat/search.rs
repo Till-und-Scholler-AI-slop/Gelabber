@@ -222,7 +222,11 @@ fn place_name(client: &Client, channels: &mentions::Channels, channel: Uuid) -> 
     match channels.get(&channel) {
         Some(tag) if tag.voice => Some(tag.name.clone()),
         Some(tag) => Some(format!("#{}", tag.name)),
-        None => client.with_state(|s| Some(format!("@{}", s.dm(channel)?.peer.shown_name()))),
+        None => client.with_state(|s| match s.group(channel) {
+            // A group goes by its name (GEL-311).
+            Some(group) => Some(s.group_label(group)),
+            None => Some(format!("@{}", s.dm(channel)?.peer.shown_name())),
+        }),
     }
 }
 

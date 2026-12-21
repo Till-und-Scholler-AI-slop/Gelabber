@@ -19,7 +19,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let (loaded, dms, user, bootstrap) = app.client.with_state(|s| {
         (
             s.dms_loaded,
-            s.dms.iter().map(|d| d.id).collect::<Vec<_>>(),
+            s.dms
+                .iter()
+                .map(gelabber_client::Conversation::id)
+                .collect::<Vec<_>>(),
             s.me().map(|m| m.id),
             s.op("bootstrap").cloned(),
         )

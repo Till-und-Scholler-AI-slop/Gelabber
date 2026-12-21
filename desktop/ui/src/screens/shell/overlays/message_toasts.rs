@@ -809,7 +809,8 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
         if message.author.id == me {
             return None;
         }
-        let dm = s.dm(channel);
+        // A DM or a group (GEL-311): a conversation outside servers.
+        let dm = s.conversation_people(channel);
         let (level, muted, suppress_everyone) = match s.read.get(&channel) {
             Some(row) => (row.level, row.is_muted(at), row.suppress_everyone),
             None => {
@@ -849,18 +850,24 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             return None;
         }
         let mut voice_chat = false;
-        let (label, names) = match dm {
-            Some(dm) => (
-                // The author already names a DM: the place says what it is.
-                chat::toast_direct_message().to_owned(),
-                HashMap::from([
-                    (
-                        me.to_string(),
-                        s.me().map(|m| m.name.clone()).unwrap_or_default(),
-                    ),
-                    (dm.peer.id.to_string(), dm.peer.shown_name().to_owned()),
-                ]),
-            ),
+        let (label, names) = match &dm {
+            Some(people) => {
+                let mut names: HashMap<String, String> = people
+                    .iter()
+                    .map(|(id, name)| (id.to_string(), name.clone()))
+                    .collect();
+                names.insert(
+                    me.to_string(),
+                    s.me().map(|m| m.name.clone()).unwrap_or_default(),
+                );
+                // The author already names a DM: the place says what it
+                // is; a group's is its name.
+                let label = match s.group(channel) {
+                    Some(group) => s.group_label(group),
+                    None => chat::toast_direct_message().to_owned(),
+                };
+                (label, names)
+            }
             None => {
                 let detail = s.detail(server);
                 let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));

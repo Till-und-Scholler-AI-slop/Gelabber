@@ -234,9 +234,11 @@ fn person(
     use crate::screens::shell::row_menu::{self, Owner};
     // A deleted account has no profile and no menu, also where a mention
     // still names it (a DM's peer).
-    let deleted = app
-        .client
-        .with_state(|s| s.dms.iter().any(|d| d.peer.id == user && d.peer.deleted));
+    let deleted = app.client.with_state(|s| {
+        s.conversation_peers()
+            .iter()
+            .any(|p| p.id == user && p.deleted)
+    });
     if deleted {
         return;
     }

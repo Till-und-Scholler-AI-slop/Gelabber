@@ -1228,12 +1228,48 @@ impl Http {
 
     // --------------------------------------------------------------- DMs
 
-    pub async fn dms(&self) -> Result<Vec<DirectMessage>> {
+    /// DMs and groups (GEL-311); an entry of a kind this app does not
+    /// know is left out.
+    pub async fn dms(&self) -> Result<Vec<Conversation>> {
         self.get("/dms").await.map(|Lenient(v)| v)
     }
 
-    pub async fn dm(&self, id: Uuid) -> Result<DirectMessage> {
+    pub async fn dm(&self, id: Uuid) -> Result<Conversation> {
         self.get(&format!("/dms/{id}")).await
+    }
+
+    /// A group with `users`, 2 to 9 friends (GEL-311); `name` empty is
+    /// none. `403 group_member_refused` names the first person refused.
+    pub async fn create_group(&self, users: &[Uuid], name: Option<&str>) -> Result<Group> {
+        self.send(
+            Method::POST,
+            "/dms/groups",
+            &json!({"user_ids": users, "name": name}),
+        )
+        .await
+    }
+
+    /// Any member names the group, or with `None` removes its name.
+    pub async fn rename_group(&self, id: Uuid, name: Option<&str>) -> Result<Group> {
+        self.send(Method::PATCH, &format!("/dms/{id}"), &json!({"name": name}))
+            .await
+    }
+
+    /// Any member adds friends who are not members yet; `409 group_full`
+    /// past ten members.
+    pub async fn add_group_members(&self, id: Uuid, users: &[Uuid]) -> Result<Group> {
+        self.send(
+            Method::POST,
+            &format!("/dms/{id}/members"),
+            &json!({"user_ids": users}),
+        )
+        .await
+    }
+
+    /// The user leaves the group; the last one to leave ends it.
+    pub async fn leave_group(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/dms/{id}/members/me"))
+            .await
     }
 
     /// Idempotent per pair.
@@ -1258,7 +1294,7 @@ impl Http {
     }
 
     /// Pins the DM to the top of the user's list, or unpins it (GEL-282).
-    pub async fn pin_dm(&self, id: Uuid, pinned: bool) -> Result<DirectMessage> {
+    pub async fn pin_dm(&self, id: Uuid, pinned: bool) -> Result<Conversation> {
         let method = if pinned { Method::PUT } else { Method::DELETE };
         self.send_empty(method, &format!("/dms/{id}/pin")).await
     }
@@ -2965,10 +3001,10 @@ mod tests {
         runtime.block_on(async {
             let pinned = http.pin_dm(dm, true).await.unwrap();
             assert_eq!(
-                pinned.pinned_at.unwrap().to_rfc3339(),
+                pinned.pinned_at().unwrap().to_rfc3339(),
                 "2026-12-21T08:00:00+00:00"
             );
-            assert_eq!(http.pin_dm(dm, false).await.unwrap().pinned_at, None);
+            assert_eq!(http.pin_dm(dm, false).await.unwrap().pinned_at(), None);
             http.close_dm(dm).await.unwrap();
         });
         let seen: Vec<String> = seen

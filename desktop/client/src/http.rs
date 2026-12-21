@@ -176,6 +176,20 @@ impl ApiError {
         }
     }
 
+    /// What to tell the user: the server's own message where it names the
+    /// person it is about (`group_member_refused`, GEL-311), else
+    /// [`Self::text`].
+    pub fn said(&self) -> &str {
+        match self {
+            Self::Api { code, message, .. }
+                if code == "group_member_refused" && !message.trim().is_empty() =>
+            {
+                message
+            }
+            _ => self.text(),
+        }
+    }
+
     /// The per-field codes, e.g. `{"email": "invalid"}`.
     pub fn field(&self, name: &str) -> Option<&str> {
         match self {
@@ -254,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 67] = [
+const KNOWN_CODES: [&str; 69] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -294,6 +308,8 @@ const KNOWN_CODES: [&str; 67] = [
     "account_deactivated",
     "user_deactivated",
     "peer_deleted",
+    "group_member_refused",
+    "group_full",
     "server_blocked",
     "join_request_required",
     "join_request_declined",
@@ -365,6 +381,8 @@ pub fn error_message(code: &str) -> &'static str {
         "account_deactivated" => auth::error_account_deactivated(),
         "user_deactivated" => auth::error_user_deactivated(),
         "peer_deleted" => auth::error_peer_deleted(),
+        "group_member_refused" => auth::error_group_member_refused(),
+        "group_full" => auth::error_group_full(),
         "server_blocked" => auth::error_server_blocked(),
         "timed_out" => auth::error_timed_out(),
         "waiting_period" => auth::error_waiting_period(),
@@ -501,6 +519,12 @@ pub const USER_AGENT: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSIO
 pub const USER_AGENT: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION"), " (linux)");
 
 /// `Accept-Language` for the interface's language right now.
+/// What this app knows that a server of the previous minor version did
+/// not (GEL-311): `X-Gelabber-Knows` on every `/api` request and `knows`
+/// on the `/ws` URL. Without `groups` a v0.28 server leaves groups out of
+/// every answer (remove in v0.29).
+pub const KNOWS: &str = "groups";
+
 fn accept_language() -> &'static str {
     match gelabber_i18n::get() {
         gelabber_i18n::Locale::De => "de-DE,de;q=0.9",
@@ -550,6 +574,7 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
+        headers.insert("X-Gelabber-Knows", header::HeaderValue::from_static(KNOWS));
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
             .cookie_provider(Arc::new(Cookies {
@@ -1831,6 +1856,22 @@ mod tests {
         (format!("http://{addr}"), seen)
     }
 
+    /// A v0.28 server shows groups only to an app that says it knows them
+    /// (GEL-311): every `/api` request says so.
+    #[test]
+    fn every_api_request_says_the_app_knows_groups() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (url, seen) = serve(|_| {
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".to_vec()
+        });
+        let http = Http::new(&url).unwrap();
+        runtime
+            .block_on(http.get::<serde_json::Value>("/dms"))
+            .unwrap();
+        let head = seen.lock()[0].to_ascii_lowercase();
+        assert!(head.contains("\r\nx-gelabber-knows: groups\r\n"), "{head}");
+    }
+
     /// The session answer names the server's version (GEL-283); a server
     /// from before v0.15 names none, and none is made up.
     #[test]
@@ -2387,6 +2428,23 @@ mod tests {
             assert_eq!(api(code).code(), code);
             assert_eq!(api(code).text(), "Dieses Konto ist deaktiviert.");
         }
+        // GEL-311: a refused person is named in the server's own words.
+        let refused = ApiError::Api {
+            status: 403,
+            code: "group_member_refused".into(),
+            message: "Anna kann nicht hinzugefügt werden.".into(),
+            fields: serde_json::Value::Null,
+            retry_after: None,
+            request_id: None,
+            scope: None,
+            limit: None,
+            measure: None,
+        };
+        assert_eq!(refused.said(), "Anna kann nicht hinzugefügt werden.");
+        assert_eq!(
+            api("group_full").said(),
+            "Eine Gruppe hat höchstens zehn Mitglieder."
+        );
         // GEL-291: writing into the DM of a deleted account.
         assert_eq!(api("peer_deleted").code(), "peer_deleted");
         assert_eq!(api("peer_deleted").text(), "Dieses Konto wurde gelöscht.");

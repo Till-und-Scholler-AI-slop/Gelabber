@@ -96,7 +96,7 @@ fn seeded_workspace_loads_like_the_web() {
         assert_eq!(&names[..2], ["Wohnzimmer", "Spieleabend"]);
         assert_eq!(s.servers[1].id, fx.servers.evening.id);
         assert_eq!(s.dms.len(), 1);
-        assert_eq!(s.dms[0].peer.id, fx.users["jonas"].id);
+        assert!(s.dms[0].is_dm_with(fx.users["jonas"].id));
         assert!(s.themes.is_some() && s.notification_privacy.is_some());
         // musik has one unread message from Jonas: a dot, no number.
         let musik = fx.servers.home.channels["musik"];

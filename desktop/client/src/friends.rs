@@ -176,7 +176,7 @@ impl Client {
                 if let Some(list) = &mut s.dm_requests {
                     list.retain(|d| d.id != channel);
                 }
-                s.dms.retain(|d| d.id != channel);
+                s.dms.retain(|d| d.id() != channel);
                 confirm
                     .then(|| Notice::Info(gelabber_i18n::friends::requests_declined().to_owned()))
             },

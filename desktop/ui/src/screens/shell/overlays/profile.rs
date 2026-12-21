@@ -645,7 +645,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                         Some(OpState::Pending)
                     )
                 }),
-            dm: s.dms.iter().find(|x| x.peer.id == m.user_id).map(|x| x.id),
+            dm: s.dm_with(m.user_id).map(|x| x.id),
         })
     });
     // Gone from the detail (kicked, left): the dialog closes.
@@ -939,7 +939,7 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
                 .iter()
                 .find(|f| f.user.id == d.user)
         };
-        let (known, status) = match s.dms.iter().find(|x| x.peer.id == d.user) {
+        let (known, status) = match s.dm_with(d.user) {
             Some(dm) => (
                 CardPerson {
                     name: dm.peer.name.clone(),

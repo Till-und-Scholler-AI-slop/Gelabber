@@ -44,11 +44,9 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             Some(format!("#{} · {}", channel.name, detail.server.name))
         }
         Route::Dm(id) => state
-            .dms
-            .iter()
-            .chain(state.dm_requests.iter().flatten())
-            .find(|d| d.id == *id)
-            .map(|d| d.peer.shown_name().to_owned()),
+            .dm(*id)
+            .map(|d| d.peer.shown_name().to_owned())
+            .or_else(|| state.group(*id).map(|g| state.group_label(g))),
         Route::OperatorMessages => state
             .operator_messages
             .as_ref()
@@ -197,7 +195,7 @@ mod tests {
             "peer": { "id": Uuid::from_u128(4), "name": "Anna", "avatar_url": null },
         }))
         .unwrap();
-        state.dms.push(conversation);
+        state.dms.push(conversation.into());
 
         let unread = tray::Unread {
             count: 3,
