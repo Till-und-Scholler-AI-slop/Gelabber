@@ -20,7 +20,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    Message, MessageRow, MessagingChannel, lock_access, message_for, persist_event,
+    Message, MessageRow, MessagingChannel, forwards, lock_access, message_for, persist_event,
     tokens::{Token, token_at},
 };
 use crate::{
@@ -32,6 +32,7 @@ use crate::{
         protocol::{ReactionNotice, UserFrame},
     },
     i18n::Locale,
+    knows::Knows,
     servers::{
         audit::{self, Action, Entry},
         emoji,
@@ -159,37 +160,50 @@ pub(super) fn router() -> Router<AppState> {
 async fn add(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
-    mutate(&state, id, user.id, &emoji, true).await.map(Json)
+    let message = mutate(&state, id, user.id, &emoji, true).await?;
+    Ok(told(message, knows))
 }
 async fn remove(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
-    mutate(&state, id, user.id, &emoji, false).await.map(Json)
+    let message = mutate(&state, id, user.id, &emoji, false).await?;
+    Ok(told(message, knows))
 }
 
 async fn remove_one(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String, Uuid)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji, of)) = path.map_err(|_| ApiError::NotFound)?;
-    moderate(&state, id, user.id, &emoji, Some(of))
-        .await
-        .map(Json)
+    let message = moderate(&state, id, user.id, &emoji, Some(of)).await?;
+    Ok(told(message, knows))
 }
 async fn remove_all(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
-    moderate(&state, id, user.id, &emoji, None).await.map(Json)
+    let message = moderate(&state, id, user.id, &emoji, None).await?;
+    Ok(told(message, knows))
+}
+
+/// The answer with the message as the caller's client is told it
+/// ([`forwards::tell`]).
+fn told(mut message: Message, knows: Knows) -> Json<Message> {
+    forwards::tell([&mut message], knows);
+    Json(message)
 }
 
 async fn mutate(

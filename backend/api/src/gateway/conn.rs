@@ -895,8 +895,13 @@ async fn subscribe(
             if !forwards.is_empty() {
                 let origins =
                     crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
+                let knows = state.gateway.knows(conn).await;
                 for frame in &mut frames {
-                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
+                    if let Some(origin) = frame
+                        .forward()
+                        .and_then(|id| origins.get(&id))
+                        .filter(|origin| origin.told_to(knows))
+                    {
                         frame.set_origin(origin);
                     }
                 }
@@ -1274,6 +1279,7 @@ async fn deliver(
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?
                     .get(&id)
+                && origin.told_to(state.gateway.knows(conn).await)
             {
                 frame.set_origin(origin);
                 json = to_json(&frame)?;

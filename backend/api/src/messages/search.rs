@@ -15,7 +15,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    Bound, Message, MessagePage, MessageRow, messaging_channel,
+    Bound, Message, MessagePage, MessageRow, forwards, messaging_channel,
     replies::{self, Reader},
     resolve_bound,
     search_words::Words,
@@ -204,11 +204,13 @@ async fn in_channel(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let reader = access.reader(user.id);
-    across(&state.db, &[channel_id], &[], params.checked()?, reader).await
+    let page = across(&state.db, &[channel_id], &[], params.checked()?, reader).await?;
+    Ok(told(page, knows))
 }
 
 /// Every channel of the server the caller sees, the chats of its voice
@@ -217,6 +219,7 @@ async fn in_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
@@ -231,7 +234,8 @@ async fn in_server(
         id: user.id,
         from: member.history_from(),
     };
-    across(&state.db, &channels, &[], params.checked()?, reader).await
+    let page = across(&state.db, &channels, &[], params.checked()?, reader).await?;
+    Ok(told(page, knows))
 }
 
 /// The caller's DMs as their list shows them: a request someone sent them is
@@ -264,7 +268,14 @@ async fn in_dms(
         id: user.id,
         from: None,
     };
-    across(&state.db, &channels, &joined, params.checked()?, reader).await
+    let page = across(&state.db, &channels, &joined, params.checked()?, reader).await?;
+    Ok(told(page, knows))
+}
+
+/// The hits as the caller's client is told them ([`forwards::tell`]).
+fn told(mut page: Json<SearchPage>, knows: Knows) -> Json<SearchPage> {
+    forwards::tell(&mut page.page.messages, knows);
+    page
 }
 
 /// The newest messages of `channel` before `before` with a link in the text

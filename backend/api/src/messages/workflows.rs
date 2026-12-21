@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use super::{Message, MessageRow, messaging_channel, written_from};
+use super::{Message, MessageRow, forwards, messaging_channel, written_from};
 use crate::{
     attachments,
     auth::session::{CurrentSession, CurrentUser},
@@ -746,6 +746,7 @@ async fn context(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Ids(channel_id, message_id): Ids,
+    knows: Knows,
 ) -> Result<Json<MessageContext>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     // Without `read_history` the target and what is around it start at the
@@ -785,6 +786,7 @@ async fn context(
     attachments::for_messages(&state.db, &mut messages).await?;
     super::replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
     crate::previews::for_messages(&state.db, &mut messages).await?;
+    forwards::tell(&mut messages, knows);
     Ok(Json(MessageContext {
         target_id: message_id,
         messages,

@@ -1457,7 +1457,8 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let group = id_of(&created.body);
-    post(&mut ada, &group, json!({ "content": "Heute?" })).await;
+    let asked = id_of(&post(&mut ada, &group, json!({ "content": "Heute?" })).await);
+    post(&mut ada, &group, json!({ "forward_of": asked })).await;
     post(&mut bob, &group, json!({ "content": "Gern" })).await;
     let left = bob
         .send_with(
@@ -1485,7 +1486,13 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
         .collect();
     members.sort_unstable();
     assert_eq!(members, ["Ada", "Cara"]);
-    assert_eq!(file["messages"].as_array().unwrap().len(), 1, "{file}");
+    assert_eq!(file["messages"].as_array().unwrap().len(), 2, "{file}");
+    // Where the original is, as the API tells a client (GEL-710).
+    assert_eq!(
+        file["messages"][1]["forward"]["origin"],
+        json!({ "channel_id": group, "message_id": asked }),
+        "{file}"
+    );
 
     request(&mut bob).await;
     assert_eq!(built(&state, uuid(bob.user_id())).await, "ready");
