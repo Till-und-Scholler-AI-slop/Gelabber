@@ -96,6 +96,7 @@ vi.mock("../servers/queries.ts", () => {
     useKickMember: mutation,
     useTimeoutMember: mutation,
     useLiftTimeout: mutation,
+    useResetNickname: mutation,
     useKickMembers: mutation,
     useRevokeAllInvites: mutation,
     useSetRoleMembers: mutation,

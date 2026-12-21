@@ -22,8 +22,9 @@ export type MentionMember = {
   /** For the suggestions: what tells two people of one name apart. */
   username?: string;
   avatar_url?: string | null;
-  /** The viewer's nickname for them (GEL-313): the suggestions find them
-   * by it too, and still insert `name`. */
+  /** The name the viewer sees for them where it is not `name`: their
+   * nickname for them (GEL-313) or, in a server, theirs there (GEL-91).
+   * The suggestions find them by it too, and still insert `name`. */
   nickname?: string;
 };
 /** A channel a `#name` can name. */
@@ -467,21 +468,22 @@ export type Suggestion =
       avatar_url: string | null;
       /** Only where another member has the same name. */
       username?: string;
-      /** The viewer's nickname for them. */
+      /** The name the viewer sees for them, where it is not `name`. */
       nickname?: string;
     }
   | { kind: "role"; id: string; name: string; color: RoleColor }
   | { kind: "everyone" | "here" };
 
 /** Names that start with the query first, then those that contain it. A
- * nickname counts as a name. */
-export function matching<T extends { name: string; nickname?: string }>(
-  query: string,
-  list: readonly T[],
-): T[] {
+ * nickname and a username count as a name. */
+export function matching<
+  T extends { name: string; nickname?: string; username?: string },
+>(query: string, list: readonly T[]): T[] {
   const q = query.toLocaleLowerCase();
   const names = (m: T) =>
-    [m.name, m.nickname ?? ""].map((name) => name.toLocaleLowerCase());
+    [m.name, m.nickname ?? "", m.username ?? ""].map((name) =>
+      name.toLocaleLowerCase(),
+    );
   const starts = list.filter((m) =>
     names(m).some((name) => name.startsWith(q)),
   );

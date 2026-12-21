@@ -213,6 +213,8 @@ export const shell = defineCatalog(
     "serverMenu.mutedNote": "(stummgeschaltet)",
     "serverMenu.label": "Menü für {name}",
     "serverMenu.invite": "Leute einladen",
+    // The user's own name in the server (GEL-91).
+    "serverMenu.editProfile": "Serverprofil bearbeiten",
     "serverMenu.createChannel": "Kanal erstellen",
     "serverMenu.createCategory": "Kategorie erstellen",
     "serverMenu.settings": "Servereinstellungen",
@@ -582,6 +584,7 @@ export const shell = defineCatalog(
     "serverMenu.mutedNote": "(muted)",
     "serverMenu.label": "Menu for {name}",
     "serverMenu.invite": "Invite people",
+    "serverMenu.editProfile": "Edit server profile",
     "serverMenu.createChannel": "Create channel",
     "serverMenu.createCategory": "Create category",
     "serverMenu.settings": "Server settings",

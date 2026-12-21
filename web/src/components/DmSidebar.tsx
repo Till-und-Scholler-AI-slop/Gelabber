@@ -54,7 +54,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { usePendingRequests } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonEntries } from "../people/usePersonEntries.ts";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 
@@ -227,12 +227,12 @@ function DmList({
  *  group. */
 function DmRowTyping({ dm }: { dm: Conversation }) {
   const { ids, style } = useTypists(dm.id);
-  const nameOf = useDisplayName();
+  const shown = useShownPerson();
   if (ids.length === 0) return null;
   const people = dm.kind === "dm" ? [dm.peer] : dm.members;
   const names = ids.flatMap((id) => {
     const person = people.find((one) => one.id === id);
-    return person ? [nameOf(person)] : [];
+    return person ? [shown(person).name] : [];
   });
   return (
     <span className="dm-row-typing">

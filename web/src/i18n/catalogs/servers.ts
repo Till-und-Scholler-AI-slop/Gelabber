@@ -221,6 +221,19 @@ export const servers = defineCatalog(
     "member.timeoutLifted": "Auszeit von {name} aufgehoben",
     "error.timeoutNotGiven": "Auszeit nicht gegeben.",
     "error.timeoutNotLifted": "Auszeit nicht aufgehoben.",
+    // The name the user goes by in one server (GEL-91).
+    "serverProfile.title": "Serverprofil bearbeiten",
+    "serverProfile.label": "Spitzname",
+    "serverProfile.hint":
+      "Nur auf diesem Server. Leer lassen, um deinen Kontonamen zu zeigen.",
+    "serverProfile.saving": "Speichert…",
+    "serverProfile.tooLong": "Höchstens 64 Zeichen.",
+    "serverProfile.invalid": "Der Spitzname enthält Steuerzeichen.",
+    "serverProfile.reserved":
+      "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
+    // A moderator cleared a member's name in the server (GEL-91).
+    "member.nicknameReset": "Spitzname von {name} zurückgesetzt",
+    "error.nicknameNotReset": "Spitzname nicht zurückgesetzt.",
     "member.pruned": {
       one: "1 Mitglied entfernt",
       other: "{count} Mitglieder entfernt",
@@ -426,6 +439,17 @@ export const servers = defineCatalog(
     "member.timeoutLifted": "{name}’s timeout lifted",
     "error.timeoutNotGiven": "Timeout not given.",
     "error.timeoutNotLifted": "Timeout not lifted.",
+    "serverProfile.title": "Edit server profile",
+    "serverProfile.label": "Nickname",
+    "serverProfile.hint":
+      "Only on this server. Leave it empty to show your account name.",
+    "serverProfile.saving": "Saving…",
+    "serverProfile.tooLong": "64 characters at most.",
+    "serverProfile.invalid": "The nickname contains control characters.",
+    "serverProfile.reserved":
+      "Names ending in “(Operator)” are reserved for the operators.",
+    "member.nicknameReset": "{name}’s nickname reset",
+    "error.nicknameNotReset": "Nickname not reset.",
     "member.pruned": {
       one: "1 member removed",
       other: "{count} members removed",

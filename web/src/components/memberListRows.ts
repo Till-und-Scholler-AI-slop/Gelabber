@@ -27,13 +27,14 @@ type Groupable = Pick<Member, "user_id" | "name" | "role_ids">;
  * The member list's groups (GEL-321): first the roles shown apart, by
  * rank, each with the online and idle members whose highest such role it
  * is; then Online, Abwesend and Offline with everyone else. Do not disturb
- * (#590) counts as online. Members are by name within a group; empty
- * groups are left out.
+ * (#590) counts as online. Members are by the name the list shows
+ * (`nameOf`, GEL-91) within a group; empty groups are left out.
  */
 export function groupMembers<T extends Groupable>(
   members: readonly T[],
   statusOf: (userId: string) => PresenceStatus,
   server: Pick<ServerDetail, "roles">,
+  nameOf: (member: T) => string = (member) => member.name,
 ): MemberGroup<T>[] {
   const byRole = new Map<string, Listed<T>[]>();
   const byPresence: Record<PresenceGroup, Listed<T>[]> = {
@@ -62,7 +63,9 @@ export function groupMembers<T extends Groupable>(
     })),
   ];
   for (const group of groups)
-    group.members.sort((a, b) => compareNames(a.member.name, b.member.name));
+    group.members.sort((a, b) =>
+      compareNames(nameOf(a.member), nameOf(b.member)),
+    );
   return groups.filter((group) => group.members.length > 0);
 }
 

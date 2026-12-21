@@ -21,6 +21,7 @@ vi.mock("../servers/queries.ts", () => ({
   useBanMember: () => ({ isPending: fixture.banPending, mutate: fixture.ban }),
   useTimeoutMember: () => ({ isPending: false, mutate: vi.fn() }),
   useLiftTimeout: () => ({ isPending: false, mutate: vi.fn() }),
+  useResetNickname: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
 import { MemberActions } from "./MemberActions.tsx";
@@ -117,6 +118,31 @@ describe("member actions", () => {
     expect(render("2000-01-01T00:00:00Z")).not.toContain("Auszeit aufheben");
     expect(render(null)).not.toContain("Auszeit aufheben");
     expect(button(render(null), "Auszeit …")).not.toContain(DISABLED);
+  });
+
+  it("offers to reset a nickname only where the member has one (GEL-91)", () => {
+    const render = (nickname: string | null | undefined) =>
+      renderToStaticMarkup(
+        <MemberActions server={server} member={member({ nickname })} />,
+      );
+    expect(button(render("Jo"), "Spitznamen zurücksetzen")).not.toContain(
+      DISABLED,
+    );
+    expect(render(null)).not.toContain("Spitznamen zurücksetzen");
+    expect(render(undefined)).not.toContain("Spitznamen zurücksetzen");
+  });
+
+  it("offers no nickname reset to whom may not moderate the member (GEL-91)", () => {
+    const render = (s: typeof server, m: Member) =>
+      renderToStaticMarkup(<MemberActions server={s} member={m} />);
+    const named = (overrides: Partial<Member>) =>
+      member({ nickname: "Jo", ...overrides });
+    // Oneself (the PATCH of one's own profile clears it), the owner, a
+    // higher rank, and without moderate_members.
+    expect(render(server, named({ user_id: "self" }))).toBe("");
+    expect(render(server, named({ role: "owner" }))).toBe("");
+    expect(render(server, named({ role_ids: ["r-admin"] }))).toBe("");
+    expect(render({ ...server, permissions: [] }, named({}))).toBe("");
   });
 
   it("shows nothing for the owner, oneself or without moderate_members", () => {

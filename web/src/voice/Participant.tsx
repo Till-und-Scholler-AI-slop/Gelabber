@@ -35,7 +35,7 @@ import {
 } from "./ParticipantModeration.tsx";
 import { createLongPress } from "./stage.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import {
   usePersonEntries,
   type MenuPerson,
@@ -129,9 +129,9 @@ export function Participant({
   // Someone who leaves mid-press opens nothing.
   useEffect(() => press.up, [press]);
   // The viewer's nickname for them, if any (GEL-313).
-  const shown = useDisplayName();
+  const shown = useShownPerson();
   const name = member
-    ? shown({ id, name: member.name })
+    ? shown({ id, name: member.name }).name
     : self
       ? fallbackName
       : t("people.member");

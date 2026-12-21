@@ -35,7 +35,7 @@ import {
   applyGatewayEvent,
   attachRealtimeRecovery,
   cachedServerName,
-  changedProfile,
+  changedMember,
   deletedChannel,
   isAccessChange,
   isOwnerChange,
@@ -2071,10 +2071,33 @@ describe("live profile changes (GEL-278)", () => {
   it("reads the profile a member's change carries, and nothing else", () => {
     // A decoration this client does not know shows as none.
     expect(
-      changedProfile(changed(profile({ avatar_decoration: "sparkles" }))),
+      changedMember(changed(profile({ avatar_decoration: "sparkles" })))
+        ?.profile,
     ).toMatchObject({ user_id: "user-b", avatar_decoration: null });
-    expect(changedProfile(changed(profile(), { c: "channel" }))).toBeNull();
-    expect(changedProfile(changed(profile(), { t: "c" }))).toBeNull();
-    expect(changedProfile(changed(profile(), { d: { k: "a" } }))).toBeNull();
+    expect(changedMember(changed(profile(), { c: "channel" }))).toBeNull();
+    expect(changedMember(changed(profile(), { t: "c" }))).toBeNull();
+    expect(changedMember(changed(profile(), { d: { k: "a" } }))).toBeNull();
+  });
+
+  it('shows a member\'s nickname in that server alone on {"k":"m"}, and clears it on a frame without one (GEL-91)', () => {
+    const queryClient = seeded();
+    const bea = (server: string) =>
+      members(queryClient, server)?.find((row) => row.user_id === "user-b");
+    const named = (nickname: unknown) =>
+      changed(profile(), { d: { k: "m", profile: profile(), nickname } });
+
+    applyGatewayEvent(queryClient, "user-a", 1, named("Bienchen"));
+    expect([bea("s1")?.nickname, bea("s2")?.nickname ?? null]).toEqual([
+      "Bienchen",
+      null,
+    ]);
+    expect(bea("s1")).toMatchObject({ name: "Bea Neu", role_ids: ["r1"] });
+
+    applyGatewayEvent(queryClient, "user-a", 1, changed());
+    expect(bea("s1")?.nickname).toBeNull();
+
+    applyGatewayEvent(queryClient, "user-a", 1, named("Bienchen"));
+    applyGatewayEvent(queryClient, "user-a", 1, named(null));
+    expect(bea("s1")?.nickname).toBeNull();
   });
 });

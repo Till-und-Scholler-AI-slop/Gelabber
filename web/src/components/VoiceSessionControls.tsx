@@ -66,6 +66,8 @@ import {
 } from "../voice/callBar.ts";
 import { closeLiveHint, OWN_LIVE } from "../voice/liveCauses.ts";
 import { dismissSilentMic, useSilentMic } from "../voice/silentMic.ts";
+import { InServer } from "../people/InServer.tsx";
+import { useShownPerson } from "../people/shownPerson.ts";
 import "../voice/room.css";
 
 /** Active sessions stay controllable independently of the currently open
@@ -161,11 +163,14 @@ export function VoiceSessionControls() {
             className={`voice-session-call${voice.connection === "failed" ? " is-failed" : ""}`}
           >
             <CallStatus voice={voice} server={server} joined={joined} />
-            <CallPeople
-              server={server}
-              serverId={joined.serverId}
-              channelId={joined.channelId}
-            />
+            {/* The call's server names its people, wherever the user is. */}
+            <InServer server={server ?? NO_SERVER}>
+              <CallPeople
+                server={server}
+                serverId={joined.serverId}
+                channelId={joined.channelId}
+              />
+            </InServer>
             <VoiceControls
               canLive={can(server, "go_live")}
               streamSound={streamSound}
@@ -517,6 +522,8 @@ function LostCallDetails() {
 }
 
 const SHOWN_PEOPLE = 3;
+/** A call's server not loaded yet: nobody's nickname. */
+const NO_SERVER = { members: [] };
 
 /** Who is in the call, at a glance: whoever speaks is always among the
  * avatars shown, the rest keep their alphabetical place. Pressing them
@@ -539,6 +546,7 @@ function CallPeople({
     (s) => s.byServer[serverId] ?? EMPTY_OCCUPANCY,
   );
   const speaking = useSpeakingUsers(serverId, channelId);
+  const shownPerson = useShownPerson();
   const members = new Map(
     (server?.members ?? []).map((member) => [member.user_id, member]),
   );
@@ -549,9 +557,11 @@ function CallPeople({
         id === self
           ? showsMuted(voice) || voice.deafened
           : flags.muted || flags.deafened;
+      const account = members.get(id)?.name ?? t("people.someone");
       return {
         id,
-        name: members.get(id)?.name ?? t("people.someone"),
+        name: shownPerson({ id, name: account }).name,
+        initials: account,
         url: members.get(id)?.avatar_url ?? null,
         speaking: speaking[id] === true && !silenced,
       };
@@ -582,7 +592,7 @@ function CallPeople({
         {shown.map((person) => (
           <Avatar
             key={person.id}
-            name={person.name}
+            name={person.initials}
             url={person.url}
             decorative
             className={person.speaking ? "is-speaking" : ""}
@@ -608,7 +618,7 @@ function CallPeople({
             <li key={person.id}>
               <div className="voice-call-person">
                 <Avatar
-                  name={person.name}
+                  name={person.initials}
                   url={person.url}
                   decorative
                   className={person.speaking ? "is-speaking" : ""}

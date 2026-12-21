@@ -19,7 +19,7 @@ import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { usePlaceTitle } from "../messages/unreadIndicators.ts";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 
@@ -34,7 +34,7 @@ export function GroupChat({
   const me = useSession((s) => s.user);
   const viewer = me?.id ?? "";
   const name = useConversationName()(group);
-  const nameOf = useDisplayName();
+  const shown = useShownPerson();
   const typing = useTypingInput(group.id, group.id, true);
   const [dialog, setDialog] = useState<"group" | "add" | null>(null);
   // A member's card, from their name in a message or the member list.
@@ -71,7 +71,7 @@ export function GroupChat({
   );
   const typists = group.members.map((member) => ({
     user_id: member.id,
-    name: nameOf(member),
+    name: shown(member).name,
   }));
   const wideSearch = useDmsWideSearch(dms, mentionable);
   const shownProfile =

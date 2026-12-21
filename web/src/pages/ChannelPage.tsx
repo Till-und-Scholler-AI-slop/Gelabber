@@ -30,6 +30,7 @@ import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
+import { InServer } from "../people/InServer.tsx";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { ChannelDialog } from "../components/ServerDialogs.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
@@ -148,35 +149,37 @@ export function ChannelPage() {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
-      {channel.kind === "voice" ? (
-        <VoiceChannel
-          key={channel.id}
-          server={server}
-          channel={channel}
-          name={name}
-          pill={pill}
-        />
-      ) : (
-        <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="relative min-h-0 flex-1">
-            <div
-              data-testid="message-pane"
-              className="absolute inset-0 flex min-h-0 flex-col"
-            >
-              <TextChat
-                server={server}
-                channel={channel}
-                title={title}
-                notice={<LiveHint server={server} />}
-                actions={<MemberPanelToggle />}
-              />
+    <InServer server={server}>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {channel.kind === "voice" ? (
+          <VoiceChannel
+            key={channel.id}
+            server={server}
+            channel={channel}
+            name={name}
+            pill={pill}
+          />
+        ) : (
+          <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="relative min-h-0 flex-1">
+              <div
+                data-testid="message-pane"
+                className="absolute inset-0 flex min-h-0 flex-col"
+              >
+                <TextChat
+                  server={server}
+                  channel={channel}
+                  title={title}
+                  notice={<LiveHint server={server} />}
+                  actions={<MemberPanelToggle />}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      )}
-      <MemberPanel server={server} channel={channel} />
-    </div>
+        )}
+        <MemberPanel server={server} channel={channel} />
+      </div>
+    </InServer>
   );
 }
 

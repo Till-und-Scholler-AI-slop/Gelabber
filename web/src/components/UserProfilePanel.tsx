@@ -49,7 +49,7 @@ export function UserProfilePanel({
     <div className="member-profile">
       <ProfileCardView
         person={person}
-        nickname={nickname}
+        shownName={nickname}
         presence={presence}
       />
       {query.isError && !card ? (

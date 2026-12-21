@@ -372,6 +372,9 @@ export const serverSettings = defineCatalog(
       "{actor} hat {user} eine Auszeit bis {until} gegeben",
     "audit.action.member.timeoutLift":
       "{actor} hat die Auszeit von {user} aufgehoben",
+    // A member's name in the server, cleared by a moderator (GEL-91).
+    "audit.action.member.nicknameReset":
+      "{actor} hat den Spitznamen von {user} zurückgesetzt",
     "audit.action.member.prune":
       "{actor} hat {user} wegen Inaktivität entfernt",
     "audit.action.member.voiceDisconnect":
@@ -442,6 +445,7 @@ export const serverSettings = defineCatalog(
     "audit.renamed.channel": "{actor} hat #{old} in #{new} umbenannt",
     "audit.renamed.server": "{actor} hat den Server {old} in {new} umbenannt",
     "audit.field.name": "Name",
+    "audit.field.nickname": "Spitzname",
     "audit.field.color": "Farbe",
     "audit.field.permissions": "Berechtigungen",
     "audit.field.basePermissions": "Berechtigungen von „Alle Mitglieder“",
@@ -903,6 +907,7 @@ export const serverSettings = defineCatalog(
     "audit.action.member.timeout":
       "{actor} gave {user} a timeout until {until}",
     "audit.action.member.timeoutLift": "{actor} lifted {user}’s timeout",
+    "audit.action.member.nicknameReset": "{actor} reset {user}’s nickname",
     "audit.action.member.prune": "{actor} removed {user} for inactivity",
     "audit.action.member.voiceDisconnect":
       "{actor} disconnected {user} from the voice channel {target}",
@@ -956,6 +961,7 @@ export const serverSettings = defineCatalog(
     "audit.renamed.channel": "{actor} renamed #{old} to #{new}",
     "audit.renamed.server": "{actor} renamed the server {old} to {new}",
     "audit.field.name": "Name",
+    "audit.field.nickname": "Nickname",
     "audit.field.color": "Colour",
     "audit.field.permissions": "Permissions",
     "audit.field.basePermissions": "Permissions of “All members”",

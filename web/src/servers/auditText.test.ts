@@ -135,6 +135,18 @@ describe("an audit entry's text", () => {
     );
   });
 
+  it("names whose nickname a moderator reset, and the one it was (GEL-91)", () => {
+    const reset = entry({
+      action: "member.nickname_reset",
+      user: bob,
+      changes: { nickname: { old: "Bobby", new: null } },
+    });
+    expect(auditText(reset)).toEqual({
+      sentence: "Ada hat den Spitznamen von Bob zurückgesetzt",
+      changes: ["Spitzname: Bobby → keine"],
+    });
+  });
+
   it("names the end of a timeout given and who lifted one", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 16, 9, 0));

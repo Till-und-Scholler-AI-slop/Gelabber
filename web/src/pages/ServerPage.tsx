@@ -4,6 +4,7 @@ import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { useServer } from "../servers/queries.ts";
+import { InServer } from "../people/InServer.tsx";
 import { CommunityOverview } from "./CommunityOverview.tsx";
 
 export function ServerPage() {
@@ -23,5 +24,9 @@ export function ServerPage() {
       <MainSkeleton kind="overview" />
     );
   }
-  return <CommunityOverview key={server.id} server={server} />;
+  return (
+    <InServer server={server}>
+      <CommunityOverview key={server.id} server={server} />
+    </InServer>
+  );
 }
