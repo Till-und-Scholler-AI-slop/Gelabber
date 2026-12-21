@@ -33,7 +33,7 @@ pub(crate) fn escape(ctx: &egui::Context) -> bool {
     !controls::asking(ctx)
         && !crate::widgets::modal::any_open(ctx)
         && !crate::widgets::popover::any_open(ctx)
-        && !super::media::recording_key(ctx)
+        && !super::shortcuts::recording_key(ctx)
         // `consume_key` would take Shift+Esc too.
         && ctx.input_mut(|i| {
             i.modifiers.is_none() && i.consume_key(Modifiers::NONE, Key::Escape)

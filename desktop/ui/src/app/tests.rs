@@ -533,7 +533,7 @@ fn the_push_to_talk_side_button_does_not_go_back_in_a_call() {
     let call = app.call().clone();
     prefs::update(&harness.ctx, |p| {
         p.voice_input = "ptt".into();
-        p.ptt_key = "Mouse4".into();
+        p.set_ptt_key("Mouse4", "Maustaste 4");
     });
     call.set_state(gelabber_call::CallState {
         status: gelabber_call::CallStatus::Connected,

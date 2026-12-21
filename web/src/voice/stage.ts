@@ -6,6 +6,8 @@
 
 import type { CSSProperties } from "react";
 
+import { pushToTalkTakes } from "./shortcuts.ts";
+
 export type StageKind = "live" | "camera";
 
 /** The stage's pictures in their order: a pinned one first, then the
@@ -414,6 +416,7 @@ export function kinoKey(
     | "defaultPrevented"
   > & { isComposing?: boolean },
   kino: boolean,
+  /** Push-to-talk's binding while it is on (shortcuts.ts). */
   pttKey: string | null,
 ): "toggle" | "leave" | null {
   if (
@@ -426,7 +429,7 @@ export function kinoKey(
   )
     return null;
   if (event.key === "Escape") return kino ? "leave" : null;
-  if (event.repeat || event.code === pttKey) return null;
+  if (event.repeat || pushToTalkTakes(pttKey, event)) return null;
   return event.key.toLowerCase() === "k" ? "toggle" : null;
 }
 

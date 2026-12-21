@@ -696,7 +696,7 @@ fn typed_only(
     raw: &[egui::Event],
     events: &[egui::Event],
     modifiers: egui::Modifiers,
-    ptt: Option<crate::screens::settings::media::WindowKey>,
+    ptt: Option<crate::shortcuts::WindowKey>,
 ) -> bool {
     use egui::Event;
     let keys = |events: &[Event]| -> Vec<Event> {
@@ -4141,8 +4141,7 @@ mod tests {
         let mut harness = page(&state, &members, 400.0, &covered, &sent);
         crate::screens::settings::prefs::update(&harness.ctx, |p| {
             p.voice_input = "ptt".into();
-            p.ptt_key = "KeyV".into();
-            p.ptt_key_label = "V".into();
+            p.set_ptt_key("KeyV", "V");
         });
         harness.run_steps(2);
         press(&mut harness, Some(egui::Key::V), egui::Modifiers::NONE, "v");

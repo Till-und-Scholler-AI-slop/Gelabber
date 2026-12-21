@@ -57,6 +57,7 @@ import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
 import { createMicrophoneSession, sentLevelMeter } from "./microphone.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
+import { pushToTalkBinding } from "./shortcuts.ts";
 import { useSilentMic } from "./silentMic.ts";
 import { useVoicePolicy } from "./voicePolicy.ts";
 import {
@@ -354,7 +355,7 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
  * the user's choice stays for the servers that do (GEL-84). */
 function InputModeChoice() {
   const t = useT(voiceSettings);
-  const pttKey = useMediaSettings((s) => s.pttKey);
+  const pttKey = useMediaSettings((s) => pushToTalkBinding(s.shortcuts));
   const patch = useMediaSettings((s) => s.patch);
   const policy = useVoicePolicy();
   return (

@@ -1,18 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useLocale } from "../i18n/locale.ts";
 import {
-  callShortcut,
-  callShortcutKeys,
-  callShortcutLabel,
-  callTip,
   clampReleaseDelay,
   configurePushToTalk,
   holdToTalk,
   onPushToTalkGate,
   onPushToTalkKey,
-  pushToTalkCode,
-  pushToTalkKeyLabel,
   pushToTalkOpen,
   resetPushToTalkForTests,
   usePushToTalk,
@@ -29,8 +22,20 @@ class FakeTextArea extends FakeElement {}
 let page: EventTarget;
 let gate: ReturnType<typeof vi.fn<() => void>>;
 
-function press(type: "keydown" | "keyup", code: string, target?: EventTarget) {
-  const event = Object.assign(new Event(type, { cancelable: true }), { code });
+type Modifiers = Partial<
+  Record<"ctrlKey" | "altKey" | "shiftKey" | "metaKey", boolean>
+>;
+
+function press(
+  type: "keydown" | "keyup",
+  code: string,
+  target?: EventTarget,
+  modifiers: Modifiers = {},
+) {
+  const event = Object.assign(new Event(type, { cancelable: true }), {
+    code,
+    ...modifiers,
+  });
   if (target) Object.defineProperty(event, "target", { value: target });
   page.dispatchEvent(event);
   return event;
@@ -192,31 +197,39 @@ describe("push-to-talk", () => {
     expect(pushToTalkOpen()).toBe(false);
   });
 
-  it("names keys for the settings", () => {
-    expect(pushToTalkKeyLabel("KeyV")).toBe("V");
-    expect(pushToTalkKeyLabel("Digit4")).toBe("4");
-    expect(pushToTalkKeyLabel("ControlLeft")).toBe("Control links");
-    expect(pushToTalkKeyLabel("Numpad0")).toBe("Num 0");
-    expect(pushToTalkKeyLabel("Mouse5")).toBe("Maustaste 5");
-    expect(pushToTalkCode({ code: "Escape" })).toBeNull();
-    expect(pushToTalkCode({ code: "F13" })).toBe("F13");
+  it("clamps the release delay", () => {
     expect(clampReleaseDelay(5000)).toBe(1000);
     expect(clampReleaseDelay(-1)).toBe(0);
     expect(clampReleaseDelay("x")).toBe(200);
   });
 
-  it("names keys and tips in English", () => {
-    useLocale.setState({ locale: "en" });
-    try {
-      expect(pushToTalkKeyLabel("ControlLeft")).toBe("Left Control");
-      expect(pushToTalkKeyLabel("ShiftRight")).toBe("Right Shift");
-      expect(pushToTalkKeyLabel("Space")).toBe("Space");
-      expect(pushToTalkKeyLabel("Mouse4")).toBe("Mouse button 4");
-      expect(callTip("mute", true).label).toBe("Unmute");
-      expect(callTip("deafen", false).label).toBe("Deafen");
-    } finally {
-      useLocale.setState({ locale: "de" });
-    }
+  it("holds a combination while its key is down with its modifiers, and lets go when its key comes up", () => {
+    configurePushToTalk({ key: "Control+KeyV", releaseDelay: 0 });
+    press("keydown", "KeyV");
+    expect(pushToTalkOpen()).toBe(false);
+    press("keydown", "KeyV", undefined, { altKey: true });
+    expect(pushToTalkOpen()).toBe(false);
+    // Strg and V, also in a text field: the combination types nothing.
+    press("keydown", "KeyV", new FakeTextArea(), { ctrlKey: true });
+    expect(pushToTalkOpen()).toBe(true);
+    // Released as soon as V comes up, with Strg still down.
+    press("keyup", "KeyV", undefined, { ctrlKey: true });
+    expect(pushToTalkOpen()).toBe(false);
+    // A key held while running with Umschalt holds too.
+    press("keydown", "KeyV", undefined, { ctrlKey: true, shiftKey: true });
+    expect(pushToTalkOpen()).toBe(true);
+    press("keyup", "KeyV");
+    expect(pushToTalkOpen()).toBe(false);
+  });
+
+  it("holds a modifier key bound alone", () => {
+    configurePushToTalk({ key: "ControlLeft", releaseDelay: 0 });
+    press("keydown", "ControlLeft", undefined, { ctrlKey: true });
+    expect(pushToTalkOpen()).toBe(true);
+    press("keyup", "ControlLeft");
+    expect(pushToTalkOpen()).toBe(false);
+    press("keydown", "ControlRight", undefined, { ctrlKey: true });
+    expect(pushToTalkOpen()).toBe(false);
   });
 
   it("opens the microphone while the touch button is held, with or without a key", () => {
@@ -240,56 +253,5 @@ describe("push-to-talk", () => {
     configurePushToTalk(null);
     holdToTalk(true);
     expect(usePushToTalk.getState().held).toBe(false);
-  });
-});
-
-describe("call shortcuts", () => {
-  const key = (code: string, extra: Partial<KeyboardEvent> = {}) => ({
-    code,
-    ctrlKey: true,
-    metaKey: false,
-    shiftKey: true,
-    altKey: false,
-    repeat: false,
-    ...extra,
-  });
-
-  it("mutes with Strg+Umschalt+M and deafens with Strg+Umschalt+D", () => {
-    expect(callShortcut(key("KeyM"), null)).toBe("mute");
-    expect(callShortcut(key("KeyD"), null)).toBe("deafen");
-    expect(callShortcut(key("KeyL"), null)).toBe("live");
-    expect(
-      callShortcut(key("KeyM", { ctrlKey: false, metaKey: true }), null),
-    ).toBe("mute");
-  });
-
-  it("leaves every other chord alone", () => {
-    expect(callShortcut(key("KeyM", { shiftKey: false }), null)).toBeNull();
-    expect(callShortcut(key("KeyM", { ctrlKey: false }), null)).toBeNull();
-    expect(callShortcut(key("KeyM", { altKey: true }), null)).toBeNull();
-    expect(callShortcut(key("KeyM", { metaKey: true }), null)).toBeNull();
-    expect(callShortcut(key("KeyM", { repeat: true }), null)).toBeNull();
-    expect(
-      callShortcut({ ...key("KeyD"), isComposing: true }, null),
-    ).toBeNull();
-    expect(callShortcut(key("KeyK"), null)).toBeNull();
-  });
-
-  it("skips a combination whose letter is the push-to-talk key", () => {
-    expect(callShortcut(key("KeyM"), "KeyM")).toBeNull();
-    expect(callShortcut(key("KeyD"), "KeyM")).toBe("deafen");
-    expect(callShortcut(key("KeyM"), "ControlLeft")).toBe("mute");
-    expect(callShortcut(key("KeyL"), "KeyL")).toBeNull();
-  });
-
-  it("writes the shortcut the way the platform does", () => {
-    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "" });
-    expect(callShortcutLabel("mute")).toBe("⌘⇧M");
-    expect(callShortcutKeys("mute")).toBe("Meta+Shift+M");
-    expect(callShortcutLabel("live")).toBe("⌘⇧L");
-    vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
-    expect(callShortcutLabel("deafen")).toBe("Strg+Umschalt+D");
-    expect(callShortcutKeys("deafen")).toBe("Control+Shift+D");
-    expect(callShortcutLabel("live")).toBe("Strg+Umschalt+L");
   });
 });

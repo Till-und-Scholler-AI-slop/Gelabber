@@ -1,14 +1,21 @@
-//! Global push-to-talk (as the Tauri app had it): the bound key held
+//! Global shortcuts (GEL-256): the keys the user assigned to the call's
+//! actions, push-to-talk's among them (as the Tauri app had it), held
 //! anywhere on the desktop, not only while the window has the focus. This
-//! only reports the key going down and up; the call keeps the gate.
+//! only reports each key going down and up; the call keeps the gate and
+//! `call_control` does the action.
 //!
-//! - Windows: a low-level keyboard or mouse hook on a thread of its own
-//!   (`hook.rs`, as the Tauri app has it). Every key is passed on.
-//! - Linux: the GlobalShortcuts portal of xdg-desktop-portal (`portal.rs`).
-//!   The desktop owns the key: ours is the suggestion KDE and GNOME offer;
-//!   on Hyprland the user binds `global, gelabber:push-to-talk`.
+//! - Windows: a low-level keyboard and/or mouse hook on a thread of its
+//!   own (`hook.rs`, as the Tauri app has it), one for every key. Every key
+//!   is passed on.
+//! - Linux: the GlobalShortcuts portal of xdg-desktop-portal (`portal.rs`),
+//!   one session with every key. The desktop owns the keys: ours are the
+//!   suggestions KDE and GNOME offer; on Hyprland the user binds
+//!   `global, gelabber:<id>` (`push-to-talk`, `mute`, …).
 
 use std::sync::Arc;
+
+use crate::platform::call_control::CallAction;
+use crate::shortcuts::{Mods, Shortcut};
 
 #[cfg(windows)]
 mod hook;
@@ -18,58 +25,75 @@ mod portal;
 /// What the binding reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The key works globally. `trigger` is the key as the desktop shows it
-    /// (Linux), when it says.
+    /// The keys work globally. `triggers`: each action's key as the desktop
+    /// shows it (Linux), where it says.
     Bound {
-        trigger: Option<String>,
+        triggers: Vec<(CallAction, String)>,
     },
-    /// No global key: the page keeps its own, focused-window listener.
-    /// Windows refuses a hook at once, as the command's error.
+    /// No global keys: the window keeps its own. Windows refuses a hook at
+    /// once, as the command's error.
     #[cfg_attr(windows, allow(dead_code))]
     Failed {
         reason: String,
     },
-    Press,
-    Release,
+    /// The action's key went down, or up.
+    Press(CallAction),
+    Release(CallAction),
 }
 
 pub type Report = Arc<dyn Fn(Event) + Send + Sync>;
 
 /// A running platform binding; dropping it ends it.
-pub trait Binding: Send {}
+pub trait Running: Send {}
 
-/// A global push-to-talk key; dropping it ends the binding.
-pub struct Ptt {
-    _binding: Box<dyn Binding>,
+/// One key to bind for an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub action: CallAction,
+    pub shortcut: Shortcut,
 }
 
-/// Binds `key` (a `KeyboardEvent.code` as the settings store it, or
-/// `Mouse4`/`Mouse5`; `label` is what the settings show for it) and reports
-/// `Bound` or `Failed`, then `Press` and `Release`, from another thread. End
-/// an older binding first: on Linux both would be portal sessions with the
-/// same shortcut.
-pub fn bind(key: &str, label: &str, report: Report) -> Result<Ptt, String> {
-    if !KEYS.iter().any(|known| known.code == key) {
-        return Err(format!("unknown key: {key}")); // i18n-ok
+/// Global shortcuts; dropping them ends the binding.
+pub struct Global {
+    _running: Box<dyn Running>,
+}
+
+/// Binds `wanted` (keys as the settings store them: a `KeyboardEvent.code`
+/// or `Mouse4`/`Mouse5`, with modifiers) and reports `Bound` or `Failed`,
+/// then each key's `Press` and `Release`, from another thread. End an
+/// older binding first: on Linux both would be portal sessions with the
+/// same shortcuts.
+pub fn bind(wanted: &[Wanted], report: Report) -> Result<Global, String> {
+    if wanted.is_empty() {
+        return Err("no keys to bind".into()); // i18n-ok
     }
-    Ok(Ptt {
-        _binding: start(key, label, report)?,
+    if let Some(unknown) = wanted.iter().find(|w| !known(&w.shortcut.binding.code)) {
+        return Err(format!("unknown key: {}", unknown.shortcut.binding.code)); // i18n-ok
+    }
+    Ok(Global {
+        _running: start(wanted, report)?,
     })
 }
 
 #[cfg(windows)]
-fn start(key: &str, _label: &str, report: Report) -> Result<Box<dyn Binding>, String> {
-    let trigger = windows_trigger(key).ok_or("key without a Windows trigger")?; // i18n-ok
-    Ok(Box::new(hook::start(trigger, report)?))
+fn start(wanted: &[Wanted], report: Report) -> Result<Box<dyn Running>, String> {
+    Ok(Box::new(hook::start(hook_triggers(wanted), report)?))
 }
 
 #[cfg(target_os = "linux")]
-fn start(key: &str, label: &str, report: Report) -> Result<Box<dyn Binding>, String> {
-    Ok(Box::new(portal::start(portal_trigger(key, label), report)))
+fn start(wanted: &[Wanted], report: Report) -> Result<Box<dyn Running>, String> {
+    let shortcuts = wanted
+        .iter()
+        .map(|w| portal::Shortcut {
+            action: w.action,
+            preferred: portal_trigger(&w.shortcut),
+        })
+        .collect();
+    Ok(Box::new(portal::start(shortcuts, report)))
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn start(_key: &str, _label: &str, _report: Report) -> Result<Box<dyn Binding>, String> {
+fn start(_wanted: &[Wanted], _report: Report) -> Result<Box<dyn Running>, String> {
     Err("no global keys on this system".into()) // i18n-ok
 }
 
@@ -284,28 +308,255 @@ fn xkb_trigger(code: &str) -> Option<&'static str> {
     key(code).and_then(|key| key.xkb)
 }
 
-/// The portal's suggestion for `code` recorded as `label`. A keysym is
-/// looked up through the desktop's layout, so a letter or digit is named by
-/// the label the user saw (QWERTZ's Z is stored at KeyY, its keysym is "z");
-/// other keys by the US name of their place.
+/// The portal's suggestion for `shortcut`, in the shortcuts
+/// specification's form (`CTRL+SHIFT+m`, `LOGO+F1`). A keysym is looked
+/// up through the desktop's layout, so a letter or digit is named by the
+/// label the user saw (QWERTZ's Z is stored at KeyY, its keysym is "z");
+/// other keys by the US name of their place. None for a key a desktop does
+/// not take as a trigger (a modifier alone, a mouse button).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn portal_trigger(code: &str, label: &str) -> Option<&'static str> {
-    let mut chars = label.chars();
-    if let (Some(c), None) = (chars.next(), chars.next())
-        && c.is_ascii_alphanumeric()
-    {
-        let sym = c.to_ascii_lowercase().to_string();
-        if let Some(found) = KEYS.iter().filter_map(|k| k.xkb).find(|x| *x == sym) {
-            return Some(found);
+fn portal_trigger(shortcut: &Shortcut) -> Option<String> {
+    let code = shortcut.binding.code.as_str();
+    let mut chars = shortcut.label.chars();
+    let typed = match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphanumeric() => {
+            let sym = c.to_ascii_lowercase().to_string();
+            KEYS.iter().filter_map(|k| k.xkb).find(|x| *x == sym)
+        }
+        _ => None,
+    };
+    let sym = typed.or_else(|| xkb_trigger(code))?;
+    let Mods {
+        ctrl,
+        alt,
+        shift,
+        meta,
+    } = shortcut.binding.mods;
+    let mut out = String::new();
+    for (on, name) in [
+        (ctrl, "CTRL"),
+        (alt, "ALT"),
+        (shift, "SHIFT"),
+        (meta, "LOGO"),
+    ] {
+        if on {
+            out.push_str(name);
+            out.push('+');
         }
     }
-    xkb_trigger(code)
+    out.push_str(sym);
+    Some(out)
+}
+
+/// The modifiers' virtual keys as the low-level hook reports them, left
+/// and right: Strg, Alt, Umschalt, Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+const MODIFIER_KEYS: [(u32, usize); 8] = [
+    (0xa2, 0),
+    (0xa3, 0),
+    (0xa4, 1),
+    (0xa5, 1),
+    (0xa0, 2),
+    (0xa1, 2),
+    (0x5b, 3),
+    (0x5c, 3),
+];
+
+/// The scan code of the left Strg that Windows makes up with Alt Gr: not
+/// a Strg the user holds.
+#[cfg_attr(not(windows), allow(dead_code))]
+const ALT_GR_CONTROL_SCAN: u32 = 0x21d;
+
+/// A key or side button as the Windows hook sees it go down or up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Input {
+    Key {
+        vk: u32,
+        scan: u32,
+        extended: bool,
+        down: bool,
+    },
+    /// `XBUTTON1` (1) or `XBUTTON2` (2).
+    Mouse { button: u16, down: bool },
+}
+
+/// One action's key for the hook: the main key, and the modifiers it needs
+/// (`None`: any, push-to-talk on a key alone).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct HookTrigger {
+    pub action: CallAction,
+    pub trigger: Trigger,
+    pub mods: Option<Mods>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn hook_triggers(wanted: &[Wanted]) -> Vec<HookTrigger> {
+    wanted
+        .iter()
+        .filter_map(|w| {
+            let binding = &w.shortcut.binding;
+            let any = w.action == CallAction::PushToTalk && !binding.mods.any();
+            Some(HookTrigger {
+                action: w.action,
+                trigger: windows_trigger(&binding.code)?,
+                mods: (!any).then_some(binding.mods),
+            })
+        })
+        .collect()
+}
+
+/// Follows the hook's events: the modifiers held, from the hook's own
+/// key events (nothing else is asked or kept), and which action's key is
+/// down. A key counts as it goes down with exactly its modifiers, and lets
+/// go as its main key comes up, whatever happened to the modifiers.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Watcher {
+    triggers: Vec<HookTrigger>,
+    /// Strg, Alt, Umschalt, Windows: how many of each side are down.
+    held: [[bool; 2]; 4],
+    down: Vec<bool>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Watcher {
+    pub fn new(triggers: Vec<HookTrigger>) -> Self {
+        let down = vec![false; triggers.len()];
+        Self {
+            triggers,
+            held: [[false; 2]; 4],
+            down,
+        }
+    }
+
+    /// A keyboard hook is needed: a key, or modifiers to follow.
+    pub fn keyboard(&self) -> bool {
+        self.triggers
+            .iter()
+            .any(|t| !matches!(t.trigger, Trigger::Mouse(_)) || t.mods.is_some_and(Mods::any))
+    }
+
+    /// A mouse hook is needed: a side button.
+    pub fn mouse(&self) -> bool {
+        self.triggers
+            .iter()
+            .any(|t| matches!(t.trigger, Trigger::Mouse(_)))
+    }
+
+    fn mods(&self) -> Mods {
+        let [ctrl, alt, shift, meta] = self.held.map(|sides| sides[0] || sides[1]);
+        Mods {
+            ctrl,
+            alt,
+            shift,
+            meta,
+        }
+    }
+
+    /// [`Self::note`], with the modifiers first read again from what
+    /// Windows holds (`held_now`, a virtual key's state) as a main key or a
+    /// side button goes down: the hook sees no key-ups behind the lock
+    /// screen, a UAC prompt or an elevated window, so after Win+L its own
+    /// count would keep Super, or Alt, held for good.
+    pub fn note_synced(
+        &mut self,
+        input: Input,
+        held_now: impl Fn(u32) -> bool,
+    ) -> Vec<(CallAction, bool)> {
+        let main_down = match input {
+            Input::Key { vk, down, .. } => down && !MODIFIER_KEYS.iter().any(|(key, _)| *key == vk),
+            Input::Mouse { down, .. } => down,
+        };
+        if main_down {
+            for (at, (vk, kind)) in MODIFIER_KEYS.iter().enumerate() {
+                self.held[*kind][at % 2] = held_now(*vk);
+            }
+        }
+        self.note(input)
+    }
+
+    /// The actions whose key went down (`true`) or up with `input`. A held
+    /// key's repeated key-down changes nothing.
+    pub fn note(&mut self, input: Input) -> Vec<(CallAction, bool)> {
+        let mods = self.mods();
+        // The right Alt is Alt Gr on a German keyboard: what it types is
+        // text, so no key with Strg or Alt counts while it is down, as the
+        // recorder refuses it.
+        let alt_gr = self.held[1][1];
+        if let Input::Key { vk, scan, down, .. } = input
+            && scan != ALT_GR_CONTROL_SCAN
+            && let Some(at) = MODIFIER_KEYS.iter().position(|(key, _)| *key == vk)
+        {
+            self.held[MODIFIER_KEYS[at].1][at % 2] = down;
+        }
+        let mut changes = Vec::new();
+        for (at, t) in self.triggers.iter().enumerate() {
+            let Some(down) = matches(t.trigger, input) else {
+                continue;
+            };
+            let wanted = t
+                .mods
+                .is_none_or(|m| m == mods && !(alt_gr && (m.ctrl || m.alt)));
+            if down && !self.down[at] && wanted {
+                self.down[at] = true;
+                changes.push((t.action, true));
+            } else if !down && self.down[at] {
+                self.down[at] = false;
+                changes.push((t.action, false));
+            }
+        }
+        changes
+    }
+
+    /// The hook ends: every key still down lets go.
+    pub fn release_all(&mut self) -> Vec<(CallAction, bool)> {
+        let mut changes = Vec::new();
+        for (at, t) in self.triggers.iter().enumerate() {
+            if std::mem::take(&mut self.down[at]) {
+                changes.push((t.action, false));
+            }
+        }
+        changes
+    }
+}
+
+/// Whether `input` is `trigger` going down (`Some(true)`) or up.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn matches(trigger: Trigger, input: Input) -> Option<bool> {
+    match (trigger, input) {
+        (
+            Trigger::Virtual(key),
+            Input::Key {
+                vk, down: pressed, ..
+            },
+        ) => (vk == key).then_some(pressed),
+        (
+            Trigger::Scan { code, extended },
+            Input::Key {
+                scan,
+                extended: e,
+                down: pressed,
+                ..
+            },
+        ) => (scan == code && e == extended).then_some(pressed),
+        (Trigger::Mouse(button), Input::Mouse { button: b, down }) => (b == button).then_some(down),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Event, KEYS, Trigger, portal_trigger, windows_trigger, xkb_trigger};
+    use super::{
+        ALT_GR_CONTROL_SCAN, CallAction, Event, HookTrigger, Input, KEYS, Trigger, Wanted, Watcher,
+        hook_triggers, portal_trigger, windows_trigger, xkb_trigger,
+    };
+    use crate::shortcuts::{Binding, Mods, Shortcut};
     use std::collections::HashSet;
+
+    fn shortcut(text: &str, label: &str) -> Shortcut {
+        Shortcut::new(Binding::parse(text).expect(text), label)
+    }
 
     #[test]
     fn each_key_once_and_each_windows_trigger_once() {
@@ -375,23 +626,252 @@ mod tests {
     }
 
     /// The desktop maps the suggested keysym through its layout: QWERTZ's Z
-    /// (stored at KeyY) is suggested as "z", the key the user pressed.
+    /// (stored at KeyY) is suggested as "z", the key the user pressed; a
+    /// combination in the specification's form.
     #[test]
     fn the_portal_is_offered_the_key_the_user_saw() {
-        assert_eq!(portal_trigger("KeyY", "Z"), Some("z"));
-        assert_eq!(portal_trigger("KeyZ", "Z"), Some("z"));
-        assert_eq!(portal_trigger("Digit4", "4"), Some("4"));
+        let offered = |text: &str, label: &str| portal_trigger(&shortcut(text, label));
+        assert_eq!(offered("KeyY", "Z").as_deref(), Some("z"));
+        assert_eq!(offered("KeyZ", "Z").as_deref(), Some("z"));
+        assert_eq!(offered("Digit4", "4").as_deref(), Some("4"));
         // Keys without such a label keep their place's name.
-        assert_eq!(portal_trigger("F13", "F13"), Some("F13"));
-        assert_eq!(portal_trigger("Backquote", "^"), Some("grave"));
-        assert_eq!(portal_trigger("BracketLeft", "Ü"), Some("bracketleft"));
-        assert_eq!(portal_trigger("ControlLeft", "Control links"), None);
+        assert_eq!(offered("F13", "F13").as_deref(), Some("F13"));
+        assert_eq!(offered("Backquote", "^").as_deref(), Some("grave"));
+        assert_eq!(offered("BracketLeft", "Ü").as_deref(), Some("bracketleft"));
+        assert_eq!(offered("ControlLeft", "Control links"), None);
+        assert_eq!(offered("Alt+Mouse4", "Maustaste 4"), None);
+        assert_eq!(
+            offered("Control+Shift+KeyM", "M").as_deref(),
+            Some("CTRL+SHIFT+m")
+        );
+        assert_eq!(
+            offered("Control+Alt+Shift+Meta+F5", "F5").as_deref(),
+            Some("CTRL+ALT+SHIFT+LOGO+F5")
+        );
     }
 
     #[test]
-    fn unknown_keys_are_refused_before_anything_starts() {
+    fn unknown_keys_and_nothing_to_bind_are_refused_before_anything_starts() {
         let report: super::Report = std::sync::Arc::new(|_: Event| {});
-        assert!(super::bind("Escape", "Escape", report.clone()).is_err());
-        assert!(super::bind("", "", report).is_err());
+        let wanted = |text: &str| Wanted {
+            action: CallAction::PushToTalk,
+            shortcut: shortcut(text, ""),
+        };
+        assert!(super::bind(&[wanted("Escape")], report.clone()).is_err());
+        // An egui name an older version stored works in the window only.
+        assert!(super::bind(&[wanted("F13"), wanted("Backtick")], report.clone()).is_err());
+        assert!(super::bind(&[], report).is_err());
+    }
+
+    fn key(vk: u32, scan: u32, extended: bool, down: bool) -> Input {
+        Input::Key {
+            vk,
+            scan,
+            extended,
+            down,
+        }
+    }
+
+    const CTRL: u32 = 0xa2;
+    const SHIFT: u32 = 0xa0;
+
+    /// Push-to-talk on V, mute on Strg+Umschalt+M, leave on Alt+Maustaste 5.
+    fn watcher() -> Watcher {
+        let wanted = [
+            (CallAction::PushToTalk, "KeyV"),
+            (CallAction::Mute, "Control+Shift+KeyM"),
+            (CallAction::Leave, "Alt+Mouse5"),
+        ]
+        .map(|(action, text)| Wanted {
+            action,
+            shortcut: shortcut(text, ""),
+        });
+        Watcher::new(hook_triggers(&wanted))
+    }
+
+    #[test]
+    fn the_hook_watches_every_key_with_its_modifiers() {
+        let mut w = watcher();
+        assert!(w.keyboard() && w.mouse());
+        let m = |down| key(0x4d, 0x32, false, down);
+        // M alone, or with Strg only, is no shortcut.
+        assert!(w.note(m(true)).is_empty());
+        assert!(w.note(m(false)).is_empty());
+        assert!(w.note(key(CTRL, 0x1d, false, true)).is_empty());
+        assert!(w.note(m(true)).is_empty());
+        assert!(w.note(m(false)).is_empty());
+        assert!(w.note(key(SHIFT, 0x2a, false, true)).is_empty());
+        assert_eq!(w.note(m(true)), [(CallAction::Mute, true)]);
+        // Held keys repeat their key-down: only changes count.
+        assert!(w.note(m(true)).is_empty());
+        // The modifiers go first: the key still lets go with its main key.
+        assert!(w.note(key(CTRL, 0x1d, false, false)).is_empty());
+        assert_eq!(w.note(m(false)), [(CallAction::Mute, false)]);
+        assert!(w.note(key(SHIFT, 0x2a, false, false)).is_empty());
+        // Push-to-talk on a key alone takes it with any modifiers held.
+        assert!(w.note(key(SHIFT, 0x36, false, true)).is_empty());
+        assert_eq!(
+            w.note(key(0x56, 0x2f, false, true)),
+            [(CallAction::PushToTalk, true)]
+        );
+        assert!(w.note(key(SHIFT, 0x36, false, false)).is_empty());
+        // Alt+Maustaste 5, with the left Alt.
+        assert!(
+            w.note(Input::Mouse {
+                button: 2,
+                down: true
+            })
+            .is_empty()
+        );
+        assert!(
+            w.note(Input::Mouse {
+                button: 2,
+                down: false
+            })
+            .is_empty()
+        );
+        assert!(w.note(key(0xa4, 0x38, false, true)).is_empty());
+        assert_eq!(
+            w.note(Input::Mouse {
+                button: 2,
+                down: true
+            }),
+            [(CallAction::Leave, true)]
+        );
+        // The hook ends with keys down: they let go.
+        assert_eq!(
+            w.release_all(),
+            [(CallAction::PushToTalk, false), (CallAction::Leave, false)]
+        );
+        assert!(w.release_all().is_empty());
+    }
+
+    /// GEL-256 review: Alt Gr comes as a made-up left Strg (scan 0x21D)
+    /// and the right Alt. Typing "@" or "€" with it in another program
+    /// must not count as Strg+Alt, nor as Alt; the real left Strg and Alt
+    /// still do.
+    #[test]
+    fn alt_gr_is_neither_strg_nor_alt() {
+        let mut w = Watcher::new(hook_triggers(&[
+            Wanted {
+                action: CallAction::Mute,
+                shortcut: shortcut("Control+Alt+F5", ""),
+            },
+            Wanted {
+                action: CallAction::Leave,
+                shortcut: shortcut("Alt+F6", ""),
+            },
+        ]));
+        let f5 = |down| key(0x74, 0x3f, false, down);
+        let f6 = |down| key(0x75, 0x40, false, down);
+        let alt_gr = |down| {
+            [
+                key(CTRL, ALT_GR_CONTROL_SCAN, false, down),
+                key(0xa5, 0x38, true, down),
+            ]
+        };
+        for k in alt_gr(true) {
+            assert!(w.note(k).is_empty());
+        }
+        assert!(w.note(f5(true)).is_empty(), "Alt Gr is no Strg+Alt");
+        assert!(w.note(f5(false)).is_empty());
+        assert!(w.note(f6(true)).is_empty(), "Alt Gr is no Alt");
+        assert!(w.note(f6(false)).is_empty());
+        for k in alt_gr(false) {
+            assert!(w.note(k).is_empty());
+        }
+        assert!(w.note(key(CTRL, 0x1d, false, true)).is_empty());
+        assert!(w.note(key(0xa4, 0x38, false, true)).is_empty());
+        assert_eq!(w.note(f5(true)), [(CallAction::Mute, true)]);
+    }
+
+    /// GEL-256 review: the hook misses the key-ups behind the lock screen
+    /// (Win+L), a UAC prompt or an elevated window. Read again as the main
+    /// key goes down, a Super or Alt it saw go down and never up does not
+    /// stay held: F6 alone is F6's action, not Alt+F6's, and keys without
+    /// Super work again after Win+L.
+    #[test]
+    fn modifiers_whose_release_was_missed_do_not_stay_held() {
+        let mut w = Watcher::new(hook_triggers(&[
+            Wanted {
+                action: CallAction::Mute,
+                shortcut: shortcut("F6", ""),
+            },
+            Wanted {
+                action: CallAction::Leave,
+                shortcut: shortcut("Alt+F6", ""),
+            },
+        ]));
+        let f6 = |down| key(0x75, 0x40, false, down);
+        let nothing = |_: u32| false;
+        // Win+L: Super goes down, the lock screen takes its release.
+        assert!(
+            w.note_synced(key(0x5b, 0x5b, true, true), nothing)
+                .is_empty()
+        );
+        assert_eq!(w.note_synced(f6(true), nothing), [(CallAction::Mute, true)]);
+        assert_eq!(
+            w.note_synced(f6(false), nothing),
+            [(CallAction::Mute, false)]
+        );
+        // Alt's release went to an elevated window.
+        assert!(
+            w.note_synced(key(0xa4, 0x38, false, true), nothing)
+                .is_empty()
+        );
+        assert_eq!(w.note_synced(f6(true), nothing), [(CallAction::Mute, true)]);
+        assert_eq!(
+            w.note_synced(f6(false), nothing),
+            [(CallAction::Mute, false)]
+        );
+        // Alt really held: Alt+F6.
+        let alt = |vk: u32| vk == 0xa4;
+        assert_eq!(w.note_synced(f6(true), alt), [(CallAction::Leave, true)]);
+        assert_eq!(w.note_synced(f6(false), alt), [(CallAction::Leave, false)]);
+    }
+
+    #[test]
+    fn scan_triggers_need_the_extended_flag_to_match() {
+        let mut w = Watcher::new(vec![HookTrigger {
+            action: CallAction::PushToTalk,
+            trigger: windows_trigger("ArrowUp").unwrap(),
+            mods: None,
+        }]);
+        // Numpad 8: same scan code, no extended flag.
+        assert!(w.note(key(0x68, 0x48, false, true)).is_empty());
+        assert_eq!(
+            w.note(key(0x26, 0x48, true, true)),
+            [(CallAction::PushToTalk, true)]
+        );
+        assert_eq!(
+            w.note(key(0x26, 0x48, true, false)),
+            [(CallAction::PushToTalk, false)]
+        );
+    }
+
+    /// A side button alone needs no keyboard hook, and a key no mouse hook.
+    #[test]
+    fn only_the_hooks_the_keys_need() {
+        let only = |text: &str| {
+            Watcher::new(hook_triggers(&[Wanted {
+                action: CallAction::PushToTalk,
+                shortcut: shortcut(text, ""),
+            }]))
+        };
+        let side = only("Mouse4");
+        assert!(side.mouse() && !side.keyboard());
+        let with_ctrl = only("Control+Mouse4");
+        assert!(with_ctrl.mouse() && with_ctrl.keyboard());
+        let f13 = only("F13");
+        assert!(!f13.mouse() && f13.keyboard());
+        assert_eq!(
+            hook_triggers(&[Wanted {
+                action: CallAction::Camera,
+                shortcut: shortcut("F13", "")
+            }])[0]
+                .mods,
+            Some(Mods::NONE),
+            "only push-to-talk takes any modifiers"
+        );
     }
 }

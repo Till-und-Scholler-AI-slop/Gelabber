@@ -44,10 +44,10 @@ fn step_of(event: &Event) -> Option<Step> {
 
 /// Takes the keys from this pass's input and changes the text size; at
 /// the smallest or largest step a key does nothing. Returns what screen
-/// readers hear about the new size. While push-to-talk records a key, the
+/// readers hear about the new size. While a call shortcut is recorded, the
 /// keys are the recorder's.
 pub fn keys(ctx: &Context) -> Option<String> {
-    if super::media::recording_key(ctx) {
+    if super::shortcuts::recording_key(ctx) {
         return None;
     }
     let steps = ctx.input_mut(|i| {
@@ -159,7 +159,7 @@ mod app_tests {
 
     use super::super::prefs::{self, UiScale};
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, click, launcher, wait_for, wait_for_label, workspace,
+        ALLGEMEIN, FakeApi, HOME, click_node, launcher, wait_for, wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -278,19 +278,25 @@ mod app_tests {
         assert!(h.query_by_label(narrow).is_none());
     }
 
-    /// While "Taste festlegen" records push-to-talk, Strg+Plus is the
+    /// While "Belegen" records a call shortcut (GEL-256), Strg+Plus is the
     /// recorder's: neither the setting nor egui's own zoom moves, not even
     /// for a frame.
     #[test]
     fn recording_a_key_leaves_the_text_size_alone() {
         let _config = TempConfig::new("text-size-recording");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut h = launcher(&api, "/settings/audio");
-        prefs::update(&h.ctx, |p| p.voice_input = "ptt".into());
-        wait_for_label(&mut h, "Taste festlegen");
-        click(&mut h, "Taste festlegen");
+        let mut h = launcher(&api, "/settings/shortcuts");
+        wait_for(&mut h, "the shortcuts", |h| {
+            h.query_all_by_label("Belegen").next().is_some()
+        });
+        // Push-to-talk's row is the first.
+        click_node(&mut h, "Belegen", |h| {
+            h.query_all_by_label("Belegen")
+                .next()
+                .map(|n| n.accesskit_node().locate().0)
+        });
         wait_for(&mut h, "the recorder", |h| {
-            super::super::media::recording_key(&h.ctx)
+            super::super::shortcuts::recording_key(&h.ctx)
         });
         h.key_press_modifiers(Modifiers::COMMAND, Key::Plus);
         for _ in 0..4 {

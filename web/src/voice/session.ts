@@ -93,6 +93,7 @@ import {
   onPushToTalkGate,
   onPushToTalkKey,
 } from "./pushToTalk.ts";
+import { pushToTalkBinding } from "./shortcuts.ts";
 import {
   callAudioBitrate,
   callAudioQuality,
@@ -1305,7 +1306,10 @@ function syncPushToTalk(): void {
     useVoice.getState().status === "joined" &&
       policy.speak &&
       policy.input === "ptt"
-      ? { key: settings.pttKey, releaseDelay: settings.pttReleaseDelay }
+      ? {
+          key: pushToTalkBinding(settings.shortcuts),
+          releaseDelay: settings.pttReleaseDelay,
+        }
       : null,
   );
 }

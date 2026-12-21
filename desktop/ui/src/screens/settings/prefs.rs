@@ -233,8 +233,10 @@ pub struct Prefs {
     pub taskbar_flash: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
-    pub ptt_key: String,
-    pub ptt_key_label: String,
+    /// The keys of the call's actions (GEL-256), push-to-talk's among
+    /// them; stored as `shortcuts`, push-to-talk's also as the older
+    /// `pttKey` and `pttKeyLabel`.
+    pub shortcuts: crate::shortcuts::Shortcuts,
     pub ptt_release_delay: f64,
     /// Input sensitivity (GEL-27): automatic, or below `gate_threshold_db`.
     pub gate_auto: bool,
@@ -334,8 +336,7 @@ impl Default for Prefs {
             unread_dot: true,
             taskbar_flash: true,
             voice_input: "activity".into(),
-            ptt_key: String::new(),
-            ptt_key_label: String::new(),
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             ptt_release_delay: 200.0,
             gate_auto: true,
             gate_threshold_db: gelabber_call::logic::GATE_THRESHOLD_DEFAULT,
@@ -379,9 +380,10 @@ fn stored_sound_groups(v: &Value) -> SoundGroups {
 
 impl Prefs {
     /// "Auf Standard zurücksetzen": what the Audio and Video pages hold, at
-    /// its defaults. The chosen devices stay, and all of push-to-talk and the
-    /// camera background: a reset must not open a microphone that a key keeps
-    /// closed, nor show the room behind someone whose camera runs.
+    /// its defaults. The chosen devices stay, all of push-to-talk, the
+    /// shortcuts (GEL-256) and the camera background: a reset must not open
+    /// a microphone that a key keeps closed, nor show the room behind
+    /// someone whose camera runs.
     pub fn reset_audio_video(&mut self) {
         let d = Self::default();
         *self = Self {
@@ -415,6 +417,16 @@ impl Prefs {
             spatial_audio: d.spatial_audio,
             ..self.clone()
         };
+    }
+
+    /// Tests: push-to-talk on `code` alone, recorded as `label`.
+    #[cfg(test)]
+    pub(crate) fn set_ptt_key(&mut self, code: &str, label: &str) {
+        use crate::shortcuts::{Binding, CallAction, Shortcut};
+        self.shortcuts.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::key(code), label),
+        );
     }
 
     fn from_json(v: &Value) -> Self {
@@ -501,8 +513,11 @@ impl Prefs {
             } else {
                 "activity".into()
             },
-            ptt_key: s("pttKey", ""),
-            ptt_key_label: s("pttKeyLabel", ""),
+            shortcuts: crate::shortcuts::Shortcuts::from_json(
+                v.get("shortcuts"),
+                &s("pttKey", ""),
+                &s("pttKeyLabel", ""),
+            ),
             ptt_release_delay: n("pttReleaseDelay", d.ptt_release_delay).clamp(0.0, 1000.0),
             gate_auto: b("gateAuto", d.gate_auto),
             gate_threshold_db: n("gateThresholdDb", d.gate_threshold_db)
@@ -619,8 +634,11 @@ impl Prefs {
         put("unreadDot", json!(self.unread_dot));
         put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
-        put("pttKey", json!(self.ptt_key));
-        put("pttKeyLabel", json!(self.ptt_key_label));
+        put("shortcuts", self.shortcuts.to_json());
+        // For an older version, which reads only these (remove in v0.28).
+        let (ptt_key, ptt_label) = self.shortcuts.legacy_ptt();
+        put("pttKey", json!(ptt_key));
+        put("pttKeyLabel", json!(ptt_label));
         put("pttReleaseDelay", json!(self.ptt_release_delay));
         put("gateAuto", json!(self.gate_auto));
         put("gateThresholdDb", json!(self.gate_threshold_db));
@@ -923,6 +941,55 @@ mod tests {
         assert_eq!(window_width(&ctx), 480.0);
     }
 
+    /// Push-to-talk on QWERTZ's Z, mute cleared, leave on Alt+F4.
+    fn some_shortcuts() -> crate::shortcuts::Shortcuts {
+        use crate::shortcuts::{Binding, CallAction, Shortcut, Shortcuts};
+        let mut s = Shortcuts::default();
+        s.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::key("KeyY"), "Z"),
+        );
+        s.clear(CallAction::Mute);
+        s.assign(
+            CallAction::Leave,
+            Shortcut::new(Binding::parse("Alt+F4").unwrap(), "F4"),
+        );
+        s
+    }
+
+    /// GEL-256: a push-to-talk key stored before the shortcuts is kept,
+    /// and an older version still reads it after the next write.
+    #[test]
+    fn the_push_to_talk_key_moves_into_the_shortcuts_and_stays_readable() {
+        use crate::shortcuts::{Binding, CallAction, Shortcut};
+        let before = json!({ "voiceInput": "ptt", "pttKey": "KeyY", "pttKeyLabel": "Z" });
+        let p = Prefs::from_json(&before);
+        assert_eq!(
+            p.shortcuts.user_assigned(CallAction::PushToTalk),
+            Some(&Shortcut::new(Binding::key("KeyY"), "Z"))
+        );
+        let written = p.to_json();
+        assert_eq!(written["pttKey"], "KeyY");
+        assert_eq!(written["pttKeyLabel"], "Z");
+        assert_eq!(
+            written["shortcuts"],
+            json!({ "pushToTalk": { "key": "KeyY", "label": "Z" } })
+        );
+        assert_eq!(Prefs::from_json(&written), p);
+        // A combination leaves an older version no key, so nothing is sent.
+        let mut combo = p.clone();
+        combo.shortcuts.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::parse("Control+Space").unwrap(), ""),
+        );
+        let written = combo.to_json();
+        assert_eq!(
+            (&written["pttKey"], &written["pttKeyLabel"]),
+            (&json!(""), &json!(""))
+        );
+        assert_eq!(Prefs::from_json(&written), combo);
+    }
+
     #[test]
     fn a_reset_keeps_devices_push_to_talk_and_everything_else() {
         let d = Prefs::default();
@@ -935,6 +1002,7 @@ mod tests {
             only_with_picture: true,
             picture_stats: true,
             voice_input: "ptt".into(),
+            shortcuts: some_shortcuts(),
             join_muted: true,
             join_deafened: true,
             ui_scale: UiScale::Large,
@@ -1007,6 +1075,7 @@ mod tests {
             live_preview: true,
             auto_watch_lives: true,
             voice_input: "ptt".into(),
+            shortcuts: some_shortcuts(),
             join_muted: true,
             join_deafened: true,
             open_conversation_sound: true,

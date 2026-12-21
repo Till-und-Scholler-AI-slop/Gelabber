@@ -7,7 +7,7 @@
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
 use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{CameraPreview, MicTestUse, Sound, SoundGroup, SoundGroups};
-use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
+use gelabber_i18n::{Text, settings as texts, voice_settings as voice_texts};
 
 use super::controls;
 use super::prefs::{self, Prefs};
@@ -20,7 +20,6 @@ use crate::widgets::{Button, Switch, eased};
 
 #[derive(Clone, Default)]
 pub struct State {
-    recording: bool,
     advanced_open: bool,
     trouble_audio_open: bool,
     trouble_video_open: bool,
@@ -100,17 +99,6 @@ fn dialog_id() -> Id {
 pub fn set_in_dialog(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(dialog_id(), on));
     controls::set_id_scope(ctx, on.then_some("media-dialog"));
-}
-
-fn recording_id() -> Id {
-    Id::unique("gelabber-ptt-recording")
-}
-
-/// A push-to-talk key is being recorded (the recorder drew last frame): the
-/// mouse's side buttons are its to take, not the window's back and forward.
-pub fn recording_key(ctx: &egui::Context) -> bool {
-    let drawn: Option<u64> = ctx.data(|d| d.get_temp(recording_id()));
-    drawn.is_some_and(|f| f + 1 >= ctx.cumulative_frame_nr())
 }
 
 fn in_dialog(ui: &Ui) -> bool {
@@ -214,7 +202,7 @@ pub fn diagnostics(ui: &mut Ui, app: &mut AppCtx, wanted: bool) {
 
 /// `SettingRow`: the name left (136px), the controls right, a hairline
 /// under it unless it is the group's last row.
-fn setting_row(ui: &mut Ui, label: &str, last: bool, content: impl FnOnce(&mut Ui)) {
+pub(super) fn setting_row(ui: &mut Ui, label: &str, last: bool, content: impl FnOnce(&mut Ui)) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let top = ui.cursor().min;
@@ -248,7 +236,7 @@ fn gap(ui: &mut Ui) {
     ui.add_space(8.0);
 }
 
-fn hint(ui: &mut Ui, s: &str) {
+pub(super) fn hint(ui: &mut Ui, s: &str) {
     let theme = Theme::of(ui.ctx());
     let w = ui.available_width();
     controls::paragraph(ui, s, HINT, theme.c.muted, w);
@@ -669,74 +657,49 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // (GEL-84): the choice is not offered there, and stays for the
         // other servers.
         let rights = app.call.with_state(|s| s.rights);
+        // The push-to-talk key moved to Tastenkürzel (GEL-256).
+        let mut to_shortcuts = false;
         setting_row(ui, texts::media_ptt_send(), false, |ui| {
             if !rights.voice_activity {
                 hint(ui, texts::media_ptt_only());
-                return;
-            }
-            if let Some(i) = controls::chips(
-                ui,
-                "voice-input",
-                &modes,
-                usize::from(ptt),
-                // The settings page makes its chips 36px; elsewhere they stay 32.
-                if in_dialog(ui) { 32.0 } else { 36.0 },
-                (!in_dialog(ui)).then_some(c.accent_text),
-            ) {
-                p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
-            }
-            gap(ui);
-            hint(
-                ui,
-                if p.voice_input == "ptt" {
-                    texts::media_ptt_ptt_hint()
-                } else {
-                    texts::media_ptt_activity_hint()
-                },
-            );
-        });
-        if rights.push_to_talk(p.voice_input == "ptt") {
-            setting_row(ui, texts::media_ptt_key(), false, |ui| {
-                let label = if s.recording {
-                    texts::media_ptt_recording().to_owned()
-                } else if p.ptt_key.is_empty() {
-                    texts::media_ptt_set_key().to_owned()
-                } else {
-                    shown_key_label(&p.ptt_key, &p.ptt_key_label)
-                };
-                if button(ui, &label, false, false) {
-                    s.recording = !s.recording;
-                }
-                if s.recording {
-                    let frame = ui.ctx().cumulative_frame_nr();
-                    ui.ctx().data_mut(|d| d.insert_temp(recording_id(), frame));
-                }
-                if s.recording
-                    && let Some((code, label)) = record_key(ui.ctx(), s)
-                {
-                    p.ptt_key = code;
-                    p.ptt_key_label = label;
+            } else {
+                if let Some(i) = controls::chips(
+                    ui,
+                    "voice-input",
+                    &modes,
+                    usize::from(ptt),
+                    // The settings page makes its chips 36px; elsewhere they stay 32.
+                    if in_dialog(ui) { 32.0 } else { 36.0 },
+                    (!in_dialog(ui)).then_some(c.accent_text),
+                ) {
+                    p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
                 }
                 gap(ui);
-                let note = if p.ptt_key.is_empty() {
-                    texts::media_ptt_no_key_hint().to_owned()
-                } else {
-                    let in_call = app.call.with_state(|s| {
-                        matches!(
-                            s.status,
-                            gelabber_call::CallStatus::Connecting
-                                | gelabber_call::CallStatus::Connected
-                                | gelabber_call::CallStatus::Reconnecting
-                        )
-                    });
-                    global_key_note(
-                        crate::platform::ptt_status(ui.ctx()).as_ref(),
-                        in_call,
-                        cfg!(windows),
-                    )
-                };
-                hint(ui, &note);
-            });
+                hint(
+                    ui,
+                    if p.voice_input == "ptt" {
+                        texts::media_ptt_ptt_hint()
+                    } else {
+                        texts::media_ptt_activity_hint()
+                    },
+                );
+            }
+            if rights.push_to_talk(p.voice_input == "ptt") {
+                if p.shortcuts
+                    .effective(crate::shortcuts::CallAction::PushToTalk)
+                    .is_none()
+                {
+                    gap(ui);
+                    hint(ui, texts::media_ptt_no_key_hint());
+                }
+                gap(ui);
+                to_shortcuts = controls::link_line(ui, "shortcuts", texts::shortcuts_audio_link());
+            }
+        });
+        if to_shortcuts {
+            app.nav.navigate("/settings/shortcuts");
+        }
+        if rights.push_to_talk(p.voice_input == "ptt") {
             setting_row(ui, texts::media_ptt_release_delay(), false, |ui| {
                 let suffix = format!("{} ms", p.ptt_release_delay.round() as i64);
                 slider(
@@ -1268,203 +1231,6 @@ pub fn codec_name(codec: PreferredCodec) -> &'static str {
     }
 }
 
-/// `HYPRLAND_BIND`, with the app id the portal registers (the Tauri app's
-/// was `gelabber-desktop`, which the web client still names).
-fn hyprland_bind() -> String {
-    format!(
-        "bind = , <{}>, global, {}:push-to-talk", // i18n-ok
-        texts::media_ptt_hyprland_key(),
-        crate::platform::app_id()
-    )
-}
-
-/// `globalKeyNote`: what the global key does, from the platform binding
-/// (`None` while it is not wanted or has not answered yet).
-pub fn global_key_note(
-    status: Option<&crate::platform::PttStatus>,
-    wanted: bool,
-    windows: bool,
-) -> String {
-    use crate::platform::PttStatus;
-    let linux = texts::media_ptt_global_linux(&hyprland_bind());
-    match (wanted, status) {
-        (false, _) if windows => texts::media_ptt_global_in_call().into(),
-        (false, _) => format!("{} {linux}", texts::media_ptt_global_in_call()),
-        (true, None) => texts::media_ptt_global_setting_up().into(),
-        (true, Some(PttStatus::Bound { trigger: Some(t) })) => {
-            texts::media_ptt_global_active_trigger(t)
-        }
-        (true, Some(PttStatus::Bound { trigger: None })) if windows => {
-            texts::media_ptt_global_active_windows().into()
-        }
-        (true, Some(PttStatus::Bound { trigger: None })) => texts::media_ptt_global_active(&linux),
-        (true, Some(PttStatus::Failed { reason })) => texts::media_ptt_global_failed(reason),
-    }
-}
-
-/// `usePushToTalkKeyName`: the key push-to-talk holds, as the settings
-/// name it; `None` while push-to-talk is off or has no key.
-pub fn push_to_talk_key_name(ctx: &egui::Context) -> Option<String> {
-    let p = super::prefs::get(ctx);
-    (p.voice_input == "ptt" && !p.ptt_key.is_empty())
-        .then(|| shown_key_label(&p.ptt_key, &p.ptt_key_label))
-}
-
-/// The stored key's name: a label the recorder named the key with in
-/// either language follows the interface's, a typed character stays.
-fn shown_key_label(code: &str, label: &str) -> String {
-    if label.is_empty() || named_key(code, label) {
-        key_label(code)
-    } else {
-        label.to_owned()
-    }
-}
-
-/// Whether `label` is the key's own name, in some language.
-fn named_key(code: &str, label: &str) -> bool {
-    Locale::ALL.iter().any(|l| label == key_label_in(*l, code))
-}
-
-/// `pushToTalkKeyLabel`.
-fn key_label(code: &str) -> String {
-    key_label_in(gelabber_i18n::get(), code)
-}
-
-/// [`key_label`] in `locale`.
-fn key_label_in(locale: Locale, code: &str) -> String {
-    if let Some(name) = texts::media_key_named(locale, code) {
-        return name.into();
-    }
-    let c = code
-        .strip_prefix("Key")
-        .filter(|r| r.len() == 1)
-        .or_else(|| code.strip_prefix("Digit").filter(|r| r.len() == 1))
-        .unwrap_or(code);
-    let c = c.replacen("Numpad", "Num ", 1);
-    if let Some(side) = c.strip_suffix("Left") {
-        texts::media_key_left(locale, side)
-    } else if let Some(side) = c.strip_suffix("Right") {
-        texts::media_key_right(locale, side)
-    } else {
-        c
-    }
-}
-
-/// How the window tells the push-to-talk key (Maustaste 4/5 aside).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowKey {
-    /// The key that types the stored label, as egui's `key` names it.
-    Logical(egui::Key),
-    /// The key at the stored place, as egui's `physical_key` names it.
-    Place(egui::Key),
-}
-
-/// The window's push-to-talk key, from what the settings store: the place
-/// code and the label the user saw. The key that typed a one-character
-/// label is the one that was pressed, whatever the layout (QWERTZ "Z" is
-/// stored at the place `KeyY`). An older name (`Backtick`, `Up`) or a
-/// label that is only the code's name matches as before, by egui's key.
-/// Anything else (Ü, ß, a dead key) matches by place.
-pub fn window_key(code: &str, label: &str) -> Option<WindowKey> {
-    let typed = {
-        let mut chars = label.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if !c.is_whitespace() => egui::Key::from_name(&c.to_string()),
-            _ => None,
-        }
-    };
-    if !crate::platform::ptt::known(code) || label.is_empty() || named_key(code, label) {
-        return egui::Key::from_name(code).map(WindowKey::Logical);
-    }
-    if let Some(key) = typed {
-        return Some(WindowKey::Logical(key));
-    }
-    egui::Key::from_name(code).map(WindowKey::Place)
-}
-
-/// The name of a key that typed nothing as it was pressed. The dead keys
-/// of a German keyboard show their mark, as the keycap does.
-fn silent_key_label(code: &str) -> String {
-    match code {
-        "Backquote" => "^".into(),
-        "Equal" => "´".into(),
-        _ => key_label(code),
-    }
-}
-
-/// What the recorder makes of a frame's events.
-#[derive(Debug, PartialEq)]
-enum Recorded {
-    Nothing,
-    Cancel,
-    Key(String, String),
-}
-
-/// The next key or side mouse button: the key's place as the global
-/// binding knows it (`KeyboardEvent.code`), named by the character it
-/// types, as `PushToTalkSettings` does. Esc cancels.
-fn recorded(events: &[egui::Event]) -> Recorded {
-    for (at, e) in events.iter().enumerate() {
-        match e {
-            egui::Event::Key {
-                key,
-                physical_key,
-                pressed: true,
-                ..
-            } => {
-                if *key == egui::Key::Escape || *physical_key == Some(egui::Key::Escape) {
-                    return Recorded::Cancel;
-                }
-                let Some(code) = physical_key.and_then(crate::platform::ptt::code_of) else {
-                    continue;
-                };
-                if code == "Enter" || code == "NumpadEnter" || code == "Backspace" {
-                    continue;
-                }
-                // The text the press typed, if it is one visible character.
-                let typed = events[at + 1..].iter().find_map(|e| match e {
-                    egui::Event::Text(t) => Some(t.as_str()),
-                    _ => None,
-                });
-                let label = match typed {
-                    Some(t) if t.chars().count() == 1 && t != " " => t.to_uppercase(),
-                    _ => silent_key_label(code),
-                };
-                return Recorded::Key(code.to_owned(), label);
-            }
-            egui::Event::PointerButton {
-                button,
-                pressed: true,
-                ..
-            } => {
-                let code = match button {
-                    egui::PointerButton::Extra1 => "Mouse4",
-                    egui::PointerButton::Extra2 => "Mouse5",
-                    _ => continue,
-                };
-                return Recorded::Key(code.to_owned(), key_label(code));
-            }
-            _ => {}
-        }
-    }
-    Recorded::Nothing
-}
-
-/// [`recorded`] for this frame; recording ends with a key or Esc.
-fn record_key(ctx: &egui::Context, s: &mut State) -> Option<(String, String)> {
-    match ctx.input(|i| recorded(&i.events)) {
-        Recorded::Nothing => None,
-        Recorded::Cancel => {
-            s.recording = false;
-            None
-        }
-        Recorded::Key(code, label) => {
-            s.recording = false;
-            Some((code, label))
-        }
-    }
-}
-
 // ----------------------------------------------------------------- video
 
 const RESOLUTIONS: [u32; 5] = [480, 720, 1080, 1440, 2160];
@@ -1968,43 +1734,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_global_key_note_follows_the_binding() {
-        use crate::platform::PttStatus;
-        assert_eq!(
-            global_key_note(None, true, false),
-            "Die globale Taste wird eingerichtet …"
-        );
-        let bound = PttStatus::Bound {
-            trigger: Some("F13".into()),
-        };
-        assert_eq!(
-            global_key_note(Some(&bound), true, false),
-            "Global aktiv: F13."
-        );
-        let desktop = PttStatus::Bound { trigger: None };
-        let note = global_key_note(Some(&desktop), true, false);
-        assert!(note.starts_with("Global aktiv. Unter Linux bestimmt der Desktop die Taste:"));
-        assert!(note.ends_with("in die hyprland.conf."));
-        assert!(note.contains("„bind = , <Taste>, global, gelabber:push-to-talk“"));
-        assert_eq!(
-            global_key_note(Some(&desktop), true, true),
-            "Global aktiv, auch wenn ein anderes Fenster vorne ist."
-        );
-        let failed = PttStatus::Failed {
-            reason: "Kein GlobalShortcuts-Portal".into(),
-        };
-        assert_eq!(
-            global_key_note(Some(&failed), true, false),
-            "Die Taste wirkt nur, solange Gelabber im Vordergrund ist: Kein GlobalShortcuts-Portal"
-        );
-        // Outside a call nothing is bound yet: what the key will do.
-        assert!(
-            global_key_note(None, false, false)
-                .starts_with("Während eines Anrufs hört die App die Taste auch")
-        );
-    }
-
-    #[test]
     fn playback_scale_keeps_100_in_the_middle() {
         assert_eq!(playback_position(1.0), 100.0);
         assert_eq!(playback_volume(100.0), 1.0);
@@ -2018,111 +1747,5 @@ mod tests {
         assert_eq!(summary("2160p60"), "4K · 60 FPS");
         assert_eq!(mbit(2_500_000.0), "2,5 Mbit/s");
         assert_eq!(mbit(10_000_000.0), "10 Mbit/s");
-        assert_eq!(key_label("KeyV"), "V");
-        assert_eq!(key_label("ControlLeft"), "Control links");
-        assert_eq!(key_label("Numpad0"), "Num 0");
-        // A name stored in either language is the key's own, whatever the
-        // interface shows now; a typed character is not.
-        assert!(named_key("Mouse4", "Maustaste 4"));
-        assert!(named_key("Mouse4", "Mouse button 4"));
-        assert!(named_key("ShiftLeft", "Left Shift"));
-        assert!(!named_key("KeyZ", "Y"));
-    }
-
-    #[test]
-    fn the_window_matches_what_was_pressed_and_old_keys_as_before() {
-        use egui::Key;
-        // QWERTZ: Z recorded at the place KeyY is the key that types Z.
-        assert_eq!(window_key("KeyY", "Z"), Some(WindowKey::Logical(Key::Z)));
-        // Recorded before places: the stored names match as they did.
-        assert_eq!(window_key("KeyZ", "Z"), Some(WindowKey::Logical(Key::Z)));
-        assert_eq!(window_key("KeyA", ""), Some(WindowKey::Logical(Key::A)));
-        assert_eq!(
-            window_key("Backtick", "Backtick"),
-            Some(WindowKey::Logical(Key::Backtick))
-        );
-        assert_eq!(
-            window_key("Up", "Up"),
-            Some(WindowKey::Logical(Key::ArrowUp))
-        );
-        assert_eq!(
-            window_key("Minus", "Minus"),
-            Some(WindowKey::Logical(Key::Minus))
-        );
-        assert_eq!(
-            window_key("Space", "Leertaste"),
-            Some(WindowKey::Logical(Key::Space))
-        );
-        // Keys without a character of their own in egui go by place.
-        assert_eq!(
-            window_key("BracketLeft", "Ü"),
-            Some(WindowKey::Place(Key::OpenBracket))
-        );
-        assert_eq!(
-            window_key("Backquote", "^"),
-            Some(WindowKey::Place(Key::Backtick))
-        );
-        assert_eq!(
-            window_key("Minus", "SS"),
-            Some(WindowKey::Place(Key::Minus))
-        );
-        assert_eq!(window_key("", ""), None);
-    }
-
-    fn press(logical: egui::Key, physical: Option<egui::Key>) -> egui::Event {
-        egui::Event::Key {
-            key: logical,
-            physical_key: physical,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }
-    }
-
-    /// The key's place is recorded, as the global binding listens by place.
-    #[test]
-    fn the_recorder_keeps_the_place_and_names_the_character() {
-        use egui::Key;
-        let key = |code: &str, label: &str| Recorded::Key(code.into(), label.into());
-        // QWERTZ: the key labelled Z sits where US keyboards have Y.
-        assert_eq!(
-            recorded(&[press(Key::Z, Some(Key::Y)), egui::Event::Text("z".into())]),
-            key("KeyY", "Z")
-        );
-        assert_eq!(
-            recorded(&[press(Key::ArrowUp, Some(Key::ArrowUp))]),
-            key("ArrowUp", "ArrowUp")
-        );
-        assert_eq!(
-            recorded(&[press(Key::Backtick, Some(Key::Backtick))]),
-            key("Backquote", "^")
-        );
-        // On a US keyboard the same place types a character, which names it.
-        assert_eq!(
-            recorded(&[
-                press(Key::Backtick, Some(Key::Backtick)),
-                egui::Event::Text("`".into())
-            ]),
-            key("Backquote", "`")
-        );
-        assert_eq!(
-            recorded(&[press(Key::ShiftLeft, Some(Key::ShiftLeft))]),
-            key("ShiftLeft", "Shift links")
-        );
-        assert_eq!(
-            recorded(&[
-                press(Key::Space, Some(Key::Space)),
-                egui::Event::Text(" ".into())
-            ]),
-            key("Space", "Leertaste")
-        );
-        assert_eq!(
-            recorded(&[press(Key::Escape, Some(Key::Escape))]),
-            Recorded::Cancel
-        );
-        assert_eq!(
-            recorded(&[press(Key::Enter, Some(Key::Enter))]),
-            Recorded::Nothing
-        );
     }
 }

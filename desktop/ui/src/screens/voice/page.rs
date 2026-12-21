@@ -1082,7 +1082,7 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
 }
 
 /// A dialog lies over the page and its call bar.
-pub(super) fn dialog_over(ctx: &egui::Context) -> bool {
+pub(crate) fn dialog_over(ctx: &egui::Context) -> bool {
     crate::screens::shell::dialog_open(ctx)
         || super::dialogs::open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -1093,26 +1093,29 @@ fn kino_return_id() -> egui::Id {
     egui::Id::unique("gelabber-kino-return")
 }
 
-/// The window's push-to-talk key while push-to-talk is the chosen input:
-/// Kino's K leaves it alone (the composer's typing only while the window
-/// follows it, `call_bar::following`).
-pub(super) fn window_ptt(
-    ctx: &egui::Context,
-) -> Option<crate::screens::settings::media::WindowKey> {
+/// The window's push-to-talk key while push-to-talk is the chosen input
+/// and its key is one alone: Kino's K leaves it alone (the composer's
+/// typing only while the window follows it, `call_bar::following`). A
+/// combination leaves the key alone to them (GEL-256).
+pub(super) fn window_ptt(ctx: &egui::Context) -> Option<crate::shortcuts::WindowKey> {
     let p = crate::screens::settings::prefs::get(ctx);
-    (p.voice_input == "ptt")
-        .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
-        .flatten()
+    if p.voice_input != "ptt" {
+        return None;
+    }
+    p.shortcuts
+        .effective(crate::shortcuts::CallAction::PushToTalk)
+        .filter(|s| !s.binding.mods.any())?
+        .window_key()
 }
 
 /// The push-to-talk key as Kino compares it with this press's `key`: by
 /// what typed its label, or this press when it is at its place.
 pub(crate) fn ptt_of(
-    ptt: Option<crate::screens::settings::media::WindowKey>,
+    ptt: Option<crate::shortcuts::WindowKey>,
     key: egui::Key,
     physical: Option<egui::Key>,
 ) -> Option<egui::Key> {
-    use crate::screens::settings::media::WindowKey;
+    use crate::shortcuts::WindowKey;
     match ptt? {
         WindowKey::Logical(k) => Some(k),
         WindowKey::Place(k) => (physical == Some(k)).then_some(key),
@@ -1428,7 +1431,7 @@ fn watch_strip(
                 off,
             );
             Tooltip::new(title)
-                .detail(Some(&detail))
+                .detail(detail.as_deref())
                 .on_hover_or_focus(&resp, Side::Above);
             let fill = if off {
                 c.danger_bg.gamma_multiply(0.45)
@@ -1505,7 +1508,7 @@ fn watch_strip(
 #[cfg(test)]
 mod tests {
     use super::ptt_of;
-    use crate::screens::settings::media::WindowKey;
+    use crate::shortcuts::WindowKey;
     use egui::Key;
 
     /// Kino leaves the push-to-talk key alone: QWERTZ's Z (stored at KeyY)

@@ -119,6 +119,7 @@ import {
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
+import { pushToTalkBinding } from "./shortcuts.ts";
 import { keptOut } from "./userLimit.ts";
 import { showsMuted } from "./voiceStore.ts";
 import {
@@ -429,7 +430,9 @@ export function VoiceRoom({
     const action = kinoKey(
       event,
       kino,
-      settings.voiceInput === "ptt" ? settings.pttKey : null,
+      settings.voiceInput === "ptt"
+        ? pushToTalkBinding(settings.shortcuts)
+        : null,
     );
     if (!action || typingIn(event.target) || modalOpen()) return;
     event.preventDefault();

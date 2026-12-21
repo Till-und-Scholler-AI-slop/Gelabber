@@ -20,6 +20,7 @@ pub mod prefs;
 pub mod privacy;
 pub mod profile;
 pub mod security;
+pub mod shortcuts;
 pub mod sign_in;
 #[cfg(test)]
 mod tests_drawn;
@@ -51,7 +52,7 @@ pub struct Area {
     pub scope: Option<Scope>,
 }
 
-pub const AREAS: [Area; 14] = [
+pub const AREAS: [Area; 15] = [
     Area {
         id: "profile",
         group: "account",
@@ -114,6 +115,14 @@ pub const AREAS: [Area; 14] = [
         group: "app",
         label: texts::area_video_label,
         description: texts::area_video_description,
+        scope: Some(Scope::Device),
+    },
+    // The call's keys (GEL-256), on this device.
+    Area {
+        id: "shortcuts",
+        group: "app",
+        label: texts::area_shortcuts_label,
+        description: texts::area_shortcuts_description,
         scope: Some(Scope::Device),
     },
     Area {
@@ -261,6 +270,7 @@ pub(crate) struct PageState {
     pub appearance: appearance::State,
     pub themes: themes::PanelState,
     pub media: media::State,
+    pub shortcuts: shortcuts::State,
     pub notifications: notifications::State,
     pub chat: chat::State,
     pub advanced: advanced::State,
@@ -619,6 +629,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
                 media::diagnostics(&mut child, app, wanted);
             }
             "video" => media::video(&mut child, app, &mut st.media),
+            "shortcuts" => shortcuts::area(&mut child, &mut st.shortcuts),
             "notifications" => notifications::area(&mut child, app, &mut st.notifications),
             "privacy" => privacy::area(&mut child),
             "advanced" => advanced::area(&mut child, &user, &mut st.advanced),

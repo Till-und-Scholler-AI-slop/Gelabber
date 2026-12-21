@@ -503,9 +503,6 @@ crate::strings! {
         | "The Live audio could not be captured. The video keeps going.";
     notice_sound_all_apps = "Dein Stream sendet den Ton aller Anwendungen außer Gelabber."
         | "Your stream sends the sound of every application except Gelabber.";
-    controls_mute_shortcut = "Strg+Umschalt+M" | "Ctrl+Shift+M";
-    controls_deafen_shortcut = "Strg+Umschalt+D" | "Ctrl+Shift+D";
-    controls_live_shortcut = "Strg+Umschalt+L" | "Ctrl+Shift+L";
     mic_blocked_system = "Kein Zugriff auf das Mikrofon. Erlaube ihn in den Systemeinstellungen."
         | "No access to the microphone. Allow it in your system settings.";
     // Under "Ton von: …" in the Live menus (GEL-230).
@@ -733,6 +730,14 @@ pub fn user_volume_section_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Lautstärke von {name}"),
         Locale::En => format!("Volume of {name}"),
+    }
+}
+
+/// "Push-to-Talk: {key}", the mute tooltip's line without a mute key.
+pub fn controls_push_to_talk_key(key: &str) -> String {
+    match get() {
+        Locale::De => format!("Push-to-Talk: {key}"),
+        Locale::En => format!("Push to talk: {key}"),
     }
 }
 

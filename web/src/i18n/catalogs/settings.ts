@@ -37,6 +37,9 @@ export const settings = defineCatalog(
     "area.audio.description": "Mikrofon, Lautsprecher und Lautstärke.",
     "area.video.label": "Video",
     "area.video.description": "Kamera, Live gehen und Bildqualität.",
+    "area.shortcuts.label": "Tastenkürzel",
+    "area.shortcuts.description":
+      "Tasten für Stummschalten, Push-to-Talk und mehr im Anruf.",
     "area.notifications.label": "Benachrichtigungen",
     "area.notifications.description":
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
@@ -357,6 +360,9 @@ export const settings = defineCatalog(
     "area.audio.description": "Microphone, speakers and volume.",
     "area.video.label": "Video",
     "area.video.description": "Camera, Go Live and picture quality.",
+    "area.shortcuts.label": "Shortcuts",
+    "area.shortcuts.description":
+      "Keys for mute, push to talk and more in a call.",
     "area.notifications.label": "Notifications",
     "area.notifications.description":
       "Alerts for new messages and when you count as away.",

@@ -56,8 +56,8 @@ use uuid::Uuid;
 use crate::app::GelabberApp;
 use crate::route::Route;
 use crate::screens::settings::prefs;
-use crate::screens::voice::call_bar::{PttSource, push_to_talk_from};
 use crate::screens::{chat, shell};
+use call_control::{After, CallAction, Origin};
 
 /// The file Flatpak puts at the root of every sandbox.
 pub const FLATPAK_INFO: &str = "/.flatpak-info";
@@ -221,23 +221,70 @@ struct BackgroundStart {
     tray_by: Option<Instant>,
 }
 
-/// The global push-to-talk key as the call sees it.
+/// The global shortcuts as the binding reports them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PttStatus {
-    /// Works outside the window; `trigger` as the desktop names it.
-    Bound { trigger: Option<String> },
+pub enum GlobalStatus {
+    /// They work outside the window; each action's key as the desktop
+    /// names it, where it says (Linux).
+    Bound { triggers: Vec<(CallAction, String)> },
     /// Only inside the window, and why.
     Failed { reason: String },
 }
 
-fn ptt_id() -> Id {
-    Id::unique("gelabber-ptt-status")
+/// The keys bound outside the window now (GEL-256): during a call, the
+/// ones the user assigned, push-to-talk's while it is the voice input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalShortcuts {
+    pub actions: Vec<CallAction>,
+    /// `None` while the binding has not answered yet.
+    pub status: Option<GlobalStatus>,
 }
 
-/// `None` while no global key is wanted (not in a call, voice activity).
-pub fn ptt_status(ctx: &Context) -> Option<PttStatus> {
-    ctx.data(|d| d.get_temp::<Option<PttStatus>>(ptt_id()))
+impl GlobalShortcuts {
+    /// The window leaves `action`'s key to the binding, so one press does
+    /// not count twice: only where the binding sees that key too. The
+    /// Windows hook (`hook`) watches every key it was given; a portal
+    /// shortcut has a key only once the desktop names one (Hyprland binds
+    /// none by itself, KDE none on a conflict), and the desktop takes that
+    /// key from the window.
+    pub fn bound(&self, action: CallAction, hook: bool) -> bool {
+        matches!(self.status, Some(GlobalStatus::Bound { .. }))
+            && self.actions.contains(&action)
+            && (hook || self.trigger(action).is_some())
+    }
+
+    /// The key the desktop reports for `action`.
+    pub fn trigger(&self, action: CallAction) -> Option<&str> {
+        match &self.status {
+            Some(GlobalStatus::Bound { triggers }) => triggers
+                .iter()
+                .find(|(a, _)| *a == action)
+                .map(|(_, t)| t.as_str()),
+            _ => None,
+        }
+    }
+}
+
+fn global_id() -> Id {
+    Id::unique("gelabber-global-shortcuts")
+}
+
+/// `None` while no global key is wanted (not in a call, nothing assigned).
+pub fn global_shortcuts(ctx: &Context) -> Option<GlobalShortcuts> {
+    ctx.data(|d| d.get_temp::<Option<GlobalShortcuts>>(global_id()))
         .flatten()
+}
+
+/// Tests: the global shortcuts as the binding would report them.
+#[cfg(test)]
+pub(crate) fn show_global_shortcuts(ctx: &Context, shown: Option<GlobalShortcuts>) {
+    ctx.data_mut(|d| d.insert_temp(global_id(), shown));
+}
+
+/// `action`'s key is bound outside the window now, and the binding sees
+/// it ([`GlobalShortcuts::bound`]).
+pub fn bound_globally(ctx: &Context, action: CallAction) -> bool {
+    global_shortcuts(ctx).is_some_and(|g| g.bound(action, cfg!(windows)))
 }
 
 /// Pointer or key input in the window: presence counts it as activity
@@ -296,7 +343,7 @@ pub struct Platform {
     /// The call a crash or an update restart ended, until the gateway is
     /// ready to join it again (GEL-290).
     resume: Option<CallIntent>,
-    ptt: PttLink,
+    shortcuts: ShortcutLink,
     updates: update::Updater,
     /// The window title last sent (`titleWith`, or a sign-in page's).
     title: String,
@@ -344,7 +391,7 @@ impl Platform {
             stored,
             restored_for: None,
             resume: None,
-            ptt: PttLink::default(),
+            shortcuts: ShortcutLink::default(),
             updates: update::Updater::default(),
             title: "Gelabber".into(),
             title_bar: None,
@@ -597,8 +644,8 @@ impl Platform {
             if let Some(tray) = &mut self.tray {
                 tray.set_call(None);
             }
-            // The call ended with the app: the global key goes with it.
-            self.ptt.stop(ctx);
+            // The call ended with the app: the global keys go with it.
+            self.shortcuts.stop(ctx);
             // "Update installieren" on the setup screen: no call to wait for.
             if self.updates.tick_setup(ctx) {
                 self.quitting = true;
@@ -609,7 +656,7 @@ impl Platform {
         };
         let client = app.client().clone();
         for action in call_actions {
-            call_control::run(app.call(), action);
+            let _ = call_control::run(ctx, app.call(), action, Origin::Outside, true);
         }
         self.show_call(app);
         let me = client.with_state(|s| s.me().map(|u| u.id));
@@ -681,7 +728,15 @@ impl Platform {
         if outcome.live_sound && p.message_sound && !deafened {
             call.play_sound(gelabber_call::Sound::LiveStart);
         }
-        self.ptt.tick(ctx, &call, &p);
+        if self.shortcuts.tick(ctx, &call, &p) == After::ShowWindow {
+            self.show_window(ctx);
+            // Wayland lets no window come to the front by itself.
+            if !self.window_can_hide {
+                ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+        }
         // Hidden, minimised or behind another window, the window sees no
         // key's release (no paint runs then): its hold ends here. The
         // global hook's hold is its own and goes on.
@@ -952,88 +1007,129 @@ impl Platform {
     }
 }
 
-/// Binds the global key while a call wants push-to-talk and hands the key
-/// to the call beside the window's own ([`push_to_talk_from`]).
-#[derive(Default)]
-struct PttLink {
-    /// The key and its label last bound or tried; a failed one is not tried
-    /// every pass.
-    key: Option<(String, String)>,
-    binding: Option<ptt::Ptt>,
-    events: Arc<Mutex<Vec<ptt::Event>>>,
-    status: Option<PttStatus>,
-    down: bool,
+/// The keys to bind outside the window: during a call, those the user
+/// assigned (not the defaults), push-to-talk's while push-to-talk is the
+/// voice input; only keys the platform binding knows. `None`: nothing to
+/// bind, so no binding (no portal session) at all.
+fn wanted_globally(call: &gelabber_call::Call, p: &prefs::Prefs) -> Option<Vec<ptt::Wanted>> {
+    let (in_call, rights) = call.with_state(|s| {
+        (
+            matches!(
+                s.status,
+                gelabber_call::CallStatus::Connecting
+                    | gelabber_call::CallStatus::Connected
+                    | gelabber_call::CallStatus::Reconnecting
+            ),
+            s.rights,
+        )
+    });
+    if !in_call {
+        return None;
+    }
+    // Push-to-talk also where the server allows no voice activity.
+    let ptt = rights.push_to_talk(p.voice_input == "ptt");
+    let wanted: Vec<ptt::Wanted> = CallAction::ALL
+        .into_iter()
+        .filter(|a| *a != CallAction::PushToTalk || ptt)
+        .filter_map(|action| {
+            let shortcut = p.shortcuts.user_assigned(action)?;
+            ptt::known(&shortcut.binding.code).then(|| ptt::Wanted {
+                action,
+                shortcut: shortcut.clone(),
+            })
+        })
+        .collect();
+    (!wanted.is_empty()).then_some(wanted)
 }
 
-impl PttLink {
+/// Binds the global keys while a call wants them and hands each press to
+/// [`call_control::run`] beside the window's own.
+#[derive(Default)]
+struct ShortcutLink {
+    /// The keys last bound or tried; a failed binding is not tried every
+    /// pass, and an unchanged list is not bound again (each binding is a
+    /// question of the desktop's on Linux).
+    wanted: Option<Vec<ptt::Wanted>>,
+    binding: Option<ptt::Global>,
+    events: Arc<Mutex<Vec<ptt::Event>>>,
+    status: Option<GlobalStatus>,
+    /// Push-to-talk's key is down.
+    ptt_down: bool,
+}
+
+impl ShortcutLink {
     /// No app (the setup screen), so no call: the binding (Windows hook,
     /// portal session) ends.
     fn stop(&mut self, ctx: &Context) {
-        if self.key.is_some() || self.status.is_some() {
+        if self.wanted.is_some() || self.status.is_some() {
             self.binding = None;
             self.events.lock().clear();
-            self.down = false;
+            self.ptt_down = false;
             self.status = None;
-            self.key = None;
-            ctx.data_mut(|d| d.insert_temp::<Option<PttStatus>>(ptt_id(), None));
+            self.wanted = None;
+            ctx.data_mut(|d| d.insert_temp::<Option<GlobalShortcuts>>(global_id(), None));
         }
     }
 
-    fn tick(&mut self, ctx: &Context, call: &gelabber_call::Call, p: &prefs::Prefs) {
-        let (in_call, rights) = call.with_state(|s| {
-            (
-                matches!(
-                    s.status,
-                    gelabber_call::CallStatus::Connecting
-                        | gelabber_call::CallStatus::Connected
-                        | gelabber_call::CallStatus::Reconnecting
-                ),
-                s.rights,
-            )
-        });
-        // Push-to-talk also where the server allows no voice activity.
-        let want =
-            (in_call && rights.push_to_talk(p.voice_input == "ptt") && !p.ptt_key.is_empty())
-                .then(|| (p.ptt_key.clone(), p.ptt_key_label.clone()));
-        if self.key != want {
+    fn tick(&mut self, ctx: &Context, call: &gelabber_call::Call, p: &prefs::Prefs) -> After {
+        let want = wanted_globally(call, p);
+        if self.wanted != want {
             // The old binding ends before a new one starts.
             self.binding = None;
             self.events.lock().clear();
-            if self.down {
-                self.down = false;
-                push_to_talk_from(ctx, call, PttSource::Hook, false);
+            if std::mem::take(&mut self.ptt_down) {
+                let _ =
+                    call_control::run(ctx, call, CallAction::PushToTalk, Origin::Outside, false);
             }
             self.status = None;
-            self.key = want.clone();
-            if let Some((key, label)) = want {
+            self.wanted = want.clone();
+            if let Some(wanted) = want {
                 let events = self.events.clone();
                 let wake = ctx.clone();
                 let report: ptt::Report = Arc::new(move |e| {
                     events.lock().push(e);
                     wake.request_repaint();
                 });
-                match ptt::bind(&key, &label, report) {
+                match ptt::bind(&wanted, report) {
                     Ok(binding) => self.binding = Some(binding),
-                    Err(reason) => self.status = Some(PttStatus::Failed { reason }),
+                    Err(reason) => self.status = Some(GlobalStatus::Failed { reason }),
                 }
             }
         }
+        let mut after = After::Done;
         for event in std::mem::take(&mut *self.events.lock()) {
-            match event {
-                ptt::Event::Press => {
-                    self.down = true;
-                    push_to_talk_from(ctx, call, PttSource::Hook, true);
+            let (action, down) = match event {
+                ptt::Event::Press(action) => (action, true),
+                ptt::Event::Release(action) => (action, false),
+                ptt::Event::Bound { triggers } => {
+                    self.status = Some(GlobalStatus::Bound { triggers });
+                    continue;
                 }
-                ptt::Event::Release => {
-                    self.down = false;
-                    push_to_talk_from(ctx, call, PttSource::Hook, false);
+                ptt::Event::Failed { reason } => {
+                    self.status = Some(GlobalStatus::Failed { reason });
+                    continue;
                 }
-                ptt::Event::Bound { trigger } => self.status = Some(PttStatus::Bound { trigger }),
-                ptt::Event::Failed { reason } => self.status = Some(PttStatus::Failed { reason }),
+            };
+            // While the settings record a key, its press is the
+            // recorder's (as in the window, `call_bar::shortcuts`): moving
+            // a key mutes, leaves or switches nothing. A release still goes
+            // through, so a held key never stays held.
+            if down && crate::screens::settings::shortcuts::recording_key(ctx) {
+                continue;
+            }
+            if action == CallAction::PushToTalk {
+                self.ptt_down = down;
+            }
+            if call_control::run(ctx, call, action, Origin::Outside, down) == After::ShowWindow {
+                after = After::ShowWindow;
             }
         }
-        let status = self.status.clone();
-        ctx.data_mut(|d| d.insert_temp(ptt_id(), status));
+        let shown = self.wanted.as_ref().map(|wanted| GlobalShortcuts {
+            actions: wanted.iter().map(|w| w.action).collect(),
+            status: self.status.clone(),
+        });
+        ctx.data_mut(|d| d.insert_temp(global_id(), shown));
+        after
     }
 }
 
@@ -1069,7 +1165,7 @@ mod tests {
         }
         let info = desktop_info(&ctx).unwrap();
         assert!(!info.close_to_tray);
-        assert_eq!(ptt_status(&ctx), None);
+        assert_eq!(global_shortcuts(&ctx), None);
         platform.on_exit();
         let stored = state::load();
         let window = stored.window.unwrap();
@@ -1624,12 +1720,16 @@ mod tests {
         };
         prefs::update(&ctx, |p| {
             p.voice_input = "ptt".into();
-            p.ptt_key = "KeyA".into();
+            p.shortcuts.assign(
+                CallAction::PushToTalk,
+                crate::shortcuts::Shortcut::new(crate::shortcuts::Binding::key("KeyA"), "A"),
+            );
         });
         let p = prefs::get(&ctx);
         call.set_settings(crate::screens::voice::sync::settings(&p));
         // Taken as bound already: no portal session on the developer's own bus.
-        platform.ptt.key = Some((p.ptt_key.clone(), p.ptt_key_label.clone()));
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        assert!(platform.shortcuts.wanted.is_some());
         push_to_talk_from(&ctx, &call, PttSource::Window, true);
         pass(&mut platform, &mut app, false);
         assert!(call.push_to_talk_held(), "shown: the window keeps it");
@@ -1638,7 +1738,10 @@ mod tests {
         push_to_talk_from(&ctx, &call, PttSource::Hook, true);
         pass(&mut platform, &mut app, true);
         assert!(call.push_to_talk_held(), "the hook holds while hidden");
-        assert!(platform.ptt.binding.is_none(), "no real shortcut was bound");
+        assert!(
+            platform.shortcuts.binding.is_none(),
+            "no real shortcut was bound"
+        );
         drop(config);
     }
 
@@ -1812,6 +1915,190 @@ mod tests {
         drop(config);
     }
 
+    /// GEL-256: the keys the user assigned are bound during a call only,
+    /// the defaults never, push-to-talk's while it is the voice input; a
+    /// global press does what the button does, also while the window is
+    /// hidden, and the Live key brings the window up with the Live menu
+    /// instead of sharing anything.
+    #[test]
+    fn global_shortcuts_act_on_the_call_while_the_window_is_hidden() {
+        use crate::shortcuts::{Binding, Shortcut};
+        let config = paths::testing::TempConfig::new("platform-global-keys");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let f = |n: &str| Shortcut::new(Binding::key(n), n);
+        prefs::update(&ctx, |p| {
+            p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
+            p.shortcuts.assign(CallAction::Camera, f("F14"));
+            p.shortcuts.assign(CallAction::Live, f("F15"));
+        });
+        let actions = |p: &prefs::Prefs| {
+            wanted_globally(&call, p).map(|w| w.iter().map(|w| w.action).collect::<Vec<_>>())
+        };
+        assert_eq!(actions(&prefs::get(&ctx)), None, "no call, nothing bound");
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        // Mute and deafen keep their defaults: in the window only.
+        assert_eq!(
+            actions(&prefs::get(&ctx)),
+            Some(vec![CallAction::Camera, CallAction::Live])
+        );
+        prefs::update(&ctx, |p| p.voice_input = "ptt".into());
+        let p = prefs::get(&ctx);
+        call.set_settings(crate::screens::voice::sync::settings(&p));
+        assert_eq!(
+            actions(&p),
+            Some(vec![
+                CallAction::PushToTalk,
+                CallAction::Camera,
+                CallAction::Live
+            ])
+        );
+        // Taken as bound: no hook or portal session on the developer's machine.
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        platform.hidden = true;
+        let pass = |platform: &mut Platform, app: &mut GelabberApp, events: &[ptt::Event]| {
+            platform.shortcuts.events.lock().extend_from_slice(events);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(app));
+            });
+            out.textures_delta.clear();
+        };
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Bound {
+                triggers: vec![(CallAction::Camera, "Alt+F13".into())],
+            }],
+        );
+        assert!(bound_globally(&ctx, CallAction::Camera));
+        assert!(!bound_globally(&ctx, CallAction::Mute));
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Press(CallAction::PushToTalk)],
+        );
+        assert!(call.push_to_talk_held());
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Release(CallAction::PushToTalk)],
+        );
+        assert!(!call.push_to_talk_held());
+        // The camera directly, without the question about the picture.
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Press(CallAction::Camera)],
+        );
+        assert_eq!(call.camera_presses(), [true]);
+        assert!(platform.hidden);
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Press(CallAction::Live)],
+        );
+        assert!(!platform.hidden, "the window comes up for the Live menu");
+        assert!(crate::screens::voice::call_bar::live_menu_open(&ctx));
+        assert_eq!(call.live_stops(), 0);
+        drop(config);
+    }
+
+    /// GEL-256 review: while the settings record a key, a press the
+    /// global hook or portal reports is the recorder's. Pressing Alt+F14
+    /// to move it from the camera to mute neither switches the camera nor
+    /// holds push-to-talk; once recording ends the keys act again.
+    #[test]
+    fn global_presses_wait_while_a_key_is_recorded() {
+        use crate::shortcuts::{Binding, Shortcut};
+        let config = paths::testing::TempConfig::new("platform-global-recording");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let f = |n: &str| Shortcut::new(Binding::key(n), n);
+        prefs::update(&ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
+            p.shortcuts.assign(CallAction::Camera, f("F14"));
+        });
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        let p = prefs::get(&ctx);
+        call.set_settings(crate::screens::voice::sync::settings(&p));
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        let pass = |platform: &mut Platform,
+                    app: &mut GelabberApp,
+                    recording: bool,
+                    events: &[ptt::Event]| {
+            platform.shortcuts.events.lock().extend_from_slice(events);
+            if recording {
+                crate::screens::settings::shortcuts::mark_recording(&ctx);
+            }
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(app));
+            });
+            out.textures_delta.clear();
+        };
+        let press = [
+            ptt::Event::Press(CallAction::Camera),
+            ptt::Event::Press(CallAction::PushToTalk),
+        ];
+        pass(&mut platform, &mut app, true, &press);
+        assert!(call.camera_presses().is_empty(), "the recorder's key");
+        assert!(!call.push_to_talk_held());
+        let release = [
+            ptt::Event::Release(CallAction::Camera),
+            ptt::Event::Release(CallAction::PushToTalk),
+        ];
+        pass(&mut platform, &mut app, true, &release);
+        pass(&mut platform, &mut app, false, &[]);
+        pass(&mut platform, &mut app, false, &press);
+        assert_eq!(call.camera_presses(), [true]);
+        assert!(call.push_to_talk_held());
+        drop(config);
+    }
+
+    /// GEL-256 review: a portal shortcut the desktop gave no key (Hyprland
+    /// without a `bind` line, a KDE conflict) stays the window's, so the
+    /// assigned key works at least there; the Windows hook sees every key
+    /// it was given, so the window leaves those to it.
+    #[test]
+    fn the_window_keeps_keys_the_binding_does_not_see() {
+        let shortcuts = GlobalShortcuts {
+            actions: vec![CallAction::Mute, CallAction::Camera],
+            status: Some(GlobalStatus::Bound {
+                triggers: vec![(CallAction::Camera, "Alt+F13".into())],
+            }),
+        };
+        assert!(shortcuts.bound(CallAction::Camera, false));
+        assert!(
+            !shortcuts.bound(CallAction::Mute, false),
+            "no key from the desktop"
+        );
+        assert!(shortcuts.bound(CallAction::Mute, true), "the hook sees it");
+        assert!(!shortcuts.bound(CallAction::Live, true), "not bound at all");
+        let failed = GlobalShortcuts {
+            status: Some(GlobalStatus::Failed {
+                reason: "none".into(),
+            }),
+            ..shortcuts
+        };
+        assert!(!failed.bound(CallAction::Camera, true));
+    }
+
     /// "Instanz wechseln …" in a push-to-talk call: the setup screen has no
     /// call, so the global key (hook, portal session) is let go.
     #[test]
@@ -1819,15 +2106,24 @@ mod tests {
         let config = paths::testing::TempConfig::new("platform-ptt-setup");
         let ctx = Context::default();
         let mut platform = Platform::new(None);
-        platform.ptt.key = Some(("F13".into(), "F13".into()));
-        platform.ptt.status = Some(PttStatus::Bound { trigger: None });
-        ctx.data_mut(|d| d.insert_temp(ptt_id(), platform.ptt.status.clone()));
+        platform.shortcuts.wanted = Some(vec![ptt::Wanted {
+            action: CallAction::PushToTalk,
+            shortcut: crate::shortcuts::Shortcut::new(crate::shortcuts::Binding::key("F13"), "F13"),
+        }]);
+        platform.shortcuts.status = Some(GlobalStatus::Bound {
+            triggers: Vec::new(),
+        });
+        let shown = GlobalShortcuts {
+            actions: vec![CallAction::PushToTalk],
+            status: platform.shortcuts.status.clone(),
+        };
+        ctx.data_mut(|d| d.insert_temp(global_id(), Some(shown)));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             platform.logic(ui.ctx(), Page::Setup);
         });
         out.textures_delta.clear();
-        assert_eq!(platform.ptt.key, None);
-        assert_eq!(ptt_status(&ctx), None);
+        assert_eq!(platform.shortcuts.wanted, None);
+        assert_eq!(global_shortcuts(&ctx), None);
         drop(config);
     }
 

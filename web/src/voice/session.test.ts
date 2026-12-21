@@ -2362,7 +2362,7 @@ describe("voice session", () => {
     try {
       useMediaSettings.getState().patch({
         voiceInput: "ptt",
-        pttKey: "F13",
+        shortcuts: { pushToTalk: { key: "F13", label: "" } },
         pttReleaseDelay: 100,
       });
       const { sent, peers } = install();
@@ -6813,7 +6813,10 @@ describe("what the call's server allows (GEL-84)", () => {
   });
 
   it("without speak, push-to-talk opens nothing", async () => {
-    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    useMediaSettings.getState().patch({
+      voiceInput: "ptt",
+      shortcuts: { pushToTalk: { key: "F13", label: "" } },
+    });
     allow("join_voice");
     const f = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -7117,7 +7120,10 @@ describe("GEL-170: checking the microphone and the camera before others do", () 
   });
 
   it("push-to-talk sends nothing while the test runs", async () => {
-    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    useMediaSettings.getState().patch({
+      voiceInput: "ptt",
+      shortcuts: { pushToTalk: { key: "F13", label: "" } },
+    });
     const f = await call();
     const end = muteForMicrophoneTest();
     usePushToTalk.setState({ open: true });

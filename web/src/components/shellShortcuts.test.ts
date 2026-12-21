@@ -10,7 +10,7 @@ import {
   stepIndex,
   typesText,
 } from "./shellShortcuts.ts";
-import { callShortcut } from "../voice/pushToTalk.ts";
+import { callSheetKeys, callShortcut, keyPress } from "../voice/shortcuts.ts";
 import { setLocale } from "../i18n/locale.ts";
 
 const keys = (
@@ -271,8 +271,15 @@ describe("shell shortcuts", () => {
     expect(nextUnread([false, true], -1, 1)).toBe(1);
   });
 
-  const all = (mac: boolean, ptt: string | null = null) =>
-    shortcutGroups(mac, ptt).flatMap((group) => group.shortcuts);
+  const all = (mac: boolean, pushToTalkOn = false) =>
+    shortcutGroups(
+      mac,
+      callSheetKeys(
+        pushToTalkOn ? { pushToTalk: { key: "Space", label: "" } } : {},
+        pushToTalkOn,
+        mac,
+      ),
+    ).flatMap((group) => group.shortcuts);
 
   it("names the keys as the keyboard prints them", () => {
     expect(all(false)[0]?.keys).toEqual(["Strg", "K"]);
@@ -280,10 +287,15 @@ describe("shell shortcuts", () => {
   });
 
   it("lists the call's keys in a group of their own", () => {
-    const voice = shortcutGroups(false).find(
-      (group) => group.title === "Im Sprachkanal",
-    );
-    expect(voice?.shortcuts.map((entry) => entry.keys.join("+"))).toEqual([
+    const voice = (mac: boolean, ...call: Parameters<typeof callSheetKeys>) =>
+      shortcutGroups(mac, callSheetKeys(...call)).find(
+        (group) => group.title === "Im Sprachkanal",
+      );
+    expect(
+      voice(false, {}, false, false)?.shortcuts.map((entry) =>
+        entry.keys.join("+"),
+      ),
+    ).toEqual([
       "Strg+Umschalt+M",
       "Strg+Umschalt+D",
       "Strg+Umschalt+L",
@@ -291,7 +303,7 @@ describe("shell shortcuts", () => {
       "C",
       "M / Leertaste",
     ]);
-    // The sheet's keys are the ones callShortcut answers to.
+    // The sheet's keys are the ones the call answers to.
     for (const [code, action] of [
       ["KeyM", "mute"],
       ["KeyD", "deafen"],
@@ -299,24 +311,41 @@ describe("shell shortcuts", () => {
     ] as const)
       expect(
         callShortcut(
-          {
-            code,
-            ctrlKey: true,
-            metaKey: false,
-            shiftKey: true,
-            altKey: false,
-            repeat: false,
-          },
-          null,
+          keyPress({ code, ctrlKey: true, shiftKey: true }),
+          {},
+          false,
+          false,
         ),
       ).toBe(action);
+    expect(voice(true, {}, false, true)?.shortcuts[0]?.keys).toEqual([
+      "⌘",
+      "⇧",
+      "M",
+    ]);
+    // Assigned keys show, cleared ones not, in the actions' order.
     expect(
-      shortcutGroups(true).find((group) => group.title === "Im Sprachkanal")
-        ?.shortcuts[0]?.keys,
-    ).toEqual(["⌘", "⇧", "M"]);
-    // Push-to-talk's key only while it has one.
+      voice(
+        false,
+        {
+          mute: null,
+          camera: { key: "Alt+KeyC", label: "" },
+          leave: { key: "F9", label: "" },
+        },
+        false,
+        false,
+      )?.shortcuts.map((entry) => `${entry.keys.join("+")} ${entry.label}`),
+    ).toEqual([
+      "Strg+Umschalt+D Taubschaltung ein oder aus",
+      "Alt+C Kamera ein oder aus",
+      "Strg+Umschalt+L Live gehen oder Live beenden",
+      "F9 Anruf verlassen",
+      "K Kino ein oder aus",
+      "C Chat öffnen oder schließen",
+      "M / Leertaste Im Vollbild: Stummschaltung ein oder aus",
+    ]);
+    // Push-to-talk's key only while it has one and is on.
     expect(
-      all(false, "Leertaste").find(
+      all(false, true).find(
         (entry) => entry.label === "Zum Sprechen gedrückt halten",
       )?.keys,
     ).toEqual(["Leertaste"]);
