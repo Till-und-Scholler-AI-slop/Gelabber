@@ -51,58 +51,61 @@ struct World {
 fn api(sent: &Sent, world: World) -> FakeApi {
     let sent = sent.clone();
     FakeApi::start(true, move |method, path, body| {
-        let log = || {
-            sent.lock()
-                .push((format!("{method} {path}"), body.to_owned()))
-        };
-        match (method, path) {
-            ("GET", p) if p == format!("/servers/{HOME}") => {
-                let mut detail = workspace(method, path)?.body;
-                // Lena writes in #allgemein: "Erwähnen" is offered.
-                detail["permissions"]
-                    .as_array_mut()?
-                    .push(json!("send_messages"));
-                detail["members"].as_array_mut()?.push(json!({
-                    "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
-                    "avatar_url": null,
-                    "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
-                    "accent_color": null, "avatar_decoration": null, "role": "member",
-                    "role_ids": []
-                }));
-                Some(Reply::json(detail))
-            }
-            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                Some(Reply::json(json!({
-                    "messages": [
-                        message(HIS, JONAS, "Jonas", "Kauft billige Uhren!", 1),
-                        message(MINE, LENA, "Lena", "Bitte nicht.", 2),
-                    ],
-                    "has_more": false
-                })))
-            }
-            ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
-            ("GET", "/friends") => {
-                let friends = if world.friends {
-                    json!([{"user": jonas(), "since": "2026-02-01T00:00:00Z"}])
-                } else {
-                    json!([])
-                };
-                Some(Reply::json(
-                    json!({"friends": friends, "incoming": [], "outgoing": []}),
-                ))
-            }
-            ("GET", "/me/nicknames") => world.nicknames.clone().map(Reply::json),
-            ("DELETE", p) if p == format!("/friends/{JONAS}") => {
-                log();
-                Some(Reply::status(204, Value::Null))
-            }
-            ("PUT", p) if p == format!("/users/{JONAS}/nickname") => {
-                log();
-                Some(Reply::status(204, Value::Null))
-            }
-            _ => workspace(method, path),
-        }
+        api_route(&sent, &world, method, path, body)
     })
+}
+
+/// [`api`]'s answer to one request.
+fn api_route(sent: &Sent, world: &World, method: &str, path: &str, body: &str) -> Option<Reply> {
+    let log = || {
+        sent.lock()
+            .push((format!("{method} {path}"), body.to_owned()))
+    };
+    match (method, path) {
+        ("GET", p) if p == format!("/servers/{HOME}") => {
+            let mut detail = workspace(method, path)?.body;
+            // Lena writes in #allgemein: "Erwähnen" is offered.
+            detail["permissions"]
+                .as_array_mut()?
+                .push(json!("send_messages"));
+            detail["members"].as_array_mut()?.push(json!({
+                "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                "avatar_url": null,
+                "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
+                "accent_color": null, "avatar_decoration": null, "role": "member",
+                "role_ids": []
+            }));
+            Some(Reply::json(detail))
+        }
+        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => Some(Reply::json(json!({
+            "messages": [
+                message(HIS, JONAS, "Jonas", "Kauft billige Uhren!", 1),
+                message(MINE, LENA, "Lena", "Bitte nicht.", 2),
+            ],
+            "has_more": false
+        }))),
+        ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
+        ("GET", "/friends") => {
+            let friends = if world.friends {
+                json!([{"user": jonas(), "since": "2026-02-01T00:00:00Z"}])
+            } else {
+                json!([])
+            };
+            Some(Reply::json(
+                json!({"friends": friends, "incoming": [], "outgoing": []}),
+            ))
+        }
+        ("GET", "/me/nicknames") => world.nicknames.clone().map(Reply::json),
+        ("DELETE", p) if p == format!("/friends/{JONAS}") => {
+            log();
+            Some(Reply::status(204, Value::Null))
+        }
+        ("PUT", p) if p == format!("/users/{JONAS}/nickname") => {
+            log();
+            Some(Reply::status(204, Value::Null))
+        }
+        _ => workspace(method, path),
+    }
 }
 
 fn sent_to(sent: &Sent, line: &str) -> Option<String> {
@@ -216,6 +219,63 @@ fn the_profile_ends_a_friendship_after_asking() {
     let line = format!("DELETE /friends/{JONAS}");
     wait_for(&mut harness, "the friendship to end", |_| {
         sent_to(&sent, &line).is_some()
+    });
+}
+
+/// Jonas's open profile follows the end of the friendship: the server
+/// refuses a request to a friend (`can_friend: false`) and takes one once
+/// they are friends no more, so "Freund hinzufügen" comes back (GEL-320).
+#[test]
+fn an_open_profile_offers_a_request_once_the_friendship_ends() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("people-unfriend-offer");
+    let sent: Sent = Arc::default();
+    let friends = Arc::new(AtomicBool::new(true));
+    let base = {
+        let friends = friends.clone();
+        let sent = sent.clone();
+        move |method: &str, path: &str, body: &str| {
+            let world = World {
+                friends: friends.load(Ordering::SeqCst),
+                nicknames: Some(json!([])),
+            };
+            let reply = api_route(&sent, &world, method, path, body);
+            if (method, path) == ("DELETE", &format!("/friends/{JONAS}") as &str) {
+                friends.store(false, Ordering::SeqCst);
+            }
+            reply
+        }
+    };
+    let api = FakeApi::start(true, move |method, path, body| {
+        if (method, path) == ("GET", &format!("/users/{JONAS}") as &str) {
+            let friends = friends.load(Ordering::SeqCst);
+            return Some(Reply::json(json!({
+                "id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                "avatar_url": null, "created_at": "2025-03-04T12:00:00Z", "bio": null,
+                "pronouns": null, "status_text": null, "accent_color": null,
+                "banner_color": null, "banner_url": null, "avatar_decoration": null,
+                "can_message": true, "can_friend": !friends
+            })));
+        }
+        base(method, path, body)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Kauft billige Uhren!");
+    wait_until_idle(&mut harness);
+    harness.get_by_role_and_label(Role::Link, "Jonas").click();
+    wait_for(&mut harness, "the profile", |h| {
+        h.query_by_role_and_label(Role::Button, "Befreundet")
+            .is_some()
+    });
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Befreundet");
+    wait_for_label(&mut harness, "Freund entfernen");
+    click_role(&mut harness, Role::Button, "Freund entfernen");
+    wait_for_label(&mut harness, "Jonas aus deinen Freunden entfernen?");
+    click_role(&mut harness, Role::Button, "Entfernen");
+    wait_for(&mut harness, "the offer to ask again", |h| {
+        h.query_by_role_and_label(Role::Button, "Freund hinzufügen")
+            .is_some()
     });
 }
 
