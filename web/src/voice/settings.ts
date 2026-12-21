@@ -22,7 +22,6 @@ import {
 } from "./pushToTalk.ts";
 import {
   asCallShortcuts,
-  legacyPushToTalk,
   migratedShortcuts,
   shortcutKeys,
   type CallAction,
@@ -393,11 +392,11 @@ function mediaStorage() {
 
 const SETTINGS_KEY = "gelabber.media";
 
-/** What is stored: the settings, and push-to-talk's key as an app from
- * before GEL-256 reads it (shortcuts.ts legacyPushToTalk). */
+/** What is stored: the settings, and in settings from before GEL-256 one
+ * push-to-talk key (shortcuts.ts migratedShortcuts). */
 type StoredMediaSettings = MediaSettings & {
-  pttKey: string;
-  pttKeyLabel: string;
+  pttKey?: string;
+  pttKeyLabel?: string;
 };
 
 const settingsStorage = createJSONStorage<StoredMediaSettings>(mediaStorage)!;
@@ -702,11 +701,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
     {
       name: SETTINGS_KEY,
       storage: settingsStorage,
-      partialize: (state): StoredMediaSettings => ({
-        ...snapshot(state),
-        // For an app from before GEL-256 (remove in v0.28).
-        ...legacyPushToTalk(state.shortcuts),
-      }),
+      partialize: (state): StoredMediaSettings => snapshot(state),
       merge: (persisted, current) => {
         if (!persisted || typeof persisted !== "object") return current;
         const stored = persisted as Partial<StoredMediaSettings>;
