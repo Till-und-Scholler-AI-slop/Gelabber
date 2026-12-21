@@ -13,6 +13,7 @@ pub(crate) mod content;
 mod context;
 pub(crate) mod delete_question;
 mod details;
+mod dm_note;
 mod draft_field;
 mod draft_look;
 mod emoji;
@@ -1273,6 +1274,23 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             ListAction::Start(action) => {
                 if let Some(server) = conv.server {
                     start_note::run(ui.ctx(), app, server, channel, action);
+                }
+            }
+            ListAction::Dm(action) => {
+                let Start::Dm { name, note, .. } = &conv.start else {
+                    continue;
+                };
+                match action {
+                    dm_note::DmAction::Profile => {
+                        chat.requests.push(ChatRequest::Profile { user: note.peer });
+                    }
+                    dm_note::DmAction::Wave => {
+                        client.send_message(channel, dm_note::WAVE, None);
+                        let pane_state = chat.panes.entry(channel).or_default();
+                        pane_state.waving = true;
+                        show_latest(pane_state, &mut chat.contexts, channel);
+                    }
+                    _ => dm_note::run(ui.ctx(), app, note.peer, name, action),
                 }
             }
             ListAction::Row(RowAction::Invite(action)) => match action {

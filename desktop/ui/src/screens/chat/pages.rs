@@ -1,3 +1,4 @@
+use super::dm_note::DmNote;
 use super::mentions::{self, Member};
 use super::pane::Start;
 use super::start_note::StartNote;
@@ -161,8 +162,14 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
     let chat = chat_state(ui.ctx());
     ensure_workspace(app.client, &mut chat.lock());
     let now = app.client.http().server_now();
+    let today = now.with_timezone(&chrono::Local).date_naive();
+    let waving = chat.lock().panes.get(&channel).is_some_and(|p| p.waving);
     let found = app.client.with_state(|s| {
         let dm = s.dm(channel)?;
+        // No message yet, and none older to load (GEL-289).
+        let empty = s
+            .messages(channel)
+            .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
         let me = s.me();
         let presence = crate::screens::shell::common::presence(s.presence_of(channel, dm.peer.id));
         let name = dm.peer.shown_name().to_owned();
@@ -189,6 +196,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             start: Start::Dm {
                 name: name.clone(),
                 avatar: dm.peer.avatar_url.clone(),
+                note: DmNote::of(s, dm, empty, waving, today),
             },
             can_send: open,
             only_roles: None,
@@ -222,6 +230,14 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             },
             voice_chat: None,
         })
+        .map(|c| (c, empty))
+    });
+    // The "👋" is in the history: "👋 Winken" is gone.
+    let found = found.map(|(c, empty)| {
+        if !empty && let Some(pane) = chat.lock().panes.get_mut(&channel) {
+            pane.waving = false;
+        }
+        c
     });
     // Each opening fetches the conversation itself (`useDm`), also one the
     // list already shows.
