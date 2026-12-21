@@ -40,6 +40,7 @@ use crate::auth::user::{self, User};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
+use crate::messages::replies;
 use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::state::AppState;
@@ -69,6 +70,38 @@ pub struct DirectMessage {
     /// The caller blocks the peer (#565): unblock to write.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
+    /// The newest message the caller can read here (GEL-279), as they read
+    /// it: the list orders by it. Absent before the first one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<LastMessage>,
+}
+
+/// A DM's newest message in the list (GEL-279).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LastMessage {
+    pub id: Uuid,
+    pub author_id: Uuid,
+    /// One line, cut like a reply's quote ([`replies::excerpt`]): spoilers
+    /// stay hidden and tokens whole. Empty for a message without text.
+    pub excerpt: String,
+    pub kind: LastMessageKind,
+    pub created_at: DateTime<Utc>,
+}
+
+/// What a message is besides its text: each client names it in its own
+/// language where there is no text.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LastMessageKind {
+    Text,
+    Image,
+    File,
+    Gif,
+    Voice,
+    Poll,
+    Forward,
+    /// A line the server wrote ([`crate::messages::system`]).
+    System,
 }
 
 /// A pending message request as one side sees it.
@@ -90,6 +123,9 @@ pub struct Peer {
     /// otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// The peer's status text (GEL-279), not for someone the caller blocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
 }
 
 #[derive(Debug, FromRow)]
@@ -100,10 +136,66 @@ struct DmRow {
     peer_name: String,
     peer_avatar_url: Option<String>,
     peer_deleted: bool,
+    peer_status_text: Option<String>,
     request_by: Option<Uuid>,
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
     blocked: bool,
+    #[sqlx(flatten)]
+    last: LastRow,
+}
+
+/// [`last_message!`]: every column NULL without a message.
+#[derive(Debug, FromRow)]
+struct LastRow {
+    last_id: Option<Uuid>,
+    last_author_id: Option<Uuid>,
+    last_created_at: Option<DateTime<Utc>>,
+    last_content: Option<String>,
+    last_system: Option<bool>,
+    last_poll: Option<bool>,
+    last_voice: Option<bool>,
+    last_gif: Option<bool>,
+    last_image: Option<bool>,
+    last_file: Option<bool>,
+    last_forward: Option<bool>,
+}
+
+impl LastRow {
+    fn into_message(self) -> Option<LastMessage> {
+        let (Some(id), Some(author_id), Some(created_at), Some(content)) = (
+            self.last_id,
+            self.last_author_id,
+            self.last_created_at,
+            self.last_content,
+        ) else {
+            return None;
+        };
+        let is = |flag: Option<bool>| flag.unwrap_or(false);
+        let kind = [
+            (self.last_system, LastMessageKind::System),
+            (self.last_poll, LastMessageKind::Poll),
+            (self.last_voice, LastMessageKind::Voice),
+            (self.last_gif, LastMessageKind::Gif),
+            (self.last_image, LastMessageKind::Image),
+            (self.last_file, LastMessageKind::File),
+            (self.last_forward, LastMessageKind::Forward),
+        ]
+        .into_iter()
+        .find_map(|(flag, kind)| is(flag).then_some(kind))
+        .unwrap_or(LastMessageKind::Text);
+        let excerpt = match kind {
+            LastMessageKind::Poll | LastMessageKind::System => replies::plain_excerpt(&content),
+            _ => replies::excerpt(&content),
+        };
+        Some(LastMessage {
+            id,
+            author_id,
+            excerpt,
+            kind,
+            created_at,
+        })
+    }
 }
 
 impl From<DmRow> for DirectMessage {
@@ -121,18 +213,59 @@ impl From<DmRow> for DirectMessage {
                 name: row.peer_name,
                 avatar_url: row.peer_avatar_url,
                 deleted: row.peer_deleted,
+                status_text: row.peer_status_text.filter(|_| !row.blocked),
             },
             blocked: row.blocked,
+            last_message: row.last.into_message(),
         }
     }
 }
 
-/// The columns of [`DmRow`] after the peer's; `c` is the channel.
-macro_rules! request_columns {
+/// `SELECT` and the columns of [`DmRow`] for DM `c` with the caller's
+/// membership `me`, the peer's `p` and the peer `u`. [`last_message!`]
+/// joins `last`.
+macro_rules! dm_columns {
     () => {
-        ", c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
-         EXISTS (SELECT 1 FROM user_blocks b \
-                 WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked "
+        "SELECT c.id, c.created_at, \
+                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
+                u.deleted_at IS NOT NULL AS peer_deleted, u.status_text AS peer_status_text, \
+                c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
+                EXISTS (SELECT 1 FROM user_blocks b \
+                        WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, \
+                last.id AS last_id, last.author_id AS last_author_id, \
+                last.created_at AS last_created_at, last.content AS last_content, \
+                last.is_system AS last_system, last.is_poll AS last_poll, \
+                last.is_voice AS last_voice, last.is_gif AS last_gif, \
+                last.has_image AS last_image, last.has_file AS last_file, \
+                last.is_forward AS last_forward "
+    };
+}
+
+/// The newest message of DM `c` that the caller `me` reads (GEL-279): not
+/// one the peer keeps for themselves (#619), and their own text of an edit
+/// they kept for themselves (GEL-21). The index on
+/// `(channel_id, created_at DESC, id DESC)` finds it.
+macro_rules! last_message {
+    () => {
+        " LEFT JOIN LATERAL (\
+            SELECT m.id, m.author_id, m.created_at, \
+                   CASE WHEN m.author_id = me.user_id \
+                        THEN COALESCE(m.sender_only_content, m.content) \
+                        ELSE m.content END AS content, \
+                   m.system IS NOT NULL AS is_system, \
+                   EXISTS (SELECT 1 FROM polls po WHERE po.message_id = m.id) AS is_poll, \
+                   EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.voice) \
+                     AS is_voice, \
+                   m.gif IS NOT NULL AS is_gif, \
+                   EXISTS (SELECT 1 FROM attachments a \
+                           WHERE a.message_id = m.id AND a.content_type LIKE 'image/%') \
+                     AS has_image, \
+                   EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id) AS has_file, \
+                   m.forward_message_id IS NOT NULL AS is_forward \
+            FROM messages m \
+            WHERE m.channel_id = c.id AND (NOT m.sender_only OR m.author_id = me.user_id) \
+            ORDER BY m.created_at DESC, m.id DESC LIMIT 1\
+         ) last ON true "
     };
 }
 
@@ -204,22 +337,18 @@ async fn list_requests(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Vec<DirectMessage>>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
-        "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
-                u.deleted_at IS NOT NULL AS peer_deleted",
-        request_columns!(),
+        dm_columns!(),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> me.user_id \
-         JOIN users u ON u.id = p.user_id \
-         WHERE me.user_id = $1 AND c.dm_request_by = p.user_id AND c.dm_declined_at IS NULL \
+         JOIN users u ON u.id = p.user_id",
+        last_message!(),
+        "WHERE me.user_id = $1 AND c.dm_request_by = p.user_id AND c.dm_declined_at IS NULL \
            AND c.dm_request_sent > 0 \
            AND NOT EXISTS (SELECT 1 FROM user_blocks b \
                            WHERE (b.blocker_id = me.user_id AND b.blocked_id = p.user_id) \
                               OR (b.blocker_id = p.user_id AND b.blocked_id = me.user_id)) \
-         ORDER BY (SELECT MAX(m.created_at) FROM messages m \
-                   WHERE m.channel_id = c.id AND (NOT m.sender_only OR m.author_id = $1)) \
-           DESC NULLS LAST, c.id"
+         ORDER BY last.created_at DESC NULLS LAST, c.id"
     ))
     .bind(user.id)
     .fetch_all(&state.db)
@@ -487,12 +616,14 @@ async fn open_or_create(
                 name: peer.name.clone(),
                 avatar_url: peer.avatar_url.clone(),
                 deleted: false,
+                status_text: peer.card.status_text.clone(),
             },
             request: request.then_some(DmRequest {
                 incoming: false,
                 remaining: request::MAX_MESSAGES,
             }),
             blocked: false,
+            last_message: None,
         },
         true,
     ))
@@ -562,20 +693,14 @@ async fn insert_member<'e>(
 /// [`list_requests`]).
 async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
-        "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
-                u.deleted_at IS NOT NULL AS peer_deleted",
-        request_columns!(),
+        dm_columns!(),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> me.user_id \
-         JOIN users u ON u.id = p.user_id \
-         WHERE me.user_id = $1 AND (c.dm_request_by IS NULL OR c.dm_request_by = $1) \
-         ORDER BY COALESCE(\
-            (SELECT MAX(m.created_at) FROM messages m \
-             WHERE m.channel_id = c.id AND (NOT m.sender_only OR m.author_id = $1)), \
-            c.created_at\
-         ) DESC, c.id"
+         JOIN users u ON u.id = p.user_id",
+        last_message!(),
+        "WHERE me.user_id = $1 AND (c.dm_request_by IS NULL OR c.dm_request_by = $1) \
+         ORDER BY COALESCE(last.created_at, c.created_at) DESC, c.id"
     ))
     .bind(user_id)
     .fetch_all(db)
@@ -585,15 +710,13 @@ async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, Api
 
 async fn load_one(db: &PgPool, channel_id: Uuid, user_id: Uuid) -> Result<DirectMessage, ApiError> {
     let row = sqlx::query_as::<_, DmRow>(concat!(
-        "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
-                u.deleted_at IS NOT NULL AS peer_deleted",
-        request_columns!(),
+        dm_columns!(),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> me.user_id \
-         JOIN users u ON u.id = p.user_id \
-         WHERE me.user_id = $1 AND c.id = $2"
+         JOIN users u ON u.id = p.user_id",
+        last_message!(),
+        "WHERE me.user_id = $1 AND c.id = $2"
     ))
     .bind(user_id)
     .bind(channel_id)
@@ -612,15 +735,13 @@ where
     E: PgExecutor<'e>,
 {
     let row = sqlx::query_as::<_, DmRow>(concat!(
-        "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
-                u.deleted_at IS NOT NULL AS peer_deleted",
-        request_columns!(),
+        dm_columns!(),
         "FROM channels c \
          JOIN channel_members me ON me.channel_id = c.id AND me.user_id = $1 \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> $1 \
-         JOIN users u ON u.id = p.user_id \
-         WHERE c.kind = 'dm' AND c.pair_key = $2"
+         JOIN users u ON u.id = p.user_id",
+        last_message!(),
+        "WHERE c.kind = 'dm' AND c.pair_key = $2"
     ))
     .bind(user_id)
     .bind(key)

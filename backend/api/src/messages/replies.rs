@@ -185,7 +185,7 @@ pub fn excerpt(content: &str) -> String {
 
 /// [`excerpt`] of text without formatting: nothing in it is a mark, and only
 /// the cut is the same.
-fn plain_excerpt(content: &str) -> String {
+pub fn plain_excerpt(content: &str) -> String {
     cut(&fold(content))
 }
 

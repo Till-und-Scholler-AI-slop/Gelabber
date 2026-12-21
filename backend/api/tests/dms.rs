@@ -280,3 +280,281 @@ async fn dm_is_not_a_server_channel_kind(pool: PgPool) {
         .collect();
     assert!(!kinds.contains(&"dm"));
 }
+
+async fn say(client: &mut Client, channel: &str, content: &str) -> String {
+    let res = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "content": content })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    res.body["id"].as_str().unwrap().to_owned()
+}
+
+/// The caller's row for DM `channel` in `GET /api/dms`.
+async fn listed(client: &mut Client, channel: &str) -> Value {
+    let res = client.send(Method::GET, "/api/dms", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dm| dm["id"] == channel)
+        .unwrap_or_else(|| panic!("{channel} not listed: {}", res.body))
+        .clone()
+}
+
+/// GEL-279: a row says the newest message in one line, without its marks
+/// and with spoilers hidden, and the peer's status text. A deleted message
+/// hands over to the one before.
+#[sqlx::test]
+async fn the_list_shows_the_last_message_and_the_status_text(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    assert!(dm.get("last_message").is_none(), "{dm}");
+    assert!(
+        listed(&mut bob, &channel)
+            .await
+            .get("last_message")
+            .is_none()
+    );
+
+    let res = bob
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "status_text": "Im Urlaub" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        listed(&mut ada, &channel).await["peer"]["status_text"],
+        "Im Urlaub"
+    );
+    // Ada has none: the field is absent.
+    assert!(
+        listed(&mut bob, &channel).await["peer"]
+            .get("status_text")
+            .is_none()
+    );
+
+    let first = say(&mut ada, &channel, "erst").await;
+    let mention = format!("<@{}>", bob.user_id());
+    let second = say(
+        &mut ada,
+        &channel,
+        &format!("# Hallo\n- {mention} ||geheim||\n  welt"),
+    )
+    .await;
+    let row = listed(&mut bob, &channel).await;
+    let last = &row["last_message"];
+    assert_eq!(last["id"], second.as_str(), "{row}");
+    assert_eq!(last["author_id"], ada.user_id(), "{row}");
+    assert_eq!(
+        last["excerpt"],
+        format!("Hallo {mention} ▒▒▒ welt"),
+        "{row}"
+    );
+    assert_eq!(last["kind"], "text", "{row}");
+    assert!(last["created_at"].is_string(), "{row}");
+    // The same for the author, by id too.
+    assert_eq!(listed(&mut ada, &channel).await["last_message"], *last);
+    let one = ada
+        .send(Method::GET, &format!("/api/dms/{channel}"), None)
+        .await;
+    assert_eq!(one.body["last_message"], *last, "{}", one.body);
+
+    let long = say(&mut bob, &channel, &"a".repeat(300)).await;
+    let row = listed(&mut ada, &channel).await;
+    assert_eq!(row["last_message"]["id"], long.as_str());
+    assert_eq!(
+        row["last_message"]["excerpt"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        gelabber_api::messages::replies::EXCERPT_MAX + 1,
+        "{row}"
+    );
+
+    for id in [&long, &second] {
+        let res = ada
+            .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+            .await;
+        // Ada may not delete Bob's message in a DM: Bob does.
+        if res.status == StatusCode::NO_CONTENT {
+            continue;
+        }
+        let res = bob
+            .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    }
+    let row = listed(&mut bob, &channel).await;
+    assert_eq!(row["last_message"]["id"], first.as_str(), "{row}");
+    assert_eq!(row["last_message"]["excerpt"], "erst", "{row}");
+}
+
+/// GEL-279: the list orders by the newest message.
+#[sqlx::test]
+async fn the_newest_message_puts_its_dm_first(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool.clone()).await;
+    let mut cara = third_user(pool).await;
+    ada.befriend(cara.user_id()).await;
+    let (_, with_bob) = open_dm(&mut ada, bob.user_id()).await;
+    let with_bob = with_bob["id"].as_str().unwrap().to_owned();
+    let (_, with_cara) = open_dm(&mut ada, cara.user_id()).await;
+    let with_cara = with_cara["id"].as_str().unwrap().to_owned();
+    let order = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|dm| dm["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    say(&mut cara, &with_cara, "hi").await;
+    say(&mut bob, &with_bob, "hallo").await;
+    let list = ada.send(Method::GET, "/api/dms", None).await;
+    assert_eq!(order(&list.body), [with_bob.clone(), with_cara.clone()]);
+    say(&mut cara, &with_cara, "noch da?").await;
+    let list = ada.send(Method::GET, "/api/dms", None).await;
+    assert_eq!(order(&list.body), [with_cara, with_bob]);
+}
+
+/// GEL-279: what a message without text is goes as its kind, for each
+/// client to name.
+#[sqlx::test]
+async fn the_last_message_says_what_it_is(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool.clone()).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    let channel_id: uuid::Uuid = channel.parse().unwrap();
+    let ada_id: uuid::Uuid = ada.user_id().parse().unwrap();
+
+    // Each case turns a fresh text message into what it names, as the
+    // routes that send files, GIFs and polls store them.
+    let cases: [(&str, &str); 6] = [
+        (
+            "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
+             filename, content_type, size_bytes) \
+             VALUES ($1, $2, $3, gen_random_uuid()::text, 'a.pdf', 'application/pdf', 1)",
+            "file",
+        ),
+        (
+            "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
+             filename, content_type, size_bytes) \
+             VALUES ($1, $2, $3, gen_random_uuid()::text, 'a.png', 'image/png', 1)",
+            "image",
+        ),
+        (
+            "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
+             filename, content_type, size_bytes, voice, duration_ms, waveform) \
+             VALUES ($1, $2, $3, gen_random_uuid()::text, 'v.ogg', 'audio/ogg', 1, true, 900, '\\x00')",
+            "voice",
+        ),
+        (
+            "UPDATE messages SET gif = '{\"id\":\"x\"}'::jsonb, content = '' \
+             WHERE id = $1 AND channel_id = $2 AND author_id = $3",
+            "gif",
+        ),
+        (
+            "INSERT INTO polls (message_id, multiple, ends_at) \
+             SELECT $1, false, now() + interval '1 day' \
+             WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL",
+            "poll",
+        ),
+        (
+            "UPDATE messages SET forward_message_id = gen_random_uuid(), \
+             forward_channel_id = $2, forward_created_at = now() \
+             WHERE id = $1 AND channel_id = $2 AND author_id = $3",
+            "forward",
+        ),
+    ];
+    for (sql, kind) in cases {
+        let id = say(&mut ada, &channel, kind).await;
+        let message: uuid::Uuid = id.parse().unwrap();
+        sqlx::query(sql)
+            .bind(message)
+            .bind(channel_id)
+            .bind(ada_id)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|error| panic!("{kind}: {error}"));
+        if kind != "poll" {
+            sqlx::query("UPDATE messages SET content = '' WHERE id = $1")
+                .bind(message)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let row = listed(&mut bob, &channel).await;
+        assert_eq!(row["last_message"]["id"], id.as_str(), "{row}");
+        assert_eq!(row["last_message"]["kind"], kind, "{row}");
+        let excerpt = if kind == "poll" { "poll" } else { "" };
+        assert_eq!(row["last_message"]["excerpt"], excerpt, "{row}");
+    }
+}
+
+/// GEL-279: the row shows only what its reader reads in the conversation.
+/// Under a block (#619) the one blocked sees their messages kept for
+/// themselves and their own text of an edit (GEL-21); the blocker sees
+/// neither. The blocker keeps the preview but not the status text.
+#[sqlx::test]
+async fn the_last_message_is_the_one_the_reader_reads(pool: PgPool) {
+    let (mut ada, mut bob) = two_users(pool).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    let res = bob
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "status_text": "Im Urlaub" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let seen = say(&mut bob, &channel, "alter text").await;
+    let history = ada
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/users/me/blocks/{}", bob.user_id()),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{seen}"),
+            Some(json!({ "content": "neuer text" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let his = listed(&mut bob, &channel).await;
+    assert_eq!(his["last_message"]["id"], seen.as_str(), "{his}");
+    assert_eq!(his["last_message"]["excerpt"], "neuer text", "{his}");
+    let hers = listed(&mut ada, &channel).await;
+    assert_eq!(hers["last_message"]["excerpt"], "alter text", "{hers}");
+    assert_eq!(hers["blocked"], true, "{hers}");
+    assert!(hers["peer"].get("status_text").is_none(), "{hers}");
+
+    let own = say(&mut bob, &channel, "nur für mich").await;
+    let his = listed(&mut bob, &channel).await;
+    assert_eq!(his["last_message"]["id"], own.as_str(), "{his}");
+    assert_eq!(his["last_message"]["excerpt"], "nur für mich", "{his}");
+    let hers = listed(&mut ada, &channel).await;
+    assert_eq!(hers["last_message"]["id"], seen.as_str(), "{hers}");
+    assert_eq!(hers["last_message"]["excerpt"], "alter text", "{hers}");
+}
