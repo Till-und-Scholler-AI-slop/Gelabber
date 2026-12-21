@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client.ts";
 import { takeStamp } from "../auth/scope.ts";
 import { login, logout, resetSessionForTests } from "../auth/session.ts";
+import { useSession } from "../auth/store.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   applyChannelEvent,
@@ -2099,6 +2100,42 @@ describe("live profile changes (GEL-278)", () => {
     const friend = queryClient.getQueryData<FriendList>(friends)!.friends[0]!;
     expect(statusLine(friend)).toBe("");
     expect(friend.user.name).toBe("Bea Neu");
+  });
+
+  it("takes your own ended status off the account (GEL-111)", () => {
+    const queryClient = seeded();
+    useSession.setState({
+      status: "authenticated",
+      user: {
+        id: "user-b",
+        email: "bea@example.com",
+        name: "Bea",
+        username: "bea",
+        username_chosen: true,
+        avatar_url: null,
+        created_at: "2026-01-01T00:00:00Z",
+        locale: "de",
+        status_text: "Im Urlaub",
+        status_emoji: "🏖️",
+        status_until: "2026-12-21T23:00:00Z",
+      },
+    });
+    try {
+      applyProfileChanged(
+        queryClient,
+        "user-b",
+        1,
+        parseProfileChange(profile({ status_text: null, status_emoji: null }))!,
+      );
+      expect(useSession.getState().user).toMatchObject({
+        name: "Bea Neu",
+        status_text: null,
+        status_emoji: null,
+        status_until: null,
+      });
+    } finally {
+      useSession.setState({ status: "unknown", user: null });
+    }
   });
 
   it("keeps the status of a DM peer the viewer blocks hidden (GEL-111)", () => {

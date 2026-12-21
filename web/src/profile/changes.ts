@@ -10,6 +10,8 @@ import {
   text,
   textOrNull,
 } from "../api/shapes.ts";
+import { useProfileWrites } from "../auth/session.ts";
+import { useSession } from "../auth/store.ts";
 import type { AvatarDecoration, NameFont } from "../auth/types.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { applyPeerProfile } from "../dms/queries.ts";
@@ -75,7 +77,9 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
 
 /**
  * Shows `profile` wherever it is cached: the person's member rows, their
- * messages and replies, the DM with them, their row in the friend list. The same profile comes from every
+ * messages and replies, the DM with them, their row in the friend list,
+ * and for your own the account itself (another device's edit, or the end
+ * of your status, GEL-111). The same profile comes from every
  * shared server and from `pf`; applying it again changes nothing. Their
  * full card holds more than the frame carries; it is read again, and so is
  * whether a server's blocked words flag their new name (GEL-154).
@@ -90,11 +94,34 @@ export function applyProfileChanged(
   applyAuthorProfile(client, userId, generation, profile);
   applyPeerProfile(client, userId, generation, profile);
   applyFriendProfile(client, userId, generation, profile);
+  if (profile.user_id === userId) applyOwnProfile(profile);
   void client.invalidateQueries({
     queryKey: profileKeys.detail(userId, generation, profile.user_id),
     exact: true,
   });
   void client.invalidateQueries({
     queryKey: serverKeys.safety(userId, generation),
+  });
+}
+
+/** Your own account as the change shows it. While this tab writes the
+ * profile, the write's answer wins. Without a status its end goes too. */
+function applyOwnProfile(profile: ProfileChange): void {
+  const user = useSession.getState().user;
+  if (user?.id !== profile.user_id || useProfileWrites.getState().pending > 0)
+    return;
+  const ended = !profile.status_text && !profile.status_emoji;
+  useSession.setState({
+    user: {
+      ...user,
+      name: profile.name,
+      username: profile.username,
+      avatar_url: profile.avatar_url,
+      status_text: profile.status_text,
+      status_emoji: profile.status_emoji,
+      accent_color: profile.accent_color,
+      avatar_decoration: profile.avatar_decoration,
+      ...(ended ? { status_until: null } : {}),
+    },
   });
 }
