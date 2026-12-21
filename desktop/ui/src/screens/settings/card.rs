@@ -1567,11 +1567,14 @@ mod tests {
 
     use parking_lot::Mutex;
 
+    use egui::accesskit::Role;
+
     use crate::app::testkit::{
-        FakeApi, Reply, click, launcher, lena, wait_for, wait_for_path, wait_for_text,
+        FakeApi, Reply, click, click_role, launcher, lena, wait_for, wait_for_path, wait_for_text,
     };
     use crate::platform::paths::testing::TempConfig;
-    use crate::screens::auth::tests::{input, type_into};
+    use crate::screens::auth::tests::{input, type_into, value};
+    use crate::screens::settings::controls;
     use egui_kittest::kittest::{NodeT, Queryable};
 
     #[derive(Debug)]
@@ -2232,6 +2235,72 @@ mod tests {
             *patches.lock(),
             vec![serde_json::json!({ "name": "Lenaa", "pronouns": "sie/ihr" })]
         );
+    }
+
+    fn path(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) -> String {
+        harness.state_mut().app().expect("app").nav().route().path()
+    }
+
+    /// GEL-326: another settings area asks first while the profile has
+    /// changes; "no" keeps the page and what was typed, "yes" goes there.
+    #[test]
+    fn another_area_asks_before_dropping_a_changed_name() {
+        let _config = TempConfig::new("profile-leave-asks");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        type_into(&mut harness, "Name", " Marie");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click_role(&mut harness, Role::Link, "Sicherheit");
+        wait_for(&mut harness, "the question", |h| {
+            h.query_by_label("Ungespeicherte Änderungen verwerfen?")
+                .is_some()
+        });
+        assert_eq!(path(&mut harness), "/settings/profile");
+
+        controls::answer_for_test(&harness.ctx.clone(), "card-leave", false);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert_eq!(path(&mut harness), "/settings/profile");
+        assert_eq!(value(&harness, "Name"), "Lena Marie");
+        assert!(harness.query_by_label("Speichern").is_some());
+
+        click_role(&mut harness, Role::Link, "Sicherheit");
+        wait_for(&mut harness, "the question again", |h| {
+            h.query_by_label("Ungespeicherte Änderungen verwerfen?")
+                .is_some()
+        });
+        controls::answer_for_test(&harness.ctx.clone(), "card-leave", true);
+        wait_for_path(&mut harness, "/settings/security");
+        assert!(patches.lock().is_empty(), "nothing was saved");
+    }
+
+    /// GEL-326: "Verwerfen" puts the name and the picture's link back to
+    /// what is saved, and the save bar goes.
+    #[test]
+    fn verwerfen_restores_the_saved_name_and_link() {
+        let _config = TempConfig::new("profile-discard");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        type_into(&mut harness, "Name", " Marie");
+        type_into(&mut harness, AVATAR_LINK, "https://127.0.0.1:9/lena.png");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Verwerfen");
+        wait_for(&mut harness, "the save bar to go", |h| {
+            h.query_by_label("Speichern").is_none()
+        });
+        assert_eq!(value(&harness, "Name"), "Lena");
+        assert_eq!(value(&harness, AVATAR_LINK), "");
+        assert_eq!(path(&mut harness), "/settings/profile");
+        assert!(patches.lock().is_empty(), "nothing was saved");
     }
 
     /// GEL-269: the username goes along only when it changed, as the server
