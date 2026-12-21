@@ -662,6 +662,9 @@ pub struct CardState {
     /// Where the banner block was last frame: a file dropped there is the
     /// banner, anywhere else on the page the picture.
     banner_rect: Option<Rect>,
+    /// Where the picture block was last frame, marked while a file dragged
+    /// over the page would land there.
+    picture_rect: Option<Rect>,
 }
 
 const ORDER: [&str; 9] = [
@@ -762,18 +765,25 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     if !crate::widgets::modal::any_open(ui.ctx()) {
         crate::drops::form_takes(ui.ctx());
     }
+    // A file dropped with the pointer on the banner's block is the banner,
+    // anywhere else on the page the picture.
+    let at = ui.input(|i| i.pointer.latest_pos());
+    let drop_on = if at.zip(s.banner_rect).is_some_and(|(p, r)| r.contains(p)) {
+        Image::Banner
+    } else {
+        Image::Avatar
+    };
     if s.running.is_none()
         && s.image.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
-        let at = ui.input(|i| i.pointer.latest_pos());
-        let image = if at.zip(s.banner_rect).is_some_and(|(p, r)| r.contains(p)) {
-            Image::Banner
-        } else {
-            Image::Avatar
-        };
-        s.image = Some((image, ImageFlow::open(ui.ctx(), file, image.target())));
+        s.image = Some((drop_on, ImageFlow::open(ui.ctx(), file, drop_on.target())));
     }
+    let drop_target = (s.running.is_none()
+        && s.image.is_none()
+        && crate::drops::hovering(ui.ctx())
+        && !crate::widgets::modal::any_open(ui.ctx()))
+    .then_some(drop_on);
     // The client may hold a newer user than the one passed.
     let user = app
         .client
@@ -851,6 +861,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ui.add_space(20.0);
 
         // The picture: an lg avatar and its actions.
+        let picture_top = ui.cursor().min;
+        let picture_mark = ui.painter().add(Shape::Noop);
         controls::paint(
             ui,
             ui.cursor().min,
@@ -865,50 +877,69 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                     .image(preview_avatar.as_deref(), app.images)
                     .size(AvatarSize::Lg),
             );
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let uploading = s.running == Some("avatar-upload");
-            let upload_clicked = ui
-                .add(
-                    Button::new(texts::profile_upload())
-                        .small()
-                        .disabled(busy && !uploading)
-                        .pending(uploading.then_some(texts::profile_uploading())),
-                )
-                .clicked();
-            if upload_clicked && !busy && s.image.is_none() {
-                let flow =
-                    ImageFlow::pick(ui.ctx(), texts::profile_pick_label(), CropTarget::AVATAR);
-                s.image = Some((Image::Avatar, flow));
-            }
-            if let Some(saved) = user.avatar_url.clone() {
-                let removing = s.running == Some("avatar-remove");
-                let remove = ui
-                    .add(
-                        Button::new(common::remove())
-                            .small()
-                            .ghost()
-                            .disabled(busy && !removing)
-                            .pending(removing.then_some(texts::profile_removing())),
-                    )
-                    .clicked();
-                if remove && !busy {
-                    s.avatar_saved = false;
-                    s.errors.clear_field("avatar_url");
-                    s.running = Some("avatar-remove");
-                    s.removing_avatar = saved;
-                    app.client.update_profile(ProfilePatch {
-                        avatar_url: Some(String::new()),
-                        ..ProfilePatch::default()
-                    });
-                }
-            }
-            if s.avatar_saved {
-                ui.add(InlineStatus::new(
-                    Some(texts::profile_picture_saved()),
-                    StatusTone::Success,
-                ));
-            }
+            // The buttons, and under them the hint that a drop works too.
+            let height = control::SM + 4.0 + controls::HINT.line_px();
+            let stack = Rect::from_min_size(
+                pos2(ui.cursor().min.x, ui.max_rect().center().y - height / 2.0),
+                vec2(ui.available_width(), height),
+            );
+            let layout = egui::Layout::top_down(egui::Align::Min);
+            controls::place(ui, UiBuilder::new().max_rect(stack).layout(layout), |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                controls::row(ui, 8.0, control::SM, |ui| {
+                    let uploading = s.running == Some("avatar-upload");
+                    let upload_clicked = ui
+                        .add(
+                            Button::new(texts::profile_upload())
+                                .small()
+                                .disabled(busy && !uploading)
+                                .pending(uploading.then_some(texts::profile_uploading())),
+                        )
+                        .clicked();
+                    if upload_clicked && !busy && s.image.is_none() {
+                        let flow = ImageFlow::pick(
+                            ui.ctx(),
+                            texts::profile_pick_label(),
+                            CropTarget::AVATAR,
+                        );
+                        s.image = Some((Image::Avatar, flow));
+                    }
+                    if let Some(saved) = user.avatar_url.clone() {
+                        let removing = s.running == Some("avatar-remove");
+                        let remove = ui
+                            .add(
+                                Button::new(common::remove())
+                                    .small()
+                                    .ghost()
+                                    .disabled(busy && !removing)
+                                    .pending(removing.then_some(texts::profile_removing())),
+                            )
+                            .clicked();
+                        if remove && !busy {
+                            s.avatar_saved = false;
+                            s.errors.clear_field("avatar_url");
+                            s.running = Some("avatar-remove");
+                            s.removing_avatar = saved;
+                            app.client.update_profile(ProfilePatch {
+                                avatar_url: Some(String::new()),
+                                ..ProfilePatch::default()
+                            });
+                        }
+                    }
+                    if s.avatar_saved {
+                        ui.add(InlineStatus::new(
+                            Some(texts::profile_picture_saved()),
+                            StatusTone::Success,
+                        ));
+                    }
+                });
+                drop_hint(ui);
+            });
         });
+        s.picture_rect = Some(Rect::from_min_max(
+            picture_top,
+            pos2(picture_top.x + form_w, ui.cursor().min.y),
+        ));
         ui.add_space(20.0);
         if !recent.is_empty() {
             let busy = busy || op_pending(app, "recent_avatar_remove");
@@ -968,6 +999,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
 
         // Banner.
         let banner_top = ui.cursor().min;
+        let banner_mark = ui.painter().add(Shape::Noop);
         controls::paint(ui, ui.cursor().min, texts::card_banner(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         controls::row(ui, 8.0, 32.0, |ui| {
@@ -1018,6 +1050,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 ));
             }
         });
+        ui.add_space(4.0);
+        drop_hint(ui);
         ui.add_space(6.0);
         match s.errors.field("banner_url") {
             Some(e) => controls::paragraph(ui, e, text::META, c.danger, form_w),
@@ -1027,6 +1061,17 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             banner_top,
             pos2(banner_top.x + form_w, ui.cursor().min.y),
         ));
+        // Files dragged over the page: the block a drop lands on, under its
+        // text and buttons.
+        let mark = match drop_target {
+            Some(Image::Avatar) => Some((picture_mark, s.picture_rect)),
+            Some(Image::Banner) => Some((banner_mark, s.banner_rect)),
+            None => None,
+        };
+        if let Some((slot, Some(block))) = mark {
+            ui.painter().set(slot, drop_mark(&theme, block));
+            ui.ctx().request_repaint();
+        }
         ui.add_space(20.0);
 
         // Two colours side by side.
@@ -1359,6 +1404,29 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     s.form = Some(form);
 }
 
+/// "oder Bild hierher ziehen", muted, under the upload buttons.
+fn drop_hint(ui: &mut Ui) {
+    let text = texts::profile_drop_hint();
+    let block = Block::single(ui, text, controls::HINT, Theme::of(ui.ctx()).c.muted);
+    let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
+    block.paint(ui.painter(), rect.min);
+    crate::widgets::announce(&response, egui::Role::Label, text);
+}
+
+/// The block a file dragged over the page lands on: a faint accent fill
+/// and an accent outline 8px around it.
+fn drop_mark(theme: &Theme, block: Rect) -> Shape {
+    let c = &theme.c;
+    egui::epaint::RectShape::new(
+        block.expand(8.0),
+        corner(theme.radius.md),
+        c.accent.gamma_multiply(0.08),
+        Stroke::new(2.0, c.accent),
+        StrokeKind::Inside,
+    )
+    .into()
+}
+
 /// Puts `emoji` into `text`, the field `field`'s, in place of what the
 /// field last had selected, or at its caret (its end if it had none); the
 /// caret goes behind it.
@@ -1667,6 +1735,60 @@ mod tests {
         assert!(!crop_open(&harness));
         assert!(!api.saw("PUT /me/avatar"));
         assert!(uploads.lock().is_empty());
+    }
+
+    /// The accent outlines the last frame painted.
+    fn accent_outlines(h: &egui_kittest::Harness<'_, crate::Launcher>) -> Vec<egui::Rect> {
+        let accent = crate::theme::Theme::of(&h.ctx).c.accent;
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) if r.stroke.color == accent && r.stroke.width > 0.0 => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// GEL-326: "oder Bild hierher ziehen" beside both upload buttons; a
+    /// file dragged over the page outlines the block a drop lands on: the
+    /// banner's with the pointer on it, else the picture's.
+    #[test]
+    fn a_dragged_file_outlines_where_it_lands() {
+        let (_config, _api, _uploads, mut harness) = avatar_page("drop-outline");
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert_eq!(
+            harness
+                .query_all_by_label("oder Bild hierher ziehen")
+                .count(),
+            2
+        );
+        let picture = harness.get_by_label("Bild hochladen").rect();
+        let banner = harness.get_by_label("Bannerbild hochladen").rect();
+        let around = |h: &egui_kittest::Harness<'_, crate::Launcher>, block: egui::Rect| {
+            accent_outlines(h).iter().any(|r| r.contains_rect(block))
+        };
+        assert!(!around(&harness, picture) && !around(&harness, banner));
+
+        harness.input_mut().hovered_files.push(egui::HoveredFile {
+            path: Some("bild.png".into()),
+            mime: String::new(),
+        });
+        harness.event(egui::Event::PointerMoved(picture.center()));
+        harness.run_steps(2);
+        assert!(around(&harness, picture), "the picture's block is outlined");
+        assert!(!around(&harness, banner));
+
+        harness.event(egui::Event::PointerMoved(banner.center()));
+        harness.run_steps(2);
+        assert!(around(&harness, banner), "the banner's block is outlined");
+        assert!(!around(&harness, picture));
+
+        harness.input_mut().hovered_files.clear();
+        harness.run_steps(2);
+        assert!(!around(&harness, picture) && !around(&harness, banner));
     }
 
     /// The PATCHes the page sent, and the API answering them as Lena with
