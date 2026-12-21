@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 
-import { safeColor } from "../auth/rules.ts";
+import { AVATAR_TARGET } from "../auth/avatarImage.ts";
+import { isUploadedAvatar, safeColor } from "../auth/rules.ts";
 import type { ProfileCard as CardFields } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -10,6 +11,7 @@ import { copyText } from "../servers/clipboard.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
+import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { accentStyle, bannerOf } from "./profileStyle.ts";
 import { notify } from "./toasts.ts";
@@ -29,6 +31,8 @@ export type CardPerson = CardFields & {
  * The profile card: banner, decorated avatar, name, username, pronouns, status text
  * and "Über mich". Used for members, DM peers and the profile page preview,
  * so all of them look the same in the browser, the PWA and the desktop app.
+ * Outside the preview an uploaded picture opens in the image viewer at its
+ * stored size (GEL-332); initials and links to other sites do not.
  */
 export function ProfileCardView({
   person,
@@ -62,6 +66,28 @@ export function ProfileCardView({
     banner && "color" in banner
       ? banner.color
       : (safeColor(person.banner_color) ?? safeColor(person.accent_color));
+  const [enlarged, setEnlarged] = useState(false);
+  const opens =
+    !preview && person.avatar_url && isUploadedAvatar(person.avatar_url)
+      ? person.avatar_url
+      : null;
+  const avatar = presence ? (
+    <PresenceAvatar
+      name={person.name}
+      url={person.avatar_url}
+      status={presence}
+      size="lg"
+      decoration={person.avatar_decoration}
+      accent={person.accent_color}
+    />
+  ) : (
+    <AvatarFrame
+      decoration={person.avatar_decoration}
+      accent={person.accent_color}
+    >
+      <Avatar name={person.name} url={person.avatar_url} size="lg" />
+    </AvatarFrame>
+  );
 
   return (
     <div className="profile-card" style={accentStyle(person.accent_color)}>
@@ -75,24 +101,31 @@ export function ProfileCardView({
         ) : null}
       </div>
       <div className="profile-card__avatar">
-        {presence ? (
-          <PresenceAvatar
-            name={person.name}
-            url={person.avatar_url}
-            status={presence}
-            size="lg"
-            decoration={person.avatar_decoration}
-            accent={person.accent_color}
-          />
-        ) : (
-          <AvatarFrame
-            decoration={person.avatar_decoration}
-            accent={person.accent_color}
+        {opens ? (
+          <button
+            type="button"
+            className="profile-card__avatar-open"
+            aria-label={t("card.avatar.open", { name: person.name })}
+            onClick={() => setEnlarged(true)}
           >
-            <Avatar name={person.name} url={person.avatar_url} size="lg" />
-          </AvatarFrame>
+            {avatar}
+          </button>
+        ) : (
+          avatar
         )}
       </div>
+      {opens && enlarged ? (
+        <ImageLightbox
+          image={{
+            id: opens,
+            src: opens,
+            filename: t("card.avatar.title", { name: person.name }),
+            width: AVATAR_TARGET.width,
+            height: AVATAR_TARGET.height,
+          }}
+          onClose={() => setEnlarged(false)}
+        />
+      ) : null}
       <div className="profile-card__body">
         <div className="profile-card__identity">
           <h3>{nickname ?? person.name}</h3>

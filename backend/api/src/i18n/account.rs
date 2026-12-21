@@ -337,7 +337,8 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         angemeldeten Geräte und Server und die\n\
                  \x20                         Einladungen, die du erstellt hast\n\
                  \x20 profile/                dein Profilbild und Banner, wenn du welche\n\
-                 \x20                         hochgeladen hast\n\
+                 \x20                         hochgeladen hast, und in recent-avatars/\n\
+                 \x20                         deine letzten Profilbilder\n\
                  \x20 feedback.json           dein Feedback, Diagnosen dazu und die Antworten darauf\n\
                  \x20 operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n",
             ),
@@ -376,7 +377,8 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "\x20 account.json            your account and profile, your settings, signed-in\n\
                  \x20                         devices and servers, and the invites you created\n\
                  \x20 profile/                your profile picture and banner, if you uploaded\n\
-                 \x20                         them\n\
+                 \x20                         them, and in recent-avatars/ your earlier\n\
+                 \x20                         profile pictures\n\
                  \x20 feedback.json           your feedback, its diagnostics and the replies to it\n\
                  \x20 operator_messages.json  the official messages the operators sent you\n",
             ),
@@ -583,6 +585,7 @@ mod tests {
             for part in [
                 "account.json",
                 "profile/",
+                "recent-avatars/",
                 "messages/servers/",
                 "messages/dms/",
                 "scheduled_messages.json",

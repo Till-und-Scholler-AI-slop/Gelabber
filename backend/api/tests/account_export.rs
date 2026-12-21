@@ -246,6 +246,18 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
+    // The first picture, replaced by the second, is a recent avatar.
+    let (uploaded, earlier) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(uploaded, StatusCode::OK);
+    let earlier = earlier["avatar_url"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('/')
+        .unwrap()
+        .1
+        .to_owned();
     let (uploaded, _) = ada
         .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
         .await;
@@ -392,11 +404,13 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     let server_file = format!("messages/servers/{server_id}/{channel_id}.json");
     let dm_file = format!("messages/dms/{dm}.json");
     let attachment_path = format!("files/{file_id}/_sub_cat.png");
+    let recent_path = format!("profile/recent-avatars/{earlier}.png");
     let names: Vec<&str> = entries.keys().map(String::as_str).collect();
     let mut expected = vec![
         "README.txt",
         "account.json",
         "profile/avatar.png",
+        recent_path.as_str(),
         server_file.as_str(),
         attachment_path.as_str(),
         dm_file.as_str(),
@@ -421,6 +435,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
 
     assert!(String::from_utf8_lossy(&entries["README.txt"]).starts_with("Gelabber-Datenexport"));
     assert_eq!(entries["profile/avatar.png"], PNG);
+    assert_eq!(entries[&recent_path], PNG);
     assert_eq!(entries[&attachment_path], PNG);
 
     let account = json_entry(&entries, "account.json");
@@ -465,6 +480,10 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(account["blocks"][0]["id"], cleo.user_id());
     assert_eq!(account["blocks"][0]["name"], "Cleo");
+    let recent = account["recent_avatars"].as_array().unwrap();
+    assert_eq!(recent.len(), 1, "{account}");
+    assert_eq!(recent[0]["file"], earlier.as_str());
+    assert!(recent[0]["replaced_at"].is_string(), "{account}");
     let nicknames = account["nicknames"].as_array().unwrap();
     assert_eq!(nicknames.len(), 1, "{account}");
     assert_eq!(nicknames[0]["id"], bob.user_id());

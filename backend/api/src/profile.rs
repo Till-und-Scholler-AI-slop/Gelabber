@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{self, ProfilePatch, ProfileSummary, PublicProfile, User};
 use crate::auth::validate;
+use crate::avatars::NewImage;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
 use crate::gateway::{EventKind, publish_server};
@@ -87,10 +88,11 @@ async fn update_me(
             .avatar_decoration
             .and_then(|raw| validate::avatar_decoration(&raw, &mut errors)),
     };
-    // Uploads are set by `PUT /api/me/avatar` only. A form may echo the
-    // current one back, which changes nothing; any other upload path (a
-    // stale tab's earlier one, already deleted, or someone else's) would
-    // point the profile at a missing object and delete the current one.
+    // Uploads are set by `PUT /api/me/avatar` and `PUT /api/me/avatar/{file}`
+    // only. A form may echo the current one back, which changes nothing; any
+    // other upload path (a stale tab's earlier one, recent or already
+    // deleted, or someone else's) would bypass the recent list or point the
+    // profile at a missing object.
     if let Some(Some(url)) = &patch.avatar_url
         && crate::avatars::parse_url(url).is_some()
     {
@@ -120,7 +122,7 @@ async fn update_me(
         return Ok(Json(current));
     }
 
-    match crate::avatars::save_profile(&state, current.id, &patch, None).await? {
+    match crate::avatars::save_profile(&state, current.id, &patch, NewImage::Form).await? {
         Some(updated) => Ok(Json(updated)),
         // The row disappeared between the extractor and the update (account
         // deleted in another tab); report it as a plain re-login.

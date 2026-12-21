@@ -1169,6 +1169,8 @@ mod tests {
             (Method::PUT, "/api/feedback/images"),
             (Method::POST, "/api/feedback/x/messages"),
             (Method::POST, "/api/me/avatar"),
+            // A recent avatar made current again stores nothing (GEL-332).
+            (Method::PUT, "/api/me/avatar/x"),
             (Method::PUT, "/api/servers/x/read"),
         ] {
             assert!(!is_upload(&method, path), "{method} {path}");

@@ -473,8 +473,11 @@ All card keys are always present (serialised `null` when unset). Key order on th
 | `PATCH /api/me` | `session.ts:425` | any subset of `{name, username, username_chosen, avatar_url, bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration}` (all `Option<String>`, `profile.rs:26-39`). Absent or `null` = unchanged; `""` = clear (not allowed for `name` and `username`). `username_chosen: true` keeps a generated username, `false` does nothing. | `200 User` (fresh row). Empty/no-op patch returns current user. | `422` codes: name required/too_long/invalid; username as in §3.1a; avatar_url too_long(>2048)/invalid(not `https://host…`)/stale (an `/api/avatars/…` URL other than the current one); bio/pronouns/status_text too_long/invalid (control or bidi chars U+202A–202E, U+2066–2069); colours invalid; banner_url invalid/stale (only `""` or the current value accepted); avatar_decoration invalid. `409 username_change_limit`: nothing of the patch is saved. `401` if the row vanished. |
 | `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile`; v0.28 (GEL-320) with `can_message: bool` and `can_friend: bool` for the viewer (§5.6) | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
 | `PUT /api/me/avatar` | `session.ts:450,460` | raw image bytes; web sends 256×256 WebP (quality 0.85), else JPEG 0.85 or PNG (`web/src/auth/avatarImage.ts:2-15,87-114`); `Content-Type` = blob type, server ignores it and sniffs | `200 User` with new `avatar_url` | `400 bad_request` not PNG/JPEG/WebP or declared size > 256×256; body > 512 KiB → 413 (plain text); `429` up bucket / `quota_exceeded`; not optimistic |
+| `GET /api/me/avatars` | `profile/queries.ts` (v0.29, GEL-332) | — | `200 [ {file, url, replaced_at} ]`: the uploaded avatars the person replaced, newest first, at most 6. Replacing an upload by an upload, a recent one or a link keeps it here; clearing the avatar deletes it | `401`; a v0.28 server answers `404` (desktop hides the list, remove in v0.30) |
+| `PUT /api/me/avatar/{file}` | `session.ts` `chooseRecentAvatar` (v0.29) | no body | `200 User`; the recent one is current again, the replaced upload joins the list. No upload quota, not in the `up` bucket | `404` when `{file}` is not in the caller's list |
+| `DELETE /api/me/avatars/{file}` | `profile/queries.ts` (v0.29) | — | `204`; the object is deleted | `404` when `{file}` is not in the caller's list |
 | `PUT /api/me/banner` | `session.ts:455` | raw bytes, web 960×320 WebP/JPEG | `200 User` with new `banner_url` | as avatar, max 960×320, body ≤ 1 MiB |
-| `GET /api/avatars/{user}/{file}` | `<img src>` | cookie | `200` image bytes; `Content-Type` sniffed (`image/png|jpeg|webp`), `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` (`avatars.rs:327-363`) | `401` without session; `404` unknown/oversized. Any signed-in user may load any avatar. |
+| `GET /api/avatars/{user}/{file}` | `<img src>` | cookie | `200` image bytes; `Content-Type` sniffed (`image/png|jpeg|webp`), `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` (`avatars.rs:327-363`) | `401` without session; `404` unknown/oversized. Any signed-in user may load someone's current avatar; v0.29 (GEL-332): a recent (replaced) one only its owner, others get `404`. |
 | `GET /api/banners/{user}/{file}` | `<img src>` | cookie | same headers | `404` unless the card is visible to the viewer (same rule as `/api/users/{id}`) |
 | `GET /api/me/presence` | `presence/mode.ts` (`getPresenceMode`) | — | `200 {"mode":"auto"\|"idle"\|"dnd"\|"invisible","until":"<RFC 3339>"\|null}`; a mode whose end passed reads `auto` | `401 unauthenticated` |
 | `PUT /api/me/presence` | `presence/mode.ts` (`setPresenceMode`, account menu) | `{"mode":"dnd","duration":"15m"\|"1h"\|"3h"\|"8h"\|"24h"\|"3d"\|"forever"}`; `duration` defaults to `forever`, `auto` ignores it | `200` as GET; every socket of the account gets `{"op":"pm",…}`, other members see `i`/`d`/offline (protocol-gateway §6.1) | `422 validation_failed` with `fields.mode` `required` \| `invalid`, `fields.duration` `invalid`; `401 unauthenticated`; `403 csrf_invalid` |
@@ -569,6 +572,7 @@ account.json                                { id, email, name, username (v0.22),
                                               friend_requests_from: "everyone" | "servers" | "code" | "none",   v0.28 (GEL-320), §5.6
                                               gif_favourites: [ {gif, created_at} ] }                    v0.23
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
+profile/recent-avatars/<file>.<ext>         v0.29 (GEL-332): the recent avatars; account.json lists them as recent_avatars: [ {file, replaced_at} ]
 messages/servers/<server-id>/<channel-id>.json
 messages/dms/<channel-id>.json              a DM or group the person wrote in; v0.28 (GEL-707): also every group they are
                                               a member of, with no messages of theirs
@@ -1485,6 +1489,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET, PATCH | /api/me | PATCH only | 3 |
 | GET | /api/users/{id} | yes | 3 |
 | PUT | /api/me/avatar, /api/me/banner | yes | 3 |
+| GET | /api/me/avatars | yes (v0.29) | 3 |
+| PUT | /api/me/avatar/{file} | yes (v0.29) | 3 |
+| DELETE | /api/me/avatars/{file} | yes (v0.29) | 3 |
 | GET | /api/avatars/{user}/{file}, /api/banners/{user}/{file} | img | 3 |
 | GET, PUT | /api/me/themes | yes | 3.3 |
 | GET, POST | /api/servers | yes | 4 |

@@ -1,11 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { ApiError } from "../api/client.ts";
-import { uploadAvatar, uploadBanner } from "../auth/session.ts";
+import {
+  chooseRecentAvatar,
+  uploadAvatar,
+  uploadBanner,
+} from "../auth/session.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
 
 /** The signed-in user as the session store holds it; writes replace it. */
@@ -31,6 +35,13 @@ vi.mock("../auth/session.ts", () => ({
   },
   uploadAvatar: vi.fn(),
   uploadBanner: vi.fn(),
+  chooseRecentAvatar: vi.fn(),
+}));
+// The real avatar falls back to initials once its picture fails to load,
+// and the test server has none: this one keeps its address on screen.
+vi.mock("../components/Avatar.tsx", () => ({
+  Avatar: ({ name, url }: { name: string; url: string | null }) =>
+    url ? <img src={url} alt={name} /> : <span>{name}</span>,
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -72,12 +83,48 @@ async function renderForm(user: User) {
   };
 }
 
+/** The API's list of earlier pictures (GEL-332), and every call to it;
+ * `missing`: a v0.28 server, which has no such route. */
+const recent = vi.hoisted(() => ({
+  missing: false,
+  list: [] as { file: string; url: string; replaced_at: string }[],
+  calls: [] as string[],
+}));
+
 beforeEach(() => {
   session.render = undefined;
   session.refusal = undefined;
   vi.mocked(uploadAvatar).mockReset();
   vi.mocked(uploadBanner).mockReset();
+  vi.mocked(chooseRecentAvatar).mockReset();
+  recent.missing = false;
+  recent.list = [];
+  recent.calls = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const key = `${init?.method ?? "GET"} ${String(input)}`;
+      recent.calls.push(key);
+      if (key === "GET /api/me/avatars") {
+        return Promise.resolve(
+          recent.missing
+            ? Response.json(
+                { error: "not_found", message: "Not found" },
+                { status: 404 },
+              )
+            : Response.json(recent.list),
+        );
+      }
+      const removed = /^DELETE \/api\/me\/avatars\/(.+)$/.exec(key);
+      if (removed) {
+        recent.list = recent.list.filter((item) => item.file !== removed[1]);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      throw new Error(`unexpected request ${key}`);
+    }),
+  );
 });
+afterEach(() => vi.unstubAllGlobals());
 
 /** A `width`×`height` PNG in a file. */
 async function picture(width: number, height: number) {
@@ -273,5 +320,99 @@ describe("profile settings", () => {
       .toHaveAccessibleDescription(/kann der Browser nicht lesen/);
     await expect.element(cropDialog).not.toBeInTheDocument();
     expect(uploadAvatar).not.toHaveBeenCalled();
+  });
+
+  // GEL-332
+  describe("earlier pictures", () => {
+    const avatar = (file: string, replaced_at: string) => ({
+      file,
+      url: `/api/avatars/${ADA.id}/${file}`,
+      replaced_at,
+    });
+    const NEWER = avatar(
+      "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "2026-12-20T10:00:00Z",
+    );
+    const OLDER = avatar(
+      "16fd2706-8baf-433b-82eb-8c7fada847da",
+      "2026-12-01T10:00:00Z",
+    );
+    const CURRENT = `/api/avatars/${ADA.id}/0f8fad5b-d9cb-469f-a165-70867728950e`;
+    const list = page.getByRole("group", { name: "Frühere Profilbilder" });
+    const use = list.getByRole("button", { name: "Dieses Bild verwenden" });
+    const shown = () =>
+      use.elements().map((button) => button.querySelector("img")?.src);
+    const address = (path: string) => new URL(path, location.origin).href;
+
+    it("lists them newest first, and says only you see them", async () => {
+      recent.list = [NEWER, OLDER];
+      await renderForm({ ...ADA, avatar_url: CURRENT });
+      await expect.element(use.first()).toBeVisible();
+      expect(shown()).toEqual([address(NEWER.url), address(OLDER.url)]);
+      await expect
+        .element(list.getByText("Nur du siehst diese Bilder."))
+        .toBeVisible();
+    });
+
+    it("makes one current with a click, and the old one joins the list", async () => {
+      recent.list = [NEWER, OLDER];
+      vi.mocked(chooseRecentAvatar).mockImplementation(async (file) => {
+        const chosen = recent.list.find((item) => item.file === file)!;
+        recent.list = [
+          avatar(
+            "0f8fad5b-d9cb-469f-a165-70867728950e",
+            "2026-12-21T10:00:00Z",
+          ),
+          ...recent.list.filter((item) => item !== chosen),
+        ];
+        return { ...session.user!, avatar_url: chosen.url };
+      });
+      const { form } = await renderForm({ ...ADA, avatar_url: CURRENT });
+      await use.nth(1).click();
+
+      await expect
+        .element(form.getByText("Profilbild gespeichert."))
+        .toBeVisible();
+      expect(chooseRecentAvatar).toHaveBeenCalledExactlyOnceWith(OLDER.file);
+      await expect
+        .element(form.getByRole("img", { name: "Ada" }).first())
+        .toHaveAttribute("src", OLDER.url);
+      await vi.waitFor(() =>
+        expect(shown()).toEqual([address(CURRENT), address(NEWER.url)]),
+      );
+    });
+
+    it("removes one at once", async () => {
+      recent.list = [NEWER, OLDER];
+      await renderForm({ ...ADA, avatar_url: CURRENT });
+      await list
+        .getByRole("button", { name: "Dieses Bild entfernen" })
+        .first()
+        .click();
+      await vi.waitFor(() => expect(shown()).toEqual([address(OLDER.url)]));
+      expect(recent.calls).toContain(`DELETE /api/me/avatars/${NEWER.file}`);
+      expect(session.patches).toEqual([]);
+    });
+
+    it.each([
+      ["the list is empty", false],
+      ["the server has no list (v0.28)", true],
+    ])("shows nothing when %s", async (_case, missing) => {
+      recent.missing = missing;
+      const { preview, form } = await renderForm({
+        ...ADA,
+        avatar_url: CURRENT,
+      });
+      await vi.waitFor(() =>
+        expect(recent.calls).toContain("GET /api/me/avatars"),
+      );
+      // A render after the answer came in.
+      await userEvent.fill(form.getByRole("textbox", { name: "Name" }), "Ad");
+      await expect
+        .element(preview.getByRole("heading", { name: "Ad" }))
+        .toBeVisible();
+      expect(list.query()).toBeNull();
+      expect(form.getByRole("alert").query()).toBeNull();
+    });
   });
 });

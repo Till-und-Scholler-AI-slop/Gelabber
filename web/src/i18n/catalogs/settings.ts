@@ -123,6 +123,10 @@ export const settings = defineCatalog(
       "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert.",
     "profile.picture": "Profilbild",
     "profile.picture.saved": "Profilbild gespeichert.",
+    "profile.recent": "Frühere Profilbilder",
+    "profile.recent.use": "Dieses Bild verwenden",
+    "profile.recent.remove": "Dieses Bild entfernen",
+    "profile.recent.private": "Nur du siehst diese Bilder.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
     // The address stays masked until "Anzeigen" (GEL-273).
@@ -464,6 +468,10 @@ export const settings = defineCatalog(
       "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.",
     "profile.picture": "Profile picture",
     "profile.picture.saved": "Profile picture saved.",
+    "profile.recent": "Earlier profile pictures",
+    "profile.recent.use": "Use this picture",
+    "profile.recent.remove": "Remove this picture",
+    "profile.recent.private": "Only you can see these pictures.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
     "security.email.show": "Show",

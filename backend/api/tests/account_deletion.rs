@@ -372,7 +372,12 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
     let cara_id = Uuid::parse_str(cara.user_id()).unwrap();
 
-    // Profile images.
+    // Profile images; the first avatar, replaced, is a recent one.
+    let (status, body) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let recent_url = body["avatar_url"].as_str().unwrap().to_owned();
     let (status, body) = ada
         .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
         .await;
@@ -593,6 +598,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
             "SELECT COUNT(*) FROM user_nicknames WHERE owner_id = $1 OR target_id = $1",
             "nicknames",
         ),
+        (
+            "SELECT COUNT(*) FROM user_avatar_history WHERE user_id = $1",
+            "recent avatars",
+        ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");
     }
@@ -613,7 +622,13 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .unwrap();
     let avatar_key = avatar_url.trim_start_matches("/api/").to_owned();
     let banner_key = banner_url.trim_start_matches("/api/").to_owned();
-    for key in [format!("att/{sent_file}"), avatar_key, banner_key] {
+    let recent_key = recent_url.trim_start_matches("/api/").to_owned();
+    for key in [
+        format!("att/{sent_file}"),
+        avatar_key,
+        banner_key,
+        recent_key,
+    ] {
         assert!(
             matches!(state.store.head(&key).await, Err(StoreError::NotFound)),
             "{key} is still stored"

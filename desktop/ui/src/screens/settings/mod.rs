@@ -19,6 +19,7 @@ mod passkeys;
 pub mod prefs;
 pub mod privacy;
 pub mod profile;
+mod recent_avatars;
 pub mod security;
 pub mod shortcuts;
 pub mod sign_in;
