@@ -56,7 +56,7 @@ impl NameStyle {
         let paint =
             rank::color_role(member, server).map_or(personal.paint, |role| NamePaint::Role {
                 color: role.color,
-                color2: role.color2.filter(|c| *c != role.color),
+                color2: role.color2,
             });
         let icon = rank::icon_role(member, server).and_then(|role| {
             Some(RoleIcon {
