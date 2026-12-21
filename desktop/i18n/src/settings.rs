@@ -224,6 +224,17 @@ crate::strings! {
     card_decoration_glow = "Leuchten" | "Glow";
     card_decoration_rainbow = "Regenbogen" | "Rainbow";
     card_decoration_stars = "Sterne" | "Stars";
+    /// How one's name is drawn (GEL-82).
+    card_name_font = "Schrift des Namens" | "Name font";
+    card_name_font_standard = "Standard" | "Standard";
+    card_name_font_italic = "Kursiv" | "Italic";
+    card_name_font_bold = "Kräftig" | "Bold";
+    card_name_font_light = "Leicht" | "Light";
+    card_name_color = "Farbe des Namens" | "Name colour";
+    card_name_color_none = "Keine" | "None";
+    card_name_color_hint = "Auf Servern gilt die Farbe deiner höchsten Rolle."
+        | "On servers, the colour of your highest role applies.";
+    card_name_preview = "Vorschau" | "Preview";
     card_pronouns = "Pronomen" | "Pronouns";
     card_pronouns_placeholder = "z. B. sie/ihr" | "e.g. she/her";
     card_status = "Statustext" | "Status text";

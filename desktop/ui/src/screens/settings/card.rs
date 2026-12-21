@@ -1216,6 +1216,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ));
         ui.add_space(20.0);
 
+        // A server before v0.29 takes neither (remove in v0.30).
+        let version = app.client.http().server_version();
+        if gelabber_client::version::name_styles(version.as_deref()) {
+            if name_style_fields(ui, &mut form.style, &preview_name) {
+                s.saved = false;
+            }
+            ui.add_space(20.0);
+        }
+
         let pronouns = TextField::new("pronouns", &mut form.pronouns)
             .label(texts::card_pronouns())
             .char_limit(PRONOUNS_MAX)
@@ -1445,6 +1454,75 @@ fn drop_mark(theme: &Theme, block: Rect) -> Shape {
         StrokeKind::Inside,
     )
     .into()
+}
+
+/// "Schrift des Namens" and "Farbe des Namens" (GEL-82), the hint that a
+/// role's colour wins on servers, and the own name as it will look outside
+/// them. Returns whether a choice changed.
+fn name_style_fields(ui: &mut Ui, style: &mut gelabber_client::PersonStyle, name: &str) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let mut changed = false;
+    let heading = |ui: &mut Ui, label: &str| {
+        controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
+        ui.add_space(layout_unit(text::UI.line_px()) + 8.0);
+    };
+    heading(ui, texts::card_name_font());
+    let fonts = [
+        None,
+        Some(NameFont::Italic),
+        Some(NameFont::Bold),
+        Some(NameFont::Light),
+    ];
+    let labels = [
+        texts::card_name_font_standard(),
+        texts::card_name_font_italic(),
+        texts::card_name_font_bold(),
+        texts::card_name_font_light(),
+    ];
+    let at = fonts
+        .iter()
+        .position(|f| *f == style.name_font)
+        .unwrap_or(0);
+    if let Some(i) = controls::chips(ui, "name-font", &labels, at, 32.0, None)
+        && i != at
+    {
+        style.name_font = fonts[i];
+        changed = true;
+    }
+    ui.add_space(16.0);
+    heading(ui, texts::card_name_color());
+    // "Keine" first, then the roles' twelve colours.
+    let colors: Vec<RoleColor> = std::iter::once(RoleColor::NoColor)
+        .chain(RoleColor::PALETTE)
+        .collect();
+    let current = style.name_color.unwrap_or(RoleColor::NoColor);
+    let none = texts::card_name_color_none();
+    if let Some(color) = crate::screens::server_settings::roles::swatches(
+        ui,
+        "name-color",
+        &colors,
+        current,
+        false,
+        none,
+    ) && color != current
+    {
+        style.name_color = Some(color).filter(|c| *c != RoleColor::NoColor);
+        changed = true;
+    }
+    ui.add_space(8.0);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::card_name_color_hint(), text::META, c.muted, w);
+    ui.add_space(12.0);
+    heading(ui, texts::card_name_preview());
+    let preview = gelabber_client::NameStyle::personal(*style);
+    let styled = crate::name::Name::new(ui, &preview, text::BODY.weight(600.0));
+    let block = styled.single(ui, name, c.text);
+    let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
+    block.paint(ui.painter(), rect.min);
+    let said = format!("{}: {name}", texts::card_name_preview());
+    crate::widgets::announce(&response, egui::Role::Label, &said);
+    changed
 }
 
 /// Puts `emoji` into `text`, the field `field`'s, in place of what the
@@ -2231,6 +2309,72 @@ mod tests {
         );
         assert!(harness.query_by_label("Speichern").is_none(), "no save bar");
         assert!(harness.query_by_label("Entfernen").is_none());
+    }
+
+    /// GEL-82: "Schrift des Namens" and "Farbe des Namens" wait for the
+    /// save bar like the other fields; the preview shows the name in them;
+    /// "Standard" and "Keine" clear both.
+    #[test]
+    fn the_name_style_saves_and_clears() {
+        use crate::app::testkit::click_role;
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("profile-name-style");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_role_and_label(Role::RadioButton, "Kursiv")
+                .is_some()
+        });
+        harness.get_by_label("Vorschau: Lena");
+        click_role(&mut harness, Role::RadioButton, "Kursiv");
+        click_role(&mut harness, Role::RadioButton, "Türkis");
+        assert!(patches.lock().is_empty(), "they wait for the save bar");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({ "name_font": "italic", "name_color": "teal" })]
+        );
+        click_role(&mut harness, Role::RadioButton, "Standard");
+        click_role(&mut harness, Role::RadioButton, "Keine");
+        wait_for(&mut harness, "the save bar again", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for(&mut harness, "the second save", |_| {
+            patches.lock().len() == 2
+        });
+        assert_eq!(
+            patches.lock()[1],
+            serde_json::json!({ "name_font": "", "name_color": "" })
+        );
+    }
+
+    /// GEL-82: a v0.28 server takes no name style, so the page offers none
+    /// (remove in v0.30).
+    #[test]
+    fn a_v028_server_offers_no_name_style() {
+        let _config = TempConfig::new("profile-name-style-v028");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
+                "user": lena(), "csrf_token": "csrf", "operator": false,
+                "server_version": "0.28.1"
+            }))),
+            ("GET", "/me") => Some(Reply::json(lena())),
+            _ => None,
+        });
+        let mut harness = launcher(&api, "/settings/profile");
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Pronomen").is_some()
+        });
+        for label in ["Kursiv", "Türkis", "Vorschau: Lena"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
     }
 
     /// Name and card fields wait for the one save bar and go in one PATCH.

@@ -8,9 +8,10 @@ use uuid::Uuid;
 use super::super::hierarchy::{delete_lock, duplicate_lock, role_lock, switch_lock};
 use super::members::{members_tab, shown_holders};
 use super::switches::{permission_row, switches};
-use super::writes::{request, write_color, write_toggle};
+use super::writes::{request, write_look, write_toggle};
 use super::{
-    Choice, Flip, NameField, Roles, Tab, Toggle, Write, color_name, duplicate_name, may_create,
+    Choice, Flip, Look, NameField, Roles, Tab, Toggle, Write, color_name, duplicate_name,
+    may_create,
 };
 use crate::app::AppCtx;
 use crate::rules::{FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
@@ -281,11 +282,24 @@ fn settings_tab(
 
     // "Farbe": the swatches as a radio group.
     group_label(ui, texts::roles_color_label());
-    let current = r.color(role);
-    if let Some(color) = swatches(ui, role.id, current, locked)
-        && color != current
+    let look = r.look(role);
+    let none = texts::roles_color_none();
+    if let Some(color) = swatches(ui, role.id, &RoleColor::ALL, look.color, locked, none)
+        && color != look.color
     {
-        write_color(app, r, server, role.id, color, Some(current));
+        let before = look.clone();
+        write_look(
+            app,
+            r,
+            server,
+            role.id,
+            look.with_color(color),
+            Some(before),
+        );
+    }
+    // A server before v0.29 has neither (remove in v0.30).
+    if super::name_styles(app) {
+        gradient_and_icon(ui, app, r, (actor, server), role, locked);
     }
     ui.add_space(16.0);
 
@@ -368,20 +382,145 @@ fn settings_tab(
     }
 }
 
+/// GEL-82: "Einfarbig" or "Verlauf" and the gradient's second colour,
+/// for a role with a colour; then "Rollensymbol", one standard emoji.
+fn gradient_and_icon(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    r: &mut Roles,
+    (actor, server): (Uuid, Uuid),
+    role: &ServerRole,
+    locked: bool,
+) {
+    let look = r.look(role);
+    let mut changed = None;
+    if look.color != RoleColor::NoColor {
+        ui.add_space(12.0);
+        let kinds = [texts::roles_color_single(), texts::roles_color_gradient()];
+        let gradient = usize::from(look.color2.is_some());
+        if let Some(kind) =
+            controls::chips(ui, ("role-gradient", role.id), &kinds, gradient, 32.0, None)
+            && kind != gradient
+            && !locked
+        {
+            // The palette's next colour starts a gradient.
+            let next = RoleColor::PALETTE
+                .iter()
+                .cycle()
+                .skip_while(|c| **c != look.color)
+                .nth(1)
+                .copied();
+            changed = Some(Look {
+                color2: next.filter(|_| kind == 1),
+                ..look.clone()
+            });
+        }
+        if let Some(second) = look.color2 {
+            ui.add_space(12.0);
+            group_label(ui, texts::roles_color2_label());
+            let others: Vec<RoleColor> = RoleColor::PALETTE
+                .into_iter()
+                .filter(|c| *c != look.color)
+                .collect();
+            let none = texts::roles_color_none();
+            if let Some(color2) = swatches(ui, (role.id, "color2"), &others, second, locked, none)
+                && color2 != second
+            {
+                changed = Some(Look {
+                    color2: Some(color2),
+                    ..look.clone()
+                });
+            }
+        }
+    }
+    ui.add_space(16.0);
+    group_label(ui, texts::roles_icon_label());
+    let theme = Theme::of(ui.ctx());
+    let mut pick = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if let Some(icon) = &look.icon {
+            let block = Block::single(ui, icon, text::TITLE, theme.c.text);
+            let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+            block.paint(ui.painter(), rect.center() - block.size() / 2.0);
+            crate::widgets::announce(&response, egui::Role::Image, icon);
+        }
+        let choose = Button::new(texts::roles_icon_pick())
+            .small()
+            .variant(ButtonVariant::Outline)
+            .disabled(locked);
+        pick = ui.add(choose).clicked() && !locked;
+        if look.icon.is_some() {
+            let remove = Button::new(texts::roles_icon_remove())
+                .small()
+                .ghost()
+                .disabled(locked);
+            if ui.add(remove).clicked() && !locked {
+                changed = Some(Look {
+                    icon: None,
+                    ..look.clone()
+                });
+            }
+        }
+    });
+    if pick {
+        r.icon_picker = Some((role.id, Default::default()));
+    }
+    if let Some((_, picker)) = r.icon_picker.as_mut().filter(|(id, _)| *id == role.id) {
+        // Standard emoji only: no server emoji, no upload.
+        let own = crate::screens::chat::own_emoji::OwnEmoji {
+            list: &[],
+            images: app.images,
+        };
+        let marked: Vec<String> = look.icon.iter().cloned().collect();
+        let label = texts::roles_icon_pick();
+        let ctx = ui.ctx().clone();
+        match crate::screens::chat::emoji::show(
+            &ctx,
+            "role-icon",
+            label,
+            actor,
+            own,
+            &marked,
+            picker,
+        ) {
+            Some(crate::screens::chat::emoji::PickerEvent::Picked { emoji, .. }) => {
+                r.icon_picker = None;
+                changed = Some(Look {
+                    icon: Some(emoji),
+                    ..look.clone()
+                });
+            }
+            Some(crate::screens::chat::emoji::PickerEvent::Closed) => r.icon_picker = None,
+            None => {}
+        }
+    }
+    if let Some(next) = changed.filter(|next| *next != look) {
+        write_look(app, r, server, role.id, next, Some(look));
+    }
+}
+
 /// The swatches of `colors` (`.role-swatch`): 26px, 10 apart both ways,
 /// in as many rows as the width needs; the chosen one gets a ring,
 /// `disabled` ones are faded. "Keine Farbe" is an empty circle with a
-/// stroke across. Returns the one clicked.
-fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor, disabled: bool) -> Option<RoleColor> {
+/// stroke across, named `none`. Returns the one clicked.
+pub(crate) fn swatches(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug + Copy,
+    colors: &[RoleColor],
+    current: RoleColor,
+    disabled: bool,
+    none: &str,
+) -> Option<RoleColor> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let per_row = (((width + 10.0) / 36.0).floor() as usize).max(1);
-    let rows = RoleColor::ALL.len().div_ceil(per_row);
+    let rows = colors.len().div_ceil(per_row);
     let height = rows as f32 * 36.0 - 10.0;
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let mut picked = None;
-    for (i, color) in RoleColor::ALL.into_iter().enumerate() {
+    for (i, &color) in colors.iter().enumerate() {
         let rect = Rect::from_min_size(
             pos2(
                 area.left() + (i % per_row) as f32 * 36.0,
@@ -389,12 +528,15 @@ fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor, disabled: bool) -> Opti
             ),
             vec2(26.0, 26.0),
         );
-        let name = color_name(color);
+        let name = match color {
+            RoleColor::NoColor => none,
+            color => color_name(color),
+        };
         let checked = color == current;
         let response = ui
             .interact(
                 rect,
-                Id::unique(("gelabber-role-swatch", role, i)),
+                Id::unique(("gelabber-role-swatch", id, i)),
                 if disabled {
                     Sense::hover()
                 } else {
