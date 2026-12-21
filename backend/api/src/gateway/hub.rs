@@ -1237,6 +1237,18 @@ impl Gateway {
         self.connections.set_knows(id, knows).await
     }
 
+    /// What the socket's client said it knows ([`Self::set_knows`]).
+    pub async fn knows(&self, id: ConnId) -> crate::knows::Knows {
+        self.connections
+            .inner
+            .sockets
+            .read()
+            .await
+            .get(&id)
+            .map(|socket| socket.knows)
+            .unwrap_or_default()
+    }
+
     pub async fn socket_meta(&self, id: ConnId) -> Option<(Uuid, HashSet<Uuid>)> {
         self.connections.socket_meta(id).await
     }

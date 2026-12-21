@@ -188,6 +188,7 @@ async fn list(
     .fetch_all(&state.db)
     .await?;
     let mut saved = readable(&state, user.id).await?;
+    super::forwards::tell(saved.values_mut().map(|saved| &mut saved.message), knows);
     let bookmarks = rows
         .into_iter()
         .map(|row| Bookmark {

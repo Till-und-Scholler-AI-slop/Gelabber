@@ -654,7 +654,8 @@ struct MessageRow {
     gif: Option<sqlx::types::Json<Value>>,
     poll: Option<sqlx::types::Json<Value>>,
     system: Option<sqlx::types::Json<Value>>,
-    forward: Option<sqlx::types::Json<Value>>,
+    /// As a reader gets it: without whether its origin is a group.
+    forward: Option<sqlx::types::Json<crate::messages::forwards::Forward>>,
 }
 
 #[derive(FromRow)]
