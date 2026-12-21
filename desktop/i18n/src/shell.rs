@@ -70,6 +70,14 @@ crate::strings! {
     user_panel_sign_out = "Abmelden" | "Sign out";
     user_panel_status = "Statustext" | "Status text";
     user_panel_saving = "Speichert…" | "Saving…";
+    /// The status editor (GEL-111) of the account menu and Settings › Profil.
+    status_emoji_choose = "Status-Emoji wählen" | "Choose status emoji";
+    status_emoji_change = "Status-Emoji ändern" | "Change status emoji";
+    /// The emoji picker's title; picking the chosen emoji again removes it.
+    status_emoji_pick = "Emoji für deinen Status" | "Emoji for your status";
+    status_clear_after = "Löschen nach" | "Clear after";
+    status_clear_today = "Heute" | "Today";
+    status_clear_never = "Nicht löschen" | "Don't clear";
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
 

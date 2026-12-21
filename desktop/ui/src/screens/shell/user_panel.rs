@@ -22,16 +22,16 @@ use crate::platform::accounts::{self, Account, Accounts};
 use crate::platform::update::{self, Notice, Offer, SetupAsk};
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{Button, InlineStatus, Popover, StatusTone, TextField, external, hairline_h};
+use crate::widgets::{Button, InlineStatus, Popover, StatusTone, external, hairline_h};
 
-/// `STATUS_TEXT_MAX` (auth/rules.ts).
-const STATUS_MAX: usize = 80;
+/// The status editor's text field.
+const STATUS_FIELD: &str = "user-status-text";
 
 /// The status card's draft while it is open.
 #[derive(Clone, Default)]
 struct StatusDraft {
     open: bool,
-    text: String,
+    status: super::status_editor::StatusDraft,
     saved: Option<bool>,
     saving: bool,
     /// Focus the field on the next frame (the popover's initial focus).
@@ -78,7 +78,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     }
 
     let now = chrono::Utc::now();
-    let (id, name, avatar_url, status_text, shown_status, status_end, presence, mode) =
+    let (id, name, avatar_url, shown_status, status_end, presence, mode) =
         app.client.with_state(|s| {
             let me = s.me();
             let id = me.map(|m| m.id);
@@ -92,7 +92,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
                 id,
                 me.map(|m| m.name.clone()),
                 me.and_then(|m| m.avatar_url.clone()),
-                me.and_then(|m| m.status_text.clone()),
                 me.and_then(|m| m.status_at(now)),
                 me.and_then(|m| m.status_until.flatten()),
                 presence,
@@ -241,7 +240,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     }
     if response.clicked() {
         draft.open = !draft.open;
-        draft.text = status_text.clone().unwrap_or_default();
+        draft.status = app
+            .client
+            .with_state(|s| s.me().map(super::status_editor::StatusDraft::of))
+            .unwrap_or_default();
         draft.saved = None;
         draft.focus = draft.open;
         draft.asking = None;
@@ -266,7 +268,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     }
 
     if draft.open {
-        let current = status_text.clone().unwrap_or_default();
         let signed_in = draft
             .accounts
             .get_or_insert_with(|| accounts::load(&crate::app::origin(app.client)));
@@ -282,7 +283,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
             avatar_url.as_deref(),
             presence,
             mode,
-            &current,
             &mut draft,
             Entries {
                 feedback,
@@ -1087,26 +1087,33 @@ fn account_popover(
     avatar_url: Option<&str>,
     presence: crate::widgets::Presence,
     mode: ModeState,
-    current: &str,
     draft: &mut StatusDraft,
     entries: Entries,
 ) {
+    use super::status_editor::{self, StatusEditor};
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let saving = app
-        .client
-        .with_state(|s| matches!(s.op("profile"), Some(OpState::Pending)));
+    let (saved_user, saving) = app.client.with_state(|s| {
+        (
+            s.me().cloned(),
+            matches!(s.op("profile"), Some(OpState::Pending)),
+        )
+    });
+    // A v0.28 server takes neither an emoji nor an end (remove in v0.30).
+    let extras = saved_user.as_ref().is_some_and(|u| u.status_extras());
     if draft.saving && !saving {
         draft.saving = false;
         draft.saved = Some(
             app.client
                 .with_state(|s| matches!(s.op("profile"), Some(OpState::Done))),
         );
-        if draft.saved == Some(true) {
-            draft.text = current.to_owned();
+        if draft.saved == Some(true)
+            && let Some(user) = &saved_user
+        {
+            draft.status = status_editor::StatusDraft::of(user);
         }
     }
-    let field_id = crate::widgets::field::field_id("user-status-text");
+    let field_id = crate::widgets::field::field_id(STATUS_FIELD);
     // Asked again until the field holds it: the click that opened the
     // card settles focus in the same frame.
     if draft.focus {
@@ -1116,7 +1123,7 @@ fn account_popover(
             ui.memory_mut(|m| m.request_focus(field_id));
         }
     }
-    let changed = draft.text.trim() != current;
+    let changed = saved_user.as_ref().is_some_and(|u| draft.status.changed(u));
     let items = menu_items(
         app.client.with_state(|s| s.scheduled.is_some()),
         app.session.operator().then_some(entries.open),
@@ -1134,8 +1141,12 @@ fn account_popover(
             .map(|(item, _)| item_id(*item)),
     );
     account_keys(ui, &ids, field_id);
+    // The editor's picker and list of ends take Esc and presses first.
+    let editor_escape = status_editor::takes_escape(ui.ctx(), STATUS_FIELD);
+    let editor_busy = editor_escape || status_editor::busy(ui.ctx(), STATUS_FIELD);
     let out = Popover::new("user-status", anchor)
         .min_width(320.0)
+        .also_inside(editor_busy.then(|| ui.ctx().content_rect()))
         .show(ui.ctx(), |ui| {
             // The card: padding 4, a column with 12px gaps.
             let width = 320.0 - 18.0;
@@ -1145,7 +1156,7 @@ fn account_popover(
             } else {
                 6.0
             };
-            let card_h = 4.0 + 44.8 + 12.0 + 17.55 + 6.0 + 37.0 + status_h + 4.0;
+            let card_h = 4.0 + 44.8 + 12.0 + StatusEditor::height(extras) + status_h + 4.0;
             // `.user-account`: 4px between the card and the menu.
             let modes_h = modes_height(ui, width, draft.asking, durations);
             let height = card_h + 4.0 + modes_h + menu_height(&items);
@@ -1170,31 +1181,30 @@ fn account_popover(
                 ui.painter(),
                 pos2(x, common::baseline_top(strut, top + 20.8, text::META)),
             );
-            // The form.
+            // The form: the status editor with "Speichern" right of its
+            // text field.
             let mut y = top + 44.8 + 12.0;
-            let label = Block::single(ui, shell::user_panel_status(), text::UI, c.text);
-            label.paint(ui.painter(), pos2(left, y));
-            y += 17.55 + 6.0;
             let button_label = if saving {
                 shell::user_panel_saving()
             } else {
                 gelabber_i18n::common::save()
             };
             let button_w = Block::single(ui, button_label, text::UI, c.text).width() + 26.0;
-            let field_rect =
-                Rect::from_min_size(pos2(left, y), Vec2::new(inner_w - button_w - 8.0, 37.0));
-            let mut save = false;
-            let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect));
-            let field = TextField::new("user-status-text", &mut draft.text)
-                .name(shell::user_panel_status())
-                .char_limit(STATUS_MAX)
-                .show(&mut field_ui);
-            save |= field.submitted;
-            if field.response.changed() {
+            let editor_h = StatusEditor::height(extras);
+            let mut editor_ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                pos2(left, y),
+                Vec2::new(inner_w, editor_h),
+            )));
+            let me = saved_user.as_ref().map_or_else(Uuid::nil, |u| u.id);
+            let edited = StatusEditor::new(STATUS_FIELD, shell::user_panel_status(), extras)
+                .reserve_right(button_w + 8.0)
+                .show(&mut editor_ui, me, app.images, &mut draft.status);
+            let mut save = edited.submitted;
+            if edited.changed {
                 draft.saved = None;
             }
             let button_rect = Rect::from_min_size(
-                pos2(field_rect.right() + 8.0, y + 2.5),
+                pos2(edited.row.right() - button_w, edited.row.top() + 2.5),
                 Vec2::new(button_w, 32.0),
             );
             let mut button_ui = ui.new_child(egui::UiBuilder::new().max_rect(button_rect));
@@ -1207,7 +1217,7 @@ fn account_popover(
                         .pending(saving.then_some(shell::user_panel_saving())),
                 )
                 .clicked();
-            y += 37.0 + 6.0;
+            y += editor_h + 6.0;
             if let Some(ok) = draft.saved {
                 let (msg, tone) = if ok {
                     (gelabber_i18n::common::saved(), StatusTone::Success)
@@ -1263,13 +1273,16 @@ fn account_popover(
                 }
                 None => {}
             }
-            if save && changed && !saving {
+            if save
+                && changed
+                && !saving
+                && let Some(user) = &saved_user
+            {
                 draft.saving = true;
                 draft.saved = None;
-                app.client.update_profile(ProfilePatch {
-                    status_text: Some(draft.text.trim().to_owned()),
-                    ..ProfilePatch::default()
-                });
+                let mut patch = ProfilePatch::default();
+                draft.status.apply(user, chrono::Local::now(), &mut patch);
+                app.client.update_profile(patch);
             }
             if let Some(item) = picked {
                 draft.open = false;
@@ -1468,6 +1481,97 @@ mod tests {
         harness.run_steps(3);
         assert!(!crate::screens::chat::editing(&harness.ctx));
         assert!(!api.saw("POST /auth/logout"));
+    }
+
+    /// Lena on a server whose `GET /api/me` has `extra`; every `PATCH /me`
+    /// body lands in the list.
+    fn status_api(
+        extra: serde_json::Value,
+    ) -> (
+        FakeApi,
+        std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
+    ) {
+        let patches: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> =
+            Default::default();
+        let mut user = crate::app::testkit::lena();
+        user.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let kept = patches.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("PATCH", "/me") => {
+                let patch: serde_json::Value = serde_json::from_str(body).expect("json");
+                kept.lock().push(patch);
+                Some(Reply::json(user.clone()))
+            }
+            _ => crate::app::testkit::account(&user, method, path),
+        });
+        (api, patches)
+    }
+
+    /// The next midnight on this device, as the status's default end.
+    fn next_midnight() -> chrono::DateTime<chrono::Utc> {
+        use chrono::TimeZone;
+        let day = chrono::Local::now().date_naive().succ_opt().unwrap();
+        chrono::Local
+            .from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap())
+            .earliest()
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    /// GEL-111: the status card takes an emoji from the picker and sends
+    /// the status as one unit; "Löschen nach" starts on "Heute", which ends
+    /// it at midnight here.
+    #[test]
+    fn the_status_card_saves_text_emoji_and_end() {
+        use crate::screens::auth::tests::type_into;
+        let _config = TempConfig::new("status-card-emoji");
+        let (api, patches) = status_api(serde_json::json!({"status_until": null}));
+        let mut harness = launcher(&api, "/");
+        open_menu(&mut harness);
+        let clear = harness.get_by_role_and_label(Role::ComboBox, "Löschen nach");
+        assert_eq!(clear.accesskit_node().value().as_deref(), Some("Heute"));
+        type_into(&mut harness, "Statustext", "Im Zug");
+        click_role(&mut harness, Role::Button, "Status-Emoji wählen");
+        click_role(&mut harness, Role::Button, "grinsendes Gesicht");
+        wait_for(&mut harness, "the chosen emoji", |h| {
+            h.query_by_role_and_label(Role::Button, "Status-Emoji ändern")
+                .is_some()
+        });
+        assert!(
+            harness.query_by_label("Abmelden").is_some(),
+            "the menu stays open"
+        );
+        click_role(&mut harness, Role::Button, "Speichern");
+        wait_for(&mut harness, "the save", |_| !patches.lock().is_empty());
+        let sent = patches.lock()[0].clone();
+        assert_eq!(sent["status_text"], "Im Zug");
+        assert_eq!(sent["status_emoji"], "😀");
+        let until: chrono::DateTime<chrono::Utc> =
+            serde_json::from_value(sent["status_until"].clone()).expect("an end");
+        assert_eq!(until, next_midnight());
+    }
+
+    /// GEL-111: a v0.28 server sends no `status_until`; the card offers
+    /// neither an emoji nor an end and sends the text alone (remove in
+    /// v0.30).
+    #[test]
+    fn a_v028_server_gets_the_status_text_alone() {
+        use crate::screens::auth::tests::type_into;
+        let _config = TempConfig::new("status-card-v028");
+        let (api, patches) = status_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/");
+        open_menu(&mut harness);
+        assert!(harness.query_by_label("Status-Emoji wählen").is_none());
+        assert!(harness.query_by_label("Löschen nach").is_none());
+        type_into(&mut harness, "Statustext", "Im Zug");
+        click_role(&mut harness, Role::Button, "Speichern");
+        wait_for(&mut harness, "the save", |_| !patches.lock().is_empty());
+        assert_eq!(
+            patches.lock()[0],
+            serde_json::json!({"status_text": "Im Zug"})
+        );
     }
 
     /// `focusInside`: the status field is the card's first control, so it

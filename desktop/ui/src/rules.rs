@@ -117,6 +117,8 @@ fn field_label(field: &str) -> Option<&'static str> {
         "bio" => auth::field_label_bio(),
         "pronouns" => auth::field_label_pronouns(),
         "status_text" => auth::field_label_status_text(),
+        "status_emoji" => auth::field_label_status_emoji(),
+        "status_until" => auth::field_label_status_until(),
         "accent_color" => auth::field_label_accent_color(),
         "banner_color" => auth::field_label_banner_color(),
         "banner_url" => auth::field_label_banner_url(),
