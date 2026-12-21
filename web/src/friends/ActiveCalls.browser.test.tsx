@@ -163,7 +163,7 @@ afterEach(() => {
 
 describe("Gerade aktiv on the friends page (GEL-241)", () => {
   it("lists the calls of every server, and is gone without one", async () => {
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect
       .element(page.getByText("@mira", { exact: false }))
       .toBeVisible();
@@ -186,9 +186,21 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
     await expect.poll(() => section().query()).toBeNull();
   });
 
+  it("stands on Online too, not on Ausstehend (GEL-285)", async () => {
+    roster({ s1: { Lounge: ["Jonas"] } });
+    const shown = await wrap(<FriendsPage tab="online" />);
+    await expect.element(section()).toBeVisible();
+    await shown.rerender(
+      <QueryClientProvider client={client}>
+        <FriendsPage tab="pending" />
+      </QueryClientProvider>,
+    );
+    await expect.poll(() => section().query()).toBeNull();
+  });
+
   it("joins from Beitreten and watches muted from Zuschauen", async () => {
     roster({ s1: { Lounge: ["Jonas"] }, s2: { Kino: ["Bo*", "Cy*"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await userEvent.click(page.getByRole("button", { name: "Beitreten" }));
     opened("s1", "lounge");
     expect(joinVoice).toHaveBeenCalledExactlyOnceWith(
@@ -217,7 +229,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
       channelId: "lounge",
     });
     roster({ s1: { Lounge: ["Lena", "Jonas*"] }, s2: { Kino: ["Bo"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect.poll(rows).toEqual([
       ["Lounge", "Zum Anruf"],
       ["Kino", "Öffnen"],
@@ -230,7 +242,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
   it("leaves out a server the operator blocked", async () => {
     servers.s2!.blocked = true;
     roster({ s1: { Lounge: ["Jonas"] }, s2: { Kino: ["Bo"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect.poll(rows).toEqual([["Lounge", "Beitreten"]]);
     expect(api.getServer.mock.calls.map(([server]) => server)).toEqual(["s1"]);
   });
@@ -238,7 +250,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
   it("does not name blocked people, but counts them", async () => {
     api.listBlocks.mockResolvedValue([{ id: "jonas", name: "Jonas" }]);
     roster({ s1: { Lounge: ["Jonas", "Ada"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect
       .poll(() =>
         [...document.querySelectorAll(".active-call__people li")].map(
@@ -259,7 +271,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
         rooms.map((room, index) => [room, [PEOPLE[index + 1]!]]),
       ),
     });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect.poll(() => rows().length).toBe(5);
     await userEvent.click(page.getByRole("button", { name: "Alle anzeigen" }));
     expect(rows()).toHaveLength(6);
@@ -271,7 +283,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
 
   it("keeps the rows in place under the pointer", async () => {
     roster({ s1: { Lounge: ["Jonas", "Ada"], Garten: ["Cy"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     const lounge = page.getByRole("button", { name: "Beitreten" }).first();
     await userEvent.hover(lounge);
     roster({ s1: { Garten: ["Cy"] }, s2: { Kino: ["Bo*"] } });
@@ -292,7 +304,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
 
   it("reads a server again for a call in a channel made since", async () => {
     roster({ s1: { Lounge: ["Jonas"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect.poll(rows).toEqual([["Lounge", "Beitreten"]]);
     servers.s1!.rooms.push("Neu");
     roster({ s1: { Lounge: ["Jonas"], Neu: ["Ada", "Bo"] } });
@@ -304,7 +316,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
 
   it("says in the friend's row where they are", async () => {
     roster({ s1: { Lounge: ["Mira"] }, s2: { Kino: ["Mira*"] } });
-    await wrap(<FriendsPage />);
+    await wrap(<FriendsPage tab="all" />);
     await expect
       .element(page.getByText("@mira", { exact: false }))
       .toHaveTextContent("@mira · Online · Live in Kino · Spieleabend");

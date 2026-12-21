@@ -10,6 +10,7 @@ export const friends = defineCatalog(
     "nav.requests": "Anfragen",
     "nav.label": "Freunde und Anfragen",
     "page.title": "Freunde",
+    "tab.online": "Online",
     "tab.all": "Alle",
     "tab.pending": "Ausstehend",
     "tab.add": "Hinzufügen",
@@ -17,6 +18,10 @@ export const friends = defineCatalog(
     "list.empty":
       "Noch keine Freunde. Schick eine Anfrage per Benutzername, Freundescode oder über das Profil von jemandem.",
     "list.loadFailed": "Die Freundesliste konnte nicht geladen werden.",
+    "list.nobodyOnline": "Gerade ist niemand online.",
+    "search.label": "Freunde suchen",
+    "search.none": "Niemand passt zu „{query}“.",
+    "blocked.link": "Blockierte Personen",
     "active.title": "Gerade aktiv",
     "active.all": "Alle anzeigen",
     "active.fewer": "Weniger anzeigen",
@@ -29,6 +34,7 @@ export const friends = defineCatalog(
     "pending.incoming": "Eingegangen",
     "pending.outgoing": "Gesendet",
     "action.message": "Nachricht",
+    "action.profile": "Profil von {name}",
     "action.remove": "Entfernen",
     "action.removeConfirm": "{name} aus deinen Freunden entfernen?",
     "action.removeHint":
@@ -102,6 +108,7 @@ export const friends = defineCatalog(
     "nav.requests": "Requests",
     "nav.label": "Friends and requests",
     "page.title": "Friends",
+    "tab.online": "Online",
     "tab.all": "All",
     "tab.pending": "Pending",
     "tab.add": "Add",
@@ -109,6 +116,10 @@ export const friends = defineCatalog(
     "list.empty":
       "No friends yet. Send a request by username, friend code or from someone’s profile.",
     "list.loadFailed": "Couldn’t load your friends.",
+    "list.nobodyOnline": "Nobody is online right now.",
+    "search.label": "Search friends",
+    "search.none": "Nobody matches “{query}”.",
+    "blocked.link": "Blocked people",
     "active.title": "Active now",
     "active.all": "Show all",
     "active.fewer": "Show fewer",
@@ -121,6 +132,7 @@ export const friends = defineCatalog(
     "pending.incoming": "Received",
     "pending.outgoing": "Sent",
     "action.message": "Message",
+    "action.profile": "{name}’s profile",
     "action.remove": "Remove",
     "action.removeConfirm": "Remove {name} from your friends?",
     "action.removeHint":

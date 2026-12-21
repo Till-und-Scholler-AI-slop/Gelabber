@@ -593,12 +593,28 @@ describe("the directory route", () => {
 });
 
 describe("the friends page", () => {
-  it("opens the tab its address names, and Alle for any other", () => {
+  it("opens the tab its address names, and none for any other", () => {
     const tabOf = (search: string) =>
       router.matchRoutes("/d/friends", { tab: search }).at(-1)?.search;
+    expect(tabOf("online")).toEqual({ tab: "online" });
+    expect(tabOf("all")).toEqual({ tab: "all" });
     expect(tabOf("add")).toEqual({ tab: "add" });
     expect(tabOf("pending")).toEqual({ tab: "pending" });
+    // The page then picks Online or Alle itself.
     expect(tabOf("blocked")).toEqual({ tab: undefined });
+  });
+
+  it("keeps a friend code from the address only in its stored shape", () => {
+    const codeOf = (code: unknown) =>
+      (
+        router.matchRoutes("/d/friends", { tab: "add", code }).at(-1)
+          ?.search as { code?: string } | undefined
+      )?.code;
+    expect(codeOf("k7qx-m2pd")).toBe("K7QX-M2PD");
+    expect(codeOf("K7QXM2PD")).toBe("K7QX-M2PD");
+    expect(codeOf(23456789)).toBe("2345-6789");
+    expect(codeOf("<script>")).toBeUndefined();
+    expect(codeOf("K7QX-M2P")).toBeUndefined();
   });
 });
 
