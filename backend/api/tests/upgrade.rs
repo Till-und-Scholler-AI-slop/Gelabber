@@ -35,8 +35,9 @@ use gelabber_api::auth::two_factor::{key::TotpKey, totp};
 const PASSWORD: &str = "correct horse";
 
 // Ada owns the server, is an operator, signs in with an authenticator app or
-// a passkey and is moving to another address; Bob is a member with a role;
-// Cara signed up through a provider, has no password, came in through the
+// a passkey, is moving to another address and takes friend requests only
+// from people she shares a server with; Bob is a member with a role; Cara
+// signed up through a provider, has no password, came in through the
 // directory and is timed out; Dora asked to join through the directory and
 // is disabled; Eve is banned and blocked; Finn's account is being deleted;
 // Gus asked to delete his and has two weeks to change his mind.
@@ -44,6 +45,7 @@ const ADA: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CARA: &str = "00000000-0000-4000-8000-00000000000c";
 const EVE: &str = "00000000-0000-4000-8000-00000000000e";
+const GUS: &str = "00000000-0000-4000-8000-000000000010";
 const SERVER: &str = "00000000-0000-4000-8000-000000000101";
 const CATEGORY: &str = "00000000-0000-4000-8000-000000000102";
 const TEXT: &str = "00000000-0000-4000-8000-000000000103";
@@ -53,6 +55,7 @@ const ROLE: &str = "00000000-0000-4000-8000-000000000106";
 const DM: &str = "00000000-0000-4000-8000-000000000107";
 const REQUEST_DM: &str = "00000000-0000-4000-8000-000000000108";
 const AFK: &str = "00000000-0000-4000-8000-000000000109";
+const GROUP: &str = "00000000-0000-4000-8000-00000000010a";
 const GREETING: &str = "00000000-0000-4000-8000-000000000201";
 const PLAN: &str = "00000000-0000-4000-8000-000000000202";
 const GIF: &str = "00000000-0000-4000-8000-000000000203";
@@ -65,6 +68,10 @@ const GIF_WITH_TEXT: &str = "00000000-0000-4000-8000-00000000020a";
 const RUNNING_POLL: &str = "00000000-0000-4000-8000-00000000020b";
 const FORWARD: &str = "00000000-0000-4000-8000-00000000020c";
 const LOST_FORWARD: &str = "00000000-0000-4000-8000-00000000020d";
+const GROUP_RENAMED: &str = "00000000-0000-4000-8000-00000000020e";
+const GROUP_QUESTION: &str = "00000000-0000-4000-8000-00000000020f";
+const GROUP_ADDED: &str = "00000000-0000-4000-8000-000000000210";
+const GROUP_LEFT: &str = "00000000-0000-4000-8000-000000000211";
 // Deleted before the upgrade.
 const GONE_MESSAGE: &str = "00000000-0000-4000-8000-0000000002ff";
 const FILE: &str = "00000000-0000-4000-8000-000000000301";
@@ -107,12 +114,13 @@ INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bi
                    status_text, accent_color, banner_color, avatar_decoration, friend_code,
                    presence_mode, presence_mode_until, notifications_hide_content,
                    reaction_notices, live_notices, username, username_chosen,
-                   username_changed_at, terms_accepted_at, age_confirmed_at, typing_style)
+                   username_changed_at, terms_accepted_at, age_confirmed_at, typing_style,
+                   message_requests, friend_requests_from)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{hash}', now(), 'en',
         'Baut Möbel', 'sie/ihr', 'In der Werkstatt', '#336699', '#996633', 'ring', 'ABCD-EFGH',
         'dnd', now() + interval '1 hour', true, 'all', false, 'ada', true,
         ARRAY[now() - interval '2 days'], now() - interval '90 days', now() - interval '90 days',
-        'pulse');
+        'pulse', false, 'servers');
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, username)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de',
         'bob1');
@@ -174,6 +182,9 @@ VALUES ('00000000-0000-4000-8000-00000000000a', 'saw',
         '{"provider":"klipy","slug":"saw","title":"Säge","url":"https://static.klipy.com/saw.webp","still":"https://static.klipy.com/saw.jpg","width":220,"height":124}');
 INSERT INTO friendships (user_low, user_high)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b');
+INSERT INTO user_nicknames (owner_id, target_id, nickname, updated_at)
+VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b', 'Bobbi',
+        now() - interval '1 day');
 INSERT INTO friend_requests (sender_id, recipient_id)
 VALUES ('00000000-0000-4000-8000-00000000000c', '00000000-0000-4000-8000-00000000000a');
 INSERT INTO user_blocks (blocker_id, blocked_id)
@@ -344,14 +355,38 @@ INSERT INTO channels (id, name, kind, pair_key, dm_request_by, dm_request_sent)
 VALUES ('00000000-0000-4000-8000-000000000108', '', 'dm',
         '00000000-0000-4000-8000-00000000000a:00000000-0000-4000-8000-00000000000c',
         '00000000-0000-4000-8000-00000000000c', 1);
-INSERT INTO channel_members (channel_id, user_id) VALUES
-  ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000a'),
-  ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000b'),
-  ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000a'),
-  ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000c');
+INSERT INTO channel_members (channel_id, user_id, pinned_at, closed_at) VALUES
+  ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000a',
+   now() - interval '1 day', NULL),
+  ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000b',
+   NULL, now() - interval '10 seconds'),
+  ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000a', NULL, NULL),
+  ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000c', NULL, NULL);
 INSERT INTO messages (channel_id, author_id, content) VALUES
   ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000b', 'Kommst du morgen?'),
   ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000c', 'Hallo Ada');
+
+INSERT INTO channels (id, name, kind, created_at)
+VALUES ('00000000-0000-4000-8000-00000000010a', 'Werkstattrunde', 'group', now() - interval '3 hours');
+INSERT INTO channel_members (channel_id, user_id, joined_at, pinned_at) VALUES
+  ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000a',
+   now() - interval '3 hours', now() - interval '2 hours'),
+  ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000c',
+   now() - interval '3 hours', NULL),
+  ('00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000000b',
+   now() - interval '1 hour', NULL);
+INSERT INTO messages (id, channel_id, author_id, content, created_at, system) VALUES
+  ('00000000-0000-4000-8000-00000000020e', '00000000-0000-4000-8000-00000000010a',
+   '00000000-0000-4000-8000-00000000000a', E'Ada\nWerkstattrunde', now() - interval '170 minutes',
+   '{"kind":"group_renamed","params":{"by":{"id":"00000000-0000-4000-8000-00000000000a","name":"Ada"},"name":"Werkstattrunde"}}'),
+  ('00000000-0000-4000-8000-00000000020f', '00000000-0000-4000-8000-00000000010a',
+   '00000000-0000-4000-8000-00000000000c', 'Wer kommt am Samstag?', now() - interval '2 hours', NULL),
+  ('00000000-0000-4000-8000-000000000210', '00000000-0000-4000-8000-00000000010a',
+   '00000000-0000-4000-8000-00000000000a', E'Ada\nBob', now() - interval '59 minutes',
+   '{"kind":"group_added","params":{"by":{"id":"00000000-0000-4000-8000-00000000000a","name":"Ada"},"users":[{"id":"00000000-0000-4000-8000-00000000000b","name":"Bob"}]}}'),
+  ('00000000-0000-4000-8000-000000000211', '00000000-0000-4000-8000-00000000010a',
+   '00000000-0000-4000-8000-000000000010', 'Gus', now() - interval '30 minutes',
+   '{"kind":"group_left","params":{"user":{"id":"00000000-0000-4000-8000-000000000010","name":"Gus"}}}');
 
 INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, system) VALUES
   ('00000000-0000-4000-8000-000000000207', '00000000-0000-4000-8000-000000000105',
@@ -469,8 +504,10 @@ INSERT INTO storage_cleanup (object_key, retain_until)
 VALUES ('att/left-over', now() + interval '1 day');
 INSERT INTO account_exports (user_id, state, finished_at, options, failure)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'failed', now(), '{"files": false}', 'too_large');
-INSERT INTO gateway_outbox (id, channel_id, server_id, kind)
-VALUES (1, '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101', 'c');
+INSERT INTO gateway_outbox (id, channel_id, server_id, target_user, kind) VALUES
+  (1, '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101', NULL, 'c'),
+  (2, '00000000-0000-4000-8000-00000000010a', '00000000-0000-4000-8000-00000000010a',
+   '00000000-0000-4000-8000-00000000000b', 'group');
 INSERT INTO oidc_flows (state_hash, provider, purpose, nonce, pkce_verifier, binding_hash, expires_at,
                         restore)
 VALUES ('\x02', 'google', 'sign_in', 'nonce', 'verifier', '\x04', now() + interval '10 minutes',
@@ -608,6 +645,28 @@ async fn get(client: &mut Client, path: &str) -> Value {
     let res = client.send(Method::GET, path, None).await;
     assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
     res.body
+}
+
+/// `path` as a v0.28 client reads it, which knows group conversations.
+async fn get_knowing_groups(client: &mut Client, path: &str) -> Value {
+    let res = client
+        .send_with(Method::GET, path, None, |builder| {
+            builder
+                .headers_mut()
+                .unwrap()
+                .insert(gelabber_api::knows::HEADER, "groups".parse().unwrap());
+        })
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
+    res.body
+}
+
+fn ids_of(list: &Value) -> Vec<&Value> {
+    list.as_array()
+        .unwrap_or_else(|| panic!("not a list: {list}"))
+        .iter()
+        .map(|item| &item["id"])
+        .collect()
 }
 
 fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
@@ -991,6 +1050,65 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
 
     let dms = get(&mut ada, "/api/dms").await;
     find(&dms, "id", DM);
+    // Ada pinned her DM with Bob, and later the group she began with Cara
+    // and added Bob to: both lead her list, the group first. The group's
+    // newest line is that Gus left it.
+    let dms = get_knowing_groups(&mut ada, "/api/dms").await;
+    assert_eq!(ids_of(&dms)[..2], [GROUP, DM], "{dms}");
+    assert!(dms[0]["pinned_at"].is_string(), "{dms}");
+    assert!(dms[1]["pinned_at"].is_string(), "{dms}");
+    let group = &dms[0];
+    assert_eq!(group["kind"], "group", "{group}");
+    assert_eq!(group["name"], "Werkstattrunde", "{group}");
+    assert_eq!(ids_of(&group["members"]), [ADA, CARA, BOB], "{group}");
+    assert_eq!(group["last_message"]["id"], GROUP_LEFT, "{group}");
+    // Bob closed the DM: his list leaves it out, read by id it says so.
+    let bobs_list = get_knowing_groups(&mut bob, "/api/dms").await;
+    assert!(
+        !ids_of(&bobs_list).iter().any(|id| *id == DM),
+        "{bobs_list}"
+    );
+    assert!(
+        find(&bobs_list, "id", GROUP).get("pinned_at").is_none(),
+        "{bobs_list}"
+    );
+    let closed = get(&mut bob, &format!("/api/dms/{DM}")).await;
+    assert!(closed["closed_at"].is_string(), "{closed}");
+    // Ada reads the group from its start, Bob from when she added him.
+    let page = get(&mut ada, &format!("/api/channels/{GROUP}/messages")).await;
+    let lines = &page["messages"];
+    assert_eq!(
+        ids_of(lines),
+        [GROUP_RENAMED, GROUP_QUESTION, GROUP_ADDED, GROUP_LEFT],
+        "{page}"
+    );
+    assert_eq!(
+        find(lines, "id", GROUP_RENAMED)["system"],
+        json!({"kind": "group_renamed",
+               "params": {"by": {"id": ADA, "name": "Ada"}, "name": "Werkstattrunde"}}),
+        "{page}"
+    );
+    let question = find(lines, "id", GROUP_QUESTION);
+    assert_eq!(question["content"], "Wer kommt am Samstag?", "{question}");
+    assert_eq!(question["author"]["id"], CARA, "{question}");
+    assert_eq!(
+        find(lines, "id", GROUP_ADDED)["system"],
+        json!({"kind": "group_added",
+               "params": {"by": {"id": ADA, "name": "Ada"},
+                          "users": [{"id": BOB, "name": "Bob"}]}}),
+        "{page}"
+    );
+    assert_eq!(
+        find(lines, "id", GROUP_LEFT)["system"],
+        json!({"kind": "group_left", "params": {"user": {"id": GUS, "name": "Gus"}}}),
+        "{page}"
+    );
+    let bobs_page = get(&mut bob, &format!("/api/channels/{GROUP}/messages")).await;
+    assert_eq!(
+        ids_of(&bobs_page["messages"]),
+        [GROUP_ADDED, GROUP_LEFT],
+        "{bobs_page}"
+    );
     let page = get(&mut ada, &format!("/api/channels/{DM}/messages")).await;
     find(&page["messages"], "content", "Kommst du morgen?");
     // Ada's poll still runs. Bob voted while she had him blocked: only he
@@ -1125,6 +1243,19 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let friends = get(&mut ada, "/api/friends").await;
     assert_eq!(friends["friends"][0]["user"]["id"], BOB, "{friends}");
     assert_eq!(friends["incoming"][0]["user"]["id"], CARA, "{friends}");
+    // What Ada calls Bob, and whom she takes requests from.
+    let nicknames = get(&mut ada, "/api/me/nicknames").await;
+    assert_eq!(
+        nicknames,
+        json!([{"user_id": BOB, "nickname": "Bobbi"}]),
+        "{nicknames}"
+    );
+    let privacy = get(&mut ada, "/api/privacy").await;
+    assert_eq!(
+        privacy,
+        json!({"message_requests": false, "friend_requests": "servers"}),
+        "{privacy}"
+    );
     let blocks = get(&mut ada, "/api/users/me/blocks").await;
     assert!(blocks.to_string().contains(EVE), "{blocks}");
     let invites = get(&mut ada, &format!("/api/servers/{SERVER}/invites")).await;
