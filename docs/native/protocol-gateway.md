@@ -790,7 +790,8 @@ shared DM, so the change shows at once. Nothing is hidden from A, and voice
 (`sig`) is unchanged.
 
 Reduced cards (v0.29, GEL-102): a `pf` frame and a `profile` or `member` row
-in a server event carry no `status_text`, `status_emoji` or `accent_color`
+in a server event carry no `status_text`, `status_emoji`, `accent_color` or
+`tag`
 for a socket whose account does not read the person's whole card
 (protocol-rest-auth §5.7: a block, or a card for friends only). The server
 reads that from the database as it sends the frame, live or replayed

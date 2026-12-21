@@ -79,12 +79,22 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
 - **What a profile shows:** a person's profile shows when the account was
   created. To people who may see the whole profile it also shows which
   servers and which friends the two of them share, and since when they are
-  friends. It never names a server the viewer is not in or someone who is
-  not the viewer's friend. A person can limit this under Settings › Privacy
+  friends. These lists never name a server the viewer is not in or someone
+  who is not the viewer's friend. A person can limit this under Settings › Privacy
   with "Show my full profile card only to friends": everyone else then sees
   no shared servers or friends, and no status, pronouns, "About me", banner
   or accent colour. The server stores this choice with the account until it
   is deleted, and the data export contains it.
+- **Server tags:** the owner of a server in the public directory can give
+  it a short tag. A member can choose to show the tag of one of their servers
+  after their name. **A chosen tag shows others that the person belongs to
+  that server:** everyone who sees the name in messages, in member lists or
+  on the profile sees it, also people who are not in that server. Nobody
+  shows a tag without choosing it. The server stores the choice until the
+  person changes it, their membership ends or the account is deleted, and
+  the data export contains it. While the server is not in the directory, its
+  tag shows nowhere, but the choice stays stored. Your privacy text should
+  say so.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came
