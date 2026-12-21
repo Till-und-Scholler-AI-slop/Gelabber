@@ -600,9 +600,11 @@ docker compose exec postgres psql -U gelabber gelabber -c "
 
 The actions are `invitations.list|create|revoke`, `accounts.list|disable|enable|resend|confirm|delete|message|messages` (a confirm records `changed`; a delete records the note and, per server the account owned, whether it was handed over and to whom or deleted; `message` records the id of an official message, never its text, and `messages` is reading the ones an account was sent), `servers.list|delist|relist|block|unblock|transfer|members` (a transfer records the note and the former and new owner; `members` is the list of members who could take a server over), `reports.list|resolve`, `feedback.list|read|reply|done|reopen|delete`, `notice.publish|remove` (`detail` names the notice and, on publish, its kind; reading the notice is not audited, since everyone signed in reads it) and `usage.read`. The targets carry no foreign keys, so a row outlives the account, server, report or feedback it names. Each row is also logged by the API.
 
+**Badge.** An operator can show "Betreiber" on their profile card: Betrieb → Konten → "Abzeichen im Profil zeigen", off at first and each operator's own choice (GEL-106). It shows only while the account is an operator.
+
 **Usage** (Auslastung) shows numbers from the database, from Redis (who is in voice and live) and from this one API process (open sockets). Media-server numbers (rooms, peers, forwarded bytes) are not there: they stay in Grafana, on the dashboard under "Metrics" (SFU rooms, SFU peers, Forwarded RTP).
 
-Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). Migration 0073 adds the end dates and the delisting's reason (GEL-176). As with every migration, an older API binary does not start against the migrated database.
+Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). Migration 0073 adds the end dates and the delisting's reason (GEL-176). Migration 0127 adds the badge's switch (GEL-106). As with every migration, an older API binary does not start against the migrated database.
 
 ## Feedback
 

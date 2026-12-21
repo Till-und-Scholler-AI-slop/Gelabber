@@ -473,7 +473,7 @@ All card keys are always present (serialised `null` when unset). Key order on th
 |---|---|---|---|---|
 | `GET /api/me` | after a (re)connect of the gateway (v0.29, GEL-111); else the session payload is used | — | `200 User` | 401 |
 | `PATCH /api/me` | `session.ts:425` | any subset of `{name, username, username_chosen, avatar_url, bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color}` (all `Option<String>`, `profile.rs:26-39`). Absent or `null` = unchanged; `""` = clear (not allowed for `name` and `username`). `username_chosen: true` keeps a generated username, `false` does nothing. | `200 User` (fresh row). Empty/no-op patch returns current user. | `422` codes: name required/too_long/invalid; username as in §3.1a; avatar_url too_long(>2048)/invalid(not `https://host…`)/stale (an `/api/avatars/…` URL other than the current one); bio/pronouns/status_text too_long/invalid (control or bidi chars U+202A–202E, U+2066–2069); colours invalid; banner_url invalid/stale (only `""` or the current value accepted); avatar_decoration invalid; name_font/name_color invalid (v0.29). `409 username_change_limit`: nothing of the patch is saved. `401` if the row vanished. |
-| `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile`; v0.28 (GEL-320) with `can_message: bool` and `can_friend: bool` for the viewer (§5.6); v0.29 (GEL-102) with `friends_since: ts\|null`, `mutual_servers` and `mutual_friends` (§5.7) | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
+| `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile`; v0.28 (GEL-320) with `can_message: bool` and `can_friend: bool` for the viewer (§5.6); v0.29 (GEL-102) with `friends_since: ts\|null`, `mutual_servers` and `mutual_friends` (§5.7); v0.29 (GEL-106) with `operator: bool` (§5.7) | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
 | `PUT /api/me/avatar` | `session.ts:450,460` | raw image bytes; web sends 256×256 WebP (quality 0.85), else JPEG 0.85 or PNG (`web/src/auth/avatarImage.ts:2-15,87-114`); `Content-Type` = blob type, server ignores it and sniffs | `200 User` with new `avatar_url` | `400 bad_request` not PNG/JPEG/WebP/GIF or declared size > 256×256; body > 512 KiB → 413 (plain text). v0.29 (GEL-330): a GIF or animated WebP is stored as it is when its headers prove it square, ≤ 512×512, ≤ 200 frames and ≤ 2 MiB (else `400`, over 2 MiB `413`); the server stores a 256×256 PNG of its first frame as the still and answers a URL whose file is a version-8 UUID; a one-frame GIF becomes a still. A second animated upload of the same account while one is decoded: `429 rate_limited`. A v0.28 server takes no GIF (clients send the first frame, remove in v0.30). `429` up bucket / `quota_exceeded`; not optimistic |
 | `GET /api/me/avatars` | `profile/queries.ts` (v0.29, GEL-332) | — | `200 [ {file, url, replaced_at} ]` (an animated one's `file` is a version-8 UUID, v0.29): the uploaded avatars the person replaced, newest first, at most 6. Replacing an upload by an upload, a recent one or a link keeps it here; clearing the avatar deletes it | `401`; a v0.28 server answers `404` (desktop hides the list, remove in v0.30) |
 | `PUT /api/me/avatar/{file}` | `session.ts` `chooseRecentAvatar` (v0.29) | no body | `200 User`; the recent one is current again, the replaced upload joins the list. No upload quota, not in the `up` bucket | `404` when `{file}` is not in the caller's list |
@@ -559,7 +559,7 @@ README.txt                                  the chosen parts with their entries 
 account.json                                { id, email, name, username (v0.22), created_at, email_verified_at,
                                               terms_accepted_at, age_confirmed_at (v0.22), bio, pronouns,
                                               status_text, accent_color, banner_color, avatar_decoration,
-                                              notifications_hide_content, locale,
+                                              notifications_hide_content, locale, operator_badge: bool | null (v0.29, GEL-106; null: never chosen),
                                               themes: <account theme document | null>,
                                               notification_settings: [ {scope_kind, scope_id, level, muted, muted_until, voice, suppress_everyone, updated_at} ],
                                               sessions: [ {client, os, created_at, last_used_at} ],   live sessions only
@@ -906,7 +906,8 @@ Report notices (v0.20, GEL-136, `operator/report_notices.rs`): the reporter hear
 
 | Method & path | Request | Success |
 |---|---|---|
-| `GET /api/operator` | — | `200 {"registration": "open" \| "invitation", "mail": bool, "mail_failing": bool, "open_reports": int, "open_feedback": int}`; `mail_failing` (v0.13): the newest mail this API process handed to the relay failed (counted in `/metrics` as `gelabber_mail_failed_total{kind}`) |
+| `GET /api/operator` | — | `200 {"registration": "open" \| "invitation", "mail": bool, "mail_failing": bool, "open_reports": int, "open_feedback": int, "report_mail": bool, "profile_badge": bool}`; the last two are the caller's own preferences; `mail_failing` (v0.13): the newest mail this API process handed to the relay failed (counted in `/metrics` as `gelabber_mail_failed_total{kind}`) |
+| `PATCH /api/operator/preferences` | `{"report_mail"?: bool, "profile_badge"?: bool}`, at least one | `200 {"report_mail": bool, "profile_badge": bool}`, the caller's own. `report_mail`: a mail for new reports; `profile_badge` (v0.29, GEL-106): the operator badge on their profile card, off at first. A field that is no bool: `422` with it `invalid` |
 | `GET /api/operator/invitations` | `?status=open\|used\|all&offset=` | `200 {"invitations": Invitation[], "total": int}` (50 per page) |
 | `POST /api/operator/invitations` | `{"email"?, "note"?, "expires_in_days"?: 1\|7\|30\|null, "send_mail"?: bool}` | `201 Invitation` |
 | `DELETE /api/operator/invitations/{id}` | — | `204` |
@@ -1087,6 +1088,8 @@ One rule (`card_whole!`) and one list of the fields that stay (`ProfileCard::red
 - `mutual_friends`: `{"items": [{"id", "name", "username", "avatar_url", "name_font", "name_color"}], "more": int}`, the viewer's friends who are the person's friends too. Someone deleted or deactivated is left out, and anyone who blocks the viewer or the person or is blocked by either.
 
 `items` holds the first 20 by name, `more` how many come after them. For a reduced card and for oneself both lists are empty and `friends_since` is `null`. A v0.28 server sends none of the three (remove in v0.30).
+
+- `operator` (v0.29, GEL-106): the person is an instance operator now and shows it (`profile_badge`, §4.6). `false` on a reduced card. No other shape carries it. Clients draw the badges from it, `created_at` and, in a profile opened from a server, the member's role (ui-auth-settings-dialogs §8.1). A v0.28 server sends none, and its operators show no badge (remove in v0.30).
 
 ## 6. Messages (`backend/api/src/messages/mod.rs`; web `web/src/messages/api.ts`, `types.ts`)
 

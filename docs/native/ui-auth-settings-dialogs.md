@@ -614,6 +614,8 @@ Form (`.settings-form`, gap 20). One rule for images: uploading or removing the 
 11. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
 Leaving the area while dirty → confirm (§2.2).
 
+At the end of the area **"Abzeichen"** (v0.29, GEL-106, `components/ProfileBadges.tsx` `BadgeOverview`, desktop `screens/settings/badges.rs`): margin-top 16, padding 16, border 1, radius 10; h2 title-sm, the hint muted, then every badge there is, also those the person does not have, gap 12: the badge centred in 36, gap 12, its name 600 14px/24 and under it how one gets it, 13px muted.
+
 ### 6.3 Sicherheit (`ProfilePage.tsx:297-408`)
 
 Form: hint "Angemeldet als **{email}**" (email 600 text colour); PasswordField **"Aktuelles Passwort"**; PasswordField **"Neues Passwort"** (hint "Andere Geräte werden dabei abgemeldet."); FormError; primary **"Passwort ändern"** (pending "Ändern…") + InlineStatus "Geändert. Andere Geräte sind abgemeldet.". Danger section: h3 **"Überall abmelden"** (600 16px), hint "Beendet jede Anmeldung, auch auf diesem Gerät." (margin 4 0 12) + danger-outline **"Auf allen Geräten abmelden"** (confirm §2.2).
@@ -752,6 +754,7 @@ Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
 | name | h3 650 **22px** (line-height 1.5), wraps |
 | username | v0.22: "@lena" muted under the name, then a copy icon button **"Benutzernamen kopieren"** (copies without the `@`); no button in the settings preview |
 | pronouns / presence | 13px muted, margin-top 2 ("Online", "Abwesend", "Offline") |
+| badges | v0.29 (GEL-106), none without one: margin-top 8, gap 6, each 24 high and at least 24 wide, padding-x 5, radius 7, bg surface, icon 14. In this order `ShieldIcon` accent-text **"Betreiber"** (`operator`, §5.7 of protocol-rest-auth), `CrownIcon` warning **"Server-Inhaber"** (only in a profile opened from that server), `StarIcon` text and the number 600 12px **"{n} Jahr(e) dabei"**: the highest of 1, 2 and 5 full calendar years since `created_at`. Focusable; tooltip name + meaning on hover and focus, accessible name "{name}: {meaning}". A deactivated account has none. Rules: `profile/badges.ts`, desktop `client/src/badges.rs` |
 | status | padding 8/10, border-left 3px profile accent, radius 8, bg surface, 14px |
 | Über mich | h4 650 11px uppercase ls .6px muted mb 4 **"ÜBER MICH"**; p 14px/1.45, keeps line breaks; inline Markdown only (bold, italic, underline, strike, code, spoilers, links), everything else as typed (GEL-87) |
 
