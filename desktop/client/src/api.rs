@@ -1220,6 +1220,12 @@ impl Http {
         self.url(&format!("/invite/{code}"))
     }
 
+    /// The link to a friend code (GEL-285): `<origin>/friend/<code>`, as
+    /// the web writes it; opening it fills the code in under "Hinzufügen".
+    pub fn friend_link(&self, code: &str) -> String {
+        self.url(&format!("/friend/{code}"))
+    }
+
     // --------------------------------------------------------------- DMs
 
     pub async fn dms(&self) -> Result<Vec<DirectMessage>> {
