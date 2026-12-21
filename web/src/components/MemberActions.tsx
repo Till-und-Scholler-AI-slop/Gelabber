@@ -7,7 +7,14 @@
 // rights away, so it does not ask. The same ban question bans several
 // members at once, or an account that is no member (GEL-121).
 
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useSession } from "../auth/session.ts";
@@ -32,6 +39,11 @@ import { mayModerate } from "../servers/roles.ts";
 import { REASON_MAX, validateReason } from "../servers/rules.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
+import {
+  closeModeration,
+  useModerationRequest,
+  type ModerationRequest,
+} from "../people/requests.ts";
 import { ChevronIcon, MoreIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -54,7 +66,15 @@ type ModerationProps = {
 
 export type Removal = "kick" | "ban";
 
-function useModeration({ server, member }: ModerationProps) {
+type Asking = Removal | "timeout" | null;
+
+function useModeration(
+  { server, member }: ModerationProps,
+  /** The question asked from outside, as `ModerationHost` does. */
+  asked?: readonly [Asking, (next: Asking) => void],
+) {
+  const own = useState<Asking>(null);
+  const [asking, setAsking] = asked ?? own;
   const t = useT(members);
   const me = useSession((s) => s.user?.id ?? "");
   const kickMember = useKickMember(server.id);
@@ -62,7 +82,6 @@ function useModeration({ server, member }: ModerationProps) {
   const timeoutMember = useTimeoutMember(server.id);
   const liftTimeout = useLiftTimeout(server.id);
   const timedOut = useActiveTimeout(member.timeout_until) !== null;
-  const [asking, setAsking] = useState<Removal | "timeout" | null>(null);
   const allowed = mayModerate(server, me, member);
   const memberId = member.user_id;
   const remove = ({ reason, deleteMessagesSeconds }: Answer) => {
@@ -555,6 +574,30 @@ export function MemberActionsMenu({
       {dialog}
     </>
   );
+}
+
+/** The questions a person menu's moderation entries ask (GEL-313), the
+ * profile's; mounted once in the app shell. */
+export function ModerationHost() {
+  const request = useModerationRequest((state) => state.request);
+  // Not carried over to the next account signed in.
+  useEffect(() => closeModeration, []);
+  return request ? (
+    <ModerationQuestion
+      key={`${request.server.id}:${request.member.user_id}`}
+      request={request}
+    />
+  ) : null;
+}
+
+function ModerationQuestion({ request }: { request: ModerationRequest }) {
+  const { dialog } = useModeration(request, [
+    request.action,
+    (next) => {
+      if (next === null) closeModeration();
+    },
+  ] as const);
+  return dialog;
 }
 
 /**

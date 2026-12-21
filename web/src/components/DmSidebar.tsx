@@ -4,7 +4,7 @@ import { useBadge } from "../messages/useBadge.ts";
 import { useChannelMute } from "../messages/notificationSettings.ts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { useUserId } from "../auth/scope.ts";
@@ -12,6 +12,7 @@ import { useSession } from "../auth/session.ts";
 import { lastMessageTime, rowPreview } from "../dms/preview.ts";
 import { useCloseDm, usePinDm } from "../dms/queries.ts";
 import { dmEntries } from "../dms/rowMenu.ts";
+import type { MenuEntry } from "./rowMenuEntries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useHasDraft } from "../messages/drafts.ts";
@@ -50,7 +51,9 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { usePendingRequests } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
-import { personName } from "./personName.ts";
+import { useDisplayName } from "../people/nicknames.ts";
+import { usePersonEntries } from "../people/usePersonEntries.ts";
+import { UserProfileDialog } from "./UserProfileDialog.tsx";
 
 const ROW_PX = 48;
 
@@ -220,11 +223,12 @@ function DmList({
 /** Small dots while the other person types (GEL-81). */
 function DmRowTyping({ dm }: { dm: DirectMessage }) {
   const { ids, style } = useTypists(dm.id);
+  const name = useDisplayName()(dm.peer);
   if (ids.length === 0) return null;
   return (
     <span className="dm-row-typing">
       <TypingDots style={style} />
-      <span className="sr-only">{formatTyping([personName(dm.peer)])}</span>
+      <span className="sr-only">{formatTyping([name])}</span>
     </span>
   );
 }
@@ -296,7 +300,9 @@ export function DmRow({
   const navigate = useNavigate();
   const roving = useRovingRow(true, tabStop, true);
   const coarse = useMediaQuery("(pointer: coarse)");
-  const name = personName(dm.peer);
+  // The viewer's nickname for the peer, if any (GEL-313).
+  const name = useDisplayName()(dm.peer);
+  const [profile, setProfile] = useState(false);
   const label = ts("channel.actionsLabel", { name });
   return (
     <div
@@ -348,24 +354,64 @@ export function DmRow({
         </RowActionButton>
       </span>
       {menu.open ? (
-        <NotificationRowMenu
-          target={{
-            scope: "channel",
-            id: dm.id,
-            name,
-            dm: true,
-          }}
+        <DmRowMenu
+          dm={dm}
+          name={name}
           anchor={menu.anchor}
           onClose={menu.close}
-          extra={dmEntries(dm, {
+          own={dmEntries(dm, {
             pin: (on) => pin.mutate({ id: dm.id, pin: on }),
             close: () =>
               void close(dm).then(() => {
                 if (active) void navigate({ to: "/d" });
               }),
           })}
+          onProfile={() => setProfile(true)}
+        />
+      ) : null}
+      {profile && !dm.peer.deleted ? (
+        <UserProfileDialog
+          userId={dm.peer.id}
+          known={dm.peer}
+          open
+          onClose={() => setProfile(false)}
         />
       ) : null}
     </div>
+  );
+}
+
+/** A conversation's menu: its notifications, its own entries (GEL-282),
+ * then the peer's person menu (GEL-313). */
+function DmRowMenu({
+  dm,
+  name,
+  anchor,
+  onClose,
+  own,
+  onProfile,
+}: {
+  dm: DirectMessage;
+  name: string;
+  anchor: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  own: MenuEntry[];
+  onProfile: () => void;
+}) {
+  const person = usePersonEntries(dm.peer, {
+    surface: "dm-row",
+    openProfile: onProfile,
+  });
+  return (
+    <NotificationRowMenu
+      target={{ scope: "channel", id: dm.id, name, dm: true }}
+      anchor={anchor}
+      onClose={onClose}
+      extra={
+        person.length > 0
+          ? [...own, { kind: "separator" }, ...person]
+          : own
+      }
+    />
   );
 }

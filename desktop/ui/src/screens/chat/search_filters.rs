@@ -464,6 +464,7 @@ mod tests {
             Member::person(p.id, p.name.clone()).with_face(Face {
                 username: p.username.clone(),
                 avatar: None,
+                nickname: None,
             })
         });
         (people.collect(), cases)

@@ -67,6 +67,7 @@ import {
 } from "../components/voiceChatState.ts";
 import type { Message } from "./types.ts";
 import { isMessage } from "../api/wire.ts";
+import { nicknameOf } from "../people/nicknames.ts";
 import { asGif } from "./types.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
 
@@ -413,7 +414,8 @@ export function createMessageNotices(
         serverId: event.s,
         dm,
         channelLabel: label,
-        author: message.author.name,
+        // The viewer's nickname for the author, if any (GEL-313).
+        author: nicknameOf(userId, message.author.id) ?? message.author.name,
         authorAvatar: message.author.avatar_url ?? null,
         mentioned,
         preview,

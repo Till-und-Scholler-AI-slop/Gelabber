@@ -26,7 +26,11 @@ struct Entry {
     /// GEL-323).
     role: Option<RoleColor>,
     owner: bool,
+    /// The account's name: the avatar's initials and the person menu.
     name: String,
+    /// The name shown: the viewer's nickname for them (GEL-313), else
+    /// `name`.
+    shown: String,
     username: String,
     avatar: Option<String>,
     status: Option<String>,
@@ -171,13 +175,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             .live
                             .get(&server)
                             .is_some_and(|l| l.values().any(|users| users.contains(&m.user_id)));
+                        // My own row has my name as I last set it.
+                        let name = own.map_or_else(|| m.name.clone(), |u| u.name.clone());
                         Entry {
                             id: m.user_id,
                             presence,
                             role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
-                            name: own.map_or_else(|| m.name.clone(), |u| u.name.clone()),
+                            name: name.clone(),
+                            shown: s.display_name(m.user_id, &name).to_owned(),
                             username: own
                                 .map_or_else(|| m.username.clone(), |u| u.username.clone()),
                             avatar: own
@@ -313,9 +320,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 for (e, text) in entries.iter().zip(&texts[gi]) {
                     let offline = e.presence == PresenceStatus::Offline;
                     let mut label = if e.owner {
-                        members::row_owner_profile_label(&e.name)
+                        members::row_owner_profile_label(&e.shown)
                     } else {
-                        members::row_profile_label(&e.name)
+                        members::row_profile_label(&e.shown)
                     };
                     if e.deactivated {
                         label = format!("{label}, {}", members::deactivated());
@@ -329,6 +336,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     });
                     if response.clicked() {
                         super::overlays::open_member(ui.ctx(), server, e.id);
+                    }
+                    // The person menu (GEL-313).
+                    if response.secondary_clicked() || super::row_menu::menu_key(ui, &response) {
+                        let person = super::person_menu::Person::new(
+                            e.id,
+                            e.name.clone(),
+                            super::person_menu::Surface::MemberList,
+                        )
+                        .in_server(Some(server));
+                        let owner = super::row_menu::Owner::Person(Box::new(person));
+                        super::row_menu::open(ui.ctx(), owner, row, Some(response.id));
                     }
                     // A row out of view keeps its place in the Tab order and
                     // its focus, but is neither laid out nor painted.
@@ -393,7 +411,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let clock_w = if e.timeout.is_some() { 4.0 + 14.0 } else { 0.0 };
                     let name = line(
                         ui,
-                        &e.name,
+                        &e.shown,
                         text::BODY.weight(600.0),
                         name_color,
                         text_right - text_left - du_w - dot_w - crown_w - clock_w,
@@ -692,6 +710,7 @@ mod tests {
             role: None,
             owner: false,
             name: "Rafi".into(),
+            shown: "Rafi".into(),
             username: "rafi".into(),
             avatar: None,
             status: Some("Viben".into()),

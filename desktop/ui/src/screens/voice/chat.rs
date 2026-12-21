@@ -344,7 +344,10 @@ pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preview {
     pub channel: Uuid,
+    /// The name it shows: the viewer's nickname for them (GEL-313).
     pub author: String,
+    /// Their account name, which the picture's initials keep.
+    pub account: String,
     pub avatar: Option<String>,
     pub text: String,
     pub mentioned: bool,
@@ -494,7 +497,7 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
         ui,
         app.images,
         avatar,
-        &preview.author,
+        &preview.account,
         preview.avatar.as_deref(),
         12.0,
         1.0,
@@ -566,6 +569,7 @@ mod tests {
         Preview {
             channel,
             author: "Ada".into(),
+            account: "Ada".into(),
             avatar: None,
             text: text.into(),
             mentioned: false,

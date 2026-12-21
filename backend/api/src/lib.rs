@@ -24,6 +24,7 @@ pub mod media;
 pub mod messages;
 pub mod metrics;
 mod migrations;
+pub mod nicknames;
 pub mod notifications;
 pub mod operator;
 pub mod password;
@@ -92,6 +93,7 @@ pub fn app(state: AppState) -> Router {
         .merge(dms::router())
         .merge(friends::router())
         .merge(blocks::router())
+        .merge(nicknames::router())
         .merge(messages::router())
         .merge(media::router())
         .merge(attachments::router())

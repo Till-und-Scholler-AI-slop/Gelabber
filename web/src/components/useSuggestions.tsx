@@ -48,6 +48,7 @@ import { useServerEmoji } from "./serverEmojiContext.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import { RoleDot } from "./RoleDot.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
+import { useNicknames } from "../people/nicknames.ts";
 
 type Option = {
   key: string;
@@ -141,6 +142,7 @@ function useMentionTrigger(
   const t = useT(chat);
   const locale = useCurrentLocale();
   const { mentionable, roles, me, keywords } = useMentions();
+  const nicknames = useNicknames();
   const typed = caret === null ? null : mentionAt(draft, caret);
   if (!typed) return null;
   const query = typed.query.toLowerCase();
@@ -162,6 +164,9 @@ function useMentionTrigger(
                 <Avatar name={name} url={suggestion.avatar_url} decorative />
               )}
               <span>@{name}</span>
+              {suggestion.kind === "user" && suggestion.nickname ? (
+                <small>{suggestion.nickname}</small>
+              ) : null}
               {suggestion.kind === "user" && suggestion.username ? (
                 <small>@{suggestion.username}</small>
               ) : null}
@@ -184,7 +189,12 @@ function useMentionTrigger(
         };
     }
   };
-  const options = mentionSuggestions(typed.query, mentionable, {
+  // Found by the viewer's nickname too; `@name` is what goes in.
+  const people =
+    nicknames.size === 0
+      ? mentionable
+      : mentionable.map((m) => ({ ...m, nickname: nicknames.get(m.id) }));
+  const options = mentionSuggestions(typed.query, people, {
     me,
     keywords,
     roles,
@@ -454,5 +464,18 @@ export function useSuggestions(
     />
   ) : null;
 
-  return { fieldProps, onKeyDown, list, dialog, track, reopen, picked };
+  /** Who a name inserted from elsewhere stands for, as a pick would say. */
+  const remember = (name: string, id: string) =>
+    setPicked((was) => new Map(was).set(name, id));
+
+  return {
+    fieldProps,
+    onKeyDown,
+    list,
+    dialog,
+    track,
+    reopen,
+    picked,
+    remember,
+  };
 }

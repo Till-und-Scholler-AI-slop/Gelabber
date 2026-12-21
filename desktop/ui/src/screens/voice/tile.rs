@@ -19,6 +19,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
+use crate::screens::shell::person_menu;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -40,9 +41,10 @@ fn menu_open(ctx: &egui::Context, user: Uuid) -> bool {
 }
 
 /// The participant menu (`ParticipantMenu`): the name, the volume and
-/// "Profil ansehen"; for a moderator who ranks above the person also
+/// whether their camera shows; for a moderator who ranks above the person also
 /// "Für alle stummschalten", "Für alle taub schalten", "Verschieben nach …"
-/// with its channels, and "Trennen" (GEL-145). Width 288, padding 12,
+/// with its channels, and "Trennen" (GEL-145); then the person menu
+/// (GEL-313) under a rule. Width 288, padding 12,
 /// under the "…" at its end.
 pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let Some((user, anchor)) = ui
@@ -57,6 +59,10 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         return;
     };
     let destinations = move_destinations(ui.ctx(), app, room, user);
+    // The person menu's entries below the card's own (GEL-313).
+    let who = person_menu::Person::new(user, person.account.clone(), person_menu::Surface::Voice)
+        .in_server(Some(room.server));
+    let person_entries = person_menu::entries(ui.ctx(), app, &who);
     let call = app.call.clone();
     let shown = Popover::new(("voice-participant", user), anchor)
         .align_end()
@@ -95,21 +101,14 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 left,
                 inner + 24.0,
             );
-            let profile = super::chips::ghost_row(
-                &mut child,
-                texts::participant_view_profile(),
-                left,
-                inner + 24.0,
-            );
-            let chosen = if camera.clicked() {
-                Some(MenuChoice::HideCamera(!hidden))
-            } else if profile.clicked() {
-                Some(MenuChoice::Profile)
-            } else if person.moderate {
-                moderation_rows(&mut child, &person, destinations.as_deref(), left, inner)
-            } else {
-                None
-            };
+            let mut chosen = camera.clicked().then_some(MenuChoice::HideCamera(!hidden));
+            if person.moderate {
+                let picked =
+                    moderation_rows(&mut child, &person, destinations.as_deref(), left, inner);
+                chosen = chosen.or(picked);
+            }
+            let picked = person_rows(&mut child, &person_entries, left, inner);
+            chosen = chosen.or(picked);
             let used = child.min_rect();
             ui.allocate_exact_size(vec2(288.0 - 18.0, used.height() + 3.0), Sense::hover());
             chosen
@@ -118,8 +117,8 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let close = match shown {
         None => true,
         Some(None) => false,
-        Some(Some(MenuChoice::Profile)) => {
-            open_profile(ui.ctx(), server, &person);
+        Some(Some(MenuChoice::Person(act))) => {
+            person_menu::run(ui.ctx(), app, &who, act);
             true
         }
         Some(Some(MenuChoice::HideCamera(hidden))) => {
@@ -169,7 +168,8 @@ fn close_menu(ctx: &egui::Context) {
 enum MenuChoice {
     /// Hides their camera here or shows it again (GEL-180).
     HideCamera(bool),
-    Profile,
+    /// An entry of the person menu (GEL-313).
+    Person(person_menu::Act),
     Mute(bool),
     Deafen(bool),
     /// Opens or closes the list of "Verschieben nach …".
@@ -250,6 +250,39 @@ fn moderation_rows(
         MenuChoice::Disconnect,
         0.0,
     );
+    chosen
+}
+
+/// The person menu's entries (GEL-313) under a rule, a rule for each of
+/// its separators.
+fn person_rows(
+    ui: &mut Ui,
+    entries: &[person_menu::Entry],
+    left: f32,
+    inner: f32,
+) -> Option<MenuChoice> {
+    let theme = Theme::of(ui.ctx());
+    let width = inner + 24.0;
+    let rule = |ui: &mut Ui| {
+        ui.add_space(4.0);
+        let y = ui.cursor().min.y;
+        crate::widgets::rule_h(ui.painter(), theme.c.border, left..=left + width, y);
+        ui.add_space(5.0);
+    };
+    if !entries.is_empty() {
+        rule(ui);
+    }
+    let mut chosen = None;
+    for entry in entries {
+        match entry {
+            person_menu::Entry::Separator => rule(ui),
+            person_menu::Entry::Act(act) => {
+                if super::chips::ghost_row(ui, act.label(), left, width).clicked() {
+                    chosen = Some(MenuChoice::Person(*act));
+                }
+            }
+        }
+    }
     chosen
 }
 
@@ -509,7 +542,7 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         ui,
         app.images,
         avatar,
-        &p.name,
+        &p.account,
         p.avatar.as_deref(),
         20.0,
         c.surface,
@@ -674,7 +707,7 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         ui,
         app.images,
         avatar,
-        &p.name,
+        &p.account,
         p.avatar.as_deref(),
         13.0,
         c.surface,
@@ -780,7 +813,7 @@ pub fn strip_person(
         ui,
         app.images,
         avatar,
-        &p.name,
+        &p.account,
         p.avatar.as_deref(),
         15.0,
         fill,
@@ -919,7 +952,7 @@ pub fn seat_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Per
         ui,
         app.images,
         avatar,
-        &p.name,
+        &p.account,
         p.avatar.as_deref(),
         14.0,
         c.bg,
@@ -1071,7 +1104,7 @@ pub fn person_tile(
         ui,
         app.images,
         avatar,
-        &p.name,
+        &p.account,
         p.avatar.as_deref(),
         (diameter * 0.38).round(),
         1.0,

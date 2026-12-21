@@ -170,7 +170,7 @@ describe("the room view", () => {
     await expect.element(seats.nth(2)).toMatchTextContent("Stumm");
     await page.getByRole("button", { name: "Optionen für Ben" }).click();
     await expect
-      .element(page.getByRole("button", { name: "Profil ansehen" }))
+      .element(page.getByRole("button", { name: "Profil", exact: true }))
       .toBeVisible();
   });
 

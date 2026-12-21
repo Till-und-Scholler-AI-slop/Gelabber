@@ -60,6 +60,8 @@ import { useFittedWidths } from "./sidebarWidths.ts";
 import { memberListShown } from "./sidebarLayout.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
+import { useDisplayName } from "../people/nicknames.ts";
+import { usePersonMenu } from "../people/usePersonMenu.tsx";
 
 /** Header button: show or hide the member list on wide screens. */
 export function MemberPanelToggle() {
@@ -219,7 +221,7 @@ function MemberList({
   onOpenProfile,
 }: {
   groups: MemberGroup<Member>[];
-  server: Pick<ServerDetail, "id" | "owner_id" | "roles">;
+  server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
   roster: Record<string, Record<string, VoiceFlags>>;
@@ -388,7 +390,7 @@ function MemberRow({
 }: {
   listed: Member;
   presence: PresenceGroup;
-  server: Pick<ServerDetail, "id" | "owner_id" | "roles">;
+  server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
   roster: Record<string, Record<string, VoiceFlags>>;
@@ -425,8 +427,16 @@ function MemberRow({
           avatar_decoration: meUser.avatar_decoration,
         }
       : listed;
+  // The viewer's nickname for them, if any (GEL-313).
+  const person = { id: member.user_id, name: member.name };
+  const name = useDisplayName()(person);
+  const menu = usePersonMenu(person, {
+    surface: "member-list",
+    server: server,
+    openProfile: () => onOpenProfile(member.user_id),
+  });
   const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
-    name: member.name,
+    name,
   });
   const deactivated = listed.deactivated ? t("deactivated") : null;
   const label = [profileLabel, deactivated, timeoutMark]
@@ -435,75 +445,84 @@ function MemberRow({
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
   const isLive = isLiveIn(live, member.user_id);
   return (
-    <button
-      type="button"
-      title={`${label} · @${member.username}`}
-      aria-label={label}
-      aria-describedby={hintId}
-      aria-haspopup="dialog"
-      tabIndex={tabStop ? 0 : -1}
-      onClick={() => onOpenProfile(member.user_id)}
-      className="member-profile-button"
-      {...ROW_ITEM}
-    >
-      <PresenceAvatar
-        name={member.name}
-        url={member.avatar_url}
-        status={presence}
-        size="md"
-        className="member-presence-avatar"
-        decoration={member.avatar_decoration}
-        accent={member.accent_color}
-      />
-      <span className="member-description">
-        <strong>
-          <RoleName color={nameColor(member, server)}>{member.name}</RoleName>
-          {owner && (
-            <span className="member-owner" title={tr("owner")}>
-              <CrownIcon size={14} />
-            </span>
-          )}
-          {timeoutMark ? (
-            <span className="member-timeout" title={timeoutMark}>
-              <ClockIcon size={14} />
+    <>
+      <button
+        type="button"
+        title={`${label} · @${member.username}`}
+        aria-label={label}
+        aria-describedby={hintId}
+        aria-haspopup="dialog"
+        tabIndex={tabStop ? 0 : -1}
+        onClick={() => onOpenProfile(member.user_id)}
+        className="member-profile-button"
+        {...ROW_ITEM}
+        {...menu.trigger}
+      >
+        <PresenceAvatar
+          name={member.name}
+          url={member.avatar_url}
+          status={presence}
+          size="md"
+          className="member-presence-avatar"
+          decoration={member.avatar_decoration}
+          accent={member.accent_color}
+        />
+        <span className="member-description">
+          <strong>
+            <RoleName color={nameColor(member, server)}>{name}</RoleName>
+            {owner && (
+              <span className="member-owner" title={tr("owner")}>
+                <CrownIcon size={14} />
+              </span>
+            )}
+            {timeoutMark ? (
+              <span className="member-timeout" title={timeoutMark}>
+                <ClockIcon size={14} />
+              </span>
+            ) : null}
+            {self && <small> · {t("row.you")}</small>}
+            {deactivated ? <small> · {deactivated}</small> : null}
+          </strong>
+          {/* The group's heading says who is online; a row repeats only what
+            is its own. */}
+          {member.status_text ? (
+            <span className="member-status-text" title={member.status_text}>
+              {member.status_text}
             </span>
           ) : null}
-          {self && <small> · {t("row.you")}</small>}
-          {deactivated ? <small> · {deactivated}</small> : null}
-        </strong>
-        {/* The group's heading says who is online; a row repeats only what
-            is its own. */}
-        {member.status_text ? (
-          <span className="member-status-text" title={member.status_text}>
-            {member.status_text}
-          </span>
-        ) : null}
-        {isLive ? (
-          <small>
-            {flags
-              ? t("row.liveIn", {
-                  channel: names.get(flags.channelId) ?? t("row.aVoiceChannel"),
-                })
-              : t("row.live")}
-          </small>
-        ) : flags ? (
-          <small>{names.get(flags.channelId) ?? t("row.inVoice")}</small>
-        ) : null}
-      </span>
-      <span className="member-media-state">
-        <VoiceStateIcons
-          inVoice={flags !== null}
-          muted={flags?.muted ?? false}
-          deafened={flags?.deafened ?? false}
-          modMuted={flags?.modMuted ?? false}
-          modDeafened={flags?.modDeafened ?? false}
-          channelName={flags ? names.get(flags.channelId) : undefined}
-        />
-        {isLive && (
-          <LiveIcon size={20} aria-label={t("row.live")} aria-hidden={false} />
-        )}
-      </span>
-    </button>
+          {isLive ? (
+            <small>
+              {flags
+                ? t("row.liveIn", {
+                    channel:
+                      names.get(flags.channelId) ?? t("row.aVoiceChannel"),
+                  })
+                : t("row.live")}
+            </small>
+          ) : flags ? (
+            <small>{names.get(flags.channelId) ?? t("row.inVoice")}</small>
+          ) : null}
+        </span>
+        <span className="member-media-state">
+          <VoiceStateIcons
+            inVoice={flags !== null}
+            muted={flags?.muted ?? false}
+            deafened={flags?.deafened ?? false}
+            modMuted={flags?.modMuted ?? false}
+            modDeafened={flags?.modDeafened ?? false}
+            channelName={flags ? names.get(flags.channelId) : undefined}
+          />
+          {isLive && (
+            <LiveIcon
+              size={20}
+              aria-label={t("row.live")}
+              aria-hidden={false}
+            />
+          )}
+        </span>
+      </button>
+      {menu.menu}
+    </>
   );
 }
 

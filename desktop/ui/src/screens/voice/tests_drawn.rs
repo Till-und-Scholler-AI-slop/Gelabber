@@ -510,6 +510,7 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
     Person {
         id,
         name: name.into(),
+        account: name.into(),
         avatar: None,
         me,
         member: true,

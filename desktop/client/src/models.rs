@@ -4615,6 +4615,10 @@ pub enum ServerFrame {
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
+    /// The user gave someone a nickname or took it away (GEL-313): fetch
+    /// the nicknames.
+    #[serde(rename = "nn")]
+    Nicknames,
     /// The account's scheduled messages changed (GEL-96): fetch them.
     #[serde(rename = "sc")]
     Scheduled,

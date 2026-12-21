@@ -493,15 +493,9 @@ fn friend_rows(
         match person_row(ui, app, &person, presence, buttons, width) {
             Some(Hit::Button(0) | Hit::Row) if !opening => message(app, user),
             Some(Hit::Avatar) => overlays::open_user(ui.ctx(), user),
-            Some(Hit::Button(1)) => overlays::ask(
-                ui.ctx(),
-                Question::danger(
-                    t::action_remove_confirm(&friend.user.name),
-                    Some(t::action_remove_hint()),
-                    t::action_remove(),
-                    ConfirmAction::RemoveFriend { user },
-                ),
-            ),
+            Some(Hit::Button(1)) => {
+                overlays::ask(ui.ctx(), Question::remove_friend(user, &friend.user.name))
+            }
             _ => {}
         }
     }
@@ -509,7 +503,7 @@ fn friend_rows(
 }
 
 /// "Nachricht": the known DM, else open one and go there.
-fn message(app: &mut AppCtx, user: Uuid) {
+pub(crate) fn message(app: &mut AppCtx, user: Uuid) {
     let known = app
         .client
         .with_state(|s| s.dms.iter().find(|d| d.peer.id == user).map(|d| d.id));

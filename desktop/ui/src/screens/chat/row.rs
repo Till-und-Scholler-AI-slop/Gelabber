@@ -220,11 +220,20 @@ pub struct RowCx<'a> {
     pub author_role: Option<RoleColor>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
+    /// The author as the reader calls them: their nickname (GEL-313);
+    /// `None`: the account's name.
+    pub author_name: Option<&'a str>,
 }
 
 impl RowCx<'_> {
     fn pending(&self) -> bool {
         self.send.is_some()
+    }
+
+    /// The author's name as the reader sees it ([`Self::author_name`]).
+    pub fn author_shown(&self) -> &str {
+        self.author_name
+            .unwrap_or_else(|| self.msg.author.shown_name())
     }
 
     fn name_of(&self, user: Uuid) -> Option<String> {
@@ -252,6 +261,14 @@ pub enum RowAction {
     Reply(Uuid, bool),
     StartEdit(Uuid),
     Menu(Uuid, Rect, MenuTarget),
+    /// The author or someone mentioned (GEL-313): their profile, or with
+    /// `menu` their person menu under `anchor`. `name` is the account's.
+    Person {
+        user: Uuid,
+        name: String,
+        anchor: Rect,
+        menu: bool,
+    },
     /// A moderator's menu of one emoji's reactions, under its chip
     /// (GEL-149).
     Reactions(Uuid, String, Rect),
@@ -550,12 +567,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         // text colour and the role's dot (GEL-321).
         let role_name = cx.author_role.and_then(|r| theme.role_name(r));
         out.head = Some(Head {
-            name: Block::single(
-                ui,
-                msg.author.shown_name(),
-                NAME,
-                role_name.unwrap_or(c.text),
-            ),
+            name: Block::single(ui, cx.author_shown(), NAME, role_name.unwrap_or(c.text)),
             dot: cx.author_role.filter(|_| role_name.is_none()),
             time: Block::single(ui, &when, TIME, c.muted),
             status,
@@ -995,7 +1007,7 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
     if let Some(line) = &layout.system {
         return (line.spoken(cx.msg, &when), String::new());
     }
-    let who = cx.msg.author.shown_name().to_owned();
+    let who = cx.author_shown().to_owned();
     let mut text = if cx.poll.is_some() {
         cx.msg.content.clone()
     } else {
@@ -1240,6 +1252,12 @@ pub fn paint(
             y += 22.0;
         }
         head.name.paint(ui.painter(), pos2(x, y));
+        if !msg.author.deleted {
+            let avatar =
+                Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR));
+            let name = Rect::from_min_size(pos2(x, y), head.name.size());
+            actions.extend(author_links(ui, cx, id, avatar, name));
+        }
         let mut tx = x + head.name.width() + 8.0;
         if let Some(color) = head.dot {
             // `.role-name__dot`: 6px after the name, 8px, then the row's gap.
@@ -1493,6 +1511,49 @@ pub fn paint(
         link_menu,
         file_menu,
     }
+}
+
+/// The author's name and avatar open their profile (GEL-313); a right
+/// click, Umschalt+F10 or the menu key on them their person menu. The
+/// name is a control of the message (`list_keys`), the avatar no Tab stop.
+fn author_links(
+    ui: &mut Ui,
+    cx: &RowCx,
+    id: egui::Id,
+    avatar: Rect,
+    name: Rect,
+) -> Option<RowAction> {
+    let theme = Theme::of(ui.ctx());
+    let label = cx.author_shown();
+    let avatar = ui.interact(avatar, id.with("author-avatar"), Sense::CLICK);
+    let name = ui.interact(name.expand(2.0), id.with("author"), Sense::click());
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    if name.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), name.rect, 2.0, &theme);
+    }
+    if avatar.hovered() || name.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if name.hovered() {
+        let y = name.rect.bottom() - 3.0;
+        let stroke = Stroke::new(1.0, theme.c.text);
+        ui.painter()
+            .hline(name.rect.left() + 2.0..=name.rect.right() - 2.0, y, stroke);
+    }
+    let menu = avatar.secondary_clicked()
+        || name.secondary_clicked()
+        || crate::screens::shell::row_menu::menu_key(ui, &name);
+    let open = avatar.clicked() || name.clicked();
+    (menu || open).then(|| RowAction::Person {
+        user: cx.msg.author.id,
+        name: cx.msg.author.name.clone(),
+        anchor: if avatar.secondary_clicked() || avatar.clicked() {
+            avatar.rect
+        } else {
+            name.rect
+        },
+        menu,
+    })
 }
 
 fn paint_spinner(ui: &Ui, min: Pos2, color: Color32) {
@@ -1931,6 +1992,7 @@ mod tests {
             invites: Vec::new(),
             author_role: None,
             saved: false,
+            author_name: None,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -2021,6 +2083,7 @@ mod tests {
                 invites: Vec::new(),
                 author_role: None,
                 saved: false,
+                author_name: None,
             }
         }
     }
@@ -2292,6 +2355,7 @@ mod tests {
                     invites: Vec::new(),
                     author_role: None,
                     saved: false,
+                    author_name: None,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -2412,6 +2476,7 @@ mod tests {
                         actions: true,
                         author_role: None,
                         saved: false,
+                        author_name: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -2760,6 +2825,7 @@ mod tests {
                     actions: true,
                     author_role: None,
                     saved: false,
+                    author_name: None,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -3089,6 +3155,7 @@ mod tests {
                         invites: Vec::new(),
                         author_role: None,
                         saved: false,
+                        author_name: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

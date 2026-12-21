@@ -218,6 +218,44 @@ pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
     }
 }
 
+/// A message's author or someone it mentions (GEL-313): their profile, the
+/// member profile in a server; with `menu` their person menu under `anchor`,
+/// which gives the focus back to what opened it.
+fn person(
+    ui: &Ui,
+    app: &mut AppCtx,
+    conv: &Conversation,
+    user: Uuid,
+    name: String,
+    anchor: egui::Rect,
+    menu: bool,
+) {
+    use crate::screens::shell::person_menu::{self, Person, Surface};
+    use crate::screens::shell::row_menu::{self, Owner};
+    // A deleted account has no profile and no menu, also where a mention
+    // still names it (a DM's peer).
+    let deleted = app
+        .client
+        .with_state(|s| s.dms.iter().any(|d| d.peer.id == user && d.peer.deleted));
+    if deleted {
+        return;
+    }
+    if !menu {
+        person_menu::open_profile(ui.ctx(), app, conv.server, user);
+        return;
+    }
+    let surface = match conv.server {
+        Some(_) => Surface::ServerChannel,
+        None => Surface::Dm,
+    };
+    let writes = conv.server.is_some() && conv.can_send;
+    let person = Person::new(user, name, surface)
+        .in_server(conv.server)
+        .write_in(writes.then_some(conv.channel));
+    let opener = ui.memory(|m| m.focused());
+    row_menu::open(ui.ctx(), Owner::Person(Box::new(person)), anchor, opener);
+}
+
 pub(super) fn row_action(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -273,6 +311,12 @@ pub(super) fn row_action(
             };
             pane.menu_target = target;
         }
+        RowAction::Person {
+            user,
+            name,
+            anchor,
+            menu,
+        } => person(ui, app, conv, user, name, anchor, menu),
         RowAction::Reactions(id, emoji, anchor) => {
             pane.menu = None;
             pane.reaction_menu = Some((id, emoji, anchor));
@@ -308,6 +352,12 @@ pub(super) fn row_action(
                 let route = crate::route::Route::Channel(server, channel);
                 app.nav.navigate(&route.path());
             }
+            ContentAction::Person {
+                user,
+                name,
+                anchor,
+                menu,
+            } => person(ui, app, conv, user, name, anchor, menu),
             ContentAction::RevealSpoiler(n) => {
                 pane.revealed.entry(id).or_default().insert(n);
             }

@@ -19,6 +19,7 @@ import {
   useUserId,
 } from "../auth/scope.ts";
 import { ApiError } from "../api/client.ts";
+import { confirmAction } from "../components/confirm.ts";
 import { notifyError } from "../components/toasts.ts";
 import * as dmRemote from "../dms/api.ts";
 import { cacheOpenedDm, dmKeys } from "../dms/queries.ts";
@@ -144,6 +145,17 @@ export const useWithdrawFriend = () =>
   useFriendAction(remote.withdrawRequest, "action.failed");
 export const useRemoveFriend = () =>
   useFriendAction(remote.removeFriend, "action.failed");
+
+/** "{name} aus deinen Freunden entfernen?", as the friend list and a
+ * person's menu ask it; resolves to the answer. */
+export function confirmRemoveFriend(name: string): Promise<boolean> {
+  return confirmAction({
+    title: translate(friendsCatalog, "action.removeConfirm", { name }),
+    message: translate(friendsCatalog, "action.removeHint"),
+    confirmLabel: translate(friendsCatalog, "action.remove"),
+    tone: "danger",
+  });
+}
 
 export function useRegenerateFriendCode() {
   const client = useQueryClient();

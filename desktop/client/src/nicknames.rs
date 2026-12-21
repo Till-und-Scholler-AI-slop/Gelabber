@@ -1,0 +1,161 @@
+//! Nicknames only the account sees (GEL-313): one per friend, kept when
+//! the friendship ends until removed. A change on any of the account's
+//! devices arrives as the account frame `nn`, which reads the list again.
+//! A v0.27 server has no `/api/me/nicknames` (404): then nobody has one and
+//! the interface offers none (remove in v0.29).
+
+use std::collections::HashMap;
+
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::store::{Notice, OpState, State};
+use crate::{ApiError, Client, Http, Lenient};
+
+/// The longest nickname, in characters (`user_nicknames_length`).
+pub const NICKNAME_MAX: usize = 32;
+
+/// One of `GET /api/me/nicknames`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Nickname {
+    pub user_id: Uuid,
+    pub nickname: String,
+}
+
+/// The nickname as the server keeps it: trimmed, 1 to [`NICKNAME_MAX`]
+/// characters, no control characters; `None` when it would turn it down.
+pub fn nickname_input(raw: &str) -> Option<&str> {
+    let value = raw.trim();
+    let count = value.chars().count();
+    ((1..=NICKNAME_MAX).contains(&count) && !value.chars().any(char::is_control)).then_some(value)
+}
+
+impl State {
+    /// The account's nickname for `user`.
+    pub fn nickname(&self, user: Uuid) -> Option<&str> {
+        self.nicknames.as_ref()?.get(&user).map(String::as_str)
+    }
+
+    /// The name the interface shows for `user`, whose account name (or
+    /// "Gelöschtes Konto") is `name`: the account's nickname wins. Only for
+    /// what the account itself reads, never for what goes out to others.
+    pub fn display_name<'a>(&'a self, user: Uuid, name: &'a str) -> &'a str {
+        self.nickname(user).unwrap_or(name)
+    }
+
+    /// The server keeps nicknames (a v0.27 server does not; remove in
+    /// v0.29).
+    pub fn nicknames_supported(&self) -> bool {
+        self.nicknames.is_some()
+    }
+}
+
+impl Http {
+    /// `None` from a server without nicknames (404, v0.27; remove in v0.29).
+    pub async fn nicknames(&self) -> Result<Option<Vec<Nickname>>, ApiError> {
+        match self.get("/me/nicknames").await {
+            Ok(Lenient(list)) => Ok(Some(list)),
+            Err(error) if error.status() == Some(404) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Upserts; only for a friend.
+    pub async fn set_nickname(&self, user: Uuid, nickname: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "nickname": nickname });
+        self.send(Method::PUT, &format!("/users/{user}/nickname"), &body)
+            .await
+    }
+
+    /// Idempotent.
+    pub async fn remove_nickname(&self, user: Uuid) -> Result<(), ApiError> {
+        self.send_empty(Method::DELETE, &format!("/users/{user}/nickname"))
+            .await
+    }
+}
+
+impl Client {
+    /// `GET /api/me/nicknames`, at sign-in and on the frame `nn`. Op key
+    /// `nicknames`.
+    pub fn load_nicknames(&self) {
+        let http = self.http().clone();
+        self.run(
+            "nicknames",
+            async move { http.nicknames().await },
+            |s, list| {
+                s.nicknames = list.map(|list| {
+                    list.into_iter()
+                        .map(|n| (n.user_id, n.nickname))
+                        .collect::<HashMap<_, _>>()
+                });
+            },
+        );
+    }
+
+    /// Gives `user` the nickname `nickname` (checked with
+    /// [`nickname_input`]). Op key `nickname:{user}`; the list is read
+    /// again either way.
+    pub fn set_nickname(&self, user: Uuid, nickname: &str) {
+        let (http, nickname) = (self.http().clone(), nickname.to_owned());
+        self.nickname_op(
+            user,
+            async move { http.set_nickname(user, &nickname).await },
+        );
+    }
+
+    /// Takes the nickname of `user` away. Op key `nickname:{user}`.
+    pub fn remove_nickname(&self, user: Uuid) {
+        let http = self.http().clone();
+        self.nickname_op(user, async move { http.remove_nickname(user).await });
+    }
+
+    fn nickname_op(
+        &self,
+        user: Uuid,
+        work: impl Future<Output = Result<(), ApiError>> + Send + 'static,
+    ) {
+        let this = self.clone();
+        self.spawn(async move {
+            let key = format!("nickname:{user}");
+            if this.op(&key, work).await.is_none()
+                && let Some(OpState::Failed(error)) = this.with_state(|s| s.op(&key).cloned())
+            {
+                this.notify(Notice::Failed {
+                    failed: gelabber_i18n::friends::nickname_failed(),
+                    gone: None,
+                    error,
+                });
+            }
+            this.load_nicknames();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nickname_is_trimmed_and_held_to_the_servers_rules() {
+        assert_eq!(nickname_input("  Lenchen "), Some("Lenchen"));
+        assert_eq!(nickname_input("   "), None);
+        assert_eq!(
+            nickname_input(&"ä".repeat(32)),
+            Some("ä".repeat(32).as_str())
+        );
+        assert_eq!(nickname_input(&"ä".repeat(33)), None);
+        assert_eq!(nickname_input("Len\u{7}a"), None);
+    }
+
+    #[test]
+    fn the_nickname_wins_over_the_account_name() {
+        let lena = Uuid::from_u128(1);
+        let mut s = State::default();
+        assert_eq!(s.display_name(lena, "Lena"), "Lena");
+        assert!(!s.nicknames_supported());
+        s.nicknames = Some(HashMap::from([(lena, "Lenchen".to_owned())]));
+        assert_eq!(s.display_name(lena, "Lena"), "Lenchen");
+        assert_eq!(s.display_name(Uuid::from_u128(2), "Tom"), "Tom");
+    }
+}

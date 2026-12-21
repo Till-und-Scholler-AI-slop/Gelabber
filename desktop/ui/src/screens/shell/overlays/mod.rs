@@ -10,6 +10,7 @@
 pub mod confirm;
 pub mod inbox;
 pub mod message_toasts;
+pub mod nickname;
 pub mod notify;
 pub mod picker;
 pub mod profile;
@@ -41,6 +42,7 @@ pub enum Overlay {
     User(profile::UserDialog),
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
+    Nickname(nickname::NicknameDialog),
     Inbox(inbox::Inbox),
     Scheduled(scheduled::ScheduledDialog),
     Saved(saved::SavedDialog),
@@ -219,6 +221,16 @@ pub fn open_report(ctx: &egui::Context, target: report::Target) {
     open(ctx, Overlay::Report(report::ReportDialog::new(target)));
 }
 
+/// "Spitzname festlegen" for `user`, whose account is called `name`
+/// (GEL-313), in place of the overlay it opens from (a profile).
+pub fn open_nickname(ctx: &egui::Context, app: &AppCtx, user: Uuid, name: &str) {
+    let current = app
+        .client
+        .with_state(|s| s.nickname(user).map(str::to_owned));
+    let dialog = nickname::NicknameDialog::new(user, name, current.as_deref());
+    open(ctx, Overlay::Nickname(dialog));
+}
+
 /// `confirmAction`: a new question replaces an open one.
 pub fn ask(ctx: &egui::Context, question: Question) {
     let state = shared(ctx);
@@ -354,6 +366,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::User(u)) => profile::user_dialog(ui, app, u),
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
         Some(Overlay::Report(r)) => report::show(ui, app, r),
+        Some(Overlay::Nickname(d)) => nickname::show(ui, app, d),
         Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
         Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
         Some(Overlay::Saved(d)) => saved::show(ui, app, d),

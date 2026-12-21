@@ -47,6 +47,7 @@ mod member_list_events;
 mod messages;
 mod migrations;
 mod moderation;
+mod nicknames;
 mod notice;
 mod notifications;
 mod oidc;

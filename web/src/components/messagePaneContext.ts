@@ -47,11 +47,15 @@ export const BanAuthor = createContext<
   ((author: { id: string; name: string }) => void) | null
 >(null);
 
+/** What a profile shows at once of someone who is no member (GEL-313). */
+export type KnownPerson = { name: string; avatar_url: string | null };
+
 /** Opens the profile card of someone of the conversation (GEL-100); none
- * outside a pane. */
-export const OpenProfile = createContext<((userId: string) => void) | null>(
-  null,
-);
+ * outside a pane. `known` stands in for someone the page has no card of,
+ * such as a message's author who left the server. */
+export const OpenProfile = createContext<
+  ((userId: string, known?: KnownPerson) => void) | null
+>(null);
 
 /** What a row that is not sent yet offers besides "Verwerfen". */
 export type AttemptActions = {

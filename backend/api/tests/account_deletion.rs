@@ -526,6 +526,18 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    // The names the two gave each other (GEL-313) go with either account.
+    for (owner, target) in [(ada_id, cara_id), (cara_id, ada_id)] {
+        sqlx::query(
+            "INSERT INTO user_nicknames (owner_id, target_id, nickname, updated_at) \
+             VALUES ($1, $2, 'Spitz', now())",
+        )
+        .bind(owner)
+        .bind(target)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -576,6 +588,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM bookmarks WHERE user_id = $1",
             "bookmarks",
+        ),
+        (
+            "SELECT COUNT(*) FROM user_nicknames WHERE owner_id = $1 OR target_id = $1",
+            "nicknames",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");

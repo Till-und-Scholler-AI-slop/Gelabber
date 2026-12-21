@@ -300,8 +300,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             ContentAction::CopyCode(_, text) => {
                 crate::screens::chat::clipboard::copy(ui.ctx(), &text);
             }
-            // No server, no roles or channels.
-            ContentAction::RoleCard(..) | ContentAction::OpenChannel(..) => {}
+            // No server, no roles, channels or people.
+            ContentAction::RoleCard(..)
+            | ContentAction::OpenChannel(..)
+            | ContentAction::Person { .. } => {}
         }
     }
     ui.ctx().data_mut(|d| d.insert_temp(page_id(), state));

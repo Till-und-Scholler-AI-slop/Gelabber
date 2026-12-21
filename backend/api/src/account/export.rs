@@ -608,6 +608,16 @@ struct FriendRow {
     at: DateTime<Utc>,
 }
 
+/// One of `nicknames` in `account.json` (GEL-313): `id` and `name` are the
+/// friend's account.
+#[derive(Serialize, FromRow)]
+struct NicknameRow {
+    id: Uuid,
+    name: String,
+    nickname: String,
+    updated_at: DateTime<Utc>,
+}
+
 #[derive(Serialize, FromRow)]
 struct InviteRow {
     code: String,
@@ -917,6 +927,17 @@ impl Archive {
             )
             .fetch_all(&db),
         )?;
+        // The names the person gave friends, for themselves (GEL-313).
+        let nicknames: Vec<NicknameRow> = self.wait(
+            sqlx::query_as(
+                "SELECT u.id, u.name, n.nickname, n.updated_at FROM user_nicknames n \
+                 JOIN users u ON u.id = n.target_id \
+                 WHERE n.owner_id = $1 AND u.deleted_at IS NULL \
+                 ORDER BY n.updated_at, u.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         self.json(
             "account.json",
             &json!({
@@ -954,6 +975,7 @@ impl Archive {
                 "friend_code": friend_code,
                 "friends": friends,
                 "friend_requests": {"incoming": incoming, "outgoing": outgoing},
+                "nicknames": nicknames,
             }),
         )?;
 

@@ -43,6 +43,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   time of a reminder if they set one. It stores no copy of the message. The
   entry stays until the person removes it or their account is deleted, also
   when the message itself is deleted.
+- **Nicknames for friends:** a person can store a name of their own for a
+  friend. Only they see it; the friend is not told. The server stores it
+  until the person removes it, also after the friendship ends, and deletes
+  it when either of the two accounts is deleted.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

@@ -106,7 +106,7 @@ fn server_conversation(
                 emoji: detail.emoji.clone(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: mentions::mentionable(detail, ch),
+                mentionable: Member::with_nicknames(mentions::mentionable(detail, ch), s),
                 limited: ch.limited,
                 request: None,
                 closed: None,
@@ -181,6 +181,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         let face = mentions::Face {
             avatar: dm.peer.avatar_url.clone(),
             username: None,
+            nickname: None,
         };
         let mut members = vec![Member::person(dm.peer.id, name.clone()).with_face(face)];
         if let Some(me) = me {
@@ -188,13 +189,15 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
                 Member::person(me.id, me.name.clone()).with_face(mentions::Face {
                     avatar: me.avatar_url.clone(),
                     username: Some(me.username.clone()),
+                    nickname: None,
                 }),
             );
         }
         Some(Conversation {
             channel,
             server: None,
-            title: name.clone(),
+            // The header calls them by the viewer's nickname (GEL-313).
+            title: s.display_name(dm.peer.id, &name).to_owned(),
             mention: '@',
             start: Start::Dm {
                 name: name.clone(),
@@ -212,7 +215,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             can_pin: open && !dm.request.is_some_and(|r| r.incoming),
             can_ban: false,
             can_everyone: false,
-            mentionable: members.clone(),
+            mentionable: Member::with_nicknames(members.clone(), s),
             members,
             emoji: Vec::new(),
             peer: Some(DmPeer {

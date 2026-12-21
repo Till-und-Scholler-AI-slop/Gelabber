@@ -235,7 +235,9 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                     row.names = Some(member.pick());
                     let twin = shared(&member);
                     match member.kind {
-                        Kind::Person(Face { username, avatar }) => {
+                        Kind::Person(Face {
+                            username, avatar, ..
+                        }) => {
                             row.note = username.filter(|_| twin).map(|name| format!("@{name}"));
                             row.avatar = Some(Avatar {
                                 name: member.name,

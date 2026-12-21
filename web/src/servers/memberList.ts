@@ -15,6 +15,9 @@ export type MemberView = {
   role: RoleFilter;
   /** Only who joined with this invite code; `null`: everyone. */
   invite: string | null;
+  /** The viewer's nicknames, by user id: the search finds them too
+   * (GEL-313). */
+  nicknames?: ReadonlyMap<string, string>;
 };
 
 export const WHOLE_LIST: MemberView = {
@@ -41,7 +44,7 @@ function holds(member: Member, role: RoleFilter): boolean {
 export function visibleMembers(
   members: readonly Member[],
   joins: readonly MemberJoin[] | undefined,
-  { search, sort, role, invite }: MemberView,
+  { search, sort, role, invite, nicknames }: MemberView,
 ): Member[] {
   const needle = search.trim().toLocaleLowerCase();
   const invited =
@@ -54,7 +57,9 @@ export function visibleMembers(
         );
   const kept = members.filter(
     (member) =>
-      member.name.toLocaleLowerCase().includes(needle) &&
+      [member.name, nicknames?.get(member.user_id) ?? ""].some((name) =>
+        name.toLocaleLowerCase().includes(needle),
+      ) &&
       holds(member, role) &&
       (invited === null || invited.has(member.user_id)),
   );

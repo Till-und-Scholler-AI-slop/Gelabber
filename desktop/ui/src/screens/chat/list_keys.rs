@@ -1101,6 +1101,9 @@ mod tests {
         let (_config, _api, mut h) = open("list-edit-esc", vec![mine]);
         into_list(&mut h);
         assert_eq!(on(&h), "Kommt ihr heute?");
+        // The author's name leads the controls (GEL-313), then the bar.
+        press(&mut h, egui::Key::ArrowRight);
+        assert_eq!(on(&h), "Link Lena");
         for _ in 0..6 {
             press(&mut h, egui::Key::ArrowRight);
         }
@@ -1245,6 +1248,9 @@ mod tests {
             });
         into_list(&mut h);
         assert_eq!(on(&h), "Kommt ihr heute?");
+        // The author's name leads the controls (GEL-313).
+        press(&mut h, egui::Key::ArrowRight);
+        assert_eq!(on(&h), "Link Jonas");
         press(&mut h, egui::Key::ArrowRight);
         assert_eq!(on(&h), "Button 👍: 1 Reaktion, du hast reagiert");
         press(&mut h, egui::Key::Enter);
@@ -1303,7 +1309,8 @@ mod tests {
             into_list(&mut h);
             press(&mut h, egui::Key::Home);
             assert_eq!(on(&h), "Kommt ihr heute?");
-            for _ in 0..6 {
+            // The author's name leads the controls (GEL-313).
+            for _ in 0..7 {
                 press(&mut h, egui::Key::ArrowRight);
             }
             assert_eq!(on(&h), "Button Nachricht bearbeiten");

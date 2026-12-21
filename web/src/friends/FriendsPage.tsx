@@ -19,7 +19,6 @@ import { fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
 import { normaliseUsername, validateUsername } from "../auth/username.ts";
 import { useBlockedIds } from "../blocks/queries.ts";
-import { confirmAction } from "../components/confirm.ts";
 import { PlusIcon, SearchIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
@@ -52,6 +51,7 @@ import { friendLinkPath, type FriendCode } from "./code.ts";
 import { FriendCodeCard } from "./FriendCodeCard.tsx";
 import { defaultTab, friendsShown } from "./list.ts";
 import {
+  confirmRemoveFriend,
   useAcceptFriend,
   useDeclineFriend,
   useFriends,
@@ -278,13 +278,7 @@ function FriendRow({
     else openDm.mutate(user.id, { onSuccess: (dm) => go(dm.id) });
   };
   const unfriend = async () => {
-    const ok = await confirmAction({
-      title: t("action.removeConfirm", { name: user.name }),
-      message: t("action.removeHint"),
-      confirmLabel: t("action.remove"),
-      tone: "danger",
-    });
-    if (ok) remove.mutate(user.id);
+    if (await confirmRemoveFriend(user.name)) remove.mutate(user.id);
   };
   // The row opens the conversation, like "Nachricht", which keyboards and
   // screen readers use; its buttons do what they say.

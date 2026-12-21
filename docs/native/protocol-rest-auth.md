@@ -564,6 +564,7 @@ account.json                                { id, email, name, username (v0.22),
                                               friend_requests: { incoming: [ {id, name, at} ],
                                                                  outgoing: [ {id, name, at} ] },       pending only
                                               blocks: [ {id, name, avatar_url, created_at} ],            v0.11, newest first
+                                              nicknames: [ {id, name, nickname, updated_at} ],           v0.28, oldest change first
                                               gif_favourites: [ {gif, created_at} ] }                    v0.23
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 messages/servers/<server-id>/<channel-id>.json
@@ -1024,6 +1025,18 @@ In an existing DM nothing tells B (v0.12, #619): B's composer stays and B writes
 Blocking ends their friendship, deletes friend requests both ways and declines a pending message request from B (its messages stay), in one transaction. A request A sent stays open: while the block stands it is in neither side's `GET /api/dms/requests` and `POST /api/dms/{id}/accept` answers `404`; after an unblock it is live again. B's pushes and mention counts (`mention_count`, §7) do not reach A, in DMs and on shared servers, and the clients raise no toast or notification for B's messages. The clients fold B's messages in server channels ("N blockierte Nachrichten · Anzeigen") and hide B's typing; in a DM under a block the server drops typing (`op: "y"`) both ways. Unblocking leaves an accepted DM usable and restores no friendship.
 
 A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET /api/dms` again, plus `mr` when B's request to A was declined; B is not told, and only hears `fr` when a friendship or a friend request went.
+
+### 5.5 Private nicknames (v0.28, GEL-313, `backend/api/src/nicknames.rs`)
+
+`Nickname`: `{user_id, nickname}`. A nickname is a name an account gives a friend, which only that account reads. It is trimmed and has 1 to 32 characters (Unicode scalar values), none of them a control character.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/me/nicknames` | — | `200 Nickname[]`, the caller's own, of accounts not deleted | 401 |
+| `PUT /api/users/{user}/nickname` | `{nickname}` | `204`, idempotent; replaces one set before | `400 bad_request` for oneself, or a nickname empty after trimming, longer than 32 characters or with a control character; `404` unknown or deleted; `403 forbidden` not a friend |
+| `DELETE /api/users/{user}/nickname` | — | `204`, also when there is none, friends or not | 401 |
+
+A nickname stays when the friendship ends, until its owner removes it, and goes when either account is deleted. A change goes to the owner's sockets alone as `{"op":"nn"}` (protocol-gateway §3), which read `GET /api/me/nicknames` again; the person named is never told. Nothing else on the server uses a nickname: pushes, mails, reports, mentions and the audit log keep the account name. A server before v0.28 answers `404` for the list: clients take that as no nicknames.
 
 ## 6. Messages (`backend/api/src/messages/mod.rs`; web `web/src/messages/api.ts`, `types.ts`)
 
@@ -1494,6 +1507,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET, POST | /api/me/friend-code | yes | 5.3 (v0.11) |
 | GET | /api/users/me/blocks | yes | 5.4 (v0.11) |
 | PUT, DELETE | /api/users/me/blocks/{id} | yes | 5.4 (v0.11) |
+| GET | /api/me/nicknames | yes (v0.28) | 5.5 |
+| PUT, DELETE | /api/users/{id}/nickname | yes (v0.28) | 5.5 |
 | GET, POST | /api/channels/{id}/messages | yes | 6 |
 | PATCH, DELETE | /api/messages/{id} | yes | 6 |
 | DELETE | /api/messages/{id}/previews | yes | 6 |

@@ -22,12 +22,15 @@ import {
   BanAuthor,
   FlagsToModerators,
   OpenProfile,
+  type KnownPerson,
 } from "../components/messagePaneContext.ts";
 import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
+import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
+import { PanePersonPlace } from "../people/panePlace.ts";
 import { ChannelDialog } from "../components/ServerDialogs.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
 import { VoiceChatFrame } from "../components/VoiceChat.tsx";
@@ -316,8 +319,26 @@ function TextChat({
   const [banning, setBanning] = useState<{ id: string; name: string } | null>(
     null,
   );
-  // Someone who reacted (GEL-100).
-  const [profile, setProfile] = useState<string | null>(null);
+  // Someone who reacted (GEL-100), an author or someone mentioned
+  // (GEL-313); `known` for someone who is no member.
+  const [profile, setProfile] = useState<{
+    id: string;
+    known?: KnownPerson;
+  } | null>(null);
+  const openProfile = (id: string, known?: KnownPerson) =>
+    setProfile({ id, known });
+  const place = useMemo(
+    () => ({
+      surface: "server-channel" as const,
+      server,
+      mentionIn: canWrite ? channel.id : null,
+    }),
+    [server, canWrite, channel.id],
+  );
+  const leftServer =
+    profile && !server.members.some((m) => m.user_id === profile.id)
+      ? profile
+      : null;
   const navigate = useNavigate();
   const wideSearch: WideSearch = {
     scope: { in: "server", serverId: server.id },
@@ -363,48 +384,52 @@ function TextChat({
         >
           <ModeratesHere.Provider value={can(server, "manage_messages")}>
             <ServerEmojiContext.Provider value={server.emoji}>
-              <OpenProfile.Provider value={setProfile}>
-                <MessagePane
-                  key={channel.id}
-                  title={title}
-                  notice={notice}
-                  actions={actions}
-                  channelId={channel.id}
-                  channelName={channel.name}
-                  path={conversationPath({
-                    serverId: server.id,
-                    channelId: channel.id,
-                  })}
-                  voice={voice}
-                  canSend={canWrite}
-                  readOnlyNote={readOnlyNote}
-                  preview={preview ? { writes } : undefined}
-                  canReact={!preview && !hold && can(server, "add_reactions")}
-                  canSendFiles={!preview && !hold && can(server, "send_files")}
-                  canModerate={can(server, "manage_messages")}
-                  canPin={!preview && mayPin(server)}
-                  canMentionEveryone={can(server, "mention_everyone")}
-                  members={members}
-                  mentionable={mentionable}
-                  roles={roles}
-                  channels={channels}
-                  notify={{
-                    scope: "channel",
-                    id: channel.id,
-                    name: voice ? channel.name : `#${channel.name}`,
-                    serverId: server.id,
-                  }}
-                  start={start}
-                  wideSearch={preview ? undefined : wideSearch}
-                  footer={
-                    <TypingBar
-                      channelId={channel.id}
-                      members={server.members}
-                    />
-                  }
-                  onDraftChange={typing.onChange}
-                  onDraftStop={typing.stop}
-                />
+              <OpenProfile.Provider value={openProfile}>
+                <PanePersonPlace.Provider value={place}>
+                  <MessagePane
+                    key={channel.id}
+                    title={title}
+                    notice={notice}
+                    actions={actions}
+                    channelId={channel.id}
+                    channelName={channel.name}
+                    path={conversationPath({
+                      serverId: server.id,
+                      channelId: channel.id,
+                    })}
+                    voice={voice}
+                    canSend={canWrite}
+                    readOnlyNote={readOnlyNote}
+                    preview={preview ? { writes } : undefined}
+                    canReact={!preview && !hold && can(server, "add_reactions")}
+                    canSendFiles={
+                      !preview && !hold && can(server, "send_files")
+                    }
+                    canModerate={can(server, "manage_messages")}
+                    canPin={!preview && mayPin(server)}
+                    canMentionEveryone={can(server, "mention_everyone")}
+                    members={members}
+                    mentionable={mentionable}
+                    roles={roles}
+                    channels={channels}
+                    notify={{
+                      scope: "channel",
+                      id: channel.id,
+                      name: voice ? channel.name : `#${channel.name}`,
+                      serverId: server.id,
+                    }}
+                    start={start}
+                    wideSearch={preview ? undefined : wideSearch}
+                    footer={
+                      <TypingBar
+                        channelId={channel.id}
+                        members={server.members}
+                      />
+                    }
+                    onDraftChange={typing.onChange}
+                    onDraftStop={typing.stop}
+                  />
+                </PanePersonPlace.Provider>
               </OpenProfile.Provider>
             </ServerEmojiContext.Provider>
           </ModeratesHere.Provider>
@@ -422,9 +447,17 @@ function TextChat({
       />
       <MemberProfileDialog
         server={server}
-        memberId={profile}
+        memberId={profile?.id ?? null}
         onClose={() => setProfile(null)}
       />
+      {leftServer?.known ? (
+        <UserProfileDialog
+          userId={leftServer.id}
+          known={leftServer.known}
+          open
+          onClose={() => setProfile(null)}
+        />
+      ) : null}
     </AuthorColors.Provider>
   );
 }

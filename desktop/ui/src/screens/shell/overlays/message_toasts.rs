@@ -167,8 +167,9 @@ pub struct MessageToasts {
 /// What a toast announces.
 #[derive(Clone, Debug)]
 enum Source {
-    /// A message in a channel or a DM.
-    Message,
+    /// A message in a channel or a DM, with its author's account name:
+    /// the picture's initials keep it under a nickname (GEL-313).
+    Message(String),
     /// An official message from the operators (GEL-191): their mark in
     /// place of a picture, and a click opens their conversation.
     Operator,
@@ -253,7 +254,7 @@ impl MessageToasts {
                 avatar: None,
                 mentioned: false,
                 preview: "Hast du kurz Zeit?".into(),
-                source: Source::Message,
+                source: Source::Message("Jonas".into()),
             },
             now,
         );
@@ -445,6 +446,10 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                         ctx,
                         chat_panel::Preview {
                             channel: incoming.channel,
+                            account: match &incoming.source {
+                                Source::Message(account) => account.clone(),
+                                _ => incoming.author.clone(),
+                            },
                             author: incoming.author,
                             avatar: incoming.avatar,
                             text: incoming.preview,
@@ -880,11 +885,14 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             dm: dm.is_some(),
             voice_chat,
             label,
-            author: message.author.name.clone(),
+            // The viewer's nickname for them (GEL-313).
+            author: s
+                .display_name(message.author.id, &message.author.name)
+                .to_owned(),
             avatar: message.author.avatar_url.clone(),
             mentioned,
             preview,
-            source: Source::Message,
+            source: Source::Message(message.author.name.clone()),
         })
     })
 }
@@ -1098,6 +1106,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 } else {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
+                        Source::Message(account) => account,
                         _ => &toast.author,
                     };
                     common::avatar(
@@ -1350,7 +1359,7 @@ mod tests {
             avatar: None,
             mentioned: false,
             preview: "Hallo".into(),
-            source: Source::Message,
+            source: Source::Message("Jonas".into()),
         }
     }
 

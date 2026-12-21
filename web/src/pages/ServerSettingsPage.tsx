@@ -84,6 +84,7 @@ import {
   type MemberSort,
   type RoleFilter,
 } from "../servers/memberList.ts";
+import { useNicknames } from "../people/nicknames.ts";
 import { can } from "../servers/permissions.ts";
 import { previewDetail, startPreview, usePreview } from "../servers/preview.ts";
 import { channelOrder } from "../servers/rows.ts";
@@ -1139,11 +1140,13 @@ function MembersSection({
       ? pickedRole
       : "all";
   const invite = codes.includes(pickedInvite) ? pickedInvite : "";
+  const nicknames = useNicknames();
   const shown = visibleMembers(server.members, joins, {
     search,
     sort,
     role: roleFilter(role),
     invite: invite || null,
+    nicknames,
   });
   const joinOf = new Map(joins?.map((join) => [join.user_id, join]));
   const id = useId();

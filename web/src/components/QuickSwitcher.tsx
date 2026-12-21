@@ -30,6 +30,7 @@ import {
   type SwitchEntry,
   type SwitchTarget,
 } from "./quickSwitch.ts";
+import { useNicknames } from "../people/nicknames.ts";
 import { isMac, shortcutGroups } from "./shellShortcuts.ts";
 import { tileInitials, tileTint } from "./initials.ts";
 import { ServerIconFace } from "./ServerIcon.tsx";
@@ -74,6 +75,7 @@ function SwitcherBody({
   const badges = useBadges();
   const everything = useMarkEverythingRead();
   const byUser = useLastChannel((s) => s.byUser);
+  const nicknames = useNicknames();
   const entries = useMemo(
     () =>
       switchEntries({
@@ -83,8 +85,9 @@ function SwitcherBody({
         badges,
         current,
         unread: everything.unread,
+        nicknames,
       }),
-    [servers, details, dms, badges, current, everything.unread],
+    [servers, details, dms, badges, current, everything.unread, nicknames],
   );
   const options = rankEntries(entries, query).map(
     (entry): PickerOption<SwitchTarget> => ({

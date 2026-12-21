@@ -35,6 +35,11 @@ import {
 } from "./ParticipantModeration.tsx";
 import { createLongPress } from "./stage.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
+import { useDisplayName } from "../people/nicknames.ts";
+import {
+  usePersonEntries,
+  type MenuPerson,
+} from "../people/usePersonEntries.ts";
 import "./room.css";
 
 /** A camera as the room shows it. */
@@ -123,7 +128,13 @@ export function Participant({
   const [press] = useState(() => createLongPress(() => setMenu(true)));
   // Someone who leaves mid-press opens nothing.
   useEffect(() => press.up, [press]);
-  const name = member?.name ?? (self ? fallbackName : t("people.member"));
+  // The viewer's nickname for them, if any (GEL-313).
+  const shown = useDisplayName();
+  const name = member
+    ? shown({ id, name: member.name })
+    : self
+      ? fallbackName
+      : t("people.member");
   const status = modDeafened
     ? t("moderation.deafened")
     : deafened
@@ -223,7 +234,8 @@ export function Participant({
           onClick={profile}
         >
           <Avatar
-            name={name}
+            // Initials and colour stay the account's (GEL-313).
+            name={member?.name ?? name}
             url={member?.avatar_url ?? fallbackAvatar}
             size="lg"
             className={speaking ? "is-speaking" : ""}
@@ -289,6 +301,7 @@ export function Participant({
             anchor={menuAnchor}
             userId={id}
             name={name}
+            accountName={member?.name ?? name}
             onProfile={() => {
               setMenu(false);
               onProfile(id);
@@ -309,6 +322,7 @@ function ParticipantMenu({
   anchor,
   userId,
   name,
+  accountName,
   onProfile,
   moderation,
   modMuted,
@@ -318,7 +332,10 @@ function ParticipantMenu({
   onClose: () => void;
   anchor: RefObject<HTMLButtonElement | null>;
   userId: string;
+  /** As the viewer sees it; `accountName` as mentions and reports carry
+   * it. */
   name: string;
+  accountName: string;
   onProfile: () => void;
   moderation?: VoiceModeration;
   modMuted: boolean;
@@ -354,14 +371,6 @@ function ParticipantMenu({
       >
         {t(cameraHidden ? "participant.showCamera" : "participant.hideCamera")}
       </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="voice-participant-profile"
-        onClick={onProfile}
-      >
-        {t("participant.viewProfile")}
-      </Button>
       {moderation ? (
         <ParticipantModeration
           moderation={moderation}
@@ -371,7 +380,53 @@ function ParticipantMenu({
           onDone={onClose}
         />
       ) : null}
+      {open ? (
+        <PersonEntries
+          person={{ id: userId, name: accountName }}
+          onProfile={onProfile}
+          onDone={onClose}
+        />
+      ) : null}
     </Popover>
+  );
+}
+
+/** Below the voice entries, the person menu's (GEL-313), "Profil" first. */
+function PersonEntries({
+  person,
+  onProfile,
+  onDone,
+}: {
+  person: MenuPerson;
+  onProfile: () => void;
+  onDone: () => void;
+}) {
+  const entries = usePersonEntries(person, {
+    surface: "voice",
+    openProfile: onProfile,
+  });
+  return (
+    <>
+      <hr className="shell-menu-separator" />
+      {entries.map((entry, index) =>
+        entry.kind === "item" ? (
+          <Button
+            key={`${index}-${entry.label}`}
+            size="sm"
+            variant="ghost"
+            className={`voice-participant-profile${entry.danger ? " is-danger" : ""}`}
+            onClick={() => {
+              onDone();
+              entry.onSelect();
+            }}
+          >
+            {entry.label}
+          </Button>
+        ) : entry.kind === "separator" ? (
+          <hr key={`separator-${index}`} className="shell-menu-separator" />
+        ) : null,
+      )}
+    </>
   );
 }
 

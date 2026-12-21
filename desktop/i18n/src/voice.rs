@@ -359,8 +359,6 @@ crate::strings! {
         | "In the room";
     participant_self = "(du)"
         | "(you)";
-    participant_view_profile = "Profil ansehen"
-        | "View profile";
     participant_hide_camera = "Kamera ausblenden"
         | "Hide camera";
     participant_show_camera = "Kamera einblenden"
