@@ -61,6 +61,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   them, newer ones push them out, or the account is deleted. Removing the
   current picture deletes it at once, and a picture given as a link is
   never kept. The data export contains them.
+- **Name style:** a person can choose a font and a colour for their name,
+  each from a fixed list. Everyone who sees the name sees them, also
+  someone the person blocks. They stay until the person changes them or the
+  account is deleted. The data export contains them.
 - **Names in a server:** a person can choose a name of their own for each
   server they are a member of. Every member of that server sees it there in
   place of the account name. The server stores it until the person changes

@@ -51,7 +51,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::session::{CurrentSession, CurrentUser};
-use crate::auth::user::{self, User};
+use crate::auth::user::{self, NameStyle, User};
 use crate::blocks::Block;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
@@ -219,6 +219,9 @@ pub struct Peer {
     /// nor for someone who blocks the caller (GEL-316).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
 }
 
 #[derive(Debug, FromRow)]
@@ -230,6 +233,8 @@ struct DmRow {
     peer_avatar_url: Option<String>,
     peer_deleted: bool,
     peer_status_text: Option<String>,
+    #[sqlx(flatten)]
+    peer_name_style: NameStyle,
     request_by: Option<Uuid>,
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
@@ -313,6 +318,7 @@ impl From<DmRow> for DirectMessage {
                 status_text: row
                     .peer_status_text
                     .filter(|_| !row.blocked && !row.blocked_by),
+                name_style: row.peer_name_style,
             },
             blocked: row.blocked,
             last_message: row.last.into_message(),
@@ -331,6 +337,7 @@ macro_rules! dm_columns {
             "SELECT c.id, c.created_at, \
                 p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
                 u.deleted_at IS NOT NULL AS peer_deleted, u.status_text AS peer_status_text, \
+                u.name_font, u.name_color, \
                 c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, \
@@ -1141,6 +1148,7 @@ async fn open_or_create(
                 avatar_url: peer.avatar_url.clone(),
                 deleted: false,
                 status_text: peer.card.status_text.clone(),
+                name_style: peer.card.name_style.clone(),
             },
             request: request.then_some(DmRequest {
                 incoming: false,

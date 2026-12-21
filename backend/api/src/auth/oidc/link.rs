@@ -198,7 +198,7 @@ pub async fn create(
                  WHERE id = $1 AND registration_pending AND email_verified_at IS NULL \
                      AND disabled_at IS NULL \
                  RETURNING id, email, name, username, username_chosen, avatar_url, created_at, \
-                     bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, locale",
+                     bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, locale",
             )
             .bind(id)
             .bind(name)
