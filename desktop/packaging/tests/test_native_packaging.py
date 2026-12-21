@@ -202,6 +202,19 @@ class ArchPackage(unittest.TestCase):
         update = (DESKTOP / 'ui/src/platform/update.rs').read_text()
         self.assertIn('const PACMAN_PACKAGE: &str = "gelabber-desktop";', update)
 
+    def test_the_srcinfo_lists_what_the_pkgbuild_does(self):
+        # The release builds the package only if makepkg --printsrcinfo gives
+        # the committed .SRCINFO; pull requests do not build it (v0.27.0).
+        srcinfo = {}
+        for line in (ARCH / 'native/.SRCINFO').read_text().splitlines():
+            key, sep, value = line.strip().partition(' = ')
+            if sep:
+                srcinfo.setdefault(key, []).append(value)
+        for name in ('arch', 'license', 'depends', 'optdepends', 'makedepends', 'conflicts', 'provides',
+                     'replaces', 'options'):
+            with self.subTest(name=name):
+                self.assertEqual(srcinfo.get(name, []), [v for v in bash_array(PKGBUILD, name) if v])
+
     def test_no_web_view_or_gtk_dependency(self):
         depends = bash_array(PKGBUILD, 'depends')
         for package in ('webkit2gtk-4.1', 'libsoup3', 'gtk3'):
