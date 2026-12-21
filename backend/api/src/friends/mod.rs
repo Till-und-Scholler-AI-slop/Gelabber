@@ -12,7 +12,8 @@
 //!
 //! Every change goes to both accounts' sockets (`op: "fr"`), which fetch
 //! the list again. The list shows a friend's online status when presence
-//! has one (`gateway::live`); it is read on fetch, not pushed.
+//! has one (`gateway::live`); it is read on fetch, not pushed. It shows a
+//! friend's status text too, whatever the presence, as member lists do.
 
 pub mod code;
 
@@ -75,6 +76,9 @@ pub struct Friend {
     /// `o` online, `i` idle; absent when offline or unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<PresenceStatus>,
+    /// The friend's own status text (`PATCH /api/me`); absent when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +99,9 @@ struct Row {
     #[sqlx(flatten)]
     user: Person,
     at: DateTime<Utc>,
+    /// Selected for friends only; requests leave it out.
+    #[sqlx(default)]
+    status_text: Option<String>,
 }
 
 impl From<&User> for Person {
@@ -114,7 +121,8 @@ async fn list(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<FriendList>, ApiError> {
     let friends = sqlx::query_as::<_, Row>(
-        "SELECT u.id, u.name, u.username, u.avatar_url, f.created_at AS at FROM friendships f \
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.status_text, f.created_at AS at \
+         FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
          ORDER BY lower(u.name), u.id",
@@ -162,6 +170,7 @@ async fn list(
                     .filter(|st| *st != PresenceStatus::Offline),
                 user: row.user,
                 since: row.at,
+                status_text: row.status_text,
             })
             .collect(),
         incoming: requests(incoming),
