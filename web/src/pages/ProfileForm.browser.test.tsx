@@ -342,6 +342,34 @@ describe("profile settings", () => {
     expect(uploadAvatar).not.toHaveBeenCalled();
   });
 
+  // GEL-101
+  it("puts a changed name back with Verwerfen, and nothing is left to save", async () => {
+    const { form } = await renderForm(ADA);
+    const name = form.getByRole("textbox", { name: "Name" });
+    const save = form.getByRole("button", { name: "Speichern" });
+    await userEvent.fill(name, "Grace");
+    await expect.element(save).toBeVisible();
+    await form.getByRole("button", { name: "Verwerfen" }).click();
+    await expect.element(name).toHaveValue("Ada");
+    await expect.element(save).not.toBeInTheDocument();
+    expect(session.patches).toEqual([]);
+  });
+
+  it("puts a changed avatar link back with Verwerfen", async () => {
+    const { form } = await renderForm({
+      ...ADA,
+      avatar_url: "https://cdn.example/ada.png",
+    });
+    const link = form.getByRole("textbox", { name: "Avatar-URL" });
+    const save = form.getByRole("button", { name: "Speichern" });
+    await userEvent.fill(link, "https://cdn.example/grace.png");
+    await expect.element(save).toBeVisible();
+    await form.getByRole("button", { name: "Verwerfen" }).click();
+    await expect.element(link).toHaveValue("https://cdn.example/ada.png");
+    await expect.element(save).not.toBeInTheDocument();
+    expect(session.patches).toEqual([]);
+  });
+
   // GEL-326
   describe("dropping a picture", () => {
     const pictureBlock = page.getByRole("group", { name: "Profilbild" });
