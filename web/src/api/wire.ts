@@ -176,7 +176,8 @@ export const isMember: Check<Member> = (value): value is Member =>
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
   absentOr(value.avatar_decoration, textOrNull) &&
-  absentOr(value.timeout_until, textOrNull);
+  absentOr(value.timeout_until, textOrNull) &&
+  absentOr(value.nickname, textOrNull);
 
 const isInviter = (value: unknown) =>
   record(value) && text(value.id) && text(value.name);

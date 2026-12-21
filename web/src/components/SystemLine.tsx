@@ -6,7 +6,7 @@ import { useContext } from "react";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { systemText, type LinePerson } from "../messages/system.ts";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import {
   asReply,
   type Message,
@@ -28,16 +28,16 @@ export function SystemLine({
   const t = useT(chat);
   const jumpTo = useContext(JumpTo);
   const poll = asReply(message.reply);
-  // Someone the pane knows shows by their current name, or the viewer's
-  // nickname for them; anyone else by the name the line stored.
+  // Someone the pane knows shows by their current name, as the viewer
+  // sees them here; anyone else by the name the line stored.
   const { members } = useMentions();
-  const displayName = useDisplayName();
+  const shown = useShownPerson();
   const nameOf = (person: LinePerson) =>
-    displayName({
+    shown({
       id: person.id,
       name:
         members.find((member) => member.id === person.id)?.name ?? person.name,
-    });
+    }).name;
   return (
     <p className="lr-message-system-text">
       <span id={textId}>

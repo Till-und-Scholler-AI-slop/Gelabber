@@ -49,6 +49,7 @@ vi.mock("./ui/Popover.tsx", () => ({
   ),
 }));
 
+import { InServer } from "../people/InServer.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 
 const created_at = "2026-09-13T00:00:00Z";
@@ -136,7 +137,11 @@ function server(permissions: Permission[]): ServerDetail {
   };
 }
 
-function render(memberId: string, permissions: Permission[] = []) {
+function render(
+  memberId: string,
+  permissions: Permission[] = [],
+  detail: ServerDetail = server(permissions),
+) {
   const client = new QueryClient();
   client.setQueryData(friendKeys.list(fixture.user.id, scopeGeneration()), {
     friends: [],
@@ -145,14 +150,24 @@ function render(memberId: string, permissions: Permission[] = []) {
   });
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemberProfileDialog
-        server={server(permissions)}
-        memberId={memberId}
-        onClose={() => {}}
-      />
+      <InServer server={detail}>
+        <MemberProfileDialog
+          server={detail}
+          memberId={memberId}
+          onClose={() => {}}
+        />
+      </InServer>
     </QueryClientProvider>,
   );
 }
+
+/** The card's name lines, in order, without their markup. */
+const identity = (html: string) =>
+  [
+    ...(
+      html.match(/<div class="profile-card__identity">(.*?)<\/div>/)?.[1] ?? ""
+    ).matchAll(/>([^<]+)</g),
+  ].map((match) => match[1]);
 
 /** The details as term and description, without their markup. */
 const details = (html: string) =>
@@ -162,6 +177,40 @@ const details = (html: string) =>
       match[2]!.replace(/(<[^>]+>)+/g, " ").trim(),
     ]),
   );
+
+describe("member profile in a server (GEL-91)", () => {
+  const named = (nickname: string | null) => {
+    const detail = server([]);
+    detail.members = detail.members.map((one) =>
+      one.user_id === "mira" ? { ...one, nickname } : one,
+    );
+    return detail;
+  };
+
+  it("shows the member's nickname large, then the account's name and the username", () => {
+    fixture.user = user("max", "Max");
+    const html = render("mira", [], named("Mimi"));
+    expect(identity(html)).toEqual(["Mimi", "Mira", "@mira"]);
+    expect(html).toContain("Profil von Mimi");
+  });
+
+  it("shows the account's name alone without a nickname", () => {
+    fixture.user = user("max", "Max");
+    expect(identity(render("mira", [], named(null)))).toEqual([
+      "Mira",
+      "@mira",
+    ]);
+  });
+
+  it("shows one's own nickname on one's own card", () => {
+    fixture.user = user("mira", "Mira");
+    expect(identity(render("mira", [], named("Mimi")))).toEqual([
+      "Mimi",
+      "Mira",
+      "@mira",
+    ]);
+  });
+});
 
 describe("member profile, roles and account (GEL-88)", () => {
   afterEach(() => {
@@ -277,9 +326,9 @@ describe("member profile, what their settings allow", () => {
     ...allowed,
   });
   const actions = (html: string) =>
-    [...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]+)<\/button>/g)].map(
-      (m) => m[1],
-    );
+    [
+      ...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]+)<\/button>/g),
+    ].map((m) => m[1]);
 
   it("offers Nachricht senden only when they may be written to", () => {
     fixture.user = user("max", "Max");

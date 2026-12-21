@@ -37,7 +37,7 @@ use uuid::Uuid;
 
 use super::{
     APPLE_ENDPOINT, Extras, Held, Kind, MAX_RECIPIENTS, Payload, Push, Recalling, Target,
-    close_shown, keep_receipts, navigate, own_targets, send, settle,
+    close_shown, keep_receipts, navigate, own_targets, send, settle, shown_name,
 };
 use crate::{
     auth::user::User,
@@ -215,6 +215,8 @@ async fn deliver(
             .into_iter()
             .map(|entry| entry.u),
     );
+    let name = shown_name(state, Some(server), who, name).await?;
+    let name = name.as_str();
     // Where a tap leads, and the tag: the voice channel, as the pages' own
     // notice (`conversationPath`).
     let path = format!("/s/{server}/c/{channel}");
@@ -332,7 +334,8 @@ async fn deliver_ring(
     else {
         return Ok(());
     };
-    let name = from.name.as_str();
+    let name = shown_name(state, Some(server), from.id, &from.name).await?;
+    let name = name.as_str();
     // `RING_FRAGMENT` in web/src/messages/notify.ts: the page joins the
     // call, as long as the ring is open.
     let path = format!("/s/{server}/c/{channel}#ring");

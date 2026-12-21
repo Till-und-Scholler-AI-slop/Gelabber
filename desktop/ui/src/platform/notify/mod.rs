@@ -717,7 +717,7 @@ impl Notifier {
                 .find(|m| m.user_id == start.user)
                 .map_or_else(
                     || gelabber_i18n::app::notify_someone().to_owned(),
-                    |m| m.name.clone(),
+                    |m| m.server_name().to_owned(),
                 );
             let text = rules::live_text(&author, &voice.name);
             let (title, body) = rules::live_notification_text(
@@ -1142,9 +1142,15 @@ impl Notifier {
             &crate::screens::chat::mentions::known_channels(state),
         );
         let preview = rules::preview_text(&text, &message.attachments, message.gif.is_some());
+        // As a push names them: in a server by their nickname there
+        // (GEL-91), never by the viewer's own nickname for them.
+        let member = (!dm)
+            .then(|| state.server_details.get(&event.s))
+            .flatten()
+            .and_then(|d| d.members.iter().find(|m| m.user_id == message.author.id));
         let text = rules::notification_text(
             hides_content(state),
-            &message.author.name,
+            member.map_or(&message.author.name, |m| m.server_name()),
             by_author,
             mentioned,
             &label,

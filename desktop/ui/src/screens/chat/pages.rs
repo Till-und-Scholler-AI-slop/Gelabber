@@ -176,6 +176,7 @@ fn group_conversation(
                 avatar: m.avatar_url.clone(),
                 username: None,
                 nickname: None,
+                account: None,
             })
         })
         .collect();
@@ -245,6 +246,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             avatar: dm.peer.avatar_url.clone(),
             username: None,
             nickname: None,
+            account: None,
         };
         let mut members = vec![Member::person(dm.peer.id, name.clone()).with_face(face)];
         if let Some(me) = me {
@@ -253,6 +255,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
                     avatar: me.avatar_url.clone(),
                     username: Some(me.username.clone()),
                     nickname: None,
+                    account: None,
                 }),
             );
         }

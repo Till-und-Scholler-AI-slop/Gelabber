@@ -26,6 +26,7 @@ import {
 import {
   applyChannelDeleted,
   applyMemberJoined,
+  applyMemberNickname,
   applyMemberRemoved,
   forgetServer,
   markServerBlocked,
@@ -509,23 +510,33 @@ export function joinedMember(event: ChatEvent): Member | null {
   };
 }
 
+/** A member's change: their profile, and their nickname in the event's
+ * server (GEL-91). */
+export type MemberChange = { profile: ProfileChange; nickname: string | null };
+
 /**
- * The profile a member's change (`t: "e"`, `d: {"k": "m", "profile": …}`,
- * GEL-278) carries, or `null` for any other event or a shape this client
- * cannot show.
+ * What a member's change (`t: "e"`, `d: {"k": "m", "profile": …,
+ * "nickname": …}`, GEL-278, GEL-91) carries, or `null` for any other event
+ * or a profile this client cannot show. It always carries the nickname
+ * they have now: without one, they have none.
  */
-export function changedProfile(event: ChatEvent): ProfileChange | null {
+export function changedMember(event: ChatEvent): MemberChange | null {
   if (event.t !== "e" || event.c || !event.i) return null;
   const d = event.d;
   if (d === null || typeof d !== "object" || !("k" in d) || d.k !== "m")
     return null;
   const raw = "profile" in d ? d.profile : null;
   const profile = parseProfileChange(raw);
-  if (profile && profile.user_id !== event.i) {
+  if (!profile) return null;
+  if (profile.user_id !== event.i) {
     reportMalformed("profile", raw);
     return null;
   }
-  return profile;
+  const nickname = "nickname" in d ? d.nickname : null;
+  return {
+    profile,
+    nickname: typeof nickname === "string" && nickname !== "" ? nickname : null,
+  };
 }
 
 /**
@@ -605,9 +616,17 @@ export function applyGatewayEvent(
     applyAccessChange(client, userId, generation, event.s);
     return null;
   }
-  const profile = changedProfile(event);
-  if (profile) {
-    applyProfileChanged(client, userId, generation, profile);
+  const member = changedMember(event);
+  if (member) {
+    applyProfileChanged(client, userId, generation, member.profile);
+    applyMemberNickname(
+      client,
+      userId,
+      generation,
+      event.s,
+      member.profile.user_id,
+      member.nickname,
+    );
     return null;
   }
   const joined = joinedMember(event);

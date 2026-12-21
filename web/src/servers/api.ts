@@ -251,6 +251,22 @@ export const liftTimeout = (serverId: string, memberId: string) =>
     method: "DELETE",
   });
 
+/** Sets the caller's nickname in the server (GEL-91), trimmed; empty
+ * clears it. Answers the nickname saved. */
+export const setOwnNickname = (serverId: string, nickname: string) => {
+  const trimmed = nickname.trim();
+  return api<{ nickname: string | null }>(`/servers/${serverId}/members/me`, {
+    method: "PATCH",
+    body: { nickname: trimmed === "" ? null : trimmed },
+  });
+};
+
+/** A moderator clears someone else's nickname in the server (GEL-91). */
+export const resetNickname = (serverId: string, memberId: string) =>
+  api<null>(`/servers/${serverId}/members/${memberId}/nickname`, {
+    method: "DELETE",
+  });
+
 /** Several members at once (GEL-121), up to 50; the reason as for one. */
 export type BulkRemoval = { userIds: string[]; reason?: string };
 export type BulkBanInput = BulkRemoval & {

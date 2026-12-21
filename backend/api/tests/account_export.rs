@@ -245,6 +245,15 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // The name she goes by there (GEL-91).
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server_id}/members/me"),
+            Some(json!({ "nickname": "Ada im Team" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     // The first picture, replaced by the second, is a recent avatar.
     let (uploaded, earlier) = ada
@@ -454,6 +463,8 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);
     assert_eq!(account["servers"][0]["id"], server_id.as_str());
     assert_eq!(account["servers"][0]["owner"], false);
+    assert_eq!(account["servers"][0]["name"], "Team");
+    assert_eq!(account["servers"][0]["nickname"], "Ada im Team");
     assert_eq!(account["friends"][0]["id"], bob.user_id());
     assert_eq!(account["friends"][0]["name"], "Bob");
     assert!(

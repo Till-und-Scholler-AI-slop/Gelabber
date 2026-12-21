@@ -1644,6 +1644,31 @@ export function applyMemberProfile(
   }
 }
 
+/** A member's nickname in a server (GEL-91): their row there shows it;
+ * the same nickname again changes nothing. */
+export function applyMemberNickname(
+  client: QueryClient,
+  ownerId: string,
+  generation: number,
+  serverId: string,
+  memberId: string,
+  nickname: string | null,
+): void {
+  patchDetail(client, ownerId, generation, serverId, (detail) =>
+    detail.members.some(
+      (member) =>
+        member.user_id === memberId && (member.nickname ?? null) !== nickname,
+    )
+      ? {
+          ...detail,
+          members: detail.members.map((member) =>
+            member.user_id === memberId ? { ...member, nickname } : member,
+          ),
+        }
+      : detail,
+  );
+}
+
 /** A channel was deleted (GEL-278): it is gone for everyone, so it leaves
  * the cached server before the server is read again. */
 export function applyChannelDeleted(
@@ -1857,6 +1882,58 @@ export function useLiftTimeout(serverId: string) {
     onError: (error, _memberId, ctx) => {
       if (!stampHolds(ctx)) return;
       notifyError(error, translate(servers, "error.timeoutNotLifted"));
+    },
+  });
+}
+
+/** Saves the user's own nickname in the server (GEL-91); their row shows
+ * what the server kept. A failure is the caller's to show. */
+export function useSetOwnNickname(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (nickname: string) => remote.setOwnNickname(serverId, nickname),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ nickname }, _nickname, ctx) => {
+      if (!stampHolds(ctx)) return;
+      applyMemberNickname(
+        client,
+        ctx.userId,
+        ctx.generation,
+        serverId,
+        ctx.userId,
+        nickname,
+      );
+    },
+  });
+}
+
+/** Clears a member's nickname in the server (GEL-91). */
+export function useResetNickname(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (memberId: string) => remote.resetNickname(serverId, memberId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      applyMemberNickname(
+        client,
+        ctx.userId,
+        ctx.generation,
+        serverId,
+        memberId,
+        null,
+      );
+      const name = client
+        .getQueryData<ServerDetail>(
+          serverKeys.detail(ctx.userId, ctx.generation, serverId),
+        )
+        ?.members.find((member) => member.user_id === memberId)?.name;
+      if (name) notify(translate(servers, "member.nicknameReset", { name }));
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _memberId, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.nicknameNotReset"));
     },
   });
 }

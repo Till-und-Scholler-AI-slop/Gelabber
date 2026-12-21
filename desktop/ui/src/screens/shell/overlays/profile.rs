@@ -613,6 +613,9 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         moderate: bool,
         /// The member's timeout runs (GEL-113): "Auszeit aufheben".
         timed_out: bool,
+        /// The member has a nickname in the server (GEL-91): "Spitznamen
+        /// zurücksetzen".
+        nickname: bool,
         busy: bool,
         dm: Option<Uuid>,
         /// "Nachricht senden": not where the server would refuse the DM
@@ -651,6 +654,24 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         } else {
             s.profiles.get(&m.user_id).map(|p| p.created_at)
         };
+        let mut person = card_of(
+            s,
+            m.user_id,
+            CardPerson {
+                name: m.name.clone(),
+                username: Some(m.username.clone()),
+                avatar_url: m.avatar_url.clone(),
+                accent_color: m.accent_color.clone(),
+                status_text: m.status_text.clone(),
+                avatar_decoration: m.avatar_decoration.clone(),
+                deactivated: m.deactivated,
+                ..CardPerson::default()
+            },
+        );
+        // Inside the server the card's title is the name shown there
+        // (GEL-91), the account's beneath it.
+        let shown = s.shown(Some(d.server), m.user_id, &person.name, None).name;
+        person.nickname = (shown != person.name).then(|| shown.to_owned());
         Some(Data {
             server_name: detail.server.name.clone(),
             role: m.role,
@@ -658,20 +679,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             roles: roles::held(&d.roles, &detail, m),
             created: created.as_ref().map(medium_date),
             edit_roles: m.role != Role::Owner && detail.server.can(Permission::ManageServer),
-            person: card_of(
-                s,
-                m.user_id,
-                CardPerson {
-                    name: m.name.clone(),
-                    username: Some(m.username.clone()),
-                    avatar_url: m.avatar_url.clone(),
-                    accent_color: m.accent_color.clone(),
-                    status_text: m.status_text.clone(),
-                    avatar_decoration: m.avatar_decoration.clone(),
-                    deactivated: m.deactivated,
-                    ..CardPerson::default()
-                },
-            ),
+            person,
             presence: common::presence(s.presence_of(d.server, m.user_id)),
             name: m.name.clone(),
             me: own,
@@ -684,7 +692,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     gelabber_client::rank::outranks_member(me, m.user_id, &detail)
                 }),
             timed_out: crate::timeout::active(&ctx, m.timeout_until, now).is_some(),
-            busy: ["kick", "ban", "timeout", "lift_timeout"]
+            nickname: m.nickname.is_some(),
+            busy: ["kick", "ban", "timeout", "lift_timeout", "nickname_reset"]
                 .iter()
                 .any(|kind| {
                     matches!(
@@ -728,7 +737,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let mut go: Option<String> = None;
     let mut taken = None;
     let mut ask: Option<Question> = None;
-    let mut lift = false;
+    let mut direct = None;
     let mut show_messages = false;
     let search_in = member_messages::channel(&ctx, app, &detail);
     let member = detail.members.iter().find(|m| m.user_id == d.member);
@@ -844,7 +853,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
             });
             if data.moderate {
-                lift = moderation(ui, d, &data.name, data.busy, data.timed_out, &mut ask);
+                let offers = Offers {
+                    busy: data.busy,
+                    timed_out: data.timed_out,
+                    nickname: data.nickname,
+                };
+                direct = moderation(ui, d, &data.name, offers, &mut ask);
             }
         },
         None,
@@ -852,8 +866,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     if let Some(q) = ask {
         super::ask(&ctx, q);
     }
-    if lift {
-        app.client.lift_timeout(d.server, d.member);
+    match direct {
+        Some(Direct::LiftTimeout) => app.client.lift_timeout(d.server, d.member),
+        Some(Direct::ResetNickname) => app.client.reset_server_nickname(d.server, d.member),
+        None => {}
     }
     if let Some((channel, member)) = search_in.zip(member)
         && show_messages
@@ -872,18 +888,40 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     !(output.close_requested || done)
 }
 
+/// What the moderation offers beside kick and ban.
+struct Offers {
+    /// A moderation of the member is on its way: every button waits.
+    busy: bool,
+    /// Their timeout runs: "Auszeit aufheben".
+    timed_out: bool,
+    /// They have a nickname in the server (GEL-91): "Spitznamen
+    /// zurücksetzen".
+    nickname: bool,
+}
+
+/// A moderation done at once, without a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direct {
+    LiftTimeout,
+    ResetNickname,
+}
+
 /// `.member-moderation`: a hairline, the caps summary with its chevron,
 /// then the small buttons when open: "Auszeit …" (GEL-113), while one runs
-/// (`timed_out`) "Auszeit aufheben", kick and ban. Whether "Auszeit aufheben"
-/// was pressed.
+/// "Auszeit aufheben", "Spitznamen zurücksetzen" for a nickname (GEL-91),
+/// kick and ban. What was done at once.
 fn moderation(
     ui: &mut Ui,
     d: &mut MemberDialog,
     name: &str,
-    busy: bool,
-    timed_out: bool,
+    offers: Offers,
     ask: &mut Option<Question>,
-) -> bool {
+) -> Option<Direct> {
+    let Offers {
+        busy,
+        timed_out,
+        nickname,
+    } = offers;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
@@ -924,13 +962,14 @@ fn moderation(
         d.moderation = !d.moderation;
     }
     if !d.moderation {
-        return false;
+        return None;
     }
     ui.add_space(8.0 - 22.0);
     super::row(ui, 32.0, 8.0, |ui| {
         let small = |label| Button::new(label).size(ButtonSize::Sm).disabled(busy);
         let give = ui.add(small(members::moderation_timeout()));
         let lift = timed_out.then(|| ui.add(small(members::moderation_timeout_lift())));
+        let reset = nickname.then(|| ui.add(small(members::moderation_nickname_reset())));
         let kick = ui.add(
             Button::new(members::moderation_kick())
                 .variant(ButtonVariant::DangerOutline)
@@ -952,7 +991,13 @@ fn moderation(
         if give.clicked() {
             *ask = Some(Question::timeout(d.server, d.member, name));
         }
-        lift.is_some_and(|b| b.clicked())
+        if lift.is_some_and(|b| b.clicked()) {
+            Some(Direct::LiftTimeout)
+        } else if reset.is_some_and(|b| b.clicked()) {
+            Some(Direct::ResetNickname)
+        } else {
+            None
+        }
     })
 }
 

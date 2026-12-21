@@ -686,6 +686,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
     let mine = m.author.id == input.me;
     let edited = snap.editing.as_ref().filter(|(id, _)| *id == m.id);
     let votes = reactions::votes(&snap.intents, m.id);
+    let server = input.state.channel(input.channel).and_then(|c| c.server_id);
     RowCx {
         msg: m,
         continued: item.continued,
@@ -766,7 +767,18 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         },
         author_role: input.author_roles.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
-        author_name: Some(input.state.display_name(m.author.id, m.author.shown_name())),
+        author: Some(input.state.shown(
+            server,
+            m.author.id,
+            m.author.shown_name(),
+            m.author.avatar_url.as_deref(),
+        )),
+        reply_author: m
+            .reply
+            .as_ref()
+            .and_then(|r| r.author.as_ref())
+            .filter(|a| !a.deleted)
+            .map(|a| input.state.shown(server, a.id, &a.name, None).name),
     }
 }
 

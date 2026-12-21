@@ -19,7 +19,7 @@ import {
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { UserProfilePanel } from "../components/UserProfilePanel.tsx";
 import { WorkspaceDrawer } from "../components/WorkspaceNavigation.tsx";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { PanePersonPlace, type PanePlace } from "../people/panePlace.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 import { DetailsTitle } from "../components/DetailsTitle.tsx";
@@ -141,7 +141,7 @@ function DmChat({
   const outgoing = dm.request && !dm.request.incoming ? dm.request : undefined;
   const requestFull = outgoing !== undefined && outgoing.remaining <= 0;
   // The viewer's nickname for the peer, if any (GEL-313).
-  const name = useDisplayName()(dm.peer);
+  const name = useShownPerson()(dm.peer).name;
   const members = [{ user_id: dm.peer.id, name }];
   const status = usePresenceStore((s) =>
     presenceOf(s.byServer, dm.id, dm.peer.id),

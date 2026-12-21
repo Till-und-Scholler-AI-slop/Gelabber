@@ -465,6 +465,7 @@ mod tests {
                 username: p.username.clone(),
                 avatar: None,
                 nickname: None,
+                account: None,
             })
         });
         (people.collect(), cases)

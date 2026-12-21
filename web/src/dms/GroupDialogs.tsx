@@ -17,7 +17,8 @@ import { useFriends } from "../friends/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
-import { useDisplayName, useNicknames } from "../people/nicknames.ts";
+import { useNicknames } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { filterCandidates, type DmCandidate } from "./people.ts";
 import { groupErrorText } from "./groupErrors.ts";
 import {
@@ -152,7 +153,7 @@ function MemberList({
 }) {
   const t = useT(dms);
   const viewer = useUserId();
-  const nameOf = useDisplayName();
+  const shown = useShownPerson();
   return (
     <section aria-label={t("group.membersTitle")}>
       <h3 className="group-dialog__heading">
@@ -163,7 +164,7 @@ function MemberList({
           const name =
             member.id === viewer
               ? t("group.you", { name: personName(member) })
-              : nameOf(member);
+              : shown(member).name;
           const face = (
             <>
               <Avatar name={member.name} url={member.avatar_url} decorative />

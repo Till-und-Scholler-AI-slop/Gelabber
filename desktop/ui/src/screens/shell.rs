@@ -31,6 +31,7 @@ pub(crate) mod person_menu;
 pub(crate) mod preview;
 mod rail;
 pub(crate) mod row_menu;
+pub(crate) mod server_profile;
 mod state;
 #[cfg(test)]
 mod tests_groups;

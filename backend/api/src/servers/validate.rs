@@ -53,6 +53,19 @@ pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// A member's nickname in a server (GEL-91), under the field `nickname`:
+/// the account name's rules ([`crate::auth::validate::display_name`]).
+/// Missing or blank clears it: `Some(None)`.
+pub fn nickname(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<String>> {
+    let Some(raw) = raw.filter(|raw| !raw.trim().is_empty()) else {
+        return Some(None);
+    };
+    let mut found = FieldErrors::new();
+    let value = crate::auth::validate::display_name(raw, None, &mut found);
+    errors.extend(found.into_values().map(|code| ("nickname", code)));
+    value.map(Some)
+}
+
 /// Channel names. Text channels are normalised the way people expect from
 /// `#channel` mentions: lower-cased, whitespace and underscores become `-`,
 /// runs of `-` collapse, no leading/trailing `-`. Voice channels keep their

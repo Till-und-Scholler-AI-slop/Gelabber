@@ -167,7 +167,7 @@ pub struct TimeoutView {
 const TIMEOUT_SECONDS: [i64; 6] = [60, 300, 600, 3600, 86400, 604800];
 
 /// What a refused [`Refusal::Caller`] or [`Refusal::Owner`] (kick, ban) and
-/// [`guard_target`] (timeout, voice GEL-145) answer when the caller names
+/// [`guard_target`] (timeout, voice GEL-145, nickname GEL-91) answer when the caller names
 /// themselves or the owner.
 pub(crate) struct Refusals {
     own: &'static str,
@@ -182,6 +182,13 @@ const KICK_OR_BAN: Refusals = Refusals {
 const TIMEOUT: Refusals = Refusals {
     own: "You cannot give yourself a timeout.",
     owner: "The server owner cannot get a timeout.",
+};
+
+/// A nickname reset (GEL-91): a member changes their own with
+/// `PATCH .../members/me`.
+pub(crate) const NICKNAME: Refusals = Refusals {
+    own: "Change your own nickname instead of resetting it.",
+    owner: "The server owner's nickname cannot be reset.",
 };
 
 /// Voice moderation (GEL-145): disconnect, move, mute and deafen.

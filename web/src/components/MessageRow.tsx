@@ -132,7 +132,7 @@ import {
   JumpTo,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { PersonButton } from "../people/PersonButton.tsx";
 import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
@@ -316,9 +316,12 @@ function MessageRowContent({
   const whoId = `${id}who`;
   const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
   // What goes out (a forward, a report) keeps the account's name; what
-  // the viewer reads shows their nickname for the author (GEL-313).
-  const authorName = personName(message.author);
-  const shownAuthor = useDisplayName()(message.author);
+  // the viewer reads shows the author as the viewer sees them: by their
+  // nickname for them (GEL-313) or the server's (GEL-91), today's for an
+  // old message too.
+  const author = useShownPerson()(message.author);
+  const authorName = author.accountName;
+  const shownAuthor = author.name;
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -997,7 +1000,7 @@ function MessageRowContent({
         picture
         className="lr-message-avatar"
       >
-        <Avatar name={message.author.name} url={message.author.avatar_url} />
+        <Avatar name={message.author.name} url={author.avatarUrl} />
       </PersonButton>
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}

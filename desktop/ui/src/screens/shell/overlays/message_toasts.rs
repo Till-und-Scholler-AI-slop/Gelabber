@@ -212,6 +212,9 @@ struct AtMessage {
 struct LiveToast {
     user: Uuid,
     voice: String,
+    /// The account's name: the picture's initials keep it under a
+    /// nickname (GEL-91).
+    account: String,
 }
 
 /// A friend or message request, or the acceptance of the account's own
@@ -778,7 +781,10 @@ fn live_toasts(
             let detail = s.detail(start.server)?;
             let voice = detail.channels.iter().find(|c| c.id == start.channel)?;
             let member = detail.members.iter().find(|m| m.user_id == start.user);
-            let author = member.map_or_else(|| shell::someone().to_owned(), |m| m.name.clone());
+            let author = member.map_or_else(
+                || shell::someone().to_owned(),
+                |m| s.shown_member(m).name.to_owned(),
+            );
             Some(Incoming {
                 channel: start.channel,
                 server: start.server,
@@ -792,6 +798,7 @@ fn live_toasts(
                 source: Source::Live(LiveToast {
                     user: start.user,
                     voice: voice.name.clone(),
+                    account: member.map_or_else(|| shell::someone().to_owned(), |m| m.name.clone()),
                 }),
             })
         });
@@ -886,17 +893,21 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             &message.attachments,
             message.gif.is_some(),
         );
+        // As the viewer sees them there (GEL-313, GEL-91).
+        let author = s.shown(
+            dm.is_none().then_some(server),
+            message.author.id,
+            &message.author.name,
+            message.author.avatar_url.as_deref(),
+        );
         Some(Incoming {
             channel,
             server,
             dm: dm.is_some(),
             voice_chat,
             label,
-            // The viewer's nickname for them (GEL-313).
-            author: s
-                .display_name(message.author.id, &message.author.name)
-                .to_owned(),
-            avatar: message.author.avatar_url.clone(),
+            author: author.name.to_owned(),
+            avatar: author.avatar_url.map(str::to_owned),
             mentioned,
             preview,
             source: Source::Message(message.author.name.clone()),
@@ -1113,7 +1124,9 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 } else {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
-                        Source::Message(account) => account,
+                        Source::Message(account) | Source::Live(LiveToast { account, .. }) => {
+                            account
+                        }
                         _ => &toast.author,
                     };
                     common::avatar(
@@ -1786,6 +1799,7 @@ mod tests {
                     source: Source::Live(LiveToast {
                         user: JONAS,
                         voice: "Sofa".into(),
+                        account: "Jonas".into(),
                     }),
                 },
                 0.0,

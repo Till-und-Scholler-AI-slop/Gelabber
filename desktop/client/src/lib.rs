@@ -42,7 +42,7 @@ pub use http::{ApiError, Download, DownloadError, Http, LimitScope, Progress, er
 pub use media_cache::{FetchError, MediaCache};
 pub use models::*;
 pub use network::NetworkFault;
-pub use nicknames::{NICKNAME_MAX, Nickname, nickname_input};
+pub use nicknames::{NICKNAME_MAX, Nickname, SERVER_NICKNAME_MAX, Shown, nickname_input};
 pub use preview::{Preview, preview_detail};
 pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use store::{

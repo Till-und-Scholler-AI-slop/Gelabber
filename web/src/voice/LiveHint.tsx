@@ -17,6 +17,7 @@ import { EMPTY_LIVE, useVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
 import { useMediaSettings } from "./settings.ts";
 import { currentCall, joinToWatch, watchLabel } from "./watchLive.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 export function LiveHint({
   server,
@@ -37,7 +38,14 @@ export function LiveHint({
   const hidden = useFloatingLive((s) => s.hidden);
   const floats = useMediaSettings((s) => s.liveFloat);
   const shown = useParams({ strict: false }).channelId;
-  const names = new Map(server.members.map((m) => [m.user_id, m.name]));
+  // As the viewer sees them in the server (GEL-91).
+  const shownPerson = useShownPerson();
+  const names = new Map(
+    server.members.map((m) => [
+      m.user_id,
+      shownPerson({ id: m.user_id, name: m.name }).name,
+    ]),
+  );
   const channels = new Map(server.channels.map((c) => [c.id, c]));
   const entries = Object.entries(lives).map(([channelId, people]) => {
     const ids = Object.keys(people);

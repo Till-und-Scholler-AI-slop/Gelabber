@@ -414,6 +414,27 @@ describe("a new message", () => {
     ).toEqual(["#spiele · Runde", "Chat in Lobby · Runde", "Direktnachricht"]);
   });
 
+  // GEL-91: in a server the author shows by their nickname there; a DM
+  // keeps their account's name.
+  it("names the author by their nickname in the server, in the popup and the notification", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    const key = serverKeys.detail("me", 0, "srv");
+    w.client.setQueryData(key, {
+      ...w.client.getQueryData<ServerDetail>(key)!,
+      members: [{ user_id: "ada", name: "Ada", nickname: "Adi" }],
+    } as unknown as ServerDetail);
+    await w.hear(created("srv", "spiele", { content: "wer spielt?" }));
+    w.state.now += 5_000;
+    await w.hear(created("dm1", "dm1", { content: "hallo" }));
+    expect(
+      w.toast.mock.calls.map(([toast]) => (toast as MessageToast).author),
+    ).toEqual(["Adi", "Ada"]);
+    expect(w.notified.map((shown) => shown.title)).toEqual([
+      "Adi · #spiele · Runde",
+      "Ada",
+    ]);
+  });
+
   // GEL-201: two servers may each have a #spiele.
   it("titles a channel's notification with its server and hands on the author's picture", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });
@@ -460,7 +481,11 @@ describe("a new message", () => {
         kind: "group",
         created_at: "2026-12-01T00:00:00Z",
         name: "Wanderfreunde",
-        members: [member("me", "Lena"), member("ada", "Ada"), member("bo", "Bo")],
+        members: [
+          member("me", "Lena"),
+          member("ada", "Ada"),
+          member("bo", "Bo"),
+        ],
       },
     ]);
     await w.hear(created("g1", "g1", { content: "Samstag?" }));

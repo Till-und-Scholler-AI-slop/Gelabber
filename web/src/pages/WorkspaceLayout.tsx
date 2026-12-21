@@ -18,6 +18,7 @@ import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { ChannelSidebar } from "../components/ChannelSidebar.tsx";
+import { InServer } from "../people/InServer.tsx";
 import { DmSidebar } from "../components/DmSidebar.tsx";
 import { useGonePlace } from "../components/gonePlace.ts";
 import { MenuIcon } from "../components/Icons.tsx";
@@ -388,7 +389,9 @@ function SelectedServer({
       }
       sidebar={
         server ? (
-          <ChannelSidebar server={server} activeChannelId={channelId} />
+          <InServer server={server}>
+            <ChannelSidebar server={server} activeChannelId={channelId} />
+          </InServer>
         ) : (
           <SidebarPlaceholder
             failure={

@@ -8,6 +8,7 @@ import type {
   ServerDetail,
   ServerRole,
 } from "../servers/types.ts";
+import { InServer } from "../people/InServer.tsx";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
 
@@ -68,9 +69,12 @@ function render(
   channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">,
 ): string {
   setMemberPanelHidden(false);
+  const detail = server(members, roles);
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <MemberPanel server={server(members, roles)} channel={channel} />
+      <InServer server={detail}>
+        <MemberPanel server={detail} channel={channel} />
+      </InServer>
     </QueryClientProvider>,
   );
 }
@@ -145,6 +149,18 @@ describe("member panel", () => {
     // Only the owner carries the crown, labelled "Inhaber".
     expect(names[0]).toContain('class="member-owner" title="Inhaber"');
     expect(html.match(/member-owner/g)?.length).toBe(1);
+  });
+
+  it("shows and sorts members by their nickname in the server (GEL-91)", () => {
+    const [zora, plain, anton] = [1, 2, 3].map(member);
+    zora!.nickname = "Zora";
+    anton!.nickname = "Anton";
+    const html = render([zora!, plain!, anton!]);
+    const names = [...html.matchAll(/<strong>(.*?)<\/strong>/g)].map((match) =>
+      match[1]!.replace(/<[^>]+>/g, ""),
+    );
+    expect(names).toEqual(["Anton", "Member 00002", "Zora"]);
+    expect(html).toContain('aria-label="Profil von Zora, Inhaber"');
   });
 
   it("lists only who sees a limited channel, under who that is (GEL-99)", () => {

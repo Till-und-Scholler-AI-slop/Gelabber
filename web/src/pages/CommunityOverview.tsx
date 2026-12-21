@@ -111,8 +111,8 @@ import { useLivePreview } from "../voice/useLivePreview.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import "./overview.css";
-import { personName } from "../components/personName.ts";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
@@ -291,13 +291,18 @@ function CallRow({
   const tv = useT(voiceTexts);
   const navigate = useNavigate();
   const me = useUserId();
+  const showPerson = useShownPerson();
   const members = new Map(server.members.map((m) => [m.user_id, m]));
   const people = room.people
-    .map((id) => ({
-      id,
-      name: members.get(id)?.name ?? tv("people.member"),
-      avatar: members.get(id)?.avatar_url ?? null,
-    }))
+    .map((id) => {
+      const account = members.get(id)?.name ?? tv("people.member");
+      return {
+        id,
+        name: showPerson({ id, name: account }).name,
+        initials: account,
+        avatar: members.get(id)?.avatar_url ?? null,
+      };
+    })
     .sort((a, b) => compareNames(a.name, b.name));
   const shown = people.slice(0, CALL_PEOPLE_SHOWN);
   const rest = people.length - shown.length;
@@ -331,7 +336,7 @@ function CallRow({
       <ul className="overview-call__people" aria-label={room.channel.name}>
         {shown.map((person) => (
           <li key={person.id} className="overview-call__person">
-            <Avatar name={person.name} url={person.avatar} decorative />
+            <Avatar name={person.initials} url={person.avatar} decorative />
             <span>{person.id === me ? t("overview.you") : person.name}</span>
           </li>
         ))}
@@ -408,7 +413,10 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
   const me = useUserId();
   const own = live.userId === me;
   const member = server.members.find((m) => m.user_id === live.userId);
-  const name = member?.name ?? "";
+  const name = useShownPerson()({
+    id: live.userId,
+    name: member?.name ?? "",
+  }).name;
   const channel = server.channels.find((c) => c.id === live.channelId);
   // The picture only where the call already has it: my own screen, or a
   // Live I watch in the call I am in. Outside, its preview image or the
@@ -466,7 +474,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
         ) : (
           <span className="overview-stream__stand-in">
             <Avatar
-              name={name}
+              name={member?.name ?? ""}
               url={member?.avatar_url ?? null}
               size="lg"
               decorative
@@ -491,7 +499,11 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
           beside it. The whole card stays one button. */}
       <span className="overview-stream__info">
         <span className="overview-stream__by">
-          <Avatar name={name} url={member?.avatar_url ?? null} decorative />
+          <Avatar
+            name={member?.name ?? ""}
+            url={member?.avatar_url ?? null}
+            decorative
+          />
           <span className="overview-stream__name">
             {own ? t("overview.you") : name}
           </span>
@@ -721,6 +733,7 @@ export function MissedChannel({
   const t = useT(servers);
   const knownChannels = useKnownChannels();
   const markRead = useMarkManyRead();
+  const shown = useShownPerson();
   const heading = useId();
   // No reply field during a timeout (GEL-113) or a waiting period
   // (GEL-157); the chat says until when.
@@ -788,7 +801,7 @@ export function MissedChannel({
             {last ? (
               <>
                 <span className="overview-card__preview-author">
-                  {personName(last.author)}:
+                  {shown(last.author).name}:
                 </span>{" "}
                 {linePreview(last, members, roles, knownChannels, server.emoji)}
               </>
@@ -880,6 +893,8 @@ function OverviewMessage({
   const me = useUserId();
   const locale = useCurrentLocale();
   const [viewed, setViewed] = useState<Viewed | null>(null);
+  // As the viewer sees them in the server (GEL-91).
+  const shown = useShownPerson();
   const renderMention = useMemo(
     () =>
       mentionRenderer(
@@ -888,9 +903,10 @@ function OverviewMessage({
         me,
         message.content,
         messagePing(message),
+        (member) => shown(member).name,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
-    [members, roles, me, message, locale],
+    [members, roles, me, message, locale, shown],
   );
   const line = plainLine(message);
   return (
@@ -902,7 +918,7 @@ function OverviewMessage({
       <div className="overview-message__body">
         <div className="overview-message__top">
           <span className="overview-message__author">
-            {personName(message.author)}
+            {shown(message.author).name}
           </span>
           <time
             dateTime={message.created_at}
@@ -1071,6 +1087,7 @@ function SharedItem({
 }) {
   const t = useT(servers);
   const tc = useT(chat);
+  const author = useShownPerson()(file.author).name;
   const navigate = useNavigate();
   const covered = !useSpoilersShown() && Boolean(file.spoiler);
   const open = () => {
@@ -1102,7 +1119,7 @@ function SharedItem({
             }
             alt={
               (covered ? undefined : file.description) ??
-              t("overview.pictureBy", { name: personName(file.author) })
+              t("overview.pictureBy", { name: author })
             }
             loading="lazy"
           />
@@ -1137,7 +1154,7 @@ function SharedItem({
           url={file.author.avatar_url}
           decorative
         />
-        <span className="overview-shared__name">{personName(file.author)}</span>
+        <span className="overview-shared__name">{author}</span>
         <time dateTime={file.created_at} title={formatFull(file.created_at)}>
           {formatWhen(file.created_at)}
         </time>

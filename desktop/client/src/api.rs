@@ -840,6 +840,38 @@ impl Http {
         .await
     }
 
+    /// The caller's own nickname in `server` (GEL-91), trimmed; blank
+    /// clears it. Answers the nickname the server kept.
+    pub async fn set_server_nickname(
+        &self,
+        server: Uuid,
+        nickname: &str,
+    ) -> Result<Option<String>> {
+        #[derive(serde::Deserialize)]
+        struct Saved {
+            nickname: Option<String>,
+        }
+        let nickname = Some(nickname.trim()).filter(|n| !n.is_empty());
+        let saved: Saved = self
+            .send(
+                Method::PATCH,
+                &format!("/servers/{server}/members/me"),
+                &json!({ "nickname": nickname }),
+            )
+            .await?;
+        Ok(saved.nickname)
+    }
+
+    /// A moderator takes `user`'s nickname in `server` away (GEL-91); also
+    /// answers when none was set.
+    pub async fn reset_server_nickname(&self, server: Uuid, user: Uuid) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/members/{user}/nickname"),
+        )
+        .await
+    }
+
     /// Bans `users` at once (GEL-121; at most [`BULK_MAX`]): members ranked
     /// below the caller and accounts that are no member. A refused one does
     /// not fail the call; `reason` and `delete` as in [`Http::ban`].
@@ -2868,6 +2900,64 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
+    }
+
+    /// GEL-91: one's own nickname in a server is a PATCH of the trimmed
+    /// text, `null` for a blank one, answering what was kept; a moderator's
+    /// reset is a DELETE of someone's.
+    #[test]
+    fn a_server_nickname_is_patched_and_reset() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("PATCH ") {
+                ("200 OK", r#"{"nickname":"Lenchen"}"#.to_owned())
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        runtime.block_on(async {
+            let kept = http.set_server_nickname(server, "  Lenchen ").await;
+            assert_eq!(kept.unwrap().as_deref(), Some("Lenchen"));
+            http.set_server_nickname(server, "   ").await.unwrap();
+            http.reset_server_nickname(server, ada).await.unwrap();
+        });
+        let me = "/api/servers/00000000-0000-0000-0000-000000000001/members/me";
+        let expected = [
+            (format!("PATCH {me}"), r#"{"nickname":"Lenchen"}"#),
+            (format!("PATCH {me}"), r#"{"nickname":null}"#),
+            (
+                "DELETE /api/servers/00000000-0000-0000-0000-000000000001/members/\
+                 00000000-0000-0000-0000-000000000004/nickname"
+                    .to_owned(),
+                "",
+            ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, want_body, "{line}");
+        }
+    }
+
+    /// GEL-91: a nickname the server turns down names its field.
+    #[test]
+    fn a_refused_server_nickname_names_the_field() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = fake_api(|_| {
+            (
+                "422 Unprocessable Entity",
+                r#"{"error":"validation_failed","fields":{"nickname":"reserved"}}"#.to_owned(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let refused = runtime
+            .block_on(http.set_server_nickname(Uuid::from_u128(1), "Lena (Operator)"))
+            .unwrap_err();
+        assert_eq!(refused.code(), "validation_failed");
+        assert_eq!(refused.field("nickname"), Some("reserved"));
     }
 
     /// A bulk ban or kick (GEL-121) sends every id, the trimmed reason and,

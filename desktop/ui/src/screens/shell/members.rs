@@ -28,8 +28,9 @@ struct Entry {
     owner: bool,
     /// The account's name: the avatar's initials and the person menu.
     name: String,
-    /// The name shown: the viewer's nickname for them (GEL-313), else
-    /// `name`.
+    /// The name shown ([`gelabber_client::State::shown`]): the viewer's
+    /// nickname for them (GEL-313), their nickname in the server (GEL-91),
+    /// else `name`.
     shown: String,
     username: String,
     avatar: Option<String>,
@@ -175,20 +176,26 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             .live
                             .get(&server)
                             .is_some_and(|l| l.values().any(|users| users.contains(&m.user_id)));
-                        // My own row has my name as I last set it.
+                        // My own row has my name and picture as I last set
+                        // them.
                         let name = own.map_or_else(|| m.name.clone(), |u| u.name.clone());
+                        let avatar =
+                            own.map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone());
+                        let shown = match own {
+                            Some(_) => s.shown(Some(server), m.user_id, &name, avatar.as_deref()),
+                            None => s.shown_member(m),
+                        };
                         Entry {
                             id: m.user_id,
                             presence,
                             role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
-                            name: name.clone(),
-                            shown: s.display_name(m.user_id, &name).to_owned(),
+                            shown: shown.name.to_owned(),
+                            avatar: shown.avatar_url.map(str::to_owned),
+                            name,
                             username: own
                                 .map_or_else(|| m.username.clone(), |u| u.username.clone()),
-                            avatar: own
-                                .map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone()),
                             status: own
                                 .map_or_else(|| m.status_text.clone(), |u| u.status_text.clone())
                                 .filter(|t| !t.is_empty()),

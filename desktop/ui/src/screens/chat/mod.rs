@@ -645,7 +645,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
-    let names = mentions::names(&conv.members);
+    let names = match conv.server {
+        Some(_) => client.with_state(|s| mentions::shown_names(&conv.members, s)),
+        None => mentions::names(&conv.members),
+    };
     let channels = client.with_state(mentions::known_channels);
     let own = OwnEmoji {
         list: &conv.emoji,
@@ -1590,6 +1593,7 @@ fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
                 username: None,
                 avatar: peer.avatar_url,
                 nickname: None,
+                account: None,
             })
         });
         me.chain(peers).collect()

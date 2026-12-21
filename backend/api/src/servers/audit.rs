@@ -68,6 +68,9 @@ pub enum Action {
     /// Deafened for everyone by a moderator, and the reverse.
     MemberVoiceDeafen,
     MemberVoiceUndeafen,
+    /// A member's nickname in the server (GEL-91) cleared by a moderator;
+    /// the changes name the old one.
+    MemberNicknameReset,
     RoleCreate,
     RoleUpdate,
     RoleDelete,
@@ -115,7 +118,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 40] = [
+    pub const ALL: [Action; 41] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -128,6 +131,7 @@ impl Action {
         Self::MemberVoiceUnmute,
         Self::MemberVoiceDeafen,
         Self::MemberVoiceUndeafen,
+        Self::MemberNicknameReset,
         Self::RoleCreate,
         Self::RoleUpdate,
         Self::RoleDelete,
@@ -172,6 +176,7 @@ impl Action {
             Self::MemberVoiceUnmute => "member.voice_unmute",
             Self::MemberVoiceDeafen => "member.voice_deafen",
             Self::MemberVoiceUndeafen => "member.voice_undeafen",
+            Self::MemberNicknameReset => "member.nickname_reset",
             Self::RoleCreate => "role.create",
             Self::RoleUpdate => "role.update",
             Self::RoleDelete => "role.delete",

@@ -60,7 +60,7 @@ import { useFittedWidths } from "./sidebarWidths.ts";
 import { memberListShown } from "./sidebarLayout.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 
 /** Header button: show or hide the member list on wide screens. */
@@ -127,13 +127,18 @@ export function MemberPanel({
   // The group headings and their order are in the current language.
   const locale = useCurrentLocale();
   const roles = server.roles;
+  // By the names the rows show (GEL-91).
+  const shown = useShownPerson();
   const groups = useMemo(
     () =>
-      groupMembers(members, (id) => presenceOf(byServer, serverId, id), {
-        roles,
-      }),
+      groupMembers(
+        members,
+        (id) => presenceOf(byServer, serverId, id),
+        { roles },
+        (member) => shown({ id: member.user_id, name: member.name }).name,
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [members, byServer, serverId, roles, locale],
+    [members, byServer, serverId, roles, locale, shown],
   );
 
   return (
@@ -427,9 +432,9 @@ function MemberRow({
           avatar_decoration: meUser.avatar_decoration,
         }
       : listed;
-  // The viewer's nickname for them, if any (GEL-313).
+  // As the viewer sees them here (GEL-313, GEL-91).
   const person = { id: member.user_id, name: member.name };
-  const name = useDisplayName()(person);
+  const name = useShownPerson()(person).name;
   const menu = usePersonMenu(person, {
     surface: "member-list",
     server: server,

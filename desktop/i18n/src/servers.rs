@@ -153,6 +153,20 @@ crate::strings! {
     error_member_not_unbanned = "Mitglied nicht entsperrt." | "Member not unbanned.";
     error_member_not_timed_out = "Auszeit nicht gegeben." | "Timeout not given.";
     error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
+    /// A moderator's reset of someone's nickname in the server (GEL-91).
+    error_nickname_not_reset = "Spitzname nicht zurückgesetzt." | "Nickname not reset.";
+    /// "Serverprofil bearbeiten" (GEL-91): the name the user goes by in
+    /// one server, in place of their account's name there.
+    server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
+    server_profile_label = "Spitzname" | "Nickname";
+    server_profile_hint = "Nur auf diesem Server. Leer lassen, um deinen Kontonamen zu zeigen."
+        | "Only on this server. Leave it empty to show your account name.";
+    server_profile_saving = "Speichert…" | "Saving…";
+    server_profile_too_long = "Höchstens 64 Zeichen." | "64 characters at most.";
+    server_profile_invalid = "Der Spitzname enthält Steuerzeichen."
+        | "The nickname contains control characters.";
+    server_profile_reserved = "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten."
+        | "Names ending in “(Operator)” are reserved for the operators.";
     error_joins_not_paused = "Beitritte nicht pausiert." | "Joins not paused.";
     error_joins_not_resumed = "Beitritte nicht fortgesetzt." | "Joins not resumed.";
     /// The pause of every way in (GEL-157): its dialog, its choices and

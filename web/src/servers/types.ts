@@ -146,6 +146,9 @@ export type Member = Pick<
   timeout_until?: string | null;
   /** The member deactivated their account (GEL-287). */
   deactivated: boolean;
+  /** The name the member gave themselves in this server (GEL-91); null
+   * for none. A v0.28 server leaves it out: none (remove in v0.30). */
+  nickname?: string | null;
 };
 
 /** The twelve colours a role can show (GEL-323). */

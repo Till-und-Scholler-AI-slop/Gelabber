@@ -2,7 +2,12 @@
 // characters counted as code points, no control characters.
 import { describe, expect, it } from "vitest";
 
-import { displayName } from "./displayName.ts";
+import {
+  displayName,
+  serverNicknames,
+  shownPerson,
+  type ServerNicknames,
+} from "./displayName.ts";
 import { asNicknames } from "./api.ts";
 import { nicknameProblem } from "./nicknames.ts";
 
@@ -31,6 +36,54 @@ describe("displayName", () => {
     expect(displayName({ id: "u2", name: "", deleted: true }, nicknames)).toBe(
       "Gelöschtes Konto",
     );
+  });
+});
+
+describe("shownPerson in a server (GEL-91)", () => {
+  const mine = new Map([["u2", "Bienchen"]]);
+  const server = serverNicknames([
+    { user_id: "u2", nickname: "Beatrix" },
+    { user_id: "u3", nickname: "Cleopatra" },
+    { user_id: "u4", nickname: null },
+    { user_id: "u5" },
+  ]);
+  const name = (
+    id: string,
+    nicknames = mine,
+    inServer: ServerNicknames = server,
+  ) => shownPerson({ id, name: `account ${id}` }, nicknames, inServer).name;
+
+  it("shows the viewer's nickname, else the server's, else the account's name", () => {
+    expect(name("u2")).toBe("Bienchen");
+    expect(name("u3")).toBe("Cleopatra");
+    expect(name("u4")).toBe("account u4");
+    expect(name("u5")).toBe("account u5");
+  });
+
+  it("applies no server's nickname outside a server", () => {
+    expect(name("u3", mine, null)).toBe("account u3");
+    expect(name("u2", mine, null)).toBe("Bienchen");
+  });
+
+  it("keeps the account's name and picture beside the name shown", () => {
+    expect(
+      shownPerson(
+        { id: "u3", name: "Cleo", avatar_url: "/a.webp" },
+        new Map(),
+        server,
+      ),
+    ).toEqual({
+      id: "u3",
+      name: "Cleopatra",
+      accountName: "Cleo",
+      avatarUrl: "/a.webp",
+    });
+  });
+
+  it("names a deleted account the same in a server", () => {
+    expect(
+      shownPerson({ id: "u3", name: "", deleted: true }, mine, server).name,
+    ).toBe("Gelöschtes Konto");
   });
 });
 

@@ -22,6 +22,7 @@ pub mod joins;
 pub mod live_preview;
 pub mod membership;
 pub mod moderation;
+pub mod nickname;
 pub mod permissions;
 pub mod ring;
 pub mod roles;
@@ -75,6 +76,7 @@ pub fn router() -> Router<AppState> {
         .merge(joins::router())
         .merge(live_preview::router())
         .merge(moderation::router())
+        .merge(nickname::router())
         .merge(ring::router())
         .merge(roles::router())
         .merge(safety::router())
@@ -196,6 +198,9 @@ pub struct MemberRow {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub profile: ProfileSummary,
+    /// The name the member chose for this server (GEL-91); `None`: their
+    /// account name.
+    pub nickname: Option<String>,
     pub joined_at: DateTime<Utc>,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
@@ -435,8 +440,8 @@ fn visible_to(
 /// The member list's columns, for every member of server `$1`.
 macro_rules! member_rows {
     () => {
-        "SELECT m.user_id, u.name, u.username, u.avatar_url, m.joined_at, u.status_text, \
-             u.accent_color, \
+        "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, m.joined_at, \
+             u.status_text, u.accent_color, \
              u.avatar_decoration, \
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \

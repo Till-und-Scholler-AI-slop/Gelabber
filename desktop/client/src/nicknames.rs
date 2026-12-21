@@ -10,11 +10,16 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::models::Member;
 use crate::store::{Notice, OpState, State};
 use crate::{ApiError, Client, Http, Lenient};
 
 /// The longest nickname, in characters (`user_nicknames_length`).
 pub const NICKNAME_MAX: usize = 32;
+
+/// The longest nickname in a server, in characters (GEL-91), as an
+/// account's name.
+pub const SERVER_NICKNAME_MAX: usize = 64;
 
 /// One of `GET /api/me/nicknames`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,6 +54,72 @@ impl State {
     pub fn nicknames_supported(&self) -> bool {
         self.nicknames.is_some()
     }
+
+    /// `user` as shown in `server`, or outside servers with `None`; `name`
+    /// and `avatar_url` are the account's as the caller holds them (a
+    /// message's author, a voice seat). In a server whose member list has
+    /// them, as [`Self::shown_member`]; someone who left shows by `name`.
+    pub fn shown<'a>(
+        &'a self,
+        server: Option<Uuid>,
+        user: Uuid,
+        name: &'a str,
+        avatar_url: Option<&'a str>,
+    ) -> Shown<'a> {
+        let member = server
+            .and_then(|server| self.server_details.get(&server))
+            .and_then(|detail| detail.members.iter().find(|m| m.user_id == user));
+        self.person(
+            user,
+            member.and_then(|m| m.nickname.as_deref()),
+            name,
+            avatar_url,
+        )
+    }
+
+    /// A member as shown in their server: the viewer's nickname for them
+    /// (GEL-313), else their nickname there (GEL-91), else the account's
+    /// name.
+    pub fn shown_member<'a>(&'a self, member: &'a Member) -> Shown<'a> {
+        self.person(
+            member.user_id,
+            member.nickname.as_deref(),
+            &member.name,
+            member.avatar_url.as_deref(),
+        )
+    }
+
+    fn person<'a>(
+        &'a self,
+        user: Uuid,
+        server_nickname: Option<&'a str>,
+        name: &'a str,
+        avatar_url: Option<&'a str>,
+    ) -> Shown<'a> {
+        Shown {
+            name: self.display_name(user, server_nickname.unwrap_or(name)),
+            avatar_url,
+        }
+    }
+
+    /// `user`'s nickname in `server` as the server last said it (GEL-91).
+    pub fn set_server_nickname(&mut self, server: Uuid, user: Uuid, nickname: Option<String>) {
+        let Some(detail) = self.server_details.get_mut(&server) else {
+            return;
+        };
+        if let Some(member) = detail.members.iter_mut().find(|m| m.user_id == user) {
+            member.nickname = nickname;
+        }
+    }
+}
+
+/// Someone as the interface shows them: the name, and the picture through
+/// the same place, so a picture per server (GEL-94) changes no call site.
+/// Initials without a picture still come from the account's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown<'a> {
+    pub name: &'a str,
+    pub avatar_url: Option<&'a str>,
 }
 
 impl Http {

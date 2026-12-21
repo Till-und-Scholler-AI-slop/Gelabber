@@ -441,6 +441,7 @@ describe("server menu", () => {
           muted={false}
           onInvite={noop}
           onNotifications={noop}
+          onEditProfile={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
           onPauseJoins={noop}
@@ -469,11 +470,13 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungseinstellungen…",
+      "Serverprofil bearbeiten",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
     ]);
     expect(entries.map((entry) => entry.danger)).toEqual([
+      false,
       false,
       false,
       false,
@@ -486,6 +489,7 @@ describe("server menu", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Benachrichtigungseinstellungen…",
+      "Serverprofil bearbeiten",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -523,6 +527,7 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungseinstellungen…",
+      "Serverprofil bearbeiten",
       "Kanal erstellen",
       "Kategorie erstellen",
       "Servereinstellungen",

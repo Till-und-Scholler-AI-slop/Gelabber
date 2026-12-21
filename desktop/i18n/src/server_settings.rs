@@ -435,6 +435,9 @@ crate::strings! {
         | "{actor} gave {user} a timeout until {until}";
     audit_member_timeout_lift = "{actor} hat die Auszeit von {user} aufgehoben"
         | "{actor} lifted {user}’s timeout";
+    /// A moderator took a member's nickname in the server away (GEL-91).
+    audit_member_nickname_reset = "{actor} hat den Spitznamen von {user} zurückgesetzt"
+        | "{actor} reset {user}’s nickname";
     audit_member_voice_disconnect = "{actor} hat {user} vom Sprachkanal {target} getrennt"
         | "{actor} disconnected {user} from the voice channel {target}";
     audit_member_voice_move = "{actor} hat {user} in den Sprachkanal {target} verschoben"
@@ -521,6 +524,7 @@ crate::strings! {
     audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
     /// The changed fields' labels.
     audit_field_name = "Name" | "Name";
+    audit_field_nickname = "Spitzname" | "Nickname";
     audit_field_color = "Farbe" | "Colour";
     audit_field_permissions = "Berechtigungen" | "Permissions";
     audit_field_hoist = "Getrennt anzeigen" | "Shown separately";

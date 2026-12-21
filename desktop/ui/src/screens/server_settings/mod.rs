@@ -2377,6 +2377,67 @@ mod tests {
         assert_eq!(sent.lock()[1].0, "DELETE");
     }
 
+    /// GEL-91: Jonas's menu offers to reset the nickname he has in the
+    /// server, which goes to the server and leaves his account's name.
+    #[test]
+    fn a_nickname_is_reset_from_the_menu() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("nickname-reset-menu");
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path)
+                == (
+                    "DELETE",
+                    &*format!("/servers/{HOME}/members/{JONAS}/nickname"),
+                )
+            {
+                log.lock().push(path.to_owned());
+                return Some(crate::app::testkit::Reply::status(
+                    204,
+                    serde_json::Value::Null,
+                ));
+            }
+            let mut reply = inner(method, path, body)?;
+            if let Some(members) = reply.body["members"].as_array_mut() {
+                for m in members.iter_mut().filter(|m| m["user_id"] == JONAS) {
+                    m["nickname"] = json!(if log.lock().is_empty() {
+                        Some("Jo")
+                    } else {
+                        None
+                    });
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(&mut harness, "Aktionen für Jonas");
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Spitznamen zurücksetzen");
+        click_role(&mut harness, A11y::Button, "Spitznamen zurücksetzen");
+        wait_for(&mut harness, "the reset", |_| sent.lock().len() == 1);
+        let client = harness.state_mut().app().expect("app").client().clone();
+        wait_for(&mut harness, "no nickname in the detail", |_| {
+            client.with_state(|s| {
+                s.detail(HOME.parse().unwrap()).is_some_and(|d| {
+                    d.members
+                        .iter()
+                        .any(|m| m.user_id.to_string() == JONAS && m.nickname.is_none())
+                })
+            })
+        });
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Auszeit …");
+        assert!(harness.query_by_label("Spitznamen zurücksetzen").is_none());
+    }
+
     /// Back on the page, the invites are fetched again.
     #[test]
     fn a_new_visit_loads_the_lists_again() {

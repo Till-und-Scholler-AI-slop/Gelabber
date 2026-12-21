@@ -3,7 +3,7 @@ import { useBlockedIds } from "../blocks/queries.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { NicknameActions } from "../people/NicknameActions.tsx";
-import { useNicknames } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
@@ -55,8 +55,7 @@ export function MemberProfileDialog({
     Boolean(room && s.live[server.id]?.[room.channelId]?.[memberId ?? ""]),
   );
   const blocked = useBlockedIds().has(memberId ?? "");
-  // The viewer's nickname for them (GEL-313).
-  const nickname = useNicknames().get(memberId ?? "");
+  const showPerson = useShownPerson();
   // Whose volume you can set: someone you are in a voice room with.
   const myRoom = useVoice((s) =>
     s.status === "joined" && s.serverId === server.id ? s.channelId : null,
@@ -103,6 +102,12 @@ export function MemberProfileDialog({
       ? sessionUser
       : withCard(member, card, member.user_id)
     : null;
+  // As the viewer sees them here: by their nickname for them (GEL-313),
+  // else theirs in the server (GEL-91); the card names the account too.
+  const shown = showPerson({
+    id: memberId ?? "",
+    name: person?.name ?? t("profile.someone"),
+  }).name;
   const createdAt = self
     ? sessionUser?.created_at
     : card?.id === memberId
@@ -121,20 +126,14 @@ export function MemberProfileDialog({
   return (
     <Modal
       open={Boolean(member)}
-      title={
-        self
-          ? t("profile.own")
-          : t("profile.title", {
-              name: nickname ?? member?.name ?? t("profile.someone"),
-            })
-      }
+      title={self ? t("profile.own") : t("profile.title", { name: shown })}
       onClose={close}
     >
       {member && person ? (
         <div className="member-profile">
           <ProfileCardView
             person={person}
-            nickname={self ? undefined : nickname}
+            shownName={shown !== person.name ? shown : undefined}
             presence={presence}
           />
           <dl className="member-profile__details">
@@ -226,14 +225,11 @@ export function MemberProfileDialog({
               <>
                 <FriendButton
                   userId={member.user_id}
-                  name={nickname ?? member.name}
+                  name={shown}
                   canFriend={card?.can_friend}
                 />
                 <NicknameActions userId={member.user_id} name={member.name} />
-                <BlockButton
-                  userId={member.user_id}
-                  name={nickname ?? member.name}
-                />
+                <BlockButton userId={member.user_id} name={shown} />
                 <ReportButton userId={member.user_id} name={member.name} />
               </>
             )}

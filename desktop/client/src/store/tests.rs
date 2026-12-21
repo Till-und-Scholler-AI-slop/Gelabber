@@ -1912,7 +1912,7 @@ fn collation_ignores_case_and_umlauts() {
 /// A state with Lena signed in (id 5) and one loaded server (id 1,
 /// owner id 9) with a text channel (100), Jonas (id 1) and Kai (id 3)
 /// as members, and a history of both.
-fn workspace() -> State {
+pub(super) fn workspace() -> State {
     let mut s = State::default();
     let mut me: User = serde_json::from_str(include_str!("../../tests/fixtures/me.json")).unwrap();
     me.id = id(5);
@@ -1958,7 +1958,7 @@ fn workspace() -> State {
     s
 }
 
-fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Value) -> EventFrame {
+pub(super) fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Value) -> EventFrame {
     EventFrame {
         t,
         s: id(1),

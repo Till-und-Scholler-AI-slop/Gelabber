@@ -16,7 +16,6 @@ use crate::auth::validate;
 use crate::avatars::NewImage;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
-use crate::gateway::{EventKind, publish_server};
 use crate::i18n::Locale;
 use crate::json::Body;
 use crate::path::Id;
@@ -208,13 +207,14 @@ async fn put_locale(
 }
 
 /// After a committed profile change (GEL-278): the server event
-/// `{"k": "m", "profile": …}` once in every server the person is a member
-/// of, and the user frame `pf` to everyone who shares a DM with them. Best
-/// effort: a client that misses it catches up with its next refetch.
+/// `{"k": "m", "profile": …, "nickname": …}` once in every server the
+/// person is a member of, with their nickname there (GEL-91), and the user
+/// frame `pf` to everyone who shares a DM with them. Best effort: a client
+/// that misses it catches up with its next refetch.
 pub(crate) async fn publish_changed(state: &AppState, user: &User) {
     let profile = ProfileSummary::from(user);
-    let servers: Vec<Uuid> =
-        match sqlx::query_scalar("SELECT server_id FROM server_members WHERE user_id = $1")
+    let servers: Vec<(Uuid, Option<String>)> =
+        match sqlx::query_as("SELECT server_id, nickname FROM server_members WHERE user_id = $1")
             .bind(user.id)
             .fetch_all(&state.db)
             .await
@@ -225,19 +225,9 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
                 Vec::new()
             }
         };
-    let delta = serde_json::json!({ "k": "m", "profile": profile });
-    for server_id in servers {
-        if let Err(err) = publish_server(
-            state,
-            server_id,
-            EventKind::E,
-            Some(user.id),
-            Some(delta.clone()),
-        )
-        .await
-        {
-            tracing::warn!(error = err.code(), %server_id, "profile change event not published");
-        }
+    for (server_id, nickname) in servers {
+        crate::servers::nickname::publish_member(state, server_id, &profile, nickname.as_deref())
+            .await;
     }
     let peers: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT DISTINCT peer.user_id FROM channel_members me \

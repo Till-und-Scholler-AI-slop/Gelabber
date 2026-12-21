@@ -10,7 +10,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useEffect } from "react";
 import { create } from "zustand";
 
 import {
@@ -25,7 +25,6 @@ import { people } from "../i18n/catalogs/people.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { getGateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
-import { displayName, type NamedPerson } from "./displayName.ts";
 
 /** At most this many characters (Unicode scalar values), as the server
  * counts them. */
@@ -54,23 +53,11 @@ export function useNicknames(): ReadonlyMap<string, string> {
   );
 }
 
-/** The user's nickname for `personId`: for code outside React, such as the
+/** The user's nicknames, by user id: for code outside React, such as the
  * message popups. */
-export function nicknameOf(
-  userId: string,
-  personId: string,
-): string | undefined {
+export function nicknamesOf(userId: string): ReadonlyMap<string, string> {
   const { owner, byId } = useNicknameStore.getState();
-  return owner === userId ? byId.get(personId) : undefined;
-}
-
-/** `displayName` with the user's nicknames. */
-export function useDisplayName(): (person: NamedPerson) => string {
-  const nicknames = useNicknames();
-  return useCallback(
-    (person: NamedPerson) => displayName(person, nicknames),
-    [nicknames],
-  );
+  return owner === userId ? byId : NONE;
 }
 
 /** Why a nickname cannot be saved, or null when it can. It is trimmed

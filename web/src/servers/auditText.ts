@@ -116,6 +116,7 @@ const secondsAsMinutes = (seconds: number) =>
 /** Every field an edit names, by its name in `changes`. */
 const FIELDS: Record<string, Field> = {
   name: { label: "audit.field.name" },
+  nickname: { label: "audit.field.nickname" },
   color: { label: "audit.field.color", name: colorName },
   permissions: { label: "audit.field.permissions", show: "permissions" },
   hoist: { label: "audit.field.hoist" },
@@ -162,6 +163,7 @@ const ACTIONS: Record<string, Action> = {
     until: "timeout_until",
   },
   "member.timeout_lift": { sentence: "audit.action.member.timeoutLift" },
+  "member.nickname_reset": { sentence: "audit.action.member.nicknameReset" },
   "member.voice_disconnect": {
     sentence: "audit.action.member.voiceDisconnect",
   },

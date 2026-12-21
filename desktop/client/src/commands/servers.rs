@@ -331,6 +331,42 @@ impl Client {
         });
     }
 
+    /// Whether the server keeps nicknames per server (GEL-91); a v0.28
+    /// server does not, and offers neither setting nor resetting one
+    /// (remove in v0.30).
+    pub fn keeps_server_nicknames(&self) -> bool {
+        self.http()
+            .server_version()
+            .is_none_or(|v| crate::version::at_least(&v, 0, 29))
+    }
+
+    /// The account's own nickname in `server` (GEL-91); blank clears it.
+    /// Op key `server_nickname:{server}`, whose failure the dialog shows.
+    pub fn set_server_nickname(&self, server: Uuid, nickname: String) {
+        let http = self.http().clone();
+        let me = self.with_state(|s| s.me().map(|u| u.id));
+        self.run(
+            format!("server_nickname:{server}"),
+            async move { http.set_server_nickname(server, &nickname).await },
+            move |s, kept| {
+                if let Some(me) = me {
+                    s.set_server_nickname(server, me, kept);
+                }
+            },
+        );
+    }
+
+    /// A moderator takes `user`'s nickname in `server` away (GEL-91). Op
+    /// key `nickname_reset:{user}`.
+    pub fn reset_server_nickname(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            format!("nickname_reset:{user}"),
+            async move { http.reset_server_nickname(server, user).await },
+            move |s, ()| s.set_server_nickname(server, user, None),
+        );
+    }
+
     /// A moderator ends `user`'s seat in `server`'s voice (GEL-145).
     pub fn voice_disconnect(&self, server: Uuid, user: Uuid) {
         let http = self.http().clone();

@@ -4,7 +4,7 @@
 import type { RefObject } from "react";
 
 import { RowMenu } from "../components/RowMenu.tsx";
-import { useDisplayName } from "./nicknames.ts";
+import { useShownPerson } from "./shownPerson.ts";
 import {
   usePersonEntries,
   type MenuPerson,
@@ -24,7 +24,7 @@ export function PersonRowMenu({
   onClose: () => void;
 }) {
   const entries = usePersonEntries(person, place);
-  const name = useDisplayName()(person);
+  const name = useShownPerson()(person).name;
   return (
     <RowMenu
       open
