@@ -43,8 +43,10 @@ namespace gelabber
 	// over to the wrapper's software decoder, unless it is the first after
 	// the pipeline put out frames (decoder_restart.h); without it the
 	// pipeline starts afresh after every failure.
+	// `everyPicture` (a file's video): pictures that pile up behind a slow
+	// receiver wait for it; else (a call) the oldest are dropped.
 	std::unique_ptr<webrtc::VideoDecoder> CreateGstDecoder(
-	  SystemCodec codec, const std::string& element, bool behindFallback);
+	  SystemCodec codec, const std::string& element, bool behindFallback, bool everyPicture);
 } // namespace gelabber
 
 #endif

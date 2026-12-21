@@ -8,7 +8,9 @@ use gelabber_client::http::Download;
 use parking_lot::RwLock;
 use uuid::Uuid;
 
+use crate::pictures;
 use crate::playback::{Fetch, Playback, Player};
+use crate::posters::Posters;
 use crate::recorder::{Microphone, Recorder, RecorderState, VoiceRecording};
 use crate::speakers::SystemSpeakers;
 use crate::{Call, CallState, CallStatus};
@@ -19,6 +21,8 @@ const WANTED_POLL: Duration = Duration::from_millis(200);
 pub(crate) struct VoiceMessages {
     recorder: Recorder,
     player: Player,
+    /// The first pictures of videos (GEL-271).
+    posters: Posters,
     /// The test's microphone in place of the media core's.
     microphone: RwLock<Option<Arc<dyn Microphone>>>,
 }
@@ -34,8 +38,10 @@ impl VoiceMessages {
             player: Player::new(
                 Arc::new(SystemSpeakers::default()),
                 crate::opus_decoder,
+                pictures::system_decoders(),
                 repaint(),
             ),
+            posters: Posters::new(pictures::system_decoders(), repaint()),
             microphone: RwLock::new(None),
         }
     }
@@ -52,6 +58,10 @@ impl VoiceMessages {
 
     pub(crate) fn player(&self) -> &Player {
         &self.player
+    }
+
+    pub(crate) fn posters(&self) -> &Posters {
+        &self.posters
     }
 }
 
@@ -146,8 +156,9 @@ impl Call {
         player.seek(id, millis, length, device.into(), fetch);
     }
 
-    /// Stops the sound and forgets where the files stand: the conversation
-    /// or the account was left.
+    /// Stops the sound and forgets where the audio files stand: the
+    /// conversation or the account was left. Videos pause and keep their
+    /// place until the app closes.
     pub fn stop_audio(&self) {
         self.inner.voice_messages.player.stop();
     }

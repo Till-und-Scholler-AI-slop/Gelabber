@@ -2026,6 +2026,10 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             attachments::download(ui.ctx(), app.client, &url, &name);
             None
         }
+        MediaAction::OpenOutside { id, name } => {
+            attachments::open_outside(ui.ctx(), app.client, id, &name);
+            None
+        }
         MediaAction::External(url) => {
             let full = if url.starts_with('/') {
                 app.client.http().url(&url)

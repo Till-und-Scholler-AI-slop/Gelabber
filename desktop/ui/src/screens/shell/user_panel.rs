@@ -1033,8 +1033,10 @@ fn losses(ctx: &egui::Context, app: &AppCtx, unsent: bool) -> Vec<&'static str> 
 
 /// Signed out at once like the web, then the server is told. Other
 /// accounts of the instance stay signed in, listed on the sign-in page.
+/// The files fetched to open or play go (GEL-271).
 pub fn sign_out(app: &mut AppCtx) {
     app.call.leave();
+    app.client.media().clear();
     app.client.logout();
     app.session.adopt(&serde_json::Value::Null);
     app.nav.navigate("/login");
@@ -1335,6 +1337,23 @@ mod tests {
         click_last(&mut harness, Role::Button, "Abmelden");
         wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
         wait_for_label(&mut harness, "Anmelden");
+    }
+
+    /// Signing out empties the folder of files fetched to open or play
+    /// (GEL-271): the next account finds none of them.
+    #[test]
+    fn signing_out_empties_the_media_cache() {
+        let _config = TempConfig::new("logout-media");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/");
+        let media = harness.state_mut().app().unwrap().client().media().clone();
+        let cached = media.folder().unwrap().join("clip").join("Urlaub.mp4");
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"video").unwrap();
+        choose_sign_out(&mut harness);
+        click_last(&mut harness, Role::Button, "Abmelden");
+        wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
+        assert!(!cached.exists());
     }
 
     /// With nothing to lose it asks too (GEL-277), until told not to on

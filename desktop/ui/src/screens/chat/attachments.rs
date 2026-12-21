@@ -4,17 +4,23 @@
 //! pictures (or the box saying one did not load), text files as a card with
 //! their first lines (`text_file`), audio with a player (`player`), every
 //! other file as a download, GIFs and link previews, each sized before its
-//! image arrives. Video has no player here: it is a download, as on the web
-//! where the browser cannot play it, and a direct video or audio link
-//! (GEL-159) opens in the system browser.
+//! image arrives. A video plays in its row (`video_player`, GEL-271); where
+//! it cannot, it is a download with "Öffnen", which fetches it into the
+//! media cache and opens it in the system's program, as audio the player
+//! cannot play; a direct video or audio link (GEL-159) opens in the system
+//! browser.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_call::Call;
+use gelabber_client::media_cache::safe_file_name;
 use gelabber_client::store::UploadState;
-use gelabber_client::{Attachment, Author, Gif, LinkPreview, Message, PreviewKind, Timestamp};
+use gelabber_client::{
+    Attachment, Author, DownloadError, FetchError, Gif, LinkPreview, Message, PreviewKind,
+    Progress, Timestamp,
+};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -28,6 +34,7 @@ use crate::widgets::tooltip::{Side, Tooltip};
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
 use super::text_file::{self, TextCard};
+use super::video_player::{self, VideoRow};
 
 /// `DOWNLOAD_STARTED_MS`.
 const DOWNLOAD_STARTED: f64 = 4.0;
@@ -74,8 +81,11 @@ pub fn upload_text(state: UploadState) -> Option<String> {
     }
 }
 
+/// The upload state of a file's row, or how far a file fetched to open is
+/// ([`Self::loading`]).
 pub(super) struct Upload {
-    state: UploadState,
+    /// The share along the bottom bar, 0 to 100.
+    bar: Option<u8>,
     text: String,
     block: Block,
     /// Room for "100 %" from the start: the line keeps its width, and the
@@ -95,11 +105,25 @@ impl Upload {
             _ => block.width(),
         };
         Some(Self {
-            state,
+            bar: share(state),
             text,
             block,
             room,
         })
+    }
+
+    /// A file fetched to open (GEL-271), in the upload state's place.
+    fn loading(ui: &Ui, progress: Progress, color: Color32) -> Self {
+        let text = texts::attachment_loading(progress.percent());
+        let block = Block::single(ui, &text, SIZE_STYLE, color);
+        let full = texts::attachment_loading(Some(100));
+        let room = Block::single(ui, &full, SIZE_STYLE, color).width();
+        Self {
+            bar: progress.percent(),
+            text,
+            block,
+            room,
+        }
     }
 
     pub(super) fn room(&self) -> f32 {
@@ -116,14 +140,22 @@ impl Upload {
         let clip = ui.painter().with_clip_rect(inner.intersect(ui.clip_rect()));
         self.block.paint(&clip, at);
         status(ui, Rect::from_min_size(at, self.block.size()), &self.text);
-        paint_progress(ui, inner, 6.0, self.state);
+        paint_progress(ui, inner, 6.0, self.bar);
     }
 }
 
-/// The share of a file that is up (`.lr-attachment-progress`): a 3px bar
-/// along the bottom of `rect`, inside its rounded corners.
-fn paint_progress(ui: &Ui, rect: Rect, radius: f32, state: UploadState) {
-    let UploadState::Uploading { percent } = state else {
+/// The share of a file that is up, while it goes up.
+fn share(state: UploadState) -> Option<u8> {
+    match state {
+        UploadState::Uploading { percent } => Some(percent),
+        UploadState::Waiting | UploadState::Done => None,
+    }
+}
+
+/// The share of a file that is up or down (`.lr-attachment-progress`): a
+/// 3px bar along the bottom of `rect`, inside its rounded corners.
+fn paint_progress(ui: &Ui, rect: Rect, radius: f32, share: Option<u8>) {
+    let Some(percent) = share else {
         return;
     };
     let bar = Rect::from_min_size(
@@ -153,6 +185,9 @@ pub enum MediaAction {
     External(String),
     /// Fetch through the app's session and save where the user says, as `name`.
     Download { url: String, name: String },
+    /// Fetch into the media cache and open in the system's program for it
+    /// ([`open_outside`], GEL-271).
+    OpenOutside { id: Uuid, name: String },
     /// Play, pause or go through an audio file.
     Audio(Uuid, AudioAction),
     /// Show more of a text file's lines in its card, or fewer again.
@@ -298,46 +333,6 @@ impl Lightbox {
     }
 }
 
-/// A file name from the server as the save dialog's suggestion: no path,
-/// nothing Windows refuses, never empty.
-pub fn safe_file_name(name: &str) -> String {
-    // 200 bytes, not characters: file systems count bytes (255 at most),
-    // and " (2)" may still follow.
-    let mut bytes = 0;
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .take_while(|c| {
-            bytes += c.len_utf8();
-            bytes <= 200
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_end_matches('.').trim_start_matches('.');
-    let stem = cleaned
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit());
-    if cleaned.is_empty() {
-        "Download".to_owned()
-    } else if reserved {
-        format!("_{cleaned}")
-    } else {
-        cleaned.to_owned()
-    }
-}
-
 type DownloadErrors = Arc<Mutex<Vec<String>>>;
 
 fn download_errors(ctx: &egui::Context) -> DownloadErrors {
@@ -377,6 +372,92 @@ pub fn take_download_errors(ctx: &egui::Context) -> Vec<String> {
     std::mem::take(&mut *download_errors(ctx).lock())
 }
 
+/// Kinds of video and of audio files the system's programs open (GEL-271).
+const VIDEO_KINDS: &[&str] = &[
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "mpg", "mpeg", "wmv", "3gp",
+];
+const AUDIO_KINDS: &[&str] = &[
+    "mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba", "mka", "aif", "aiff", "wma",
+];
+
+/// Whether the name `att` is saved under ends in one of `kinds`: the
+/// system opens the saved file by that name, and cleaning it can drop the
+/// extension the server's name has ("..mp4" is saved as "mp4").
+fn named_as(att: &Attachment, kinds: &[&str]) -> bool {
+    std::path::Path::new(&safe_file_name(&att.filename))
+        .extension()
+        .is_some_and(|kind| kinds.contains(&kind.to_string_lossy().to_ascii_lowercase().as_str()))
+}
+
+/// A video by its content type and its name both.
+pub(super) fn is_video(att: &Attachment) -> bool {
+    att.content_type.starts_with("video/") && named_as(att, VIDEO_KINDS)
+}
+
+/// Whether the row of `att` offers "Öffnen" (GEL-271): a video, or audio
+/// the player here cannot play, by its content type and its name both.
+/// Any other file stays a plain download.
+fn opens_outside(call: &Call, att: &Attachment) -> bool {
+    let audio = att.content_type.starts_with("audio/") && named_as(att, AUDIO_KINDS);
+    !att.id.is_nil() && (is_video(att) || audio && !player::plays(call, att))
+}
+
+/// How far the file `id` is that "Öffnen" fetches; none when it is not.
+fn opening(ctx: &egui::Context, id: Uuid) -> Option<Progress> {
+    shown(ctx).lock().opening.get(&id).copied()
+}
+
+/// "Öffnen" (GEL-271): fetches the attachment into the media cache, its
+/// progress on its row, then opens it in the system's program for it; a
+/// failed fetch is a toast. A click while it loads does nothing.
+pub fn open_outside(ctx: &egui::Context, client: &gelabber_client::Client, id: Uuid, name: &str) {
+    use crate::platform::files::{Notice, notice};
+    let shown = shown(ctx);
+    if shown
+        .lock()
+        .opening
+        .insert(id, Progress::default())
+        .is_some()
+    {
+        return;
+    }
+    ctx.request_repaint();
+    let (ctx, name) = (ctx.clone(), name.to_owned());
+    let (media, http) = (client.media().clone(), client.http().clone());
+    client.spawn(async move {
+        let mut percent = None;
+        let progress = |now: Progress| {
+            shown.lock().opening.insert(id, now);
+            // A frame per percent, not per piece.
+            if now.percent() != percent {
+                percent = now.percent();
+                ctx.request_repaint();
+            }
+        };
+        let fetched = media.fetch(&http, id, &name, progress).await;
+        shown.lock().opening.remove(&id);
+        let error = match fetched {
+            Ok(path) => return notice(&ctx, Notice::Open(path)),
+            // A sign-out meanwhile: nothing to open.
+            Err(FetchError::Cleared) => return ctx.request_repaint(),
+            Err(FetchError::Download(error)) => error,
+        };
+        tracing::warn!("open {id}: {error}");
+        // A lost session sends the app to the login page instead.
+        let text = match &error {
+            DownloadError::Api(e) => crate::toasts::error_text(e),
+            DownloadError::File(e) => Some(e.clone()),
+        };
+        match text {
+            Some(text) => notice(
+                &ctx,
+                Notice::Failed(texts::attachment_download_failed(&text)),
+            ),
+            None => ctx.request_repaint(),
+        }
+    });
+}
+
 /// What the attachments remember between frames: when a download link was
 /// last pressed, and what plays.
 #[derive(Default)]
@@ -388,6 +469,9 @@ struct Shown {
     pictures: HashMap<egui::Id, bool>,
     /// The spoilers the reader opened in this view (`spoiler_id`, GEL-112).
     revealed: HashSet<egui::Id>,
+    /// Files being fetched to open in another program, and how far
+    /// (GEL-271).
+    opening: HashMap<Uuid, Progress>,
 }
 
 fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
@@ -499,6 +583,7 @@ enum Piece {
     CoveredFile(CoveredFile),
     File(Box<FilePiece>),
     Voice(Box<VoiceRow>),
+    Video(Box<VideoRow>),
     Text(Box<TextCard>),
 }
 
@@ -532,6 +617,11 @@ struct FilePiece {
     label: String,
     /// Plays it; the name is the download.
     player: Option<FilePlayer>,
+    /// "Öffnen" beside the download ([`opens_outside`]).
+    opens: bool,
+    /// Under the name of a video that does not play here: that it does
+    /// not.
+    note: Option<Block>,
 }
 
 /// Laid-out attachments: pieces at y offsets inside a column.
@@ -752,7 +842,11 @@ pub fn layout(
         );
     }
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
-        let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
+        let upload = match (upload_of(a), opening(ui.ctx(), a.id)) {
+            (Some(state), _) => Upload::layout(ui, state, c.muted),
+            (None, Some(progress)) => Some(Upload::loading(ui, progress, c.muted)),
+            (None, None) => None,
+        };
         if covered(a) {
             let row = CoveredFile::layout(ui, a.id, upload);
             push(&mut pieces, row.size.y, Piece::CoveredFile(row));
@@ -768,6 +862,11 @@ pub fn layout(
                 player::VOICE_HEIGHT,
                 Piece::Voice(Box::new(row)),
             );
+            continue;
+        }
+        if !small && video_player::plays(ui.ctx(), call, a) {
+            let row = VideoRow::layout(ui, call, a, width);
+            push(&mut pieces, row.height(), Piece::Video(Box::new(row)));
             continue;
         }
         if !small && text_file::previews(a) {
@@ -797,7 +896,14 @@ pub fn layout(
         } else {
             0.0
         };
-        let around = 10.0 + 15.0 + 8.0 + 8.0 + size.width() + upload_w + player_w + 12.0 + 2.0;
+        let opens = player.is_none() && opens_outside(call, a);
+        let open_w = if opens {
+            12.0 + Block::single(ui, texts::attachment_open(), STATE_STYLE, c.accent_text).width()
+        } else {
+            0.0
+        };
+        let around =
+            10.0 + 15.0 + 8.0 + 8.0 + size.width() + upload_w + player_w + open_w + 12.0 + 2.0;
         let file_name = a.shown_name();
         // The whole name, its extension too: a file can be a program
         // (GEL-305).
@@ -813,10 +919,28 @@ pub fn layout(
         } else {
             0.0
         };
-        let w = (around + name.width()).max(least).min(width);
+        // A media core that is missing on this build is no news per video.
+        let unplayable = video_player::unplayable(ui.ctx(), call, a.id)
+            .filter(|why| is_video(a) && *why != gelabber_call::Unplayable::NoMediaCore);
+        let note = unplayable.map(|_| {
+            Block::wrapped(
+                ui,
+                texts::video_unplayable(),
+                SIZE_STYLE,
+                c.muted,
+                (width - 10.0 - 15.0 - 8.0 - 12.0).max(SIZE_STYLE.size),
+            )
+        });
+        let note_w = note
+            .as_ref()
+            .map_or(0.0, |n| 10.0 + 15.0 + 8.0 + n.width() + 12.0);
+        let w = (around + name.width()).max(least).max(note_w).min(width);
         push(
             &mut pieces,
-            FILE_PAD + name.height() + player.as_ref().map_or(0.0, FilePlayer::extra_height),
+            FILE_PAD
+                + name.height()
+                + player.as_ref().map_or(0.0, FilePlayer::extra_height)
+                + note.as_ref().map_or(0.0, Block::height),
             Piece::File(Box::new(FilePiece {
                 att: a.clone(),
                 name,
@@ -834,6 +958,8 @@ pub fn layout(
                     }
                 ),
                 player,
+                opens,
+                note,
             })),
         );
     }
@@ -1220,8 +1346,8 @@ fn dashed(painter: &egui::Painter, rect: Rect, color: Color32) {
 
 /// An underlined 12px text button in the accent text colour
 /// (`.lr-attachment-image-actions > button, > a`).
-fn text_action(
-    ui: &mut Ui,
+pub(super) fn text_action(
+    ui: &Ui,
     at: Pos2,
     label: &str,
     role: egui::Role,
@@ -1349,7 +1475,7 @@ fn paint_upload_badge(ui: &Ui, rect: Rect, state: Option<UploadState>) {
         &ui.painter().with_clip_rect(badge.intersect(ui.clip_rect())),
         pos2(badge.left() + 6.0, badge.top() + 2.0),
     );
-    paint_progress(ui, badge, theme.radius.xs, state);
+    paint_progress(ui, badge, theme.radius.xs, share(state));
     status(ui, badge, &text);
 }
 
@@ -1574,6 +1700,11 @@ impl Media {
                         action = Some(a);
                     }
                 }
+                Piece::Video(row) => {
+                    if let Some(a) = row.paint(ui, pos2(origin.x, top), id.with(("video", n))) {
+                        action = Some(a);
+                    }
+                }
                 Piece::Text(card) => {
                     let at = pos2(origin.x, top);
                     if let Some(a) = card.paint(ui, images, at, id.with(("text", n)), text) {
@@ -1600,10 +1731,13 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
         width,
         label,
         player,
+        opens,
+        note,
     } = file;
     let line = Rect::from_min_size(at, vec2(*width, FILE_PAD + name.height()));
     let mut row = line;
     row.max.y += player.as_ref().map_or(0.0, FilePlayer::extra_height);
+    row.max.y += note.as_ref().map_or(0.0, Block::height);
     let response = ui.interact(line, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label.clone()));
     let fill = if response.hovered() { c.hover } else { c.panel };
@@ -1647,6 +1781,33 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
     }
     if response.clicked() && !att.id.is_nil() && start_download(ui.ctx(), att.id) {
         action = Some(MediaAction::download(att));
+    }
+    if let Some(note) = note {
+        // Under the name, past the paperclip, the row's padding under it.
+        let at = pos2(
+            line.left() + 11.0 + 15.0 + 8.0,
+            line.bottom() - FILE_PAD / 2.0,
+        );
+        note.paint(ui.painter(), at);
+        status(
+            ui,
+            Rect::from_min_size(at, note.size()),
+            texts::video_unplayable(),
+        );
+    }
+    if *opens {
+        let label = texts::attachment_open();
+        let block = Block::single(ui, label, STATE_STYLE, c.accent_text);
+        let at = pos2(
+            line.right() - 12.0 - block.width(),
+            line.center().y - block.height() / 2.0,
+        );
+        if text_action(ui, at, label, egui::Role::Button, id.with("open")).clicked() {
+            action = Some(MediaAction::OpenOutside {
+                id: att.id,
+                name: att.filename.clone(),
+            });
+        }
     }
     file_menu(ui, row, att).or(action)
 }
@@ -2896,6 +3057,21 @@ mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable as _;
 
+    /// "Öffnen" goes by the name the file is saved under: a name that
+    /// loses its extension there is no video and no audio.
+    #[test]
+    fn a_name_saved_without_its_extension_is_no_video() {
+        for (name, kind) in [("..mp4", "video/mp4"), (".mp3", "audio/mpeg")] {
+            let att = attachment(1, name, kind);
+            assert!(
+                !named_as(&att, VIDEO_KINDS) && !named_as(&att, AUDIO_KINDS),
+                "{name}"
+            );
+        }
+        assert!(is_video(&attachment(1, "Urlaub.mp4", "video/mp4")));
+        assert!(is_video(&attachment(1, "..Urlaub.mp4", "video/mp4")));
+    }
+
     fn attachment(id: u128, name: &str, content_type: &str) -> Attachment {
         Attachment {
             id: Uuid::from_u128(id),
@@ -3475,23 +3651,6 @@ mod tests {
         assert_eq!(short.height(), FILE_H);
         assert!(row.height() > FILE_H, "{row:?}");
         assert!(row.width() <= 600.0, "{row:?}");
-    }
-
-    #[test]
-    fn server_file_names_are_safe_suggestions() {
-        assert_eq!(safe_file_name("Bericht 2026.pdf"), "Bericht 2026.pdf");
-        assert_eq!(safe_file_name("../../etc/passwd"), "_.._etc_passwd");
-        assert_eq!(safe_file_name("a\\b:c*?.txt"), "a_b_c__.txt");
-        assert_eq!(safe_file_name("CON.txt"), "_CON.txt");
-        assert_eq!(safe_file_name("com1"), "_com1");
-        assert_eq!(safe_file_name("..."), "Download");
-        assert_eq!(safe_file_name("bild.png. "), "bild.png");
-        assert_eq!(safe_file_name("x\u{0}y"), "x_y");
-        assert_eq!(safe_file_name(&"a".repeat(300)).len(), 200);
-        // Four bytes each: the cap is in bytes, at a character's end.
-        let wide = safe_file_name(&"😀".repeat(100));
-        assert_eq!(wide.len(), 200);
-        assert_eq!(safe_file_name(&format!("a{}", "😀".repeat(100))).len(), 197);
     }
 
     #[test]

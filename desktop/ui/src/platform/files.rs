@@ -510,7 +510,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// What the app's toasts hear from off the UI thread: where a save went or
-/// why not, a link or file the system could not open.
+/// why not, a link or file the system could not open, a file to open now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     Info(String),
@@ -518,6 +518,9 @@ pub enum Notice {
     /// A file saved here: the toast names it and offers to open it and its
     /// folder (GEL-267).
     Saved(PathBuf),
+    /// A file fetched to open in the system's program for it (GEL-271),
+    /// opened on the UI thread ([`super::open::open_file`]).
+    Open(PathBuf),
 }
 
 type Notices = Arc<Mutex<Vec<Notice>>>;

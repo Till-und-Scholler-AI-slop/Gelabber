@@ -74,8 +74,8 @@ namespace gelabber
 		class GstDecoder : public webrtc::VideoDecoder
 		{
 		public:
-			GstDecoder(SystemCodec codec, std::string element, bool behindFallback)
-			  : codec(codec), element(std::move(element)), behindFallback(behindFallback)
+			GstDecoder(SystemCodec codec, std::string element, bool behindFallback, bool everyPicture)
+			  : codec(codec), element(std::move(element)), behindFallback(behindFallback), everyPicture(everyPicture)
 			{
 			}
 
@@ -94,7 +94,8 @@ namespace gelabber
 				  "appsrc name=src is-live=true format=time block=false max-buffers=8 caps=" +
 				  std::string(HeadOf(codec)) + " ! " + element +
 				  " name=dec ! videoconvert ! video/x-raw,format=I420 ! "
-				  "appsink name=sink sync=false max-buffers=4 drop=true";
+				  "appsink name=sink sync=false max-buffers=4 drop=" +
+				  (everyPicture ? "false" : "true");
 				const auto& gst = Gst();
 				GError* error   = nullptr;
 				pipeline        = gst.parse_launch(description.c_str(), &error);
@@ -330,13 +331,19 @@ namespace gelabber
 				webrtc::DecodedImageCallback* target;
 				{
 					std::lock_guard lock(mutex);
-					// Frames the decoder dropped stay in front of the match.
-					while (!pending.empty() && pending.front().pts < pts)
-						pending.pop_front();
-					if (pending.empty() || pending.front().pts != pts || !callback)
+					// Frames come out in display order. With B-frames (a file's
+					// H264) an earlier input comes after a later one, and
+					// GstVideoDecoder gives that one the previous frame's time
+					// ("decreasing timestamp"): it is the oldest input before.
+					// From then on it hands out the oldest time in flight.
+					auto entry = std::find_if(
+					  pending.begin(), pending.end(), [pts](const Pending& entry) { return entry.pts == pts; });
+					if (entry == pending.end() && !pending.empty() && pending.front().pts < pts)
+						entry = pending.begin();
+					if (entry == pending.end() || !callback)
 						return;
-					meta = pending.front();
-					pending.pop_front();
+					meta = *entry;
+					pending.erase(entry);
 					sinceOutput = 0;
 					target      = callback;
 					restart.PutOut();
@@ -357,6 +364,7 @@ namespace gelabber
 			const SystemCodec codec;
 			const std::string element;
 			const bool behindFallback;
+			const bool everyPicture;
 			std::chrono::steady_clock::time_point lastRestart{};
 			bool awaitingKey{ false };
 			DecoderRestart restart;
@@ -450,8 +458,8 @@ namespace gelabber
 	}
 
 	std::unique_ptr<webrtc::VideoDecoder> CreateGstDecoder(
-	  SystemCodec codec, const std::string& element, bool behindFallback)
+	  SystemCodec codec, const std::string& element, bool behindFallback, bool everyPicture)
 	{
-		return std::make_unique<GstDecoder>(codec, element, behindFallback);
+		return std::make_unique<GstDecoder>(codec, element, behindFallback, everyPicture);
 	}
 } // namespace gelabber
