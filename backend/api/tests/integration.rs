@@ -82,6 +82,7 @@ mod servers;
 mod session_lifetime;
 mod shared_files;
 mod signal;
+mod status;
 mod storage_lifecycle;
 mod themes;
 mod two_factor;

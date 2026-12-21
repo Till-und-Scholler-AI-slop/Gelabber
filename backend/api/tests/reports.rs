@@ -297,7 +297,10 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
         .send(
             Method::PATCH,
             "/api/me",
-            Some(json!({ "bio": "Kauft Konten", "pronouns": "er", "status_text": "online" })),
+            Some(json!({
+                "bio": "Kauft Konten", "pronouns": "er", "status_text": "online",
+                "status_emoji": "💰",
+            })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -310,6 +313,7 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
     let expected = json!({
         "id": tom.user_id(), "name": "Tom", "avatar_url": null,
         "bio": "Kauft Konten", "pronouns": "er", "status_text": "online",
+        "status_emoji": "💰",
     });
     assert_eq!(snapshot(&pool, &report_id).await, expected);
     let res = report(&mut ben, &path, json!({ "reason": "spam" })).await;

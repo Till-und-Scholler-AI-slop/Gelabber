@@ -550,15 +550,15 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let res = patch_me(
         &mut ada,
         json!({ "name": "Ada L.", "username": "ada_l", "status_text": "Im Urlaub",
-                "accent_color": "#3366ff", "avatar_decoration": "rainbow", "bio": "nicht im Event",
-                "name_font": "bold", "name_color": "teal" }),
+                "status_emoji": "🌴", "accent_color": "#3366ff", "avatar_decoration": "rainbow",
+                "bio": "nicht im Event", "name_font": "bold", "name_color": "teal" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let profile = json!({
         "user_id": ada_id, "name": "Ada L.", "username": "ada_l", "avatar_url": null,
-        "status_text": "Im Urlaub", "accent_color": "#3366ff", "avatar_decoration": "rainbow",
-        "name_font": "bold", "name_color": "teal",
+        "status_text": "Im Urlaub", "status_emoji": "🌴", "accent_color": "#3366ff",
+        "avatar_decoration": "rainbow", "name_font": "bold", "name_color": "teal",
     });
     for (ws, server, nickname) in [
         (&mut bob_ws, &own, Value::Null),
