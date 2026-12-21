@@ -13,6 +13,7 @@ pub(crate) mod content;
 mod context;
 pub(crate) mod delete_question;
 mod details;
+mod dm_note;
 mod draft_field;
 mod draft_look;
 mod emoji;
@@ -1275,6 +1276,23 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     start_note::run(ui.ctx(), app, server, channel, action);
                 }
             }
+            ListAction::Dm(action) => {
+                let Start::Dm { name, note, .. } = &conv.start else {
+                    continue;
+                };
+                match action {
+                    dm_note::DmAction::Profile => {
+                        chat.requests.push(ChatRequest::Profile { user: note.peer });
+                    }
+                    dm_note::DmAction::Wave => {
+                        client.send_message(channel, dm_note::WAVE, None);
+                        let pane_state = chat.panes.entry(channel).or_default();
+                        pane_state.waving = true;
+                        show_latest(pane_state, &mut chat.contexts, channel);
+                    }
+                    _ => dm_note::run(ui.ctx(), app, note.peer, name, action),
+                }
+            }
             ListAction::Row(RowAction::Invite(action)) => match action {
                 invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
                 invite_card::InviteAction::Open(server) => {
@@ -1604,6 +1622,8 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
 mod tests_bookmarks;
 #[cfg(test)]
 mod tests_details;
+#[cfg(test)]
+mod tests_dm_start;
 #[cfg(test)]
 mod tests_edits;
 #[cfg(test)]
