@@ -537,7 +537,7 @@ struct DmPeer {
 /// Why a DM has a bar in the composer's place.
 enum Closed {
     /// The user blocks the other person (#565).
-    Blocked(gelabber_client::DirectMessage),
+    Blocked(Box<gelabber_client::DirectMessage>),
     /// The other person deleted their account (GEL-291): the conversation
     /// stays readable.
     PeerDeleted,

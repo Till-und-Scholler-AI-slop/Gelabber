@@ -164,6 +164,9 @@ pub struct Prefs {
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
     pub reduced_motion: bool,
+    /// "Nachrichtenvorschau in der DM-Liste" (GEL-279): a DM row shows the
+    /// start of its last message under the name, else the status text.
+    pub dm_preview: bool,
     /// ":)" and its like are sent as emoji (GEL-344).
     pub emoticons: bool,
     pub spoilers: Spoilers,
@@ -300,6 +303,7 @@ impl Default for Prefs {
             compact_rooms: false,
             participant_names: false,
             reduced_motion: false,
+            dm_preview: true,
             emoticons: false,
             spoilers: Spoilers::Click,
             audio_input_id: String::new(),
@@ -454,6 +458,7 @@ impl Prefs {
             compact_rooms: b("compactRooms", d.compact_rooms),
             participant_names: b("participantNames", d.participant_names),
             reduced_motion: b("reducedMotion", d.reduced_motion),
+            dm_preview: b("dmPreview", d.dm_preview),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
                 .into_iter()
@@ -599,6 +604,7 @@ impl Prefs {
         put("compactRooms", json!(self.compact_rooms));
         put("participantNames", json!(self.participant_names));
         put("reducedMotion", json!(self.reduced_motion));
+        put("dmPreview", json!(self.dm_preview));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
         put("audioInputId", json!(self.audio_input_id));
@@ -1090,6 +1096,7 @@ mod tests {
         let p = Prefs {
             ui_scale: UiScale::Large,
             participant_names: true,
+            dm_preview: false,
             input_gain: 1.5,
             spatial_audio: true,
             live_ducking: true,
@@ -1146,6 +1153,9 @@ mod tests {
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
         assert!(!partial.participant_names);
+        // The DM list shows the last messages until switched off (GEL-279).
+        assert!(partial.dm_preview);
+        assert_eq!(p.to_json()["dmPreview"], false);
         // Off until someone asks for them (GEL-201, GEL-194).
         assert!(!partial.open_conversation_sound && !partial.spatial_audio);
         // The floating view floats top right, small, until chosen otherwise.

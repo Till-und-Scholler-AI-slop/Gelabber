@@ -44,6 +44,24 @@ crate::strings! {
     operator_toast_label = "Offizielle Nachricht" | "Official message";
     /// Above the sender in the popup of a message request (GEL-242).
     request_toast_label = "Nachrichtenanfrage" | "Message request";
+
+    // A row's second line (GEL-279): what the last message is where it
+    // has no text.
+    preview_image = "Bild" | "Image";
+    preview_file = "Datei" | "File";
+    preview_gif = "GIF" | "GIF";
+    preview_voice = "Sprachnachricht" | "Voice message";
+    preview_poll = "Umfrage" | "Poll";
+    preview_forward = "Weitergeleitete Nachricht" | "Forwarded message";
+}
+
+/// A row's second line for the user's own last message (GEL-279):
+/// "Du: {text}".
+pub fn preview_own(text: &str) -> String {
+    match get() {
+        Locale::De => format!("Du: {text}"),
+        Locale::En => format!("You: {text}"),
+    }
 }
 
 /// The popup and the notification of a new message request (GEL-242).

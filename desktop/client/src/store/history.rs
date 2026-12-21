@@ -90,7 +90,7 @@ impl ChannelMessages {
                 && !reply.deleted
             {
                 reply.excerpt = Some(if original.is_plain() {
-                    cut(&fold(&original.content))
+                    plain_excerpt(&original.content)
                 } else {
                     excerpt(&original.content)
                 });
@@ -184,6 +184,12 @@ impl ChannelMessages {
 /// masked, at most 100 characters plus `…`, no cut mention token.
 pub fn excerpt(content: &str) -> String {
     cut(&fold(&mask_spoilers(content)))
+}
+
+/// [`excerpt`] of text without formatting (a poll's question, a line of
+/// the server's): only the cut is the same.
+pub fn plain_excerpt(content: &str) -> String {
+    cut(&fold(content))
 }
 
 /// Each `||…||` as `▒▒▒`; a `||` in a code block is code.

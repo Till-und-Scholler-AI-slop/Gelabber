@@ -90,6 +90,26 @@ pub fn format_when(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
+/// A DM row's time of its last message (GEL-279): "14:32" today,
+/// "Gestern", "12.11." earlier this year and "12.11.25" before it (in
+/// English "Yesterday", "12/11" and "12/11/25").
+pub fn format_list_time(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let (at, now) = (local(at), local(now));
+    if day_key(at) == day_key(now) {
+        return format_clock_local(at);
+    }
+    if day_key(at) == day_key(now - chrono::Duration::days(1)) {
+        return texts::day_yesterday().into();
+    }
+    let (day, month, year) = (at.day(), at.month(), at.year() % 100);
+    match (gelabber_i18n::get(), at.year() == now.year()) {
+        (Locale::De, true) => format!("{day:02}.{month:02}."),
+        (Locale::De, false) => format!("{day:02}.{month:02}.{year:02}"),
+        (Locale::En, true) => format!("{day:02}/{month:02}"),
+        (Locale::En, false) => format!("{day:02}/{month:02}/{year:02}"),
+    }
+}
+
 fn format_clock_local(at: DateTime<Local>) -> String {
     intl::format_time(&fields(at))
 }
@@ -243,6 +263,32 @@ mod tests {
             .with_timezone(&Utc);
         assert_eq!(day_label(old, now), "Dienstag, 4. März 2025");
         assert_eq!(format_when(old, now), "04.03.2025, 08:00");
+    }
+
+    /// GEL-279: a DM row's time is short: the clock today, "Gestern", the
+    /// day this year, and with two digits of the year before it.
+    #[test]
+    fn a_dm_rows_time() {
+        let at = |y, m, d, h, min| {
+            Local
+                .with_ymd_and_hms(y, m, d, h, min, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let now = at(2026, 1, 1, 9, 0);
+        let time = |at| format_list_time(at, now);
+        {
+            let _german = gelabber_i18n::on_this_thread(Locale::De);
+            assert_eq!(time(at(2026, 1, 1, 0, 5)), "00:05");
+            // New Year's Eve is yesterday, though in the year before.
+            assert_eq!(time(at(2025, 12, 31, 23, 59)), "Gestern");
+            assert_eq!(time(at(2025, 12, 30, 14, 32)), "30.12.25");
+            let now = at(2026, 11, 20, 18, 0);
+            assert_eq!(format_list_time(at(2026, 11, 12, 8, 0), now), "12.11.");
+        }
+        let _english = gelabber_i18n::on_this_thread(Locale::En);
+        assert_eq!(time(at(2025, 12, 31, 23, 59)), "Yesterday");
+        assert_eq!(time(at(2025, 11, 12, 8, 0)), "12/11/25");
     }
 
     #[test]

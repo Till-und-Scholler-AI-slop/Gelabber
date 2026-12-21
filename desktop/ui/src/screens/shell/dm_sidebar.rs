@@ -1,9 +1,13 @@
 //! The DM sidebar for `/d` routes (components/DmSidebar.tsx,
 //! index.css `.dm-sidebar`): "Direktnachrichten" with "Neue Nachricht", then
-//! one 44px row per conversation in a 48px slot.
+//! one 44px row per conversation in a 48px slot: the name and the time of
+//! the last message, under them the message or the peer's status (GEL-279).
+
+use std::collections::HashMap;
 
 use egui::{Color32, Id, Rect, Ui, Vec2, pos2};
-use gelabber_i18n::{dms as dm_texts, friends, shell};
+use gelabber_client::{DirectMessage, LastMessage, LastMessageKind};
+use gelabber_i18n::{dms as dm_texts, friends, polls, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
@@ -12,11 +16,91 @@ use super::row_menu::{self, Owner};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::route::Route;
+use crate::screens::chat::mentions::{self, Channels};
+use crate::screens::chat::{markdown, time};
 use crate::text::{self, Block};
 use crate::theme::{Theme, mix};
 use crate::widgets::{Button, IconButton, TYPING_DOTS, count_badge, hairline_h, typing_dots};
 
 const SLOT: f32 = 48.0;
+/// The centres of a row's two lines from its centre: the name's line and
+/// the one under it. A row without a second line has its name in the
+/// middle; every row is 44px high either way.
+const FIRST_LINE: f32 = -9.0;
+const SECOND_LINE: f32 = 10.0;
+
+/// What a row shows under the name (GEL-279).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SecondLine {
+    /// The last message as one line of plain text; `own` when the user
+    /// wrote it ("Du: " before it).
+    Message {
+        own: bool,
+        text: String,
+    },
+    /// The peer's status text.
+    Status(String),
+    None,
+}
+
+impl SecondLine {
+    /// The line as the row shows it.
+    fn shown(&self) -> Option<String> {
+        match self {
+            Self::Message { own: true, text } => Some(dm_texts::preview_own(text)),
+            Self::Message { own: false, text } | Self::Status(text) => Some(text.clone()),
+            Self::None => None,
+        }
+    }
+}
+
+/// Who reads the list: the mentions of them read as their name.
+pub(crate) struct Reader<'a> {
+    pub id: Uuid,
+    pub name: &'a str,
+    pub channels: &'a Channels,
+}
+
+/// The second line of `dm`'s row: its last message while `preview` is on,
+/// else (or without one) the peer's status text, else nothing.
+pub(crate) fn second_line(dm: &DirectMessage, reader: &Reader, preview: bool) -> SecondLine {
+    let message = dm.last_message.as_ref().filter(|_| preview);
+    if let Some(last) = message
+        && let Some(text) = message_text(dm, last, reader)
+    {
+        let own = last.author_id == reader.id && last.kind != LastMessageKind::System;
+        return SecondLine::Message { own, text };
+    }
+    match dm.peer.status_text.as_deref().map(str::trim) {
+        Some(status) if !status.is_empty() => SecondLine::Status(status.to_owned()),
+        _ => SecondLine::None,
+    }
+}
+
+/// The excerpt as plain text with mentions as `@Name`, as a reply's header
+/// reads it; where it has no text, what the message is.
+fn message_text(dm: &DirectMessage, last: &LastMessage, reader: &Reader) -> Option<String> {
+    let excerpt = last.excerpt.as_str();
+    let text = match last.kind {
+        LastMessageKind::System => excerpt.to_owned(),
+        LastMessageKind::Poll if !excerpt.is_empty() => polls::summary(excerpt),
+        _ if !excerpt.is_empty() => {
+            let names = HashMap::from([
+                (reader.id.to_string(), reader.name.to_owned()),
+                (dm.peer.id.to_string(), dm.peer.shown_name().to_owned()),
+            ]);
+            mentions::readable(&markdown::plain_text(excerpt), &names, reader.channels)
+        }
+        LastMessageKind::Image => dm_texts::preview_image().to_owned(),
+        LastMessageKind::File => dm_texts::preview_file().to_owned(),
+        LastMessageKind::Gif => dm_texts::preview_gif().to_owned(),
+        LastMessageKind::Voice => dm_texts::preview_voice().to_owned(),
+        LastMessageKind::Poll => dm_texts::preview_poll().to_owned(),
+        LastMessageKind::Forward => dm_texts::preview_forward().to_owned(),
+        LastMessageKind::Text => String::new(),
+    };
+    Some(text).filter(|t| !t.trim().is_empty())
+}
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
     let theme = Theme::of(ui.ctx());
@@ -126,6 +210,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
         return;
     }
     let now = chrono::Utc::now();
+    let preview = crate::screens::settings::prefs::get(ui.ctx()).dm_preview;
+    let (me, channels) = app.client.with_state(|s| {
+        let me = s.me().map(|u| (u.id, u.name.clone()));
+        (me.unwrap_or_default(), mentions::known_channels(s))
+    });
+    let reader = Reader {
+        id: me.0,
+        name: &me.1,
+        channels: &channels,
+    };
     let content_h = 8.0 + SLOT * dms.len() as f32 + 12.0;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
@@ -239,26 +333,36 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 if !dm.peer.deleted {
                     common::presence_dot(ui.painter(), &theme, avatar, common::presence(presence));
                 }
+                let second = second_line(dm, &reader, preview).shown();
+                let first_y = row.center().y + if second.is_some() { FIRST_LINE } else { 0.0 };
                 let mut right = row.right() - 10.0;
+                // The time of the last message ends the name's line.
+                if let Some(last) = &dm.last_message {
+                    let when = time::format_list_time(last.created_at, now);
+                    let color = mix(under, c.muted, fade.into());
+                    let block = line(ui, &when, text::META, color, row.width() / 2.0);
+                    right -= block.width();
+                    paint_mid(ui.painter(), &block, right, first_y);
+                    right -= 8.0;
+                }
                 if badge.count > 0 {
                     let r = count_badge(
                         ui.painter(),
                         ui,
-                        pos2(right, row.center().y + 9.0),
+                        pos2(right, first_y + 9.0),
                         badge.count.min(u32::MAX as i64) as u32,
                         None,
                     );
                     right = r.left() - 10.0;
                 }
                 if let Some(tip) = &bell {
-                    right = common::row_bell(ui, ui.painter(), &response, tip, right) - 10.0;
+                    right =
+                        common::row_bell(ui, ui.painter(), &response, tip, right, first_y) - 10.0;
                 }
                 if drafts.contains(&dm.id) && !is_active {
                     // `.channel-row-draft` as in the channel list.
-                    let pencil = Rect::from_min_size(
-                        pos2(right - 13.0, row.center().y - 6.5),
-                        Vec2::splat(13.0),
-                    );
+                    let pencil =
+                        Rect::from_min_size(pos2(right - 13.0, first_y - 6.5), Vec2::splat(13.0));
                     crate::icons::paint(
                         ui.painter(),
                         crate::icons::Icon::Pencil,
@@ -274,7 +378,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 if let Some(style) = typing {
                     // `.dm-row-typing`: after the name (GEL-81).
                     let dots = Rect::from_min_size(
-                        pos2(right - TYPING_DOTS.x, row.center().y - TYPING_DOTS.y / 2.0),
+                        pos2(right - TYPING_DOTS.x, first_y - TYPING_DOTS.y / 2.0),
                         TYPING_DOTS,
                     );
                     typing_dots(ui, dots.left_center(), style, c.muted);
@@ -304,7 +408,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     mix(under, color, fade.into()),
                     right - left,
                 );
-                paint_mid(ui.painter(), &name, left, row.center().y);
+                paint_mid(ui.painter(), &name, left, first_y);
+                if let Some(said) = &second {
+                    // An unread row's line is as strong as its name.
+                    let color = if unread { c.text } else { c.muted };
+                    let color = mix(under, color, fade.into());
+                    let width = row.right() - 10.0 - left;
+                    let block = line(ui, said, text::META, color, width);
+                    let y = row.center().y + SECOND_LINE;
+                    paint_mid(ui.painter(), &block, left, y);
+                    let at =
+                        Rect::from_center_size(pos2(left + block.width() / 2.0, y), block.size());
+                    let mark = ui.interact(at, item.with("second"), egui::Sense::hover());
+                    crate::widgets::announce(&mark, egui::Role::Label, said);
+                }
                 common::focus_visible(ui, &response, row, theme.radius.md);
                 // `.sidebar-row-actions`: "…" over the row's end in its fill,
                 // only while in sight (hover, focus in the row, menu open).
@@ -432,6 +549,186 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::Queryable;
     use serde_json::json;
+
+    use super::{Reader, SecondLine, second_line};
+    use crate::screens::chat::mentions::Channels;
+
+    const ME: &str = "00000000-0000-4000-8000-000000000037";
+    const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+
+    /// Jonas's DM with `last` as its last message (or none) and `status` as
+    /// his status text.
+    fn jonas_dm(
+        last: Option<(&str, &str, &str)>,
+        status: Option<&str>,
+    ) -> gelabber_client::DirectMessage {
+        let mut dm = json!({
+            "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm",
+            "created_at": "2026-01-01T00:00:00Z",
+            "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+        });
+        if let Some(status) = status {
+            dm["peer"]["status_text"] = json!(status);
+        }
+        if let Some((author, kind, excerpt)) = last {
+            dm["last_message"] = json!({
+                "id": "00000000-0000-4000-8000-0000000000e1", "author_id": author,
+                "excerpt": excerpt, "kind": kind, "created_at": "2026-01-02T10:00:00Z"
+            });
+        }
+        serde_json::from_value(dm).unwrap()
+    }
+
+    fn line_of(dm: &gelabber_client::DirectMessage, preview: bool) -> SecondLine {
+        let channels = Channels::new();
+        let reader = Reader {
+            id: uuid::Uuid::parse_str(ME).unwrap(),
+            name: "Lena",
+            channels: &channels,
+        };
+        second_line(dm, &reader, preview)
+    }
+
+    fn message(own: bool, text: &str) -> SecondLine {
+        SecondLine::Message {
+            own,
+            text: text.into(),
+        }
+    }
+
+    /// GEL-279: the last message as plain text with mentions as names, the
+    /// user's own marked; without text, what it is.
+    #[test]
+    fn the_second_line_is_the_last_message() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let said = format!(
+            "Bis **morgen**, <@{ME}> und <@{JONAS}> und <@{}>",
+            uuid::Uuid::nil()
+        );
+        let dm = jonas_dm(Some((ME, "text", &said)), Some("im Urlaub"));
+        assert_eq!(
+            line_of(&dm, true),
+            message(true, "Bis morgen, @Lena und @Jonas und @Unbekannt")
+        );
+        assert_eq!(
+            line_of(&dm, true).shown().as_deref(),
+            Some("Du: Bis morgen, @Lena und @Jonas und @Unbekannt")
+        );
+        for (kind, word) in [
+            ("image", "Bild"),
+            ("file", "Datei"),
+            ("gif", "GIF"),
+            ("voice", "Sprachnachricht"),
+            ("poll", "Umfrage"),
+            ("forward", "Weitergeleitete Nachricht"),
+        ] {
+            let dm = jonas_dm(Some((JONAS, kind, "")), None);
+            assert_eq!(line_of(&dm, true), message(false, word), "{kind}");
+        }
+        // A picture with text shows the text.
+        let dm = jonas_dm(Some((JONAS, "image", "Schau mal")), None);
+        assert_eq!(line_of(&dm, true), message(false, "Schau mal"));
+        // A poll names its question, a server's line is nobody's own.
+        let dm = jonas_dm(Some((JONAS, "poll", "Pizza?")), None);
+        assert_eq!(line_of(&dm, true), message(false, "Umfrage: Pizza?"));
+        let dm = jonas_dm(Some((ME, "system", "Pizza? Ja")), None);
+        assert_eq!(line_of(&dm, true), message(false, "Pizza? Ja"));
+    }
+
+    /// Without a message, or with the preview switched off, the peer's
+    /// status shows; without either, nothing.
+    #[test]
+    fn otherwise_the_second_line_is_the_status() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let status = SecondLine::Status("im Urlaub".into());
+        let written = jonas_dm(Some((JONAS, "text", "Hallo")), Some("im Urlaub"));
+        assert_eq!(line_of(&written, false), status);
+        assert_eq!(line_of(&jonas_dm(None, Some("im Urlaub")), true), status);
+        assert_eq!(line_of(&jonas_dm(None, Some("  ")), true), SecondLine::None);
+        let empty = jonas_dm(Some((JONAS, "text", "")), None);
+        assert_eq!(line_of(&empty, true), SecondLine::None);
+        assert_eq!(line_of(&jonas_dm(None, None), true), SecondLine::None);
+        assert_eq!(SecondLine::None.shown(), None);
+    }
+
+    /// GEL-279: every row is as high as before, with a second line or
+    /// without; a new message brings its conversation to the top with its
+    /// text, the preview switched off leaves the status, and deleting the
+    /// last message reads the list again.
+    #[test]
+    fn rows_show_the_last_message_and_follow_new_ones() {
+        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
+        const KAI: &str = "00000000-0000-4000-8000-00000000007e";
+        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
+        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
+        const WITH_KAI: &str = "00000000-0000-4000-8000-0000000000d3";
+        const LAST: &str = "00000000-0000-4000-8000-0000000000e1";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-second-line");
+        let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([
+                {"id": WITH_JONAS, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+                 "last_message": {"id": LAST, "author_id": ME, "excerpt": "Bis **morgen**",
+                                  "kind": "text", "created_at": "2026-01-02T10:00:00Z"}},
+                {"id": WITH_MARA, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": MARA, "name": "Mara", "avatar_url": null,
+                          "status_text": "im Urlaub"}},
+                {"id": WITH_KAI, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": KAI, "name": "Kai", "avatar_url": null}},
+            ]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the conversations' topics", |_| {
+            [WITH_JONAS, WITH_MARA, WITH_KAI]
+                .iter()
+                .all(|id| api.gateway.subscribed(id, Some(id)))
+        });
+        wait_for_label(&mut h, "Du: Bis morgen");
+        let row = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, name: &str| {
+            h.get_by_label(name).rect()
+        };
+        let (jonas, mara, kai) = (row(&h, "Jonas"), row(&h, "Mara"), row(&h, "Kai"));
+        assert!(h.query_by_label("im Urlaub").is_some());
+        for r in [jonas, mara, kai] {
+            assert_eq!(r.height(), 44.0, "{r:?}");
+        }
+        assert_eq!(
+            (mara.top() - jonas.top(), kai.top() - mara.top()),
+            (48.0, 48.0)
+        );
+        assert!(jonas.contains_rect(h.get_by_label("Du: Bis morgen").rect()));
+
+        api.gateway.push(json!({
+            "op": "e", "t": "c", "s": WITH_KAI, "c": WITH_KAI, "n": 1, "ep": crate::app::testkit::EPOCH,
+            "i": "00000000-0000-4000-8000-0000000000e2", "r": 1,
+            "d": {"id": "00000000-0000-4000-8000-0000000000e2", "channel_id": WITH_KAI,
+                  "author": {"id": KAI, "name": "Kai", "avatar_url": null},
+                  "content": "Hallo <@00000000-0000-4000-8000-000000000037>",
+                  "created_at": "2026-01-03T10:00:00Z", "edited_at": null,
+                  "revision": 1, "created_order": 1}
+        }));
+        wait_for_label(&mut h, "Hallo @Lena");
+        h.run_steps(2);
+        assert_eq!(row(&h, "Kai"), jonas, "Kai's conversation on top");
+        assert_eq!(row(&h, "Jonas"), mara);
+
+        crate::screens::settings::prefs::update(&h.ctx, |p| p.dm_preview = false);
+        wait_for(&mut h, "the messages to go", |h| {
+            h.query_by_label("Hallo @Lena").is_none()
+                && h.query_by_label("Du: Bis morgen").is_none()
+        });
+        assert!(h.query_by_label("im Urlaub").is_some(), "the status stays");
+
+        let reads = || api.seen.lock().iter().filter(|r| *r == "GET /dms").count();
+        let before = reads();
+        api.gateway.push(json!({
+            "op": "e", "t": "d", "s": WITH_JONAS, "c": WITH_JONAS, "n": 1,
+            "ep": crate::app::testkit::EPOCH, "i": LAST
+        }));
+        wait_for(&mut h, "the list read again", |_| reads() > before);
+    }
 
     /// "Freunde" and "Anfragen" as the web draws them (friends.css
     /// `.dm-nav`, index.css `.dm-row`): 44px rows 2px apart under 8px, 4px
