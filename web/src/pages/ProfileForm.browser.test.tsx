@@ -232,6 +232,10 @@ describe("profile settings", () => {
       page.getByLabelText("Bannerbild auswählen"),
       await picture(900, 1200),
     );
+    // The dialog opens once the picture is decoded; Enter before is lost.
+    await expect
+      .element(cropDialog.getByRole("group", { name: "Bildausschnitt" }))
+      .toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(form.getByText("Banner gespeichert.")).toBeVisible();
     expect(await sizeOf(vi.mocked(uploadBanner).mock.calls[0]![0])).toEqual([
