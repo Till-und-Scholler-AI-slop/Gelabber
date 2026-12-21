@@ -609,7 +609,7 @@ Form (`.settings-form`, gap 20). One rule for images: uploading or removing the 
 6. fieldset **"Avatar-Rahmen"**: grid `repeat(auto-fill, minmax(76px,1fr))` gap 8; option: column centre gap 8, padding 12/6/8, border 1 border, radius 7, 12px; avatar md 36 with the decoration; label **"Keiner"**, **"Ring"**, **"Leuchten"**, **"Regenbogen"**, **"Sterne"**; hover bg hover; checked border accent + 1px accent ring.
 7. Field **"Pronomen"** (max 40, placeholder "z. B. sie/ihr").
 8. Field **"Status"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
-9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 300 Zeichen" (190 against a v0.28 server) (12px/1.4 muted; danger colour when over) (`ProfileForm.tsx`).
+9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then a row with the counter "{n} / 300 Zeichen" (190 against a v0.28 server) (12px/1.4 muted; danger colour when over) and at its end the 32px icon button "Emoji einfügen", which opens the emoji picker with the standard emoji only; a pick replaces the selection or goes in at the caret, and Shift keeps the picker open (GEL-87) (`ProfileForm.tsx`).
 10. FormError.
 11. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
 Leaving the area while dirty → confirm (§2.2).

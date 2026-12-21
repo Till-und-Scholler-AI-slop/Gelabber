@@ -16,10 +16,10 @@ mod details;
 mod dm_note;
 mod draft_field;
 mod draft_look;
-mod emoji;
+pub(crate) mod emoji;
 pub(crate) mod emoji_codes;
 mod emoji_tone;
-mod emoji_usage;
+pub(crate) mod emoji_usage;
 mod field_menu;
 mod file_chips;
 mod files;
@@ -92,6 +92,7 @@ use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
+pub(crate) use actions::open_message_link;
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
 pub(crate) use composer::edit_id as composer_field;

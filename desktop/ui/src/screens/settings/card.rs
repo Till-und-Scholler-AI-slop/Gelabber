@@ -2,6 +2,8 @@
 //! (components/ProfileCard.tsx, profileCard.css) with the avatar
 //! decorations of index.css (`.gel-deco-*`), for member dialogs too.
 
+use std::collections::HashSet;
+
 use egui::{
     Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
@@ -18,8 +20,12 @@ use crate::icons::Icon;
 use crate::images::{ImageState, Images};
 use crate::rules::{Failure, FormErrors, field_message, validate_name};
 use crate::screens::auth::form_error;
+use crate::screens::chat::content::{self, ContentAction, Laid};
+use crate::screens::chat::emoji::{self, PickerEvent};
+use crate::screens::chat::emoji_usage;
+use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, hex, mix};
+use crate::theme::{Theme, control, corner, hex, mix};
 use crate::username;
 use crate::widgets::crop::CropTarget;
 use crate::widgets::field::layout_unit;
@@ -27,7 +33,10 @@ use crate::widgets::{
     Avatar, AvatarSize, Button, IconButton, InlineStatus, Presence, StatusTone, TextField, eased,
 };
 
-pub const BIO_MAX: usize = 190;
+/// "Über mich": 300 characters, counted as typed with their marks.
+pub const BIO_MAX: usize = 300;
+/// What a v0.28 server takes (remove in v0.30).
+const BIO_MAX_V028: usize = 190;
 pub const PRONOUNS_MAX: usize = 40;
 pub const STATUS_TEXT_MAX: usize = 80;
 pub const DECORATIONS: [&str; 4] = ["ring", "glow", "rainbow", "stars"];
@@ -84,23 +93,61 @@ const ABOUT_HEAD: TextStyle = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11
 const ABOUT: TextStyle = TextStyle::new(14.0, 400.0, 1.45);
 
 pub struct PaintedCard {
-    pub height: f32,
     /// The line "@lena" under the name.
     pub username: Option<Rect>,
     /// The line "Deaktiviert", for a deactivated account.
     pub deactivated: Option<Rect>,
+    /// What a click in "About me" asked for.
+    pub bio: Option<BioClick>,
 }
 
-/// Paints the card `width` wide with its top-left at `min`. `presence`
-/// adds the dot and the presence line.
-pub fn paint_card(
-    ui: &Ui,
-    images: &Images,
-    min: Pos2,
-    width: f32,
-    person: &CardPerson,
+/// A click in a card's "About me" (GEL-87): its links and spoilers are all
+/// it holds to click.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BioClick {
+    OpenLink(String),
+    RevealSpoiler(usize),
+}
+
+impl BioClick {
+    /// Opens the link as one in a message opens, or shows the spoiler from
+    /// now on: `revealed` is the card's.
+    pub fn apply(self, ctx: &egui::Context, app: &mut AppCtx, revealed: &mut HashSet<usize>) {
+        match self {
+            Self::OpenLink(href) => crate::screens::chat::open_message_link(ctx, app, &href),
+            Self::RevealSpoiler(n) => {
+                revealed.insert(n);
+            }
+        }
+    }
+}
+
+/// A card laid out `width` wide, ready to paint; `height` is all of it.
+pub struct LaidCard<'a> {
+    person: &'a CardPerson,
     presence: Option<Presence>,
-) -> PaintedCard {
+    width: f32,
+    pub height: f32,
+    name: Block,
+    /// The lines under the name, each with its top below the name's.
+    lines: Vec<(Block, f32)>,
+    /// The name and its lines.
+    head_h: f32,
+    username: Option<Rect>,
+    deactivated: Option<Rect>,
+    status: Option<Block>,
+    about: Option<Laid>,
+}
+
+/// Lays out the card `width` wide. `presence` adds the dot and the presence
+/// line; `revealed` are the spoilers of "About me" clicked open.
+pub fn lay_card<'a>(
+    ui: &Ui,
+    width: f32,
+    person: &'a CardPerson,
+    presence: Option<Presence>,
+    revealed: &HashSet<usize>,
+) -> LaidCard<'a> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let inner_w = width - 2.0 - 36.0;
@@ -147,108 +194,155 @@ pub fn paint_card(
     }
     let status = nonempty(&person.status_text)
         .map(|t| Block::wrapped(ui, &t, STATUS, c.text, inner_w - 3.0 - 20.0));
-    let about = nonempty(&person.bio).map(|t| Block::wrapped(ui, &t, ABOUT, c.text, inner_w));
+    // A profile is no server: spoilers show at once only for "always".
+    let spoilers_shown = super::prefs::get(ui.ctx()).spoilers.shown(false);
+    let about = nonempty(&person.bio)
+        .map(|t| content::layout_profile(ui, &t, inner_w, ABOUT, c.text, revealed, spoilers_shown));
     let status_h = status.as_ref().map_or(0.0, |b| 12.0 + 16.0 + b.height());
     let about_h = about
         .as_ref()
-        .map_or(0.0, |b| 12.0 + ABOUT_HEAD.line_px() + 4.0 + b.height());
-    let height = 1.0 + 96.0 + 46.0 + h + status_h + about_h + 18.0 + 1.0;
-    let rect = Rect::from_min_size(min, vec2(width, height));
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        corner(14.0),
-        c.panel,
-        Stroke::NONE,
-        StrokeKind::Inside,
-    );
-    // Banner: the image, else banner colour, else accent, else the mix.
-    let banner = Rect::from_min_size(rect.min, vec2(width, 1.0 + 96.0));
-    let accent = safe_color(person.accent_color.as_deref());
-    let fill = safe_color(person.banner_color.as_deref())
-        .or(accent)
-        .unwrap_or_else(|| mix(c.panel, c.accent, 0.65));
-    let banner_radius = egui::CornerRadius {
-        nw: 14,
-        ne: 14,
-        sw: 0,
-        se: 0,
-    };
-    let texture = person
-        .banner_url
-        .as_deref()
-        .filter(|u| uploaded(u.trim(), "/api/banners/"))
-        .and_then(|u| match images.get(ui.ctx(), u.trim()) {
-            ImageState::Ready(t) => Some(t),
-            _ => None,
-        });
-    match texture {
-        Some(t) => {
-            let uv = crate::images::cover_uv(t.resolution_vec2(), banner.size());
-            painter.add(
-                egui::epaint::RectShape::filled(banner, banner_radius, Color32::WHITE)
-                    .with_texture(t.id(), uv),
-            );
-        }
-        None => {
-            painter.rect_filled(banner, banner_radius, fill);
-        }
-    }
-    painter.rect_stroke(
-        rect,
-        corner(14.0),
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    // Avatar: a 72px panel disc at (18, 60) holding the 64px avatar.
-    let disc = Rect::from_min_size(
-        pos2(rect.left() + 1.0 + 18.0, rect.top() + 1.0 + 60.0),
-        vec2(72.0, 72.0),
-    );
-    painter.circle_filled(disc.center(), 36.0, c.panel);
-    let av = disc.shrink(4.0);
-    paint_decorated(
-        ui,
-        images,
-        av,
-        &person.name,
-        person.avatar_url.as_deref(),
-        person.avatar_decoration.as_deref(),
-        accent,
-        c.panel,
+        .map_or(0.0, |b| 12.0 + ABOUT_HEAD.line_px() + 4.0 + b.height);
+    LaidCard {
+        person,
         presence,
-    );
-    let x = rect.left() + 1.0 + 18.0;
-    let mut y = rect.top() + 1.0 + 96.0 + 46.0;
-    let username = username.map(|line| line.translate(vec2(x, y)));
-    let deactivated = deactivated.map(|line| line.translate(vec2(x, y)));
-    name.paint(painter, pos2(x, y));
-    for (b, dy) in &lines {
-        b.paint(painter, pos2(x, y + dy));
-    }
-    y += h;
-    if let Some(b) = status {
-        y += 12.0;
-        let box_rect = Rect::from_min_size(pos2(x, y), vec2(inner_w, 16.0 + b.height()));
-        painter.rect_filled(box_rect, corner(8.0), c.surface);
-        let bar = Rect::from_min_max(box_rect.min, pos2(box_rect.left() + 3.0, box_rect.bottom()));
-        painter
-            .with_clip_rect(bar)
-            .rect_filled(box_rect, corner(8.0), accent.unwrap_or(c.accent));
-        b.paint(painter, pos2(x + 13.0, y + 8.0));
-        y += box_rect.height();
-    }
-    if let Some(b) = about {
-        y += 12.0;
-        Block::single(ui, &texts::card_bio().to_uppercase(), ABOUT_HEAD, c.muted)
-            .paint(painter, pos2(x, y));
-        y += ABOUT_HEAD.line_px() + 4.0;
-        b.paint(painter, pos2(x, y));
-    }
-    PaintedCard {
-        height,
+        width,
+        height: 1.0 + 96.0 + 46.0 + h + status_h + about_h + 18.0 + 1.0,
+        name,
+        lines,
+        head_h: h,
         username,
         deactivated,
+        status,
+        about,
+    }
+}
+
+impl LaidCard<'_> {
+    /// Paints the card with its top-left at `min`; "About me" is selectable
+    /// and its links and spoilers take clicks.
+    pub fn paint(self, ui: &mut Ui, images: &Images, min: Pos2) -> PaintedCard {
+        let Self {
+            person,
+            presence,
+            width,
+            height,
+            name,
+            lines,
+            head_h,
+            username,
+            deactivated,
+            status,
+            about,
+        } = self;
+        let theme = Theme::of(ui.ctx());
+        let c = &theme.c;
+        let inner_w = width - 2.0 - 36.0;
+        let rect = Rect::from_min_size(min, vec2(width, height));
+        let painter = ui.painter().clone();
+        painter.rect(
+            rect,
+            corner(14.0),
+            c.panel,
+            Stroke::NONE,
+            StrokeKind::Inside,
+        );
+        // Banner: the image, else banner colour, else accent, else the mix.
+        let banner = Rect::from_min_size(rect.min, vec2(width, 1.0 + 96.0));
+        let accent = safe_color(person.accent_color.as_deref());
+        let fill = safe_color(person.banner_color.as_deref())
+            .or(accent)
+            .unwrap_or_else(|| mix(c.panel, c.accent, 0.65));
+        let banner_radius = egui::CornerRadius {
+            nw: 14,
+            ne: 14,
+            sw: 0,
+            se: 0,
+        };
+        let texture = person
+            .banner_url
+            .as_deref()
+            .filter(|u| uploaded(u.trim(), "/api/banners/"))
+            .and_then(|u| match images.get(ui.ctx(), u.trim()) {
+                ImageState::Ready(t) => Some(t),
+                _ => None,
+            });
+        match texture {
+            Some(t) => {
+                let uv = crate::images::cover_uv(t.resolution_vec2(), banner.size());
+                painter.add(
+                    egui::epaint::RectShape::filled(banner, banner_radius, Color32::WHITE)
+                        .with_texture(t.id(), uv),
+                );
+            }
+            None => {
+                painter.rect_filled(banner, banner_radius, fill);
+            }
+        }
+        painter.rect_stroke(
+            rect,
+            corner(14.0),
+            Stroke::new(1.0, c.border),
+            StrokeKind::Inside,
+        );
+        // Avatar: a 72px panel disc at (18, 60) holding the 64px avatar.
+        let disc = Rect::from_min_size(
+            pos2(rect.left() + 1.0 + 18.0, rect.top() + 1.0 + 60.0),
+            vec2(72.0, 72.0),
+        );
+        painter.circle_filled(disc.center(), 36.0, c.panel);
+        let av = disc.shrink(4.0);
+        paint_decorated(
+            ui,
+            images,
+            av,
+            &person.name,
+            person.avatar_url.as_deref(),
+            person.avatar_decoration.as_deref(),
+            accent,
+            c.panel,
+            presence,
+        );
+        let x = rect.left() + 1.0 + 18.0;
+        let mut y = rect.top() + 1.0 + 96.0 + 46.0;
+        let username = username.map(|line| line.translate(vec2(x, y)));
+        let deactivated = deactivated.map(|line| line.translate(vec2(x, y)));
+        name.paint(&painter, pos2(x, y));
+        for (b, dy) in &lines {
+            b.paint(&painter, pos2(x, y + dy));
+        }
+        y += head_h;
+        if let Some(b) = status {
+            y += 12.0;
+            let box_rect = Rect::from_min_size(pos2(x, y), vec2(inner_w, 16.0 + b.height()));
+            painter.rect_filled(box_rect, corner(8.0), c.surface);
+            let bar =
+                Rect::from_min_max(box_rect.min, pos2(box_rect.left() + 3.0, box_rect.bottom()));
+            painter.with_clip_rect(bar).rect_filled(
+                box_rect,
+                corner(8.0),
+                accent.unwrap_or(c.accent),
+            );
+            b.paint(&painter, pos2(x + 13.0, y + 8.0));
+            y += box_rect.height();
+        }
+        let mut bio = None;
+        if let Some(laid) = about {
+            y += 12.0;
+            Block::single(ui, &texts::card_bio().to_uppercase(), ABOUT_HEAD, c.muted)
+                .paint(&painter, pos2(x, y));
+            y += ABOUT_HEAD.line_px() + 4.0;
+            let id = ui.scope_id().with("card-bio");
+            bio = match laid.paint(ui, pos2(x, y), id, true, None).action {
+                Some(ContentAction::OpenLink(href)) => Some(BioClick::OpenLink(href)),
+                Some(ContentAction::RevealSpoiler(n)) => Some(BioClick::RevealSpoiler(n)),
+                _ => None,
+            };
+        }
+        PaintedCard {
+            username,
+            deactivated,
+            bio,
+        }
     }
 }
 
@@ -425,7 +519,7 @@ impl Form {
         }
     }
 
-    fn validate(&self) -> Vec<(&'static str, String)> {
+    fn validate(&self, bio_max: usize) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
         let text = |raw: &str, max: usize, multiline: bool| -> Option<&'static str> {
             let v = raw.replace("\r\n", "\n");
@@ -444,7 +538,7 @@ impl Form {
             ("name", validate_name(&self.name)),
             ("username", username::validate(&self.username)),
             ("avatar_url", validate_avatar_url(&self.avatar_url)),
-            ("bio", text(&self.bio, BIO_MAX, true)),
+            ("bio", text(&self.bio, bio_max, true)),
             ("pronouns", text(&self.pronouns, PRONOUNS_MAX, false)),
             (
                 "status_text",
@@ -458,6 +552,17 @@ impl Form {
             }
         }
         out
+    }
+}
+
+/// What the server that named `version` takes in "Über mich": a v0.28
+/// server 190 characters (remove in v0.30), any other or one that named
+/// none [`BIO_MAX`].
+fn bio_max(version: Option<&str>) -> usize {
+    use gelabber_client::version::at_least;
+    match version {
+        Some(v) if at_least(v, 0, 28) && !at_least(v, 0, 29) => BIO_MAX_V028,
+        _ => BIO_MAX,
     }
 }
 
@@ -529,8 +634,13 @@ pub struct CardState {
     image: Option<(Image, ImageFlow)>,
     /// Which colour picker is open.
     picker: Option<&'static str>,
-    /// The preview's height last frame, for its sticky stop.
-    card_h: f32,
+    /// The spoilers of the preview's "About me" clicked open; a change to
+    /// the text hides them again.
+    revealed: HashSet<usize>,
+    /// The emoji picker of "Über mich".
+    emoji: Option<emoji::PickerState>,
+    /// "Über mich" takes the keyboard back when it is drawn next.
+    focus_bio: bool,
     /// The link field as typed 400 ms ago, for the previews.
     settled_url: Option<String>,
     typed_at: f64,
@@ -654,6 +764,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         || op_pending(app, "banner");
     let patch = form.patch(&user);
     let dirty = !is_empty_patch(&patch);
+    let bio_max = bio_max(app.client.http().server_version().as_deref());
     s.dirty = dirty;
 
     // The previews trail typing so a half-typed link is not fetched; an
@@ -1012,24 +1123,71 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         controls::paint(ui, ui.cursor().min, texts::card_bio(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         let len = form.bio.replace("\r\n", "\n").trim().chars().count();
-        let invalid = s.errors.field("bio").is_some() || len > BIO_MAX;
-        if controls::textarea(ui, "bio", texts::card_bio(), &mut form.bio, 100.0, invalid).changed()
-        {
-            s.saved = false;
-            s.errors.clear_field("bio");
+        let invalid = s.errors.field("bio").is_some() || len > bio_max;
+        let field = crate::widgets::field::field_id("bio");
+        let mut changed =
+            controls::textarea(ui, "bio", texts::card_bio(), &mut form.bio, 100.0, invalid)
+                .changed();
+        // After the field: a click elsewhere just took its focus away.
+        if std::mem::take(&mut s.focus_bio) {
+            ui.memory_mut(|m| m.request_focus(field));
         }
         if let Some(e) = s.errors.field("bio") {
             ui.add_space(6.0);
             controls::paragraph(ui, e, text::META, c.danger, form_w);
         }
         ui.add_space(6.0);
-        controls::paragraph(
+        // The count, and at the row's end the emoji button (GEL-87).
+        let row = Rect::from_min_size(ui.cursor().min, vec2(form_w, control::SM));
+        controls::paint(
             ui,
-            &texts::card_bio_count(len, BIO_MAX),
+            pos2(row.left(), row.center().y - text::META.line_px() / 2.0),
+            &texts::card_bio_count(len, bio_max),
             text::META,
-            if len > BIO_MAX { c.danger } else { c.muted },
-            form_w,
+            if len > bio_max { c.danger } else { c.muted },
         );
+        let label = gelabber_i18n::chat::composer_insert_emoji();
+        let button = IconButton::new(Icon::Smile, label)
+            .size(control::SM)
+            .icon_size(18.0)
+            .at(Rect::from_min_size(
+                pos2(row.right() - control::SM, row.top()),
+                vec2(control::SM, control::SM),
+            ));
+        if ui.add(button).clicked() {
+            s.emoji = Some(Default::default());
+        }
+        ui.advance_cursor_after_rect(row);
+        // Standard emoji only: a profile belongs to no server.
+        if let Some(picker) = &mut s.emoji {
+            let own = OwnEmoji {
+                list: &[],
+                images: app.images,
+            };
+            let ctx = ui.ctx().clone();
+            match emoji::show(&ctx, "bio", label, user.id, own, &[], picker) {
+                Some(PickerEvent::Picked { emoji, keep_open }) => {
+                    emoji_usage::record(&ctx, user.id, &emoji, emoji_usage::Use::Insert);
+                    insert_at_caret(&ctx, field, &mut form.bio, &emoji);
+                    changed = true;
+                    // With Shift the picker stays for the next one.
+                    if !keep_open {
+                        s.emoji = None;
+                        s.focus_bio = true;
+                    }
+                }
+                Some(PickerEvent::Closed) => {
+                    s.emoji = None;
+                    s.focus_bio = true;
+                }
+                None => {}
+            }
+        }
+        if changed {
+            s.saved = false;
+            s.errors.clear_field("bio");
+            s.revealed.clear();
+        }
         ui.add_space(20.0);
         form_error(ui, &s.errors);
 
@@ -1102,7 +1260,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     }
     if save_clicked && dirty && !busy {
         s.saved = false;
-        let fields = form.validate();
+        let fields = form.validate(bio_max);
         if fields.is_empty() {
             s.running = Some("save");
             app.client.update_profile(form.patch(&user));
@@ -1131,14 +1289,37 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         nickname: None,
     };
     let x = top.x + form_w + 40.0;
+    let card = lay_card(ui, 320.0, &person, None, &s.revealed);
     // Sticky inside the editor: it stops where the form ends.
     let y = top
         .y
         .max(viewport.top() + 24.0)
-        .min(form_bottom - s.card_h)
+        .min(form_bottom - card.height)
         .max(top.y);
-    s.card_h = paint_card(ui, app.images, pos2(x, y), 320.0, &person, None).height;
+    if let Some(click) = card.paint(ui, app.images, pos2(x, y)).bio {
+        click.apply(&ui.ctx().clone(), app, &mut s.revealed);
+    }
     s.form = Some(form);
+}
+
+/// Puts `emoji` into `text`, the field `field`'s, in place of what the
+/// field last had selected, or at its caret (its end if it had none); the
+/// caret goes behind it.
+fn insert_at_caret(ctx: &egui::Context, field: Id, text: &mut String, emoji: &str) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, field).unwrap_or_default();
+    let end = text.chars().count();
+    let (from, to) = state.cursor.char_range().map_or((end, end), |range| {
+        let [a, b] = [range.primary.index, range.secondary.index].map(usize::from);
+        (a.min(b).min(end), a.max(b).min(end))
+    });
+    let byte = |at: usize| text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
+    let range = byte(from)..byte(to);
+    text.replace_range(range, emoji);
+    let after = egui::text::CCursor::new(from + emoji.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(after)));
+    state.store(ctx, field);
 }
 
 /// `ColorField`: label, a 48×36 swatch that opens a picker, the value or
@@ -1460,6 +1641,195 @@ mod tests {
             _ => None,
         });
         (api, patches)
+    }
+
+    /// A card with `bio` as "About me", 320 wide at (10, 10), as the
+    /// dialogs paint it: what its clicks asked for and how tall it was.
+    #[derive(Default)]
+    struct Shown {
+        revealed: std::collections::HashSet<usize>,
+        opened: Vec<String>,
+        height: f32,
+    }
+
+    fn card(bio: &str, height: f32) -> egui_kittest::Harness<'static, Shown> {
+        use super::{BioClick, CardPerson, lay_card};
+        let person = CardPerson {
+            name: "Lena".into(),
+            username: Some("lena".into()),
+            bio: Some(bio.into()),
+            ..CardPerson::default()
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(340.0, height))
+            .build_ui_state(
+                move |ui, shown: &mut Shown| {
+                    crate::fonts::install(ui.ctx());
+                    crate::theme::ensure(ui.ctx());
+                    let laid = lay_card(ui, 320.0, &person, None, &shown.revealed);
+                    shown.height = laid.height;
+                    let images = crate::images::tests::none();
+                    match laid.paint(ui, images, egui::pos2(10.0, 10.0)).bio {
+                        Some(BioClick::OpenLink(href)) => shown.opened.push(href),
+                        Some(BioClick::RevealSpoiler(n)) => {
+                            shown.revealed.insert(n);
+                        }
+                        None => {}
+                    }
+                },
+                Shown::default(),
+            );
+        harness.run_steps(2);
+        harness
+    }
+
+    /// GEL-87: a link in "About me" is a link, and a click asks to open
+    /// its address, as one in a message does.
+    #[test]
+    fn a_link_in_about_me_opens_its_address() {
+        let mut harness = card("Mehr auf [meinem Blog](https://lena.example/blog).", 400.0);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Link, "meinem Blog")
+            .click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().opened, ["https://lena.example/blog"]);
+    }
+
+    /// GEL-87: "About me" takes inline formatting only; a heading, a list,
+    /// a mention and @everyone read as typed, and nothing in them is a link.
+    #[test]
+    fn about_me_keeps_headings_and_mentions_as_typed() {
+        let bio = "# Kopf\n- Liste\n<@00000000-0000-4000-8000-000000000038> und @everyone";
+        let harness = card(bio, 400.0);
+        harness.get_by_role_and_label(egui::accesskit::Role::Label, bio);
+        assert!(
+            harness
+                .query_all_by_role(egui::accesskit::Role::Link)
+                .next()
+                .is_none()
+        );
+    }
+
+    /// GEL-87: a spoiler in "About me" hides its text until a click.
+    #[test]
+    fn a_spoiler_in_about_me_shows_on_a_click() {
+        let mut harness = card("Lieblingsessen: ||Spinat||", 400.0);
+        assert!(harness.query_by_label_contains("Spinat").is_none());
+        harness.get_by_label("Spoiler anzeigen").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Spoiler anzeigen").is_none());
+        harness.get_by_label("Lieblingsessen: Spinat");
+    }
+
+    /// GEL-87: the tallest 300 characters, a line each for one letter, fit
+    /// in the card: it grows with them and cuts none off.
+    #[test]
+    fn three_hundred_characters_fit_in_the_card() {
+        let bio = format!("{}ab", "a\n".repeat(149));
+        assert_eq!(bio.chars().count(), super::BIO_MAX);
+        let harness = card(&bio, 3600.0);
+        let text = harness
+            .get_by_role_and_label(egui::accesskit::Role::Label, &bio)
+            .rect();
+        let line = super::ABOUT.line_px();
+        assert!(text.height() >= 150.0 * line - 0.5, "{text:?}");
+        let card_bottom = 10.0 + harness.state().height;
+        // Below the text: the card's 18px padding and its border.
+        assert!(
+            (card_bottom - 19.0 - text.max.y).abs() < 0.5,
+            "{text:?} in a card to {card_bottom}"
+        );
+    }
+
+    /// GEL-87: a v0.28 server takes 190 characters in "About me", any later
+    /// one, or one that named no version, 300 (remove in v0.30).
+    #[test]
+    fn a_v028_server_takes_190_characters_in_about_me() {
+        for (version, max) in [
+            (Some("0.28.2"), 190),
+            (Some("v0.28.0-rc.1"), 190),
+            (Some("0.29.0"), 300),
+            (Some("0.30.1"), 300),
+            (None, 300),
+        ] {
+            assert_eq!(super::bio_max(version), max, "{version:?}");
+        }
+    }
+
+    /// The multi-line field labelled `label`, and its text.
+    fn area_text(harness: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> String {
+        harness
+            .query_all_by_label(label)
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::MultilineTextInput)
+            .and_then(|n| n.accesskit_node().value())
+            .unwrap_or_default()
+    }
+
+    /// GEL-87: 300 characters, the formatting marks counted, save.
+    #[test]
+    fn about_me_saves_three_hundred_characters() {
+        let _config = TempConfig::new("profile-bio-300");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Über mich").is_some()
+        });
+        let bio = format!("**{}**", "a".repeat(296));
+        harness
+            .query_all_by_label("Über mich")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::MultilineTextInput)
+            .expect("the field")
+            .focus();
+        harness.step();
+        harness.event(egui::Event::Text(bio.clone()));
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(*patches.lock(), vec![serde_json::json!({ "bio": bio })]);
+    }
+
+    /// GEL-87: the emoji button beside "About me" puts the emoji where the
+    /// caret was, and the caret goes on behind it.
+    #[test]
+    fn the_emoji_button_inserts_at_the_caret() {
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("profile-bio-emoji");
+        let (api, _) = profile_api(serde_json::json!({ "bio": "Hallo Welt" }));
+        let mut harness = launcher(&api, "/settings/profile");
+        // The whole page in the window.
+        harness.set_size(egui::vec2(1280.0, 1600.0));
+        wait_for(&mut harness, "the bio", |h| {
+            area_text(h, "Über mich") == "Hallo Welt"
+        });
+        harness
+            .query_all_by_label("Über mich")
+            .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
+            .expect("the field")
+            .focus();
+        harness.step();
+        harness.key_press(egui::Key::End);
+        for _ in 0..4 {
+            harness.key_press(egui::Key::ArrowLeft);
+        }
+        harness.step();
+        crate::app::testkit::click_role(&mut harness, Role::Button, "Emoji einfügen");
+        wait_for(&mut harness, "the picker", |h| {
+            h.query_by_role_and_label(Role::Button, "grinsendes Gesicht")
+                .is_some()
+        });
+        crate::app::testkit::click_role(&mut harness, Role::Button, "grinsendes Gesicht");
+        wait_for(&mut harness, "the emoji", |h| {
+            area_text(h, "Über mich") == "Hallo 😀Welt"
+        });
+        wait_for(&mut harness, "the field to take the keyboard back", |h| {
+            crate::app::testkit::focused_label(h).as_deref() == Some("Über mich")
+        });
+        harness.event(egui::Event::Text("!".into()));
+        wait_for(&mut harness, "typed behind it", |h| {
+            area_text(h, "Über mich") == "Hallo 😀!Welt"
+        });
     }
 
     /// "Profilkarte" became part of "Profil" (GEL-101): its old address

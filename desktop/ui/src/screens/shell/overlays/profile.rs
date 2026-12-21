@@ -6,6 +6,8 @@
 //! moderators the collapsed "Moderation" with kick and ban
 //! (MemberActions.tsx, memberActions.css), both asked first.
 
+use std::collections::HashSet;
+
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::store::PersonCall;
@@ -18,7 +20,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
-use crate::screens::settings::card::{CardPerson, paint_card};
+use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::{hint, session, volume};
@@ -39,6 +41,8 @@ pub struct MemberDialog {
     /// Server settings › Mitglieder; the dialog's own, so the settings
     /// page's state is left alone.
     roles: Box<Roles>,
+    /// The spoilers of the card's "About me" clicked open.
+    revealed: HashSet<usize>,
 }
 
 impl MemberDialog {
@@ -50,6 +54,7 @@ impl MemberDialog {
             opening: false,
             requested: false,
             roles: Box::default(),
+            revealed: HashSet::new(),
         }
     }
 
@@ -61,6 +66,8 @@ impl MemberDialog {
 pub struct UserDialog {
     user: Uuid,
     requested: bool,
+    /// As [`MemberDialog`]'s.
+    revealed: HashSet<usize>,
 }
 
 impl UserDialog {
@@ -68,6 +75,7 @@ impl UserDialog {
         Self {
             user,
             requested: false,
+            revealed: HashSet::new(),
         }
     }
 }
@@ -114,22 +122,22 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
 }
 
 /// The card as a block in the dialog body; "Benutzernamen kopieren" sits
-/// behind its username.
-fn card(ui: &mut Ui, app: &mut AppCtx, person: &CardPerson, presence: Presence) {
+/// behind its username. `revealed`: the spoilers of its "About me" clicked
+/// open.
+fn card(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    person: &CardPerson,
+    presence: Presence,
+    revealed: &mut HashSet<usize>,
+) {
     let width = ui.available_width();
-    let min = ui.cursor().min;
-    // Measured on a throwaway pass, then painted where the space is taken.
-    let height = paint_card(
-        &ui.new_child(egui::UiBuilder::new().invisible()),
-        app.images,
-        min,
-        width,
-        person,
-        Some(presence),
-    )
-    .height;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let painted = paint_card(ui, app.images, rect.min, width, person, Some(presence));
+    let laid = lay_card(ui, width, person, Some(presence), revealed);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, laid.height), Sense::hover());
+    let painted = laid.paint(ui, app.images, rect.min);
+    if let Some(click) = painted.bio {
+        click.apply(&ui.ctx().clone(), app, revealed);
+    }
     if let Some(line) = painted.deactivated {
         let read = ui.interact(line, ui.scope_id().with("card-deactivated"), Sense::hover());
         crate::widgets::announce(&read, egui::Role::Label, members::deactivated());
@@ -698,7 +706,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 22.0;
-            card(ui, app, &data.person, data.presence);
+            card(ui, app, &data.person, data.presence, &mut d.revealed);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
                 detail_row(ui, members::profile_server(), &data.server_name);
@@ -1031,18 +1039,18 @@ struct Pressed {
 
 /// The card, "Erneut versuchen" once the profile failed, the voice place
 /// and the actions; `close`: with the dialog's "Schließen". `first`: the
-/// frame the dialog opened in.
+/// frame the dialog opened in. `revealed`: the card's.
 fn user_body(
     ui: &mut Ui,
     app: &mut AppCtx,
     user: Uuid,
     body: &UserBody,
-    first: bool,
-    close: bool,
+    (first, close): (bool, bool),
+    revealed: &mut HashSet<usize>,
 ) -> Pressed {
     let mut pressed = Pressed::default();
     ui.spacing_mut().item_spacing.y = 22.0;
-    card(ui, app, &body.person, body.presence);
+    card(ui, app, &body.person, body.presence, revealed);
     if body.failed
         && ui
             .add(Button::new(gelabber_i18n::common::try_again()).small())
@@ -1093,7 +1101,7 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
     let mut pressed = Pressed::default();
     let output = Modal::new("user-profile", &title).show(
         &ctx,
-        |ui| pressed = user_body(ui, app, d.user, &body, first, true),
+        |ui| pressed = user_body(ui, app, d.user, &body, (first, true), &mut d.revealed),
         None,
     );
     if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
@@ -1175,6 +1183,12 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
         .data_mut(|d| d.remove_temp::<bool>(column_focus_id()))
         .unwrap_or(false);
     crate::app::focus_anchor(&child, column_focus_id().with("anchor"), list.min, take);
+    // The card's spoilers clicked open, kept while the column shows the person.
+    let revealed_id = egui::Id::unique(("gelabber-profile-column-bio", user));
+    let mut revealed: HashSet<usize> = ui
+        .ctx()
+        .data_mut(|d| d.get_temp(revealed_id))
+        .unwrap_or_default();
     let pressed = egui::ScrollArea::vertical()
         .id_salt(("profile-column", user))
         .max_height(list.height())
@@ -1184,11 +1198,12 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
                 .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    user_body(ui, app, user, &body, false, false)
+                    user_body(ui, app, user, &body, (false, false), &mut revealed)
                 })
                 .inner
         })
         .inner;
+    ui.ctx().data_mut(|d| d.insert_temp(revealed_id, revealed));
     if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
         entry::enter(ui.ctx(), app, way, place.server, place.channel, &[user]);
     }
@@ -1518,6 +1533,37 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    /// GEL-87: Jonas's "About me" holds a spoiler and a link. The spoiler
+    /// shows on a click, and the link asks before it leaves Gelabber, as
+    /// one in a message does.
+    #[test]
+    fn the_links_and_spoilers_of_about_me_work_in_the_profile() {
+        use crate::app::testkit::{click_role, wait_for_label};
+        let _config = TempConfig::new("member-profile-bio");
+        let base = jonas_route(false, Log::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            let mut reply = base(method, path, body)?;
+            if path == format!("/users/{JONAS}") {
+                reply.body["bio"] = "Koche ||Spinat||. Mehr: [Blog](https://jonas.example)".into();
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        wait_for(&mut harness, "his bio", |h| {
+            h.query_by_role_and_label(Role::Link, "Blog").is_some()
+        });
+        assert!(harness.query_by_label_contains("Spinat").is_none());
+        click_role(&mut harness, Role::Button, "Spoiler anzeigen");
+        wait_for(&mut harness, "the spoiler shown", |h| {
+            h.query_by_label_contains("Koche Spinat.").is_some()
+        });
+        click_role(&mut harness, Role::Link, "Blog");
+        wait_for_label(&mut harness, "Gelabber verlassen?");
     }
 
     /// A member without "Server verwalten" sees Jonas's roles but cannot
