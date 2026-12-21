@@ -27,6 +27,8 @@ export const members = defineCatalog(
     "card.about": "Über mich",
     "card.copyUsername": "Benutzernamen kopieren",
     "card.copyFailed": "Kopieren nicht möglich.",
+    "card.avatar.open": "Profilbild von {name} vergrößern",
+    "card.avatar.title": "Profilbild von {name}",
 
     "profile.title": "Profil von {name}",
     "profile.own": "Dein Profil",
@@ -102,6 +104,8 @@ export const members = defineCatalog(
     "card.about": "About me",
     "card.copyUsername": "Copy username",
     "card.copyFailed": "Could not copy.",
+    "card.avatar.open": "Enlarge {name}’s profile picture",
+    "card.avatar.title": "{name}’s profile picture",
 
     "profile.title": "{name}’s profile",
     "profile.own": "Your profile",

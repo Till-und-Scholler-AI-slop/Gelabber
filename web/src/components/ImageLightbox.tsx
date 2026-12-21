@@ -446,6 +446,9 @@ export function ImageLightbox({
       style={fading ? { opacity: fading } : undefined}
       onCancel={(event) => {
         event.preventDefault();
+        // React hands `cancel` on to the components around: a dialog the
+        // viewer opened from (a profile card, GEL-332) stays open.
+        event.stopPropagation();
         onClose();
       }}
       onKeyDown={(event) => {

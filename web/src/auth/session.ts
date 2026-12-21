@@ -1067,7 +1067,15 @@ export async function uploadBanner(image: Blob): Promise<User> {
   return uploadProfileImage("/me/banner", image);
 }
 
-async function uploadProfileImage(path: string, image: Blob): Promise<User> {
+/**
+ * Makes an earlier uploaded picture (`GET /api/me/avatars`) the current one
+ * again (GEL-332); the replaced upload takes its place in that list.
+ */
+export async function chooseRecentAvatar(file: string): Promise<User> {
+  return uploadProfileImage(`/me/avatar/${encodeURIComponent(file)}`);
+}
+
+async function uploadProfileImage(path: string, image?: Blob): Promise<User> {
   const stamp = takeStamp();
   const user = await api<unknown>(path, { method: "PUT", body: image }).then(
     (value) => whole(value, isUser, "account"),

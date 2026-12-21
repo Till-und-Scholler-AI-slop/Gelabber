@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import {
   useId,
@@ -33,14 +33,16 @@ import {
   validateProfileFields,
   type ProfileFields,
 } from "../auth/rules.ts";
+import { scopeGeneration } from "../auth/scope.ts";
 import {
+  chooseRecentAvatar,
   claimProfileWrite,
   updateProfile,
   uploadAvatar,
   uploadBanner,
   useProfileWrites,
 } from "../auth/session.ts";
-import type { AvatarDecoration, User } from "../auth/types.ts";
+import type { AvatarDecoration, ProfilePatch, User } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { normaliseUsername } from "../auth/username.ts";
 import { Avatar } from "../components/Avatar.tsx";
@@ -70,6 +72,12 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import {
+  recentAvatarsKey,
+  removeRecentAvatar,
+  useRecentAvatars,
+  type RecentAvatar,
+} from "../profile/queries.ts";
 
 /** What a color picker shows while no color is set. */
 const PICKER_DEFAULT = "#7c6cf2";
@@ -82,7 +90,9 @@ type Upload = { image: ImageBitmap; crop: CropRect; release: () => void };
  * pronouns, status text and "Über mich", next to a live preview of the card
  * others see. One rule for the images: uploading or removing the picture
  * (uploaded or a link) or the banner saves at once. Every text field,
- * the avatar link included, waits for the save bar.
+ * the avatar link included, waits for the save bar. Pictures replaced
+ * earlier (GEL-332) are listed under the picture: one click makes one
+ * current again.
  */
 export function ProfileForm({ user }: { user: User }) {
   const t = useT(settings);
@@ -100,6 +110,13 @@ export function ProfileForm({ user }: { user: User }) {
   const busy = useProfileWrites((state) => state.pending > 0);
   const dirty = Object.keys(profilePatch(form, user)).length > 0;
   const bioCountId = useId();
+  const recentId = useId();
+  const queryClient = useQueryClient();
+  const recentKey = recentAvatarsKey(user.id, scopeGeneration());
+  const recent = useRecentAvatars(user.id);
+  // Replacing the picture moves the old upload into the list.
+  const refreshRecent = () =>
+    void queryClient.invalidateQueries({ queryKey: recentKey });
   // Every settings area is its own page: leaving this one with unsaved
   // changes asks first, like the theme editor.
   useBlocker({
@@ -125,16 +142,23 @@ export function ProfileForm({ user }: { user: User }) {
   // Every write below holds the tab-wide profile write slot (claimed by the
   // handler, released when the write settles, even after an unmount).
   const mutation = useMutation({
-    mutationFn: async (release: () => void) => {
+    mutationFn: async ({
+      patch,
+      release,
+    }: {
+      patch: ProfilePatch;
+      release: () => void;
+    }) => {
       try {
-        return await updateProfile(profilePatch(form, user));
+        return await updateProfile(patch);
       } finally {
         release();
       }
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { patch }) => {
       setForm(profileFieldsOf(updated));
       setSaved(true);
+      if (patch.avatar_url !== undefined) refreshRecent();
     },
     onError: fromError,
   });
@@ -144,6 +168,15 @@ export function ProfileForm({ user }: { user: User }) {
   const avatarPicker = useRef<HTMLInputElement>(null);
   // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
   const [avatarImage, setAvatarImage] = useState<ImageBitmap | null>(null);
+  const avatarApplied = (updated: User) => {
+    setForm((current) => ({
+      ...current,
+      avatar_url: updated.avatar_url ?? "",
+    }));
+    clearField("avatar_url");
+    setAvatarSaved(true);
+    refreshRecent();
+  };
   const avatarUpload = useMutation({
     mutationFn: async ({ image, crop, release }: Upload) => {
       try {
@@ -153,14 +186,7 @@ export function ProfileForm({ user }: { user: User }) {
         release();
       }
     },
-    onSuccess: (updated) => {
-      setForm((current) => ({
-        ...current,
-        avatar_url: updated.avatar_url ?? "",
-      }));
-      clearField("avatar_url");
-      setAvatarSaved(true);
-    },
+    onSuccess: avatarApplied,
     onError: (error) => {
       if (error instanceof AvatarImageError) {
         setFields({ avatar_url: avatarImageMessage(error) });
@@ -192,6 +218,44 @@ export function ProfileForm({ user }: { user: User }) {
     },
     onError: fromError,
   });
+  const recentChoice = useMutation({
+    mutationFn: async ({
+      file,
+      release,
+    }: {
+      file: string;
+      release: () => void;
+    }) => {
+      try {
+        return await chooseRecentAvatar(file);
+      } finally {
+        release();
+      }
+    },
+    onSuccess: avatarApplied,
+    onError: (error) => {
+      fromError(error);
+      refreshRecent();
+    },
+  });
+  const recentRemoval = useMutation({
+    mutationFn: (file: string) => removeRecentAvatar(file),
+    onSuccess: (_done, file) => {
+      queryClient.setQueryData<RecentAvatar[]>(recentKey, (list) =>
+        list?.filter((item) => item.file !== file),
+      );
+    },
+    onError: (error) => {
+      fromError(error);
+      refreshRecent();
+    },
+  });
+  const onChooseRecent = (file: string) => {
+    const release = claimProfileWrite();
+    if (!release) return;
+    setAvatarSaved(false);
+    recentChoice.mutate({ file, release });
+  };
   const onPickAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -306,7 +370,7 @@ export function ProfileForm({ user }: { user: User }) {
       return;
     }
     const release = claimProfileWrite();
-    if (release) mutation.mutate(release);
+    if (release) mutation.mutate({ patch: profilePatch(form, user), release });
   };
 
   // The preview trails typing so the browser does not fetch every
@@ -440,6 +504,52 @@ export function ProfileForm({ user }: { user: User }) {
             onChange={(event) => void onPickAvatar(event)}
           />
         </div>
+        {recent.data && recent.data.length > 0 ? (
+          <div
+            className="ui-form-field"
+            role="group"
+            aria-labelledby={recentId}
+          >
+            <span id={recentId} className="ui-label">
+              {t("profile.recent")}
+            </span>
+            <ul className="settings-recent-avatars">
+              {recent.data.map((item) => (
+                <li key={item.file} className="settings-recent-avatar">
+                  <button
+                    type="button"
+                    className="settings-recent-avatar__use"
+                    aria-label={t("profile.recent.use")}
+                    disabled={busy || recentRemoval.isPending}
+                    onClick={() => onChooseRecent(item.file)}
+                  >
+                    <Avatar
+                      name={previewName}
+                      url={item.url}
+                      size="lg"
+                      decorative
+                    />
+                  </button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={t("profile.recent.remove")}
+                    disabled={busy || recentRemoval.isPending}
+                    pending={
+                      recentRemoval.isPending &&
+                      recentRemoval.variables === item.file
+                    }
+                    pendingLabel={t("profile.removing")}
+                    onClick={() => recentRemoval.mutate(item.file)}
+                  >
+                    {tc("remove")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <p className="ui-hint">{t("profile.recent.private")}</p>
+          </div>
+        ) : null}
         <Field
           id="avatar_url"
           label={t("profile.avatarUrl")}

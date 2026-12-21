@@ -1,6 +1,6 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
+import { cleanup, render } from "vitest-browser-react";
 
 import { useConfirm } from "./confirm.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
@@ -10,6 +10,8 @@ const clipboard = vi.hoisted(() => ({
 }));
 vi.mock("../servers/clipboard.ts", () => clipboard);
 
+import "./chat.css";
+import { Modal } from "./Modal.tsx";
 import { ProfileCardView } from "./ProfileCard.tsx";
 
 // GEL-269
@@ -72,4 +74,82 @@ it("asks before a link in Über mich opens another site", async () => {
     "noopener,noreferrer",
   );
   open.mockRestore();
+});
+
+// GEL-332
+describe("the picture on a profile card", () => {
+  const UPLOADED =
+    "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  const enlarge = page.getByRole("button", {
+    name: "Profilbild von Lena vergrößern",
+  });
+
+  // A closed viewer takes its history entry back a moment later, which
+  // would close the next test's.
+  afterEach(async () => {
+    await cleanup();
+    await vi.waitFor(() => expect(history.state?.lightbox).toBeFalsy());
+  });
+
+  it("opens an uploaded picture at its stored size; Esc goes back to it", async () => {
+    await render(
+      <ProfileCardView
+        person={{ name: "Lena", avatar_url: UPLOADED }}
+        presence="o"
+      />,
+    );
+    await enlarge.click();
+    const viewer = page.getByRole("dialog", { name: "Profilbild von Lena" });
+    await expect.element(viewer).toBeVisible();
+    await expect
+      .element(viewer.getByRole("img", { name: "Profilbild von Lena" }))
+      .toHaveStyle({ width: "256px", height: "256px" });
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(viewer).not.toBeInTheDocument();
+    await expect.element(enlarge).toHaveFocus();
+  });
+
+  it("closes only the viewer on Esc inside a profile dialog", async () => {
+    const onClose = vi.fn();
+    await render(
+      <Modal open title="Lena" onClose={onClose}>
+        <ProfileCardView person={{ name: "Lena", avatar_url: UPLOADED }} />
+      </Modal>,
+    );
+    await enlarge.click();
+    const viewer = page.getByRole("dialog", { name: "Profilbild von Lena" });
+    await expect.element(viewer).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(viewer).not.toBeInTheDocument();
+    await expect.element(enlarge).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByRole("dialog", { name: "Lena" }))
+      .toBeVisible();
+  });
+
+  it("does not open initials, a link to another site or the form's preview", async () => {
+    const screen = await render(
+      <ProfileCardView person={{ name: "Lena", avatar_url: null }} />,
+    );
+    await expect.element(page.getByText("Lena")).toBeVisible();
+    expect(page.getByRole("button").query()).toBeNull();
+
+    await screen.rerender(
+      <ProfileCardView
+        person={{ name: "Lena", avatar_url: "https://cdn.example/lena.png" }}
+      />,
+    );
+    expect(page.getByRole("button").query()).toBeNull();
+
+    await screen.rerender(
+      <ProfileCardView
+        preview
+        person={{ name: "Lena", avatar_url: UPLOADED }}
+      />,
+    );
+    expect(page.getByRole("button").query()).toBeNull();
+  });
 });

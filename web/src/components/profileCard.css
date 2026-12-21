@@ -33,6 +33,20 @@
   border-radius: 50%;
   background: var(--lr-panel);
 }
+/* An uploaded picture opens in the image viewer (GEL-332). */
+.profile-card__avatar-open {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: zoom-in;
+}
+.profile-card__avatar-open:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
 .profile-card__body {
   display: flex;
   flex-direction: column;
