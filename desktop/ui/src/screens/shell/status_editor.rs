@@ -304,9 +304,8 @@ impl<'a> StatusEditor<'a> {
         let row = Rect::from_min_size(row_top, vec2(width, 37.0));
         if self.extras {
             let button = Rect::from_min_size(row_top, vec2(37.0, 37.0));
-            if emoji_button(ui, self.field, button, &draft.emoji) {
-                picking(ui.ctx(), self.field, true);
-            }
+            let title = shell::status_emoji_pick();
+            changed |= emoji_field(ui, self.field, title, button, me, images, &mut draft.emoji);
         }
         let field_h = field_ui.min_rect().height().max(37.0);
         ui.advance_cursor_after_rect(Rect::from_min_size(row_top, vec2(width, field_h)));
@@ -332,7 +331,6 @@ impl<'a> StatusEditor<'a> {
                 draft.clear = choices.into_iter().find(|c| c.key() == value);
                 changed = true;
             }
-            changed |= pick(ui.ctx(), self.field, me, images, &mut draft.emoji);
         }
         Edited {
             changed,
@@ -340,6 +338,25 @@ impl<'a> StatusEditor<'a> {
             row,
         }
     }
+}
+
+/// The button in `rect` before a text field that picks one emoji of the
+/// standard set, or none (""), and its picker, titled `title`: for a
+/// status and a server tag (GEL-98), which are both seen outside any
+/// server. True when the emoji changed.
+pub(crate) fn emoji_field(
+    ui: &mut Ui,
+    field: &str,
+    title: &str,
+    rect: Rect,
+    me: Uuid,
+    images: &Images,
+    emoji: &mut String,
+) -> bool {
+    if emoji_button(ui, field, rect, emoji) {
+        picking(ui.ctx(), field, true);
+    }
+    pick(ui.ctx(), field, title, me, images, emoji)
 }
 
 /// The button with the chosen emoji, or a smiley without one; true when
@@ -406,7 +423,14 @@ fn is_picking(ctx: &egui::Context, field: &str) -> bool {
 }
 
 /// The picker while it is open; true when the emoji changed.
-fn pick(ctx: &egui::Context, field: &str, me: Uuid, images: &Images, emoji: &mut String) -> bool {
+fn pick(
+    ctx: &egui::Context,
+    field: &str,
+    title: &str,
+    me: Uuid,
+    images: &Images,
+    emoji: &mut String,
+) -> bool {
     if !is_picking(ctx, field) {
         return false;
     }
@@ -422,7 +446,7 @@ fn pick(ctx: &egui::Context, field: &str, me: Uuid, images: &Images, emoji: &mut
     let event = emoji::show(
         ctx,
         ("status", field),
-        shell::status_emoji_pick(),
+        title,
         me,
         own,
         &marked,

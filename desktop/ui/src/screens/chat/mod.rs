@@ -606,11 +606,12 @@ fn author_styles(
             .map(|m| (m.user_id, NameStyle::member(m, detail)))
             .collect();
     }
-    let peer = s.dm(channel).map(|dm| (dm.peer.id, dm.peer.style));
+    let peer = s.dm(channel).map(|dm| (dm.peer.id, &dm.peer.style));
     let group = s.group(channel).into_iter().flat_map(|g| &g.members);
-    let me = s.me().map(|u| (u.id, u.style));
+    let mine = s.my_style();
+    let me = s.me().map(|u| u.id).zip(mine.as_ref());
     peer.into_iter()
-        .chain(group.map(|m| (m.id, m.style)))
+        .chain(group.map(|m| (m.id, &m.style)))
         .chain(me)
         .map(|(id, style)| (id, NameStyle::personal(style)))
         .collect()

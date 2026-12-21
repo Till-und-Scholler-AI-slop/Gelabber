@@ -37,7 +37,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -355,7 +355,7 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state.db, Membership::base(server, user.id)).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
 }
 
@@ -365,16 +365,17 @@ async fn get_server(
     Id(server_id): Id,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state.db, member).await?))
+    Ok(Json(load_detail(&state, member).await?))
 }
 
-async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, ApiError> {
+async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
+    let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
     let (categories, channels, members, roles, emoji) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
-        list_members(db, server_id, member.user_id),
+        list_members(state, server_id, member.user_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
     )?;
@@ -440,6 +441,8 @@ fn visible_to(
     (categories, channels)
 }
 
+/// SQL: the [`MemberRow`]s of server `$1`, with `$2` as
+/// `AppState::directory`.
 macro_rules! member_rows {
     () => {
         member_rows!("")
@@ -457,7 +460,9 @@ macro_rules! member_rows {
              (SELECT t.until FROM server_timeouts t \
                WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
                  AND t.until > now()) AS timeout_until, \
-             u.deactivated_at IS NOT NULL AS deactivated",
+             u.deactivated_at IS NOT NULL AS deactivated, ",
+            $crate::worn_tag!("$2"),
+            " AS tag",
             $($more,)+
             " FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
@@ -473,17 +478,18 @@ struct ListedMember {
 }
 
 async fn list_members(
-    db: &PgPool,
+    state: &AppState,
     server_id: Uuid,
     viewer: Uuid,
 ) -> Result<Vec<ListedMember>, ApiError> {
     Ok(sqlx::query_as::<_, ListedMember>(concat!(
-        member_rows!(", ", crate::card_whole!("$2"), " AS card_whole"),
+        member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
         " ORDER BY m.joined_at, m.user_id"
     ))
     .bind(server_id)
+    .bind(state.directory)
     .bind(viewer)
-    .fetch_all(db)
+    .fetch_all(&state.db)
     .await?)
 }
 
@@ -508,8 +514,9 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
             return;
         }
     };
-    let row = sqlx::query_as::<_, MemberRow>(concat!(member_rows!(), " AND m.user_id = $2"))
+    let row = sqlx::query_as::<_, MemberRow>(concat!(member_rows!(), " AND m.user_id = $3"))
         .bind(server_id)
+        .bind(state.directory)
         .bind(user_id)
         .fetch_optional(&mut *tx)
         .await;
@@ -998,6 +1005,8 @@ async fn account_usable(tx: &mut sqlx::PgConnection, user_id: Uuid) -> Result<Us
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use sqlx::PgPool;
 
     use super::*;
     use crate::gateway::Topic;

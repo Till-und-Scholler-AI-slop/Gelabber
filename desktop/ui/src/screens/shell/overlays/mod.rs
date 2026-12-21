@@ -50,6 +50,8 @@ pub enum Overlay {
     Scheduled(scheduled::ScheduledDialog),
     Saved(saved::SavedDialog),
     Reminder(reminder::ReminderDialog),
+    /// The listing behind a server tag (GEL-98).
+    Listing(Uuid),
 }
 
 #[derive(Default)]
@@ -216,6 +218,13 @@ pub fn open_member(ctx: &egui::Context, server: Uuid, member: Uuid) {
 /// `UserProfileDialog` for a DM peer.
 pub fn open_user(ctx: &egui::Context, user: Uuid) {
     open(ctx, Overlay::User(profile::UserDialog::new(user)));
+}
+
+/// `openListingCard`: `server`'s listing, in place of the overlay whose
+/// server tag was clicked (a profile).
+pub fn open_listing(ctx: &egui::Context, server: Uuid) {
+    crate::screens::discover::load_card(ctx, server);
+    open(ctx, Overlay::Listing(server));
 }
 
 /// `openNotificationSettings`.
@@ -394,6 +403,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
         Some(Overlay::Saved(d)) => saved::show(ui, app, d),
         Some(Overlay::Reminder(d)) => reminder::show(&ctx, app, d),
+        Some(Overlay::Listing(server)) => crate::screens::discover::card(&ctx, app, *server),
         None => false,
     };
     let answered = match &mut question {

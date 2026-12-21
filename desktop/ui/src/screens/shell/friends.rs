@@ -337,7 +337,7 @@ fn request_person_row(
     let person = RowPerson {
         id: person.id,
         name: &person.name,
-        style: person.style,
+        style: person.style.clone(),
         avatar_url: person.avatar_url.as_deref(),
         under: Some(&under),
         note: None,
@@ -408,7 +408,7 @@ pub(crate) fn person_row(
         right = at.left() - 8.0;
     }
     let left = avatar.right() + 12.0;
-    let styled = gelabber_client::NameStyle::personal(person.style);
+    let styled = gelabber_client::NameStyle::personal(&person.style);
     let name = crate::name::Name::new(ui, &styled, text::BODY.weight(600.0)).line(
         ui,
         person.name,
@@ -492,7 +492,7 @@ fn friend_rows(
         let person = RowPerson {
             id: friend.user.id,
             name: &friend.user.name,
-            style: friend.user.style,
+            style: friend.user.style.clone(),
             avatar_url: friend.user.avatar_url.as_deref(),
             under: Some(&under),
             note: None,

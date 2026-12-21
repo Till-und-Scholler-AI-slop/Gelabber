@@ -8,9 +8,11 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::config::OperatorContact;
+use crate::directory::tags::ServerTag;
 use crate::error::ApiError;
 use crate::i18n::Locale;
 use crate::operator::measure::Measure;
+use crate::state::AppState;
 
 use super::{username, validate};
 
@@ -178,6 +180,10 @@ pub struct ProfileSummary {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub name_style: NameStyle,
+    /// The server tag they wear (GEL-98, `worn_tag!`).
+    #[serde(default)]
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
 }
 
 impl ProfileSummary {
@@ -188,13 +194,13 @@ impl ProfileSummary {
             status_text: None,
             status_emoji: None,
             accent_color: None,
+            tag: None,
             ..self
         }
     }
-}
 
-impl From<&User> for ProfileSummary {
-    fn from(user: &User) -> Self {
+    /// Of `user`, who wears `tag` ([`tags::worn`](crate::directory::tags::worn)).
+    pub fn new(user: &User, tag: Option<ServerTag>) -> Self {
         Self {
             user_id: user.id,
             name: user.name.clone(),
@@ -205,6 +211,7 @@ impl From<&User> for ProfileSummary {
             accent_color: user.card.accent_color.clone(),
             avatar_decoration: user.card.avatar_decoration.clone(),
             name_style: user.card.name_style.clone(),
+            tag,
         }
     }
 }
@@ -221,6 +228,9 @@ pub struct PublicProfile {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub card: ProfileCard,
+    /// The server tag they wear (GEL-98, `worn_tag!`).
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
     /// Its owner deactivated the account (GEL-287): the card labels it.
     pub deactivated: bool,
 }
@@ -259,7 +269,7 @@ pub struct SeenProfile {
 /// id is indistinguishable from a missing one. Whoever [`card_whole!`]
 /// leaves out reads the reduced card ([`ProfileCard::reduced`]).
 pub async fn public_profile(
-    db: &PgPool,
+    state: &AppState,
     viewer: Uuid,
     target: Uuid,
 ) -> Result<Option<SeenProfile>, ApiError> {
@@ -268,6 +278,8 @@ pub async fn public_profile(
         crate::status_columns!(),
         ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
                 u.deactivated_at IS NOT NULL AS deactivated, ",
+        crate::worn_tag!("$3"),
+        " AS tag, ",
         crate::card_whole!("$1"),
         " AS whole \
          FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
@@ -275,11 +287,13 @@ pub async fn public_profile(
     ))
     .bind(viewer)
     .bind(target)
-    .fetch_optional(db)
+    .bind(state.directory)
+    .fetch_optional(&state.db)
     .await?;
     Ok(seen.map(|mut seen| {
         if !seen.whole {
             seen.profile.card = seen.profile.card.reduced();
+            seen.profile.tag = None;
         }
         seen
     }))

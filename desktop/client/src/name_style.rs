@@ -3,7 +3,7 @@
 //! payloads, so every place that draws a styled name asks the same thing;
 //! the interface checks the colours against its theme.
 
-use crate::models::{Member, NameFont, PersonStyle, RoleColor, ServerDetail};
+use crate::models::{Member, NameFont, PersonStyle, RoleColor, ServerDetail, ServerTag};
 use crate::rank;
 
 /// Where a name's colour comes from, before the theme has its say.
@@ -37,22 +37,26 @@ pub struct NameStyle {
     pub font: Option<NameFont>,
     pub paint: NamePaint,
     pub icon: Option<RoleIcon>,
+    /// The server tag the person wears (GEL-98). Messages, the member list
+    /// and the profile card draw it; other places leave it out.
+    pub tag: Option<ServerTag>,
 }
 
 impl NameStyle {
     /// Outside servers (DMs, groups, friends): the person's own style.
-    pub fn personal(person: PersonStyle) -> Self {
+    pub fn personal(person: &PersonStyle) -> Self {
         Self {
             font: person.name_font,
             paint: person.name_color.map_or(NamePaint::Plain, NamePaint::Own),
             icon: None,
+            tag: person.tag.clone(),
         }
     }
 
     /// In `server`: the colour of the member's highest coloured role, else
     /// their own; the icon of their highest role with one.
     pub fn member(member: &Member, server: &ServerDetail) -> Self {
-        let personal = Self::personal(member.style);
+        let personal = Self::personal(&member.style);
         let paint =
             rank::color_role(member, server).map_or(personal.paint, |role| NamePaint::Role {
                 color: role.color,
@@ -72,7 +76,7 @@ impl NameStyle {
     }
 
     /// An offline member in the member list: a plain name in its own
-    /// font, without colour and icon, as on the web.
+    /// font, without colour and icon, as on the web. Its tag stays.
     pub fn offline(self) -> Self {
         Self {
             paint: NamePaint::Plain,
@@ -191,14 +195,27 @@ mod tests {
         let person = PersonStyle {
             name_font: Some(NameFont::Bold),
             name_color: Some(RoleColor::Teal),
+            tag: None,
         };
-        let s = NameStyle::personal(person);
+        let s = NameStyle::personal(&person);
         assert_eq!(s.paint, NamePaint::Own(RoleColor::Teal));
         assert_eq!(s.font, Some(NameFont::Bold));
         let offline = style(json!({"name_font": "light"}), &[MODS, PLAIN]).offline();
         assert_eq!(offline.paint, NamePaint::Plain);
         assert_eq!(offline.font, Some(NameFont::Light));
         assert!(offline.icon.is_none());
+    }
+
+    /// The server sends a tag only where it may show, so every styled name
+    /// has it, an offline one too (GEL-98).
+    #[test]
+    fn the_server_tag_goes_along_with_the_name() {
+        let tag = json!({"server_id": id(200), "text": "FILM", "emoji": null});
+        let s = style(json!({"tag": tag}), &[MODS]);
+        let text = |s: &NameStyle| s.tag.as_ref().map(|t| t.text.clone());
+        assert_eq!(text(&s).as_deref(), Some("FILM"));
+        assert_eq!(text(&s.offline()).as_deref(), Some("FILM"));
+        assert_eq!(style(json!({"tag": null}), &[MODS]).tag, None);
     }
 
     /// A v0.28 server sends neither the person's style nor `color2` and
@@ -220,6 +237,7 @@ mod tests {
                     color2: None
                 },
                 icon: None,
+                tag: None,
             }
         );
     }

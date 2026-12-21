@@ -2313,11 +2313,19 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     let italic_teal = PersonStyle {
         name_font: Some(NameFont::Italic),
         name_color: Some(RoleColor::Teal),
+        tag: Some(ServerTag {
+            server_id: id(9),
+            text: "FILM".into(),
+            emoji: Some("🎬".into()),
+        }),
     };
     for (event, style) in [
         (
-            styled(serde_json::json!({"name_font": "italic", "name_color": "teal"})),
-            italic_teal,
+            styled(
+                serde_json::json!({"name_font": "italic", "name_color": "teal",
+                "tag": {"server_id": id(9), "text": "FILM", "emoji": "🎬"}}),
+            ),
+            italic_teal.clone(),
         ),
         (styled(serde_json::json!({})), PersonStyle::default()),
     ] {
@@ -2326,6 +2334,40 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         assert_eq!(s.dm(id(200)).unwrap().peer.style, style);
         assert_eq!(s.friends.as_ref().unwrap().friends[0].user.style, style);
         assert_eq!(s.dm(id(201)).unwrap().peer.style, PersonStyle::default());
+    }
+
+    // GEL-98: someone I block shows no server tag in our DM.
+    s.blocks = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id": jonas, "name": "Jonas", "avatar_url": null,
+            "created_at": "2026-10-01T00:00:00Z",
+        }]))
+        .unwrap(),
+    );
+    s.apply_event(&styled(serde_json::json!({
+        "tag": {"server_id": id(9), "text": "FILM", "emoji": null}
+    })));
+    assert_eq!(s.dm(id(200)).unwrap().peer.style.tag, None);
+}
+
+/// My own name in a DM shows the tag I wear, which only the choice knows
+/// (GEL-98); one that does not show at the moment is none.
+#[test]
+fn my_own_style_has_the_tag_i_wear() {
+    let mut s = workspace();
+    let tag = |s: &State| s.my_style().and_then(|style| style.tag);
+    assert!(s.me().is_some());
+    assert_eq!(tag(&s), None);
+    for (tags, shown) in [
+        (
+            serde_json::json!([{"server_id": id(9), "name": "Filmclub", "text": "FILM"}]),
+            Some("FILM"),
+        ),
+        (serde_json::json!([]), None),
+    ] {
+        let choices = serde_json::json!({"server_id": id(9), "tags": tags});
+        s.server_tags = Some(serde_json::from_value(choices).unwrap());
+        assert_eq!(tag(&s).map(|t| t.text).as_deref(), shown);
     }
 }
 

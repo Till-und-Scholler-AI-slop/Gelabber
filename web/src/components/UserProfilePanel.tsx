@@ -58,6 +58,7 @@ export function UserProfilePanel({
         shownName={nickname}
         presence={presence}
         badges={badgesOf(card ?? {}, serverNow())}
+        onLeave={onClose}
       />
       {query.isError && !card ? (
         <Button

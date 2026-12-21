@@ -5,6 +5,7 @@ import { wholeServer } from "../servers/api.ts";
 import type {
   DirectoryStatus,
   JoinRequest,
+  Listing,
   ListingPage,
   ListingQuery,
   ListingSettings,
@@ -29,6 +30,9 @@ export const listListings = (
   offset: number,
   signal?: AbortSignal,
 ) => api<ListingPage>(listingsPath(query, offset), { signal });
+
+export const getListing = (serverId: string, signal?: AbortSignal) =>
+  api<Listing>(`/directory/listings/${serverId}`, { signal });
 
 /** An open server: the caller becomes a member; the answer is the list row. */
 export const joinListing = (serverId: string) =>

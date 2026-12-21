@@ -64,6 +64,10 @@ export type ListingSettings = {
    * for members without `manage_server`. */
   delisting: Measure | null;
   listed_at: string | null;
+  /** The server tag (GEL-98), `null` for none. Absent from a v0.28 server,
+   * which has none to set (remove in v0.30). */
+  tag?: string | null;
+  tag_emoji?: string | null;
 };
 
 export type ListingSettingsInput = {
@@ -71,6 +75,9 @@ export type ListingSettingsInput = {
   description: string;
   language: string;
   join_mode: JoinMode;
+  /** Left out, the tag stays as it is; "" takes it away. */
+  tag?: string;
+  tag_emoji?: string;
 };
 
 /** A pending request in a server's queue. */

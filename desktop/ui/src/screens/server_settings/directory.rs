@@ -19,18 +19,28 @@ use crate::screens::auth::form_error;
 use crate::screens::measure;
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::shell::overlays::confirm::Moderation;
+use crate::screens::shell::status_editor;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Avatar, Button, InlineStatus, Switch, snap};
+use crate::widgets::{Avatar, Button, InlineStatus, Switch, TextField, snap};
 
 /// `DESCRIPTION_MAX` of web/src/discover/rules.ts.
 pub(super) const DESCRIPTION_MAX: usize = 300;
+/// `TAG_MIN` and `TAG_MAX`.
+const TAG_CHARS: std::ops::RangeInclusive<usize> = 2..=4;
 /// `.settings-form`: max-width 560.
 const FORM_WIDTH: f32 = 560.0;
 /// The form's fields in focus order, for a refused save.
-const FIELDS: [&str; 4] = ["listed", "description", "language", "join_mode"];
+const FIELDS: [&str; 6] = [
+    "listed",
+    "description",
+    "language",
+    "join_mode",
+    "tag",
+    "tag_emoji",
+];
 
 /// An answer to a request on its way.
 type Answer = Pending<Result<(), ApiError>>;
@@ -52,6 +62,9 @@ pub(super) struct Form {
     /// Empty until a language is picked.
     pub language: String,
     pub join_mode: JoinMode,
+    /// The server tag (GEL-98), empty for none.
+    pub tag: String,
+    pub tag_emoji: String,
 }
 
 impl Form {
@@ -62,16 +75,19 @@ impl Form {
             description: settings.description.clone(),
             language: settings.language.clone().unwrap_or_default(),
             join_mode: settings.join_mode,
+            tag: settings.tag.clone().flatten().unwrap_or_default(),
+            tag_emoji: settings.tag_emoji.clone().unwrap_or_default(),
         }
     }
 
     /// Whether it says something else than what the server holds; the
-    /// description counts trimmed.
+    /// description and the tag count trimmed, the tag only while `listed`.
     pub fn differs(&self, saved: &Self) -> bool {
         self.listed != saved.listed
             || self.description.trim() != saved.description
             || self.language != saved.language
             || self.join_mode != saved.join_mode
+            || (self.listed && (self.tag.trim() != saved.tag || self.tag_emoji != saved.tag_emoji))
     }
 }
 
@@ -89,6 +105,17 @@ pub(super) fn validate_description(raw: &str, listed: bool) -> Option<&'static s
         return Some("invalid");
     }
     None
+}
+
+/// `validateTag`: 2 to 4 letters or digits, or empty for none; an emoji
+/// alone is no tag.
+pub(super) fn validate_tag(raw: &str, emoji: &str) -> Option<&'static str> {
+    let tag = raw.trim();
+    if tag.is_empty() {
+        return (!emoji.is_empty()).then_some("required");
+    }
+    let fits = TAG_CHARS.contains(&tag.chars().count()) && tag.chars().all(char::is_alphanumeric);
+    (!fits).then_some("invalid")
 }
 
 /// `validateLanguage`: one of the languages `GET /api/directory` names.
@@ -484,6 +511,14 @@ fn listing(
     }
     ui.add_space(space::S5);
 
+    // Only a listed server has a tag (GEL-98), and a v0.28 server has none
+    // to set (remove in v0.30).
+    let offers_tag = form.listed && settings.tag.is_some();
+    if offers_tag {
+        edited |= tag_field(ui, app, d, &mut form);
+        ui.add_space(space::S5);
+    }
+
     // Vorschau: the row as Entdecken shows it; its buttons do nothing here.
     // The label, then the list 8 + 18px (`.discover-list` margin) under it.
     let line = layout_unit(text::UI.line_px());
@@ -561,6 +596,13 @@ fn listing(
         if validate_language(&form.language, languages).is_some() {
             fields.push(("language", texts::directory_language_required().into()));
         }
+        match offers_tag.then(|| validate_tag(&form.tag, &form.tag_emoji)) {
+            Some(Some("required")) => {
+                fields.push(("tag", texts::directory_tag_required().into()));
+            }
+            Some(Some(_)) => fields.push(("tag", texts::directory_tag_invalid().into())),
+            _ => {}
+        }
         if fields.is_empty() {
             d.status.clear();
             let body = ListingSettingsBody {
@@ -568,6 +610,8 @@ fn listing(
                 description: form.description.trim().to_owned(),
                 language: form.language.clone(),
                 join_mode: form.join_mode,
+                tag: offers_tag.then(|| form.tag.trim().to_owned()),
+                tag_emoji: offers_tag.then(|| form.tag_emoji.clone()),
             };
             let http = app.client.http().clone();
             d.save = Some(Pending::spawn(app.client, async move {
@@ -580,6 +624,53 @@ fn listing(
     // The fields keep the focus they have.
     d.errors.focus = None;
     d.form = (form != saved).then_some(form);
+}
+
+/// "Server-Tag": the emoji button, the text field, the hint and the error.
+/// True when it was edited.
+fn tag_field(ui: &mut Ui, app: &AppCtx, d: &mut Directory, form: &mut Form) -> bool {
+    const FIELD: &str = "directory-tag";
+    label(ui, texts::directory_tag());
+    let row = ui.cursor().min;
+    let error = ["tag", "tag_emoji"]
+        .iter()
+        .find_map(|field| d.errors.field(field))
+        .map(str::to_owned);
+    let left = row.x + 37.0 + 8.0;
+    let field_rect = Rect::from_min_max(pos2(left, row.y), pos2(left + 160.0, f32::INFINITY));
+    let mut field_ui = ui.new_child(UiBuilder::new().max_rect(field_rect));
+    let field = TextField::new(FIELD, &mut form.tag)
+        .name(texts::directory_tag())
+        .invalid(error.is_some())
+        .show(&mut field_ui);
+    let mut edited = field.response.changed();
+    let button = Rect::from_min_size(row, vec2(37.0, 37.0));
+    if let Some(me) = app.client.with_state(|s| s.me().map(|me| me.id)) {
+        let title = texts::directory_tag_emoji();
+        let emoji = &mut form.tag_emoji;
+        edited |= status_editor::emoji_field(ui, FIELD, title, button, me, app.images, emoji);
+    }
+    ui.advance_cursor_after_rect(button);
+    let hint = texts::directory_tag_hint();
+    ui.ctx().accesskit_node_builder(field.response.id, |node| {
+        node.set_description(match &error {
+            Some(error) => format!("{error} {hint}"),
+            None => hint.to_owned(),
+        });
+    });
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    ui.add_space(space::S1_5);
+    controls::paragraph(ui, hint, text::META, c.muted, width);
+    if let Some(error) = &error {
+        ui.add_space(space::S1_5);
+        controls::paragraph(ui, error, text::META, c.danger, width);
+    }
+    if edited {
+        d.errors.clear_field("tag");
+        d.errors.clear_field("tag_emoji");
+    }
+    edited
 }
 
 /// `.ui-label` over a field, and the field's 6px gap under it.
@@ -816,6 +907,19 @@ mod tests {
         assert_eq!(validate_language("en", &languages()), None);
         assert_eq!(validate_language("xx", &languages()), Some("invalid"));
         assert_eq!(one_line("a\r\n\nb\nc"), "a b c");
+        for (tag, emoji, code) in [
+            ("", "", None),
+            (" ", "🎬", Some("required")),
+            ("FILM", "", None),
+            (" ab ", "🎬", None),
+            ("ÄÖ9", "", None),
+            ("F", "", Some("invalid")),
+            ("FILMS", "", Some("invalid")),
+            ("F M", "", Some("invalid")),
+            ("F🎬", "", Some("invalid")),
+        ] {
+            assert_eq!(validate_tag(tag, emoji), code, "{tag:?} {emoji:?}");
+        }
     }
 
     #[test]
@@ -825,11 +929,18 @@ mod tests {
             description: "Gemütlich.".into(),
             language: "de".into(),
             join_mode: JoinMode::Request,
+            tag: "FILM".into(),
+            tag_emoji: String::new(),
         };
         let mut draft = saved.clone();
         draft.description = "  Gemütlich. ".into();
         assert!(!draft.differs(&saved));
         draft.join_mode = JoinMode::Open;
+        assert!(draft.differs(&saved));
+        draft.join_mode = saved.join_mode;
+        draft.tag = " FILM ".into();
+        assert!(!draft.differs(&saved));
+        draft.tag_emoji = "🎬".into();
         assert!(draft.differs(&saved));
     }
 
@@ -1017,6 +1128,71 @@ mod tests {
                    "language": "de", "join_mode": "open"})
         );
         // Saved: the form follows the answer, Speichern waits again.
+        wait_for(&mut harness, "the saved form", |h| {
+            save_button(h).accesskit_node().is_disabled()
+        });
+    }
+
+    /// GEL-98: a listed server's owner sets its tag; unlisted there is
+    /// none to set, nor on a v0.28 server, which sends no `tag` (remove in
+    /// v0.30).
+    #[test]
+    fn a_listed_server_has_a_tag() {
+        let field = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_all_by_role_and_label(Role::TextInput, "Server-Tag")
+                .next()
+                .map(|n| n.accesskit_node().description().unwrap_or_default())
+        };
+        let _config = TempConfig::new("directory-tag");
+        let mut listed = settings(true, "Gemütlich.", json!("de"), false);
+        let old = api(owner(listed.clone()), Sent::default());
+        let mut harness = launcher(&old, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        harness.get_by_role_and_label(Role::Switch, "Im Verzeichnis zeigen");
+        assert_eq!(field(&harness), None);
+
+        listed["tag"] = Value::Null;
+        listed["tag_emoji"] = Value::Null;
+        let sent = Sent::default();
+        let api = api(owner(listed), Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        for shown in [false, true] {
+            click_role(&mut harness, Role::Switch, "Im Verzeichnis zeigen");
+            wait_until_idle(&mut harness);
+            assert_eq!(field(&harness).is_some(), shown);
+        }
+        let write = |h: &mut Harness, text: &str| {
+            let input = |h: &Harness| {
+                h.get_by_role_and_label(Role::TextInput, "Server-Tag")
+                    .focus()
+            };
+            input(h);
+            h.step();
+            h.get_by_role_and_label(Role::TextInput, "Server-Tag")
+                .type_text(text);
+            wait_until_idle(h);
+        };
+        let put = format!("PUT /servers/{HOME}/listing");
+        write(&mut harness, "F");
+        save(&mut harness);
+        wait_until_idle(&mut harness);
+        assert!(
+            field(&harness)
+                .unwrap()
+                .contains("Bitte 2 bis 4 Buchstaben")
+        );
+        assert!(!api.saw(&put));
+        write(&mut harness, "ILM");
+        save(&mut harness);
+        wait_for(&mut harness, "the save", |_| api.saw(&put));
+        let body: Value = serde_json::from_str(&sent_to(&sent, &put).unwrap()).unwrap();
+        assert_eq!(
+            (&body["tag"], &body["tag_emoji"]),
+            (&json!("FILM"), &json!(""))
+        );
         wait_for(&mut harness, "the saved form", |h| {
             save_button(h).accesskit_node().is_disabled()
         });

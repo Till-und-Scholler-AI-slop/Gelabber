@@ -13,10 +13,13 @@
 //! until the queue answers it or the caller withdraws it; a declined one
 //! blocks a new request for [`DECLINE_COOLDOWN_DAYS`]. The owner and the
 //! members holding `moderate_members` answer requests ([`requests`]).
+//!
+//! A listed server may have a tag its members wear ([`tags`]).
 
 pub mod languages;
 pub mod requests;
 pub mod settings;
+pub mod tags;
 pub mod validate;
 
 use std::collections::HashMap;
@@ -57,7 +60,9 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/directory", get(status))
         .merge(settings::router())
+        .merge(tags::router())
         .route("/api/directory/listings", get(list_listings))
+        .route("/api/directory/listings/{id}", get(listing))
         .route("/api/directory/listings/{id}/join", post(join))
         .route(
             "/api/directory/listings/{id}/request",
@@ -66,13 +71,24 @@ pub fn router() -> Router<AppState> {
         .merge(requests::router())
 }
 
+/// SQL: the listing `l` of server `s` is in the directory: its owner lists
+/// it, and the operator neither delisted nor blocked the server.
+#[macro_export]
+macro_rules! listing_shown {
+    () => {
+        "l.listed AND s.delisted_at IS NULL AND s.blocked_at IS NULL"
+    };
+}
+
 /// The visibility rule over `server_listings l` joined with `servers s`,
 /// for the caller `$1`; a macro so the queries stay `&'static str`.
 macro_rules! visible_listing_where {
     () => {
-        "l.listed AND s.delisted_at IS NULL AND s.blocked_at IS NULL \
-         AND NOT EXISTS (SELECT 1 FROM server_bans b \
-                          WHERE b.server_id = s.id AND b.user_id = $1)"
+        concat!(
+            $crate::listing_shown!(),
+            " AND NOT EXISTS (SELECT 1 FROM server_bans b \
+                               WHERE b.server_id = s.id AND b.user_id = $1)"
+        )
     };
 }
 
@@ -196,6 +212,68 @@ pub struct ListParams {
     offset: Option<String>,
 }
 
+/// SQL: the [`Listing`]s the caller `$1` can see, with
+/// [`DECLINE_COOLDOWN_DAYS`] as `$2`. Ends in its `WHERE`, for an `AND`.
+macro_rules! visible_listings {
+    () => {
+        concat!(
+            "SELECT s.id AS server_id, s.name, s.icon_url, l.description, l.language, \
+                (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, \
+                l.join_mode, \
+                EXISTS (SELECT 1 FROM server_members m \
+                         WHERE m.server_id = s.id AND m.user_id = $1) AS member, \
+                (SELECT r.status FROM server_join_requests r \
+                  WHERE r.server_id = s.id AND r.user_id = $1 \
+                    AND (r.status = 'pending' \
+                         OR r.decided_at > now() - make_interval(days => $2))) AS request, \
+                (SELECT r.decided_at + make_interval(days => $2) FROM server_join_requests r \
+                  WHERE r.server_id = s.id AND r.user_id = $1 AND r.status = 'declined' \
+                    AND r.decided_at > now() - make_interval(days => $2)) AS retry_at \
+             FROM server_listings l JOIN servers s ON s.id = l.server_id \
+             WHERE ",
+            visible_listing_where!()
+        )
+    };
+}
+
+/// The `dir_search` bucket. A read of the directory counts the members of
+/// each listing it answers, and the gate skips GETs.
+fn hit_search_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    const BUCKET: &str = "dir_search";
+    state
+        .limiter
+        .hit(
+            BUCKET,
+            &user_id.to_string(),
+            DIRECTORY_SEARCH_PER_MIN,
+            MINUTE,
+        )
+        .map_err(|retry_after| {
+            state.metrics.rate_limited(BUCKET);
+            ApiError::RateLimited { retry_after }
+        })
+}
+
+/// `GET /api/directory/listings/{id}`: one server's listing, for the card a
+/// server tag opens (GEL-98). `404` when the caller cannot see it, whatever
+/// the reason.
+async fn listing(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+) -> Result<Json<Listing>, ApiError> {
+    require_enabled(&state)?;
+    hit_search_limit(&state, user.id)?;
+    let listing = sqlx::query_as(concat!(visible_listings!(), " AND s.id = $3"))
+        .bind(user.id)
+        .bind(DECLINE_COOLDOWN_DAYS)
+        .bind(server_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(listing))
+}
+
 /// `GET /api/directory/listings?q=&language=&offset=`: the listings the
 /// caller can see, biggest first, [`PAGE`] at a time. `q` matches the name
 /// or the description, case-insensitively and with `%` and `_` literal.
@@ -210,51 +288,24 @@ async fn list_listings(
     let language = validate::language_filter(params.language.as_deref(), &mut errors);
     let offset = validate::offset(params.offset.as_deref(), &mut errors);
     finish(errors)?;
-    // Each search counts members per matching listing; the gate skips GETs.
-    const BUCKET: &str = "dir_search";
-    state
-        .limiter
-        .hit(
-            BUCKET,
-            &user.id.to_string(),
-            DIRECTORY_SEARCH_PER_MIN,
-            MINUTE,
-        )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(BUCKET);
-            ApiError::RateLimited { retry_after }
-        })?;
+    hit_search_limit(&state, user.id)?;
     let pattern = query.map(|q| format!("%{}%", validate::like_pattern(&q)));
 
     // One row past the page tells whether another page follows.
     let mut listings: Vec<Listing> = sqlx::query_as(concat!(
-        "SELECT s.id AS server_id, s.name, s.icon_url, l.description, l.language, \
-                (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, \
-                l.join_mode, \
-                EXISTS (SELECT 1 FROM server_members m \
-                         WHERE m.server_id = s.id AND m.user_id = $1) AS member, \
-                (SELECT r.status FROM server_join_requests r \
-                  WHERE r.server_id = s.id AND r.user_id = $1 \
-                    AND (r.status = 'pending' \
-                         OR r.decided_at > now() - make_interval(days => $6))) AS request, \
-                (SELECT r.decided_at + make_interval(days => $6) FROM server_join_requests r \
-                  WHERE r.server_id = s.id AND r.user_id = $1 AND r.status = 'declined' \
-                    AND r.decided_at > now() - make_interval(days => $6)) AS retry_at \
-         FROM server_listings l JOIN servers s ON s.id = l.server_id \
-         WHERE ",
-        visible_listing_where!(),
-        " AND ($2::text IS NULL \
-               OR s.name ILIKE $2 ESCAPE '\\' OR l.description ILIKE $2 ESCAPE '\\') \
-          AND ($3::text IS NULL OR l.language = $3) \
+        visible_listings!(),
+        " AND ($3::text IS NULL \
+               OR s.name ILIKE $3 ESCAPE '\\' OR l.description ILIKE $3 ESCAPE '\\') \
+          AND ($4::text IS NULL OR l.language = $4) \
          ORDER BY member_count DESC, l.listed_at ASC, s.id \
-         LIMIT $4 OFFSET $5"
+         LIMIT $5 OFFSET $6"
     ))
     .bind(user.id)
+    .bind(DECLINE_COOLDOWN_DAYS)
     .bind(pattern)
     .bind(language)
     .bind(PAGE + 1)
     .bind(offset)
-    .bind(DECLINE_COOLDOWN_DAYS)
     .fetch_all(&state.db)
     .await?;
     let more = listings.len() as i64 > PAGE;
@@ -274,6 +325,8 @@ pub struct VisibleListing {
     pub description: String,
     pub language: String,
     pub join_mode: String,
+    pub tag: Option<String>,
+    pub tag_emoji: Option<String>,
 }
 
 impl VisibleListing {
@@ -291,7 +344,7 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
     user_id: Uuid,
 ) -> Result<Option<VisibleListing>, ApiError> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.name, s.icon_url, l.description, l.language, l.join_mode \
+        "SELECT s.name, s.icon_url, l.description, l.language, l.join_mode, l.tag, l.tag_emoji \
          FROM server_listings l JOIN servers s ON s.id = l.server_id \
          WHERE l.server_id = $2 AND ",
         visible_listing_where!()
@@ -303,8 +356,8 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
 }
 
 /// What a report of server `server_id` keeps of its listing, when
-/// `user_id` can see one: name, icon, description, language and join mode
-/// as they are now, so later edits cannot hide what was
+/// `user_id` can see one: name, icon, description, language, join mode and
+/// tag as they are now, so later edits cannot hide what was
 /// reported. `None` while the directory is off or the listing is not
 /// visible to the caller.
 pub async fn report_snapshot(
@@ -323,6 +376,8 @@ pub async fn report_snapshot(
             "description": listing.description,
             "language": listing.language,
             "join_mode": listing.join_mode,
+            "tag": listing.tag,
+            "tag_emoji": listing.tag_emoji,
         })
     }))
 }

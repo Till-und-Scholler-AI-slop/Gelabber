@@ -456,6 +456,9 @@ pub struct State {
     /// `None` until read, and from a server that keeps neither (v0.27,
     /// remove in v0.29).
     pub privacy: Option<crate::Privacy>,
+    /// The server tags the account may wear and the one it wears (GEL-98);
+    /// `None` until read, and from a server without them.
+    pub server_tags: Option<crate::ServerTagChoices>,
     /// The account's scheduled messages (GEL-96); `None` until read, and
     /// from a server that has none: nothing of them shows then.
     pub scheduled: Option<ScheduledList>,
@@ -736,6 +739,16 @@ impl State {
         }
     }
 
+    /// How my name is drawn outside servers: my own style with the server
+    /// tag I wear (GEL-98), which the session does not carry.
+    pub fn my_style(&self) -> Option<PersonStyle> {
+        let worn = self.server_tags.as_ref().and_then(|tags| tags.worn());
+        Some(PersonStyle {
+            tag: worn.cloned(),
+            ..self.me()?.style.clone()
+        })
+    }
+
     pub fn failures(&self, key: &str) -> u64 {
         self.failures.get(key).copied().unwrap_or(0)
     }
@@ -889,7 +902,7 @@ impl State {
                             id: m.id,
                             name: m.name.clone(),
                             avatar_url: m.avatar_url.clone(),
-                            style: m.style,
+                            style: m.style.clone(),
                             deleted: m.deleted,
                             status_text: None,
                             status_emoji: None,
@@ -1220,7 +1233,7 @@ impl State {
     /// Someone's new profile (`k: "m"` from each of their servers, `pf`
     /// from a DM, GEL-278) in every copy of it held here: member rows
     /// (role and join date stay), message and reply authors, DM peers,
-    /// group members and friends, with their name style (GEL-82), and the
+    /// group members and friends, with their name style and server tag, and the
     /// loaded card. Its bio, banner, pronouns and what both share are not
     /// in the update: `Client::reread_profile` follows. Taking the same
     /// update twice changes nothing.
@@ -1243,7 +1256,7 @@ impl State {
                 member
                     .avatar_decoration
                     .clone_from(&profile.avatar_decoration);
-                member.style = profile.style;
+                member.style.clone_from(&profile.style);
             }
         }
         for history in self.channels.values_mut() {
@@ -1259,7 +1272,8 @@ impl State {
                 }
             }
         }
-        // The list hides the status of someone I block (GEL-279).
+        // The list hides the status (GEL-279) and the server tag (GEL-98) of
+        // someone I block.
         let blocked = self.blocks_user(user);
         let requests = self.dm_requests.iter_mut().flatten();
         let listed = self.dms.iter_mut().filter_map(|d| match d {
@@ -1268,7 +1282,7 @@ impl State {
                 for member in group.members.iter_mut().filter(|m| m.id == user) {
                     member.name.clone_from(&profile.name);
                     member.avatar_url.clone_from(&profile.avatar_url);
-                    member.style = profile.style;
+                    member.style.clone_from(&profile.style);
                 }
                 None
             }
@@ -1277,7 +1291,10 @@ impl State {
             if dm.peer.id == user {
                 dm.peer.name.clone_from(&profile.name);
                 dm.peer.avatar_url.clone_from(&profile.avatar_url);
-                dm.peer.style = profile.style;
+                dm.peer.style.clone_from(&profile.style);
+                if blocked {
+                    dm.peer.style.tag = None;
+                }
                 if !dm.peer.deleted && !blocked {
                     dm.peer.status_text.clone_from(&profile.status_text);
                     dm.peer.status_emoji.clone_from(&profile.status_emoji);
@@ -1289,7 +1306,7 @@ impl State {
             let asked = list.incoming.iter_mut().chain(&mut list.outgoing);
             for person in people.chain(asked.map(|r| &mut r.user)) {
                 if person.id == user {
-                    person.style = profile.style;
+                    person.style.clone_from(&profile.style);
                 }
             }
         }
@@ -1302,7 +1319,7 @@ impl State {
             card.accent_color.clone_from(&profile.accent_color);
             card.avatar_decoration
                 .clone_from(&profile.avatar_decoration);
-            card.style = profile.style;
+            card.style.clone_from(&profile.style);
         }
     }
 

@@ -135,6 +135,7 @@ import { personName } from "./personName.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { PersonButton } from "../people/PersonButton.tsx";
 import { PLAIN_NAME } from "../people/nameStyle.ts";
+import { ServerTagChip } from "./ServerTagChip.tsx";
 import { StyledName } from "./StyledName.tsx";
 import { PollCard } from "./PollCard.tsx";
 import { SystemLine } from "./SystemLine.tsx";
@@ -1017,6 +1018,9 @@ function MessageRowContent({
               <StyledName style={authorStyle}>{shownAuthor}</StyledName>
             </PersonButton>
           </span>
+          {authorStyle.tag ? (
+            <ServerTagChip tag={authorStyle.tag} tabIndex={-1} />
+          ) : null}
           <span id={whenId} className="contents">
             {status ?? (
               <time

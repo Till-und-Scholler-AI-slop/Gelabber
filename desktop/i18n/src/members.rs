@@ -107,6 +107,22 @@ pub fn row_profile_label(name: &str) -> String {
     }
 }
 
+/// A server tag in a row's accessible name (GEL-98).
+pub fn tag_label(tag: &str) -> String {
+    match get() {
+        Locale::De => format!("Server-Tag {tag}"),
+        Locale::En => format!("server tag {tag}"),
+    }
+}
+
+/// A server tag's button: a click opens the server's listing.
+pub fn tag_title(tag: &str) -> String {
+    match get() {
+        Locale::De => format!("Server-Tag {tag}: Server ansehen"),
+        Locale::En => format!("Server tag {tag}: view server"),
+    }
+}
+
 /// The owner's row: its accessible name and tooltip (GEL-321).
 pub fn row_owner_profile_label(name: &str) -> String {
     match get() {

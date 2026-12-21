@@ -19,6 +19,7 @@ import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { usePlaceTitle } from "../messages/unreadIndicators.ts";
+import { useOwnServerTag } from "../discover/serverTag.ts";
 import { personalStyles } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { PanePersonPlace } from "../people/panePlace.ts";
@@ -82,13 +83,14 @@ export function GroupChat({
         (me?.id === profile ? me : undefined));
 
   // Names take their own style here (GEL-82).
+  const ownTag = useOwnServerTag();
   const authorStyles = useMemo(
     () =>
       personalStyles([
         ...group.members.filter((member) => member.id !== me?.id),
-        ...(me ? [me] : []),
+        ...(me ? [{ ...me, tag: ownTag }] : []),
       ]),
-    [group.members, me],
+    [group.members, me, ownTag],
   );
 
   return (

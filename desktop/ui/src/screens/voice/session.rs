@@ -560,7 +560,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             Some(m) => gelabber_client::NameStyle::member(m, detail),
             None => me_user
                 .filter(|_| own)
-                .map(|u| gelabber_client::NameStyle::personal(u.style))
+                .map(|u| gelabber_client::NameStyle::personal(&u.style))
                 .unwrap_or_default(),
         };
         room.occupants.push(Person {

@@ -328,6 +328,7 @@ impl Client {
             self.load_blocks();
             self.load_nicknames();
             self.load_privacy();
+            self.load_server_tags();
             self.load_scheduled();
             self.load_bookmarks();
             // Before the socket: an outage may keep it from opening.

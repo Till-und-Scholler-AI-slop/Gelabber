@@ -192,6 +192,7 @@ export function applyPeerProfile(
           avatar_url: profile.avatar_url,
           name_font: profile.name_font,
           name_color: profile.name_color,
+          tag: profile.tag,
         }
       : person;
   const patched = (dm: Conversation): Conversation =>
@@ -199,7 +200,7 @@ export function applyPeerProfile(
       ? {
           ...dm,
           peer: dm.blocked
-            ? named(dm.peer)
+            ? { ...named(dm.peer), tag: null }
             : {
                 ...named(dm.peer),
                 status_text: profile.status_text ?? undefined,

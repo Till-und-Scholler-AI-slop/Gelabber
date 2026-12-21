@@ -60,7 +60,8 @@ import {
   ConversationPath,
   FlagsToModerators,
 } from "./messagePaneContext.ts";
-import type { NameStyle } from "../people/nameStyle.ts";
+import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
+import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
@@ -1574,6 +1575,20 @@ describe("the author's name style (GEL-321, GEL-82)", () => {
     await expect
       .element(screen.getByRole("img", { name: "Moderation" }))
       .toHaveTextContent("🛡️");
+  });
+
+  it("shows the author's server tag, which opens its server (GEL-98)", async () => {
+    const tag = { server_id: "s-film", text: "FILM", emoji: "🎬" };
+    const screen = await render(
+      author(new Map([["u1", { ...PLAIN_NAME, tag }]])),
+    );
+    const chip = screen.getByRole("button", {
+      name: "Server-Tag FILM: Server ansehen",
+    });
+    await expect.element(chip).toHaveTextContent("🎬FILM");
+    await chip.click();
+    expect(useListingCardTarget.getState().serverId).toBe("s-film");
+    closeListingCard();
   });
 
   it("draws an author it has no style for plain", async () => {

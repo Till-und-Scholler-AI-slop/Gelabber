@@ -350,6 +350,14 @@ crate::strings! {
     directory_join_request = "Auf Anfrage" | "On request";
     directory_join_request_hint = "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an."
         | "You or anyone who may moderate members accepts requests.";
+    directory_tag = "Server-Tag" | "Server tag";
+    directory_tag_hint = "2 bis 4 Buchstaben oder Ziffern. Mitglieder können das Tag hinter ihrem Namen zeigen. Leer: kein Tag."
+        | "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.";
+    directory_tag_emoji = "Emoji für das Server-Tag" | "Emoji for the server tag";
+    directory_tag_required = "Ein Emoji allein reicht nicht. Bitte 2 bis 4 Buchstaben oder Ziffern eingeben."
+        | "An emoji alone is not enough. Please enter 2 to 4 letters or digits.";
+    directory_tag_invalid = "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen."
+        | "Please use 2 to 4 letters or digits, without spaces or special characters.";
     directory_preview = "Vorschau" | "Preview";
     directory_saving = "Speichert…" | "Saving…";
     directory_unchanged = "Keine Änderungen." | "No changes.";
@@ -552,6 +560,8 @@ crate::strings! {
     audit_field_description = "Beschreibung" | "Description";
     audit_field_language = "Sprache" | "Language";
     audit_field_join_mode = "Beitritt" | "Joining";
+    audit_field_tag = "Server-Tag" | "Server tag";
+    audit_field_tag_emoji = "Emoji des Server-Tags" | "Server tag emoji";
     audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";
     audit_field_blocked_name_words = "Gesperrte Wörter in Namen" | "Blocked words in names";
     audit_field_wait_minutes = "Wartezeit für neue Mitglieder" | "Waiting period for new members";

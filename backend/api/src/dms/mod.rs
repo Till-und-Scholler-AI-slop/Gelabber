@@ -53,6 +53,7 @@ use uuid::Uuid;
 use crate::auth::session::{CurrentSession, CurrentUser};
 use crate::auth::user::{self, NameStyle, User};
 use crate::blocks::Block;
+use crate::directory::tags::ServerTag;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
@@ -83,7 +84,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Conversation {
-    Dm(DirectMessage),
+    Dm(Box<DirectMessage>),
     Group(group::Group),
 }
 
@@ -225,6 +226,10 @@ pub struct Peer {
     /// The emoji in front of it (GEL-111), for the same people; `null`
     /// otherwise.
     pub status_emoji: Option<String>,
+    /// The server tag they wear (GEL-98), for the same people; the messages
+    /// show it.
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
 }
 
 #[derive(Debug, FromRow)]
@@ -239,6 +244,8 @@ struct DmRow {
     #[sqlx(flatten)]
     peer_name_style: NameStyle,
     peer_status_emoji: Option<String>,
+    #[sqlx(json(nullable))]
+    peer_tag: Option<ServerTag>,
     request_by: Option<Uuid>,
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
@@ -325,6 +332,7 @@ impl From<DmRow> for DirectMessage {
                 status_emoji: row
                     .peer_status_emoji
                     .filter(|_| !row.blocked && row.card_whole),
+                tag: row.peer_tag.filter(|_| !row.blocked && row.card_whole),
             },
             blocked: row.blocked,
             last_message: row.last.into_message(),
@@ -336,15 +344,18 @@ impl From<DmRow> for DirectMessage {
 
 /// `SELECT` and the columns of [`DmRow`] for DM `c` with the caller's
 /// membership `me`, the peer's `p` and the peer `u`. [`last_message!`]
-/// joins `last`.
+/// joins `last`. `$directory` is the parameter that carries
+/// `AppState::directory`.
 macro_rules! dm_columns {
-    () => {
+    ($directory:literal) => {
         concat!(
             "SELECT c.id, c.created_at, \
                 p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
                 u.deleted_at IS NOT NULL AS peer_deleted, ",
             crate::status_columns!("peer_"),
-            ", u.name_font, u.name_color, \
+            ", ",
+            crate::worn_tag!($directory),
+            " AS peer_tag, u.name_font, u.name_color, \
                 c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, ",
@@ -432,13 +443,13 @@ async fn list_dms(
     CurrentUser(user): CurrentUser,
     knows: Knows,
 ) -> Result<Json<Vec<Conversation>>, ApiError> {
-    let mut list: Vec<Conversation> = load_list(&state.db, user.id)
+    let mut list: Vec<Conversation> = load_list(&state, user.id)
         .await?
         .into_iter()
-        .map(Conversation::Dm)
+        .map(|dm| Conversation::Dm(Box::new(dm)))
         .collect();
     if knows.groups {
-        let groups = group::load(&state.db, user.id, None).await?;
+        let groups = group::load(&state, user.id, None).await?;
         list.extend(groups.into_iter().map(Conversation::Group));
     }
     list.sort_by(|a, b| {
@@ -457,23 +468,23 @@ async fn get_dm(
     Id(channel_id): Id,
 ) -> Result<Json<Conversation>, ApiError> {
     Ok(Json(
-        load_conversation(&state.db, channel_id, user.id, knows).await?,
+        load_conversation(&state, channel_id, user.id, knows).await?,
     ))
 }
 
 /// DM or group `channel_id` as the caller sees it; a group only for a
 /// client that knows groups.
 async fn load_conversation(
-    db: &PgPool,
+    state: &AppState,
     channel_id: Uuid,
     user_id: Uuid,
     knows: Knows,
 ) -> Result<Conversation, ApiError> {
-    match load_one(db, channel_id, user_id).await {
+    match load_one(state, channel_id, user_id).await {
         Err(ApiError::NotFound) if knows.groups => Ok(Conversation::Group(
-            group::load_one(db, channel_id, user_id).await?,
+            group::load_one(state, channel_id, user_id).await?,
         )),
-        dm => dm.map(Conversation::Dm),
+        dm => dm.map(|dm| Conversation::Dm(Box::new(dm))),
     }
 }
 
@@ -500,7 +511,7 @@ async fn open_dm(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    let (mut dm, created) = open_or_create(&state.db, user.id, &peer).await?;
+    let (mut dm, created) = open_or_create(&state, user.id, &peer).await?;
     if dm.closed_at.is_some() {
         let mut tx = state.db.begin().await?;
         crate::gateway::delivery::lock_channel(&mut tx, dm.id).await?;
@@ -532,7 +543,7 @@ async fn list_requests(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Vec<MessageRequest>>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
-        dm_columns!(),
+        dm_columns!("$2"),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> me.user_id \
@@ -546,6 +557,7 @@ async fn list_requests(
          ORDER BY last.created_at DESC NULLS LAST, c.id"
     ))
     .bind(user.id)
+    .bind(state.directory)
     .fetch_all(&state.db)
     .await?;
     let dms: Vec<DirectMessage> = rows.into_iter().map(DirectMessage::from).collect();
@@ -694,7 +706,7 @@ async fn accept_request(
         },
     );
     info!(channel_id = %channel_id, user_id = %user.id, "message request accepted");
-    Ok(Json(load_one(&state.db, channel_id, user.id).await?))
+    Ok(Json(load_one(&state, channel_id, user.id).await?))
 }
 
 /// `POST /api/dms/{id}/decline`: hides the request. The sender is not told;
@@ -815,7 +827,7 @@ async fn set_pinned(
         info!(channel_id = %channel_id, user_id = %user_id, pinned, "dm pin changed");
     }
     Ok(Json(
-        load_conversation(&state.db, channel_id, user_id, knows).await?,
+        load_conversation(state, channel_id, user_id, knows).await?,
     ))
 }
 
@@ -1109,25 +1121,25 @@ pub async fn can_message(
 }
 
 async fn open_or_create(
-    db: &PgPool,
+    state: &AppState,
     user_id: Uuid,
     peer: &User,
 ) -> Result<(DirectMessage, bool), ApiError> {
     let key = pair_key(user_id, peer.id);
-    if let Some(existing) = find_by_pair(db, user_id, &key).await? {
+    if let Some(existing) = find_by_pair(&state.db, state.directory, user_id, &key).await? {
         if existing.request.is_some_and(|r| r.incoming) {
-            return Ok((take_over_empty(db, existing, user_id).await?, false));
+            return Ok((take_over_empty(state, existing, user_id).await?, false));
         }
         return Ok((existing, false));
     }
 
-    let mut tx = db.begin().await?;
+    let mut tx = state.db.begin().await?;
     // Serialise concurrent opens of the same pair on this transaction.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1), 0)")
         .bind(&key)
         .execute(&mut *tx)
         .await?;
-    if let Some(existing) = find_by_pair(&mut *tx, user_id, &key).await? {
+    if let Some(existing) = find_by_pair(&mut *tx, state.directory, user_id, &key).await? {
         tx.commit().await?;
         return Ok((existing, false));
     }
@@ -1142,7 +1154,7 @@ async fn open_or_create(
     if !request {
         crate::gateway::delivery::enqueue_dm(&mut tx, peer.id, channel.id).await?;
     }
-    let opened = find_by_pair(&mut *tx, user_id, &key)
+    let opened = find_by_pair(&mut *tx, state.directory, user_id, &key)
         .await?
         .ok_or_else(|| ApiError::Internal("the opened DM is not there".into()))?;
     tx.commit().await?;
@@ -1153,11 +1165,11 @@ async fn open_or_create(
 /// opens the DM before the first message): when the other person opens the
 /// DM, they start the request instead, so neither waits on an empty one.
 async fn take_over_empty(
-    db: &PgPool,
+    state: &AppState,
     existing: DirectMessage,
     user_id: Uuid,
 ) -> Result<DirectMessage, ApiError> {
-    let mut tx = db.begin().await?;
+    let mut tx = state.db.begin().await?;
     crate::gateway::delivery::lock_channel(&mut tx, existing.id).await?;
     let taken = sqlx::query(
         "UPDATE channels SET dm_request_by = $2 \
@@ -1177,7 +1189,7 @@ async fn take_over_empty(
     if taken == 0 {
         return Ok(existing);
     }
-    load_one(db, existing.id, user_id).await
+    load_one(state, existing.id, user_id).await
 }
 
 async fn insert_dm<'e>(
@@ -1211,9 +1223,9 @@ async fn insert_member<'e>(
 
 /// The caller's DMs, pinned ones first, without those they closed and
 /// requests sent to them (those are [`list_requests`]).
-async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, ApiError> {
+async fn load_list(state: &AppState, user_id: Uuid) -> Result<Vec<DirectMessage>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
-        dm_columns!(),
+        dm_columns!("$2"),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> me.user_id \
@@ -1224,14 +1236,19 @@ async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, Api
          ORDER BY me.pinned_at DESC NULLS LAST, COALESCE(last.created_at, c.created_at) DESC, c.id"
     ))
     .bind(user_id)
-    .fetch_all(db)
+    .bind(state.directory)
+    .fetch_all(&state.db)
     .await?;
     Ok(rows.into_iter().map(DirectMessage::from).collect())
 }
 
-async fn load_one(db: &PgPool, channel_id: Uuid, user_id: Uuid) -> Result<DirectMessage, ApiError> {
+async fn load_one(
+    state: &AppState,
+    channel_id: Uuid,
+    user_id: Uuid,
+) -> Result<DirectMessage, ApiError> {
     let row = sqlx::query_as::<_, DmRow>(concat!(
-        dm_columns!(),
+        dm_columns!("$3"),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> me.user_id \
@@ -1241,7 +1258,8 @@ async fn load_one(db: &PgPool, channel_id: Uuid, user_id: Uuid) -> Result<Direct
     ))
     .bind(user_id)
     .bind(channel_id)
-    .fetch_optional(db)
+    .bind(state.directory)
+    .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
     Ok(row.into())
@@ -1249,6 +1267,7 @@ async fn load_one(db: &PgPool, channel_id: Uuid, user_id: Uuid) -> Result<Direct
 
 async fn find_by_pair<'e, E>(
     db: E,
+    directory: bool,
     user_id: Uuid,
     key: &str,
 ) -> Result<Option<DirectMessage>, ApiError>
@@ -1256,7 +1275,7 @@ where
     E: PgExecutor<'e>,
 {
     let row = sqlx::query_as::<_, DmRow>(concat!(
-        dm_columns!(),
+        dm_columns!("$3"),
         "FROM channels c \
          JOIN channel_members me ON me.channel_id = c.id AND me.user_id = $1 \
          JOIN channel_members p ON p.channel_id = c.id AND p.user_id <> $1 \
@@ -1266,6 +1285,7 @@ where
     ))
     .bind(user_id)
     .bind(key)
+    .bind(directory)
     .fetch_optional(db)
     .await?;
     Ok(row.map(DirectMessage::from))

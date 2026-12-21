@@ -1,5 +1,6 @@
 import type { FriendPerson } from "../friends/types.ts";
 import type { Locale } from "../i18n/locale.ts";
+import type { ServerTag } from "../people/serverTag.ts";
 import type { PaletteColor } from "../servers/types.ts";
 
 export type AvatarDecoration = "ring" | "glow" | "rainbow" | "stars";
@@ -8,13 +9,16 @@ export type AvatarDecoration = "ring" | "glow" | "rainbow" | "stars";
  * None keeps the place's own face. */
 export type NameFont = "italic" | "bold" | "light";
 
-/** A person's own name style (GEL-82). Absent from a v0.28 server: none
+/** A person's own name style (GEL-82, GEL-98). Absent from a v0.28 server: none
  * (remove in v0.30). */
 export type PersonNameStyle = {
   name_font?: NameFont | null;
   /** Drawn where no role colours the name: outside servers, and on a
    * server where none of their roles has a colour. */
   name_color?: PaletteColor | null;
+  /** The server tag they wear. The session's own account has none:
+   * `useOwnServerTag`. */
+  tag?: ServerTag | null;
 };
 
 /**

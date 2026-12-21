@@ -38,6 +38,8 @@ pub(crate) mod status_editor;
 mod tests_groups;
 #[cfg(test)]
 mod tests_narrow;
+#[cfg(test)]
+mod tests_server_tags;
 pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;

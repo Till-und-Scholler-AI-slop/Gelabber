@@ -35,6 +35,10 @@ export const discovery = defineCatalog(
     "actions.report": "Melden",
     "actions.withdraw": "Anfrage zurückziehen",
     "toasts.joined": "Du bist jetzt Mitglied von {name}.",
+    // The listing behind a clicked server tag (GEL-98).
+    "card.title": "Server im Verzeichnis",
+    "card.unavailable": "Dieser Server ist nicht verfügbar.",
+    "card.loadFailed": "Der Eintrag konnte nicht geladen werden.",
   },
   {
     "page.title": "Discover",
@@ -67,5 +71,8 @@ export const discovery = defineCatalog(
     "actions.report": "Report",
     "actions.withdraw": "Withdraw request",
     "toasts.joined": "You are now a member of {name}.",
+    "card.title": "Server in the directory",
+    "card.unavailable": "This server is not available.",
+    "card.loadFailed": "The listing couldn’t be loaded.",
   },
 );

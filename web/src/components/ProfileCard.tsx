@@ -20,6 +20,7 @@ import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { ProfileBadges } from "./ProfileBadges.tsx";
 import { accentStyle, bannerOf } from "./profileStyle.ts";
+import { ServerTagChip } from "./ServerTagChip.tsx";
 import { StyledName } from "./StyledName.tsx";
 import { notify } from "./toasts.ts";
 import { CopyIconButton } from "./ui/CopyButton.tsx";
@@ -51,6 +52,7 @@ export function ProfileCardView({
   presence,
   badges = [],
   preview = false,
+  onLeave,
   children,
 }: {
   /** The account id, which picks the initials' tint. */
@@ -67,6 +69,9 @@ export function ProfileCardView({
   badges?: readonly ProfileBadge[];
   /** Of a form not saved yet: nothing to copy. */
   preview?: boolean;
+  /** A server tag was clicked (GEL-98): the dialog the card is on closes
+   * for the listing card. */
+  onLeave?: (() => void) | undefined;
   presence?: PresenceStatus | undefined;
   children?: ReactNode;
 }) {
@@ -162,6 +167,9 @@ export function ProfileCardView({
         <div className="profile-card__identity">
           <h3>
             <StyledName style={style}>{shownName ?? person.name}</StyledName>
+            {style.tag ? (
+              <ServerTagChip tag={style.tag} onOpen={onLeave} />
+            ) : null}
           </h3>
           {shownName !== undefined ? (
             <p className="profile-card__account-name">{person.name}</p>

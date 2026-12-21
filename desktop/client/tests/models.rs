@@ -1171,9 +1171,20 @@ fn name_styles_and_role_gradients() {
         PersonStyle {
             name_font: Some(NameFont::Italic),
             name_color: Some(RoleColor::Teal),
+            tag: None,
         }
     );
     assert_eq!(serde_json::to_value(&styled).unwrap(), member);
+    // GEL-98: the server tag, with and without an emoji.
+    let club = "00000000-0000-0000-0000-000000000009";
+    for emoji in [json!("🎬"), Value::Null] {
+        member["tag"] = json!({"server_id": club, "text": "FILM", "emoji": emoji});
+        let tagged: Member = serde_json::from_value(member.clone()).unwrap();
+        let tag = tagged.style.tag.as_ref().unwrap();
+        assert_eq!((tag.text.as_str(), &json!(tag.emoji)), ("FILM", &emoji));
+        assert_eq!(serde_json::to_value(&tagged).unwrap(), member);
+    }
+    member["tag"] = json!("FILM");
     member["name_font"] = json!("condensed");
     member["name_color"] = json!("mauve");
     let unknown: Member = serde_json::from_value(member).unwrap();
@@ -1995,6 +2006,19 @@ fn directory_listings_settings_requests_and_reports() {
     // Without a `delisting` there is none to name.
     assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
+    // A v0.28 server says nothing of a server tag (GEL-98), a newer one
+    // that there is none.
+    assert_eq!(read.tag, None);
+    let mut tagged = saved.clone();
+    tagged["tag"] = Value::Null;
+    tagged["tag_emoji"] = Value::Null;
+    let read: ListingSettings = serde_json::from_value(tagged.clone()).unwrap();
+    assert_eq!((read.tag, read.tag_emoji), (Some(None), None));
+    tagged["tag"] = json!("FILM");
+    tagged["tag_emoji"] = json!("🎬");
+    let read: ListingSettings = serde_json::from_value(tagged).unwrap();
+    assert_eq!(read.tag, Some(Some("FILM".into())));
+    assert_eq!(read.tag_emoji.as_deref(), Some("🎬"));
     // The owner reads why and until when (GEL-176); a member reads `null`.
     let mut owned = saved.clone();
     owned["delisting"] = json!({"reason": "Werbung", "until": null,
@@ -2014,6 +2038,8 @@ fn directory_listings_settings_requests_and_reports() {
         description: "Gemütliche Abende mit Freunden.".into(),
         language: "de".into(),
         join_mode: JoinMode::Request,
+        tag: None,
+        tag_emoji: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),

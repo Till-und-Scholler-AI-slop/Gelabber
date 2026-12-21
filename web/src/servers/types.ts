@@ -137,6 +137,7 @@ export type Member = Pick<
   | "avatar_decoration"
   | "name_font"
   | "name_color"
+  | "tag"
 > & {
   user_id: string;
   name: string;

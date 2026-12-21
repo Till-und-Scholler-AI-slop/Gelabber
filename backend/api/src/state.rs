@@ -130,6 +130,7 @@ pub struct AppState {
     pub(crate) report_mail_worker_started: Arc<AtomicBool>,
     /// The end of operator measures (`operator::measure`).
     pub(crate) measure_worker_started: Arc<AtomicBool>,
+    pub(crate) server_tag_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     pub(crate) afk_worker_started: Arc<AtomicBool>,
     /// The sending of scheduled messages (`messages::scheduled`).
@@ -199,6 +200,8 @@ pub struct Workers {
     pub reminders: Option<Duration>,
     /// The moves of idle members to the AFK channel (`servers::afk`).
     pub afk: Option<Duration>,
+    /// The announcements of changed server tags (`directory::tags`).
+    pub server_tags: Option<Duration>,
 }
 
 impl Workers {
@@ -222,6 +225,7 @@ impl Workers {
             polls: None,
             reminders: None,
             afk: None,
+            server_tags: None,
         }
     }
 }
@@ -246,6 +250,7 @@ impl Default for Workers {
             polls: Some(crate::messages::polls::TICK),
             reminders: Some(crate::messages::bookmarks::TICK),
             afk: Some(crate::servers::afk::SWEEP_EVERY),
+            server_tags: Some(crate::directory::tags::TICK),
         }
     }
 }
@@ -273,6 +278,7 @@ pub enum Worker {
     Polls,
     Reminders,
     Afk,
+    ServerTags,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -458,6 +464,7 @@ impl AppState {
             audit_worker_started: Arc::new(AtomicBool::new(false)),
             report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             measure_worker_started: Arc::new(AtomicBool::new(false)),
+            server_tag_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             afk_worker_started: Arc::new(AtomicBool::new(false)),
             scheduled_worker_started: Arc::new(AtomicBool::new(false)),

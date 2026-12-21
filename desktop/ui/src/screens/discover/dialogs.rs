@@ -60,7 +60,7 @@ pub(super) fn take_answers(s: &mut State) {
                 l.request = Some(answer.request);
                 l.retry_at = None;
             }),
-            Err(_) => s.list.stale = true,
+            Err(_) => s.outdated(),
         }
     }
     let answer = s.request.as_mut().and_then(|f| poll(&mut f.pending));
@@ -79,7 +79,7 @@ pub(super) fn take_answers(s: &mut State) {
                         .from_failure(&Failure::from_api(&error), &["message"]);
                 }
                 // The row is out of date (a new mode, a ban, a delist).
-                s.list.stale = true;
+                s.outdated();
             }
         }
     }
@@ -89,13 +89,17 @@ pub(super) fn show(ctx: &egui::Context, app: &AppCtx, s: &mut State) {
     if let Some(form) = s.request.as_mut()
         && !request(ctx, app, form)
     {
-        // Closed while sending: the answer still reaches the row, as the
-        // web's hook-level `onSuccess`/`onError` outlive the dialog.
-        if let Some(form) = s.request.take()
-            && let Some(pending) = form.pending
-        {
-            s.request_sent = Some((form.server, pending));
-        }
+        close(s);
+    }
+}
+
+/// Closed while sending, the answer still reaches the row, as the web's
+/// hook-level `onSuccess`/`onError` outlive the dialog.
+pub(super) fn close(s: &mut State) {
+    if let Some(form) = s.request.take()
+        && let Some(pending) = form.pending
+    {
+        s.request_sent = Some((form.server, pending));
     }
 }
 

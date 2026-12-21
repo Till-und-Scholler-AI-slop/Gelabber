@@ -250,6 +250,16 @@ crate::strings! {
     card_name_color_hint = "Auf Servern gilt die Farbe deiner höchsten Rolle."
         | "On servers, the colour of your highest role applies.";
     card_name_preview = "Vorschau" | "Preview";
+    /// The server tag after the account's name (GEL-98).
+    card_tag_title = "Server-Tag" | "Server tag";
+    card_tag_label = "Tag hinter deinem Namen" | "Tag after your name";
+    card_tag_hint = "Es steht in Nachrichten, in der Mitgliederliste und in deinem Profil. Alle, die deinen Namen dort sehen, sehen damit auch, dass du zu diesem Server gehörst."
+        | "It shows in messages, in the member list and on your profile. Everyone who sees your name there also sees that you belong to this server.";
+    card_tag_none = "Kein Tag" | "No tag";
+    card_tag_hidden = "Zurzeit nicht sichtbar" | "Not visible at the moment";
+    card_tag_hidden_hint = "Der Server deines Tags steht gerade nicht im Verzeichnis oder hat kein Tag mehr. Das Tag erscheint wieder, sobald sich das ändert."
+        | "The server of your tag is not in the directory at the moment or no longer has a tag. Your tag shows again once that changes.";
+    card_tag_failed = "Die Auswahl konnte nicht gespeichert werden." | "The choice couldn’t be saved.";
     card_pronouns = "Pronomen" | "Pronouns";
     card_pronouns_placeholder = "z. B. sie/ihr" | "e.g. she/her";
     card_status = "Statustext" | "Status text";

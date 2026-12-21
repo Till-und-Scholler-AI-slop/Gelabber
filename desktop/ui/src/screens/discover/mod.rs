@@ -2,7 +2,8 @@
 //! docs/design/v0.10/directory.png): the servers their owners put in the
 //! directory, the language filter in the sidebar column, a search kept in
 //! the address, one row per server with its button and "…" menu, and the
-//! request dialog; "Melden" opens the shell's report dialog. Only while the
+//! request dialog; "Melden" opens the shell's report dialog. A server tag
+//! (GEL-98) opens one of the rows as a card. Only while the
 //! instance runs a directory (`GET /api/directory`).
 
 mod dialogs;
@@ -33,7 +34,8 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
-    Button, IconButton, Tooltip, eased, focus_ring_inset, keyboard_focus, snap, tooltip::Side,
+    Button, IconButton, Modal, ModalWidth, Tooltip, eased, focus_ring_inset, keyboard_focus, snap,
+    tooltip::Side,
 };
 
 /// `QUERY_MAX` of web/src/discover/rules.ts.
@@ -97,6 +99,27 @@ struct State {
     request: Option<dialogs::RequestForm>,
     /// A request whose dialog closed while it was being sent.
     request_sent: Option<(Uuid, Answer<gelabber_client::RequestAnswer>)>,
+    card: Option<Card>,
+}
+
+/// The one listing a server tag opened (GEL-98).
+struct Card {
+    server: Uuid,
+    listing: Option<Listing>,
+    request: Option<Answer<Listing>>,
+    failed: Option<ApiError>,
+    /// Read on the next frame.
+    stale: bool,
+}
+
+impl State {
+    /// What is shown is out of date: the rows and the card read again.
+    fn outdated(&mut self) {
+        self.list.stale = true;
+        if let Some(card) = &mut self.card {
+            card.stale = true;
+        }
+    }
 }
 
 fn shared(ctx: &egui::Context) -> Arc<Mutex<State>> {
@@ -219,7 +242,7 @@ pub fn guard(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
 
 /// `jn`: a request was accepted, so the rows read again.
 pub fn joined(ctx: &egui::Context) {
-    with(ctx, |s| s.list.stale = true);
+    with(ctx, State::outdated);
     ctx.request_repaint();
 }
 
@@ -427,9 +450,10 @@ fn query_ok(raw: &str) -> bool {
     value.chars().count() <= QUERY_MAX && !value.chars().any(char::is_control)
 }
 
-/// Rewrites one server's row.
+/// Rewrites one server's row, on the page and on the card.
 fn patch(s: &mut State, server: Uuid, update: impl Fn(&mut Listing)) {
-    for listing in s.list.rows.iter_mut().flatten() {
+    let card = s.card.iter_mut().flat_map(|card| &mut card.listing);
+    for listing in s.list.rows.iter_mut().flatten().chain(card) {
         if listing.server_id == server {
             update(listing);
         }
@@ -496,7 +520,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
         s.list.stale |= s.list.read_at.is_none_or(|at| at.elapsed() >= STALE);
     }
     follow_search(ui, app, s, search);
-    take_answers(app, s, search);
+    take_rows(s, search);
+    take_answers(app, s);
     // The rows wait for the status, as the route's `beforeLoad` does: off,
     // the page is not found and reads nothing.
     let on = s.status.value.as_ref().is_some_and(|v| v.enabled);
@@ -541,8 +566,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
     dialogs::show(&ctx, app, s);
 }
 
-/// What finished since the last frame: the rows, a join, a withdrawal.
-fn take_answers(app: &mut AppCtx, s: &mut State, search: &DiscoverSearch) {
+/// The rows, once they are read.
+fn take_rows(s: &mut State, search: &DiscoverSearch) {
     let done = s
         .list
         .request
@@ -576,6 +601,11 @@ fn take_answers(app: &mut AppCtx, s: &mut State, search: &DiscoverSearch) {
             }
         }
     }
+}
+
+/// What finished since the last frame of what a row's button and menu
+/// started: a join, a withdrawal, a request.
+fn take_answers(app: &mut AppCtx, s: &mut State) {
     for server in s.joining.clone() {
         let key = format!("join_listing:{server}");
         let state = app.client.with_state(|st| st.op(&key).cloned());
@@ -597,7 +627,7 @@ fn take_answers(app: &mut AppCtx, s: &mut State, search: &DiscoverSearch) {
                 s.joining.remove(&server);
                 app.client.clear_op(key);
                 app.toasts.api_error(&error);
-                s.list.stale = true;
+                s.outdated();
             }
             Some(OpState::Pending) => {}
             None => {
@@ -618,11 +648,109 @@ fn take_answers(app: &mut AppCtx, s: &mut State, search: &DiscoverSearch) {
             }),
             Err(error) => {
                 app.toasts.api_error(&error);
-                s.list.stale = true;
+                s.outdated();
             }
         }
     }
     dialogs::take_answers(s);
+}
+
+/// The card for `server`'s listing reads it anew.
+pub fn load_card(ctx: &egui::Context, server: Uuid) {
+    with(ctx, |s| {
+        s.card = Some(Card {
+            server,
+            listing: None,
+            request: None,
+            failed: None,
+            stale: true,
+        });
+    });
+}
+
+/// `ListingCardHost`: the listing behind a clicked server tag, as a row of
+/// the page with the same buttons. False once it closes, also by leading
+/// to the server.
+pub fn card(ctx: &egui::Context, app: &mut AppCtx, server: Uuid) -> bool {
+    let languages = languages(ctx, app);
+    let state = shared(ctx);
+    let mut guard = state.lock();
+    let s = &mut *guard;
+    let joining = s.joining.contains(&server);
+    take_answers(app, s);
+    let Some(card) = s.card.as_mut().filter(|card| card.server == server) else {
+        return false;
+    };
+    if let Some(result) = poll(&mut card.request) {
+        match result {
+            Ok(listing) => {
+                card.listing = Some(listing);
+                card.failed = None;
+            }
+            Err(error) => card.failed = Some(error),
+        }
+    }
+    if card.stale && card.request.is_none() {
+        card.stale = false;
+        let http = app.client.http().clone();
+        card.request = Some(Pending::spawn(app.client, async move {
+            http.listing(server).await
+        }));
+    }
+    let loading = card.request.is_some();
+    let listing = card.listing.clone();
+    // Taken out of the directory meanwhile, or not for this account: also
+    // when an earlier answer is still there.
+    let gone = card
+        .failed
+        .as_ref()
+        .is_some_and(|error| error.status() == Some(404));
+    let failed = card.failed.is_some();
+    let joined = joining
+        && !s.joining.contains(&server)
+        && listing.as_ref().is_some_and(|listing| listing.member);
+    let (mut retry, mut left) = (false, joined);
+    // The request dialog over it gets Esc.
+    let escape = s.request.is_some()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let title = texts::card_title();
+    let shown = Modal::new("listing-card", title)
+        .width(ModalWidth::Wide)
+        .show(
+            ctx,
+            |ui| {
+                let width = ui.available_width();
+                let c = Theme::of(ui.ctx()).c;
+                match listing {
+                    _ if gone => {
+                        let text = texts::card_unavailable();
+                        let shown = text::label(ui, text, text::BODY, c.muted);
+                        crate::widgets::announce(&shown, egui::Role::Label, text);
+                    }
+                    Some(listing) => left |= row(ui, app, s, &listing, &languages, width, false),
+                    None if failed => {
+                        let text = texts::card_load_failed();
+                        retry = crate::widgets::load_error(ui, text, loading) && !loading;
+                    }
+                    None => crate::widgets::skeleton::rows(ui, 1),
+                }
+            },
+            None,
+        );
+    if retry && let Some(card) = &mut s.card {
+        card.stale = true;
+        ctx.request_repaint();
+    }
+    if escape {
+        dialogs::close(s);
+    }
+    dialogs::show(ctx, app, s);
+    let open = !shown.close_requested && !left;
+    if !open {
+        dialogs::close(s);
+        s.card = None;
+    }
+    open
 }
 
 fn content(
@@ -670,7 +798,7 @@ fn content(
             );
             ui.add_space(1.0);
             for listing in &rows {
-                row(ui, app, s, listing, languages, width);
+                row(ui, app, s, listing, languages, width, true);
             }
             // The <ul aria-label>; hover-only, so its rows keep their clicks.
             let list = Rect::from_min_max(
@@ -782,7 +910,8 @@ fn search_field(ui: &mut Ui, s: &mut State, width: f32) {
 }
 
 /// `DiscoverRow`: the tile, name, description and "Deutsch · 48
-/// Mitglieder", the button and the "…".
+/// Mitglieder", the button and the "…"; with `ruled` a line under it.
+/// Whether "Öffnen" led to the server.
 fn row(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -790,10 +919,12 @@ fn row(
     listing: &Listing,
     languages: &[DirectoryLanguage],
     width: f32,
-) {
+    ruled: bool,
+) -> bool {
     let action = action(listing);
     let joining = s.joining.contains(&listing.server_id);
-    let (response, more) = draw_row(ui, app, listing, languages, width, joining, true);
+    let parts = Parts { menu: true, ruled };
+    let (response, more) = draw_row(ui, app, listing, languages, width, joining, parts);
     if let Some((more, more_response)) = more
         && (more_response.clicked() || row_menu::menu_key(ui, &more_response))
     {
@@ -819,6 +950,7 @@ fn row(
             _ => {}
         }
     }
+    response.clicked() && action == Action::Open
 }
 
 /// A row as others see it in Entdecken, for the server settings'
@@ -833,7 +965,11 @@ pub fn preview(ui: &mut Ui, app: &AppCtx, listing: &Listing, languages: &[Direct
             .accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
         // Disabled, but painted as it is.
         ui.set_opacity(opacity);
-        draw_row(ui, app, listing, languages, width, false, false);
+        let parts = Parts {
+            menu: false,
+            ruled: true,
+        };
+        draw_row(ui, app, listing, languages, width, false, parts);
     });
 }
 
@@ -849,9 +985,17 @@ pub fn languages(ctx: &egui::Context, app: &AppCtx) -> Vec<DirectoryLanguage> {
     })
 }
 
-/// Paints a row and places its button and, with `menu`, the "…" (a row
-/// without `onReport` has none): the button's response, and where the "…"
-/// sits with its response.
+/// What a row has beside its text and button.
+#[derive(Clone, Copy)]
+struct Parts {
+    /// The "…" (a row without `onReport` has none).
+    menu: bool,
+    /// The line under it, which parts the rows of a list.
+    ruled: bool,
+}
+
+/// Paints a row and places its button and the "…": the button's response,
+/// and where the "…" sits with its response.
 fn draw_row(
     ui: &mut Ui,
     app: &AppCtx,
@@ -859,7 +1003,7 @@ fn draw_row(
     languages: &[DirectoryLanguage],
     width: f32,
     joining: bool,
-    menu: bool,
+    Parts { menu, ruled }: Parts,
 ) -> (egui::Response, Option<(Rect, egui::Response)>) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
@@ -905,7 +1049,9 @@ fn draw_row(
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
     let mid = top + 14.0 + inner_h / 2.0;
     let painter = ui.painter().clone();
-    crate::widgets::rule_h(&painter, c.border, left..=left + width, rect.bottom() - 1.0);
+    if ruled {
+        crate::widgets::rule_h(&painter, c.border, left..=left + width, rect.bottom() - 1.0);
+    }
 
     // A server tile as in the rail, but square.
     let tile = Rect::from_min_size(pos2(left, mid - 28.0), vec2(56.0, 56.0));

@@ -428,6 +428,8 @@ type FieldName =
   | "reason"
   | "description"
   | "language"
+  | "tag"
+  | "tag_emoji"
   | "note"
   | "expires_in_days"
   | "filename"
@@ -482,6 +484,8 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   details: "fieldLabel.details",
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
+  tag: "fieldLabel.tag",
+  tag_emoji: "fieldLabel.tagEmoji",
   language: "fieldLabel.language",
   note: "fieldLabel.note",
   expires_in_days: "fieldLabel.expiresInDays",

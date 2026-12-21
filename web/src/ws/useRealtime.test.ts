@@ -26,6 +26,7 @@ import {
 } from "../profile/changes.ts";
 import { getServer } from "../servers/api.ts";
 import { serverKeys } from "../servers/queries.ts";
+import { directoryKeys } from "../discover/queries.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { friendKeys } from "../friends/queries.ts";
@@ -1989,6 +1990,7 @@ describe("live profile changes (GEL-278)", () => {
     status_emoji: "🏖️",
     name_font: null,
     name_color: null,
+    tag: null,
   };
   const updated = {
     members: [0, 1].map(() => ({
@@ -2001,6 +2003,7 @@ describe("live profile changes (GEL-278)", () => {
       avatar_decoration: "glow",
       name_font: null,
       name_color: null,
+      tag: null,
     })),
     others: ["Ada", "Ada"],
     authors: ["Bea Neu:/api/avatars/neu.webp", "Ada:null", "Ada:null"],
@@ -2212,6 +2215,7 @@ describe("live profile changes (GEL-278)", () => {
         avatar_url: "/api/avatars/neu.webp",
         name_font: null,
         name_color: null,
+        tag: null,
       },
     ]);
   });
@@ -2264,6 +2268,43 @@ describe("live profile changes (GEL-278)", () => {
       name_font: "bold",
       name_color: "teal",
     });
+  });
+
+  it("shows and takes away a server tag where the person's name has one (GEL-98)", () => {
+    const film = { server_id: "s-film", text: "FILM", emoji: "🎬" };
+    const queryClient = seeded();
+    queryClient.setQueryData(dmKeys.list("user-a", 1), [
+      { ...dm, blocked: true },
+    ]);
+    const change = (tag: unknown) =>
+      applyGatewayEvent(queryClient, "user-a", 1, changed(profile({ tag })));
+    const tags = () => {
+      const { members: rows, dm: open, dms } = shown(queryClient);
+      return [...rows.map((row) => row?.tag), open?.tag, dms?.[0]?.tag];
+    };
+
+    change(film);
+    // Not in the list's DM, whose peer the viewer blocks.
+    expect(tags()).toEqual([film, film, film, null]);
+
+    change(null);
+    expect(tags()).toEqual([null, null, null, null]);
+
+    change(film);
+    change({ text: 7 });
+    expect(tags()).toEqual([null, null, null, null]);
+  });
+
+  it("reads the own choice of a server tag again on an own pf (GEL-98)", () => {
+    const queryClient = seeded();
+    const key = directoryKeys.tag("user-b", 1);
+    queryClient.setQueryData(key, { server_id: null, tags: [] });
+    const stale = () => queryClient.getQueryState(key)?.isInvalidated;
+
+    applyProfileFrame(queryClient, "user-b", 1, { p: profile() });
+    expect(stale()).toBe(false);
+    applyProfileFrame(queryClient, "user-b", 1, { p: profile(), u: null });
+    expect(stale()).toBe(true);
   });
 
   it("reads the profile a member's change carries, and nothing else", () => {

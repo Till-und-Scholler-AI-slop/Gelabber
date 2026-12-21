@@ -15,6 +15,7 @@ pub mod route;
 pub mod rules;
 pub mod screens;
 pub mod selection;
+pub mod server_tag;
 pub mod setup;
 pub mod shortcuts;
 pub mod style;

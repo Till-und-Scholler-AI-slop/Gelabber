@@ -551,6 +551,7 @@ struct AccountRow {
     avatar_decoration: Option<String>,
     name_font: Option<String>,
     name_color: Option<String>,
+    shown_tag_server_id: Option<Uuid>,
     notifications_hide_content: bool,
     reaction_notices: String,
     typing_style: String,
@@ -835,7 +836,7 @@ impl Archive {
                         age_confirmed_at, bio, pronouns, ",
                 crate::status_columns!(),
                 ", CASE WHEN status_until > now() THEN status_until END AS status_until, \
-                        accent_color, banner_color, avatar_decoration, name_font, name_color, \
+                        accent_color, banner_color, avatar_decoration, name_font, name_color, shown_tag_server_id, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
                         message_requests, friend_requests_from, card_friends_only, \
                         (SELECT profile_badge FROM operator_preferences p \
@@ -995,6 +996,8 @@ impl Archive {
                 "avatar_decoration": row.avatar_decoration,
                 "name_font": row.name_font,
                 "name_color": row.name_color,
+                // Whose tag the person wears (GEL-98).
+                "shown_tag_server_id": row.shown_tag_server_id,
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
                 "live_notices": row.live_notices,

@@ -1,0 +1,32 @@
+/* A server tag after a name (GEL-98). It keeps its own face and colour
+   beside a name with a font or a colour. */
+.server-tag {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 5px;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-sm);
+  background: transparent;
+  color: var(--lr-muted);
+  font: 600 11px / 16px var(--lr-font);
+  letter-spacing: 0;
+  white-space: nowrap;
+  vertical-align: 0.1em;
+  cursor: pointer;
+}
+.server-tag:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.member-description .server-tag {
+  margin-inline-start: 6px;
+}
+.profile-card__identity .server-tag {
+  margin-inline-start: 8px;
+  font-size: 12px;
+  line-height: 20px;
+  vertical-align: 0.25em;
+}

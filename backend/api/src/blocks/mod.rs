@@ -54,7 +54,7 @@ use tracing::{debug, info};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::auth::user::{ProfileSummary, User};
+use crate::auth::user::User;
 use crate::dms;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{BlockChange, PresenceStatus, UserFrame};
@@ -229,7 +229,7 @@ async fn tell_blocked(state: &AppState, user: &User, them: Uuid, on: bool) {
     let change = BlockChange {
         u: user.id,
         on,
-        p: ProfileSummary::from(user),
+        p: crate::profile::summary(state, user).await,
         st,
         at,
     };

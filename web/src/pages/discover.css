@@ -78,6 +78,12 @@
 .discover-list {
   border-top: 1px solid var(--lr-border);
 }
+/* One row in a dialog, whose edges frame it. */
+.discover-list--card,
+.discover-list--card .discover-row {
+  margin-top: 0;
+  border: 0;
+}
 .discover-row {
   display: flex;
   align-items: center;
