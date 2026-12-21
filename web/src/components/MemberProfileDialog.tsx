@@ -14,7 +14,6 @@ import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
-import { formatDate } from "../i18n/format.ts";
 import { useMemberMessages } from "../messages/useMemberMessages.ts";
 import { useUserProfile } from "../profile/queries.ts";
 import { can } from "../servers/permissions.ts";
@@ -29,6 +28,7 @@ import { MemberRoleChips, MemberRolePicker } from "./MemberRoles.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
+import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
 import { withCard } from "./profileStyle.ts";
 import { Button } from "./ui/Button.tsx";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
@@ -93,11 +93,11 @@ export function MemberProfileDialog({
     room && !blocked
       ? server.channels.find((c) => c.id === room.channelId)
       : undefined;
-  const joinedAt = member ? new Date(member.joined_at) : null;
   const self = member?.user_id === me;
   const sessionUser = useSession((s) => s.user);
   // Your own card comes from the session, which every save updates at once.
-  const { data: card } = useUserProfile(memberId, Boolean(member) && !self);
+  const { data } = useUserProfile(memberId, Boolean(member) && !self);
+  const card = data?.id === memberId ? data : undefined;
   const person: CardPerson | null = member
     ? self && sessionUser
       ? sessionUser
@@ -109,12 +109,6 @@ export function MemberProfileDialog({
     id: memberId ?? "",
     name: person?.name ?? t("profile.someone"),
   }).name;
-  const createdAt = self
-    ? sessionUser?.created_at
-    : card?.id === memberId
-      ? card?.created_at
-      : undefined;
-  const created = createdAt ? new Date(createdAt) : null;
   const manageRoles = () => {
     close();
     void navigate({
@@ -155,12 +149,7 @@ export function MemberProfileDialog({
                   : t("profile.member")}
               </dd>
             </div>
-            {joinedAt && !Number.isNaN(joinedAt.getTime()) ? (
-              <div>
-                <dt>{t("profile.since")}</dt>
-                <dd>{formatDate(joinedAt, { dateStyle: "medium" })}</dd>
-              </div>
-            ) : null}
+            <ProfileDate label={t("profile.since")} at={member.joined_at} />
             {rolesOf(member, server).length > 0 ? (
               <div className="member-profile__roles">
                 <dt>{t("profile.roles")}</dt>
@@ -169,12 +158,14 @@ export function MemberProfileDialog({
                 </dd>
               </div>
             ) : null}
-            {created && !Number.isNaN(created.getTime()) ? (
-              <div>
-                <dt>{t("profile.created")}</dt>
-                <dd>{formatDate(created, { dateStyle: "medium" })}</dd>
-              </div>
-            ) : null}
+            <ProfileDate
+              label={t("profile.created")}
+              at={(self ? sessionUser : card)?.created_at}
+            />
+            <ProfileDate
+              label={t("profile.friendsSince")}
+              at={card?.friends_since}
+            />
           </dl>
           {member.role !== "owner" && can(server, "manage_server") ? (
             <div className="member-profile__edit-roles">
@@ -196,6 +187,7 @@ export function MemberProfileDialog({
           {!self && room && room.channelId === myRoom ? (
             <UserVolumeControl userId={member.user_id} name={member.name} />
           ) : null}
+          <ProfileShared card={card} onLeave={close} />
           <div className="member-profile__actions">
             {self ? (
               <Link

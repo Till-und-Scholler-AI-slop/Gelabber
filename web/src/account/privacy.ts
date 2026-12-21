@@ -1,7 +1,7 @@
-// Who may send the account message requests and friend requests (GEL-320).
-// The server keeps both and refuses what they rule out; a change on any of
-// the account's devices arrives as the account frame `pv`, which reads them
-// again.
+// Who may send the account message requests and friend requests (GEL-320),
+// and who sees its whole profile card (GEL-102). The server keeps the
+// settings and applies them; a change on any of the account's devices
+// arrives as the account frame `pv`, which reads them again.
 
 import {
   useMutation,
@@ -35,6 +35,8 @@ export type RequestPrivacy = {
   /** Members of shared servers may send a message request. */
   message_requests: boolean;
   friend_requests: FriendRequestsFrom;
+  /** Only friends see the whole profile card. */
+  card_friends_only: boolean;
 };
 
 /** A change: a field left out stays as the server has it. */

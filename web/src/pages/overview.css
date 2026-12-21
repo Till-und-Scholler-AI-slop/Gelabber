@@ -755,6 +755,59 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.profile-shared h4 {
+  margin-bottom: 8px;
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.profile-shared ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.profile-shared li {
+  min-width: 0;
+}
+.profile-shared p {
+  margin-top: 8px;
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.profile-shared__entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 11px 5px 5px;
+  border: 1px solid var(--lr-border);
+  border-radius: 9px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.profile-shared__entry .gel-avatar {
+  --avatar-size: 28px;
+  font-size: 11px;
+}
+.profile-shared__entry:hover {
+  background: var(--lr-hover);
+}
+.profile-shared__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-shared__server {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--lr-radius-sm);
+  background: var(--server-tile);
+  font: 600 11px / 1 var(--lr-font);
+}
 .member-profile__place {
   display: flex;
   flex-wrap: wrap;

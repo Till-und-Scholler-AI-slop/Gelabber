@@ -1,5 +1,5 @@
-// Einstellungen → Datenschutz: who may send the account requests (GEL-320),
-// and the trusted domains (GEL-161).
+// Einstellungen → Datenschutz: who may send the account requests (GEL-320)
+// and see its whole card (GEL-102), and the trusted domains (GEL-161).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -74,7 +74,11 @@ it("lists a domain as soon as it is trusted, and removes it", async () => {
 
 describe("who may send requests (GEL-320)", () => {
   /** What the server keeps; a `PUT` changes it unless told to fail. */
-  let stored: { message_requests: boolean; friend_requests: string };
+  let stored: {
+    message_requests: boolean;
+    friend_requests: string;
+    card_friends_only: boolean;
+  };
   let refuse: Promise<never> | null;
   /** Set: a `GET` never answers. */
   let silent: boolean;
@@ -82,7 +86,11 @@ describe("who may send requests (GEL-320)", () => {
     server.api.mock.calls.filter(([, options]) => !options?.method).length;
 
   beforeEach(() => {
-    stored = { message_requests: false, friend_requests: "code" };
+    stored = {
+      message_requests: false,
+      friend_requests: "code",
+      card_friends_only: false,
+    };
     refuse = null;
     silent = false;
     server.api.mockImplementation(
@@ -131,7 +139,7 @@ describe("who may send requests (GEL-320)", () => {
       .elements()
       .map((group) => group.firstElementChild?.textContent);
     expect(tags).toEqual([
-      "Nachrichten- und FreundschaftsanfragenFür dein Konto",
+      "Anfragen und ProfilFür dein Konto",
       "Vertrauenswürdige DomainsNur dieses Gerät",
     ]);
   });
@@ -151,6 +159,24 @@ describe("who may send requests (GEL-320)", () => {
     });
     await expect.element(messages()).toBeChecked();
     await expect.element(friends()).toHaveValue("servers");
+  });
+
+  it("shows the full card only to friends, and says what others still see (GEL-102)", async () => {
+    await renderArea();
+    const card = page.getByRole("switch", {
+      name: /^Vollständige Profilkarte nur Freunden zeigen/,
+    });
+    await expect.element(card).toBeEnabled();
+    await expect.element(card).not.toBeChecked();
+    await expect
+      .element(page.getByText(/^Alle anderen sehen weiter deinen Namen/))
+      .toBeVisible();
+    await userEvent.click(card);
+    expect(server.api).toHaveBeenCalledWith("/privacy", {
+      method: "PUT",
+      body: { card_friends_only: true },
+    });
+    await expect.element(card).toBeChecked();
   });
 
   it("shows a change before the server answers, and takes it back when refused", async () => {
@@ -175,7 +201,7 @@ describe("who may send requests (GEL-320)", () => {
     await renderArea();
     await expect.element(friends()).toHaveValue("code");
     const before = gets();
-    stored = { message_requests: true, friend_requests: "none" };
+    stored = { ...stored, message_requests: true, friend_requests: "none" };
     server.account?.({ op: "nn" });
     expect(gets()).toBe(before);
     server.account?.({ op: "pv" });

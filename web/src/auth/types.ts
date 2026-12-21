@@ -1,3 +1,4 @@
+import type { FriendPerson } from "../friends/types.ts";
 import type { Locale } from "../i18n/locale.ts";
 import type { PaletteColor } from "../servers/types.ts";
 
@@ -66,6 +67,21 @@ export type PublicProfile = ProfileCard & {
   /** A friend request from the viewer by profile would not be refused
    * (GEL-320); false once they are friends. */
   can_friend: boolean;
+  /** Since when the viewer and they are friends (GEL-102). It and the two
+   * lists are absent from a v0.28 server (remove in v0.30). */
+  friends_since?: string | null;
+  mutual_servers?: SharedList<MutualServer>;
+  mutual_friends?: SharedList<FriendPerson>;
+};
+
+/** What a profile lists of the viewer's own (GEL-102): the first entries by
+ * name and how many come after them. */
+export type SharedList<T> = { items: T[]; more: number };
+
+export type MutualServer = {
+  id: string;
+  name: string;
+  icon_url: string | null;
 };
 
 export type SessionResponse = {

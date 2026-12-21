@@ -241,6 +241,30 @@ describe("member profile, roles and account (GEL-88)", () => {
     expect(rows["Konto erstellt"]).toBe("04.03.2025");
   });
 
+  it("shows since when they are friends, and what both share (GEL-102)", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = {
+      id: "mira",
+      name: "Mira",
+      username: "mira",
+      avatar_url: null,
+      created_at: "2025-03-04T00:00:00Z",
+      deactivated: false,
+      can_message: true,
+      can_friend: false,
+      friends_since: "2026-11-05T12:00:00Z",
+      mutual_servers: {
+        items: [{ id: "s1", name: "Wohnzimmer", icon_url: null }],
+        more: 0,
+      },
+      mutual_friends: { items: [], more: 0 },
+    };
+    const html = render("mira");
+    expect(details(html)["Befreundet seit"]).toBe("05.11.2026");
+    expect(html).toContain("<h4>Gemeinsame Server</h4>");
+    expect(html).not.toContain("Gemeinsame Freunde");
+  });
+
   it("leaves Rollen out for a member without roles", () => {
     fixture.user = user("max", "Max");
     const html = render("ada");
