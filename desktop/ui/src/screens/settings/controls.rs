@@ -17,6 +17,7 @@ use crate::icons::{self, Icon};
 use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::crop::{CropDialog, CropRect, CropTarget, Outcome, PREVIEW_SIDE, Picture};
 use crate::widgets::{
     Badge, Checkbox, InlineStatus, Popover, StatusTone, Switch, eased, focus_ring, keyboard_focus,
     snap,
@@ -1334,7 +1335,7 @@ pub fn save_file(ctx: &egui::Context, title: &str, name: &str, bytes: Vec<u8>) {
     crate::platform::files::save(ctx, title, name, bytes);
 }
 
-/// A picked or dropped image on its way to an upload.
+/// A picked or dropped image on its way to the crop dialog.
 pub enum ImageFile {
     /// Read already (the file chooser's slot).
     Bytes(Vec<u8>),
@@ -1345,8 +1346,14 @@ pub enum ImageFile {
 /// The upload's body and type, or the message for the form.
 pub type Prepared = crate::task::Pending<Result<(Vec<u8>, &'static str), String>>;
 
-/// `prepareAvatar` / `prepareBanner` off the UI thread: read, crop, encode.
-pub fn prepare(ctx: &egui::Context, file: ImageFile, w: u32, h: u32) -> Prepared {
+/// The picture for the crop dialog, or the message for the form.
+pub type Loading = crate::task::Pending<Result<Picture, String>>;
+
+/// Off the UI thread: read (the size first), decode, turn upright by its
+/// EXIF orientation and make the dialog's preview. A file too large or
+/// unreadable ends in the web's two messages and never reaches the dialog.
+pub fn load(ctx: &egui::Context, file: ImageFile) -> Loading {
+    let textures = ctx.clone();
     crate::task::Pending::thread(
         ctx,
         move || {
@@ -1354,8 +1361,49 @@ pub fn prepare(ctx: &egui::Context, file: ImageFile, w: u32, h: u32) -> Prepared
                 ImageFile::Bytes(bytes) => bytes,
                 ImageFile::Path(path) => read_image(&path)?,
             };
-            prepare_image(&bytes, w, h)
+            if bytes.len() as u64 > MAX_IMAGE_BYTES {
+                return Err(too_large());
+            }
+            let full = decode(&bytes)?;
+            let small = if full.width().max(full.height()) > PREVIEW_SIDE {
+                full.resize(
+                    PREVIEW_SIDE,
+                    PREVIEW_SIDE,
+                    image::imageops::FilterType::Triangle,
+                )
+            } else {
+                full.clone()
+            };
+            let small = small.to_rgba8();
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                [small.width() as usize, small.height() as usize],
+                small.as_raw(),
+            );
+            let preview = textures.load_texture(
+                "gelabber-crop-preview",
+                pixels,
+                egui::TextureOptions::LINEAR,
+            );
+            Ok(Picture {
+                full: Arc::new(full),
+                preview,
+            })
         },
+        || Err(unreadable()),
+    )
+}
+
+/// `rect` of `picture` at the target's size, encoded as it is uploaded,
+/// off the UI thread (`prepareAvatar` / `prepareBanner`).
+pub fn render(
+    ctx: &egui::Context,
+    picture: Arc<image::DynamicImage>,
+    rect: CropRect,
+    target: CropTarget,
+) -> Prepared {
+    crate::task::Pending::thread(
+        ctx,
+        move || encode_image(render_rect(&picture, rect, target.w, target.h)),
         || Err(unreadable()),
     )
 }
@@ -1379,6 +1427,32 @@ fn read_image(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|_| unreadable())
 }
 
+/// The picture upright: a photo's EXIF orientation applied (a GIF's first
+/// frame).
+fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| unreadable())?
+        .into_decoder()
+        .map_err(|_| unreadable())?;
+    let orientation = image::ImageDecoder::orientation(&mut decoder)
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|_| unreadable())?;
+    img.apply_orientation(orientation);
+    Ok(img)
+}
+
+/// `rect` of `img` scaled to `w`×`h` (a small picture grows).
+fn render_rect(img: &image::DynamicImage, rect: CropRect, w: u32, h: u32) -> image::RgbaImage {
+    let x = (rect.x.round() as u32).min(img.width().saturating_sub(1));
+    let y = (rect.y.round() as u32).min(img.height().saturating_sub(1));
+    let cw = (rect.width.round() as u32).clamp(1, img.width() - x);
+    let ch = (rect.height.round() as u32).clamp(1, img.height() - y);
+    img.crop_imm(x, y, cw, ch)
+        .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
+        .to_rgba8()
+}
+
 /// The file dropped on the window this frame, if any (not read yet).
 pub fn dropped_image(ctx: &egui::Context) -> Option<ImageFile> {
     let file = ctx.input(|i| i.raw.dropped_files.first().cloned())?;
@@ -1394,24 +1468,90 @@ pub fn dropped_image_on_page(ctx: &egui::Context) -> Option<ImageFile> {
     dropped_image(ctx)
 }
 
-/// `prepareAvatar` / `prepareBanner`: a centred crop to `w`×`h`, encoded
-/// as JPEG (opaque) or PNG. Errors are the web's two messages.
-fn prepare_image(bytes: &[u8], w: u32, h: u32) -> Result<(Vec<u8>, &'static str), String> {
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(too_large());
+/// A picture's way from the file chooser or a drop to its upload: picked,
+/// loaded, cropped in the dialog, rendered. Nothing is written before
+/// "Anwenden".
+pub struct ImageFlow {
+    target: CropTarget,
+    step: Step,
+}
+
+enum Step {
+    Picking(Picked),
+    Loading(Loading),
+    Cropping(CropDialog),
+    Preparing(Prepared),
+}
+
+/// What a frame of an [`ImageFlow`] asks of its page.
+pub enum ImageEvent {
+    /// "Anwenden": the upload starts now; its body follows.
+    Applied,
+    /// The body to upload, as today.
+    Ready(Vec<u8>, &'static str),
+    /// The message for the form: unreadable, too large, or not rendered.
+    Failed(String),
+}
+
+impl ImageFlow {
+    /// Opens the file chooser.
+    pub fn pick(ctx: &egui::Context, title: &str, target: CropTarget) -> Self {
+        Self {
+            target,
+            step: Step::Picking(pick_file(ctx, title, &IMAGE_FILTER)),
+        }
     }
-    let img = image::load_from_memory(bytes).map_err(|_| unreadable())?;
-    let (iw, ih) = (img.width() as f64, img.height() as f64);
-    let ratio = f64::from(w) / f64::from(h);
-    let cw = iw.min(ih * ratio);
-    let ch = cw / ratio;
-    let x = ((iw - cw) / 2.0).round() as u32;
-    let y = ((ih - ch) / 2.0).round() as u32;
-    let cropped = img.crop_imm(x, y, cw.round().max(1.0) as u32, ch.round().max(1.0) as u32);
-    let resized = cropped
-        .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
-        .to_rgba8();
-    encode_image(resized)
+
+    /// Starts with a dropped file.
+    pub fn open(ctx: &egui::Context, file: ImageFile, target: CropTarget) -> Self {
+        Self {
+            target,
+            step: Step::Loading(load(ctx, file)),
+        }
+    }
+
+    /// Applied, and the body is being rendered.
+    pub fn preparing(&self) -> bool {
+        matches!(self.step, Step::Preparing(_))
+    }
+
+    /// This frame's part: takes what a worker finished and shows the
+    /// dialog. The flow is `None` once it ended (cancelled, failed, ready).
+    pub fn step(self, ctx: &egui::Context) -> (Option<Self>, Option<ImageEvent>) {
+        let target = self.target;
+        let next = |step| Some(Self { target, step });
+        match self.step {
+            Step::Picking(slot) => {
+                let picked = slot.lock().take();
+                match picked {
+                    None => (next(Step::Picking(slot)), None),
+                    Some(None) => (None, None),
+                    Some(Some((bytes, _))) => (
+                        next(Step::Loading(load(ctx, ImageFile::Bytes(bytes)))),
+                        None,
+                    ),
+                }
+            }
+            Step::Loading(loading) => match loading.take() {
+                None => (next(Step::Loading(loading)), None),
+                Some(Ok(picture)) => (next(Step::Cropping(CropDialog::new(target, picture))), None),
+                Some(Err(message)) => (None, Some(ImageEvent::Failed(message))),
+            },
+            Step::Cropping(mut dialog) => match dialog.show(ctx) {
+                None => (next(Step::Cropping(dialog)), None),
+                Some(Outcome::Cancel) => (None, None),
+                Some(Outcome::Apply(rect)) => (
+                    next(Step::Preparing(render(ctx, dialog.picture(), rect, target))),
+                    Some(ImageEvent::Applied),
+                ),
+            },
+            Step::Preparing(prepared) => match prepared.take() {
+                None => (next(Step::Preparing(prepared)), None),
+                Some(Ok((data, kind))) => (None, Some(ImageEvent::Ready(data, kind))),
+                Some(Err(message)) => (None, Some(ImageEvent::Failed(message))),
+            },
+        }
+    }
 }
 
 /// The picture as it is uploaded: JPEG when opaque, else PNG.
@@ -1772,22 +1912,71 @@ mod tests {
         assert!(plain.iter().all(Option::is_none));
     }
 
-    #[test]
-    fn crops_to_the_target_ratio() {
-        let img = image::RgbaImage::from_pixel(300, 100, image::Rgba([10, 20, 30, 255]));
+    /// What a worker answers.
+    fn answer<T: Send + 'static>(pending: crate::task::Pending<T>) -> T {
+        let mut pending = Some(pending);
+        let mut value = None;
+        crate::app::testkit::eventually("the worker", || {
+            value = crate::task::poll(&mut pending);
+            value.is_some()
+        });
+        value.expect("answered")
+    }
+
+    fn png(img: image::RgbaImage) -> Vec<u8> {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(img)
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
-        let (out, kind) = prepare_image(&bytes.into_inner(), 256, 256).unwrap();
-        assert_eq!(kind, "image/jpeg");
-        let back = image::load_from_memory(&out).unwrap();
-        assert_eq!((back.width(), back.height()), (256, 256));
-        assert!(prepare_image(b"nope", 10, 10).is_err());
+        bytes.into_inner()
     }
 
-    /// A dropped file is prepared on a worker; one over 20 MB is refused by
-    /// its size, before it is read.
+    const RED: image::Rgba<u8> = image::Rgba([220, 20, 20, 255]);
+    const BLUE: image::Rgba<u8> = image::Rgba([20, 20, 220, 255]);
+
+    fn reddish(p: image::Rgb<u8>) -> bool {
+        p[0] > 150 && p[2] < 100
+    }
+
+    /// The rectangle the dialog chose is what uploads, at the target's
+    /// size: opaque as JPEG, with transparency as PNG, a small one grown.
+    #[test]
+    fn the_chosen_rectangle_uploads_at_the_target_size() {
+        let ctx = egui::Context::default();
+        // Red on the left third, blue on the rest.
+        let img = image::RgbaImage::from_fn(300, 100, |x, _| if x < 100 { RED } else { BLUE });
+        let picture = answer(load(&ctx, ImageFile::Bytes(png(img)))).expect("loaded");
+        let left = CropRect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let (out, kind) = answer(render(&ctx, picture.full, left, CropTarget::AVATAR)).unwrap();
+        assert_eq!(kind, "image/jpeg");
+        let back = image::load_from_memory(&out).unwrap().to_rgb8();
+        assert_eq!(back.dimensions(), (256, 256));
+        assert!(
+            reddish(*back.get_pixel(250, 128)),
+            "{:?}",
+            back.get_pixel(250, 128)
+        );
+
+        let clear = image::RgbaImage::from_pixel(30, 10, image::Rgba([1, 2, 3, 128]));
+        let picture = answer(load(&ctx, ImageFile::Bytes(png(clear)))).expect("loaded");
+        let all = crate::widgets::crop::crop_rect(
+            (30.0, 10.0),
+            CropTarget::BANNER,
+            crate::widgets::crop::CropView::centred((30.0, 10.0)),
+        );
+        let (out, kind) = answer(render(&ctx, picture.full, all, CropTarget::BANNER)).unwrap();
+        assert_eq!(kind, "image/png");
+        let back = image::load_from_memory(&out).unwrap();
+        assert_eq!((back.width(), back.height()), (960, 320));
+    }
+
+    /// A dropped file is loaded on a worker; one over 20 MB is refused by
+    /// its size, before it is read, and one that is no picture by name.
     #[test]
     fn dropped_images_are_sized_before_they_are_read() {
         let dir = std::env::temp_dir().join(format!("gelabber-drop-{}", std::process::id()));
@@ -1804,23 +1993,67 @@ mod tests {
             .save(&small)
             .unwrap();
         let ctx = egui::Context::default();
-        let mut pending = Some(prepare(&ctx, ImageFile::Path(small), 96, 32));
-        let mut prepared = None;
-        crate::app::testkit::eventually("the worker", || {
-            prepared = crate::task::poll(&mut pending);
-            prepared.is_some()
-        });
-        let prepared = prepared.expect("answered");
-        let (_, kind) = prepared.expect("prepared");
-        assert_eq!(kind, "image/png");
-        let mut pending = Some(prepare(&ctx, ImageFile::Path(huge), 96, 32));
-        let mut refused = None;
-        crate::app::testkit::eventually("the worker", || {
-            refused = crate::task::poll(&mut pending);
-            refused.is_some()
-        });
-        let refused = refused.expect("answered");
-        assert_eq!(refused, Err(too_large()));
+        let picture = answer(load(&ctx, ImageFile::Path(small))).expect("loaded");
+        assert_eq!((picture.full.width(), picture.full.height()), (30, 10));
+        assert_eq!(picture.preview.resolution(), [30, 10]);
+        assert_eq!(
+            answer(load(&ctx, ImageFile::Path(huge))).err(),
+            Some(too_large())
+        );
+        assert_eq!(
+            answer(load(&ctx, ImageFile::Bytes(b"nope".to_vec()))).err(),
+            Some(unreadable())
+        );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A large photo is previewed at most 1024 px on its longer side; the
+    /// upload is rendered from the whole of it.
+    #[test]
+    fn the_preview_is_small_and_the_source_whole() {
+        let ctx = egui::Context::default();
+        let img = image::RgbaImage::from_pixel(3000, 1500, RED);
+        let picture = answer(load(&ctx, ImageFile::Bytes(png(img)))).expect("loaded");
+        assert_eq!(picture.preview.resolution(), [1024, 512]);
+        assert_eq!((picture.full.width(), picture.full.height()), (3000, 1500));
+    }
+
+    /// A phone photo stored on its side (EXIF orientation 6, "turn 90°
+    /// clockwise") reaches the dialog upright.
+    #[test]
+    fn a_photo_is_turned_upright_by_its_exif_orientation() {
+        // Red on the left half: turned clockwise, the red is on top.
+        let img = image::RgbImage::from_fn(32, 16, |x, _| {
+            if x < 16 {
+                image::Rgb([220, 20, 20])
+            } else {
+                image::Rgb([20, 20, 220])
+            }
+        });
+        // A big-endian TIFF block with one entry: 0x0112 Orientation = 6.
+        let exif = [
+            b'M', b'M', 0, 42, 0, 0, 0, 8, // header, first directory at 8
+            0, 1, // one entry
+            0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, // SHORT 6
+            0, 0, 0, 0, // no next directory
+        ];
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95);
+        image::ImageEncoder::set_exif_metadata(&mut encoder, exif.to_vec()).unwrap();
+        encoder.encode_image(&img).unwrap();
+        let ctx = egui::Context::default();
+        let picture = answer(load(&ctx, ImageFile::Bytes(jpeg.into_inner()))).expect("loaded");
+        assert_eq!((picture.full.width(), picture.full.height()), (16, 32));
+        let upright = picture.full.to_rgb8();
+        assert!(
+            reddish(*upright.get_pixel(8, 4)),
+            "{:?}",
+            upright.get_pixel(8, 4)
+        );
+        assert!(
+            !reddish(*upright.get_pixel(8, 28)),
+            "{:?}",
+            upright.get_pixel(8, 28)
+        );
     }
 }

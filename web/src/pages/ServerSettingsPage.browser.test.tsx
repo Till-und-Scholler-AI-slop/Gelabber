@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
@@ -355,9 +355,9 @@ function stubApi(route: (call: Call) => [number, unknown] | undefined) {
     vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
       const path = new URL(String(input), location.href).pathname;
       const method = init.method ?? "GET";
-      const body: unknown = init.body
-        ? JSON.parse(String(init.body))
-        : undefined;
+      // A picture (a Blob) stays as it was sent.
+      const body: unknown =
+        typeof init.body === "string" ? JSON.parse(init.body) : init.body;
       const call = { method, path, body };
       if (method !== "GET") writes.push(call);
       const [status, answer] =
@@ -747,4 +747,28 @@ it("sets the AFK channel and the time at once (GEL-198)", async () => {
   await expect
     .poll(() => sent)
     .toEqual([{ afk_channel_id: "c3" }, { afk_timeout_s: 300 }]);
+});
+
+it("uploads a picked server image only once its crop is applied (GEL-328)", async () => {
+  const writes = stubApi(({ method, path }) =>
+    method === "PUT" && path === "/api/servers/s1/icon"
+      ? [200, { ...SERVER, icon_url: "/media/icons/s1.webp" }]
+      : undefined,
+  );
+  await open({ ...SERVER, role: "owner", permissions: ["manage_server"] });
+  const canvas = new OffscreenCanvas(400, 300);
+  canvas.getContext("2d")!.fillRect(0, 0, 400, 300);
+  await userEvent.upload(
+    page.getByLabelText("Serverbild auswählen"),
+    new File([await canvas.convertToBlob()], "bild.png", { type: "image/png" }),
+  );
+  const dialog = page.getByRole("dialog", { name: "Bild zuschneiden" });
+  await expect.element(dialog).toBeVisible();
+  const icon = () => writes.filter(({ path }) => path.endsWith("/icon"));
+  expect(icon()).toEqual([]);
+
+  await dialog.getByRole("button", { name: "Anwenden" }).click();
+  await expect.poll(() => icon().length).toBe(1);
+  const image = await createImageBitmap(icon()[0]!.body as Blob);
+  expect([image.width, image.height]).toEqual([256, 256]);
 });

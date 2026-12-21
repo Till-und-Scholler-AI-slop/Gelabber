@@ -1054,7 +1054,7 @@ export async function updateProfile(patch: ProfilePatch): Promise<User> {
 }
 
 /**
- * Uploads an image prepared by `prepareAvatar`; the profile then points at
+ * Uploads an image rendered by `renderCrop` at `AVATAR_TARGET`; the profile then points at
  * it (#208). Not optimistic: the new URL only exists once the server
  * stored the file.
  */
@@ -1062,7 +1062,7 @@ export async function uploadAvatar(image: Blob): Promise<User> {
   return uploadProfileImage("/me/avatar", image);
 }
 
-/** Uploads a banner prepared by `prepareBanner`; same rules as the avatar. */
+/** Uploads a banner rendered at `BANNER_TARGET`; same rules as the avatar. */
 export async function uploadBanner(image: Blob): Promise<User> {
   return uploadProfileImage("/me/banner", image);
 }

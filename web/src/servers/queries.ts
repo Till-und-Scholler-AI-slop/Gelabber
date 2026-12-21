@@ -791,7 +791,7 @@ export function useUpdateServer(serverId: string) {
 }
 
 /**
- * Sets (`Blob`, prepared by `prepareAvatar`) or removes (`null`) the
+ * Sets (`Blob`, rendered at `SERVER_ICON_TARGET`) or removes (`null`) the
  * server icon. Not optimistic: the new URL only exists once the server
  * stored the file.
  */

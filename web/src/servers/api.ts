@@ -66,7 +66,7 @@ export const updateServer = (id: string, patch: UpdateServerInput) =>
     wholeServer,
   );
 
-/** A square image prepared by `prepareAvatar`; needs `manage_server`. */
+/** A square image rendered at `SERVER_ICON_TARGET`; needs `manage_server`. */
 export const uploadServerIcon = (id: string, image: Blob) =>
   api<unknown>(`/servers/${id}/icon`, { method: "PUT", body: image }).then(
     wholeServer,

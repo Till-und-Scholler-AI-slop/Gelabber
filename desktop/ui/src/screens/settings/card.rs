@@ -8,7 +8,7 @@ use egui::{
 use gelabber_client::{ProfilePatch, User};
 use gelabber_i18n::{auth, common, settings as texts};
 
-use super::controls::{self, Picked};
+use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
     avatar_field_after_removal, is_uploaded_avatar, uploaded, validate_avatar_url,
 };
@@ -21,6 +21,7 @@ use crate::screens::auth::form_error;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, hex, mix};
 use crate::username;
+use crate::widgets::crop::CropTarget;
 use crate::widgets::field::layout_unit;
 use crate::widgets::{
     Avatar, AvatarSize, Button, IconButton, InlineStatus, Presence, StatusTone, TextField, eased,
@@ -484,6 +485,31 @@ enum Image {
     Banner,
 }
 
+impl Image {
+    fn target(self) -> CropTarget {
+        match self {
+            Self::Avatar => CropTarget::AVATAR,
+            Self::Banner => CropTarget::BANNER,
+        }
+    }
+
+    /// The write its upload runs as (`running`).
+    fn upload(self) -> &'static str {
+        match self {
+            Self::Avatar => "avatar-upload",
+            Self::Banner => "banner-upload",
+        }
+    }
+
+    /// The field its messages show under.
+    fn field(self) -> &'static str {
+        match self {
+            Self::Avatar => "avatar_url",
+            Self::Banner => "banner_url",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CardState {
     form: Option<Form>,
@@ -498,10 +524,9 @@ pub struct CardState {
     running: Option<&'static str>,
     /// The picture a running removal takes away.
     removing_avatar: String,
-    picking: Option<(Image, Picked)>,
-    /// The picked or dropped image, read and cropped off the UI thread;
-    /// `running` says which one it is.
-    preparing: Option<controls::Prepared>,
+    /// The picked or dropped image on its way through the crop dialog;
+    /// once applied, `running` says which upload it is.
+    image: Option<(Image, ImageFlow)>,
     /// Which colour picker is open.
     picker: Option<&'static str>,
     /// The preview's height last frame, for its sticky stop.
@@ -543,7 +568,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         None => None,
     };
     if let Some(op) = op
-        && s.preparing.is_none()
+        && !s.image.as_ref().is_some_and(|(_, flow)| flow.preparing())
         && let Some(result) = settled(app, op)
     {
         let which = s.running.take();
@@ -578,13 +603,27 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             Err(e) => s.errors.from_failure(&Failure::from_api(&e), &ORDER),
         }
     }
-    if let Some((image, slot)) = &s.picking {
-        let image = *image;
-        let done = slot.lock().take();
-        if let Some(file) = done {
-            s.picking = None;
-            if let Some((bytes, _)) = file {
-                prepare(ui.ctx(), s, image, controls::ImageFile::Bytes(bytes));
+    if let Some((image, flow)) = s.image.take() {
+        let (next, event) = flow.step(ui.ctx());
+        s.image = next.map(|flow| (image, flow));
+        match event {
+            None => {}
+            Some(ImageEvent::Applied) => {
+                match image {
+                    Image::Avatar => s.avatar_saved = false,
+                    Image::Banner => s.banner_saved = false,
+                }
+                s.running = Some(image.upload());
+            }
+            Some(ImageEvent::Ready(data, kind)) => match image {
+                Image::Avatar => app.client.upload_avatar(kind, data),
+                Image::Banner => app.client.upload_banner(kind, data),
+            },
+            Some(ImageEvent::Failed(message)) => {
+                if s.running == Some(image.upload()) {
+                    s.running = None;
+                }
+                s.errors.set_fields(vec![(image.field(), message)]);
             }
         }
     }
@@ -592,6 +631,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         crate::drops::form_takes(ui.ctx());
     }
     if s.running.is_none()
+        && s.image.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
         let at = ui.input(|i| i.pointer.latest_pos());
@@ -600,24 +640,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         } else {
             Image::Avatar
         };
-        prepare(ui.ctx(), s, image, file);
-    }
-    if let Some(prepared) = crate::task::poll(&mut s.preparing) {
-        match prepared {
-            Ok((data, kind)) if s.running == Some("avatar-upload") => {
-                app.client.upload_avatar(kind, data);
-            }
-            Ok((data, kind)) => app.client.upload_banner(kind, data),
-            Err(message) => {
-                let field = if s.running == Some("avatar-upload") {
-                    "avatar_url"
-                } else {
-                    "banner_url"
-                };
-                s.running = None;
-                s.errors.set_fields(vec![(field, message)]);
-            }
-        }
+        s.image = Some((image, ImageFlow::open(ui.ctx(), file, image.target())));
     }
     // The client may hold a newer user than the one passed.
     let user = app
@@ -711,15 +734,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                         .pending(uploading.then_some(texts::profile_uploading())),
                 )
                 .clicked();
-            if upload_clicked && !busy && s.picking.is_none() {
-                s.picking = Some((
-                    Image::Avatar,
-                    controls::pick_file(
-                        ui.ctx(),
-                        texts::profile_pick_label(),
-                        &controls::IMAGE_FILTER,
-                    ),
-                ));
+            if upload_clicked && !busy && s.image.is_none() {
+                let flow =
+                    ImageFlow::pick(ui.ctx(), texts::profile_pick_label(), CropTarget::AVATAR);
+                s.image = Some((Image::Avatar, flow));
             }
             if let Some(saved) = user.avatar_url.clone() {
                 let removing = s.running == Some("avatar-remove");
@@ -797,16 +815,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 )
                 .clicked()
                 && !busy
-                && s.picking.is_none()
+                && s.image.is_none()
             {
-                s.picking = Some((
-                    Image::Banner,
-                    controls::pick_file(
-                        ui.ctx(),
-                        texts::card_banner_pick_label(),
-                        &controls::IMAGE_FILTER,
-                    ),
-                ));
+                let flow = ImageFlow::pick(
+                    ui.ctx(),
+                    texts::card_banner_pick_label(),
+                    CropTarget::BANNER,
+                );
+                s.image = Some((Image::Banner, flow));
             }
             if user.banner_url.is_some() {
                 let removing = s.running == Some("banner-remove");
@@ -1125,24 +1141,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     s.form = Some(form);
 }
 
-/// Reads and crops the picture (256×256) or the banner (960×320) off the
-/// UI thread; the upload follows.
-fn prepare(ctx: &egui::Context, s: &mut CardState, image: Image, file: controls::ImageFile) {
-    let (w, h) = match image {
-        Image::Avatar => {
-            s.avatar_saved = false;
-            s.running = Some("avatar-upload");
-            (256, 256)
-        }
-        Image::Banner => {
-            s.banner_saved = false;
-            s.running = Some("banner-upload");
-            (960, 320)
-        }
-    };
-    s.preparing = Some(controls::prepare(ctx, file, w, h));
-}
-
 /// `ColorField`: label, a 48×36 swatch that opens a picker, the value or
 /// "Standard", and a reset button once set.
 fn color_field(
@@ -1310,11 +1308,127 @@ mod tests {
             .input_mut()
             .dropped_files
             .push(std::sync::Arc::new(Dropped(file)));
+        wait_for(&mut harness, "the crop dialog", |h| {
+            h.query_by_label("Bild zuschneiden").is_some()
+        });
+        assert!(!api.saw("PUT /me/banner"));
+        click(&mut harness, "Anwenden");
         let banner = || watched.with_state(|s| s.me().and_then(|u| u.banner_url.clone()));
         wait_for(&mut harness, "the banner in the session", |_| {
             banner().as_deref() == Some("/api/banners/neu.png")
         });
         assert!(api.saw("PUT /me/banner"));
+    }
+
+    /// The avatar uploads the stand-in took, as sent.
+    type Uploads = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    /// The profile page with the avatar uploads it took, as sent.
+    fn avatar_page(
+        name: &str,
+    ) -> (
+        TempConfig,
+        FakeApi,
+        Uploads,
+        egui_kittest::Harness<'static, crate::Launcher>,
+    ) {
+        let config = TempConfig::new(name);
+        let uploads = Uploads::default();
+        let kept = uploads.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            (method == "PUT" && path == "/me/avatar").then(|| {
+                kept.lock().push(crate::app::testkit::raw_body());
+                let mut user = lena();
+                user["avatar_url"] = "/api/avatars/neu.jpg".into();
+                Reply::json(user)
+            })
+        });
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Bild hochladen").is_some()
+        });
+        (config, api, uploads, harness)
+    }
+
+    /// Drops `file` on the page away from the banner: the picture's.
+    fn drop_picture(
+        harness: &mut egui_kittest::Harness<'_, crate::Launcher>,
+        file: std::path::PathBuf,
+    ) {
+        // Once no dialog of the frame before covers the page.
+        crate::app::testkit::wait_until_idle(harness);
+        let at = harness.get_by_label("Bild hochladen").rect().center();
+        harness.event(egui::Event::PointerMoved(at));
+        harness
+            .input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(file)));
+    }
+
+    const AVATAR_LINK: &str = "Avatar-URL";
+
+    fn crop_open(h: &egui_kittest::Harness<'_, crate::Launcher>) -> bool {
+        h.query_by_label("Bild zuschneiden").is_some()
+    }
+
+    /// GEL-328: a dropped picture opens the crop dialog and uploads
+    /// nothing; "Anwenden" uploads the crop at 256×256.
+    #[test]
+    fn a_dropped_picture_uploads_once_applied() {
+        let (config, api, uploads, mut harness) = avatar_page("crop-apply");
+        let file = config.dir.join("wide.png");
+        image::RgbaImage::from_pixel(400, 300, image::Rgba([40, 160, 40, 255]))
+            .save(&file)
+            .expect("png");
+        drop_picture(&mut harness, file);
+        wait_for(&mut harness, "the crop dialog", crop_open);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert!(!api.saw("PUT /me/avatar"));
+        click(&mut harness, "Anwenden");
+        wait_for_text(&mut harness, "Profilbild gespeichert.");
+        assert!(!crop_open(&harness));
+        let sent = uploads.lock().clone();
+        assert_eq!(sent.len(), 1);
+        let picture = image::load_from_memory(&sent[0]).expect("an image");
+        assert_eq!((picture.width(), picture.height()), (256, 256));
+    }
+
+    /// Esc and "Abbrechen" close the dialog and upload nothing; a file
+    /// that is no picture never opens it and says so where it did before.
+    #[test]
+    fn a_cancelled_crop_uploads_nothing() {
+        let (config, api, uploads, mut harness) = avatar_page("crop-cancel");
+        let file = config.dir.join("square.png");
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([40, 40, 160, 255]))
+            .save(&file)
+            .expect("png");
+        drop_picture(&mut harness, file.clone());
+        wait_for(&mut harness, "the crop dialog", crop_open);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog closed by Esc", |h| !crop_open(h));
+        crate::app::testkit::wait_for_path(&mut harness, "/settings/profile");
+
+        drop_picture(&mut harness, file);
+        wait_for(&mut harness, "the crop dialog", crop_open);
+        click(&mut harness, "Abbrechen");
+        wait_for(&mut harness, "the dialog closed by Abbrechen", |h| {
+            !crop_open(h)
+        });
+
+        let broken = config.dir.join("broken.png");
+        std::fs::write(&broken, b"no picture").expect("file");
+        drop_picture(&mut harness, broken);
+        let unreadable = "Dieses Bild kann Gelabber nicht lesen. PNG, JPEG, WebP oder GIF gehen.";
+        wait_for(&mut harness, "the message at the picture's link", |h| {
+            input(h, AVATAR_LINK)
+                .accesskit_node()
+                .description()
+                .is_some_and(|d| d.contains(unreadable))
+        });
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert!(!crop_open(&harness));
+        assert!(!api.saw("PUT /me/avatar"));
+        assert!(uploads.lock().is_empty());
     }
 
     /// The PATCHes the page sent, and the API answering them as Lena with

@@ -486,6 +486,8 @@ impl FakeApi {
 thread_local! {
     /// The query of the request a route answers.
     static QUERY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The body of the request a route answers, as sent.
+    static RAW_BODY: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The session cookie of the request a route answers.
     static SESSION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
@@ -500,6 +502,12 @@ pub fn sent_session() -> Option<String> {
 /// [`FakeApi::start`] (it runs on that request's thread): `before=…&limit=50`.
 pub fn query() -> String {
     QUERY.with(|q| q.borrow().clone())
+}
+
+/// The body of the request being answered as sent, for a route of
+/// [`FakeApi::start`] that takes a file (the route's `&str` is lossy).
+pub fn raw_body() -> Vec<u8> {
+    RAW_BODY.with(|b| b.borrow().clone())
 }
 
 fn serve(
@@ -560,7 +568,9 @@ fn serve(
         if reader.read_exact(&mut body).is_err() {
             return;
         }
-        let body = String::from_utf8_lossy(&body).into_owned();
+        let text = String::from_utf8_lossy(&body).into_owned();
+        RAW_BODY.with(|b| *b.borrow_mut() = body);
+        let body = text;
         let path = target.split('?').next().unwrap_or("").to_owned();
         let path = path.strip_prefix("/api").unwrap_or(&path).to_owned();
         log.lock().push(format!("{method} {path}"));

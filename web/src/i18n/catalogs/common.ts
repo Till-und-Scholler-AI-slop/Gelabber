@@ -24,6 +24,13 @@ export const common = defineCatalog(
     online: "Online",
     offline: "Offline",
     deletedPerson: "Gelöschtes Konto",
+    apply: "Anwenden",
+    // components/ImageCropDialog.tsx
+    "crop.title": "Bild zuschneiden",
+    "crop.stage": "Bildausschnitt",
+    "crop.stageHint":
+      "Ziehen oder Pfeiltasten verschieben das Bild, Plus und Minus zoomen, Enter wendet an.",
+    "crop.zoom": "Zoom",
   },
   {
     cancel: "Cancel",
@@ -45,5 +52,11 @@ export const common = defineCatalog(
     online: "Online",
     offline: "Offline",
     deletedPerson: "Deleted user",
+    apply: "Apply",
+    "crop.title": "Crop image",
+    "crop.stage": "Image section",
+    "crop.stageHint":
+      "Drag or use the arrow keys to move the image, plus and minus to zoom, Enter to apply.",
+    "crop.zoom": "Zoom",
   },
 );

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { centeredCrop } from "./avatarImage.ts";
 import {
   BIO_MAX,
   PRONOUNS_MAX,
@@ -129,35 +128,5 @@ describe("banner", () => {
       });
     }
     expect(bannerOf({})).toBeNull();
-  });
-
-  it("crops the centered strip with the target ratio", () => {
-    expect(centeredCrop(1200, 400, 960, 320)).toEqual({
-      x: 0,
-      y: 0,
-      width: 1200,
-      height: 400,
-    });
-    // Tall photo: full width, a centered 3:1 band.
-    expect(centeredCrop(900, 1200, 960, 320)).toEqual({
-      x: 0,
-      y: 450,
-      width: 900,
-      height: 300,
-    });
-    // Very wide panorama: full height, centered.
-    expect(centeredCrop(3000, 300, 960, 320)).toEqual({
-      x: 1050,
-      y: 0,
-      width: 900,
-      height: 300,
-    });
-    // Square avatar crop is unchanged by the generalisation.
-    expect(centeredCrop(400, 300, 256, 256)).toEqual({
-      x: 50,
-      y: 0,
-      width: 300,
-      height: 300,
-    });
   });
 });
