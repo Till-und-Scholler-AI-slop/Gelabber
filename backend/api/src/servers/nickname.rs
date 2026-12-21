@@ -162,12 +162,13 @@ struct MemberChange {
 /// events: a client that misses it has the nickname on its next detail
 /// read.
 async fn announce(state: &AppState, tx: &mut PgConnection, server_id: Uuid, user_id: Uuid) {
-    let row = sqlx::query_as::<_, MemberChange>(
-        "SELECT u.id AS user_id, u.name, u.username, u.avatar_url, u.status_text, \
-             u.accent_color, u.avatar_decoration, u.name_font, u.name_color, m.nickname \
+    let row = sqlx::query_as::<_, MemberChange>(concat!(
+        "SELECT u.id AS user_id, u.name, u.username, u.avatar_url, ",
+        crate::status_columns!(),
+        ", u.accent_color, u.avatar_decoration, u.name_font, u.name_color, m.nickname \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1 AND m.user_id = $2",
-    )
+    ))
     .bind(server_id)
     .bind(user_id)
     .fetch_optional(&mut *tx)
