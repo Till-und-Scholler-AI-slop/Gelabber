@@ -262,6 +262,25 @@
   align-items: center;
   gap: 8px 12px;
 }
+/* The profile's picture and banner blocks take a dropped image (GEL-326). */
+.settings-drop-zone {
+  border-radius: var(--lr-radius-md);
+}
+.settings-drop-zone.is-drop-target {
+  outline: 2px dashed color-mix(in srgb, var(--lr-accent) 70%, transparent);
+  outline-offset: 6px;
+  background: color-mix(in srgb, var(--lr-accent) 8%, transparent);
+}
+.settings-drop-hint {
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+/* Nothing to drag from without a mouse. */
+@media (hover: none), (pointer: coarse) {
+  .settings-drop-hint {
+    display: none;
+  }
+}
 .settings-form {
   display: flex;
   flex-direction: column;

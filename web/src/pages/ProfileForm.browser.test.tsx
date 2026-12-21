@@ -143,6 +143,26 @@ async function sizeOf(blob: Blob) {
 
 const cropDialog = page.getByRole("dialog", { name: "Bild zuschneiden" });
 
+/** Fires a drag event of `files` (and `html`, as a drag out of a web page
+ * carries) at `block`; true when the block took it. */
+function drag(
+  block: Element,
+  type: "dragenter" | "dragover" | "drop",
+  files: File[],
+  html?: string,
+) {
+  const dataTransfer = new DataTransfer();
+  for (const file of files) dataTransfer.items.add(file);
+  if (html) dataTransfer.setData("text/html", html);
+  const event = new DragEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    dataTransfer,
+  });
+  block.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 describe("profile settings", () => {
   it("edits name and card on one page, and the preview follows the typing", async () => {
     const { preview, form } = await renderForm(ADA);
@@ -320,6 +340,86 @@ describe("profile settings", () => {
       .toHaveAccessibleDescription(/kann der Browser nicht lesen/);
     await expect.element(cropDialog).not.toBeInTheDocument();
     expect(uploadAvatar).not.toHaveBeenCalled();
+  });
+
+  // GEL-326
+  describe("dropping a picture", () => {
+    const pictureBlock = page.getByRole("group", { name: "Profilbild" });
+    const bannerBlock = page.getByRole("group", { name: "Banner" });
+
+    it("marks the block while a file is over it", async () => {
+      await renderForm(ADA);
+      const block = pictureBlock.element();
+      const file = await picture(400, 300);
+      expect(drag(block, "dragenter", [file])).toBe(true);
+      expect(drag(block, "dragover", [file])).toBe(true);
+      await expect.element(pictureBlock).toHaveClass("is-drop-target");
+      await expect.element(bannerBlock).not.toHaveClass("is-drop-target");
+      // Dropped elsewhere on the page.
+      block.dispatchEvent(new DragEvent("dragleave", { bubbles: true }));
+      await expect.element(pictureBlock).not.toHaveClass("is-drop-target");
+    });
+
+    it("crops the first of the dropped files and uploads it once applied", async () => {
+      vi.mocked(uploadAvatar).mockImplementation(async () => ({
+        ...ADA,
+        avatar_url: "/media/avatars/ada.webp",
+      }));
+      const { form } = await renderForm(ADA);
+      const unreadable = new File(["kein Bild"], "b.png", {
+        type: "image/png",
+      });
+      const block = pictureBlock.element();
+      drag(block, "dragenter", [await picture(400, 300), unreadable]);
+      expect(drag(block, "drop", [await picture(400, 300), unreadable])).toBe(
+        true,
+      );
+      await expect.element(cropDialog).toBeVisible();
+      await expect.element(pictureBlock).not.toHaveClass("is-drop-target");
+      expect(uploadAvatar).not.toHaveBeenCalled();
+
+      await cropDialog.getByRole("button", { name: "Anwenden" }).click();
+      await expect
+        .element(form.getByText("Profilbild gespeichert."))
+        .toBeVisible();
+      expect(uploadAvatar).toHaveBeenCalledOnce();
+      expect(await sizeOf(vi.mocked(uploadAvatar).mock.calls[0]![0])).toEqual([
+        256, 256,
+      ]);
+    });
+
+    it("uploads a banner dropped on its block", async () => {
+      vi.mocked(uploadBanner).mockImplementation(async () => ADA);
+      const { form } = await renderForm(ADA);
+      drag(bannerBlock.element(), "drop", [await picture(900, 1200)]);
+      await cropDialog.getByRole("button", { name: "Anwenden" }).click();
+      await expect.element(form.getByText("Banner gespeichert.")).toBeVisible();
+      expect(uploadBanner).toHaveBeenCalledOnce();
+      expect(uploadAvatar).not.toHaveBeenCalled();
+    });
+
+    it("says why a dropped file is refused, as for a picked one", async () => {
+      await renderForm(ADA);
+      drag(pictureBlock.element(), "drop", [
+        new File(["kein Bild"], "bild.png", { type: "image/png" }),
+      ]);
+      await expect
+        .element(page.getByRole("textbox", { name: "Avatar-URL" }))
+        .toHaveAccessibleDescription(/kann der Browser nicht lesen/);
+      await expect.element(cropDialog).not.toBeInTheDocument();
+    });
+
+    it("leaves an image dragged out of a web page alone", async () => {
+      await renderForm(ADA);
+      const block = pictureBlock.element();
+      const html = '<img src="https://example.org/ada.png">';
+      const file = await picture(400, 300);
+      expect(drag(block, "dragenter", [file], html)).toBe(false);
+      expect(drag(block, "dragover", [file], html)).toBe(false);
+      await expect.element(pictureBlock).not.toHaveClass("is-drop-target");
+      // Not taken: the browser's own handling, and the app's hint, see it.
+      expect(drag(block, "drop", [file], html)).toBe(false);
+    });
   });
 
   // GEL-332
