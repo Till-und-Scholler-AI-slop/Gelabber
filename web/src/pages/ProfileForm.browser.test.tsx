@@ -170,6 +170,25 @@ describe("profile settings", () => {
     ]);
   });
 
+  // GEL-87
+  it("puts a picked emoji at the caret in Über mich and goes on typing after it", async () => {
+    const { form } = await renderForm(ADA);
+    const bio = form.getByRole("textbox", { name: "Über mich" });
+    await userEvent.click(bio);
+    await userEvent.keyboard("ab{ArrowLeft}");
+    await userEvent.click(form.getByRole("button", { name: "Emoji einfügen" }));
+    const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
+    await userEvent.click(
+      picker.getByRole("button", { name: "grinsendes Gesicht", exact: true }),
+    );
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(bio).toHaveValue("a😀b");
+    await expect.element(bio).toHaveFocus();
+    await expect.element(form.getByText("3 / 300 Zeichen")).toBeVisible();
+    await userEvent.keyboard("c");
+    await expect.element(bio).toHaveValue("a😀cb");
+  });
+
   // GEL-191: only the operators' conversation is called "… (Operator)".
   it("says why a name ending in (Operator) is refused", async () => {
     session.refusal = new ApiError("validation_failed", 422, "", {

@@ -48,10 +48,16 @@ import { AvatarFrame } from "../components/AvatarFrame.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { ChevronIcon, CloseIcon } from "../components/Icons.tsx";
+import { ChevronIcon, CloseIcon, SmileIcon } from "../components/Icons.tsx";
 import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { ProfileCardView } from "../components/ProfileCard.tsx";
 import { DECORATION_LABEL } from "../components/profileStyle.ts";
+import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
+import {
+  NO_SERVER_EMOJI,
+  ServerEmojiContext,
+} from "../components/serverEmojiContext.ts";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -60,8 +66,10 @@ import { Textarea } from "../components/ui/Textarea.tsx";
 import { useDebouncedValue } from "../components/useDebouncedValue.ts";
 import { UsernameField } from "../components/UsernameField.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
+import { recordEmojiUse } from "../messages/emojiUsage.ts";
 
 /** What a color picker shows while no color is set. */
 const PICKER_DEFAULT = "#7c6cf2";
@@ -79,6 +87,7 @@ type Upload = { image: ImageBitmap; crop: CropRect; release: () => void };
 export function ProfileForm({ user }: { user: User }) {
   const t = useT(settings);
   const tc = useT(common);
+  const tChat = useT(chat);
   const [form, setForm] = useState<ProfileFields>(() => profileFieldsOf(user));
   const [saved, setSaved] = useState(false);
   const [avatarSaved, setAvatarSaved] = useState(false);
@@ -318,6 +327,21 @@ export function ProfileForm({ user }: { user: User }) {
   const bioDescription = [errors.fields.bio ? "bio-error" : null, bioCountId]
     .filter(Boolean)
     .join(" ");
+  const bioInput = useRef<HTMLTextAreaElement>(null);
+  const [bioEmoji, setBioEmoji] = useState(false);
+  // At the caret, as in the composer; with Shift the picker stays open.
+  const insertBioEmoji = (emoji: string, keepOpen: boolean) => {
+    if (!keepOpen) setBioEmoji(false);
+    recordEmojiUse(emoji, "insert");
+    const input = bioInput.current;
+    const start = input?.selectionStart ?? form.bio.length;
+    const end = input?.selectionEnd ?? form.bio.length;
+    edit("bio", form.bio.slice(0, start) + emoji + form.bio.slice(end));
+    requestAnimationFrame(() => {
+      if (!keepOpen) input?.focus();
+      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  };
 
   return (
     <div className="profile-card-editor">
@@ -575,6 +599,7 @@ export function ProfileForm({ user }: { user: User }) {
             {t("card.bio")}
           </label>
           <Textarea
+            ref={bioInput}
             id="bio"
             rows={4}
             value={form.bio}
@@ -588,16 +613,24 @@ export function ProfileForm({ user }: { user: User }) {
               {errors.fields.bio}
             </p>
           ) : null}
-          <p
-            id={bioCountId}
-            className={bioLength > BIO_MAX ? "ui-field-error" : "ui-hint"}
-          >
-            {t("card.bio.count", {
-              // Strings: counts stay unformatted, as before.
-              length: String(bioLength),
-              max: String(BIO_MAX),
-            })}
-          </p>
+          <div className="settings-bio-meta">
+            <p
+              id={bioCountId}
+              className={bioLength > BIO_MAX ? "ui-field-error" : "ui-hint"}
+            >
+              {t("card.bio.count", {
+                // Strings: counts stay unformatted, as before.
+                length: String(bioLength),
+                max: String(BIO_MAX),
+              })}
+            </p>
+            <IconButton
+              size="sm"
+              label={tChat("composer.insertEmoji")}
+              icon={<SmileIcon size={18} />}
+              onClick={() => setBioEmoji(true)}
+            />
+          </div>
         </div>
 
         <FormError message={errors.form} reference={errors.reference} />
@@ -648,6 +681,20 @@ export function ProfileForm({ user }: { user: User }) {
         onApply={onApplyBanner}
         onCancel={onCancelBanner}
       />
+      {/* Outside the form: Enter in the picker's search would submit it.
+          Only the standard emoji: the card is seen outside any server. */}
+      <Modal
+        open={bioEmoji}
+        onClose={() => setBioEmoji(false)}
+        title={tChat("composer.insertEmoji")}
+        wide
+      >
+        {bioEmoji ? (
+          <ServerEmojiContext.Provider value={NO_SERVER_EMOJI}>
+            <EmojiPickerLoader onSelect={insertBioEmoji} />
+          </ServerEmojiContext.Provider>
+        ) : null}
+      </Modal>
     </div>
   );
 }

@@ -84,6 +84,44 @@ describe("profile card", () => {
     expect(html).not.toContain("evil.example");
   });
 
+  // GEL-87
+  describe("about me", () => {
+    const about = (bio: string) =>
+      renderToStaticMarkup(
+        <ProfileCardView person={{ name: "Ada", avatar_url: null, bio }} />,
+      ).match(/<section class="profile-card__about">.*<\/section>/s)?.[0];
+
+    it("draws inline formatting and links as a message does", () => {
+      const html = about(
+        "**fett** auf https://example.com/a, [Seite](https://example.org/b) und [bank.example](https://evil.example/)",
+      );
+      expect(html).toContain("<strong>fett</strong>");
+      expect(html).toContain(
+        '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer nofollow" class="lr-md-link">https://example.com/a</a>',
+      );
+      // A masked link names its address on hover, and next to it where
+      // its text claims another one.
+      expect(html).toContain(
+        '<a href="https://example.org/b" target="_blank" rel="noopener noreferrer nofollow" class="lr-md-link" title="https://example.org/b">Seite</a> und',
+      );
+      expect(html).toContain(
+        'title="https://evil.example/">bank.example</a><span class="lr-md-address"> (https://evil.example/)</span>',
+      );
+    });
+
+    it("keeps headings, lists and mentions as typed, with their line breaks", () => {
+      const bio =
+        "# Titel\n- Punkt\n<@0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11> @everyone";
+      expect(about(bio)).toContain(
+        "<p><span># Titel\n- Punkt\n&lt;@0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11&gt; @everyone</span></p>",
+      );
+    });
+
+    it("never draws a bio of only emoji large", () => {
+      expect(about("🎉")).not.toContain("lr-md-jumbo");
+    });
+  });
+
   it("ignores decorations it does not know", () => {
     const html = renderToStaticMarkup(
       <AvatarFrame decoration={"crown" as never}>
