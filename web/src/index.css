@@ -2096,6 +2096,14 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   padding: 14px 10px 16px;
   scrollbar-width: thin;
 }
+/* A direct message's profile column (GEL-324). */
+.dm-profile-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  scrollbar-width: thin;
+}
 /* Rows of the virtual list (#613): placed by the list, measured as they
    are, so the gaps live in padding, not margins. */
 .member-list-row {

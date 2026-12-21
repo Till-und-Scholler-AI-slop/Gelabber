@@ -21,7 +21,7 @@ export function ProfilePlace({
   place: PersonCall;
   named?: boolean;
   /** Closes the profile as the channel opens. */
-  onLeave: () => void;
+  onLeave?: (() => void) | undefined;
 }) {
   const t = useT(members);
   const self = useSession((s) => s.user?.id) === userId;
@@ -50,7 +50,7 @@ export function ProfilePlace({
         <Button
           size="sm"
           onClick={() => {
-            onLeave();
+            onLeave?.();
             offer.watch();
           }}
         >

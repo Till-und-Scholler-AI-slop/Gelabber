@@ -3565,6 +3565,12 @@ span.lr-reactors-person {
     display: none !important;
   }
 }
+@container app (max-width: 800px) {
+  /* Phones open a direct message's profile from the avatar (GEL-324). */
+  .dm-profile-toggle {
+    display: none;
+  }
+}
 
 /* Live as a pill in the header on wide screens, a strip on phones. */
 .lr-live-pill {
