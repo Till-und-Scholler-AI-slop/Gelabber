@@ -343,6 +343,15 @@ crate::strings! {
     preview_end = "Beenden" | "End";
 }
 
+/// "Bis 18:30": "Löschen nach" for the end a saved status keeps (web
+/// `status.end.kept`, GEL-111); `when` is formatted already.
+pub fn status_clear_kept(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Bis {when}"),
+        Locale::En => format!("Until {when}"),
+    }
+}
+
 /// "Betrieb (3 offen)": the user menu's way to the operator area while
 /// `count` reports and feedback entries are open (GEL-172).
 pub fn user_panel_operator_open(count: i64) -> String {

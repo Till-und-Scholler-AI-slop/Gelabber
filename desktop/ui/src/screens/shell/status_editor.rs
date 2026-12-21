@@ -27,13 +27,15 @@ use crate::widgets::field::layout_unit;
 pub(crate) const TEXT_MAX: usize = 80;
 
 /// When a status ends ("Löschen nach"): today at midnight here, after one
-/// of the lengths a mute offers (GEL-199), or never.
+/// of the lengths a mute offers (GEL-199), never, or at the end the saved
+/// status has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ClearAfter {
     #[default]
     Today,
     After(ModeDuration),
     Never,
+    Kept(DateTime<Utc>),
 }
 
 impl ClearAfter {
@@ -49,11 +51,14 @@ impl ClearAfter {
         Self::Never,
     ];
 
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::Today => shell::status_clear_today(),
-            Self::After(ModeDuration::Forever) | Self::Never => shell::status_clear_never(),
-            Self::After(duration) => super::overlays::notify::duration_name(duration),
+            Self::Today => shell::status_clear_today().to_owned(),
+            Self::After(ModeDuration::Forever) | Self::Never => {
+                shell::status_clear_never().to_owned()
+            }
+            Self::After(duration) => super::overlays::notify::duration_name(duration).to_owned(),
+            Self::Kept(until) => shell::status_clear_kept(&super::user_panel::mode_end(until)),
         }
     }
 
@@ -70,47 +75,100 @@ impl ClearAfter {
             }
             Self::After(duration) => duration.until(now.with_timezone(&Utc)),
             Self::Never => None,
+            Self::Kept(until) => Some(until),
         }
     }
 
     fn key(self) -> String {
+        if matches!(self, Self::Kept(_)) {
+            return "kept".to_owned();
+        }
         Self::ALL
             .iter()
             .position(|c| *c == self)
             .unwrap_or_default()
             .to_string()
     }
+
+    /// The saved status's end as a choice: "Heute" when it is the coming
+    /// midnight, "Nicht löschen" without one, else that end kept. `None`
+    /// for no status, or a server that knows no end.
+    fn of_saved(user: &User, now: DateTime<Local>) -> Option<Self> {
+        let has_status = user.status_text.as_deref().is_some_and(|t| !t.is_empty())
+            || user.status_emoji.as_deref().is_some_and(|e| !e.is_empty());
+        if !has_status {
+            return None;
+        }
+        match user.status_until? {
+            None => Some(Self::Never),
+            Some(until) if Self::Today.until(now) == Some(until) => Some(Self::Today),
+            Some(until) => Some(Self::Kept(until)),
+        }
+    }
 }
 
-/// The status as typed: text, emoji ("" for none) and the end picked;
-/// `None` while "Heute", the default, was not picked.
+/// The status as typed: text, emoji ("" for none) and the end; `None`
+/// while a new status takes "Heute", the default, without it being picked.
+/// A saved status starts with its own end ([`ClearAfter::of_saved`]), so
+/// editing its text or emoji keeps it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StatusDraft {
     pub text: String,
     pub emoji: String,
     pub clear: Option<ClearAfter>,
+    /// The saved status's end, offered as "Bis …" while it is not today's
+    /// midnight.
+    kept: Option<DateTime<Utc>>,
 }
 
 impl StatusDraft {
     pub(crate) fn of(user: &User) -> Self {
+        Self::of_at(user, Local::now())
+    }
+
+    /// The saved status at `now`; one that has ended is none, the server
+    /// takes it away within seconds.
+    pub(crate) fn of_at(user: &User, now: DateTime<Local>) -> Self {
+        if user
+            .status_until
+            .flatten()
+            .is_some_and(|until| until <= now.with_timezone(&Utc))
+        {
+            return Self::default();
+        }
+        let clear = ClearAfter::of_saved(user, now);
+        let kept = match clear {
+            Some(ClearAfter::Kept(until)) => Some(until),
+            _ => None,
+        };
         Self {
             text: user.status_text.clone().unwrap_or_default(),
             emoji: user.status_emoji.clone().unwrap_or_default(),
-            clear: None,
+            clear,
+            kept,
         }
+    }
+
+    /// The choices of "Löschen nach": the kept end first, if any.
+    fn choices(&self) -> Vec<ClearAfter> {
+        self.kept
+            .map(ClearAfter::Kept)
+            .into_iter()
+            .chain(ClearAfter::ALL)
+            .collect()
     }
 
     fn text_now(&self) -> String {
         self.text.replace("\r\n", "\n").trim().to_owned()
     }
 
-    /// Something differs from `saved`'s status: the text, or on a server
-    /// that takes them the emoji or a picked end.
-    pub(crate) fn changed(&self, saved: &User) -> bool {
-        let text = self.text_now() != saved.status_text.clone().unwrap_or_default();
-        let extras = saved.status_extras()
-            && (self.emoji != saved.status_emoji.clone().unwrap_or_default()
-                || self.clear.is_some());
+    /// Something differs from `saved`'s status at `now`: the text, or on a
+    /// server that takes them the emoji or the end.
+    pub(crate) fn changed(&self, saved: &User, now: DateTime<Local>) -> bool {
+        let before = Self::of_at(saved, now);
+        let text = self.text_now() != before.text;
+        let extras =
+            saved.status_extras() && (self.emoji != before.emoji || self.clear != before.clear);
         text || extras
     }
 
@@ -118,7 +176,7 @@ impl StatusDraft {
     /// on a server that takes them as one unit with its emoji and end,
     /// counted from `now` (none without text and emoji).
     pub(crate) fn apply(&self, saved: &User, now: DateTime<Local>, patch: &mut ProfilePatch) {
-        if !self.changed(saved) {
+        if !self.changed(saved, now) {
             return;
         }
         let text = self.text_now();
@@ -242,10 +300,9 @@ impl<'a> StatusEditor<'a> {
             Block::single(ui, shell::status_clear_after(), text::UI, c.text)
                 .paint(ui.painter(), at);
             ui.add_space(label_h);
-            let options: Vec<(String, String)> = ClearAfter::ALL
-                .iter()
-                .map(|c| (c.key(), c.label().to_owned()))
-                .collect();
+            let choices = draft.choices();
+            let options: Vec<(String, String)> =
+                choices.iter().map(|c| (c.key(), c.label())).collect();
             let mut value = draft.clear.unwrap_or_default().key();
             let id = select_id(self.field);
             if controls::select_named(
@@ -255,7 +312,7 @@ impl<'a> StatusEditor<'a> {
                 &options,
                 &mut value,
             ) {
-                draft.clear = ClearAfter::ALL.into_iter().find(|c| c.key() == value);
+                draft.clear = choices.into_iter().find(|c| c.key() == value);
                 changed = true;
             }
             changed |= pick(ui.ctx(), self.field, me, images, &mut draft.emoji);
@@ -409,5 +466,68 @@ mod tests {
         );
         assert_eq!(ClearAfter::Never.until(now), None);
         assert_eq!(ClearAfter::default(), ClearAfter::Today);
+    }
+
+    fn saved(until: Option<DateTime<Utc>>) -> User {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::nil(), "email": "lena@example.org", "name": "Lena", "username": "lena",
+            "username_chosen": true, "created_at": "2026-01-01T00:00:00Z", "locale": "de",
+            "status_text": "Im Urlaub", "status_emoji": "🌴", "status_until": until,
+        }))
+        .unwrap()
+    }
+
+    /// GEL-111: editing a saved status's text keeps its end, whether it ends
+    /// in three days or never; it does not become "Heute".
+    #[test]
+    fn a_text_edit_keeps_the_saved_end() {
+        let now = Local::now();
+        let in_three_days = now.with_timezone(&Utc) + chrono::Duration::days(3);
+        for (until, clear, sent) in [
+            (
+                Some(in_three_days),
+                ClearAfter::Kept(in_three_days),
+                Some(in_three_days),
+            ),
+            (None, ClearAfter::Never, None),
+        ] {
+            let user = saved(until);
+            let mut draft = StatusDraft::of_at(&user, now);
+            assert_eq!(draft.clear, Some(clear));
+            // A kept end is offered first, as "Bis …".
+            let first = match clear {
+                ClearAfter::Kept(_) => clear,
+                _ => ClearAfter::Today,
+            };
+            assert_eq!(draft.choices()[0], first);
+            draft.text = "Zurück am Montag".to_owned();
+            let mut patch = ProfilePatch::default();
+            draft.apply(&user, now, &mut patch);
+            assert_eq!(patch.status_text.as_deref(), Some("Zurück am Montag"));
+            assert_eq!(patch.status_emoji.as_deref(), Some("🌴"));
+            assert_eq!(patch.status_until, Some(sent), "{until:?}");
+        }
+    }
+
+    /// GEL-111: a saved status's end shows as "Bis …", or as "Heute" when it
+    /// is the coming midnight; nothing edited sends nothing.
+    #[test]
+    fn the_saved_end_shows_and_alone_sends_nothing() {
+        let now = Local::now();
+        let midnight = ClearAfter::Today.until(now);
+        let user = saved(midnight);
+        let draft = StatusDraft::of_at(&user, now);
+        assert_eq!(draft.clear, Some(ClearAfter::Today));
+        assert_eq!(draft.choices(), ClearAfter::ALL.to_vec());
+        let mut patch = ProfilePatch::default();
+        draft.apply(&user, now, &mut patch);
+        assert_eq!(patch, ProfilePatch::default());
+
+        let later = now.with_timezone(&Utc) + chrono::Duration::days(2);
+        let label = ClearAfter::Kept(later).label();
+        assert!(
+            label.starts_with("Bis ") || label.starts_with("Until "),
+            "{label}"
+        );
     }
 }

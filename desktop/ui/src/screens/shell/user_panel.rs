@@ -890,8 +890,9 @@ fn subtitle(presence: crate::widgets::Presence, mode: ModeState, status: Option<
     }
 }
 
-/// When a mode ends (`modeLabel`): "18:30" today, else "Mo., 09:00".
-fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
+/// When a mode or a status ends (`modeLabel`): "18:30" today, else
+/// "Mo., 09:00".
+pub(super) fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::{Datelike, Local, Timelike};
     let local = until.with_timezone(&Local);
     let time = format!("{:02}:{:02}", local.hour(), local.minute());
@@ -1123,7 +1124,9 @@ fn account_popover(
             ui.memory_mut(|m| m.request_focus(field_id));
         }
     }
-    let changed = saved_user.as_ref().is_some_and(|u| draft.status.changed(u));
+    let changed = saved_user
+        .as_ref()
+        .is_some_and(|u| draft.status.changed(u, chrono::Local::now()));
     let items = menu_items(
         app.client.with_state(|s| s.scheduled.is_some()),
         app.session.operator().then_some(entries.open),
