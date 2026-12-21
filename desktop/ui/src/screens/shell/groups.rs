@@ -133,12 +133,18 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
     if d.renaming && !matches!(rename_state, Some(OpState::Pending)) {
         d.renaming = false;
     }
-    if d.adding && matches!(add_state, Some(OpState::Done)) {
+    if d.adding && !matches!(add_state, Some(OpState::Pending)) {
         d.adding = false;
-        d.pick = Pick::default();
+        if matches!(add_state, Some(OpState::Done)) {
+            d.pick = Pick::default();
+        }
     }
     let room = GROUP_MAX_MEMBERS.saturating_sub(group.members.len());
-    let rows: Vec<Row> = friends
+    let found: Vec<&(Uuid, String, Option<String>)> = friends
+        .iter()
+        .filter(|(_, name, _)| picker::match_score(&d.picker.query, name).is_some())
+        .collect();
+    let rows: Vec<Row> = found
         .iter()
         .map(|(id, name, avatar)| {
             let checked = d.pick.is_chosen(*id);
@@ -157,12 +163,6 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
                 disabled: !checked && d.pick.chosen().count() >= room,
             }
         })
-        .filter(|row| picker::match_score(&d.picker.query, &row.label).is_some())
-        .collect();
-    let ids: Vec<Uuid> = friends
-        .iter()
-        .filter(|(_, name, _)| picker::match_score(&d.picker.query, name).is_some())
-        .map(|(id, ..)| *id)
         .collect();
     let (mut save, mut add, mut leave, mut picked) = (false, false, false, None);
     let output = Modal::new("group", &label).show(
@@ -250,7 +250,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut GroupDialog) -> bool {
         None,
     );
     if let Some(i) = picked {
-        d.pick.toggle(ids[i], true);
+        d.pick.toggle(found[i].0, true);
     }
     if save {
         d.renaming = true;

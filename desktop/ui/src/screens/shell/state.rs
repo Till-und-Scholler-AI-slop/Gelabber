@@ -156,22 +156,26 @@ pub enum Dialog {
     CallStatus(super::call_status::Edit),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
-    NewMessage {
-        picker: super::overlays::picker::PickerState,
-        /// The person picked; the dialog waits for their DM.
-        waiting: Option<Uuid>,
-        /// The servers without a loaded member list were asked for.
-        loaded: bool,
-        /// Who to write to (GEL-85), until everyone is known: the DM opens
-        /// when exactly one person has that name.
-        to: Option<String>,
-        /// Whom the user picked (GEL-311), from a server that knows groups.
-        pick: super::groups::Pick,
-        /// The name of the group to create.
-        name: String,
-        /// The group was asked for; the dialog waits to open it.
-        creating: bool,
-    },
+    NewMessage(NewMessage),
+}
+
+/// "Neue Nachricht".
+#[derive(Default)]
+pub struct NewMessage {
+    pub picker: super::overlays::picker::PickerState,
+    /// The person picked; the dialog waits for their DM.
+    pub waiting: Option<Uuid>,
+    /// The servers without a loaded member list were asked for.
+    pub loaded: bool,
+    /// Who to write to (GEL-85), until everyone is known: the DM opens
+    /// when exactly one person has that name.
+    pub to: Option<String>,
+    /// Whom the user picked (GEL-311), from a server that knows groups.
+    pub pick: super::groups::Pick,
+    /// The name of the group to create.
+    pub name: String,
+    /// The group was asked for; the dialog waits to open it.
+    pub creating: bool,
 }
 
 /// The channel dialog's lists and what they opened with, for the dirty

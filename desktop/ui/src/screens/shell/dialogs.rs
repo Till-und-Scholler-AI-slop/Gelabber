@@ -17,7 +17,7 @@ use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
 use super::overlays::picker::{PickerState, Row, RowIcon};
 pub use super::state::InviteState;
-use super::state::{self, AddStep, Created, Dialog, Terms};
+use super::state::{self, AddStep, Created, Dialog, NewMessage, Terms};
 use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -159,15 +159,11 @@ pub fn open_new_message_to(ctx: &egui::Context, name: &str) {
     let mut picker = PickerState::default();
     picker.query = name.to_owned();
     state::with(ctx, |s| {
-        s.dialog = Some(Dialog::NewMessage {
+        s.dialog = Some(Dialog::NewMessage(NewMessage {
             picker,
-            waiting: None,
-            loaded: false,
             to: Some(name.to_owned()).filter(|name| !name.is_empty()),
-            pick: super::groups::Pick::default(),
-            name: String::new(),
-            creating: false,
-        });
+            ..NewMessage::default()
+        }));
     });
 }
 
@@ -246,27 +242,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         ),
         Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
-        Dialog::NewMessage {
-            picker,
-            waiting,
-            loaded,
-            to,
-            pick,
-            name,
-            creating,
-        } => new_message(
-            ui,
-            app,
-            NewMessage {
-                picker,
-                waiting,
-                loaded,
-                to,
-                pick,
-                name,
-                creating,
-            },
-        ),
+        Dialog::NewMessage(form) => new_message(ui, app, form),
     };
     if keep {
         let dropped = state::with(ui.ctx(), |s| {
@@ -1527,22 +1503,11 @@ fn apply_offer(ui: &mut Ui, apply: &mut bool, channels: &[(Uuid, String)]) {
     });
 }
 
-/// The new-message dialog's state, borrowed from [`Dialog::NewMessage`].
-struct NewMessage<'a> {
-    picker: &'a mut PickerState,
-    waiting: &'a mut Option<Uuid>,
-    loaded: &'a mut bool,
-    to: &'a mut Option<String>,
-    pick: &'a mut super::groups::Pick,
-    name: &'a mut String,
-    creating: &'a mut bool,
-}
-
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you
 /// share, picked with the keyboard or a click, then their DM. From a
 /// server that knows groups (GEL-311) a click checks a person, up to nine
 /// friends, and the footer's button writes to one or creates the group.
-fn new_message(ui: &mut Ui, app: &mut AppCtx, form: NewMessage) -> bool {
+fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
     let NewMessage {
         picker,
         waiting,
