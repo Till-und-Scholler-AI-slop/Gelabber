@@ -24,7 +24,6 @@ export const dms = defineCatalog(
     "row.closed": "Unterhaltung geschlossen.",
     "row.notClosed": "Unterhaltung nicht geschlossen.",
     newMessage: "Neue Nachricht",
-    "newMessage.person": "Person",
     "newMessage.placeholder": "Name suchen",
     "newMessage.continue": "Unterhaltung fortsetzen",
     "newMessage.nobody":
@@ -40,6 +39,7 @@ export const dms = defineCatalog(
       "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde.",
     "conversation.peerDeleted":
       "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung weiter lesen, aber nichts mehr schreiben.",
+    "conversation.groupGone": "Du bist nicht mehr in dieser Gruppe.",
     "index.loadFailed": "Die Direktnachrichten konnten nicht geladen werden.",
     "index.pick": "Wähle eine Unterhaltung.",
     "index.empty": "Keine Direktnachrichten",
@@ -56,6 +56,46 @@ export const dms = defineCatalog(
     "operator.replyByEmail": "Per E-Mail antworten",
     "operator.contact": "Betreiber kontaktieren",
     "operator.hiddenBody": "Neue offizielle Nachricht",
+    "newMessage.people": "Personen",
+    "newMessage.write": "Nachricht schreiben",
+    "newMessage.createGroup": "Gruppe erstellen",
+    "newMessage.groupName": "Gruppenname (optional)",
+    "newMessage.picked": {
+      one: "{count} ausgewählt",
+      other: "{count} ausgewählt",
+    },
+    "newMessage.limit": "Höchstens {max} Freunde in einer neuen Gruppe.",
+    "newMessage.hint":
+      "Wähle eine Person für eine Direktnachricht oder mehrere Freunde für eine Gruppe.",
+    "newMessage.groupFailed": "Gruppe nicht erstellt.",
+    "group.alone": "Nur du",
+    "group.members": { one: "{count} Mitglied", other: "{count} Mitglieder" },
+    "group.leave": "Gruppe verlassen",
+    "group.leaveTitle": "„{name}“ verlassen?",
+    "group.leaveMessage":
+      "Deine Nachrichten bleiben in der Gruppe. Zurück kommst du nur, wenn dich jemand wieder hinzufügt.",
+    "group.notLeft": "Gruppe nicht verlassen.",
+    "group.name": "Gruppenname",
+    "group.nameHint":
+      "Leer lassen, dann zeigt die Gruppe die Namen ihrer Mitglieder.",
+    "group.nameTooLong": "Höchstens {max} Zeichen.",
+    "group.save": "Speichern",
+    "group.notRenamed": "Name nicht gespeichert.",
+    "group.add": "Freunde hinzufügen",
+    "group.addPicked": {
+      one: "{count} Person hinzufügen",
+      other: "{count} Personen hinzufügen",
+    },
+    "group.addNobody": "Alle deine Freunde sind schon in dieser Gruppe.",
+    "group.full": "Die Gruppe ist voll: höchstens {max} Mitglieder.",
+    "group.room": {
+      one: "Noch {count} Platz frei.",
+      other: "Noch {count} Plätze frei.",
+    },
+    "group.membersTitle": "Mitglieder",
+    "group.you": "{name} (du)",
+    "group.startHint":
+      "Neue Mitglieder lesen, was ab ihrem Beitritt geschrieben wird.",
   },
   {
     "sidebar.label": "Direct messages",
@@ -76,7 +116,6 @@ export const dms = defineCatalog(
     "row.closed": "Conversation closed.",
     "row.notClosed": "Conversation not closed.",
     newMessage: "New message",
-    "newMessage.person": "Person",
     "newMessage.placeholder": "Search for a name",
     "newMessage.continue": "Continue conversation",
     "newMessage.nobody":
@@ -91,6 +130,7 @@ export const dms = defineCatalog(
       "This conversation no longer exists, for example because the other account was deleted.",
     "conversation.peerDeleted":
       "This account was deleted. You can still read the conversation but not write in it.",
+    "conversation.groupGone": "You are no longer in this group.",
     "index.loadFailed": "Couldn’t load your direct messages.",
     "index.pick": "Pick a conversation.",
     "index.empty": "No direct messages",
@@ -105,5 +145,43 @@ export const dms = defineCatalog(
     "operator.replyByEmail": "Reply by email",
     "operator.contact": "Contact the operators",
     "operator.hiddenBody": "New official message",
+    "newMessage.people": "People",
+    "newMessage.write": "Write a message",
+    "newMessage.createGroup": "Create group",
+    "newMessage.groupName": "Group name (optional)",
+    "newMessage.picked": {
+      one: "{count} selected",
+      other: "{count} selected",
+    },
+    "newMessage.limit": "At most {max} friends in a new group.",
+    "newMessage.hint":
+      "Pick one person for a direct message or several friends for a group.",
+    "newMessage.groupFailed": "Group not created.",
+    "group.alone": "Only you",
+    "group.members": { one: "{count} member", other: "{count} members" },
+    "group.leave": "Leave group",
+    "group.leaveTitle": "Leave “{name}”?",
+    "group.leaveMessage":
+      "Your messages stay in the group. You only come back if someone adds you again.",
+    "group.notLeft": "Group not left.",
+    "group.name": "Group name",
+    "group.nameHint": "Leave it empty to show the members’ names.",
+    "group.nameTooLong": "At most {max} characters.",
+    "group.save": "Save",
+    "group.notRenamed": "Name not saved.",
+    "group.add": "Add friends",
+    "group.addPicked": {
+      one: "Add {count} person",
+      other: "Add {count} people",
+    },
+    "group.addNobody": "All your friends are in this group already.",
+    "group.full": "The group is full: at most {max} members.",
+    "group.room": {
+      one: "{count} place left.",
+      other: "{count} places left.",
+    },
+    "group.membersTitle": "Members",
+    "group.you": "{name} (you)",
+    "group.startHint": "New members read what is written from when they join.",
   },
 );

@@ -11,7 +11,7 @@ import { isImageType } from "../messages/rules.ts";
 import { pollLine } from "../messages/system.ts";
 import { asGif, lineExcerpt, type Message } from "../messages/types.ts";
 import { personName } from "../components/personName.ts";
-import type { DirectMessage, LastMessage, LastMessageKind } from "./types.ts";
+import type { Conversation, LastMessage, LastMessageKind } from "./types.ts";
 
 /** The row's second line: the last message, the peer's status text, or
  *  nothing. `own`: the viewer wrote it, so "Du: " goes before it. */
@@ -55,24 +55,34 @@ function messageLine(
   return text || kindWord(last.kind);
 }
 
+/** Whom a mention in `dm` can name: the viewer and the peer, or the
+ *  group's members. */
+function mentionable(dm: Conversation, viewer: MentionMember): MentionMember[] {
+  const others = dm.kind === "dm" ? [dm.peer] : dm.members;
+  return [
+    viewer,
+    ...others
+      .filter((person) => person.id !== viewer.id)
+      .map((person) => ({ id: person.id, name: personName(person) })),
+  ];
+}
+
 /** `last`, a message of `dm`, on one line for `viewer`. */
 export function previewLine(
-  dm: DirectMessage,
+  dm: Conversation,
   last: LastMessage,
   viewer: MentionMember,
 ): string {
-  // In a DM the viewer and the peer are whom a mention can name.
-  const members = [viewer, { id: dm.peer.id, name: personName(dm.peer) }];
-  return messageLine(last, members);
+  return messageLine(last, mentionable(dm, viewer));
 }
 
 /**
  * The second line of `dm`'s row for `viewer`. With `showMessages` (the
  * device's setting) the last message, else, or without one, the peer's
- * status text.
+ * status text; a group has none.
  */
 export function rowPreview(
-  dm: DirectMessage,
+  dm: Conversation,
   viewer: MentionMember,
   showMessages: boolean,
 ): RowPreview {
@@ -86,7 +96,7 @@ export function rowPreview(
         text,
       };
   }
-  const status = dm.peer.status_text?.trim();
+  const status = dm.kind === "dm" ? dm.peer.status_text?.trim() : undefined;
   return status ? { kind: "status", text: status } : { kind: "none" };
 }
 

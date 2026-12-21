@@ -236,8 +236,9 @@ export function MessagePane({
   canPin?: boolean;
   /** Offer `@everyone` / `@here` in a server channel's suggestions. */
   canMentionEveryone?: boolean;
-  /** `#` for a server channel, `@` for a DM. */
-  mention?: "#" | "@";
+  /** `#` for a server channel, `@` for a DM, none for a group, which is
+   * named by its name alone (GEL-311). */
+  mention?: "#" | "@" | "";
   /** The chat of a voice channel (GEL-211): named without the `#`. */
   voice?: boolean;
   /** Who can be mentioned here: the server's members, a DM's two people. */
@@ -1625,7 +1626,7 @@ function HistoryStart({
   peer,
   children,
 }: {
-  mention: "#" | "@";
+  mention: "#" | "@" | "";
   voice: boolean;
   channelName: string;
   peer?: { name: string; avatar_url: string | null; deleted?: boolean };
@@ -1633,7 +1634,7 @@ function HistoryStart({
   children?: ReactNode;
 }) {
   const t = useT(chat);
-  if (mention === "@")
+  if (mention !== "#")
     return (
       <div className="lr-history-start">
         {peer ? (

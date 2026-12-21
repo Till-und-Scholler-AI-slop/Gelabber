@@ -14,7 +14,7 @@ import {
   noteSessionEnd,
 } from "../auth/session.ts";
 import { useDms } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation } from "../dms/types.ts";
 import { useRawServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
@@ -90,7 +90,7 @@ export function workspaceTopics(
  * has a chat too (GEL-211). */
 export function notificationTopics(
   server: ServerDetail | undefined,
-  dms: DirectMessage[] | undefined,
+  dms: Conversation[] | undefined,
 ): Topic[] {
   const topics: Topic[] = [];
   if (server) {
@@ -136,7 +136,7 @@ type SessionInput = {
   channelId: string | undefined;
   /** The open or remembered server. */
   server: ServerDetail | undefined;
-  dms: DirectMessage[] | undefined;
+  dms: Conversation[] | undefined;
   voice: Parameters<typeof mediaContextTopics>[0];
 };
 

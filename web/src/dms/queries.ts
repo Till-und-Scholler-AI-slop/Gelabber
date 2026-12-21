@@ -27,7 +27,7 @@ import type { Message } from "../messages/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import * as remote from "./api.ts";
 import { lastMessageOf } from "./preview.ts";
-import type { DirectMessage } from "./types.ts";
+import type { Conversation, DirectMessage } from "./types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -63,10 +63,12 @@ export function useDm(id: string | undefined, enabled = true) {
     enabled: userId.length > 0 && id !== undefined && enabled,
     staleTime: STALE_MS,
     // A sent message request counts down and ends unannounced (#563).
-    refetchInterval: (query) =>
-      query.state.data?.request && !query.state.data.request.incoming
+    refetchInterval: (query) => {
+      const dm = query.state.data;
+      return dm?.kind === "dm" && dm.request && !dm.request.incoming
         ? 15_000
-        : false,
+        : false;
+    },
     retry: (count, error) =>
       count < 2 &&
       !(
@@ -92,10 +94,10 @@ export function prefetchDms(client: QueryClient, userId: string): void {
  * own start where it has none), then by id. Every client-side change to
  * the list's order goes through here.
  */
-function inListOrder(rows: readonly DirectMessage[]): DirectMessage[] {
-  const pinned = (dm: DirectMessage) =>
+function inListOrder(rows: readonly Conversation[]): Conversation[] {
+  const pinned = (dm: Conversation) =>
     dm.pinned_at ? Date.parse(dm.pinned_at) : -Infinity;
-  const latest = (dm: DirectMessage) =>
+  const latest = (dm: Conversation) =>
     Date.parse(dm.last_message?.created_at ?? dm.created_at);
   // Two unpinned ones give NaN, which falls through like 0.
   return [...rows].sort(
@@ -112,17 +114,17 @@ function remember(
   client: QueryClient,
   userId: string,
   generation: number,
-  dm: DirectMessage,
+  dm: Conversation,
 ): void {
-  client.setQueryData<DirectMessage>(
+  client.setQueryData<Conversation>(
     dmKeys.detail(userId, generation, dm.id),
     dm,
   );
-  client.setQueryData<DirectMessage[]>(
+  client.setQueryData<Conversation[]>(
     dmKeys.list(userId, generation),
     (current) => {
       const others = current?.filter((row) => row.id !== dm.id);
-      if (dm.closed_at) return others;
+      if (dm.kind === "dm" && dm.closed_at) return others;
       return inListOrder([...(others ?? []), dm]);
     },
   );
@@ -141,8 +143,11 @@ export function countRequestSend(
   channelId: string,
 ): void {
   // Undefined unless `dm` is this channel's outgoing request.
-  const less = (dm: DirectMessage | undefined): DirectMessage | undefined =>
-    dm?.id === channelId && dm.request && !dm.request.incoming
+  const less = (dm: Conversation | undefined): Conversation | undefined =>
+    dm?.kind === "dm" &&
+    dm.id === channelId &&
+    dm.request &&
+    !dm.request.incoming
       ? {
           ...dm,
           request: {
@@ -153,12 +158,12 @@ export function countRequestSend(
       : undefined;
   const detail = dmKeys.detail(stamp.userId, stamp.generation, channelId);
   const list = dmKeys.list(stamp.userId, stamp.generation);
-  const shown = less(client.getQueryData<DirectMessage>(detail));
-  const rows = client.getQueryData<DirectMessage[]>(list);
+  const shown = less(client.getQueryData<Conversation>(detail));
+  const rows = client.getQueryData<Conversation[]>(list);
   const listed = rows?.some((dm) => less(dm) !== undefined) ?? false;
-  if (shown) client.setQueryData<DirectMessage>(detail, shown);
+  if (shown) client.setQueryData<Conversation>(detail, shown);
   if (rows && listed)
-    client.setQueryData<DirectMessage[]>(
+    client.setQueryData<Conversation[]>(
       list,
       rows.map((dm) => less(dm) ?? dm),
     );
@@ -174,22 +179,29 @@ export function applyPeerProfile(
   generation: number,
   profile: ProfileChange,
 ): void {
-  const theirs = (dm: DirectMessage) => dm.peer.id === profile.user_id;
-  const patched = (dm: DirectMessage): DirectMessage => ({
-    ...dm,
-    peer: { ...dm.peer, name: profile.name, avatar_url: profile.avatar_url },
-  });
+  const theirs = (dm: Conversation) =>
+    dm.kind === "dm"
+      ? dm.peer.id === profile.user_id
+      : dm.members.some((member) => member.id === profile.user_id);
+  const named = <T extends { id: string }>(person: T): T =>
+    person.id === profile.user_id
+      ? { ...person, name: profile.name, avatar_url: profile.avatar_url }
+      : person;
+  const patched = (dm: Conversation): Conversation =>
+    dm.kind === "dm"
+      ? { ...dm, peer: named(dm.peer) }
+      : { ...dm, members: dm.members.map(named) };
   const list = dmKeys.list(userId, generation);
-  const rows = client.getQueryData<DirectMessage[]>(list);
+  const rows = client.getQueryData<Conversation[]>(list);
   if (rows?.some(theirs))
-    client.setQueryData<DirectMessage[]>(
+    client.setQueryData<Conversation[]>(
       list,
       rows.map((dm) => (theirs(dm) ? patched(dm) : dm)),
     );
   for (const query of client
     .getQueryCache()
     .findAll({ queryKey: [...dmKeys.all(userId, generation), "detail"] })) {
-    const dm = query.state.data as DirectMessage | undefined;
+    const dm = query.state.data as Conversation | undefined;
     if (dm && theirs(dm)) client.setQueryData(query.queryKey, patched(dm));
   }
 }
@@ -208,7 +220,7 @@ export function applyDmMessageCreated(
   message: Message,
 ): void {
   const list = dmKeys.list(userId, generation);
-  const rows = client.getQueryData<DirectMessage[]>(list);
+  const rows = client.getQueryData<Conversation[]>(list);
   const row = rows?.find((dm) => dm.id === channelId);
   if (!rows || !row) return;
   const last = row.last_message;
@@ -218,7 +230,7 @@ export function applyDmMessageCreated(
     Date.parse(last.created_at) > Date.parse(message.created_at)
   )
     return;
-  client.setQueryData<DirectMessage[]>(
+  client.setQueryData<Conversation[]>(
     list,
     inListOrder(
       rows.map((dm) =>
@@ -237,12 +249,12 @@ export function applyDmMessageEdited(
   message: Message,
 ): void {
   const list = dmKeys.list(userId, generation);
-  const rows = client.getQueryData<DirectMessage[]>(list);
+  const rows = client.getQueryData<Conversation[]>(list);
   const row = rows?.find((dm) => dm.id === channelId);
   const last = row?.last_message;
   if (!rows || !last || last.id !== message.id) return;
   const { excerpt, kind } = lastMessageOf(message);
-  client.setQueryData<DirectMessage[]>(
+  client.setQueryData<Conversation[]>(
     list,
     rows.map((dm) =>
       dm === row ? { ...dm, last_message: { ...last, excerpt, kind } } : dm,
@@ -261,7 +273,7 @@ export function applyDmMessageDeleted(
 ): void {
   const list = dmKeys.list(userId, generation);
   const row = client
-    .getQueryData<DirectMessage[]>(list)
+    .getQueryData<Conversation[]>(list)
     ?.find((dm) => dm.id === channelId);
   if (row?.last_message?.id === messageId)
     void client.invalidateQueries({ queryKey: list, exact: true });
@@ -272,10 +284,12 @@ export function findCachedDm(
   userId: string,
   peerId: string,
 ): DirectMessage | undefined {
-  const list = client.getQueryData<DirectMessage[]>(
+  const list = client.getQueryData<Conversation[]>(
     dmKeys.list(userId, scopeGeneration()),
   );
-  return list?.find((dm) => dm.peer.id === peerId);
+  return list?.find(
+    (dm): dm is DirectMessage => dm.kind === "dm" && dm.peer.id === peerId,
+  );
 }
 
 /**
@@ -285,7 +299,7 @@ export function findCachedDm(
 export function cacheOpenedDm(
   client: QueryClient,
   stamp: { userId?: string; generation?: number } | undefined,
-  dm: DirectMessage,
+  dm: Conversation,
 ): void {
   if (!stampHolds(stamp)) return;
   remember(client, stamp.userId, stamp.generation, dm);
@@ -309,13 +323,13 @@ export function useOpenDm() {
  * list (GEL-282): `dm` is the one on screen, as the server last said. One
  * closed elsewhere while it is on screen stays closed.
  */
-export function useReopenClosedDm(dm: DirectMessage | undefined): void {
+export function useReopenClosedDm(dm: Conversation | undefined): void {
   const reopen = useOpenDm().mutate;
   const seen = useRef<string | null>(null);
   useEffect(() => {
     if (!dm || seen.current === dm.id) return;
     seen.current = dm.id;
-    if (dm.closed_at) reopen(dm.peer.id);
+    if (dm.kind === "dm" && dm.closed_at) reopen(dm.peer.id);
   }, [dm, reopen]);
 }
 
@@ -352,7 +366,7 @@ export function useCloseDm() {
     await client.cancelQueries({ queryKey: list, exact: true });
     if (!stampHolds(stamp)) return;
     const shown = client.getQueryData<DirectMessage>(detail);
-    client.setQueryData<DirectMessage[]>(list, (rows) =>
+    client.setQueryData<Conversation[]>(list, (rows) =>
       rows?.filter((row) => row.id !== dm.id),
     );
     // Opened again from a link or a search hit, it is reopened.
@@ -372,7 +386,7 @@ export function useCloseDm() {
       (error: unknown) => {
         if (!stampHolds(stamp)) return;
         remember(client, stamp.userId, stamp.generation, dm);
-        if (shown) client.setQueryData<DirectMessage>(detail, shown);
+        if (shown) client.setQueryData<Conversation>(detail, shown);
         notifyError(error, translate(dms, "row.notClosed"));
       },
     );
@@ -394,7 +408,7 @@ export function forgetDm(
   if (!options.keepDetail) {
     client.removeQueries({ queryKey: dmKeys.detail(userId, generation, id) });
   }
-  client.setQueryData<DirectMessage[]>(
+  client.setQueryData<Conversation[]>(
     dmKeys.list(userId, generation),
     (current) => current?.filter((dm) => dm.id !== id),
   );

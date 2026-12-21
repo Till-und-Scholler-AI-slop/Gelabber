@@ -1,12 +1,12 @@
 // The inbox's unread tab (GEL-221): the conversations with unread messages,
 // grouped by where they are. Apart from the DOM so it can be tested in node.
 
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation } from "../dms/types.ts";
 import { isMuted } from "../messages/notifyLevel.ts";
 import type { ReadState } from "../messages/readState.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
-import { personName } from "./personName.ts";
+import { conversationName, otherMembers } from "../dms/group.ts";
 
 export type UnreadEntry = {
   channelId: string;
@@ -14,7 +14,8 @@ export type UnreadEntry = {
   kind: "text" | "voice" | "dm";
   unread: number;
   mentions: number;
-  /** A direct message's other person's picture. */
+  /** A direct message's other person's picture, a group's first other
+   *  member's. */
   avatar?: string | null;
 };
 
@@ -35,15 +36,18 @@ export function unreadGroups({
   dms,
   serverId,
   now,
+  viewer,
 }: {
   rows: readonly ReadState[];
   /** In the rail's order. */
   servers: readonly Server[];
   details: readonly ServerDetail[];
-  dms: readonly DirectMessage[];
+  dms: readonly Conversation[];
   serverId: string | null;
   /** For mutes that end (notifyLevel.ts `isMuted`). */
   now: number;
+  /** The signed-in user: a group without a name is named by its others. */
+  viewer: string;
 }): UnreadGroup[] {
   const unread = new Map(
     rows
@@ -68,8 +72,11 @@ export function unreadGroups({
       return row?.server_id === null
         ? [
             {
-              ...entry(row, personName(dm.peer), "dm"),
-              avatar: dm.peer.avatar_url,
+              ...entry(row, conversationName(dm, viewer), "dm"),
+              avatar:
+                dm.kind === "dm"
+                  ? dm.peer.avatar_url
+                  : (otherMembers(dm, viewer)[0]?.avatar_url ?? null),
             },
           ]
         : [];

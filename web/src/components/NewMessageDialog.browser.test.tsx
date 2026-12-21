@@ -15,6 +15,13 @@ import { validateFriendsSearch } from "../friends/search.ts";
 const fixture = vi.hoisted(() => ({
   directory: true,
   members: [] as { user_id: string; name: string; avatar_url: null }[],
+  friends: [] as { id: string; name: string }[],
+  /** Whom `POST /api/dms` was asked for. */
+  opened: [] as string[],
+  /** What `POST /api/dms/groups` was asked for. */
+  created: [] as { userIds: readonly string[]; name: string | null }[],
+  /** How it answers: nothing (pending) or a failure. */
+  createFails: null as Error | null,
 }));
 
 vi.mock("../auth/scope.ts", async (importOriginal) => ({
@@ -31,22 +38,52 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 vi.mock("../dms/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dms/queries.ts")>()),
   useDms: () => ({ data: [] }),
-  useOpenDm: () => ({ mutate: () => {}, isPending: false }),
+  useOpenDm: () => ({
+    mutate: (id: string) => fixture.opened.push(id),
+    isPending: false,
+  }),
+}));
+vi.mock("../dms/groupQueries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../dms/groupQueries.ts")>()),
+  useCreateGroup: () => ({
+    mutate: (
+      input: { userIds: readonly string[]; name: string | null },
+      handlers: { onError: (error: Error) => void },
+    ) => {
+      fixture.created.push(input);
+      if (fixture.createFails) handlers.onError(fixture.createFails);
+    },
+    isPending: false,
+  }),
 }));
 vi.mock("../friends/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../friends/queries.ts")>()),
-  useFriends: () => ({ data: { friends: [], incoming: [], outgoing: [] } }),
+  useFriends: () => ({
+    data: {
+      friends: fixture.friends.map((user) => ({
+        user: { ...user, username: user.name.toLowerCase(), avatar_url: null },
+      })),
+      incoming: [],
+      outgoing: [],
+    },
+    isPending: false,
+  }),
 }));
 vi.mock("../discover/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../discover/queries.ts")>()),
   useDirectoryStatus: () => ({ data: { enabled: fixture.directory } }),
 }));
 
+import { ApiError } from "../api/client.ts";
 import { NewMessageDialog } from "./NewMessageDialog.tsx";
 
 beforeEach(() => {
   fixture.directory = true;
   fixture.members = [];
+  fixture.friends = [];
+  fixture.opened = [];
+  fixture.created = [];
+  fixture.createFails = null;
 });
 
 /** The dialog open on `/d`, in a router that knows where its links lead. */
@@ -159,5 +196,103 @@ describe("new message to a server member", () => {
     expect(
       page.getByRole("link", { name: "Freundescode eingeben" }).query(),
     ).toBeNull();
+  });
+});
+
+// GEL-311: one person picked opens a direct message as before; two to nine
+// friends make a group, with a name if one is given.
+describe("new message to several friends", () => {
+  const friends = (...names: string[]) =>
+    names.map((name) => ({ id: `f-${name}`, name }));
+  const pick = (name: string) =>
+    page.getByRole("option", { name: new RegExp(name) }).click();
+  const nameField = () =>
+    page.getByRole("textbox", { name: "Gruppenname (optional)" });
+
+  it("writes a direct message to one", async () => {
+    fixture.friends = friends("Anna", "Ben");
+    await openDialog();
+    await pick("Anna");
+    await expect
+      .element(page.getByRole("option", { name: /Anna/ }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(nameField().query()).toBeNull();
+    await page.getByRole("button", { name: "Nachricht schreiben" }).click();
+    expect(fixture.opened).toEqual(["f-Anna"]);
+    expect(fixture.created).toEqual([]);
+  });
+
+  it("makes a named group of two or more", async () => {
+    fixture.friends = friends("Anna", "Ben", "Cem");
+    await openDialog();
+    await pick("Anna");
+    await pick("Ben");
+    await nameField().fill("Wanderfreunde");
+    await page.getByRole("button", { name: "Gruppe erstellen" }).click();
+    expect(fixture.created).toEqual([
+      { userIds: ["f-Anna", "f-Ben"], name: "Wanderfreunde" },
+    ]);
+    expect(fixture.opened).toEqual([]);
+  });
+
+  it("makes one without a name when the field stays empty", async () => {
+    fixture.friends = friends("Anna", "Ben");
+    await openDialog();
+    await pick("Anna");
+    await pick("Ben");
+    await page.getByRole("button", { name: "Gruppe erstellen" }).click();
+    expect(fixture.created).toEqual([
+      { userIds: ["f-Anna", "f-Ben"], name: null },
+    ]);
+  });
+
+  it("stops at nine friends", async () => {
+    fixture.friends = friends(
+      "Anna",
+      "Ben",
+      "Cem",
+      "Dana",
+      "Emil",
+      "Fritz",
+      "Gina",
+      "Hugo",
+      "Ida",
+      "Jan",
+    );
+    await openDialog();
+    for (const name of fixture.friends.slice(0, 9)) await pick(name.name);
+    await expect
+      .element(page.getByText("Höchstens 9 Freunde in einer neuen Gruppe."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /Jan/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    // A tap on it changes nothing.
+    await page.getByRole("option", { name: /Jan/ }).click({ force: true });
+    await page.getByRole("button", { name: "Gruppe erstellen" }).click();
+    expect(fixture.created[0]?.userIds).toHaveLength(9);
+    expect(fixture.created[0]?.userIds).not.toContain("f-Jan");
+  });
+
+  it("shows the server's refusal as it says it", async () => {
+    fixture.friends = friends("Anna", "Ben");
+    fixture.createFails = new ApiError(
+      "group_member_refused",
+      403,
+      "Anna kann nicht hinzugefügt werden.",
+    );
+    await openDialog();
+    await pick("Anna");
+    await pick("Ben");
+    await page.getByRole("button", { name: "Gruppe erstellen" }).click();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "Gruppe nicht erstellt. Anna kann nicht hinzugefügt werden.",
+      );
+    // Still open, to pick again.
+    await expect
+      .element(page.getByRole("dialog", { name: "Neue Nachricht" }))
+      .toBeVisible();
   });
 });
