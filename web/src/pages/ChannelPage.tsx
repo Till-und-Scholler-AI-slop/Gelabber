@@ -18,6 +18,7 @@ import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
 import {
+  AuthorFrames,
   AuthorStyles,
   BanAuthor,
   FlagsToModerators,
@@ -27,6 +28,7 @@ import {
 import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
+import { avatarFrames } from "../components/profileStyle.ts";
 import { Redirect } from "../components/Redirect.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
@@ -369,88 +371,96 @@ function TextChat({
     () => new Map(server.members.map((m) => [m.user_id, nameStyle(m, server)])),
     [server],
   );
+  const authorFrames = useMemo(
+    () => avatarFrames(server.members.map((m) => [m.user_id, m])),
+    [server.members],
+  );
   return (
     <AuthorStyles.Provider value={authorStyles}>
-      <FlagsToModerators.Provider value={true}>
-        <BanAuthor.Provider
-          value={can(server, "moderate_members") ? setBanning : null}
-        >
-          <ModeratesHere.Provider value={can(server, "manage_messages")}>
-            <ServerEmojiContext.Provider value={server.emoji}>
-              <OpenProfile.Provider value={openProfile}>
-                <PanePersonPlace.Provider value={place}>
-                  <MessagePane
-                    key={channel.id}
-                    title={title}
-                    notice={notice}
-                    actions={actions}
-                    channelId={channel.id}
-                    channelName={channel.name}
-                    path={conversationPath({
-                      serverId: server.id,
-                      channelId: channel.id,
-                    })}
-                    voice={voice}
-                    canSend={canWrite}
-                    readOnlyNote={readOnlyNote}
-                    preview={preview ? { writes } : undefined}
-                    canReact={!preview && !hold && can(server, "add_reactions")}
-                    canSendFiles={
-                      !preview && !hold && can(server, "send_files")
-                    }
-                    canModerate={can(server, "manage_messages")}
-                    canPin={!preview && mayPin(server)}
-                    canMentionEveryone={can(server, "mention_everyone")}
-                    members={members}
-                    mentionable={mentionable}
-                    roles={roles}
-                    channels={channels}
-                    notify={{
-                      scope: "channel",
-                      id: channel.id,
-                      name: voice ? channel.name : `#${channel.name}`,
-                      serverId: server.id,
-                    }}
-                    start={start}
-                    wideSearch={preview ? undefined : wideSearch}
-                    footer={
-                      <TypingBar
-                        channelId={channel.id}
-                        members={server.members}
-                      />
-                    }
-                    onDraftChange={typing.onChange}
-                    onDraftStop={typing.stop}
-                  />
-                </PanePersonPlace.Provider>
-              </OpenProfile.Provider>
-            </ServerEmojiContext.Provider>
-          </ModeratesHere.Provider>
-        </BanAuthor.Provider>
-      </FlagsToModerators.Provider>
-      <ChannelDialog
-        server={server}
-        state={editing ? { mode: "edit", channel } : null}
-        onClose={() => setEditing(false)}
-      />
-      <BanDialog
-        serverId={server.id}
-        target={banning}
-        onClose={() => setBanning(null)}
-      />
-      <MemberProfileDialog
-        server={server}
-        memberId={profile?.id ?? null}
-        onClose={() => setProfile(null)}
-      />
-      {leftServer?.known ? (
-        <UserProfileDialog
-          userId={leftServer.id}
-          known={leftServer.known}
-          open
+      <AuthorFrames.Provider value={authorFrames}>
+        <FlagsToModerators.Provider value={true}>
+          <BanAuthor.Provider
+            value={can(server, "moderate_members") ? setBanning : null}
+          >
+            <ModeratesHere.Provider value={can(server, "manage_messages")}>
+              <ServerEmojiContext.Provider value={server.emoji}>
+                <OpenProfile.Provider value={openProfile}>
+                  <PanePersonPlace.Provider value={place}>
+                    <MessagePane
+                      key={channel.id}
+                      title={title}
+                      notice={notice}
+                      actions={actions}
+                      channelId={channel.id}
+                      channelName={channel.name}
+                      path={conversationPath({
+                        serverId: server.id,
+                        channelId: channel.id,
+                      })}
+                      voice={voice}
+                      canSend={canWrite}
+                      readOnlyNote={readOnlyNote}
+                      preview={preview ? { writes } : undefined}
+                      canReact={
+                        !preview && !hold && can(server, "add_reactions")
+                      }
+                      canSendFiles={
+                        !preview && !hold && can(server, "send_files")
+                      }
+                      canModerate={can(server, "manage_messages")}
+                      canPin={!preview && mayPin(server)}
+                      canMentionEveryone={can(server, "mention_everyone")}
+                      members={members}
+                      mentionable={mentionable}
+                      roles={roles}
+                      channels={channels}
+                      notify={{
+                        scope: "channel",
+                        id: channel.id,
+                        name: voice ? channel.name : `#${channel.name}`,
+                        serverId: server.id,
+                      }}
+                      start={start}
+                      wideSearch={preview ? undefined : wideSearch}
+                      footer={
+                        <TypingBar
+                          channelId={channel.id}
+                          members={server.members}
+                        />
+                      }
+                      onDraftChange={typing.onChange}
+                      onDraftStop={typing.stop}
+                    />
+                  </PanePersonPlace.Provider>
+                </OpenProfile.Provider>
+              </ServerEmojiContext.Provider>
+            </ModeratesHere.Provider>
+          </BanAuthor.Provider>
+        </FlagsToModerators.Provider>
+        <ChannelDialog
+          server={server}
+          state={editing ? { mode: "edit", channel } : null}
+          onClose={() => setEditing(false)}
+        />
+        <BanDialog
+          serverId={server.id}
+          target={banning}
+          onClose={() => setBanning(null)}
+        />
+        <MemberProfileDialog
+          server={server}
+          memberId={profile?.id ?? null}
           onClose={() => setProfile(null)}
         />
-      ) : null}
+        {leftServer?.known ? (
+          <UserProfileDialog
+            userId={leftServer.id}
+            known={leftServer.known}
+            open
+            onClose={() => setProfile(null)}
+          />
+        ) : null}
+      </AuthorFrames.Provider>
     </AuthorStyles.Provider>
   );
 }

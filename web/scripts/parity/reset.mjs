@@ -7,7 +7,9 @@
 // emoji), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
 // go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
 // fixture account has a data export (say.mjs export), a friend (say.mjs
-// friends) or badges by age and as operator (say.mjs badges); every presence mode is automatic again (call.mjs away, dnd).
+// friends), a look of its own for its card (say.mjs profile) or badges by age
+// and as operator (say.mjs badges); every presence mode is automatic again
+// (call.mjs away, dnd).
 // Feedback goes back to the seeded entries and threads: anything a scene
 // added is deleted, and Tom's reply is unread again. The seeded running
 // poll has its time again.
@@ -48,6 +50,10 @@ delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;
 update users set locale = 'de' where id in (${people}) and locale <> 'de';
+-- The look of a card (say.mjs profile).
+update users set accent_color = null, avatar_decoration = null, profile_effect = null,
+  card_frame = null, card_tinted = false
+where id in (${people});
 delete from channel_read_state where user_id = ${lena} and channel_id not in (${allgemein}, ${polls});
 update channel_read_state r set message_id = m.id, message_at = m.created_at, created_order = m.created_order
 from (select id, created_at, created_order from messages where channel_id = ${allgemein}

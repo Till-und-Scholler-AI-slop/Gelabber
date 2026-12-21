@@ -524,6 +524,32 @@
       ]
     },
     {
+      "name": "member-list-frame",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "profile tom {\"avatar_decoration\":\"stars\",\"accent_color\":\"#e0457b\"}"
+    },
+    {
+      "name": "message-frame",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "before": "profile tom {\"avatar_decoration\":\"stars\",\"accent_color\":\"#e0457b\"}"
+    },
+    {
+      "name": "member-profile-look",
+      "path": "/s/{home}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Profil von Tom"
+        },
+        {
+          "wait": 3500
+        }
+      ],
+      "before": "profile tom {\"avatar_decoration\":\"rainbow\",\"accent_color\":\"#e0457b\",\"profile_effect\":\"stars\",\"card_frame\":\"gradient\",\"card_tinted\":true}"
+    },
+    {
       "name": "member-profile-self",
       "path": "/s/{home}",
       "user": "lena",

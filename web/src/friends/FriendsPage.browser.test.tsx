@@ -96,6 +96,23 @@ const lena = friend("lena", "Lena Berg", {
 });
 const kai = friend("kai", "Kai Lenz", { status_text: "Bis Montag weg" });
 
+describe("a friend's row", () => {
+  it("draws their avatar's frame (GEL-335)", async () => {
+    list.current = {
+      friends: [{ ...lena, avatar_decoration: "glow" }, kai],
+      incoming: [],
+      outgoing: [],
+    };
+    await renderAt("/d/friends?tab=all");
+    const picture = (name: string) =>
+      page.getByRole("button", { name: `Profil von ${name}` }).element();
+    await expect
+      .poll(() => picture("Lena Berg").querySelector(".gel-deco-glow"))
+      .not.toBeNull();
+    expect(picture("Kai Lenz").querySelector(".gel-deco")).toBeNull();
+  });
+});
+
 const signedIn = () =>
   useSession.setState({
     status: "authenticated",

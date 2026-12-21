@@ -351,9 +351,12 @@ button.dm-peer-button:hover {
   outline-offset: -2px;
 }
 .lr-message-row > .gel-avatar,
-.lr-message-avatar > .gel-avatar {
+.lr-message-avatar .gel-avatar {
   width: 36px;
   height: 36px;
+}
+.lr-message-avatar > .gel-deco {
+  --deco-avatar: 36px;
 }
 .lr-message-row > .gel-avatar,
 .lr-message-avatar {

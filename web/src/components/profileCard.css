@@ -2,12 +2,17 @@
    it renders in member and DM dialogs, the voice room and the profile page,
    not only under the community overview. */
 .profile-card {
-  --lr-bg: var(--lr-panel);
+  /* With the accent colour mixed in where the card is tinted
+     (profile/cardStyle.ts); boxes on the card keep the theme's panel. */
+  --lr-bg: var(--card-bg, var(--lr-panel));
+  --card-frame: var(--profile-accent, var(--lr-accent));
   position: relative;
+  /* Keeps the effect and the frame to the card's own layers. */
+  isolation: isolate;
   overflow: hidden;
-  border: 1px solid var(--lr-border);
+  border: 1px solid var(--card-border, var(--lr-border));
   border-radius: 14px;
-  background: var(--lr-panel);
+  background: var(--lr-bg);
   color: var(--lr-text);
 }
 .profile-card__banner {
@@ -15,7 +20,7 @@
   background: color-mix(
     in srgb,
     var(--profile-accent, var(--lr-accent)) 65%,
-    var(--lr-panel)
+    var(--lr-bg)
   );
 }
 .profile-card__banner img {
@@ -31,7 +36,7 @@
   display: inline-flex;
   padding: 4px;
   border-radius: 50%;
-  background: var(--lr-panel);
+  background: var(--lr-bg);
 }
 /* An uploaded picture opens in the image viewer (GEL-332). */
 .profile-card__avatar-open {
@@ -48,6 +53,7 @@
   outline-offset: 2px;
 }
 .profile-card__body {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -105,4 +111,141 @@
   line-height: 1.45;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+/* The card's own frame (GEL-335), over its edge and under no pointer. */
+.profile-card:is(
+  .profile-card--line,
+  .profile-card--double,
+  .profile-card--gradient
+) {
+  border-color: transparent;
+  background-clip: padding-box;
+}
+.profile-card:is(
+    .profile-card--line,
+    .profile-card--double,
+    .profile-card--gradient
+  )::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 13px;
+  pointer-events: none;
+}
+.profile-card--line::after {
+  border: 2px solid var(--card-frame);
+}
+.profile-card--double::after {
+  border: 1.5px solid var(--card-frame);
+  box-shadow:
+    inset 0 0 0 2px var(--lr-bg),
+    inset 0 0 0 3.5px var(--card-frame);
+}
+.profile-card--gradient::after {
+  padding: 3px;
+  background: linear-gradient(
+    135deg,
+    var(--card-frame),
+    color-mix(in srgb, var(--card-frame) 20%, var(--lr-bg))
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+/* A profile effect (CardEffect.tsx): over the banner, behind the avatar and
+   the text. Its pieces rest where the card has no text. */
+.card-effect {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.card-effect > i {
+  position: absolute;
+  width: var(--size);
+  height: var(--size);
+  translate: -50% -50%;
+  rotate: var(--turn);
+  background: var(--card-frame);
+}
+/* Lighter and darker shades tell the pieces from a banner in the accent
+   colour. */
+.card-effect > i:nth-child(3n + 1) {
+  background: color-mix(in srgb, var(--card-frame) 60%, #fff);
+}
+.card-effect > i:nth-child(3n + 2) {
+  background: color-mix(in srgb, var(--card-frame) 75%, #000);
+}
+.card-effect--stars > i {
+  clip-path: polygon(
+    50% 0,
+    61% 39%,
+    100% 50%,
+    61% 61%,
+    50% 100%,
+    39% 61%,
+    0 50%,
+    39% 39%
+  );
+}
+.card-effect--confetti > i {
+  width: calc(var(--size) * 0.55);
+}
+.card-effect--stars.is-playing > i {
+  animation: card-effect-twinkle 0.9s ease-out var(--delay) both;
+}
+.card-effect--confetti.is-playing > i {
+  animation: card-effect-fall 1.8s ease-out var(--delay) both;
+}
+/* A band of light over the banner and the strip beside the avatar, which it
+   fades out in. */
+.card-effect--shimmer {
+  bottom: auto;
+  height: 142px;
+  mask: linear-gradient(#000 96px, transparent);
+}
+.card-effect--shimmer::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 55%;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--card-frame) 60%, #fff),
+    transparent
+  );
+  opacity: 0.6;
+  transform: skewX(-20deg);
+}
+.card-effect--shimmer.is-playing::before {
+  animation: card-effect-sweep 2.4s ease-out both;
+}
+@keyframes card-effect-twinkle {
+  from {
+    opacity: 0;
+    scale: 0;
+  }
+  60% {
+    opacity: 1;
+    scale: 1.4;
+  }
+}
+@keyframes card-effect-fall {
+  from {
+    opacity: 0;
+    translate: -50% calc(-50% - 160px);
+    rotate: calc(var(--turn) + 320deg);
+  }
+  15% {
+    opacity: 1;
+  }
+}
+@keyframes card-effect-sweep {
+  from {
+    transform: translateX(-250%) skewX(-20deg);
+  }
 }

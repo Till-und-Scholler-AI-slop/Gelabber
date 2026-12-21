@@ -76,7 +76,12 @@ describe("a muted conversation's row", () => {
             id: "dm-1",
             kind: "dm",
             created_at: "2026-09-13T00:00:00Z",
-            peer: { id: "u-jonas", name: "Jonas", avatar_url: null },
+            peer: {
+              id: "u-jonas",
+              name: "Jonas",
+              avatar_url: null,
+              avatar_decoration: "ring",
+            },
           }}
           active={false}
         />
@@ -98,6 +103,8 @@ describe("a muted conversation's row", () => {
     await expect
       .element(page.getByRole("link", { name: /Jonas/ }))
       .toHaveAccessibleDescription("Stumm, bis du es aufhebst");
+    // Their avatar's frame (GEL-335).
+    expect(document.querySelector(".gel-deco-ring")).not.toBeNull();
     await userEvent.hover(document.querySelector(".row-bell")!);
     await expect
       .poll(() => document.querySelector(".ui-tooltip")?.textContent)

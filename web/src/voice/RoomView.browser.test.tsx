@@ -56,6 +56,7 @@ const server = {
     deactivated: false,
     role: "member",
     role_ids: [],
+    avatar_decoration: user_id === "mia" ? "ring" : null,
   })),
   roles: [],
   emoji: [],
@@ -148,6 +149,27 @@ describe("the room view", () => {
     expect(pans().ben).toBeGreaterThan(0);
     await rerender(sofa(560));
     await expect.poll(pans).toEqual({});
+  });
+
+  it("draws an avatar's frame, until the speaking ring takes its place (GEL-335)", async () => {
+    await show(1000);
+    await page.getByRole("radio", { name: "Raum" }).click();
+    const avatar = (name: string) =>
+      page
+        .getByRole("button", { name: `Profil von ${name}`, exact: true })
+        .first()
+        .element()
+        .querySelector(".gel-avatar")!;
+    const mia = avatar("Mia");
+    expect(mia.closest(".gel-deco-ring")).not.toBeNull();
+    const { width } = mia.getBoundingClientRect();
+    expect(width).toBe(avatar("Ben").getBoundingClientRect().width);
+    useSpeakingStore.setState({ call: "s1/sofa", users: { mia: true } });
+    await expect.poll(() => mia.closest(".gel-deco-ring")).toBeNull();
+    // The same picture, so it does not load again.
+    expect(avatar("Mia")).toBe(mia);
+    expect(mia.classList).toContain("is-speaking");
+    expect(mia.getBoundingClientRect().width).toBe(width);
   });
 
   it("shows who speaks and who is muted, and opens a person's menu", async () => {

@@ -1,6 +1,6 @@
 // Wire shapes of `/api/dms` (see `backend/api/src/dms`).
 
-import type { PersonNameStyle } from "../auth/types.ts";
+import type { AvatarFrameFields, PersonNameStyle } from "../auth/types.ts";
 
 export type DmPeer = {
   id: string;
@@ -15,7 +15,10 @@ export type DmPeer = {
   status_text?: string;
   /** The emoji before it (GEL-111), absent or `null` alike. */
   status_emoji?: string | null;
-} & PersonNameStyle;
+  // The avatar's frame (GEL-335) is absent from a v0.28 server
+  // (remove in v0.30).
+} & PersonNameStyle &
+  AvatarFrameFields;
 
 /** A 1:1 DM as the signed-in user sees it. `peer` is the other person. */
 export type DirectMessage = {
@@ -49,7 +52,8 @@ export type GroupMember = {
   joined_at: string;
   /** The account was deleted. Absent otherwise. */
   deleted?: boolean;
-} & PersonNameStyle;
+} & PersonNameStyle &
+  AvatarFrameFields;
 
 /** A conversation of up to ten friends without a server (GEL-311). */
 export type Group = {

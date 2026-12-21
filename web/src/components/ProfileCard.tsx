@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { AVATAR_TARGET } from "../auth/avatarImage.ts";
 import { animatedAvatarUrl, isUploadedAvatar } from "../auth/avatarUrl.ts";
@@ -11,11 +11,14 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { nameStyle, type NameStyle } from "../people/nameStyle.ts";
 import type { ProfileBadge } from "../profile/badges.ts";
+import { cardFrame, profileEffect, tintedCard } from "../profile/cardStyle.ts";
 import { statusLine } from "../profile/status.ts";
 import { copyText } from "../servers/clipboard.ts";
+import { useShownTheme } from "../theme/theme.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
+import { CardEffect } from "./CardEffect.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { ProfileBadges } from "./ProfileBadges.tsx";
@@ -42,7 +45,8 @@ export type CardPerson = CardFields & {
  * Outside the preview an uploaded picture opens in the image viewer at its
  * stored size (GEL-332); initials and links to other sites do not. An
  * animated picture plays on the card and in the viewer (GEL-330), unless
- * motion is reduced.
+ * motion is reduced; so does the profile effect, once, on an open card
+ * (GEL-335).
  */
 export function ProfileCardView({
   id,
@@ -67,7 +71,7 @@ export function ProfileCardView({
   nameStyle?: NameStyle;
   /** What `badgesOf` says of them (GEL-106). */
   badges?: readonly ProfileBadge[];
-  /** Of a form not saved yet: nothing to copy. */
+  /** Of a form not saved yet: nothing to copy, and its effect rests. */
   preview?: boolean;
   /** A server tag was clicked (GEL-98): the dialog the card is on closes
    * for the listing card. */
@@ -125,8 +129,25 @@ export function ProfileCardView({
     </AvatarFrame>
   );
 
+  const theme = useShownTheme((state) => state.theme);
+  const tint = person.card_tinted
+    ? tintedCard(theme, person.accent_color, style.paint)
+    : null;
+  const frame = cardFrame(person.card_frame);
+  const effect = profileEffect(person.profile_effect);
+
   return (
-    <div className="profile-card" style={accentStyle(person.accent_color)}>
+    <div
+      className={`profile-card${frame ? ` profile-card--${frame}` : ""}`}
+      style={
+        {
+          ...accentStyle(person.accent_color),
+          ...(tint
+            ? { "--card-bg": tint.background, "--card-border": tint.border }
+            : {}),
+        } as CSSProperties
+      }
+    >
       <div
         className="profile-card__banner"
         style={color ? { background: color } : undefined}
@@ -136,6 +157,9 @@ export function ProfileCardView({
           <img src={image} alt="" onError={() => setFailedBanner(image)} />
         ) : null}
       </div>
+      {effect ? (
+        <CardEffect effect={effect} plays={!preview && !reducedMotion} />
+      ) : null}
       <div className="profile-card__avatar">
         {opens ? (
           <button

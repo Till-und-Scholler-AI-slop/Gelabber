@@ -18,6 +18,7 @@ import {
 } from "./rules.ts";
 import { animatedAvatarUrl, isUploadedAvatar } from "./avatarUrl.ts";
 import { bannerOf } from "../components/profileStyle.ts";
+import type { ProfileCard } from "./types.ts";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -112,6 +113,32 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
       avatar_decoration: "",
     });
     expect(profileCardPatch({ ...form, bio: "" }, saved)).toEqual({ bio: "" });
+  });
+
+  // GEL-335
+  it("keeps what a newer server set while the rest of the card is saved", () => {
+    const saved = {
+      avatar_decoration: "crown",
+      profile_effect: "fireworks",
+      card_frame: "lace",
+    } as unknown as ProfileCard;
+    const form = { ...cardFormOf(saved), pronouns: "sie/ihr" };
+    expect(validateCardForm(form)).toEqual({});
+    expect(profileCardPatch(form, saved)).toEqual({ pronouns: "sie/ihr" });
+    expect(
+      profileCardPatch({ ...form, pronouns: "", card_frame: "" }, saved),
+    ).toEqual({ card_frame: "" });
+  });
+
+  it("sends the card's tint only when it is switched, also from a v0.28 server", () => {
+    expect(
+      profileCardPatch({ ...cardFormOf({}), card_tinted: true }, {}),
+    ).toEqual({ card_tinted: true });
+    const tinted = { card_tinted: true };
+    expect(profileCardPatch(cardFormOf(tinted), tinted)).toEqual({});
+    expect(
+      profileCardPatch({ ...cardFormOf(tinted), card_tinted: false }, tinted),
+    ).toEqual({ card_tinted: false });
   });
 
   it("validates the whole card form with German messages", () => {

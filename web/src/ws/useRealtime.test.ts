@@ -1990,6 +1990,8 @@ describe("live profile changes (GEL-278)", () => {
     status_emoji: "🏖️",
     name_font: null,
     name_color: null,
+    avatar_decoration: "glow",
+    accent_color: "#ff8800",
     tag: null,
   };
   const updated = {
@@ -2129,6 +2131,10 @@ describe("live profile changes (GEL-278)", () => {
     const friend = queryClient.getQueryData<FriendList>(friends)!.friends[0]!;
     expect(statusLine(friend)).toBe("");
     expect(friend.user.name).toBe("Bea Neu");
+    expect(friend).toMatchObject({
+      avatar_decoration: "glow",
+      accent_color: "#ff8800",
+    });
   });
 
   describe("your own account (GEL-111)", () => {
@@ -2215,6 +2221,8 @@ describe("live profile changes (GEL-278)", () => {
         avatar_url: "/api/avatars/neu.webp",
         name_font: null,
         name_color: null,
+        avatar_decoration: "glow",
+        accent_color: "#ff8800",
         tag: null,
       },
     ]);

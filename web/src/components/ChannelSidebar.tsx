@@ -85,6 +85,7 @@ import {
 } from "../servers/queries.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
+import { AvatarFrame } from "./AvatarFrame.tsx";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -1197,12 +1198,19 @@ export function ParticipantRowView({
       {...(offer ? menu.hold : {})}
       {...ROW_ITEM}
     >
-      <Avatar
-        id={member.user_id}
-        name={member.name}
-        url={member.avatar_url}
-        className={speaking ? "is-speaking" : ""}
-      />
+      <AvatarFrame
+        decoration={member.avatar_decoration}
+        accent={member.accent_color}
+        small
+        speaking={speaking}
+      >
+        <Avatar
+          id={member.user_id}
+          name={member.name}
+          url={member.avatar_url}
+          className={speaking ? "is-speaking" : ""}
+        />
+      </AvatarFrame>
       <span className="sidebar-participant-name">
         {shown({ id: member.user_id, name: member.name }).name}
       </span>

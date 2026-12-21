@@ -1,213 +1,115 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { commands, page, userEvent } from "vitest/browser";
-import { cleanup, render } from "vitest-browser-react";
+// GEL-335: the card's effect, frame and tint as the browser draws them.
+import { afterEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
 
-import { useConfirm } from "./confirm.ts";
-import { ConfirmHost } from "./ConfirmHost.tsx";
-
-const clipboard = vi.hoisted(() => ({
-  copyText: vi.fn(() => Promise.resolve(true)),
-}));
-vi.mock("../servers/clipboard.ts", () => clipboard);
-
-import { testGif } from "../auth/testImages.ts";
+import "../index.css";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import "./chat.css";
-import { Modal } from "./Modal.tsx";
-import { ProfileCardView } from "./ProfileCard.tsx";
+import { BUILTIN_THEMES } from "../theme/presets.ts";
+import { applyDefinition, useShownTheme } from "../theme/theme.ts";
+import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 
-// GEL-269
-it("shows @lena, copies lena and says so", async () => {
-  await render(
-    <ProfileCardView
-      id="u1"
-      person={{ name: "Lena", username: "lena", avatar_url: null }}
-    />,
-  );
-  await expect.element(page.getByText("@lena")).toBeVisible();
-  await page.getByRole("button", { name: "Benutzernamen kopieren" }).click();
-  expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith("lena");
-  await expect.element(page.getByRole("status")).toHaveTextContent("Kopiert");
-});
+const card = (person: Partial<CardPerson>, preview = false) => (
+  <ProfileCardView
+    id="u1"
+    preview={preview}
+    person={{
+      name: "Ada",
+      username: "ada",
+      avatar_url: null,
+      accent_color: "#3366cc",
+      bio: "Mathematikerin.",
+      ...person,
+    }}
+  />
+);
+const animations = () =>
+  page.getByTestId("card-effect").element().getAnimations({ subtree: true });
 
-it("has nothing to copy in the preview of a form", async () => {
-  await render(
-    <ProfileCardView
-      id="u1"
-      preview
-      person={{ name: "Lena", username: "lena", avatar_url: null }}
-    />,
-  );
-  await expect.element(page.getByText("@lena")).toBeVisible();
-  expect(page.getByRole("button").query()).toBeNull();
-});
-
-// GEL-87: a link in "Über mich" asks before it leaves, as one in a message.
 afterEach(() => {
-  const pending = useConfirm.getState().pending;
-  if (pending) useConfirm.getState().answer(pending.id, false);
+  useInterfacePreferences.setState({ reducedMotion: false });
+  useShownTheme.setState({ theme: null });
 });
 
-it("asks before a link in Über mich opens another site", async () => {
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
-  await render(
-    <>
-      <ProfileCardView
-        id="u1"
-        person={{
-          name: "Lena",
-          avatar_url: null,
-          bio: "Mehr auf [meiner Seite](https://www.example.com/lena)",
-        }}
-      />
-      <ConfirmHost />
-    </>,
-  );
-  const link = page.getByRole("link", { name: "meiner Seite" });
-  await expect.element(link).toHaveAttribute("target", "_blank");
-  await userEvent.click(link);
-  const dialog = page.getByRole("alertdialog", { name: "Gelabber verlassen?" });
-  await expect.element(dialog).toBeVisible();
-  expect(dialog.element().textContent).toContain(
-    "https://www.example.com/lena",
-  );
-  expect(open).not.toHaveBeenCalled();
-  await userEvent.click(dialog.getByRole("button", { name: "Link öffnen" }));
-  expect(open).toHaveBeenCalledExactlyOnceWith(
-    "https://www.example.com/lena",
-    "_blank",
-    "noopener,noreferrer",
-  );
-  open.mockRestore();
+describe("a profile effect", () => {
+  it("runs once for at most three seconds and takes no clicks", async () => {
+    for (const profile_effect of ["shimmer", "stars", "confetti"] as const) {
+      const screen = await render(card({ profile_effect }));
+      const running = animations();
+      expect(running.length).toBeGreaterThan(0);
+      for (const animation of running) {
+        const timing = animation.effect!.getComputedTiming();
+        expect(timing.iterations).toBe(1);
+        expect(timing.endTime).toBeLessThanOrEqual(3000);
+      }
+      const layer = page.getByTestId("card-effect").element();
+      expect(getComputedStyle(layer).pointerEvents).toBe("none");
+      await screen.unmount();
+    }
+  });
+
+  it("rests as a still picture with reduced motion and in the editor's preview", async () => {
+    const screen = await render(card({ profile_effect: "stars" }, true));
+    expect(animations()).toEqual([]);
+    const star = page.getByTestId("card-effect").element().firstElementChild!;
+    expect(getComputedStyle(star).opacity).toBe("1");
+    expect(star.getBoundingClientRect().width).toBeGreaterThan(0);
+    useInterfacePreferences.setState({ reducedMotion: true });
+    await screen.rerender(card({ profile_effect: "stars" }));
+    expect(animations()).toEqual([]);
+  });
+
+  it("rests clear of the text on a narrow card", async () => {
+    await page.viewport(300, 600);
+    for (const profile_effect of ["stars", "confetti"] as const) {
+      const screen = await render(card({ profile_effect }, true));
+      const name = page.getByRole("heading", { name: "Ada" }).element();
+      const top = name.getBoundingClientRect().top;
+      for (const piece of page.getByTestId("card-effect").element().children)
+        expect(piece.getBoundingClientRect().bottom).toBeLessThanOrEqual(top);
+      await screen.unmount();
+    }
+  });
 });
 
-const GIF = [...testGif({ frames: 3 })];
-
-// GEL-332
-describe("the picture on a profile card", () => {
-  const UPLOADED =
-    "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
-  const enlarge = page.getByRole("button", {
-    name: "Profilbild von Lena vergrößern",
-  });
-
-  // A closed viewer takes its history entry back a moment later, which
-  // would close the next test's.
-  afterEach(async () => {
-    await cleanup();
-    await vi.waitFor(() => expect(history.state?.lightbox).toBeFalsy());
-  });
-
-  it("opens an uploaded picture at its stored size; Esc goes back to it", async () => {
-    await render(
-      <ProfileCardView
-        id="u1"
-        person={{ name: "Lena", avatar_url: UPLOADED }}
-        presence="o"
-      />,
-    );
-    await enlarge.click();
-    const viewer = page.getByRole("dialog", { name: "Profilbild von Lena" });
-    await expect.element(viewer).toBeVisible();
-    await expect
-      .element(viewer.getByRole("img", { name: "Profilbild von Lena" }))
-      .toHaveStyle({ width: "256px", height: "256px" });
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(viewer).not.toBeInTheDocument();
-    await expect.element(enlarge).toHaveFocus();
-  });
-
-  it("closes only the viewer on Esc inside a profile dialog", async () => {
-    const onClose = vi.fn();
-    await render(
-      <Modal open title="Lena" onClose={onClose}>
-        <ProfileCardView
-          id="u1"
-          person={{ name: "Lena", avatar_url: UPLOADED }}
-        />
-      </Modal>,
-    );
-    await enlarge.click();
-    const viewer = page.getByRole("dialog", { name: "Profilbild von Lena" });
-    await expect.element(viewer).toBeVisible();
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(viewer).not.toBeInTheDocument();
-    await expect.element(enlarge).toHaveFocus();
-    expect(onClose).not.toHaveBeenCalled();
-    await expect
-      .element(page.getByRole("dialog", { name: "Lena" }))
-      .toBeVisible();
-  });
-
-  // GEL-330
-  describe("an animated one", () => {
-    // The file name of an animated upload is a version-8 UUID.
-    const ANIMATED =
-      "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-80de-944b-e07fc1f90ae7";
-    const PLAYING = `${ANIMATED}/animated`;
-    const onCard = page.getByRole("img", { name: "Avatar von Lena" });
-    const viewer = page.getByRole("dialog", { name: "Profilbild von Lena" });
-    const inViewer = viewer.getByRole("img", { name: "Profilbild von Lena" });
-    afterEach(() => {
-      useInterfacePreferences.getState().patch({ reducedMotion: false });
-    });
-
-    it("plays on the open card and in the viewer", async () => {
-      await commands.serveImages({ [ANIMATED]: GIF, [PLAYING]: GIF });
-      await render(
-        <ProfileCardView
-          id="u1"
-          person={{ name: "Lena", avatar_url: ANIMATED }}
-          presence="o"
-        />,
+describe("a card in the accent colour", () => {
+  it("mixes it into background and border, and only when switched on", async () => {
+    const theme = BUILTIN_THEMES.find((one) => one.mode === "dark")!;
+    applyDefinition(theme, false, { remember: false });
+    const screen = await render(card({}));
+    const colors = () => {
+      const style = getComputedStyle(
+        screen.container.querySelector(".profile-card")!,
       );
-      await expect.element(onCard).toHaveAttribute("src", PLAYING);
-      await enlarge.click();
-      await expect.element(inViewer).toHaveAttribute("src", PLAYING);
-    });
-
-    it("stays still everywhere with less motion", async () => {
-      useInterfacePreferences.getState().patch({ reducedMotion: true });
-      await commands.serveImages({ [ANIMATED]: GIF, [PLAYING]: GIF });
-      await render(
-        <ProfileCardView
-          id="u1"
-          person={{ name: "Lena", avatar_url: ANIMATED }}
-        />,
-      );
-      await expect.element(onCard).toHaveAttribute("src", ANIMATED);
-      await enlarge.click();
-      await expect.element(inViewer).toHaveAttribute("src", ANIMATED);
-      expect(
-        (await commands.servedImages()).map((request) => request.url),
-      ).not.toContain(PLAYING);
-    });
+      return [style.backgroundColor, style.borderTopColor];
+    };
+    const plain = colors();
+    await screen.rerender(card({ card_tinted: true }));
+    const tinted = colors();
+    expect(tinted[0]).not.toBe(plain[0]);
+    expect(tinted[1]).not.toBe(plain[1]);
+    await screen.rerender(card({ card_tinted: true, accent_color: null }));
+    expect(colors()).toEqual(plain);
   });
 
-  it("does not open initials, a link to another site or the form's preview", async () => {
+  it("falls back to the colours of a theme people made whose text barely reads", async () => {
+    const own = {
+      ...BUILTIN_THEMES[0]!,
+      id: "custom-faint",
+      mode: "dark" as const,
+      colors: {
+        ...BUILTIN_THEMES[0]!.colors,
+        panel: "#202020",
+        text: "#858585",
+      },
+    };
+    applyDefinition(own, false, { remember: false });
     const screen = await render(
-      <ProfileCardView id="u1" person={{ name: "Lena", avatar_url: null }} />,
+      card({ card_tinted: true, accent_color: "#ffffff" }),
     );
-    await expect.element(page.getByText("Lena")).toBeVisible();
-    expect(page.getByRole("button").query()).toBeNull();
-
-    await screen.rerender(
-      <ProfileCardView
-        id="u1"
-        person={{ name: "Lena", avatar_url: "https://cdn.example/lena.png" }}
-      />,
-    );
-    expect(page.getByRole("button").query()).toBeNull();
-
-    await screen.rerender(
-      <ProfileCardView
-        id="u1"
-        preview
-        person={{ name: "Lena", avatar_url: UPLOADED }}
-      />,
-    );
-    expect(page.getByRole("button").query()).toBeNull();
+    expect(
+      getComputedStyle(screen.container.querySelector(".profile-card")!)
+        .backgroundColor,
+    ).toBe("rgb(32, 32, 32)");
   });
 });

@@ -2092,6 +2092,10 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   left: -12%;
   font-size: max(8px, calc(var(--deco-avatar) * 0.24));
 }
+/* Every decoration of an avatar under 32 px (GEL-335). */
+.gel-deco-plain > .gel-avatar {
+  box-shadow: 0 0 0 1.5px var(--deco-color);
+}
 
 .member-panel {
   display: flex;
@@ -2181,7 +2185,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 }
 /* Offline people step back: a faded picture and a muted name, so who is
    around reads at a glance. The name keeps its 4.5:1 (--lr-muted). */
-.member-row.is-offline .gel-avatar {
+.member-row.is-offline .gel-presence-avatar > :is(.gel-avatar, .gel-deco) {
   opacity: 0.55;
 }
 .member-row.is-offline .member-description strong {
