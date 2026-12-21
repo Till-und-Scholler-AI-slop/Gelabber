@@ -3,7 +3,6 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { VoiceControls } from "../components/VoiceControls.tsx";
-import { reportLivePreviews } from "./livePreviewSupport.ts";
 import { firstPicture } from "./liveSource.ts";
 import {
   configureVoice,
@@ -83,19 +82,14 @@ it("switches the source of a running Live from its menu", async () => {
     .not.toBeInTheDocument();
 });
 
-it("offers a preview image where the server takes one, off at first (GEL-222)", async () => {
-  onTestFinished(() => {
-    reportLivePreviews(undefined);
-    resetMediaSettingsForTests();
-  });
+it("offers a preview image, off at first (GEL-222)", async () => {
+  onTestFinished(() => resetMediaSettingsForTests());
   const preview = () => page.getByLabelText("Vorschaubild zeigen");
   await render(<VoiceControls canLive />);
   await page.getByRole("button", { name: "Live gehen" }).click();
   await expect
     .element(page.getByRole("menuitemcheckbox", { name: "Text scharf halten" }))
     .toBeVisible();
-  expect(preview().query()).toBeNull();
-  reportLivePreviews(true);
   await expect.element(preview()).not.toBeChecked();
   await preview().click();
   await expect.element(preview()).toBeChecked();

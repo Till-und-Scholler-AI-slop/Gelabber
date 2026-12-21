@@ -361,8 +361,6 @@ export type ServerFrame =
       ep?: string;
       /** The server's version (v0.15, GEL-283). */
       v?: string;
-      /** The server takes preview images of Lives (v0.26, GEL-222). */
-      lp?: boolean;
     }
   | ChatEvent
   | SigEvent

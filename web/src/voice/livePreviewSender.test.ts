@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { livePreviewImage } from "./livePreviewImage.ts";
 import { LivePreviewSender, PREVIEW_EVERY_MS } from "./livePreviewSender.ts";
-import { reportLivePreviews } from "./livePreviewSupport.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
 
@@ -64,7 +63,6 @@ describe("the preview image of the own Live", () => {
       requests.push(`${init.method}${picture}`);
       return (answers.shift() ?? stored)();
     });
-    reportLivePreviews(true);
     show(true);
   });
 
@@ -72,7 +70,6 @@ describe("the preview image of the own Live", () => {
     useVoice.setState({ ...IDLE_VOICE });
     await settle();
     resetMediaSettingsForTests();
-    reportLivePreviews(undefined);
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -89,13 +86,9 @@ describe("the preview image of the own Live", () => {
     expect(requests).toHaveLength(3);
   });
 
-  it("stays home with the switch off, and on a server that takes none", async () => {
+  it("stays home with the switch off", async () => {
     show(false);
     goLive(source("desk"));
-    await pass(2 * PREVIEW_EVERY_MS);
-    expect(requests).toEqual([]);
-    reportLivePreviews(undefined);
-    show(true);
     await pass(2 * PREVIEW_EVERY_MS);
     expect(requests).toEqual([]);
     expect(livePreviewImage).not.toHaveBeenCalled();

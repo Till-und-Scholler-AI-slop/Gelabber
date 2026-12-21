@@ -58,7 +58,6 @@ import { PictureMenu } from "./PictureMenu.tsx";
 import { PictureStatsLine } from "./PictureStats.tsx";
 import { popIn, usePoppedOut, type CallPicture } from "./popout.ts";
 import { useMediaSettings } from "./settings.ts";
-import { useLivePreviewSupport } from "./livePreviewSupport.ts";
 import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
 import { useWideTile } from "./useWideTile.ts";
@@ -283,8 +282,7 @@ function VideoSurface({
   const playing = usePictureWakeLock(stream, !own);
   const joined = useVoice((s) => s.status === "joined");
   const previewOn = useMediaSettings((s) => s.livePreview);
-  const previewSupported = useLivePreviewSupport((s) => s.supported);
-  const previewShown = own && isScreen && previewOn && previewSupported;
+  const previewShown = own && isScreen && previewOn;
   const figureRef = useRef<HTMLElement>(null);
   const [awake, wake] = useWake(viewer);
   const immersive = viewer || filling;
