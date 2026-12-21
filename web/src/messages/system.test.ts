@@ -36,3 +36,59 @@ describe("the line at the end of a poll", () => {
     expect(ended([], 1)).toBe("from the server");
   });
 });
+
+// GEL-311: who renamed a group, whom someone added, who left.
+describe("the lines of a group", () => {
+  afterEach(() => setLocale("de"));
+  const anna = { id: "u-anna", name: "Anna" };
+  const ben = { id: "u-ben", name: "Ben" };
+  const cem = { id: "u-cem", name: "Cem" };
+  const line = (kind: string, params: Record<string, unknown>) =>
+    systemText({ kind, params }, "from the server");
+
+  it("says them in German and English", () => {
+    expect(line("group_renamed", { by: anna, name: "Wanderfreunde" })).toBe(
+      "Anna hat die Gruppe in „Wanderfreunde“ umbenannt.",
+    );
+    expect(line("group_renamed", { by: anna, name: null })).toBe(
+      "Anna hat den Gruppennamen entfernt.",
+    );
+    expect(line("group_added", { by: anna, users: [ben, cem] })).toBe(
+      "Anna hat Ben und Cem hinzugefügt.",
+    );
+    expect(line("group_left", { user: ben })).toBe(
+      "Ben hat die Gruppe verlassen.",
+    );
+    setLocale("en");
+    expect(line("group_renamed", { by: anna, name: "Hikers" })).toBe(
+      "Anna renamed the group to “Hikers”.",
+    );
+    expect(line("group_renamed", { by: anna, name: null })).toBe(
+      "Anna removed the group name.",
+    );
+    expect(line("group_added", { by: anna, users: [ben] })).toBe(
+      "Anna added Ben.",
+    );
+    expect(line("group_left", { user: ben })).toBe("Ben left the group.");
+  });
+
+  it("names someone the reader knows by their current name", () => {
+    const current = (person: { id: string; name: string }) =>
+      person.id === "u-ben" ? "Benjamin" : person.name;
+    expect(
+      systemText(
+        { kind: "group_added", params: { by: anna, users: [ben] } },
+        "from the server",
+        current,
+      ),
+    ).toBe("Anna hat Benjamin hinzugefügt.");
+  });
+
+  it("shows the server's text for what it cannot read", () => {
+    expect(line("group_renamed", { name: "x" })).toBe("from the server");
+    expect(line("group_added", { by: anna, users: [] })).toBe(
+      "from the server",
+    );
+    expect(line("group_left", { user: { id: 1 } })).toBe("from the server");
+  });
+});

@@ -478,6 +478,10 @@ export const chat = defineCatalog(
     "system.pollWinner": "Gewonnen hat {answer}.",
     "system.pollTie": "Gleichstand zwischen {answers}.",
     "system.pollNoVotes": "Niemand hat abgestimmt.",
+    "system.groupRenamed": "{by} hat die Gruppe in „{name}“ umbenannt.",
+    "system.groupNameRemoved": "{by} hat den Gruppennamen entfernt.",
+    "system.groupAdded": "{by} hat {users} hinzugefügt.",
+    "system.groupLeft": "{user} hat die Gruppe verlassen.",
 
     // Voice messages (GEL-309): the recorder in the composer and the player
     // in the chat. `excerpt` stands wherever another file is named.
@@ -1153,6 +1157,10 @@ export const chat = defineCatalog(
     "system.pollWinner": "The winner is {answer}.",
     "system.pollTie": "It is a tie between {answers}.",
     "system.pollNoVotes": "Nobody voted.",
+    "system.groupRenamed": "{by} renamed the group to “{name}”.",
+    "system.groupNameRemoved": "{by} removed the group name.",
+    "system.groupAdded": "{by} added {users}.",
+    "system.groupLeft": "{user} left the group.",
 
     "voiceMessage.record": "Record voice message",
     "voiceMessage.inCall": "You can’t record a voice message during a call.",

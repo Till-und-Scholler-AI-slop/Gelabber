@@ -87,6 +87,7 @@ import {
   ReplyIcon,
   SmileIcon,
   TrashIcon,
+  UsersIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import {
@@ -863,7 +864,11 @@ function MessageRowContent({
         {...menuHandlers}
       >
         <span className="lr-message-system-icon">
-          <PollIcon size={14} />
+          {message.system.kind.startsWith("group_") ? (
+            <UsersIcon size={14} />
+          ) : (
+            <PollIcon size={14} />
+          )}
         </span>
         <div className="min-w-0 flex-1">
           <SystemLine
