@@ -37,6 +37,10 @@ crate::strings! {
     list_start_owner_only = "Dieser Kanal ist nur für den Inhaber." | "This channel is only for the owner.";
     list_start_edit_channel = "Kanal bearbeiten" | "Edit channel";
     list_start_invite = "Leute einladen" | "Invite people";
+    // A DM's start (GEL-289).
+    list_start_outgoing = "Anfrage gesendet." | "Request sent.";
+    list_start_profile = "Profil" | "Profile";
+    list_start_wave = "👋 Winken" | "👋 Wave";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
     day_tomorrow = "Morgen" | "Tomorrow";
@@ -570,6 +574,40 @@ pub fn list_start_for(summary: &str) -> String {
     match get() {
         Locale::De => format!("Dieser Kanal ist für {summary}."),
         Locale::En => format!("This channel is for {summary}."),
+    }
+}
+
+/// "Ihr seid seit {date} befreundet.": a DM's start with a friend
+/// (GEL-289), `date` the long local date the friendship began.
+pub fn list_start_friends_since(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Ihr seid seit {date} befreundet."),
+        Locale::En => format!("You’ve been friends since {date}."),
+    }
+}
+
+/// "{name} möchte mit dir befreundet sein.": a DM's start while the other
+/// person's friend request waits (GEL-289).
+pub fn list_start_incoming(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} möchte mit dir befreundet sein."),
+        Locale::En => format!("{name} wants to be friends with you."),
+    }
+}
+
+/// A DM's start on the day a friendship turns `years` old (GEL-289).
+pub fn list_start_anniversary(years: u32) -> String {
+    match get() {
+        Locale::De => plural(
+            u64::from(years),
+            "Heute vor einem Jahr habt ihr euch angefreundet.".to_owned(),
+            format!("Heute vor {years} Jahren habt ihr euch angefreundet."),
+        ),
+        Locale::En => plural(
+            u64::from(years),
+            "You became friends a year ago today.".to_owned(),
+            format!("You became friends {years} years ago today."),
+        ),
     }
 }
 
