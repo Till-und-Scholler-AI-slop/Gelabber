@@ -1735,6 +1735,7 @@ pub(crate) async fn delete_recent_in_server(
                 id: message.id,
                 channel_id: channel,
                 created_at: message.created_at,
+                author_id: author,
                 author_name: message.author_name,
                 mention_everyone: message.mentions_everyone,
                 mentioned: message.mentioned,

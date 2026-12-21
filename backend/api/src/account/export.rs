@@ -595,12 +595,15 @@ struct SessionRow {
     last_used_at: DateTime<Utc>,
 }
 
+/// One of `servers` in `account.json`: a membership, with the nickname
+/// the person chose there (GEL-91).
 #[derive(Serialize, FromRow)]
 struct ServerRow {
     id: Uuid,
     name: String,
     owner: bool,
     joined_at: DateTime<Utc>,
+    nickname: Option<String>,
 }
 
 /// A friend, or the other side of a pending friend request (#563), and
@@ -882,7 +885,7 @@ impl Archive {
         )?;
         let servers: Vec<ServerRow> = self.wait(
             sqlx::query_as(
-                "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at \
+                "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname \
                  FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
             )

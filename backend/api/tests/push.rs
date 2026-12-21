@@ -1032,6 +1032,62 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     }
 }
 
+/// GEL-91: a server's push names the author as the server's members see
+/// them, by their nickname there, also in what replaces it after a delete.
+/// A DM keeps the account name, and the private name the recipient gave
+/// the author (GEL-313) never goes into a push.
+#[sqlx::test]
+async fn a_server_push_names_the_author_by_their_nickname_there(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let ada = a.user_id().to_owned();
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}/members/me"),
+            Some(json!({ "nickname": "Adi" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/users/{ada}/nickname"),
+            Some(json!({ "nickname": "Schwesterherz" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+
+    let message = post(&mut a, &channel, &format!("<@{bob}> schau mal")).await;
+    let id = message["id"].as_str().unwrap();
+    let declared = browser.message(&next(&mut hits).await)["notification"].clone();
+    assert_eq!(declared["title"], "Adi hat dich erwähnt");
+    assert_eq!(declared["data"]["many_body"], "Adi: @Bob schau mal");
+    receipts_are(&pool, id, 1).await;
+    let r = a
+        .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Adi hat dich erwähnt");
+
+    post(&mut a, &dm, "hallo").await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ada");
+}
+
 #[sqlx::test]
 async fn a_gone_subscription_is_removed_and_a_logout_ends_pushes(pool: PgPool) {
     let World {

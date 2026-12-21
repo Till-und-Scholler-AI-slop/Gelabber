@@ -505,8 +505,8 @@ async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws 
 }
 
 /// A profile change (GEL-278) reaches every server the person is in as one
-/// `{"k": "m", "profile": …}` and every DM peer as `pf`; a stranger hears
-/// neither.
+/// `{"k": "m", "profile": …, "nickname": …}`, with their nickname in that
+/// server (GEL-91), and every DM peer as `pf`; a stranger hears neither.
 #[sqlx::test(migrations = "./migrations")]
 async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
@@ -522,6 +522,14 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let own = server_with(&mut ada, &mut bob).await;
     let joined = server_with(&mut cara, &mut ada).await;
     let other = server_with(&mut eve, &mut finn).await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{joined}/members/me"),
+            Some(json!({ "nickname": "Ada bei Cara" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     ada.befriend(dan.user_id()).await;
     let res = dan
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
@@ -544,14 +552,17 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
         "user_id": ada_id, "name": "Ada L.", "username": "ada_l", "avatar_url": null,
         "status_text": "Im Urlaub", "accent_color": "#3366ff", "avatar_decoration": "rainbow",
     });
-    for (ws, server) in [(&mut bob_ws, &own), (&mut cara_ws, &joined)] {
+    for (ws, server, nickname) in [
+        (&mut bob_ws, &own, Value::Null),
+        (&mut cara_ws, &joined, json!("Ada bei Cara")),
+    ] {
         let frame = ws::until(ws, |f| f["op"] == "e" && f.get("c").is_none()).await;
         assert_eq!(frame["t"], "e", "{frame}");
         assert_eq!(frame["s"], server.as_str(), "{frame}");
         assert_eq!(frame["i"], ada_id.as_str(), "{frame}");
         assert_eq!(
             frame["d"],
-            json!({ "k": "m", "profile": profile }),
+            json!({ "k": "m", "profile": profile, "nickname": nickname }),
             "{frame}"
         );
         let sid = server.parse().unwrap();

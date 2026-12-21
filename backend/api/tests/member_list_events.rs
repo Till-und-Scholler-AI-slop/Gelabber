@@ -2,7 +2,9 @@
 //! invite, open listing and accepted request each publish one
 //! `{"t": "c", "d": {"k": "j"}}` server event with the new member's list
 //! row. A member leaving on their own (GEL-22) publishes one
-//! `{"t": "c", "d": {"k": "l"}}`, never the removal event `t: "d"`.
+//! `{"t": "c", "d": {"k": "l"}}`, never the removal event `t: "d"`. A
+//! nickname set or reset (GEL-91) publishes the member event
+//! `{"t": "e", "d": {"k": "m", "profile": …, "nickname": …}}`.
 
 use crate::common;
 
@@ -102,6 +104,8 @@ fn assert_joined(event: &Value, server: Uuid, user: &str, name: &str) {
     assert_eq!(member["name"], name, "{event}");
     assert_eq!(member["role"], "member", "{event}");
     assert_eq!(member["role_ids"], json!([]), "{event}");
+    // A join starts without a nickname (GEL-91).
+    assert_eq!(member.get("nickname"), Some(&Value::Null), "{event}");
     assert!(member["joined_at"].is_string(), "{event}");
 }
 
@@ -299,4 +303,57 @@ async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
         Value::Null,
         "{event}"
     );
+}
+
+/// GEL-91: the members see a nickname set, and one a moderator reset, as
+/// the member event with the profile and the nickname; setting the one the
+/// member has sends nothing.
+#[sqlx::test]
+async fn a_nickname_change_reaches_the_members(pool: PgPool) {
+    let (addr, state) = serve(pool).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let mut bob = registered(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut ada).await;
+    let code = invite_code(&mut ada, server).await;
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let bob_id = me_id(&mut bob).await;
+    let mut ws = watch(addr, &ada, server).await;
+    let set = |nickname: &'static str| {
+        (
+            Method::PATCH,
+            format!("/api/servers/{server}/members/me"),
+            Some(json!({ "nickname": nickname })),
+        )
+    };
+    let member_event = |event: &Value, nickname: Value| {
+        assert_eq!(event["t"], "e", "{event}");
+        assert_eq!(event["s"], server.to_string(), "{event}");
+        assert_eq!(event["i"], bob_id.as_str(), "{event}");
+        assert_eq!(event["d"]["k"], "m", "{event}");
+        assert_eq!(event["d"]["profile"]["user_id"], bob_id.as_str(), "{event}");
+        assert_eq!(event["d"]["profile"]["name"], "Bob", "{event}");
+        assert_eq!(event["d"]["nickname"], nickname, "{event}");
+    };
+
+    let (method, path, body) = set("Bobby");
+    let res = bob.send(method, &path, body).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    member_event(&next_server_event(&mut ws).await, json!("Bobby"));
+
+    let (method, path, body) = set(" Bobby ");
+    let res = bob.send(method, &path, body).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = ada
+        .send(
+            Method::DELETE,
+            &format!("/api/servers/{server}/members/{bob_id}/nickname"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    // The unchanged nickname sent nothing: the reset comes next.
+    member_event(&next_server_event(&mut ws).await, Value::Null);
 }

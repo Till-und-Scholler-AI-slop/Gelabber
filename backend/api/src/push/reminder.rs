@@ -12,7 +12,9 @@ use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
-use super::{Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle};
+use super::{
+    Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle, shown_name,
+};
 use crate::{error::ApiError, gateway::protocol::ReminderNotice, i18n, state::AppState};
 
 /// Pushes `notice` to `to`, whose reminder it is, in the background.
@@ -45,6 +47,7 @@ async fn deliver(
         return Ok(());
     }
     let (_, conversation) = heading(state, notice.channel, notice.server).await?;
+    let from = shown_name(state, notice.server, notice.from.id, &notice.from.name).await?;
     let path = at_message(&conversation, notice.message);
     let link = navigate(state, &path);
     let link = link.as_str();
@@ -59,7 +62,7 @@ async fn deliver(
             (i18n::reminder_due(locale).to_owned(), "", None)
         } else {
             (
-                i18n::reminder_of(locale, &notice.from.name),
+                i18n::reminder_of(locale, &from),
                 notice.excerpt.as_str(),
                 icon,
             )

@@ -1978,7 +1978,8 @@ mod tests {
 
     /// GEL-316: whom the reader is blocked by reads offline, leaves the
     /// snapshot and has the reduced summary in `pf`, in the profile event
-    /// and in the member row of a join; everyone else is untouched.
+    /// and in the member row of a join; everyone else is untouched. Their
+    /// nickname in the server (GEL-91) stays.
     #[test]
     fn frames_about_a_blocker_read_offline_and_reduced() {
         let (reader, blocker, other, s) = (
@@ -2045,20 +2046,24 @@ mod tests {
             read(ServerFrame::Profile { p: summary(other) })["p"],
             serde_json::to_value(summary(other)).unwrap()
         );
-        let changed = |u| event(serde_json::json!({ "k": "m", "profile": summary(u) }));
+        let changed =
+            |u| event(serde_json::json!({ "k": "m", "profile": summary(u), "nickname": "Adi" }));
         assert_eq!(read(changed(blocker))["d"]["profile"], reduced(blocker));
+        assert_eq!(read(changed(blocker))["d"]["nickname"], "Adi");
         assert_eq!(
             read(changed(other))["d"]["profile"]["status_text"],
             "Im Urlaub"
         );
         let joined = |u| {
             let mut member = serde_json::to_value(summary(u)).unwrap();
+            member["nickname"] = "Adi".into();
             member["joined_at"] = "2026-12-01T00:00:00Z".into();
             member["role"] = "member".into();
             event(serde_json::json!({ "k": "j", "member": member }))
         };
         let row = read(joined(blocker))["d"]["member"].clone();
         let mut want = reduced(blocker);
+        want["nickname"] = "Adi".into();
         want["joined_at"] = "2026-12-01T00:00:00Z".into();
         want["role"] = "member".into();
         assert_eq!(row, want);

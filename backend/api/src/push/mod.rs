@@ -800,6 +800,7 @@ async fn deliver(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
+    let author_name = shown_name(state, server, author, &message.author.name).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
     // An uploaded picture only: a link to another host is left alone, so a
@@ -856,7 +857,7 @@ async fn deliver(
                 let locale = target.locale;
                 let shown = Texts::of(
                     locale,
-                    &message.author.name,
+                    &author_name,
                     &place,
                     mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
                     (!target.hide_content).then(|| preview(locale, message, &named)),
@@ -1263,6 +1264,8 @@ pub struct Recalled {
     pub id: Uuid,
     pub channel_id: Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    pub author_id: Uuid,
+    /// The account name; [`send_recall`] names the author as the push did.
     pub author_name: String,
     pub mention_everyone: bool,
     /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
@@ -1280,6 +1283,7 @@ impl From<&Message> for Recalled {
             id: message.id,
             channel_id: message.channel_id,
             created_at: message.created_at,
+            author_id: message.author.id,
             author_name: message.author.name.clone(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
@@ -1357,6 +1361,7 @@ async fn send_recall(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
+    let author_name = shown_name(state, server, message.author_id, &message.author_name).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
     let crowd = match server {
@@ -1382,7 +1387,7 @@ async fn send_recall(
         // Titled as the message's own push was.
         let title = Texts::of(
             locale,
-            &message.author_name,
+            &author_name,
             &place,
             mentions(
                 message.mention_everyone,
@@ -1799,6 +1804,28 @@ enum Place {
         voice: bool,
         server: Option<String>,
     },
+}
+
+/// How a push about something in `server` names `user` (GEL-91): by their
+/// nickname there, else by `name`, their account name. A private nickname
+/// (GEL-313) never goes into a push.
+pub(crate) async fn shown_name(
+    state: &AppState,
+    server: Option<Uuid>,
+    user: Uuid,
+    name: &str,
+) -> Result<String, ApiError> {
+    let Some(server) = server else {
+        return Ok(name.to_owned());
+    };
+    let nickname: Option<String> =
+        sqlx::query_scalar("SELECT nickname FROM server_members WHERE server_id=$1 AND user_id=$2")
+            .bind(server)
+            .bind(user)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+    Ok(nickname.unwrap_or_else(|| name.to_owned()))
 }
 
 /// Where the message was written, and where a tap leads
