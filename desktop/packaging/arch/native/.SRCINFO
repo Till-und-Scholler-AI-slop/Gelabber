@@ -25,6 +25,7 @@ pkgbase = gelabber-desktop
 	optdepends = xdg-desktop-portal-gnome: screen share on GNOME
 	optdepends = xdg-desktop-portal-kde: screen share and push-to-talk on KDE Plasma
 	optdepends = vulkan-driver: the window (nvidia-utils, vulkan-intel, vulkan-radeon)
+	optdepends = vulkan-swrast: drawing without the graphics card (Settings › App, --software-render)
 	optdepends = libx11: the window on X11 (with libxcursor, libxrandr, libxi)
 	optdepends = libxkbcommon-x11: the keyboard on X11
 	optdepends = gst-plugins-bad: H264 and AV1 on the GPU (h264parse, av1parse; NVIDIA through nvcodec)
