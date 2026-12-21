@@ -237,6 +237,7 @@ fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, muted: bool, wid
         ui,
         app.images,
         avatar,
+        Some(p.id),
         &name,
         p.avatar.as_deref(),
         10.0,

@@ -61,6 +61,7 @@ pub enum Start {
     },
     /// A DM, with how the user stands to the other person (GEL-289).
     Dm {
+        id: Uuid,
         name: String,
         avatar: Option<String>,
         note: DmNote,
@@ -1760,11 +1761,14 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             label
         }
-        Start::Dm { name, avatar, .. } => {
+        Start::Dm {
+            id, name, avatar, ..
+        } => {
             row::paint_avatar(
                 ui,
                 input.images,
                 Rect::from_min_size(pos2(x, y), Vec2::splat(64.0)),
+                Some(*id),
                 name,
                 avatar.as_deref(),
                 20.0,

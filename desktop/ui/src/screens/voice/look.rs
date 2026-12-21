@@ -5,6 +5,7 @@
 
 use egui::epaint::{CircleShape, Shadow};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use uuid::Uuid;
 
 use super::session::Person;
 use crate::icons::{self, Icon};
@@ -108,6 +109,7 @@ pub fn avatar(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     font: f32,
@@ -118,7 +120,7 @@ pub fn avatar(
     if speaking {
         speaking_ring(ui, &painter, rect, true);
     }
-    common::avatar(ui, images, rect, name, url, font, 1.0, under);
+    common::avatar(ui, images, rect, id, name, url, font, 1.0, under);
 }
 
 /// The voice state from `min` (`VoiceStateIcons`), `size` square with 2

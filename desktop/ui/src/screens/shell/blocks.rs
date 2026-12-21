@@ -146,6 +146,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
                 .disabled(busy),
         ];
         let row = RowPerson {
+            id: user,
             name: &person.name,
             avatar_url: person.avatar_url.as_deref(),
             under: Some(&since),

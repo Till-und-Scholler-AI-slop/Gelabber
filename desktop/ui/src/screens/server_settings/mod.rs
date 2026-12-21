@@ -1504,7 +1504,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                 // The creator's avatar leads the row, as in the ban rows.
                 let av =
                     Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-                Avatar::new(&inv.creator_name)
+                Avatar::new(Some(inv.created_by), &inv.creator_name)
                     .image(inv.creator_avatar_url.as_deref(), app.images)
                     .paint(ui, av);
                 let left = av.right() + 12.0;
@@ -1646,7 +1646,7 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
                 let rect = row_frame(ui);
                 let av =
                     Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-                Avatar::new(&b.name)
+                Avatar::new(Some(b.user_id), &b.name)
                     .image(b.avatar_url.as_deref(), app.images)
                     .presence(Some(Presence::Offline))
                     .paint(ui, av);

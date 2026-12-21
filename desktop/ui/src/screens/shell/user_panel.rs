@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         hairline_h(&painter, &theme, inner.left()..=inner.right(), inner.top());
     }
 
-    let (name, avatar_url, status_text, presence, mode) = app.client.with_state(|s| {
+    let (id, name, avatar_url, status_text, presence, mode) = app.client.with_state(|s| {
         let me = s.me();
         let id = me.map(|m| m.id);
         let presence = id.map_or(PresenceStatus::Online, |id| {
@@ -87,6 +87,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
                 .unwrap_or(PresenceStatus::Online)
         });
         (
+            id,
             me.map(|m| m.name.clone()),
             me.and_then(|m| m.avatar_url.clone()),
             me.and_then(|m| m.status_text.clone()),
@@ -96,6 +97,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     });
     // Before the client knows the account, the session's user stands in.
     let session = app.session.user();
+    let id = id.or_else(|| {
+        session
+            .and_then(|u| u.get("id"))
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.parse().ok())
+    });
     let name = name
         .or_else(|| {
             session
@@ -194,6 +201,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         ui,
         app.images,
         avatar,
+        id,
         &name,
         avatar_url.as_deref(),
         14.0,
@@ -261,6 +269,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
             ui,
             app,
             profile,
+            id,
             &name,
             avatar_url.as_deref(),
             presence,
@@ -603,6 +612,7 @@ fn account_row(ui: &Ui, images: &Images, item: Rect, account: &Account, hovered:
         ui,
         images,
         avatar,
+        Some(account.id),
         &account.name,
         account.avatar_url.as_deref(),
         8.0,
@@ -1068,6 +1078,7 @@ fn account_popover(
     ui: &mut Ui,
     app: &mut AppCtx,
     anchor: Rect,
+    id: Option<Uuid>,
     name: &str,
     avatar_url: Option<&str>,
     presence: crate::widgets::Presence,
@@ -1141,7 +1152,7 @@ fn account_popover(
             // Who: avatar 36 and the name over the presence label.
             let avatar = Rect::from_min_size(pos2(left, top + 22.4 - 18.0), Vec2::splat(36.0));
             common::avatar(
-                ui, app.images, avatar, name, avatar_url, 14.0, 1.0, c.elevated,
+                ui, app.images, avatar, id, name, avatar_url, 14.0, 1.0, c.elevated,
             );
             common::presence_dot(ui.painter(), &theme, avatar, presence);
             let x = avatar.right() + 10.0;

@@ -9,6 +9,7 @@ use egui::{
 };
 use gelabber_client::{ProfilePatch, User};
 use gelabber_i18n::{auth, common, settings as texts};
+use uuid::Uuid;
 
 use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
@@ -69,6 +70,8 @@ pub fn color_hex(c: Color32) -> String {
 /// What a card shows (`CardPerson`).
 #[derive(Clone, Debug, Default)]
 pub struct CardPerson {
+    /// The account, whose tint the initials sit on.
+    pub id: Option<Uuid>,
     pub name: String,
     /// `None` until the profile is there.
     pub username: Option<String>,
@@ -299,6 +302,7 @@ impl LaidCard<'_> {
             ui,
             images,
             av,
+            person.id,
             &person.name,
             person.avatar_url.as_deref(),
             person.avatar_decoration.as_deref(),
@@ -358,6 +362,7 @@ pub fn paint_decorated(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     decoration: Option<&str>,
@@ -418,7 +423,7 @@ pub fn paint_decorated(
         }
         _ => {}
     }
-    let avatar = Avatar::new(name)
+    let avatar = Avatar::new(id, name)
         .image(url, images)
         .size(AvatarSize::Px(rect.width().round() as u16))
         .presence(presence)
@@ -856,7 +861,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         controls::row(ui, 16.0, 64.0, |ui| {
             ui.add(
-                Avatar::new(&preview_name)
+                Avatar::new(Some(user.id), &preview_name)
                     .image(preview_avatar.as_deref(), app.images)
                     .size(AvatarSize::Lg),
             );
@@ -907,8 +912,16 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ui.add_space(20.0);
         if !recent.is_empty() {
             let busy = busy || op_pending(app, "recent_avatar_remove");
-            let pick =
-                recent_avatars::section(ui, app, &recent, &preview_name, busy, s.choosing, form_w);
+            let pick = recent_avatars::section(
+                ui,
+                app,
+                &recent,
+                user.id,
+                &preview_name,
+                busy,
+                s.choosing,
+                form_w,
+            );
             match pick {
                 Some(Pick::Use(file)) => {
                     s.avatar_saved = false;
@@ -1107,6 +1120,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 ui,
                 app.images,
                 av,
+                Some(user.id),
                 &preview_name,
                 preview_avatar.as_deref(),
                 Some(deco).filter(|d| !d.is_empty()).copied(),
@@ -1315,6 +1329,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
 
     // The preview sticks 24px under the top while the form scrolls.
     let person = CardPerson {
+        id: Some(user.id),
         name: preview_name,
         username: Some(username::normalise(&form.username))
             .filter(|typed| !typed.is_empty())

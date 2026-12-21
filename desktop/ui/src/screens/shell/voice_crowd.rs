@@ -143,6 +143,7 @@ pub(super) fn row(
                 ui,
                 app.images,
                 rect,
+                Some(seat.user),
                 member.map_or(shell::someone(), |m| m.name.as_str()),
                 member.and_then(|m| m.avatar_url.as_deref()),
                 9.0,

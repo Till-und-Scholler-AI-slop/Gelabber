@@ -26,10 +26,12 @@ const PICTURE: f32 = 48.0;
 /// The heading, one cell per picture (the picture, "Entfernen" under it)
 /// and the line that only you see them. `busy`: a write runs, nothing
 /// takes clicks; `choosing`: the picture being made the current one.
+#[allow(clippy::too_many_arguments)]
 pub fn section(
     ui: &mut Ui,
     app: &mut AppCtx,
     list: &[RecentAvatar],
+    user: Uuid,
     name: &str,
     busy: bool,
     choosing: Option<Uuid>,
@@ -72,7 +74,7 @@ pub fn section(
             egui::Role::Button,
             &texts::profile_recent_use(i + 1),
         );
-        Avatar::new(name)
+        Avatar::new(Some(user), name)
             .image(Some(&avatar.url), app.images)
             .size(AvatarSize::Px(PICTURE as u16))
             .paint(ui, picture);

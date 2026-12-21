@@ -465,7 +465,7 @@ fn row(
         left += 20.0 + 12.0;
     }
     let av = Rect::from_min_size(pos2(left, rect.top() + 11.5), vec2(32.0, 32.0));
-    Avatar::new(&m.name)
+    Avatar::new(Some(m.user_id), &m.name)
         .image(m.avatar_url.as_deref(), app.images)
         .presence(Some(presence(status)))
         .paint(ui, av);

@@ -308,7 +308,7 @@ fn row(
         Kind::Person(face) => face.avatar.as_deref(),
         _ => None,
     };
-    Avatar::new(&member.name)
+    Avatar::new(Some(person.id), &member.name)
         .image(picture.or(face), images)
         .size(size)
         .paint(

@@ -1,8 +1,9 @@
 //! `Avatar` and `PresenceAvatar` (components/Avatar.tsx, index.css
 //! `.gel-avatar`, `.gel-presence-dot`): a circle with the picture, or the
-//! initials on the person's tile tint.
+//! initials on the tile tint of the person's account id.
 
 use egui::{Color32, Pos2, Rect, Response, Sense, Ui, Vec2, Widget};
+use uuid::Uuid;
 
 use crate::images::{ImageState, Images};
 use crate::initials::{initials, person_tone};
@@ -120,6 +121,9 @@ impl Presence {
 
 #[must_use]
 pub struct Avatar<'a> {
+    /// The account whose tint the initials sit on; `None` for authors
+    /// without one, who get their name's tint.
+    id: Option<Uuid>,
     name: &'a str,
     url: Option<&'a str>,
     images: Option<&'a Images>,
@@ -130,8 +134,9 @@ pub struct Avatar<'a> {
 }
 
 impl<'a> Avatar<'a> {
-    pub fn new(name: &'a str) -> Self {
+    pub fn new(id: Option<Uuid>, name: &'a str) -> Self {
         Self {
+            id,
             name,
             url: None,
             images: None,
@@ -186,7 +191,7 @@ impl<'a> Avatar<'a> {
             .with_texture(texture.id(), uv);
             painter.add(shape);
         } else {
-            let tint = theme.tile(person_tone(self.name));
+            let tint = theme.tile(person_tone(self.id, self.name));
             painter.circle_filled(rect.center(), radius, tint);
             let style = text::TextStyle::new(self.size.font(), 600.0, 1.5);
             let block = Block::single(ui, &initials(self.name), style, theme.c.text);

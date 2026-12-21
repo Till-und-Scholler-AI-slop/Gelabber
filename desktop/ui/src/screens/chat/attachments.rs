@@ -240,6 +240,7 @@ pub(super) fn file_menu(ui: &Ui, rect: Rect, att: &Attachment) -> Option<MediaAc
 pub struct Sender {
     pub channel: Uuid,
     pub message: Uuid,
+    pub author: Uuid,
     pub name: String,
     pub avatar: Option<String>,
     pub at: Timestamp,
@@ -250,6 +251,7 @@ impl Sender {
         Self {
             channel,
             message,
+            author: author.id,
             name: author.shown_name().to_owned(),
             avatar: author.avatar_url.clone(),
             at,
@@ -2122,7 +2124,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
             let avatar =
                 Rect::from_center_size(pos2(left_edge + 18.0, bar.center().y), Vec2::splat(36.0));
             let url = from.avatar.as_deref();
-            super::row::paint_avatar(ui, images, avatar, &from.name, url, 14.0);
+            super::row::paint_avatar(ui, images, avatar, Some(from.author), &from.name, url, 14.0);
             left_edge = avatar.right() + 8.0;
             let width = title_right - left_edge;
             let small = TextStyle::new(12.0, 400.0, 1.35);

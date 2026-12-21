@@ -551,12 +551,13 @@ impl Conversation {
 
 /// A group's faces in the header (GEL-311): two of its other members.
 struct GroupHead {
-    faces: Vec<(String, Option<String>)>,
+    faces: Vec<(Uuid, String, Option<String>)>,
     count: usize,
 }
 
 /// The other person of a DM, for the header.
 struct DmPeer {
+    id: Uuid,
     name: String,
     avatar: Option<String>,
     presence: Presence,
@@ -717,6 +718,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         conv.peer.as_ref().is_some_and(|peer| !peer.deleted) && !layout::channels_narrow(width);
     let title = match (&conv.peer, &conv.group) {
         (Some(peer), _) => header::Title::Dm {
+            id: peer.id,
             name: &peer.name,
             avatar: peer.avatar.as_deref(),
             presence: peer.presence,

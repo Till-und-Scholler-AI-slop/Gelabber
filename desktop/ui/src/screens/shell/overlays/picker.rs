@@ -3,6 +3,7 @@
 //! it, a click picks any row; the caller filters the rows by the query.
 
 use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
+use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images};
@@ -16,6 +17,8 @@ pub enum RowIcon {
     /// A person: picture or initials (11px) on their tint, with their
     /// presence dot when known.
     Avatar {
+        /// `None` for a group, whose initials go by its name.
+        id: Option<Uuid>,
         name: String,
         url: Option<String>,
         presence: Option<crate::widgets::Presence>,
@@ -244,6 +247,7 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
     );
     match &row.icon {
         RowIcon::Avatar {
+            id,
             name,
             url,
             presence,
@@ -252,6 +256,7 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
                 ui,
                 images,
                 icon,
+                *id,
                 name,
                 url.as_deref(),
                 11.0,

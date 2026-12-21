@@ -1262,6 +1262,7 @@ fn person_row(
         ui,
         app.images,
         avatar,
+        Some(user),
         name,
         picture.as_deref(),
         9.0,

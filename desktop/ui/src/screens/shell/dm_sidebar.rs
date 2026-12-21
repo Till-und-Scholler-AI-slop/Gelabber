@@ -368,6 +368,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                             ui,
                             app.images,
                             avatar,
+                            Some(dm.peer.id),
                             dm.peer.shown_name(),
                             dm.peer.avatar_url.as_deref(),
                             12.0,
@@ -384,8 +385,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     }
                     Conversation::Group(group) => {
                         let faces = group.others(me.unwrap_or_default()).take(2);
-                        let faces: Vec<(&str, Option<&str>)> = faces
-                            .map(|m| (m.shown_name(), m.avatar_url.as_deref()))
+                        let faces: Vec<(Uuid, &str, Option<&str>)> = faces
+                            .map(|m| (m.id, m.shown_name(), m.avatar_url.as_deref()))
                             .collect();
                         stacked_avatars(ui, app, avatar, &faces, fade, under);
                     }
@@ -529,21 +530,57 @@ pub(crate) fn stacked_avatars(
     ui: &Ui,
     app: &AppCtx,
     rect: Rect,
-    faces: &[(&str, Option<&str>)],
+    faces: &[(Uuid, &str, Option<&str>)],
     fade: f32,
     under: Color32,
 ) {
     match faces {
         [] => {}
-        [(name, url)] => common::avatar(ui, app.images, rect, name, *url, 12.0, fade, under),
-        [(first, first_url), (second, second_url), ..] => {
+        [(id, name, url)] => {
+            common::avatar(
+                ui,
+                app.images,
+                rect,
+                Some(*id),
+                name,
+                *url,
+                12.0,
+                fade,
+                under,
+            );
+        }
+        [
+            (first_id, first, first_url),
+            (second_id, second, second_url),
+            ..,
+        ] => {
             let size = rect.width() * 0.68;
             let back = Rect::from_min_size(rect.min, Vec2::splat(size));
-            common::avatar(ui, app.images, back, first, *first_url, 9.0, fade, under);
+            common::avatar(
+                ui,
+                app.images,
+                back,
+                Some(*first_id),
+                first,
+                *first_url,
+                9.0,
+                fade,
+                under,
+            );
             let front = Rect::from_min_size(rect.max - Vec2::splat(size), Vec2::splat(size));
             ui.painter()
                 .circle_filled(front.center(), size / 2.0 + 2.0, under);
-            common::avatar(ui, app.images, front, second, *second_url, 9.0, fade, under);
+            common::avatar(
+                ui,
+                app.images,
+                front,
+                Some(*second_id),
+                second,
+                *second_url,
+                9.0,
+                fade,
+                under,
+            );
         }
     }
 }

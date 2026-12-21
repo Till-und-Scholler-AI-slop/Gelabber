@@ -47,6 +47,8 @@ pub(crate) struct Entry {
     pub(crate) target: Target,
     pub(crate) badge: Badge,
     avatar: Option<String>,
+    /// A DM's other person, whose tint its initials sit on.
+    person: Option<Uuid>,
     /// A DM's other person: the presence the DM list shows (GEL-164).
     presence: Option<gelabber_client::PresenceStatus>,
 }
@@ -82,6 +84,7 @@ pub(crate) fn entries_of(
             target: Target::Dm(id),
             badge: s.channel_badge(id, now),
             avatar,
+            person: dm.map(|dm| dm.peer.id),
             presence: dm
                 .filter(|dm| !dm.peer.deleted)
                 .map(|dm| s.presence_of(id, dm.peer.id)),
@@ -112,6 +115,7 @@ pub(crate) fn entries_of(
                         target: Target::Channel(server.id, id),
                         badge,
                         avatar: None,
+                        person: None,
                         presence: None,
                     });
                 }
@@ -125,6 +129,7 @@ pub(crate) fn entries_of(
             target: Target::Server(server.id),
             badge: total,
             avatar: server.icon_url.clone(),
+            person: None,
             presence: None,
         });
     }
@@ -171,6 +176,7 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
         trailing: None,
         icon: match (e.kind, e.target) {
             (Kind::Dm, _) => RowIcon::Avatar {
+                id: e.person,
                 name: e.label.clone(),
                 url: e.avatar.clone(),
                 presence: e.presence.map(common::presence),
@@ -513,6 +519,7 @@ mod tests {
             target: Target::Dm(Uuid::nil()),
             badge: Badge { count, dot },
             avatar: None,
+            person: None,
             presence: None,
         }
     }

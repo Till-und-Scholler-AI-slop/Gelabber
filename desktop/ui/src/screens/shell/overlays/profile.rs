@@ -87,6 +87,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
     if let Some(me) = s.me().filter(|m| m.id == user) {
         // Your own card comes from the session, which every save updates.
         return CardPerson {
+            id: Some(user),
             name: me.name.clone(),
             username: Some(me.username.clone()),
             avatar_url: me.avatar_url.clone(),
@@ -104,9 +105,14 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
     // The viewer's nickname as the title (GEL-313).
     let nickname = s.nickname(user).map(str::to_owned);
     let Some(p) = s.profiles.get(&user) else {
-        return CardPerson { nickname, ..known };
+        return CardPerson {
+            id: Some(user),
+            nickname,
+            ..known
+        };
     };
     CardPerson {
+        id: Some(user),
         name: p.name.clone(),
         username: Some(p.username.clone()),
         avatar_url: p.avatar_url.clone(),

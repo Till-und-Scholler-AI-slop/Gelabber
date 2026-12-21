@@ -750,7 +750,7 @@ fn request_row(
     let mid = top + (height - 1.0) / 2.0;
     let painter = ui.painter().clone();
     crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    Avatar::new(&request.name)
+    Avatar::new(Some(request.user_id), &request.name)
         .image(request.avatar_url.as_deref(), app.images)
         .paint(
             ui,
