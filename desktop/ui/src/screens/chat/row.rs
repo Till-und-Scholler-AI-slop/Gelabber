@@ -30,7 +30,7 @@ use crate::server_tag::{self as chip, Chip};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, ButtonVariant};
+use crate::widgets::{AvatarFrame, Button, ButtonVariant, framed};
 
 /// A row's inline padding; the chat of a voice channel beside its stage
 /// has [`PAD_X_COLUMN`] (`.voice-chat-column.is-column .lr-message-row`).
@@ -218,6 +218,8 @@ pub struct RowCx<'a> {
     pub invites: Vec<super::invite_card::Card>,
     /// How the author's name is drawn (GEL-82); `None`: plain.
     pub author_style: Option<&'a gelabber_client::NameStyle>,
+    /// The frame around the author's avatar (GEL-335).
+    pub author_frame: Option<AvatarFrame>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
     /// The author as the reader sees them
@@ -1205,15 +1207,19 @@ pub fn paint(
         rect.top() + 1.0
     };
     if let Some(head) = &layout.head {
-        paint_avatar(
-            ui,
-            cx.images,
-            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR)),
-            Some(msg.author.id),
-            msg.author.shown_name(),
-            cx.author_avatar(),
-            12.0,
-        );
+        let avatar =
+            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR));
+        framed(ui, avatar, cx.author_frame, theme.c.bg, || {
+            paint_avatar(
+                ui,
+                cx.images,
+                avatar,
+                Some(msg.author.id),
+                msg.author.shown_name(),
+                cx.author_avatar(),
+                12.0,
+            );
+        });
         let mut y = top;
         if let Some(reply) = &head.reply {
             let line = Rect::from_min_size(pos2(x, y), vec2(column, 20.0));
@@ -2017,6 +2023,7 @@ mod tests {
             pad_x: PAD_X,
             invites: Vec::new(),
             author_style: None,
+            author_frame: None,
             saved: false,
             author: None,
             reply_author: None,
@@ -2109,6 +2116,7 @@ mod tests {
                 pad_x: PAD_X,
                 invites: Vec::new(),
                 author_style: None,
+                author_frame: None,
                 saved: false,
                 author: None,
                 reply_author: None,
@@ -2382,6 +2390,7 @@ mod tests {
                     pad_x: PAD_X,
                     invites: Vec::new(),
                     author_style: None,
+                    author_frame: None,
                     saved: false,
                     author: None,
                     reply_author: None,
@@ -2504,6 +2513,7 @@ mod tests {
                         uploads: None,
                         actions: true,
                         author_style: None,
+                        author_frame: None,
                         saved: false,
                         author: None,
                         reply_author: None,
@@ -2854,6 +2864,7 @@ mod tests {
                     uploads: None,
                     actions: true,
                     author_style: None,
+                    author_frame: None,
                     saved: false,
                     author: None,
                     reply_author: None,
@@ -3185,6 +3196,7 @@ mod tests {
                         pad_x: PAD_X,
                         invites: Vec::new(),
                         author_style: None,
+                        author_frame: None,
                         saved: false,
                         author: None,
                         reply_author: None,

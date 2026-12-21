@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::stage::{Kind, PicId};
 use crate::app::AppCtx;
+use crate::widgets::AvatarFrame;
 
 /// The call's room while one runs (`voice.status === "joined"`).
 pub fn joined(call: &CallState) -> Option<(Uuid, Uuid)> {
@@ -264,6 +265,8 @@ pub struct Person {
     /// How the name is drawn: the member's roles and font (GEL-82).
     pub name_style: gelabber_client::NameStyle,
     pub avatar: Option<String>,
+    /// Around the avatar while they do not speak (GEL-335).
+    pub frame: Option<AvatarFrame>,
     pub me: bool,
     /// A member record exists: the profile and "…" are offered.
     pub member: bool,
@@ -569,6 +572,9 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             account: name,
             name_style,
             avatar,
+            frame: member.and_then(|m| {
+                AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref())
+            }),
             me: own,
             member: member.is_some(),
             muted: flags.muted,
@@ -711,6 +717,7 @@ mod tests {
             account: "Mia".into(),
             name_style: Default::default(),
             avatar: None,
+            frame: None,
             me: false,
             member: true,
             muted: false,

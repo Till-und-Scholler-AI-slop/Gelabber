@@ -22,7 +22,7 @@ use crate::icons::{self, Icon};
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{Button, Popover, hairline_h, mention_badge, tooltip};
+use crate::widgets::{AvatarFrame, Button, Popover, hairline_h, mention_badge, tooltip};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -1255,10 +1255,9 @@ fn person_row(
         );
         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
     });
-    if speaking {
-        crate::screens::voice::look::speaking_ring(ui, &painter, avatar, true);
-    }
-    common::avatar(
+    let frame = member
+        .and_then(|m| AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref()));
+    crate::screens::voice::look::avatar(
         ui,
         app.images,
         avatar,
@@ -1266,8 +1265,9 @@ fn person_row(
         name,
         picture.as_deref(),
         9.0,
-        1.0,
         under,
+        frame,
+        speaking,
     );
     let mut right = watch.map_or(row.right() - 8.0, |(_, at)| at.left() - 6.0);
     let mut live_mark = None;

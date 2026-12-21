@@ -745,6 +745,13 @@ rainbow: conic ring 3px outside (#ff5f6d, #ffc371, #f9f871, #5ee7a1, #4fb3ff, #a
 "✦" glyphs (top −14%/right −10%, size max(10, .36·d); bottom −6%/left −12%, size
 max(8, .24·d)).
 
+Avatars under 32px show every one of them as a plain ring `0 0 0 1.5px deco` (GEL-335).
+An unknown name draws none. Places: member list, user panel, account popover, profile
+card, message rows, DM list, friend list, voice participants, and the people under a
+voice channel (20px, so plain). The presence dot is drawn on top. In a call the frame is
+hidden while its person speaks. Message authors take theirs from the member list or the
+DM's people; who left has none. Stacked group avatars and the server rail show none.
+
 ---------------------------------------------------------------------------------
 
 ## 9. UserPanel (bottom-left) (`components/UserPanel.tsx`, `components/accountKeys.ts`, `index.css` `.user-panel`, `.user-account`)

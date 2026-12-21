@@ -2258,6 +2258,7 @@ fn people_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, list: 
                     p.url.as_deref(),
                     12.0,
                     c.elevated,
+                    None,
                     p.speaking,
                 );
                 let name = if p.me {

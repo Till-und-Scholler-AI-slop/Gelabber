@@ -60,6 +60,9 @@ crate::strings! {
     field_label_banner_color = "Bannerfarbe" | "Banner colour";
     field_label_banner_url = "Banner" | "Banner";
     field_label_avatar_decoration = "Avatar-Rahmen" | "Avatar frame";
+    field_label_profile_effect = "Effekt" | "Effect";
+    field_label_card_frame = "Kartenrahmen" | "Card frame";
+    field_label_card_tinted = "Karte einfärben" | "Colour my card";
     field_label_kind = "Kanaltyp" | "Channel type";
     field_label_category_id = "Kategorie" | "Category";
     field_label_member_permissions = "Rechte" | "Permissions";
