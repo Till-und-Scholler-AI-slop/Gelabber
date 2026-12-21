@@ -1651,3 +1651,46 @@ async fn the_one_blocked_sees_the_blocker_offline_and_reduced_live(pool: PgPool)
         assert_eq!(pf["p"]["accent_color"], "#3366ff", "{pf}");
     }
 }
+
+/// A block whose `bb` frame the process missed (GEL-709), say published
+/// while its Pub/Sub reconnected: the `resync` that stands in for lost
+/// notices has the socket read whom its account is blocked by again, so
+/// the blocker is gone from the next snapshot and reaches it reduced.
+#[sqlx::test]
+async fn a_block_without_its_notice_is_honoured_after_resync(pool: PgPool) {
+    let state = common::ws_state(pool.clone());
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut w = world(state.clone()).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+    let dm = open_dm(&mut w.bob, &ada).await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let mut ada_ws = connect(addr, &w.ada).await;
+    ws::registered(&mut ada_ws).await;
+    let mut bob_ws = connect(addr, &w.bob).await;
+    let snap = watch_server(&mut bob_ws, &w.server).await;
+    assert_eq!(snapshot_status(&snap, &ada).as_deref(), Some("o"), "{snap}");
+
+    sqlx::query("INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1::uuid, $2::uuid)")
+        .bind(&ada)
+        .bind(&bob)
+        .execute(&pool)
+        .await
+        .unwrap();
+    state.gateway.resync().await;
+    ws::until(&mut bob_ws, |f| f["op"] == "resync").await;
+
+    let snap = watch_server(&mut bob_ws, &w.server).await;
+    assert_eq!(snapshot_status(&snap, &ada), None, "{snap}");
+    let res = w
+        .ada
+        .send(Method::PATCH, "/api/me", Some(full_card()))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let pf = ws::until(&mut bob_ws, |f| {
+        f["op"] == "pf" && f["p"]["user_id"] == ada.as_str()
+    })
+    .await;
+    assert_eq!(pf["p"]["status_text"], Value::Null, "{pf}");
+    assert_eq!(pf["p"]["accent_color"], Value::Null, "{pf}");
+}
