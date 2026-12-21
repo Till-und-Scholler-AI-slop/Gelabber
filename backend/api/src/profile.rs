@@ -194,7 +194,7 @@ async fn profile_of(
     CurrentUser(viewer): CurrentUser,
     Id(target): Id,
 ) -> Result<Json<ProfileView>, ApiError> {
-    let seen = user::public_profile(&state.db, viewer.id, target)
+    let seen = user::public_profile(&state, viewer.id, target)
         .await?
         .ok_or(ApiError::NotFound)?;
     let operator = seen.whole && operator::preferences::shows_badge(&state, target).await?;
@@ -259,6 +259,21 @@ async fn put_locale(
     Ok(Json(LocaleResponse { locale: saved }))
 }
 
+/// What of `user` goes out live, with the server tag they wear now. A tag
+/// that cannot be read is left out until the next read or change.
+pub(crate) async fn summary(state: &AppState, user: &User) -> ProfileSummary {
+    let tag = crate::directory::tags::worn(state, user.id)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(
+                error = err.code(),
+                "server tag not read for a profile event"
+            );
+            None
+        });
+    ProfileSummary::new(user, tag)
+}
+
 /// After a committed profile change (GEL-278): the server event
 /// `{"k": "m", "profile": …, "nickname": …}` once in every server the
 /// person is a member of, with their nickname there (GEL-91), and the user
@@ -266,7 +281,7 @@ async fn put_locale(
 /// end, to the person's own sockets (GEL-111). Best effort: a client that
 /// misses it catches up with its next refetch.
 pub(crate) async fn publish_changed(state: &AppState, user: &User) {
-    let profile = ProfileSummary::from(user);
+    let profile = summary(state, user).await;
     let servers: Vec<(Uuid, Option<String>)> =
         match sqlx::query_as("SELECT server_id, nickname FROM server_members WHERE user_id = $1")
             .bind(user.id)
@@ -343,7 +358,7 @@ pub(crate) async fn publish_friendship(state: &AppState, a: Uuid, b: Uuid) {
     };
     for user in &limited {
         let frame = UserFrame::Profile {
-            p: ProfileSummary::from(user),
+            p: summary(state, user).await,
             u: None,
         };
         crate::dms::publish(state, if user.id == a { b } else { a }, frame).await;

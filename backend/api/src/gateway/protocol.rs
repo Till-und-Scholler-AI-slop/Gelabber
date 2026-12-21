@@ -2030,13 +2030,18 @@ mod tests {
                 name_font: Some("italic".into()),
                 name_color: Some("teal".into()),
             },
+            tag: Some(crate::directory::tags::ServerTag {
+                server_id: s,
+                text: "FILM".into(),
+                emoji: None,
+            }),
         };
         let reduced = |user: Uuid| {
             serde_json::json!({
                 "user_id": user, "name": "Ada", "username": "ada", "avatar_url": "/a.png",
                 "status_text": null, "status_emoji": null, "accent_color": null,
                 "avatar_decoration": "rainbow",
-                "name_font": "italic", "name_color": "teal",
+                "name_font": "italic", "name_color": "teal", "tag": null,
             })
         };
         let event = |d: serde_json::Value| {
@@ -2747,9 +2752,14 @@ mod tests {
                 name_font: None,
                 name_color: Some("violet".into()),
             },
+            tag: Some(crate::directory::tags::ServerTag {
+                server_id: Uuid::from_u128(2),
+                text: "FILM".into(),
+                emoji: Some("🎬".into()),
+            }),
         };
         let end = DateTime::parse_from_rfc3339("2026-12-21T23:00:00Z").unwrap();
-        let peer = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","status_emoji":"🌴","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet"}}"##;
+        let peer = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","status_emoji":"🌴","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet","tag":{"server_id":"00000000-0000-0000-0000-000000000002","text":"FILM","emoji":"🎬"}}}"##;
         for (u, extra) in [
             (None, ""),
             (Some(None), r#","u":null"#),

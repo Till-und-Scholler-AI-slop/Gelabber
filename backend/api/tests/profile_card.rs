@@ -559,6 +559,7 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
         "user_id": ada_id, "name": "Ada L.", "username": "ada_l", "avatar_url": null,
         "status_text": "Im Urlaub", "status_emoji": "🌴", "accent_color": "#3366ff",
         "avatar_decoration": "rainbow", "name_font": "bold", "name_color": "teal",
+        "tag": null,
     });
     for (ws, server, nickname) in [
         (&mut bob_ws, &own, Value::Null),

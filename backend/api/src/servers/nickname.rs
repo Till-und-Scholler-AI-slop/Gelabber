@@ -165,12 +165,15 @@ async fn announce(state: &AppState, tx: &mut PgConnection, server_id: Uuid, user
     let row = sqlx::query_as::<_, MemberChange>(concat!(
         "SELECT u.id AS user_id, u.name, u.username, u.avatar_url, ",
         crate::status_columns!(),
-        ", u.accent_color, u.avatar_decoration, u.name_font, u.name_color, m.nickname \
+        ", u.accent_color, u.avatar_decoration, u.name_font, u.name_color, m.nickname, ",
+        crate::worn_tag!("$3"),
+        " AS tag \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1 AND m.user_id = $2",
     ))
     .bind(server_id)
     .bind(user_id)
+    .bind(state.directory)
     .fetch_optional(&mut *tx)
     .await;
     match row {

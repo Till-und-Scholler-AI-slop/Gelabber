@@ -401,7 +401,7 @@ async fn report_account(
     Id(account_id): Id,
     Body(body): Body<CreateBody>,
 ) -> Result<(StatusCode, Json<Filed>), ApiError> {
-    let profile = public_profile(&state.db, user.id, account_id)
+    let profile = public_profile(&state, user.id, account_id)
         .await?
         .ok_or(ApiError::NotFound)?
         .profile;

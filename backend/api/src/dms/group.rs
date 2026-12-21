@@ -20,13 +20,14 @@ use axum::http::StatusCode;
 use axum::response::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection};
 use tracing::info;
 use uuid::Uuid;
 
 use super::{LastMessage, LastRow};
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{NameStyle, User};
+use crate::directory::tags::ServerTag;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{Recheck, delivery};
 use crate::json::Body;
@@ -74,6 +75,10 @@ pub struct Member {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub name_style: NameStyle,
+    /// The server tag they wear (GEL-98), for whoever reads their card
+    /// whole; the messages show it.
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
 }
 
 #[derive(FromRow)]
@@ -95,7 +100,7 @@ struct MemberRow {
 
 /// The caller's groups, or only `only`, in no particular order.
 pub(super) async fn load(
-    db: &PgPool,
+    state: &AppState,
     user_id: Uuid,
     only: Option<Uuid>,
 ) -> Result<Vec<Group>, ApiError> {
@@ -108,17 +113,23 @@ pub(super) async fn load(
     ))
     .bind(user_id)
     .bind(only)
-    .fetch_all(db)
+    .fetch_all(&state.db)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let members = sqlx::query_as::<_, MemberRow>(
+    let members = sqlx::query_as::<_, MemberRow>(concat!(
         "SELECT g.channel_id, u.id, u.name, u.avatar_url, g.joined_at, \
-                u.deleted_at IS NOT NULL AS deleted, u.name_font, u.name_color \
+                u.deleted_at IS NOT NULL AS deleted, u.name_font, u.name_color, CASE WHEN ",
+        crate::card_whole!("$2"),
+        " THEN ",
+        crate::worn_tag!("$3"),
+        " END AS tag \
          FROM channel_members g JOIN users u ON u.id = g.user_id \
          WHERE g.channel_id = ANY($1) ORDER BY g.joined_at, u.id",
-    )
+    ))
     .bind(&ids)
-    .fetch_all(db)
+    .bind(user_id)
+    .bind(state.directory)
+    .fetch_all(&state.db)
     .await?;
     Ok(rows
         .into_iter()
@@ -140,11 +151,11 @@ pub(super) async fn load(
 
 /// Group `channel_id` as its member `user_id` sees it; `404` otherwise.
 pub(super) async fn load_one(
-    db: &PgPool,
+    state: &AppState,
     channel_id: Uuid,
     user_id: Uuid,
 ) -> Result<Group, ApiError> {
-    load(db, user_id, Some(channel_id))
+    load(state, user_id, Some(channel_id))
         .await?
         .pop()
         .ok_or(ApiError::NotFound)
@@ -189,7 +200,7 @@ pub(super) async fn create(
     tx.commit().await?;
     delivery::wake(&state);
     info!(%channel_id, user_id = %user.id, members = members.len(), "group created");
-    let group = load_one(&state.db, channel_id, user.id).await?;
+    let group = load_one(&state, channel_id, user.id).await?;
     Ok((StatusCode::CREATED, Json(group)))
 }
 
@@ -238,7 +249,7 @@ pub(super) async fn rename(
         delivery::wake(&state);
         info!(%channel_id, user_id = %user.id, "group renamed");
     }
-    Ok(Json(load_one(&state.db, channel_id, user.id).await?))
+    Ok(Json(load_one(&state, channel_id, user.id).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -285,7 +296,7 @@ pub(super) async fn add(
     tx.commit().await?;
     delivery::wake(&state);
     info!(%channel_id, user_id = %user.id, added = added.len(), "group members added");
-    Ok(Json(load_one(&state.db, channel_id, user.id).await?))
+    Ok(Json(load_one(&state, channel_id, user.id).await?))
 }
 
 /// `DELETE /api/dms/{id}/members/me`: the caller leaves the group.

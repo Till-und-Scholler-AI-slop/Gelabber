@@ -13,6 +13,9 @@ use crate::error::FieldErrors;
 pub const DESCRIPTION_MAX: usize = 300;
 /// Longest message of a join request (the column's check).
 pub const MESSAGE_MAX: usize = 300;
+/// Fewest and most characters of a server tag (the column's check).
+pub const TAG_MIN: usize = 2;
+pub const TAG_MAX: usize = 4;
 /// Longest search text.
 pub const QUERY_MAX: usize = 100;
 /// Listings per page of the search.
@@ -105,6 +108,48 @@ pub fn join_mode(raw: Option<&str>, errors: &mut FieldErrors) -> Option<JoinMode
     found
 }
 
+/// A server's tag (GEL-98), as one unit of text and emoji: [`TAG_MIN`] to
+/// [`TAG_MAX`] letters or digits, kept as typed, and one standard emoji or
+/// none, stored as a reaction is. Both empty is no tag (`Some(None)`). Only
+/// a `listed` server takes one (`not_listed`).
+#[allow(clippy::type_complexity)]
+pub fn tag(
+    text: &str,
+    emoji: &str,
+    listed: bool,
+    errors: &mut FieldErrors,
+) -> Option<Option<(String, Option<&'static str>)>> {
+    let (text, emoji) = (text.trim(), emoji.trim());
+    if text.is_empty() && emoji.is_empty() {
+        return Some(None);
+    }
+    // Letters to Unicode, but drawn as nothing.
+    let blank = |c| matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}');
+    let count = text.chars().count();
+    let code = if text.is_empty() {
+        Some("required")
+    } else if !text.chars().all(|c| c.is_alphanumeric() && !blank(c)) {
+        Some("invalid")
+    } else if count < TAG_MIN {
+        Some("too_short")
+    } else if count > TAG_MAX {
+        Some("too_long")
+    } else if !listed {
+        Some("not_listed")
+    } else {
+        None
+    };
+    if let Some(code) = code {
+        errors.insert("tag", code);
+    }
+    let canonical = crate::messages::reactions::canonical(emoji);
+    if !emoji.is_empty() && canonical.is_none() {
+        errors.insert("tag_emoji", "invalid");
+        return None;
+    }
+    code.is_none().then(|| Some((text.to_owned(), canonical)))
+}
+
 /// The optional message of a join request: one line of at most
 /// [`MESSAGE_MAX`] characters; absent is empty.
 pub fn message(raw: Option<&str>, errors: &mut FieldErrors) -> Option<String> {
@@ -176,6 +221,51 @@ mod tests {
         assert_eq!(like_pattern("c:\\x"), "c:\\\\x");
         assert_eq!(like_pattern("%_\\"), "\\%\\_\\\\");
         assert_eq!(like_pattern("Größe"), "Größe");
+    }
+
+    #[test]
+    fn a_tag_is_two_to_four_letters_or_digits_with_one_emoji_at_most() {
+        let fine = |text: &str, emoji: &str| {
+            let (value, errors) = run(|e| tag(text, emoji, true, e));
+            assert!(errors.is_empty(), "{text:?} {emoji:?}: {errors:?}");
+            value.expect("a value without errors")
+        };
+        assert_eq!(fine("", " "), None);
+        for text in ["Ab", "4711", "Köln", "ЖЖ", "日本"] {
+            assert_eq!(fine(text, ""), Some((text.to_owned(), None)));
+        }
+        // Trimmed, otherwise as typed; the emoji in the form of reactions.
+        assert_eq!(fine(" fIlm ", "❤"), Some(("fIlm".into(), Some("❤️"))));
+
+        let refused = |text, emoji, listed| run(|e| tag(text, emoji, listed, e)).1;
+        for (text, code) in [
+            ("a", "too_short"),
+            ("abcde", "too_long"),
+            ("a b", "invalid"),
+            ("a-b", "invalid"),
+            ("🦊🦊", "invalid"),
+            ("ab\u{200b}", "invalid"),
+            ("\u{3164}\u{3164}", "invalid"),
+            ("", "required"),
+        ] {
+            assert_eq!(
+                refused(text, "🦊", true),
+                FieldErrors::from([("tag", code)]),
+                "{text:?}"
+            );
+        }
+        for emoji in ["x", "🦊🦊", ":party:"] {
+            assert_eq!(
+                refused("Film", emoji, true),
+                FieldErrors::from([("tag_emoji", "invalid")]),
+                "{emoji:?}"
+            );
+        }
+        assert_eq!(
+            refused("Film", "", false),
+            FieldErrors::from([("tag", "not_listed")])
+        );
+        assert!(refused("", "", false).is_empty());
     }
 
     #[test]
