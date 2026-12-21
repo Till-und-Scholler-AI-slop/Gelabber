@@ -1623,6 +1623,8 @@ mod tests_bookmarks;
 #[cfg(test)]
 mod tests_details;
 #[cfg(test)]
+mod tests_dm_start;
+#[cfg(test)]
 mod tests_edits;
 #[cfg(test)]
 mod tests_forwards;
