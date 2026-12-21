@@ -153,6 +153,14 @@ crate::strings! {
     roles_color_name_indigo = "Indigo" | "Indigo";
     roles_color_name_fuchsia = "Fuchsie" | "Fuchsia";
     roles_color_none = "Keine Farbe" | "No colour";
+    /// A role's names in one colour or as a gradient (GEL-82).
+    roles_color_single = "Einfarbig" | "Single colour";
+    roles_color_gradient = "Verlauf" | "Gradient";
+    roles_color2_label = "Zweite Farbe" | "Second colour";
+    /// One standard emoji after its holders' names (GEL-82).
+    roles_icon_label = "Rollensymbol" | "Role icon";
+    roles_icon_pick = "Symbol wählen" | "Choose icon";
+    roles_icon_remove = "Symbol entfernen" | "Remove icon";
     roles_duplicate = "Rolle duplizieren" | "Duplicate role";
     roles_filter = "Rollen filtern" | "Filter roles";
     roles_locked_rank = "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern."
@@ -526,6 +534,8 @@ crate::strings! {
     audit_field_name = "Name" | "Name";
     audit_field_nickname = "Spitzname" | "Nickname";
     audit_field_color = "Farbe" | "Colour";
+    audit_field_color2 = "Zweite Farbe" | "Second colour";
+    audit_field_icon = "Rollensymbol" | "Role icon";
     audit_field_permissions = "Berechtigungen" | "Permissions";
     audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
     audit_field_mentionable = "Erwähnbar" | "Mentionable";

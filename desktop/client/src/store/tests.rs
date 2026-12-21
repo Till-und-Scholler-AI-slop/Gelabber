@@ -1772,6 +1772,7 @@ fn the_rail_shows_unread_dms_newest_first() {
             id: id(channel + 100),
             name: format!("peer {channel}"),
             avatar_url: None,
+            style: Default::default(),
             deleted: false,
             status_text: None,
         },
@@ -2221,6 +2222,47 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     ));
     assert_eq!(s.server_details[&id(1)].members[1].name, "Kai");
     assert_eq!(s.server_details[&id(1)].members[1].avatar_url, None);
+
+    // GEL-82: the name style goes along to the member row, the DMs and
+    // the friend list; clearing it reaches them too.
+    let friend: FriendList = serde_json::from_value(serde_json::json!({
+        "friends": [{"user": {"id": jonas, "name": "Jonas", "username": "jonas"},
+                     "since": "2026-10-01T00:00:00Z"}]
+    }))
+    .unwrap();
+    s.friends = Some(friend);
+    let styled = |style: serde_json::Value| {
+        let mut profile = serde_json::json!({
+            "user_id": jonas, "name": "Jonas B.", "username": "jonas.b",
+            "avatar_url": "/a/jonas.png", "status_text": "unterwegs",
+            "accent_color": "#336699", "avatar_decoration": "sterne"});
+        profile
+            .as_object_mut()
+            .unwrap()
+            .extend(style.as_object().unwrap().clone());
+        server_event(
+            EventKind::E,
+            Some(jonas),
+            serde_json::json!({"k": "m", "profile": profile}),
+        )
+    };
+    let italic_teal = PersonStyle {
+        name_font: Some(NameFont::Italic),
+        name_color: Some(RoleColor::Teal),
+    };
+    for (event, style) in [
+        (
+            styled(serde_json::json!({"name_font": "italic", "name_color": "teal"})),
+            italic_teal,
+        ),
+        (styled(serde_json::json!({})), PersonStyle::default()),
+    ] {
+        s.apply_event(&event);
+        assert_eq!(s.server_details[&id(1)].members[0].style, style);
+        assert_eq!(s.dm(id(200)).unwrap().peer.style, style);
+        assert_eq!(s.friends.as_ref().unwrap().friends[0].user.style, style);
+        assert_eq!(s.dm(id(201)).unwrap().peer.style, PersonStyle::default());
+    }
 }
 
 /// `k: "a"` with `channel_deleted` (GEL-278): the channel leaves the

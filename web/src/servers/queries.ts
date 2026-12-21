@@ -2411,6 +2411,12 @@ export function updateRoleOptions(
                     ? { name: patch.name.trim() }
                     : {}),
                   ...(patch.color !== undefined ? { color: patch.color } : {}),
+                  ...(patch.color2 !== undefined
+                    ? { color2: patch.color2 || null }
+                    : {}),
+                  ...(patch.icon !== undefined
+                    ? { icon: patch.icon || null }
+                    : {}),
                   ...(patch.permissions !== undefined
                     ? { permissions: patch.permissions }
                     : {}),

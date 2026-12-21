@@ -3,8 +3,9 @@ import { useRef, useState, type CSSProperties } from "react";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import type { MentionRole } from "../messages/mentions.ts";
+import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
 import { paletteColor, roleColorVar } from "../servers/roles.ts";
-import { RoleName } from "./RoleDot.tsx";
+import { StyledName } from "./StyledName.tsx";
 import { Popover } from "./ui/Popover.tsx";
 
 /** A role mentioned with effect (GEL-107): a chip in its colour, or a
@@ -29,7 +30,10 @@ export function RoleMention({
       ? { "--role-color": roleColorVar(color) }
       : {}) as CSSProperties,
   };
-  const label = <RoleName color={color}>@{role.name}</RoleName>;
+  const style: NameStyle = color
+    ? { ...PLAIN_NAME, paint: { kind: "role", color, color2: null } }
+    : PLAIN_NAME;
+  const label = <StyledName style={style}>@{role.name}</StyledName>;
   if (!interactive) return <span {...chip}>{label}</span>;
   return (
     <>
@@ -55,7 +59,7 @@ export function RoleMention({
         className="lr-role-card"
       >
         <p className="lr-role-card__name">
-          <RoleName color={color}>{role.name}</RoleName>
+          <StyledName style={style}>{role.name}</StyledName>
         </p>
         <p className="lr-role-card__count">
           {t("mention.roleMembers", { count: role.holders.length })}

@@ -28,7 +28,9 @@ describe("profile card", () => {
         presence="o"
       />,
     );
-    expect(html).toMatch(/<h3>Ada<\/h3><div[^>]*><span>@ada<\/span>/);
+    expect(html).toMatch(
+      /<h3><span class="styled-name"><span class="styled-name__text">Ada<\/span><\/span><\/h3><div[^>]*><span>@ada<\/span>/,
+    );
     expect(html).toContain("sie/ihr");
     expect(html).toContain("Rechnet gerade");
     expect(html).toContain("Über mich");

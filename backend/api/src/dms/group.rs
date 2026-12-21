@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::{LastMessage, LastRow};
 use crate::auth::session::CurrentUser;
-use crate::auth::user::User;
+use crate::auth::user::{NameStyle, User};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{Recheck, delivery};
 use crate::json::Body;
@@ -71,6 +71,9 @@ pub struct Member {
     /// The account was deleted; absent otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
 }
 
 #[derive(FromRow)]
@@ -110,7 +113,7 @@ pub(super) async fn load(
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let members = sqlx::query_as::<_, MemberRow>(
         "SELECT g.channel_id, u.id, u.name, u.avatar_url, g.joined_at, \
-                u.deleted_at IS NOT NULL AS deleted \
+                u.deleted_at IS NOT NULL AS deleted, u.name_font, u.name_color \
          FROM channel_members g JOIN users u ON u.id = g.user_id \
          WHERE g.channel_id = ANY($1) ORDER BY g.joined_at, u.id",
     )

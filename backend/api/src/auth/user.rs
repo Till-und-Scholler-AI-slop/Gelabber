@@ -47,18 +47,34 @@ pub struct ProfileCard {
     pub banner_url: Option<String>,
     /// One of `validate::AVATAR_DECORATIONS`.
     pub avatar_decoration: Option<String>,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
 }
 
 impl ProfileCard {
     /// The card as someone its owner blocks reads it (GEL-316): without
     /// the about text, pronouns, status text, banner and colours. The
-    /// avatar decoration stays, like the name and the picture.
+    /// avatar decoration and the name style stay, like the name and the
+    /// picture.
     pub fn reduced(self) -> Self {
         Self {
             avatar_decoration: self.avatar_decoration,
+            name_style: self.name_style,
             ..Self::default()
         }
     }
+}
+
+/// How a person's name is drawn wherever it is styled (GEL-82). A role's
+/// colour on a server takes precedence over `name_color`; the font holds
+/// everywhere.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow, PartialEq, Eq)]
+pub struct NameStyle {
+    /// One of `validate::NAME_FONTS`.
+    pub name_font: Option<String>,
+    /// One of `servers::validate::PALETTE`.
+    pub name_color: Option<String>,
 }
 
 /// The part of a profile that member lists, message authors and the DM
@@ -73,6 +89,9 @@ pub struct ProfileSummary {
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
 }
 
 impl ProfileSummary {
@@ -97,6 +116,7 @@ impl From<&User> for ProfileSummary {
             status_text: user.card.status_text.clone(),
             accent_color: user.card.accent_color.clone(),
             avatar_decoration: user.card.avatar_decoration.clone(),
+            name_style: user.card.name_style.clone(),
         }
     }
 }
@@ -154,7 +174,7 @@ pub async fn public_profile(
     }
     let row = sqlx::query_as::<_, Row>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, \
-                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
                 u.deactivated_at IS NOT NULL AS deactivated, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = u.id AND b.blocked_id = $1) AS blocks_viewer \
@@ -251,7 +271,7 @@ pub async fn insert_in(
         "INSERT INTO users (email, name, password_hash, locale, username, username_chosen) \
          VALUES ($1, $2, $3, $4, $5, true) \
          RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, locale",
+             accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, locale",
     )
     .bind(email)
     .bind(name)
@@ -280,7 +300,7 @@ pub async fn insert_oidc(
              registration_pending, locale, username, username_chosen) \
          VALUES ($1, $2, NULL, now(), false, $3, $4, true) \
          RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, locale",
+             accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, locale",
     )
     .bind(email)
     .bind(name)
@@ -538,7 +558,7 @@ pub async fn set_email(
 pub async fn by_id(db: &PgPool, id: Uuid) -> Result<Option<User>, ApiError> {
     Ok(sqlx::query_as::<_, User>(
         "SELECT id, email, name, username, username_chosen, avatar_url, created_at, bio, \
-             pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, \
+             pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, \
              locale \
          FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
@@ -564,6 +584,8 @@ pub struct ProfilePatch {
     pub banner_color: Option<Option<String>>,
     pub banner_url: Option<Option<String>>,
     pub avatar_decoration: Option<Option<String>>,
+    pub name_font: Option<Option<String>>,
+    pub name_color: Option<Option<String>>,
 }
 
 /// The updated row and the uploads this update really replaced.
@@ -594,6 +616,8 @@ pub async fn update_profile(
         &patch.banner_color,
         &patch.banner_url,
         &patch.avatar_decoration,
+        &patch.name_font,
+        &patch.name_color,
     ];
     let mut query = sqlx::query_as::<_, ProfileUpdate>(
         "UPDATE users u \
@@ -606,12 +630,14 @@ pub async fn update_profile(
              banner_color = CASE WHEN $13 THEN $14 ELSE u.banner_color END, \
              banner_url = CASE WHEN $15 THEN $16 ELSE u.banner_url END, \
              avatar_decoration = CASE WHEN $17 THEN $18 ELSE u.avatar_decoration END, \
+             name_font = CASE WHEN $19 THEN $20 ELSE u.name_font END, \
+             name_color = CASE WHEN $21 THEN $22 ELSE u.name_color END, \
              updated_at = now() \
          FROM (SELECT id, avatar_url, banner_url FROM users WHERE id = $1 FOR NO KEY UPDATE) prev \
          WHERE u.id = prev.id \
          RETURNING u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, \
              u.created_at, u.bio, u.pronouns, \
-             u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+             u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
              u.locale, prev.avatar_url AS previous_avatar_url, prev.banner_url AS previous_banner_url",
     )
     .bind(id)

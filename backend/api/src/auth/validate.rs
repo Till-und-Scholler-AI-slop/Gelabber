@@ -21,6 +21,9 @@ pub const STATUS_TEXT_MAX: usize = 80;
 /// check `users_avatar_decoration_known` (migration 0013) lists the same
 /// names, so a new one needs a migration as well.
 pub const AVATAR_DECORATIONS: [&str; 4] = ["ring", "glow", "rainbow", "stars"];
+/// Faces of the Inter font both clients bundle (GEL-82). The database check
+/// `users_name_font_known` (migration 0124) lists the same names.
+pub const NAME_FONTS: [&str; 3] = ["italic", "bold", "light"];
 
 /// Trims and lower-cases; accepts the pragmatic `local@domain.tld` shape.
 pub fn email(raw: &str, errors: &mut FieldErrors) -> Option<String> {
@@ -348,12 +351,37 @@ pub fn color(field: &'static str, raw: &str, errors: &mut FieldErrors) -> Option
 }
 
 pub fn avatar_decoration(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    one_of("avatar_decoration", &AVATAR_DECORATIONS, raw, errors)
+}
+
+/// A person's name font (GEL-82): one of [`NAME_FONTS`]; empty clears.
+pub fn name_font(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    one_of("name_font", &NAME_FONTS, raw, errors)
+}
+
+/// A person's name colour (GEL-82): one of the role palette's colours;
+/// empty clears.
+pub fn name_color(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    one_of(
+        "name_color",
+        &crate::servers::validate::PALETTE,
+        raw,
+        errors,
+    )
+}
+
+fn one_of(
+    field: &'static str,
+    names: &[&str],
+    raw: &str,
+    errors: &mut FieldErrors,
+) -> Option<Option<String>> {
     let value = raw.trim();
     if value.is_empty() {
         return Some(None);
     }
-    if !AVATAR_DECORATIONS.contains(&value) {
-        errors.insert("avatar_decoration", "invalid");
+    if !names.contains(&value) {
+        errors.insert(field, "invalid");
         return None;
     }
     Some(Some(value.to_owned()))
@@ -744,5 +772,31 @@ mod tests {
                 .get("avatar_decoration"),
             Some(&"invalid")
         );
+    }
+
+    #[test]
+    fn name_styles_come_from_fixed_sets() {
+        for font in NAME_FONTS {
+            assert_eq!(run(|e| name_font(font, e)).0, Some(Some(font.into())));
+        }
+        for color in crate::servers::validate::PALETTE {
+            assert_eq!(run(|e| name_color(color, e)).0, Some(Some(color.into())));
+        }
+        assert_eq!(run(|e| name_font(" ", e)).0, Some(None));
+        assert_eq!(run(|e| name_color("", e)).0, Some(None));
+        for raw in ["Italic", "regular", "800"] {
+            assert_eq!(
+                run(|e| name_font(raw, e)).1.get("name_font"),
+                Some(&"invalid"),
+                "{raw:?}"
+            );
+        }
+        for raw in ["none", "Blue", "#3366ff", "black"] {
+            assert_eq!(
+                run(|e| name_color(raw, e)).1.get("name_color"),
+                Some(&"invalid"),
+                "{raw:?}"
+            );
+        }
     }
 }

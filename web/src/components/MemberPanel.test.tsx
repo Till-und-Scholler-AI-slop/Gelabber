@@ -130,9 +130,11 @@ describe("member panel", () => {
     expect(rows[0]).not.toContain("Deaktiviert");
   });
 
-  it("colours a name by the member's highest role and crowns the owner (GEL-321)", () => {
+  it("draws offline names plain in their font and crowns the owner (GEL-321, GEL-82)", () => {
     const [owner, mod, plain] = [0, 1, 2].map(member);
     mod!.role_ids = ["Stammgäste", "Moderation"];
+    mod!.name_font = "italic";
+    mod!.name_color = "red";
     const html = render(
       [owner!, mod!, plain!],
       [
@@ -143,9 +145,11 @@ describe("member panel", () => {
     const names = [...html.matchAll(/<strong>(.*?)<\/strong>/g)].map(
       (match) => match[1] ?? "",
     );
-    expect(names[1]).toContain("--role-name:var(--lr-role-violet-name)");
+    // Nobody has presence here: everyone is offline.
+    expect(names[1]).not.toContain("--name-from");
+    expect(names[1]).toContain("styled-name__text--italic");
     expect(names[1]).toContain("Member 00001");
-    expect(names[2]).not.toContain("role-name");
+    expect(names[2]).not.toContain("styled-name__text--");
     // Only the owner carries the crown, labelled "Inhaber".
     expect(names[0]).toContain('class="member-owner" title="Inhaber"');
     expect(html.match(/member-owner/g)?.length).toBe(1);

@@ -1185,7 +1185,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut bob_ws, |f| f["op"] == "mr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "username": "ada", "avatar_url": null}, "c": dm})
+        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "username": "ada", "avatar_url": null, "name_font": null, "name_color": null}, "c": dm})
     );
     let res = w
         .bob
@@ -1195,7 +1195,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut ada_ws, |f| f["op"] == "mr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "username": "bob", "avatar_url": null}, "c": dm})
+        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "username": "bob", "avatar_url": null, "name_font": null, "name_color": null}, "c": dm})
     );
     let frame = until(&mut bob_ws, |f| f["op"] == "mr").await;
     assert!(frame.get("n").is_none(), "{frame}");
@@ -1204,7 +1204,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "username": "ada", "avatar_url": null}})
+        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "username": "ada", "avatar_url": null, "name_font": null, "name_color": null}})
     );
     let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
     assert!(frame.get("n").is_none(), "{frame}");
@@ -1220,7 +1220,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "username": "bob", "avatar_url": null}})
+        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "username": "bob", "avatar_url": null, "name_font": null, "name_color": null}})
     );
     let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
     assert!(frame.get("n").is_none(), "{frame}");

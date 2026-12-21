@@ -148,6 +148,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         let row = RowPerson {
             id: user,
             name: &person.name,
+            style: Default::default(),
             avatar_url: person.avatar_url.as_deref(),
             under: Some(&since),
             note: None,

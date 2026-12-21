@@ -464,10 +464,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     text::BODY
                 };
                 let left = avatar.right() + 10.0;
-                let name = line(
+                // A DM's person in their own style (GEL-82); a group's
+                // label, a deleted account and a muted row stay plain.
+                let name_style = match conversation {
+                    Conversation::Dm(dm) if !dm.peer.deleted && !muted => {
+                        gelabber_client::NameStyle::personal(dm.peer.style)
+                    }
+                    _ => Default::default(),
+                };
+                let name = crate::name::Name::new(ui, &name_style, style).line(
                     ui,
                     &shown,
-                    style,
                     mix(under, color, fade.into()),
                     right - left,
                 );

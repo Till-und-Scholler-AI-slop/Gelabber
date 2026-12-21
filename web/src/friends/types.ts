@@ -1,12 +1,14 @@
 // Wire shapes of `/api/friends` and `/api/me/friend-code` (see
 // `backend/api/src/friends`).
 
+import type { PersonNameStyle } from "../auth/types.ts";
+
 export type FriendPerson = {
   id: string;
   name: string;
   username: string;
   avatar_url: string | null;
-};
+} & PersonNameStyle;
 
 export type Friend = {
   user: FriendPerson;

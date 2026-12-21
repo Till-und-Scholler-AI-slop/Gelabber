@@ -442,7 +442,7 @@ macro_rules! member_rows {
     () => {
         "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, m.joined_at, \
              u.status_text, u.accent_color, \
-             u.avatar_decoration, \
+             u.avatar_decoration, u.name_font, u.name_color, \
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \

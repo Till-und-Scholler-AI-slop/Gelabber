@@ -54,12 +54,14 @@ import { ChevronIcon, CloseIcon, SmileIcon } from "../components/Icons.tsx";
 import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ProfileCardView } from "../components/ProfileCard.tsx";
+import { PaletteSwatches } from "../components/PaletteSwatches.tsx";
 import { DECORATION_LABEL } from "../components/profileStyle.ts";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import {
   NO_SERVER_EMOJI,
   ServerEmojiContext,
 } from "../components/serverEmojiContext.ts";
+import { StyledName } from "../components/StyledName.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -70,8 +72,11 @@ import { UsernameField } from "../components/UsernameField.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import { NAME_FONTS, nameStyle, PLAIN_NAME } from "../people/nameStyle.ts";
+import { PALETTE_COLORS } from "../servers/roles.ts";
 import {
   recentAvatarsKey,
   removeRecentAvatar,
@@ -79,6 +84,9 @@ import {
   type RecentAvatar,
 } from "../profile/queries.ts";
 import { useImageDrop } from "./imageDrop.ts";
+
+/** "Farbe des Namens": none, then the palette (GEL-82). */
+const NAME_COLORS = ["none", ...PALETTE_COLORS] as const;
 
 /** What a color picker shows while no color is set. */
 const PICKER_DEFAULT = "#7c6cf2";
@@ -99,6 +107,8 @@ export function ProfileForm({ user }: { user: User }) {
   const t = useT(settings);
   const tc = useT(common);
   const tChat = useT(chat);
+  const tRoles = useT(serverSettings);
+  const nameColorId = useId();
   const [form, setForm] = useState<ProfileFields>(() => profileFieldsOf(user));
   const [saved, setSaved] = useState(false);
   const [avatarSaved, setAvatarSaved] = useState(false);
@@ -434,6 +444,8 @@ export function ProfileForm({ user }: { user: User }) {
           person={{
             ...form,
             avatar_decoration: form.avatar_decoration || null,
+            name_font: form.name_font || null,
+            name_color: form.name_color || null,
             name: previewName,
             username: normaliseUsername(form.username) || user.username,
             avatar_url: previewAvatar,
@@ -723,6 +735,64 @@ export function ProfileForm({ user }: { user: User }) {
             <p className="ui-field-error">{errors.fields.avatar_decoration}</p>
           ) : null}
         </fieldset>
+
+        <fieldset className="settings-fieldset">
+          <legend className="ui-label">{t("card.nameFont")}</legend>
+          <div className="deco-picker">
+            {(["", ...NAME_FONTS] as const).map((font) => (
+              <label key={font || "standard"} className="deco-option">
+                <input
+                  type="radio"
+                  name="name_font"
+                  value={font}
+                  checked={form.name_font === font}
+                  onChange={() => edit("name_font", font)}
+                />
+                <StyledName style={{ ...PLAIN_NAME, font: font || null }}>
+                  {t(`card.nameFont.${font || "standard"}`)}
+                </StyledName>
+              </label>
+            ))}
+          </div>
+          {errors.fields.name_font ? (
+            <p className="ui-field-error">{errors.fields.name_font}</p>
+          ) : null}
+        </fieldset>
+
+        <div className="settings-fieldset">
+          <h3 id={nameColorId} className="ui-label">
+            {t("card.nameColor")}
+          </h3>
+          <PaletteSwatches
+            name="name_color"
+            labelledBy={nameColorId}
+            colors={NAME_COLORS}
+            checked={form.name_color || "none"}
+            label={(color) =>
+              color === "none"
+                ? t("card.nameColor.none")
+                : tRoles(`roles.colorName.${color}`)
+            }
+            onPick={(color) =>
+              edit("name_color", color === "none" ? "" : color)
+            }
+          />
+          <p className="profile-name-preview" aria-hidden="true">
+            <StyledName
+              style={nameStyle({
+                name_font: form.name_font || null,
+                name_color: form.name_color || null,
+              })}
+            >
+              {previewName}
+            </StyledName>
+          </p>
+          {errors.fields.name_color ? (
+            <p className="ui-field-error">{errors.fields.name_color}</p>
+          ) : (
+            <p className="ui-hint">{t("card.nameColor.hint")}</p>
+          )}
+        </div>
 
         <Field
           id="pronouns"

@@ -55,11 +55,12 @@ import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import {
   AttemptActionsContext,
-  AuthorColors,
+  AuthorStyles,
   BanAuthor,
   ConversationPath,
   FlagsToModerators,
 } from "./messagePaneContext.ts";
+import type { NameStyle } from "../people/nameStyle.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
@@ -1540,32 +1541,47 @@ describe("a message that was not sent (GEL-216)", () => {
   });
 });
 
-describe("the author's role colour (GEL-321)", () => {
-  const author = (colors?: Map<string, "violet">) => {
+describe("the author's name style (GEL-321, GEL-82)", () => {
+  const author = (styles?: Map<string, NameStyle>) => {
     const row = rowElement(message, () => {});
-    return colors ? (
-      <AuthorColors.Provider value={colors}>{row}</AuthorColors.Provider>
+    return styles ? (
+      <AuthorStyles.Provider value={styles}>{row}</AuthorStyles.Provider>
     ) : (
       row
     );
   };
 
-  it("names the author in their highest role's colour in a server channel", async () => {
-    const screen = await render(author(new Map([["u1", "violet"]])));
-    const name = screen.container.querySelector(".lr-message-author");
-    expect(name?.textContent).toBe("Ada");
+  it("draws the author in their style, with their role's icon", async () => {
+    const screen = await render(
+      author(
+        new Map([
+          [
+            "u1",
+            {
+              font: "bold",
+              paint: { kind: "role", color: "violet", color2: "teal" },
+              icon: { emoji: "🛡️", role: "Moderation" },
+            },
+          ],
+        ]),
+      ),
+    );
+    const name = screen.container.querySelector(".lr-message-author")!;
+    expect(name.querySelector(".styled-name__text")?.textContent).toBe("Ada");
     expect(
-      name
-        ?.querySelector<HTMLElement>(".role-name")
-        ?.style.getPropertyValue("--role-name"),
-    ).toBe("var(--lr-role-violet-name)");
+      getComputedStyle(name.querySelector(".styled-name__text")!).fontWeight,
+    ).toBe("800");
+    await expect
+      .element(screen.getByRole("img", { name: "Moderation" }))
+      .toHaveTextContent("🛡️");
   });
 
-  it("leaves names in a DM without a role colour", async () => {
+  it("draws an author it has no style for plain", async () => {
     const screen = await render(author());
     const name = screen.container.querySelector(".lr-message-author");
     expect(name?.textContent).toBe("Ada");
-    expect(name?.querySelector(".role-name")).toBeNull();
+    expect(name?.querySelector(".styled-name__dot")).toBeNull();
+    expect(name?.querySelector("[role=img]")).toBeNull();
   });
 });
 

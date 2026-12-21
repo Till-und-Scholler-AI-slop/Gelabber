@@ -54,8 +54,10 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { usePendingRequests } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
+import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonEntries } from "../people/usePersonEntries.ts";
+import { StyledName } from "./StyledName.tsx";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 
 const ROW_PX = 48;
@@ -283,7 +285,13 @@ function DmRowText({ dm, name }: { dm: Conversation; name: string }) {
   return (
     <span className="dm-row-text">
       <span className="dm-row-heading">
-        <span className="dm-row-name">{name}</span>
+        <span className="dm-row-name">
+          {dm.kind === "dm" ? (
+            <StyledName style={nameStyle(dm.peer)}>{name}</StyledName>
+          ) : (
+            name
+          )}
+        </span>
         {dm.pinned_at ? (
           <span className="dm-row-pin" title={t("row.pinned")}>
             <PinIcon size={12} />

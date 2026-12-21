@@ -887,6 +887,7 @@ impl State {
                             id: m.id,
                             name: m.name.clone(),
                             avatar_url: m.avatar_url.clone(),
+                            style: m.style,
                             deleted: m.deleted,
                             status_text: None,
                         });
@@ -1202,7 +1203,8 @@ impl State {
 
     /// Someone's new profile (`k: "m"` from each of their servers, `pf`
     /// from a DM, GEL-278) in every copy of it held here: member rows
-    /// (role and join date stay), message and reply authors, DM peers. The
+    /// (role and join date stay), message and reply authors, DM peers,
+    /// group members and friends, with their name style (GEL-82). The
     /// full card is read again when next opened: its bio, banner and
     /// pronouns are not in the update. Taking the same update twice
     /// changes nothing.
@@ -1218,6 +1220,7 @@ impl State {
                 member
                     .avatar_decoration
                     .clone_from(&profile.avatar_decoration);
+                member.style = profile.style;
             }
         }
         for history in self.channels.values_mut() {
@@ -1240,6 +1243,7 @@ impl State {
                 for member in group.members.iter_mut().filter(|m| m.id == user) {
                     member.name.clone_from(&profile.name);
                     member.avatar_url.clone_from(&profile.avatar_url);
+                    member.style = profile.style;
                 }
                 None
             }
@@ -1248,6 +1252,16 @@ impl State {
             if dm.peer.id == user {
                 dm.peer.name.clone_from(&profile.name);
                 dm.peer.avatar_url.clone_from(&profile.avatar_url);
+                dm.peer.style = profile.style;
+            }
+        }
+        if let Some(list) = &mut self.friends {
+            let people = list.friends.iter_mut().map(|f| &mut f.user);
+            let asked = list.incoming.iter_mut().chain(&mut list.outgoing);
+            for person in people.chain(asked.map(|r| &mut r.user)) {
+                if person.id == user {
+                    person.style = profile.style;
+                }
             }
         }
         self.profiles.remove(&user);

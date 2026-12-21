@@ -1957,14 +1957,28 @@ describe("live profile changes (GEL-278)", () => {
       status_text: "Im Urlaub",
       accent_color: "#ff8800",
       avatar_decoration: "glow",
+      name_font: null,
+      name_color: null,
     })),
     others: ["Ada", "Ada"],
     authors: ["Bea Neu:/api/avatars/neu.webp", "Ada:null", "Ada:null"],
     reply: "Bea Neu",
     dms: [
-      { id: "user-b", name: "Bea Neu", avatar_url: "/api/avatars/neu.webp" },
+      {
+        id: "user-b",
+        name: "Bea Neu",
+        avatar_url: "/api/avatars/neu.webp",
+        name_font: null,
+        name_color: null,
+      },
     ],
-    dm: { id: "user-b", name: "Bea Neu", avatar_url: "/api/avatars/neu.webp" },
+    dm: {
+      id: "user-b",
+      name: "Bea Neu",
+      avatar_url: "/api/avatars/neu.webp",
+      name_font: null,
+      name_color: null,
+    },
     card: true,
   };
 
@@ -2066,6 +2080,30 @@ describe("live profile changes (GEL-278)", () => {
         String(text).includes("malformed profile"),
       ),
     ).toBe(true);
+  });
+
+  it("carries the name's font and colour to DM peers, as none from a v0.28 server (GEL-82)", () => {
+    expect(parseProfileChange(profile())).toMatchObject({
+      name_font: null,
+      name_color: null,
+    });
+    expect(
+      parseProfileChange(profile({ name_font: "wide", name_color: "ochre" })),
+    ).toMatchObject({ name_font: null, name_color: null });
+    const queryClient = seeded();
+    applyProfileChanged(
+      queryClient,
+      "user-a",
+      1,
+      parseProfileChange(profile({ name_font: "bold", name_color: "teal" }))!,
+    );
+    const dm = queryClient.getQueryData<DirectMessage>(
+      dmKeys.detail("user-a", 1, "dm-b"),
+    );
+    expect(dm?.peer).toMatchObject({
+      name_font: "bold",
+      name_color: "teal",
+    });
   });
 
   it("reads the profile a member's change carries, and nothing else", () => {

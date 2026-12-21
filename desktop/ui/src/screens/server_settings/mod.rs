@@ -2694,6 +2694,12 @@ mod tests {
         // Moderation's panel: its name, the delete, the ten switches.
         harness.get_by_role_and_label(A11y::Button, "Rolle löschen");
         harness.get_by_label("Name");
+        harness
+            .query_all_by_label("Server verwalten")
+            .next()
+            .expect("Server verwalten")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_node(&mut harness, "Server verwalten", |h| {
             h.query_all_by_label("Server verwalten").next().map(id_of)
         });
@@ -2714,6 +2720,10 @@ mod tests {
             !logged(&log, "DELETE", &path).is_empty()
         });
         // The owner's panel: no delete, every switch on and fixed.
+        harness
+            .get_by_role_and_label(A11y::Button, "Inhaber")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_role(&mut harness, A11y::Button, "Inhaber");
         wait_for(&mut harness, "the owner's panel", |h| {
             h.query_by_label("Rolle löschen").is_none()
@@ -2723,6 +2733,128 @@ mod tests {
             let switch = harness.query_all_by_label(label).next().expect(label);
             assert!(switch.accesskit_node().is_disabled(), "{label}");
         }
+    }
+
+    /// GEL-82: a role's colour turns into a gradient that starts with the
+    /// palette's next colour, whose swatches then pick another; an icon
+    /// comes from the emoji picker and goes with "Symbol entfernen". Each
+    /// change sends the role's whole look.
+    #[test]
+    fn a_role_takes_a_gradient_and_an_icon() {
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, click_last, launcher, wait_for, wait_for_label,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("roles-look");
+        let log = Log::default();
+        let roles_api = with_roles(log.clone());
+        let path = format!("/roles/{MODERATION}");
+        // The stand-in keeps Moderation's look as the server does: `""`
+        // clears, and the server's detail has it from then on.
+        let kept = std::sync::Arc::new(parking_lot::Mutex::new(serde_json::Map::new()));
+        let api = FakeApi::start(true, {
+            let path = path.clone();
+            move |method, at, body| {
+                let mut reply = roles_api(method, at, body)?;
+                if (method, at) == ("PATCH", path.as_str()) {
+                    let sent: serde_json::Value = serde_json::from_str(body).ok()?;
+                    for (key, value) in sent.as_object()? {
+                        let value = match value.as_str() {
+                            Some("") => serde_json::Value::Null,
+                            _ => value.clone(),
+                        };
+                        kept.lock().insert(key.clone(), value);
+                    }
+                    reply.body.as_object_mut()?.extend(kept.lock().clone());
+                } else if (method, at) == ("GET", &format!("/servers/{HOME}")) {
+                    let role = reply.body["roles"][0].as_object_mut()?;
+                    role.extend(kept.lock().clone());
+                }
+                Some(reply)
+            }
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        let sent = |n: usize| -> Option<serde_json::Value> {
+            let all = logged(&log, "PATCH", &path);
+            all.get(n).map(|body| serde_json::from_str(body).unwrap())
+        };
+        let look = |color2: &str, icon: &str| serde_json::json!({"color": "blue", "color2": color2, "icon": icon});
+        let violets = |h: &egui_kittest::Harness<'_, _>| {
+            h.query_all_by_role_and_label(A11y::RadioButton, "Violett")
+                .count()
+        };
+        assert_eq!(violets(&harness), 1, "one colour: its swatches alone");
+        click_role(&mut harness, A11y::RadioButton, "Verlauf");
+        wait_for(&mut harness, "the gradient sent", |_| sent(0).is_some());
+        assert_eq!(sent(0), Some(look("green", "")));
+        wait_for(&mut harness, "the second colour's swatches", |h| {
+            violets(h) == 2
+        });
+        // The second colour's swatches come after the first colour's.
+        click_last(&mut harness, A11y::RadioButton, "Violett");
+        wait_for(&mut harness, "the second colour sent", |_| {
+            sent(1).is_some()
+        });
+        assert_eq!(sent(1), Some(look("violet", "")));
+
+        click_role(&mut harness, A11y::Button, "Symbol wählen");
+        wait_for(&mut harness, "the picker", |h| {
+            h.query_by_role_and_label(A11y::Button, "grinsendes Gesicht")
+                .is_some()
+        });
+        click_role(&mut harness, A11y::Button, "grinsendes Gesicht");
+        wait_for(&mut harness, "the icon sent", |_| sent(2).is_some());
+        assert_eq!(sent(2), Some(look("violet", "😀")));
+        click_role(&mut harness, A11y::Button, "Symbol entfernen");
+        wait_for(&mut harness, "the icon gone", |_| sent(3).is_some());
+        assert_eq!(sent(3), Some(look("violet", "")));
+
+        click_role(&mut harness, A11y::RadioButton, "Einfarbig");
+        wait_for(&mut harness, "one colour sent", |_| sent(4).is_some());
+        assert_eq!(sent(4), Some(look("", "")));
+        wait_for(&mut harness, "the second colour gone", |h| violets(h) == 1);
+    }
+
+    /// GEL-82: against a v0.28 server the role editor offers neither a
+    /// gradient nor an icon, and a colour goes alone (remove in v0.30).
+    #[test]
+    fn a_v028_server_keeps_the_role_editor_as_it_was() {
+        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("roles-look-v028");
+        let log = Log::default();
+        let roles_api = with_roles(log.clone());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(crate::app::testkit::Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.28.2"
+                })));
+            }
+            roles_api(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        for label in ["Verlauf", "Rollensymbol", "Symbol wählen"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
+        click_role(&mut harness, A11y::RadioButton, "Grün");
+        let path = format!("/roles/{MODERATION}");
+        wait_for(&mut harness, "the colour sent", |_| {
+            !logged(&log, "PATCH", &path).is_empty()
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
+        assert_eq!(sent, serde_json::json!({"color": "green"}));
     }
 
     /// "Administrator" shows on every panel but "Alle Mitglieder". Switching it on asks first: cancelled it stays off,

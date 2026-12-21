@@ -73,6 +73,9 @@ const COLOR_NAMES = new Set(
 );
 const colorName = (color: string) =>
   COLOR_NAMES.has(color) ? t(`roles.colorName.${color}` as Key) : color;
+/** A second colour or an icon (GEL-82): empty for none. */
+const orNone = (name: (value: string) => string) => (value: string) =>
+  value === "" ? t("audit.none") : name(value);
 
 const JOIN_MODES: Record<string, Key> = {
   open: "directory.joinOpen",
@@ -118,6 +121,8 @@ const FIELDS: Record<string, Field> = {
   name: { label: "audit.field.name" },
   nickname: { label: "audit.field.nickname" },
   color: { label: "audit.field.color", name: colorName },
+  color2: { label: "audit.field.color2", name: orNone(colorName) },
+  icon: { label: "audit.field.icon", name: orNone((icon) => icon) },
   permissions: { label: "audit.field.permissions", show: "permissions" },
   hoist: { label: "audit.field.hoist" },
   mentionable: { label: "audit.field.mentionable" },

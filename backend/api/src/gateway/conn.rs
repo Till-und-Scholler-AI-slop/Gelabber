@@ -1354,7 +1354,7 @@ fn read_from(
         HistoryCut::Hidden => None,
         HistoryCut::Quoted(frame) => {
             let json = to_json(&frame)?;
-            Some((frame, json))
+            Some((*frame, json))
         }
     })
 }

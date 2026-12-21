@@ -46,6 +46,8 @@ pub struct UpdateMeBody {
     /// `PUT /api/me/banner`.
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    pub name_font: Option<String>,
+    pub name_color: Option<String>,
 }
 
 async fn me(CurrentUser(user): CurrentUser) -> Json<User> {
@@ -86,6 +88,12 @@ async fn update_me(
         avatar_decoration: body
             .avatar_decoration
             .and_then(|raw| validate::avatar_decoration(&raw, &mut errors)),
+        name_font: body
+            .name_font
+            .and_then(|raw| validate::name_font(&raw, &mut errors)),
+        name_color: body
+            .name_color
+            .and_then(|raw| validate::name_color(&raw, &mut errors)),
     };
     // Uploads are set by `PUT /api/me/avatar` and `PUT /api/me/avatar/{file}`
     // only. A form may echo the current one back, which changes nothing; any

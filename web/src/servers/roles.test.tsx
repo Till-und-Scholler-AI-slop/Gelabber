@@ -39,7 +39,6 @@ import {
   effectivePermissions,
   inheritedFromBase,
   membersWhoSee,
-  nameColor,
   newRoleInput,
   onlyRolesNote,
   nextColor,
@@ -570,23 +569,6 @@ describe("nextColor", () => {
         ],
       }),
     ).toBe("amber");
-  });
-});
-
-describe("nameColor (GEL-321, GEL-323)", () => {
-  const plain = role("r-plain", "Ohne Farbe", 0, "none");
-  const coloured = { roles: [plain, moderation, regulars] };
-
-  it("takes the colour of the highest role that has one", () => {
-    expect(nameColor(member("a", ["r-reg", "r-mod"]), server)).toBe("blue");
-    expect(nameColor(member("a", ["r-plain", "r-reg"]), coloured)).toBe(
-      "green",
-    );
-  });
-
-  it("leaves the name uncoloured with only roles without a colour, or none", () => {
-    expect(nameColor(member("a", ["r-plain"]), coloured)).toBeNull();
-    expect(nameColor(member("a"), coloured)).toBeNull();
   });
 });
 

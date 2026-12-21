@@ -12,6 +12,7 @@ pub mod gateway;
 pub mod http;
 pub mod media_cache;
 pub mod models;
+pub mod name_style;
 pub mod network;
 mod nicknames;
 pub mod oidc;
@@ -41,6 +42,7 @@ pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatu
 pub use http::{ApiError, Download, DownloadError, Http, LimitScope, Progress, error_message};
 pub use media_cache::{FetchError, MediaCache};
 pub use models::*;
+pub use name_style::{NamePaint, NameStyle, RoleIcon};
 pub use network::NetworkFault;
 pub use nicknames::{NICKNAME_MAX, Nickname, SERVER_NICKNAME_MAX, Shown, nickname_input};
 pub use preview::{Preview, preview_detail};

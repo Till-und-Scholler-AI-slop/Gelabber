@@ -85,6 +85,12 @@ pub fn color_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a S
     highest(member, server, |r| r.color.hex().is_some())
 }
 
+/// The role whose icon follows the member's name (GEL-82): their highest
+/// custom role that has one, whichever role colours the name.
+pub fn icon_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {
+    highest(member, server, |r| r.icon.is_some())
+}
+
 /// The role the member is listed under while online (GEL-321, web
 /// `groupRole`): their highest role shown apart in the member list.
 pub fn group_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {

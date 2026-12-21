@@ -256,6 +256,44 @@ describe("profile settings", () => {
     await expect.element(bio).toHaveValue("a😀cb");
   });
 
+  it("saves the name's font and colour, shown in the preview (GEL-82)", async () => {
+    const { preview, form } = await renderForm({
+      ...ADA,
+      name_font: "light",
+      name_color: "teal",
+    });
+    await expect
+      .element(form.getByRole("radio", { name: "Leicht" }))
+      .toBeChecked();
+    await expect
+      .element(form.getByRole("radio", { name: "Türkis" }))
+      .toBeChecked();
+    await expect
+      .element(
+        form.getByText("Auf Servern gilt die Farbe deiner höchsten Rolle."),
+      )
+      .toBeVisible();
+
+    await userEvent.click(form.getByRole("radio", { name: "Kursiv" }));
+    await userEvent.click(form.getByRole("radio", { name: "Keine" }));
+    const name = preview
+      .getByRole("heading", { name: "Ada" })
+      .element()
+      .querySelector(".styled-name__text")!;
+    expect(getComputedStyle(name).fontStyle).toBe("italic");
+    expect(name.classList).not.toContain("styled-name__text--color");
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
+    expect(session.patches).toEqual([{ name_font: "italic", name_color: "" }]);
+
+    await userEvent.click(form.getByRole("radio", { name: "Standard" }));
+    await userEvent.click(form.getByRole("radio", { name: "Fuchsie" }));
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect
+      .poll(() => session.patches.at(-1))
+      .toEqual({ name_font: "", name_color: "fuchsia" });
+  });
+
   // GEL-191: only the operators' conversation is called "… (Operator)".
   it("says why a name ending in (Operator) is refused", async () => {
     session.refusal = new ApiError("validation_failed", 422, "", {

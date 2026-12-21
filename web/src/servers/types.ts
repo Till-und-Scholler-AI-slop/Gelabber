@@ -131,7 +131,11 @@ export type Channel = {
 
 export type Member = Pick<
   ProfileCard,
-  "status_text" | "accent_color" | "avatar_decoration"
+  | "status_text"
+  | "accent_color"
+  | "avatar_decoration"
+  | "name_font"
+  | "name_color"
 > & {
   user_id: string;
   name: string;
@@ -177,6 +181,13 @@ export type ServerRole = {
   server_id: string;
   name: string;
   color: RoleColor;
+  /** The second colour of a gradient from `color` (GEL-82): a palette
+   * colour other than `color`, never with "none". Absent from a v0.28
+   * server: none (remove in v0.30). */
+  color2?: PaletteColor | null;
+  /** One standard emoji shown after the names of its holders (GEL-82).
+   * Absent from a v0.28 server: none (remove in v0.30). */
+  icon?: string | null;
   permissions: Permission[];
   position: number;
   /** "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
@@ -371,10 +382,13 @@ export type CreateRoleInput = {
   mentionable?: boolean;
 };
 
-/** Full replacement of the fields given. */
+/** Full replacement of the fields given. `""` clears `color2` and `icon`
+ * (GEL-82). */
 export type UpdateRoleInput = {
   name?: string;
   color?: RoleColor;
+  color2?: PaletteColor | "";
+  icon?: string;
   permissions?: Permission[];
   hoist?: boolean;
   mentionable?: boolean;

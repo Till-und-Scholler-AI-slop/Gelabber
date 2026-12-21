@@ -176,6 +176,8 @@ export const isMember: Check<Member> = (value): value is Member =>
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
   absentOr(value.avatar_decoration, textOrNull) &&
+  absentOr(value.name_font, textOrNull) &&
+  absentOr(value.name_color, textOrNull) &&
   absentOr(value.timeout_until, textOrNull) &&
   absentOr(value.nickname, textOrNull);
 
@@ -200,6 +202,8 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   text(value.server_id) &&
   text(value.name) &&
   text(value.color) &&
+  absentOr(value.color2, textOrNull) &&
+  absentOr(value.icon, textOrNull) &&
   texts(value.permissions) &&
   count(value.position) &&
   flag(value.hoist) &&

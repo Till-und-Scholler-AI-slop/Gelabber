@@ -1212,6 +1212,7 @@ mod tests {
                     status_text: Some("da".into()),
                     accent_color: Some("#aabbcc".into()),
                     avatar_decoration: None,
+                    style: Default::default(),
                 }
             }
         );

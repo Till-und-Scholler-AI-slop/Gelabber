@@ -1181,3 +1181,10 @@
   background: var(--lr-surface);
   object-fit: cover;
 }
+/* "Farbe des Namens" (GEL-82): the own name as the chosen font and colour
+   draw it. */
+.profile-name-preview {
+  margin-top: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}

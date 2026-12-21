@@ -1360,7 +1360,7 @@ impl ServerFrame {
                 .unwrap_or_default();
             *d = Arc::new(cut);
         }
-        HistoryCut::Quoted(frame)
+        HistoryCut::Quoted(Box::new(frame))
     }
 
     /// The frame as `user` may read it, whom `blockers` block (GEL-316):
@@ -1835,7 +1835,7 @@ pub enum HistoryCut {
     /// Nothing: it is about a message written before the cut.
     Hidden,
     /// This copy, which quotes such a message as unavailable.
-    Quoted(ServerFrame),
+    Quoted(Box<ServerFrame>),
 }
 
 /// What to send a reconnecting client that last saw `client_n`.
@@ -2000,11 +2000,16 @@ mod tests {
             status_text: Some("Im Urlaub".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: Some("rainbow".into()),
+            name_style: crate::auth::user::NameStyle {
+                name_font: Some("italic".into()),
+                name_color: Some("teal".into()),
+            },
         };
         let reduced = |user: Uuid| {
             serde_json::json!({
                 "user_id": user, "name": "Ada", "username": "ada", "avatar_url": "/a.png",
                 "status_text": null, "accent_color": null, "avatar_decoration": "rainbow",
+                "name_font": "italic", "name_color": "teal",
             })
         };
         let event = |d: serde_json::Value| {
@@ -2570,11 +2575,12 @@ mod tests {
                             name: "Tom".into(),
                             username: "tom".into(),
                             avatar_url: None,
+                            name_style: Default::default(),
                         },
                         None,
                     )),
                 },
-                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":null}}}"#,
+                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":null,"name_font":null,"name_color":null}}}"#,
             ),
             (
                 super::UserFrame::MessageRequests { n: None },
@@ -2589,11 +2595,15 @@ mod tests {
                             name: "Tom".into(),
                             username: "tom".into(),
                             avatar_url: Some("/avatars/t.png".into()),
+                            name_style: crate::auth::user::NameStyle {
+                                name_font: Some("bold".into()),
+                                name_color: None,
+                            },
                         },
                         Some(s),
                     )),
                 },
-                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
+                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png","name_font":"bold","name_color":null},"c":"00000000-0000-0000-0000-000000000001"}}"#,
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
@@ -2699,9 +2709,13 @@ mod tests {
             status_text: Some("Im Urlaub".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: None,
+            name_style: crate::auth::user::NameStyle {
+                name_font: None,
+                name_color: Some("violet".into()),
+            },
         };
         let frame = super::UserFrame::Profile { p };
-        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null}}"##;
+        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet"}}"##;
         let raw = serde_json::to_string(&frame).unwrap();
         assert_eq!(raw, wire);
         assert_eq!(

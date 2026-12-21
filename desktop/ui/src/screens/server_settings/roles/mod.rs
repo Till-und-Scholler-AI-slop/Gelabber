@@ -26,6 +26,7 @@ use crate::screens::settings::controls::{self, Status};
 use crate::theme::Theme;
 use list::side_list;
 pub(crate) use members::removable_row;
+pub(crate) use panel::swatches;
 use panel::{base_panel, custom_panel, owner_panel};
 pub(super) use picker::picker;
 pub(crate) use picker::{Picked, chip, chip_width, matches, picker_popover};
@@ -69,8 +70,8 @@ enum Write {
     Create(String),
     /// A role's permissions; each write sends the whole list.
     Permissions(Uuid, u64),
-    /// A role's colour, sent alone.
-    Color(Uuid, u64),
+    /// A role's look: its colour, gradient and icon, sent together.
+    Look(Uuid, u64),
     /// One of a role's switches, sent alone.
     Toggle(Uuid, Toggle, u64),
     Rename(Uuid, u64),
@@ -93,7 +94,7 @@ impl Write {
         match self {
             Self::Create(_) => format!("create_role:{server}"),
             Self::Permissions(id, seq)
-            | Self::Color(id, seq)
+            | Self::Look(id, seq)
             | Self::Toggle(id, _, seq)
             | Self::Rename(id, seq) => format!("role:{id}:{seq}"),
             Self::Delete(id) => format!("delete_role:{id}"),
@@ -108,7 +109,7 @@ impl Write {
     fn seq(&self) -> Option<u64> {
         match self {
             Self::Permissions(_, seq)
-            | Self::Color(_, seq)
+            | Self::Look(_, seq)
             | Self::Toggle(_, _, seq)
             | Self::Rename(_, seq)
             | Self::Member(_, seq)
@@ -124,7 +125,7 @@ impl Write {
     fn same_value(&self, other: &Write) -> bool {
         match (self, other) {
             (Self::Permissions(a, _), Self::Permissions(b, _))
-            | (Self::Color(a, _), Self::Color(b, _))
+            | (Self::Look(a, _), Self::Look(b, _))
             | (Self::Rename(a, _), Self::Rename(b, _))
             | (Self::Member(a, _), Self::Member(b, _)) => a == b,
             (Self::Toggle(a, x, _), Self::Toggle(b, y, _)) => a == b && x == y,
@@ -174,12 +175,63 @@ struct Flip {
     on: bool,
 }
 
-/// What "Rückgängig" puts back: a switch, or a role's colour before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What "Rückgängig" puts back: a switch, or a role's look before.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Undo {
     Flip(Flip),
-    Color(Uuid, RoleColor),
+    Look(Uuid, Look),
     Toggle(Uuid, Toggle, bool),
+}
+
+/// The server takes a role's gradient and icon (GEL-82; remove in v0.30).
+fn name_styles(app: &AppCtx) -> bool {
+    gelabber_client::version::name_styles(app.client.http().server_version().as_deref())
+}
+
+/// How a role's holders' names look (GEL-82): its colour, the gradient's
+/// second colour and its icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Look {
+    color: RoleColor,
+    color2: Option<RoleColor>,
+    icon: Option<String>,
+}
+
+impl Look {
+    fn of(role: &ServerRole) -> Self {
+        Self {
+            color: role.color,
+            color2: role.color2,
+            icon: role.icon.clone(),
+        }
+    }
+
+    /// With `color` as the first colour: a gradient that would end in it,
+    /// or any gradient of "Keine Farbe", goes (the server's rule).
+    fn with_color(self, color: RoleColor) -> Self {
+        let color2 = self
+            .color2
+            .filter(|c| *c != color && color != RoleColor::NoColor);
+        Self {
+            color,
+            color2,
+            ..self
+        }
+    }
+
+    /// The patch that sends it whole: a server before v0.29 takes the
+    /// colour alone (remove in v0.30).
+    fn patch(&self, styles: bool) -> RolePatch {
+        let clearable = |v: Option<&str>| Some(v.unwrap_or_default().to_owned());
+        RolePatch {
+            color: Some(self.color),
+            color2: styles
+                .then(|| clearable(self.color2.map(RoleColor::name)))
+                .flatten(),
+            icon: styles.then(|| clearable(self.icon.as_deref())).flatten(),
+            ..RolePatch::default()
+        }
+    }
 }
 
 /// The key of the question a switch asks before it goes off.
@@ -255,7 +307,7 @@ pub(crate) struct Roles {
     focus_name: Option<Uuid>,
     writes: Vec<Write>,
     permissions: HashMap<Uuid, Ahead<Vec<Permission>>>,
-    colors: HashMap<Uuid, Ahead<RoleColor>>,
+    looks: HashMap<Uuid, Ahead<Look>>,
     toggles: HashMap<(Uuid, Toggle), Ahead<bool>>,
     deleted: HashSet<Uuid>,
     /// Members' role ids, by user.
@@ -295,6 +347,8 @@ pub(crate) struct Roles {
     /// The write whose success offers "Rückgängig", and what that puts
     /// back; the status line's button reaches it while it shows.
     undo: Option<(Write, Undo)>,
+    /// "Symbol wählen" while its picker is open, by role (GEL-82).
+    icon_picker: Option<(Uuid, crate::screens::chat::emoji::PickerState)>,
 }
 
 // ------------------------------------------------------------- helpers
@@ -489,9 +543,18 @@ impl Roles {
         shown
     }
 
+    /// The role's look, ahead of the server.
+    fn look(&self, role: &ServerRole) -> Look {
+        self.looks
+            .get(&role.id)
+            .map_or_else(|| Look::of(role), |a| a.value.clone())
+    }
+
     /// The role's colour, ahead of the server.
     fn color(&self, role: &ServerRole) -> RoleColor {
-        self.colors.get(&role.id).map_or(role.color, |a| a.value)
+        self.looks
+            .get(&role.id)
+            .map_or(role.color, |a| a.value.color)
     }
 
     /// The role's switch `toggle`, ahead of the server.
@@ -703,6 +766,8 @@ mod tests {
             server_id: Uuid::nil(),
             name: name.into(),
             color,
+            color2: None,
+            icon: None,
             permissions: Vec::new(),
             position,
             hoist: false,

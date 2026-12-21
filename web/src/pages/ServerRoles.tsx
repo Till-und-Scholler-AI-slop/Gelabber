@@ -4,14 +4,7 @@
 // change saves at once, optimistic like the permission switches before it.
 
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { fieldMessage } from "../auth/rules.ts";
@@ -30,10 +23,19 @@ import {
   PlusIcon,
   SpeakerIcon,
 } from "../components/Icons.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { PaletteSwatches } from "../components/PaletteSwatches.tsx";
+import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { RoleDot } from "../components/RoleDot.tsx";
+import {
+  NO_SERVER_EMOJI,
+  ServerEmojiContext,
+} from "../components/serverEmojiContext.ts";
+import { StyledName } from "../components/StyledName.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
+import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { nextChipIndex } from "../components/ui/chipKeys.ts";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
@@ -79,20 +81,25 @@ import {
   newRoleInput,
   outranksRole,
   ownManageOff,
+  lookBefore,
   paletteColor,
+  PALETTE_COLORS,
+  recolored,
   removeLock,
   roleCandidates,
-  roleColorVar,
   roleCounts,
   roleHolders,
   roleRename,
   rolesInOrder,
   sightLosses,
   switchLock,
+  sameLook,
+  secondColor,
   syncRoleName,
   toggleId,
   togglePermission,
   voiceLosses,
+  type LookPatch,
   type MoveDirection,
   type RoleLock,
   type RoleNameField,
@@ -694,13 +701,14 @@ function CustomRolePanel({
     );
   };
 
-  /** Sets the colour; an undo offers no undo of its own. */
-  const recolor = (color: RoleColor, undo = false) => {
-    const before = latest().color;
-    if (before === color) return;
+  /** Saves a change of the role's look (GEL-82): its colours or icon. An
+   * undo puts the look back as it was and offers no undo of its own. */
+  const restyle = (patch: LookPatch, undo = false) => {
+    const before = latest();
+    if (sameLook(before, patch)) return;
     status.clear();
     update.mutate(
-      { id: role.id, patch: { color } },
+      { id: role.id, patch },
       {
         onSuccess: () =>
           status.show(
@@ -710,7 +718,7 @@ function CustomRolePanel({
                 ? undefined
                 : {
                     label: t("roles.undo"),
-                    onClick: () => recolor(before, true),
+                    onClick: () => restyle(lookBefore(before, patch), true),
                   },
             ),
           ),
@@ -718,6 +726,9 @@ function CustomRolePanel({
       },
     );
   };
+  const [pickingIcon, setPickingIcon] = useState(false);
+  const shown = paletteColor(role.color);
+  const color2 = paletteColor(role.color2);
 
   /** Turns a switch of the role over: shown apart in the member list
    * (GEL-321), mentionable by anyone (GEL-107). An undo offers no undo of
@@ -893,41 +904,126 @@ function CustomRolePanel({
                 hint={t("roles.nameHint")}
               />
             </form>
-            <div
-              className="roles-editor__group"
-              role="radiogroup"
-              aria-labelledby={colorId}
-            >
+            <div className="roles-editor__group">
               <h4 id={colorId} className="roles-editor__label">
                 {t("roles.colorLabel")}
               </h4>
-              <div className="roles-editor__swatches">
-                {ROLE_COLORS.map((color) => {
-                  const shown = paletteColor(color);
-                  return (
-                    <input
-                      key={color}
-                      type="radio"
-                      name={`role-color-${role.id}`}
-                      className={
-                        shown ? "role-swatch" : "role-swatch role-swatch--none"
-                      }
-                      style={
-                        shown
-                          ? ({
-                              background: roleColorVar(shown),
-                            } as CSSProperties)
-                          : undefined
-                      }
-                      aria-label={t(`roles.colorName.${color}`)}
-                      title={t(`roles.colorName.${color}`)}
-                      checked={role.color === color}
-                      disabled={locked}
-                      onChange={() => recolor(color)}
-                    />
-                  );
-                })}
+              <p className="roles-editor__preview" aria-hidden="true">
+                <StyledName
+                  style={{
+                    font: null,
+                    paint: shown
+                      ? { kind: "role", color: shown, color2 }
+                      : { kind: "plain" },
+                    icon: role.icon
+                      ? { emoji: role.icon, role: role.name }
+                      : null,
+                  }}
+                >
+                  {role.name}
+                </StyledName>
+              </p>
+              <PaletteSwatches
+                name={`role-color-${role.id}`}
+                labelledBy={colorId}
+                colors={ROLE_COLORS}
+                checked={role.color}
+                label={(color) => t(`roles.colorName.${color}`)}
+                disabled={locked}
+                onPick={(color) => restyle(recolored(latest(), color))}
+              />
+              {shown ? (
+                <>
+                  <ChipGroup
+                    label={t("roles.colorMode")}
+                    className="roles-editor__color-mode"
+                    options={[
+                      {
+                        value: "solid",
+                        label: t("roles.colorMode.solid"),
+                        disabled: locked,
+                      },
+                      {
+                        value: "gradient",
+                        label: t("roles.colorMode.gradient"),
+                        disabled: locked,
+                      },
+                    ]}
+                    value={color2 ? "gradient" : "solid"}
+                    onChange={(mode) =>
+                      restyle({
+                        color2: mode === "gradient" ? secondColor(shown) : "",
+                      })
+                    }
+                  />
+                  {color2 ? (
+                    <div className="roles-editor__color2">
+                      <h5 id={`${colorId}-2`} className="roles-editor__label">
+                        {t("roles.color2Label")}
+                      </h5>
+                      <PaletteSwatches
+                        name={`role-color2-${role.id}`}
+                        labelledBy={`${colorId}-2`}
+                        colors={PALETTE_COLORS.filter((c) => c !== shown)}
+                        checked={color2}
+                        label={(color) => t(`roles.colorName.${color}`)}
+                        disabled={locked}
+                        onPick={(color) => restyle({ color2: color })}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+            <div className="roles-editor__group roles-editor__icon">
+              <h4 className="roles-editor__label">{t("roles.iconLabel")}</h4>
+              <div className="roles-editor__icon-row">
+                {role.icon ? (
+                  <span
+                    className="roles-editor__icon-shown"
+                    role="img"
+                    aria-label={role.name}
+                  >
+                    {role.icon}
+                  </span>
+                ) : null}
+                <Button
+                  size="sm"
+                  disabled={locked}
+                  onClick={() => setPickingIcon(true)}
+                >
+                  {t("roles.iconPick")}
+                </Button>
+                {role.icon ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={locked}
+                    onClick={() => restyle({ icon: "" })}
+                  >
+                    {t("roles.iconRemove")}
+                  </Button>
+                ) : null}
               </div>
+              {/* Standard emoji only: a role's icon shows outside its
+                  server too, on desktop and in the profile card. */}
+              <Modal
+                open={pickingIcon}
+                onClose={() => setPickingIcon(false)}
+                title={t("roles.iconLabel")}
+                wide
+              >
+                {pickingIcon ? (
+                  <ServerEmojiContext.Provider value={NO_SERVER_EMOJI}>
+                    <EmojiPickerLoader
+                      onSelect={(emoji) => {
+                        setPickingIcon(false);
+                        restyle({ icon: emoji });
+                      }}
+                    />
+                  </ServerEmojiContext.Provider>
+                ) : null}
+              </Modal>
             </div>
             <div className="roles-editor__group">
               <label className="ui-choice-row ui-choice-row--between roles-hoist">

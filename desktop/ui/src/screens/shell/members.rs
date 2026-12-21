@@ -1,13 +1,13 @@
 //! The member panel beside channels and the overview
 //! (components/MemberPanel.tsx, index.css `.member-panel`): the roles
 //! shown apart, then Online, Abwesend and Offline groups with counts, one
-//! row per member with presence, name in their role's colour, the owner's
+//! row per member with presence, name in their style (GEL-82), the owner's
 //! crown, status line, voice line and voice state icons. In a limited
 //! channel only who sees it, under "Zugriff: {summary}" (GEL-99).
 
 use egui::{Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::store::MemberHeading;
-use gelabber_client::{PresenceStatus, RoleColor};
+use gelabber_client::{NameStyle, PresenceStatus};
 use gelabber_i18n::{members, roles};
 use uuid::Uuid;
 
@@ -22,9 +22,9 @@ use crate::widgets::{hairline_h, hairline_v};
 struct Entry {
     id: Uuid,
     presence: PresenceStatus,
-    /// The colour of the member's highest role that has one (GEL-321,
-    /// GEL-323).
-    role: Option<RoleColor>,
+    /// How the name is drawn: their roles' colour and icon, their font
+    /// (GEL-82).
+    style: NameStyle,
     owner: bool,
     /// The account's name: the avatar's initials and the person menu.
     name: String,
@@ -185,10 +185,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             Some(_) => s.shown(Some(server), m.user_id, &name, avatar.as_deref()),
                             None => s.shown_member(m),
                         };
+                        let style = match own {
+                            Some(u) => NameStyle::member(
+                                &gelabber_client::Member {
+                                    style: u.style,
+                                    ..m.clone()
+                                },
+                                detail,
+                            ),
+                            None => NameStyle::member(m, detail),
+                        };
                         Entry {
                             id: m.user_id,
                             presence,
-                            role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
+                            style,
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
                             shown: shown.name.to_owned(),
@@ -394,11 +404,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let text_left = avatar.right() + 10.0;
                     let text_right = row.right() - 6.0 - 22.0 - 10.0;
                     let mut ty = row.center().y - text.lines_h / 2.0;
-                    // The role's colour where the theme reads it, else the
-                    // name's own with the role's dot after it (GEL-321).
-                    let role_name = e.role.and_then(|r| theme.role_name(r));
-                    let dot = e.role.filter(|_| role_name.is_none());
-                    let name_color = role_name.unwrap_or(if offline { c.muted } else { c.text });
+                    // Offline names keep the font, not the colour (GEL-82).
+                    let styled = crate::name::Name::new(
+                        ui,
+                        &if offline {
+                            e.style.clone().offline()
+                        } else {
+                            e.style.clone()
+                        },
+                        text::BODY.weight(600.0),
+                    );
                     let own = me == Some(e.id);
                     let small_style = TextStyle::new(11.0, 400.0, 1.5);
                     // " · Du", " · Deaktiviert" in the name's line.
@@ -413,29 +428,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let du = (!marks.is_empty())
                         .then(|| Block::single(ui, &marks, small_style, c.muted));
                     let du_w = du.as_ref().map_or(0.0, Block::width);
-                    // `.role-name__dot`: 6px gap, 8px; `.member-owner`: 4px gap, 14px.
-                    let dot_w = if dot.is_some() { 6.0 + 8.0 } else { 0.0 };
+                    // `.member-owner`: 4px gap, 14px.
+                    let marks_w = styled.marks_width();
                     let crown_w = if e.owner { 4.0 + 14.0 } else { 0.0 };
                     let clock_w = if e.timeout.is_some() { 4.0 + 14.0 } else { 0.0 };
-                    let name = line(
+                    let name = styled.line(
                         ui,
                         &e.shown,
-                        text::BODY.weight(600.0),
-                        name_color,
-                        text_right - text_left - du_w - dot_w - crown_w - clock_w,
+                        if offline { c.muted } else { c.text },
+                        text_right - text_left - du_w - marks_w - crown_w - clock_w,
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
                     let mut nx = text_left + name.width();
                     let mid = ty + 21.0 / 2.0;
-                    if let Some(color) = dot {
-                        common::role_name_dot(
-                            ui.painter(),
-                            &theme,
-                            pos2(nx + 6.0 + 4.0, mid),
-                            color,
-                        );
-                        nx += dot_w;
-                    }
+                    nx += styled.paint_marks(ui, Id::unique(("member-name", e.id)), nx, mid);
                     if e.owner {
                         let crown =
                             Rect::from_min_size(pos2(nx + 4.0, mid - 7.0), Vec2::splat(14.0));
@@ -612,6 +618,47 @@ mod tests {
         );
     }
 
+    /// GEL-82: a member's highest role with an icon puts it after the
+    /// name, read as the role's name; a member without one has none.
+    #[test]
+    fn a_role_icon_reads_as_its_role() {
+        use crate::app::testkit::{
+            EPOCH, FakeApi, HOME, LENA, MODERATION, STAMMGAESTE, launcher, wait_for_label,
+            workspace,
+        };
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-role-icon");
+        let api = FakeApi::with_gateway(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                reply.body["roles"][0]["icon"] = "🛡️".into();
+                reply.body["roles"][1]["icon"] = "⭐".into();
+                reply.body["roles"][1]["color2"] = "teal".into();
+                let members = reply.body["members"].as_array_mut()?;
+                members[0]["role_ids"] = serde_json::json!([STAMMGAESTE, MODERATION]);
+                // Offline: a plain name, no icon.
+                members.push(serde_json::json!({
+                    "user_id": "00000000-0000-4000-8000-000000000038", "name": "Jonas",
+                    "username": "jonas", "deactivated": false, "avatar_url": null,
+                    "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                    "accent_color": null, "avatar_decoration": null, "role": "member",
+                    "role_ids": [MODERATION], "name_font": "italic"
+                }));
+            }
+            Some(reply)
+        });
+        api.gateway.push(serde_json::json!({
+            "op": "p", "s": HOME, "ep": EPOCH, "snap": [{"u": LENA, "st": "o"}]
+        }));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Jonas");
+        // Lena is online: Moderation ranks above Stammgäste, so its icon,
+        // not both. Jonas is offline: none.
+        wait_for_label(&mut harness, "Moderation");
+        assert!(harness.query_by_label("Stammgäste").is_none());
+        assert_eq!(harness.query_all_by_label("Moderation").count(), 1);
+    }
+
     /// GEL-113: a member whose timeout runs carries the clock, named by
     /// its end; one whose timeout ended does not.
     #[test]
@@ -715,7 +762,7 @@ mod tests {
         Entry {
             id: uuid::Uuid::nil(),
             presence: gelabber_client::PresenceStatus::Online,
-            role: None,
+            style: Default::default(),
             owner: false,
             name: "Rafi".into(),
             shown: "Rafi".into(),

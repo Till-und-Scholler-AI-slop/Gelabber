@@ -547,6 +547,8 @@ struct AccountRow {
     accent_color: Option<String>,
     banner_color: Option<String>,
     avatar_decoration: Option<String>,
+    name_font: Option<String>,
+    name_color: Option<String>,
     notifications_hide_content: bool,
     reaction_notices: String,
     typing_style: String,
@@ -827,7 +829,7 @@ impl Archive {
             sqlx::query_as(
                 "SELECT id, email, name, username, created_at, email_verified_at, terms_accepted_at, \
                         age_confirmed_at, bio, pronouns, \
-                        status_text, accent_color, banner_color, avatar_decoration, \
+                        status_text, accent_color, banner_color, avatar_decoration, name_font, name_color, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
                         message_requests, friend_requests_from, \
                         locale, avatar_url, banner_url, presence_mode, presence_mode_until \
@@ -951,6 +953,10 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let recent: Vec<Value> = recent_avatars
+            .iter()
+            .map(|(recent, replaced_at)| json!({"file": recent.file, "replaced_at": replaced_at}))
+            .collect();
         self.json(
             "account.json",
             &json!({
@@ -970,6 +976,8 @@ impl Archive {
                 "accent_color": row.accent_color,
                 "banner_color": row.banner_color,
                 "avatar_decoration": row.avatar_decoration,
+                "name_font": row.name_font,
+                "name_color": row.name_color,
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
                 "live_notices": row.live_notices,
@@ -992,12 +1000,7 @@ impl Archive {
                 "friends": friends,
                 "friend_requests": {"incoming": incoming, "outgoing": outgoing},
                 "nicknames": nicknames,
-                "recent_avatars": recent_avatars
-                    .iter()
-                    .map(|(recent, replaced_at)| {
-                        json!({"file": recent.file, "replaced_at": replaced_at})
-                    })
-                    .collect::<Vec<_>>(),
+                "recent_avatars": recent,
             }),
         )?;
 

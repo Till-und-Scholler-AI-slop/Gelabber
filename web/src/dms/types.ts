@@ -1,5 +1,7 @@
 // Wire shapes of `/api/dms` (see `backend/api/src/dms`).
 
+import type { PersonNameStyle } from "../auth/types.ts";
+
 export type DmPeer = {
   id: string;
   /** Empty for a deleted account. */
@@ -11,7 +13,7 @@ export type DmPeer = {
   /** Their status text from the profile card (GEL-279). Absent when none
    *  is set, when the viewer blocks the peer and for a deleted account. */
   status_text?: string;
-};
+} & PersonNameStyle;
 
 /** A 1:1 DM as the signed-in user sees it. `peer` is the other person. */
 export type DirectMessage = {
@@ -45,7 +47,7 @@ export type GroupMember = {
   joined_at: string;
   /** The account was deleted. Absent otherwise. */
   deleted?: boolean;
-};
+} & PersonNameStyle;
 
 /** A conversation of up to ten friends without a server (GEL-311). */
 export type Group = {

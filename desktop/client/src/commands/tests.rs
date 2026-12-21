@@ -2432,6 +2432,7 @@ fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
                     name: "Jonas".into(),
                     username: "jonas".into(),
                     avatar_url: None,
+                    style: Default::default(),
                 },
                 c: None,
             }));

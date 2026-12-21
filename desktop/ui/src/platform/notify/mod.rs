@@ -1460,6 +1460,7 @@ mod tests {
             name: "Jonas".into(),
             username: "jonas".into(),
             avatar_url: None,
+            style: Default::default(),
         };
         let dm = Uuid::new_v4();
         // A minute apart, past the cue's pacing.
@@ -2111,6 +2112,7 @@ mod tests {
             name: "Jonas".into(),
             username: "jonas".into(),
             avatar_url: None,
+            style: Default::default(),
         };
         st.request_arrive(Incoming, RequestKind::Friend, jonas);
         let out = notifier.pass(&st, without(Kind::Request, false, 1));

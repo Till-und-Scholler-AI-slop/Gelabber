@@ -110,6 +110,23 @@ describe("an audit entry's text", () => {
     });
   });
 
+  it("names a role's second colour and icon, and their removal (GEL-82)", () => {
+    const changed = auditText(
+      entry({
+        action: "role.update",
+        target: { id: "r1", name: "Mods" },
+        changes: {
+          color2: { old: "", new: "violet" },
+          icon: { old: "🛡️", new: "" },
+        },
+      }),
+    );
+    expect(changed.changes).toEqual([
+      "Zweite Farbe: keine → Violett",
+      "Rollensymbol: 🛡️ → keine",
+    ]);
+  });
+
   it("says whose permissions changed on the server: Alle Mitglieder's", () => {
     const changed = auditText(
       entry({

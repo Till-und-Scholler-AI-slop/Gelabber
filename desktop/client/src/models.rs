@@ -76,6 +76,16 @@ where
     Ok(serde_json::from_value(serde_json::Value::deserialize(de)?).unwrap_or_default())
 }
 
+/// A palette colour (GEL-82); `none`, null and a colour this client does
+/// not know read as absent.
+fn palette_opt<'de, D: Deserializer<'de>>(de: D) -> Result<Option<RoleColor>, D::Error> {
+    let name = Option::<serde_json::Value>::deserialize(de)?;
+    Ok(name
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(|name| RoleColor::PALETTE.into_iter().find(|c| c.name() == name)))
+}
+
 /// A list that may be absent and, when empty in a live event, is `{}` (see
 /// [`lenient_vec`]).
 fn lenient_indexes<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Vec<usize>>, D::Error> {
@@ -119,6 +129,8 @@ pub struct User {
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
     /// The account's language, `de` or `en`.
     pub locale: String,
 }
@@ -173,6 +185,8 @@ pub struct PublicProfile {
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
     /// The viewer may start a direct message with them (GEL-320). `None`
@@ -248,6 +262,12 @@ pub struct ProfilePatch {
     pub banner_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_decoration: Option<String>,
+    /// [`NameFont::name`] (GEL-82).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_font: Option<String>,
+    /// [`RoleColor::name`] of a palette colour (GEL-82).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_color: Option<String>,
 }
 
 /// A sign-in provider the instance offers (`GET /api/auth/providers`).
@@ -1183,6 +1203,50 @@ impl RoleColor {
     ];
 }
 
+/// How a person's name is set (GEL-82), from the Inter files the app
+/// carries: Inter Italic at the place's own weight, weight 800, or weight
+/// 300. Without one the place's own face and weight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NameFont {
+    Italic,
+    Bold,
+    Light,
+}
+
+impl NameFont {
+    pub const ALL: [NameFont; 3] = [Self::Italic, Self::Bold, Self::Light];
+
+    /// The API's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Italic => "italic",
+            Self::Bold => "bold",
+            Self::Light => "light",
+        }
+    }
+}
+
+/// A person's own name style (GEL-82), on every payload that carries their
+/// name where it is drawn styled. A v0.28 server sends neither field, and a
+/// value this client does not know reads as none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonStyle {
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name_font: Option<NameFont>,
+    /// Outside servers, and on a server where no role colours the name.
+    #[serde(
+        default,
+        deserialize_with = "palette_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name_color: Option<RoleColor>,
+}
+
 /// A custom role (`servers/roles.rs`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServerRole {
@@ -1190,6 +1254,17 @@ pub struct ServerRole {
     pub server_id: Uuid,
     pub name: String,
     pub color: RoleColor,
+    /// The second colour of a gradient from [`Self::color`] (GEL-82);
+    /// never `color` itself, and none while `color` is none.
+    #[serde(
+        default,
+        deserialize_with = "palette_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color2: Option<RoleColor>,
+    /// One standard emoji after its holders' names (GEL-82).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub permissions: Vec<Permission>,
     pub position: i32,
     /// "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
@@ -1299,6 +1374,8 @@ pub struct Member {
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
     pub role: Role,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
@@ -1761,17 +1838,26 @@ pub struct NewRole {
     pub name: String,
     pub color: RoleColor,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub color2: Option<RoleColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
 }
 
 /// `PATCH /api/roles/{id}`: absent = unchanged; `permissions` replaces the
-/// whole set.
+/// whole set; `""` clears `color2` and `icon`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RolePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<RoleColor>,
+    /// [`RoleColor::name`] of the gradient's second colour (GEL-82).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color2: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1870,6 +1956,8 @@ pub struct GroupMember {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
     pub joined_at: Timestamp,
     /// A deleted account (GEL-291): see [`deleted_name`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2125,6 +2213,8 @@ pub struct FriendPerson {
     pub username: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2197,6 +2287,8 @@ pub struct Peer {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
     /// The account was deleted (GEL-291): `name` is empty; see
     /// [`deleted_name`]. Writing into the DM answers `peer_deleted`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2238,6 +2330,8 @@ pub struct ProfileUpdate {
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
 }
 
 // ----------------------------------------------------------------- messages

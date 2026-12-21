@@ -19,11 +19,15 @@ import {
   formatWholeBytes,
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
+import { nameFont } from "../people/nameStyle.ts";
+import { paletteColor } from "../servers/roles.ts";
+import type { PaletteColor } from "../servers/types.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
 import type {
   AvatarDecoration,
+  NameFont,
   ProfileCard,
   ProfilePatch,
   User,
@@ -204,6 +208,8 @@ export type CardForm = {
   accent_color: string;
   banner_color: string;
   avatar_decoration: AvatarDecoration | "";
+  name_font: NameFont | "";
+  name_color: PaletteColor | "";
 };
 
 const CARD_FIELDS = [
@@ -213,6 +219,8 @@ const CARD_FIELDS = [
   "accent_color",
   "banner_color",
   "avatar_decoration",
+  "name_font",
+  "name_color",
 ] as const;
 
 export function cardFormOf(card: ProfileCard): CardForm {
@@ -223,6 +231,8 @@ export function cardFormOf(card: ProfileCard): CardForm {
     accent_color: card.accent_color ?? "",
     banner_color: card.banner_color ?? "",
     avatar_decoration: card.avatar_decoration ?? "",
+    name_font: card.name_font ?? "",
+    name_color: card.name_color ?? "",
   };
 }
 
@@ -321,6 +331,10 @@ export function validateCardForm(
   ) {
     codes.avatar_decoration = "invalid";
   }
+  if (form.name_font !== "" && !nameFont(form.name_font))
+    codes.name_font = "invalid";
+  if (form.name_color !== "" && !paletteColor(form.name_color))
+    codes.name_color = "invalid";
   return codes;
 }
 
@@ -338,6 +352,8 @@ type FieldName =
   | "banner_color"
   | "banner_url"
   | "avatar_decoration"
+  | "name_font"
+  | "name_color"
   | "kind"
   | "category_id"
   | "member_permissions"
@@ -363,6 +379,8 @@ type FieldName =
   | "q"
   | "token"
   | "color"
+  | "color2"
+  | "icon"
   | "permissions"
   | "roles"
   | "role_ids"
@@ -386,6 +404,8 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   banner_color: "fieldLabel.bannerColor",
   banner_url: "fieldLabel.bannerUrl",
   avatar_decoration: "fieldLabel.avatarDecoration",
+  name_font: "fieldLabel.nameFont",
+  name_color: "fieldLabel.nameColor",
   kind: "fieldLabel.kind",
   category_id: "fieldLabel.categoryId",
   member_permissions: "fieldLabel.memberPermissions",
@@ -412,6 +432,8 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   q: "fieldLabel.q",
   token: "fieldLabel.token",
   color: "fieldLabel.color",
+  color2: "fieldLabel.color2",
+  icon: "fieldLabel.icon",
   permissions: "fieldLabel.memberPermissions",
   roles: "fieldLabel.roles",
   role_ids: "fieldLabel.roleIds",
