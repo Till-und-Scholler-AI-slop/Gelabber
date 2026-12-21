@@ -317,6 +317,7 @@ impl LaidCard<'_> {
             accent,
             c.panel,
             presence,
+            true,
         );
         let x = rect.left() + 1.0 + 18.0;
         let mut y = rect.top() + 1.0 + 96.0 + 46.0;
@@ -367,7 +368,8 @@ impl LaidCard<'_> {
 }
 
 /// An avatar in `rect` with its decoration around it; `gap` is the surface
-/// the gap rings show (`--lr-bg` where the avatar sits).
+/// the gap rings show (`--lr-bg` where the avatar sits). `open`: on the
+/// profile card, where an animated picture plays (GEL-330).
 #[allow(clippy::too_many_arguments)]
 pub fn paint_decorated(
     ui: &Ui,
@@ -380,6 +382,7 @@ pub fn paint_decorated(
     accent: Option<Color32>,
     gap: Color32,
     presence: Option<Presence>,
+    open: bool,
 ) {
     let theme = Theme::of(ui.ctx());
     let color = accent.unwrap_or(theme.c.accent);
@@ -438,7 +441,8 @@ pub fn paint_decorated(
         .image(url, images)
         .size(AvatarSize::Px(rect.width().round() as u16))
         .presence(presence)
-        .ring(gap);
+        .ring(gap)
+        .open(open);
     avatar.paint(ui, rect);
     if decoration == Some("stars") {
         let big = (rect.width() * 0.36).max(10.0);
@@ -593,6 +597,13 @@ fn bio_max(version: Option<&str>) -> usize {
         Some(v) if at_least(v, 0, 28) && !at_least(v, 0, 29) => BIO_MAX_V028,
         _ => BIO_MAX,
     }
+}
+
+/// Whether the server that named `version` takes an animated GIF or WebP
+/// as the avatar (GEL-330): v0.29 or later. A v0.28 server, or one that
+/// named no version, gets the first frame (remove in v0.30).
+fn animated_avatars(version: Option<&str>) -> bool {
+    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 29))
 }
 
 fn color_code(raw: &str) -> Option<&'static str> {
@@ -757,6 +768,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             }
         }
     }
+    let animated = animated_avatars(app.client.http().server_version().as_deref());
     if let Some((image, flow)) = s.image.take() {
         let (next, event) = flow.step(ui.ctx());
         s.image = next.map(|flow| (image, flow));
@@ -796,7 +808,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         && s.image.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
-        s.image = Some((drop_on, ImageFlow::open(ui.ctx(), file, drop_on.target())));
+        let flow = ImageFlow::open(ui.ctx(), file, drop_on.target())
+            .animated(drop_on == Image::Avatar && animated);
+        s.image = Some((drop_on, flow));
     }
     let drop_target = (s.running.is_none()
         && s.image.is_none()
@@ -920,7 +934,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                             ui.ctx(),
                             texts::profile_pick_label(),
                             CropTarget::AVATAR,
-                        );
+                        )
+                        .animated(animated);
                         s.image = Some((Image::Avatar, flow));
                     }
                     if let Some(saved) = user.avatar_url.clone() {
@@ -1191,6 +1206,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 safe_color(Some(&form.accent_color)),
                 c.bg,
                 None,
+                false,
             );
             let label = Block::single(
                 ui,
@@ -1739,16 +1755,38 @@ mod tests {
         Uploads,
         egui_kittest::Harness<'static, crate::Launcher>,
     ) {
+        avatar_page_of(name, None, Uploads::default())
+    }
+
+    /// [`avatar_page`] on a server that names `version`; `uploads` keeps
+    /// each body after its content type.
+    fn avatar_page_of(
+        name: &str,
+        version: Option<&'static str>,
+        uploads: Uploads,
+    ) -> (
+        TempConfig,
+        FakeApi,
+        Uploads,
+        egui_kittest::Harness<'static, crate::Launcher>,
+    ) {
         let config = TempConfig::new(name);
-        let uploads = Uploads::default();
         let kept = uploads.clone();
-        let api = FakeApi::start(true, move |method, path, _| {
-            (method == "PUT" && path == "/me/avatar").then(|| {
-                kept.lock().push(crate::app::testkit::raw_body());
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
+                "user": lena(), "csrf_token": "csrf", "operator": false,
+                "server_version": version,
+            }))),
+            ("PUT", "/me/avatar") => {
+                let mut sent = crate::app::testkit::content_type().into_bytes();
+                sent.push(b' ');
+                sent.extend(crate::app::testkit::raw_body());
+                kept.lock().push(sent);
                 let mut user = lena();
                 user["avatar_url"] = "/api/avatars/neu.jpg".into();
-                Reply::json(user)
-            })
+                Some(Reply::json(user))
+            }
+            _ => None,
         });
         let mut harness = launcher(&api, "/settings/profile");
         wait_for(&mut harness, "the page", |h| {
@@ -1794,10 +1832,100 @@ mod tests {
         click(&mut harness, "Anwenden");
         wait_for_text(&mut harness, "Profilbild gespeichert.");
         assert!(!crop_open(&harness));
+        assert_cropped(&uploads);
+    }
+
+    /// The one upload: a crop at 256×256, as JPEG or PNG.
+    fn assert_cropped(uploads: &Uploads) {
         let sent = uploads.lock().clone();
         assert_eq!(sent.len(), 1);
-        let picture = image::load_from_memory(&sent[0]).expect("an image");
+        let (kind, body) = upload(&sent[0]);
+        assert!(["image/jpeg", "image/png"].contains(&kind), "{kind}");
+        let picture = image::load_from_memory(body).expect("an image");
         assert_eq!((picture.width(), picture.height()), (256, 256));
+    }
+
+    /// An upload as kept: its content type and its body.
+    fn upload(sent: &[u8]) -> (&str, &[u8]) {
+        let space = sent.iter().position(|b| *b == b' ').expect("a type");
+        (
+            std::str::from_utf8(&sent[..space]).expect("text"),
+            &sent[space + 1..],
+        )
+    }
+
+    /// GEL-330: on a v0.29 server an animated GIF within the limits skips
+    /// the crop and uploads as it is, once "Hochladen" is clicked.
+    #[test]
+    fn an_animated_picture_within_the_limits_uploads_as_it_is() {
+        let (config, api, uploads, mut harness) =
+            avatar_page_of("animated-fits", Some("0.29.0"), Uploads::default());
+        let gif = crate::images::tests::animated_gif(64, 64, 3);
+        let file = config.dir.join("dancing.gif");
+        std::fs::write(&file, &gif).expect("gif");
+        drop_picture(&mut harness, file);
+        wait_for_text(&mut harness, "nicht zugeschnitten");
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert!(!crop_open(&harness));
+        assert!(!api.saw("PUT /me/avatar"));
+        click(&mut harness, "Hochladen");
+        wait_for_text(&mut harness, "Profilbild gespeichert.");
+        let sent = uploads.lock().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(upload(&sent[0]), ("image/gif", gif.as_slice()));
+    }
+
+    /// One outside the limits says them and offers its first frame, which
+    /// goes through the crop as any picture.
+    #[test]
+    fn an_animated_picture_outside_the_limits_offers_its_first_frame() {
+        let (config, api, uploads, mut harness) =
+            avatar_page_of("animated-outside", Some("0.29.0"), Uploads::default());
+        let file = config.dir.join("wide.gif");
+        std::fs::write(&file, crate::images::tests::animated_gif(600, 400, 2)).expect("gif");
+        drop_picture(&mut harness, file);
+        wait_for_text(&mut harness, "512 × 512 Pixel, 2 MB und 200 Einzelbilder");
+        assert!(!crop_open(&harness));
+        click(&mut harness, "Erstes Bild verwenden");
+        wait_for(&mut harness, "the crop dialog", crop_open);
+        assert!(!api.saw("PUT /me/avatar"));
+        click(&mut harness, "Anwenden");
+        wait_for_text(&mut harness, "Profilbild gespeichert.");
+        assert_cropped(&uploads);
+    }
+
+    /// A v0.28 server takes no animated avatar: the first frame is
+    /// cropped as today (remove in v0.30).
+    #[test]
+    fn a_v028_server_gets_the_first_frame_of_an_animation() {
+        let (config, _api, uploads, mut harness) =
+            avatar_page_of("animated-v028", Some("0.28.4"), Uploads::default());
+        let file = config.dir.join("dancing.gif");
+        std::fs::write(&file, crate::images::tests::animated_gif(64, 64, 3)).expect("gif");
+        drop_picture(&mut harness, file);
+        wait_for(&mut harness, "the crop dialog", crop_open);
+        assert!(
+            harness
+                .query_by_label_contains("nicht zugeschnitten")
+                .is_none()
+        );
+        click(&mut harness, "Anwenden");
+        wait_for_text(&mut harness, "Profilbild gespeichert.");
+        assert_cropped(&uploads);
+    }
+
+    /// v0.29 and later take animated avatars; v0.28 and a server that
+    /// named no version do not (remove in v0.30).
+    #[test]
+    fn animated_avatars_need_v029() {
+        for (version, takes) in [
+            (Some("0.28.4"), false),
+            (None, false),
+            (Some("0.29.0"), true),
+            (Some("v0.30.0-rc.1"), true),
+        ] {
+            assert_eq!(super::animated_avatars(version), takes, "{version:?}");
+        }
     }
 
     /// Esc and "Abbrechen" close the dialog and upload nothing; a file

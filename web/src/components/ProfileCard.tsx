@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from "react";
 
 import { AVATAR_TARGET } from "../auth/avatarImage.ts";
-import { isUploadedAvatar, safeColor } from "../auth/rules.ts";
+import { animatedAvatarUrl, isUploadedAvatar } from "../auth/avatarUrl.ts";
+import { safeColor } from "../auth/rules.ts";
 import type { ProfileCard as CardFields } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { nameStyle, type NameStyle } from "../people/nameStyle.ts";
 import { copyText } from "../servers/clipboard.ts";
@@ -34,7 +36,9 @@ export type CardPerson = CardFields & {
  * and "Über mich". Used for members, DM peers and the profile page preview,
  * so all of them look the same in the browser, the PWA and the desktop app.
  * Outside the preview an uploaded picture opens in the image viewer at its
- * stored size (GEL-332); initials and links to other sites do not.
+ * stored size (GEL-332); initials and links to other sites do not. An
+ * animated picture plays on the card and in the viewer (GEL-330), unless
+ * motion is reduced.
  */
 export function ProfileCardView({
   id,
@@ -77,10 +81,13 @@ export function ProfileCardView({
       ? banner.color
       : (safeColor(person.banner_color) ?? safeColor(person.accent_color));
   const [enlarged, setEnlarged] = useState(false);
+  const reducedMotion = useReducedMotion();
   const opens =
     !preview && person.avatar_url && isUploadedAvatar(person.avatar_url)
       ? person.avatar_url
       : null;
+  // Up to 512 pixels, as uploaded: the viewer measures it once loaded.
+  const animation = opens && !reducedMotion ? animatedAvatarUrl(opens) : null;
   const avatar = presence ? (
     <PresenceAvatar
       id={id}
@@ -90,13 +97,20 @@ export function ProfileCardView({
       size="lg"
       decoration={person.avatar_decoration}
       accent={person.accent_color}
+      animate="always"
     />
   ) : (
     <AvatarFrame
       decoration={person.avatar_decoration}
       accent={person.accent_color}
     >
-      <Avatar id={id} name={person.name} url={person.avatar_url} size="lg" />
+      <Avatar
+        id={id}
+        name={person.name}
+        url={person.avatar_url}
+        size="lg"
+        animate="always"
+      />
     </AvatarFrame>
   );
 
@@ -129,10 +143,11 @@ export function ProfileCardView({
         <ImageLightbox
           image={{
             id: opens,
-            src: opens,
+            src: animation ?? opens,
             filename: t("card.avatar.title", { name: person.name }),
-            width: AVATAR_TARGET.width,
-            height: AVATAR_TARGET.height,
+            ...(animation
+              ? {}
+              : { width: AVATAR_TARGET.width, height: AVATAR_TARGET.height }),
           }}
           onClose={() => setEnlarged(false)}
         />

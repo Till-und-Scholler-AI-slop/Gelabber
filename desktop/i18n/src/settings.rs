@@ -169,6 +169,16 @@ crate::strings! {
     /// Gelabber reading it instead of a browser).
     image_unreadable = "Dieses Bild kann Gelabber nicht lesen. PNG, JPEG, WebP oder GIF gehen."
         | "Gelabber can’t read this image. PNG, JPEG, WebP or GIF work.";
+    /// An animated GIF or WebP picked as the avatar (GEL-330): within the
+    /// server's limits it uploads as it is, outside them its first frame
+    /// can be cropped instead.
+    animated_avatar_title = "Animiertes Bild" | "Animated picture";
+    animated_avatar_fits = "Animierte Bilder werden nicht zugeschnitten, sondern so verwendet, wie sie sind. Deshalb müssen sie quadratisch sein."
+        | "Animated pictures are not cropped but used as they are, so they must be square.";
+    animated_avatar_upload = "Hochladen" | "Upload";
+    animated_avatar_outside = "Dieses animierte Bild passt nicht. Animierte Bilder müssen quadratisch sein und dürfen höchstens 512 × 512 Pixel, 2 MB und 200 Einzelbilder haben. Du kannst stattdessen das erste Bild verwenden und zuschneiden."
+        | "This animated picture doesn’t fit. Animated pictures must be square and at most 512 × 512 pixels, 2 MB and 200 frames. You can use its first frame instead and crop it.";
+    animated_avatar_first_frame = "Erstes Bild verwenden" | "Use first frame";
 
     /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
     security_signed_in_as = "Angemeldet als <b>{email}</b>" | "Signed in as <b>{email}</b>";

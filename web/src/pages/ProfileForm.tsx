@@ -15,6 +15,7 @@ import {
   BANNER_TARGET,
   avatarImageMessage,
   loadImage,
+  pickAvatar,
   renderCrop,
   type CropRect,
 } from "../auth/avatarImage.ts";
@@ -25,7 +26,6 @@ import {
   STATUS_TEXT_MAX,
   avatarFieldAfterRemoval,
   fieldMessage,
-  isUploadedAvatar,
   profileFieldsOf,
   profilePatch,
   profileTextLength,
@@ -33,6 +33,7 @@ import {
   validateProfileFields,
   type ProfileFields,
 } from "../auth/rules.ts";
+import { isUploadedAvatar } from "../auth/avatarUrl.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import {
   chooseRecentAvatar,
@@ -45,6 +46,10 @@ import {
 import type { AvatarDecoration, ProfilePatch, User } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { normaliseUsername } from "../auth/username.ts";
+import {
+  AnimatedAvatarDialog,
+  type AnimatedPick,
+} from "../components/AnimatedAvatarDialog.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { AvatarFrame } from "../components/AvatarFrame.tsx";
 import { confirmAction } from "../components/confirm.ts";
@@ -93,6 +98,8 @@ const PICKER_DEFAULT = "#7c6cf2";
 
 /** A picked picture, cropped in the dialog; `image` is closed once sent. */
 type Upload = { image: ImageBitmap; crop: CropRect; release: () => void };
+/** An animated avatar goes up as it was picked (GEL-330). */
+type AvatarUpload = Upload | { original: Blob; release: () => void };
 
 /**
  * The profile editor: names, picture, banner, colors, avatar decoration,
@@ -181,6 +188,8 @@ export function ProfileForm({ user }: { user: User }) {
   const avatarPicker = useRef<HTMLInputElement>(null);
   // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
   const [avatarImage, setAvatarImage] = useState<ImageBitmap | null>(null);
+  // An animated one waits in its own dialog, uncropped.
+  const [animated, setAnimated] = useState<AnimatedPick | null>(null);
   const avatarApplied = (updated: User) => {
     setForm((current) => ({
       ...current,
@@ -191,12 +200,16 @@ export function ProfileForm({ user }: { user: User }) {
     refreshRecent();
   };
   const avatarUpload = useMutation({
-    mutationFn: async ({ image, crop, release }: Upload) => {
+    mutationFn: async (upload: AvatarUpload) => {
       try {
-        return await uploadAvatar(await renderCrop(image, crop, AVATAR_TARGET));
+        return await uploadAvatar(
+          "original" in upload
+            ? upload.original
+            : await renderCrop(upload.image, upload.crop, AVATAR_TARGET),
+        );
       } finally {
-        image.close();
-        release();
+        if ("image" in upload) upload.image.close();
+        upload.release();
       }
     },
     onSuccess: avatarApplied,
@@ -273,7 +286,36 @@ export function ProfileForm({ user }: { user: User }) {
   const takeAvatarFile = async (file: File) => {
     setAvatarSaved(false);
     try {
-      setAvatarImage(await loadImage(file));
+      const picked = await pickAvatar(file);
+      if (picked.kind === "still") setAvatarImage(picked.image);
+      else
+        setAnimated({
+          file,
+          fits: picked.fits,
+          preview: URL.createObjectURL(file),
+        });
+    } catch (error) {
+      if (!(error instanceof AvatarImageError)) throw error;
+      setFields({ avatar_url: avatarImageMessage(error) });
+    }
+  };
+  const closeAnimated = () => {
+    if (animated) URL.revokeObjectURL(animated.preview);
+    setAnimated(null);
+  };
+  const onUploadAnimated = () => {
+    if (!animated) return;
+    const release = claimProfileWrite();
+    if (!release) return;
+    closeAnimated();
+    avatarUpload.mutate({ original: animated.file, release });
+  };
+  // Outside the limits: its first frame, cropped as any still picture.
+  const onFirstFrame = async () => {
+    if (!animated) return;
+    closeAnimated();
+    try {
+      setAvatarImage(await loadImage(animated.file));
     } catch (error) {
       if (!(error instanceof AvatarImageError)) throw error;
       setFields({ avatar_url: avatarImageMessage(error) });
@@ -889,6 +931,14 @@ export function ProfileForm({ user }: { user: User }) {
           />
         </div>
       </form>
+      <AnimatedAvatarDialog
+        pick={animated}
+        id={user.id}
+        name={previewName}
+        onUpload={onUploadAnimated}
+        onFirstFrame={() => void onFirstFrame()}
+        onCancel={closeAnimated}
+      />
       <ImageCropDialog
         image={avatarImage}
         target={AVATAR_TARGET}

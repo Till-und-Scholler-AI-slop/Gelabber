@@ -1,5 +1,6 @@
-//! Pixel dimensions of uploaded PNG, JPEG and WebP images, read from their
-//! headers without decoding. A file under the byte limit can still declare
+//! Pixel dimensions of uploaded PNG, JPEG and WebP images, and the canvas
+//! and frame count of GIFs and animated WebPs ([`animation`]), read from
+//! their headers without decoding. A file under the byte limit can still declare
 //! a huge canvas (a 15000×15000 PNG compresses to well under 1 MiB and
 //! decodes to ~860 MiB RGBA), and every viewer's browser would decode it.
 //! Uploads and downloads of profile images therefore check the size the
@@ -26,6 +27,159 @@ pub fn fits(bytes: &[u8], max_width: u32, max_height: u32) -> bool {
     dimensions(bytes).is_some_and(|(w, h)| w <= max_width && h <= max_height)
 }
 
+/// The canvas and frame count a GIF or an animated WebP declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Animation {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+}
+
+/// A GIF, or a WebP whose `VP8X` chunk sets the animation flag: a file that
+/// may hold frames, even when it holds one.
+pub fn is_animation(bytes: &[u8]) -> bool {
+    is_gif(bytes) || webp_animation_flag(bytes).is_some_and(|flag| flag)
+}
+
+/// What a GIF or an animated WebP declares, read from its headers alone:
+/// GIF data is skipped by its sub-block lengths, never LZW-decoded, and
+/// WebP frames by their chunk lengths. `None` when the file cannot be
+/// walked to its end, holds no frame, or a frame reaches past the canvas
+/// (browsers then grow the canvas, so its size would not bound the decode)
+/// or, in a WebP, holds a picture of another size than its own.
+pub fn animation(bytes: &[u8]) -> Option<Animation> {
+    if is_gif(bytes) {
+        gif(bytes)
+    } else if webp_animation_flag(bytes)? {
+        animated_webp(bytes)
+    } else {
+        None
+    }
+}
+
+fn is_gif(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
+/// For a WebP that starts with `VP8X`, whether it sets the animation flag.
+fn webp_animation_flag(bytes: &[u8]) -> Option<bool> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..16)? != b"WEBPVP8X" {
+        return None;
+    }
+    Some(bytes.get(20)? & 0x02 != 0)
+}
+
+/// The logical screen, then extensions and image descriptors up to the
+/// trailer.
+fn gif(bytes: &[u8]) -> Option<Animation> {
+    let (width, height) = (le16(bytes, 6)?, le16(bytes, 8)?);
+    let flags = *bytes.get(10)?;
+    let mut at = 13;
+    if flags & 0x80 != 0 {
+        at += 3 << ((flags & 0x07) + 1);
+    }
+    let mut frames = 0;
+    loop {
+        match *bytes.get(at)? {
+            // Extension: introducer, label, sub-blocks.
+            0x21 => at = gif_sub_blocks(bytes, at + 2)?,
+            0x2c => {
+                let (left, top) = (le16(bytes, at + 1)?, le16(bytes, at + 3)?);
+                let (frame_width, frame_height) = (le16(bytes, at + 5)?, le16(bytes, at + 7)?);
+                if frame_width == 0
+                    || frame_height == 0
+                    || left + frame_width > width
+                    || top + frame_height > height
+                {
+                    return None;
+                }
+                let local = *bytes.get(at + 9)?;
+                at += 10;
+                if local & 0x80 != 0 {
+                    at += 3 << ((local & 0x07) + 1);
+                }
+                // LZW minimum code size, then the data sub-blocks.
+                at = gif_sub_blocks(bytes, at + 1)?;
+                frames += 1;
+            }
+            0x3b => {
+                return (frames > 0).then_some(Animation {
+                    width,
+                    height,
+                    frames,
+                });
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Where the sub-blocks starting at `at` end, after their empty one.
+fn gif_sub_blocks(bytes: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        let len = usize::from(*bytes.get(at)?);
+        at += 1 + len;
+        if len == 0 {
+            return Some(at);
+        }
+    }
+}
+
+/// The `VP8X` canvas and its `ANMF` chunks, all inside the RIFF size.
+fn animated_webp(bytes: &[u8]) -> Option<Animation> {
+    let riff_end = usize::try_from(le32(bytes, 4)?).ok()?.checked_add(8)?;
+    let bytes = bytes.get(..riff_end)?;
+    let mut at = 12;
+    let (mut width, mut height, mut frames) = (0, 0, 0);
+    while at < bytes.len() {
+        let (kind, data, next) = webp_chunk(bytes, at)?;
+        if at == 12 {
+            // Flags, reserved, then 24-bit (width-1) and (height-1).
+            (width, height) = (le24(data, 4)? + 1, le24(data, 7)? + 1);
+        } else if kind == b"ANMF" {
+            // Offsets in units of two pixels, then (width-1) and (height-1).
+            let (x, y) = (le24(data, 0)? * 2, le24(data, 3)? * 2);
+            let (frame_width, frame_height) = (le24(data, 6)? + 1, le24(data, 9)? + 1);
+            if x + frame_width > width || y + frame_height > height {
+                return None;
+            }
+            // The decoder allocates by the picture's own size and, behind
+            // an alpha plane, indexes by it. It also looks for the next
+            // frame right after an odd length, not after the padding.
+            if webp_frame_picture(data)? != (frame_width, frame_height) || data.len() % 2 == 1 {
+                return None;
+            }
+            frames += 1;
+        }
+        at = next;
+    }
+    (frames > 0).then_some(Animation {
+        width,
+        height,
+        frames,
+    })
+}
+
+/// The RIFF chunk at `at`: its kind, its data and where the next one
+/// starts, as chunks are padded to an even length.
+fn webp_chunk(bytes: &[u8], at: usize) -> Option<(&[u8], &[u8], usize)> {
+    let kind = bytes.get(at..at + 4)?;
+    let len = usize::try_from(le32(bytes, at + 4)?).ok()?;
+    let end = (at + 8).checked_add(len)?;
+    Some((kind, bytes.get(at + 8..end)?, end + (len & 1)))
+}
+
+/// The size of the picture in an `ANMF` chunk's data, after its 16 bytes of
+/// header: lossy, alone or behind its alpha plane, or lossless.
+fn webp_frame_picture(data: &[u8]) -> Option<(u32, u32)> {
+    let (kind, picture, next) = webp_chunk(data, 16)?;
+    if kind != b"ALPH" {
+        return webp_picture(kind, picture);
+    }
+    let (kind, picture, _) = webp_chunk(data, next)?;
+    (kind == b"VP8 ").then(|| webp_picture(kind, picture))?
+}
+
 fn be16(bytes: &[u8], at: usize) -> Option<u32> {
     let b = bytes.get(at..at + 2)?;
     Some(u32::from(u16::from_be_bytes([b[0], b[1]])))
@@ -44,6 +198,11 @@ fn le16(bytes: &[u8], at: usize) -> Option<u32> {
 fn le24(bytes: &[u8], at: usize) -> Option<u32> {
     let b = bytes.get(at..at + 3)?;
     Some(u32::from_le_bytes([b[0], b[1], b[2], 0]))
+}
+
+fn le32(bytes: &[u8], at: usize) -> Option<u32> {
+    let b = bytes.get(at..at + 4)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// IHDR must be the first chunk; APNG frames must fit inside it.
@@ -97,29 +256,31 @@ fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
 /// The first chunk decides the format: `VP8 ` (lossy), `VP8L` (lossless)
 /// or `VP8X` (extended; its canvas bounds every frame and the alpha plane).
 fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
-    let fourcc = bytes.get(12..16)?;
-    let data = 20;
+    let (fourcc, data) = (bytes.get(12..16)?, bytes.get(20..)?);
+    match fourcc {
+        b"VP8X" => Some((le24(data, 4)? + 1, le24(data, 7)? + 1)),
+        _ => webp_picture(fourcc, data),
+    }
+}
+
+/// The size in the header of a `VP8 ` or `VP8L` chunk's data.
+fn webp_picture(fourcc: &[u8], data: &[u8]) -> Option<(u32, u32)> {
     match fourcc {
         b"VP8 " => {
-            if bytes.get(data + 3..data + 6)? != [0x9d, 0x01, 0x2a] {
+            if data.get(3..6)? != [0x9d, 0x01, 0x2a] {
                 return None;
             }
             // 14 bits of size; the top two are an upscaling hint the
             // decoder ignores.
-            Some((
-                le16(bytes, data + 6)? & 0x3fff,
-                le16(bytes, data + 8)? & 0x3fff,
-            ))
+            Some((le16(data, 6)? & 0x3fff, le16(data, 8)? & 0x3fff))
         }
         b"VP8L" => {
-            if *bytes.get(data)? != 0x2f {
+            if *data.first()? != 0x2f {
                 return None;
             }
-            let b = bytes.get(data + 1..data + 5)?;
-            let bits = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            let bits = le32(data, 1)?;
             Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
         }
-        b"VP8X" => Some((le24(bytes, data + 4)? + 1, le24(bytes, data + 7)? + 1)),
         _ => None,
     }
 }
@@ -146,6 +307,56 @@ pub mod fixtures {
         bytes.extend_from_slice(b"WEBPVP8 ");
         bytes.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&chunk);
+        bytes
+    }
+
+    /// A GIF of `frames` image descriptors that each cover the screen, with
+    /// placeholder data sub-blocks; not decodable.
+    pub fn gif(width: u16, height: u16, frames: usize) -> Vec<u8> {
+        let mut bytes = b"GIF89a".to_vec();
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        bytes.extend_from_slice(&[0, 0, 0]);
+        for _ in 0..frames {
+            // Graphic control extension, then the image descriptor.
+            bytes.extend_from_slice(&[0x21, 0xf9, 4, 0, 10, 0, 0, 0]);
+            bytes.extend_from_slice(&[0x2c, 0, 0, 0, 0]);
+            bytes.extend_from_slice(&width.to_le_bytes());
+            bytes.extend_from_slice(&height.to_le_bytes());
+            bytes.extend_from_slice(&[0, 2, 2, 0x4c, 0x01, 0]);
+        }
+        bytes.push(0x3b);
+        bytes
+    }
+
+    /// RIFF/WEBP with `VP8X` (animation flag set) and `frames` `ANMF`
+    /// chunks that each cover the canvas and hold the header of a lossy
+    /// picture of that size; no pixel data.
+    pub fn animated_webp(width: u16, height: u16, frames: usize) -> Vec<u8> {
+        let picture = &webp(width, height)[12..];
+        animated_webp_of(width, height, &vec![picture; frames])
+    }
+
+    /// [`animated_webp`] with one frame for each of `pictures`, the chunks
+    /// inside its `ANMF`.
+    pub fn animated_webp_of(width: u16, height: u16, pictures: &[&[u8]]) -> Vec<u8> {
+        let (width, height) = (u32::from(width), u32::from(height));
+        let mut body = b"WEBPVP8X\x0a\0\0\0\x02\0\0\0".to_vec();
+        body.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+        body.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+        body.extend_from_slice(b"ANIM\x06\0\0\0\0\0\0\0\0\0");
+        for picture in pictures {
+            body.extend_from_slice(b"ANMF");
+            body.extend_from_slice(&(16 + picture.len() as u32).to_le_bytes());
+            body.extend_from_slice(&[0; 6]);
+            body.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+            body.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+            body.extend_from_slice(&[100, 0, 0, 0]);
+            body.extend_from_slice(picture);
+        }
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
         bytes
     }
 
@@ -244,6 +455,126 @@ mod tests {
         }
         tables.extend_from_slice(&fixtures::jpeg(64, 32)[8..]);
         assert_eq!(dimensions(&tables), Some((64, 32)));
+    }
+
+    #[test]
+    fn counts_gif_frames_without_decoding() {
+        let declared = |width, height, frames| {
+            Some(Animation {
+                width,
+                height,
+                frames,
+            })
+        };
+        assert_eq!(animation(&fixtures::gif(64, 64, 1)), declared(64, 64, 1));
+        assert_eq!(
+            animation(&fixtures::gif(512, 300, 201)),
+            declared(512, 300, 201)
+        );
+        assert!(is_animation(&fixtures::gif(64, 64, 1)));
+        // A global colour table (4 entries) before the first frame.
+        let mut table = fixtures::gif(8, 8, 2);
+        table[10] = 0x81;
+        table.splice(13..13, [0; 12]);
+        assert_eq!(animation(&table), declared(8, 8, 2));
+        // Large data sub-blocks are skipped by their length.
+        let mut long = fixtures::gif(8, 8, 1);
+        let data = long.len() - 5;
+        long.splice(data..data + 3, [255].into_iter().chain([7; 255]));
+        assert_eq!(animation(&long), declared(8, 8, 1));
+    }
+
+    #[test]
+    fn refuses_gifs_it_cannot_walk() {
+        let gif = fixtures::gif(64, 64, 2);
+        assert_eq!(animation(&gif[..gif.len() - 1]), None, "no trailer");
+        assert_eq!(animation(&gif[..30]), None, "cut in a frame");
+        assert_eq!(animation(&fixtures::gif(64, 64, 0)), None, "no frame");
+        // A frame wider than the screen, or pushed past its edge.
+        // The frame's descriptor follows the 13-byte header and the
+        // 8-byte graphic control extension: left, top, width, height.
+        let mut wide = fixtures::gif(64, 64, 1);
+        assert_eq!(wide[21], 0x2c);
+        wide[26] = 65;
+        assert_eq!(animation(&wide), None);
+        let mut shifted = fixtures::gif(64, 64, 1);
+        shifted[22] = 1;
+        assert_eq!(animation(&shifted), None);
+        // An unknown block.
+        let mut unknown = fixtures::gif(64, 64, 1);
+        unknown[13] = 0x00;
+        assert_eq!(animation(&unknown), None);
+        assert_eq!(animation(b"GIF89a"), None);
+        // Still pictures are not animations.
+        assert_eq!(animation(&fixtures::png(64, 64)), None);
+        assert!(!is_animation(&fixtures::png(64, 64)));
+        assert!(!is_animation(&fixtures::webp(64, 64)));
+    }
+
+    #[test]
+    fn counts_animated_webp_frames() {
+        let bytes = fixtures::animated_webp(300, 300, 3);
+        assert!(is_animation(&bytes));
+        assert_eq!(
+            animation(&bytes),
+            Some(Animation {
+                width: 300,
+                height: 300,
+                frames: 3,
+            })
+        );
+        // VP8X without the animation flag: a still picture.
+        let mut still = fixtures::animated_webp(300, 300, 1);
+        still[20] = 0x10;
+        assert!(!is_animation(&still));
+        assert_eq!(animation(&still), None);
+        // A chunk running past the RIFF size, and a frame past the canvas.
+        assert_eq!(animation(&bytes[..bytes.len() - 1]), None);
+        let mut shifted = fixtures::animated_webp(300, 300, 1);
+        // The first `ANMF` chunk's X offset, in units of two pixels.
+        let anmf = 12 + 18 + 14;
+        assert_eq!(&shifted[anmf..anmf + 4], b"ANMF");
+        shifted[anmf + 8] = 1;
+        assert_eq!(animation(&shifted), None);
+        assert_eq!(
+            animation(&fixtures::animated_webp(300, 300, 0)),
+            None,
+            "no frame"
+        );
+    }
+
+    /// The decoder takes a frame's picture at the size its own header says,
+    /// and compares it with the frame's only afterwards, or, behind an
+    /// alpha plane, not at all.
+    #[test]
+    fn refuses_webp_frames_whose_picture_has_another_size() {
+        let of = |pictures: &[&[u8]]| animation(&fixtures::animated_webp_of(64, 64, pictures));
+        let lossy = |width, height| fixtures::webp(width, height)[12..].to_vec();
+        let lossless = |edge: u32| {
+            let bits = (edge - 1) | ((edge - 1) << 14);
+            [&b"VP8L\x05\0\0\0\x2f"[..], &bits.to_le_bytes(), &[0]].concat()
+        };
+        let behind_alpha = |picture: &[u8]| [&b"ALPH\x01\0\0\0\0\0"[..], picture].concat();
+        assert!(of(&[&lossy(64, 64), &lossless(64), &behind_alpha(&lossy(64, 64))]).is_some());
+
+        for (what, picture) in [
+            ("a huge lossy picture", lossy(16383, 16383)),
+            ("a smaller one", lossy(64, 63)),
+            ("a huge lossless picture", lossless(16383)),
+            (
+                "a huge one behind alpha",
+                behind_alpha(&lossy(16383, 16383)),
+            ),
+            ("lossless behind alpha", behind_alpha(&lossless(64))),
+            ("alpha alone", behind_alpha(&[])),
+            ("another chunk first", b"EXIF\0\0\0\0".to_vec()),
+            ("no picture", Vec::new()),
+            ("an odd length", [&lossy(64, 64)[..], &[0]].concat()),
+        ] {
+            assert_eq!(of(&[&picture]), None, "{what}");
+            // Clients decode every frame, not only the first.
+            assert_eq!(of(&[&lossy(64, 64), &picture]), None, "{what}, second");
+        }
     }
 
     #[test]

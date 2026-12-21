@@ -6,7 +6,6 @@ import {
   STATUS_TEXT_MAX,
   cardFormOf,
   fieldMessage,
-  isUploadedAvatar,
   isUploadedBanner,
   profileCardPatch,
   profileTextLength,
@@ -17,6 +16,7 @@ import {
   validatePronouns,
   validateStatusText,
 } from "./rules.ts";
+import { animatedAvatarUrl, isUploadedAvatar } from "./avatarUrl.ts";
 import { bannerOf } from "../components/profileStyle.ts";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -64,6 +64,22 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
     expect(isUploadedBanner(`/api/avatars/${ID}/${ID}`)).toBe(false);
     expect(isUploadedAvatar(`/api/banners/${ID}/${ID}`)).toBe(false);
     expect(isUploadedBanner("https://cdn.example/banner.png")).toBe(false);
+  });
+
+  // GEL-330: the server marks an animated upload by a version-8 UUID as its
+  // file name, so its address keeps the shape v0.28 clients accept.
+  it("an animated upload is an upload whose animation has its own address", () => {
+    const animated = `/api/avatars/${ID}/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d`;
+    expect(isUploadedAvatar(animated)).toBe(true);
+    expect(animatedAvatarUrl(animated)).toBe(`${animated}/animated`);
+    for (const url of [
+      `/api/avatars/${ID}/${ID}`,
+      `${animated}?animated`,
+      `/api/banners/${ID}/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d`,
+      "https://cdn.example/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d",
+    ]) {
+      expect(animatedAvatarUrl(url)).toBeNull();
+    }
   });
 
   it("the PATCH carries only changed fields, normalised like the API", () => {

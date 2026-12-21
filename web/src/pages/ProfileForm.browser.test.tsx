@@ -11,6 +11,7 @@ import {
   uploadBanner,
 } from "../auth/session.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
+import { testGif } from "../auth/testImages.ts";
 
 /** The signed-in user as the session store holds it; writes replace it. */
 const session = vi.hoisted(() => ({
@@ -485,6 +486,94 @@ describe("profile settings", () => {
       await expect.element(pictureBlock).not.toHaveClass("is-drop-target");
       // Not taken: the browser's own handling, and the app's hint, see it.
       expect(drag(block, "drop", [file], html)).toBe(false);
+    });
+  });
+
+  // GEL-330
+  describe("an animated picture", () => {
+    const animatedDialog = page.getByRole("dialog", {
+      name: "Animiertes Profilbild",
+    });
+    const gif = (size: number) =>
+      new File([testGif({ width: size, height: size, frames: 3 })], "a.gif", {
+        type: "image/gif",
+      });
+
+    it("goes up uncropped, as it was picked, once applied", async () => {
+      vi.mocked(uploadAvatar).mockImplementation(async () => ({
+        ...ADA,
+        avatar_url: `/api/avatars/${ADA.id}/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d`,
+      }));
+      const { form } = await renderForm(ADA);
+      const file = gif(128);
+      await userEvent.upload(
+        page.getByLabelText("Avatar-Bild auswählen"),
+        file,
+      );
+      await expect
+        .element(animatedDialog)
+        .toMatchTextContent(/nicht zugeschnitten.*quadratisch/);
+      expect(cropDialog.query()).toBeNull();
+      expect(uploadAvatar).not.toHaveBeenCalled();
+
+      await animatedDialog.getByRole("button", { name: "Anwenden" }).click();
+      await expect
+        .element(form.getByText("Profilbild gespeichert."))
+        .toBeVisible();
+      expect(uploadAvatar).toHaveBeenCalledOnce();
+      const sent = vi.mocked(uploadAvatar).mock.calls[0]![0];
+      expect(new Uint8Array(await sent.arrayBuffer())).toEqual(
+        new Uint8Array(await file.arrayBuffer()),
+      );
+    });
+
+    it("names the limits outside them, and offers its first frame to crop", async () => {
+      vi.mocked(uploadAvatar).mockImplementation(async () => ADA);
+      const { form } = await renderForm(ADA);
+      await userEvent.upload(
+        page.getByLabelText("Avatar-Bild auswählen"),
+        gif(600),
+      );
+      await expect
+        .element(animatedDialog)
+        .toMatchTextContent(
+          /quadratisch.*512 × 512 Pixel, 2 MB und 200 Einzelbilder/,
+        );
+      expect(
+        animatedDialog.getByRole("button", { name: "Anwenden" }).query(),
+      ).toBeNull();
+
+      await animatedDialog
+        .getByRole("button", { name: "Erstes Bild verwenden" })
+        .click();
+      await expect.element(cropDialog).toBeVisible();
+      expect(uploadAvatar).not.toHaveBeenCalled();
+      await cropDialog.getByRole("button", { name: "Anwenden" }).click();
+      await expect
+        .element(form.getByText("Profilbild gespeichert."))
+        .toBeVisible();
+      expect(await sizeOf(vi.mocked(uploadAvatar).mock.calls[0]![0])).toEqual([
+        256, 256,
+      ]);
+    });
+
+    it("shows the API's refusal like that of any other picture", async () => {
+      vi.mocked(uploadAvatar).mockRejectedValue(
+        new ApiError(
+          "bad_request",
+          400,
+          "animated image must be square, at most 512x512 pixels, 2 MiB and 200 frames",
+        ),
+      );
+      await renderForm(ADA);
+      await userEvent.upload(
+        page.getByLabelText("Avatar-Bild auswählen"),
+        gif(128),
+      );
+      await animatedDialog.getByRole("button", { name: "Anwenden" }).click();
+      await expect
+        .element(page.getByRole("alert"))
+        .toMatchTextContent(/^Da ist etwas schiefgelaufen\./);
     });
   });
 

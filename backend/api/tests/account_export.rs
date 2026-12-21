@@ -576,6 +576,54 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     );
 }
 
+/// An animated avatar goes with its still (GEL-330): `{name}.png` and
+/// `{name}-animated.gif`, current and recent alike.
+#[sqlx::test]
+async fn the_archive_holds_both_objects_of_animated_avatars(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let ada_id = uuid(ada.user_id());
+    let gif = common::pictures::gif(64, 64, 2);
+    let mut files = Vec::new();
+    for _ in 0..2 {
+        let (status, body) = ada
+            .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let url = body["avatar_url"].as_str().unwrap();
+        let avatar = gelabber_api::avatars::UploadedAvatar::parse(url).unwrap();
+        assert!(avatar.animated(), "{url}");
+        files.push(avatar.file.to_string());
+    }
+    let earlier = &files[0];
+
+    request_parts(&mut ada, json!({})).await;
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let still = |name: &str| {
+        let bytes = entries
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} missing"));
+        image::load_from_memory(bytes)
+            .unwrap()
+            .into_rgba8()
+            .dimensions()
+    };
+    assert_eq!(still("profile/avatar.png"), (256, 256));
+    assert_eq!(
+        still(&format!("profile/recent-avatars/{earlier}.png")),
+        (256, 256)
+    );
+    assert_eq!(entries["profile/avatar-animated.gif"], gif);
+    assert_eq!(
+        entries[&format!("profile/recent-avatars/{earlier}-animated.gif")],
+        gif
+    );
+    let account = json_entry(&entries, "account.json");
+    assert_eq!(account["recent_avatars"][0]["file"], earlier.as_str());
+    assert_eq!(account["recent_avatars"][0]["animated"], true);
+}
+
 #[sqlx::test]
 async fn a_ready_export_waits_a_day_and_a_failed_one_does_not(pool: PgPool) {
     let state = without_worker(pool.clone());

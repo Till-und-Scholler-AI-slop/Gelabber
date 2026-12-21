@@ -1,5 +1,6 @@
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { animatedImage, withinAnimatedLimits } from "./animatedImage.ts";
 
 /** Edge length of uploaded avatars; shown at most at 96 CSS px (×2 for HiDPI). */
 export const AVATAR_SIZE = 256;
@@ -126,6 +127,29 @@ export async function loadImage(file: Blob): Promise<ImageBitmap> {
   } catch {
     throw new AvatarImageError("unreadable");
   }
+}
+
+/**
+ * A picked avatar file (GEL-330). A still picture is decoded for the crop
+ * dialog. An animated GIF or WebP is never cropped: it is sent as it is
+ * when it `fits` the API's limits, otherwise only its first frame can be
+ * used.
+ */
+export type PickedAvatar =
+  | { kind: "still"; image: ImageBitmap }
+  | { kind: "animated"; file: Blob; fits: boolean };
+
+/** Tells a picked avatar file apart; throws like `loadImage`. */
+export async function pickAvatar(file: Blob): Promise<PickedAvatar> {
+  if (file.size > AVATAR_INPUT_MAX) throw new AvatarImageError("too_large");
+  const animation = animatedImage(new Uint8Array(await file.arrayBuffer()));
+  if (animation)
+    return {
+      kind: "animated",
+      file,
+      fits: withinAnimatedLimits(animation, file.size),
+    };
+  return { kind: "still", image: await loadImage(file) };
 }
 
 /**

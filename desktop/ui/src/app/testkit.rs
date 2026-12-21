@@ -488,6 +488,8 @@ thread_local! {
     static QUERY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The body of the request a route answers, as sent.
     static RAW_BODY: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The `content-type` of the request a route answers.
+    static CONTENT_TYPE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The session cookie of the request a route answers.
     static SESSION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
@@ -508,6 +510,12 @@ pub fn query() -> String {
 /// [`FakeApi::start`] that takes a file (the route's `&str` is lossy).
 pub fn raw_body() -> Vec<u8> {
     RAW_BODY.with(|b| b.borrow().clone())
+}
+
+/// The `content-type` the request being answered named, for a route of
+/// [`FakeApi::start`].
+pub fn content_type() -> String {
+    CONTENT_TYPE.with(|t| t.borrow().clone())
 }
 
 fn serve(
@@ -538,6 +546,7 @@ fn serve(
         let mut length = 0;
         let mut websocket_key = None;
         let mut session = None;
+        let mut content_type = String::new();
         loop {
             let mut header = String::new();
             if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -550,6 +559,8 @@ fn serve(
             if let Some((name, value)) = header.split_once(':') {
                 if name.eq_ignore_ascii_case("content-length") {
                     length = value.trim().parse().unwrap_or(0);
+                } else if name.eq_ignore_ascii_case("content-type") {
+                    content_type = value.trim().to_owned();
                 } else if name.eq_ignore_ascii_case("sec-websocket-key") {
                     websocket_key = Some(value.trim().to_owned());
                 } else if name.eq_ignore_ascii_case("cookie") {
@@ -576,6 +587,7 @@ fn serve(
         log.lock().push(format!("{method} {path}"));
         QUERY.with(|q| *q.borrow_mut() = target.split_once('?').map_or("", |(_, q)| q).to_owned());
         SESSION.with(|s| *s.borrow_mut() = session);
+        CONTENT_TYPE.with(|t| *t.borrow_mut() = content_type);
         let reply =
             route(&method, &path, &body).unwrap_or_else(|| default(&method, &path, signed_in));
         // The route ran (a test may read what it kept); only the answer is late.

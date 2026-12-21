@@ -8,7 +8,9 @@ import {
   fallbackType,
   loadImage,
   normaliseView,
+  pickAvatar,
 } from "./avatarImage.ts";
+import { testGif, testWebp } from "./testImages.ts";
 
 // Node has no canvas: decoding and scaling are covered in the browser only.
 describe("loadImage", () => {
@@ -35,6 +37,62 @@ describe("loadImage", () => {
     );
     expect(error).toBeInstanceOf(AvatarImageError);
     expect((error as AvatarImageError).reason).toBe("unreadable");
+  });
+});
+
+// GEL-330: an animated avatar is never cropped.
+describe("pickAvatar", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps an animated picture within the limits as it was picked", async () => {
+    const decode = vi.fn();
+    vi.stubGlobal("createImageBitmap", decode);
+    for (const bytes of [
+      testGif({ width: 128, height: 128, frames: 3 }),
+      testWebp({ width: 512, height: 512, frames: 200 }),
+    ]) {
+      const file = new Blob([bytes]);
+      const picked = await pickAvatar(file);
+      expect(picked).toEqual({ kind: "animated", file, fits: true });
+      if (picked.kind === "animated") expect(picked.file).toBe(file);
+    }
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it("marks one outside the limits, for its first frame only", async () => {
+    for (const bytes of [
+      testGif({ width: 600, height: 600 }),
+      testGif({ width: 128, height: 64 }),
+      testWebp({ width: 256, height: 256, frames: 201 }),
+    ]) {
+      expect(await pickAvatar(new Blob([bytes]))).toMatchObject({
+        kind: "animated",
+        fits: false,
+      });
+    }
+    const heavy = new Blob([
+      testGif({ width: 64, height: 64 }),
+      new Uint8Array(2 * 1024 * 1024),
+    ]);
+    expect(await pickAvatar(heavy)).toMatchObject({ fits: false });
+  });
+
+  it("decodes a still picture for the crop dialog", async () => {
+    const image = { width: 1, height: 1 } as ImageBitmap;
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(() => Promise.resolve(image)),
+    );
+    expect(await pickAvatar(new Blob([testGif({ frames: 1 })]))).toEqual({
+      kind: "still",
+      image,
+    });
+  });
+
+  it("refuses absurd inputs before reading them", async () => {
+    const huge = { size: AVATAR_INPUT_MAX + 1 } as Blob;
+    const error = await pickAvatar(huge).catch((e: unknown) => e);
+    expect((error as AvatarImageError).reason).toBe("too_large");
   });
 });
 

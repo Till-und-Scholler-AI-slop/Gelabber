@@ -625,10 +625,10 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         (ImageKind::Banner, banner_url),
     ];
     for (kind, url) in images {
-        let Some(key) = url.and_then(|url| kind.owned_object_key(user_id, &url)) else {
-            continue;
-        };
-        avatars::queue_cleanup(&mut tx, &key).await?;
+        let Some(url) = url else { continue };
+        for (key, _) in kind.owned_objects(user_id, &url) {
+            avatars::queue_cleanup(&mut tx, &key).await?;
+        }
     }
     // Recent avatars (GEL-332); their rows go with the references below.
     for (recent, _) in avatars::recent::newest_first(&mut *tx, user_id).await? {

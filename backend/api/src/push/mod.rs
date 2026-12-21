@@ -809,7 +809,7 @@ async fn deliver(
         .author
         .avatar_url
         .as_deref()
-        .filter(|url| crate::avatars::parse_url(url).is_some());
+        .filter(|url| crate::avatars::UploadedAvatar::parse(url).is_some());
     let named = if targets.iter().all(|t| t.hide_content) {
         String::new()
     } else {

@@ -177,7 +177,8 @@ fn card(
 const COPY: f32 = 24.0;
 
 /// An uploaded picture on the card opens large in the image viewer
-/// (GEL-332); initials and a linked picture are not buttons.
+/// (GEL-332), an animated one as its animation (GEL-330); initials and a
+/// linked picture are not buttons.
 fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
     let Some(url) = person
         .avatar_url

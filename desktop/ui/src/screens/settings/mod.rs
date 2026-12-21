@@ -4,6 +4,7 @@
 
 pub mod about;
 pub mod advanced;
+mod animated_avatar;
 pub mod appearance;
 pub mod card;
 mod chat;

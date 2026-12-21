@@ -372,14 +372,16 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
     let cara_id = Uuid::parse_str(cara.user_id()).unwrap();
 
-    // Profile images; the first avatar, replaced, is a recent one.
+    // Profile images; the first avatar, replaced, is a recent one, and
+    // both are animated: a still and an animation each (GEL-330).
+    let gif = common::pictures::gif(64, 64, 2);
     let (status, body) = ada
-        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif.clone())
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let recent_url = body["avatar_url"].as_str().unwrap().to_owned();
     let (status, body) = ada
-        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let avatar_url = body["avatar_url"].as_str().unwrap().to_owned();
@@ -620,11 +622,20 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     gelabber_api::attachments::cleanup::delete_pending(&state, 32)
         .await
         .unwrap();
-    let avatar_key = avatar_url.trim_start_matches("/api/").to_owned();
+    let still_key = |url: &str| {
+        assert!(
+            gelabber_api::avatars::UploadedAvatar::parse(url)
+                .is_some_and(gelabber_api::avatars::UploadedAvatar::animated),
+            "{url} is not an animated avatar"
+        );
+        url.trim_start_matches("/api/").to_owned()
+    };
+    let (avatar_key, recent_key) = (still_key(&avatar_url), still_key(&recent_url));
     let banner_key = banner_url.trim_start_matches("/api/").to_owned();
-    let recent_key = recent_url.trim_start_matches("/api/").to_owned();
     for key in [
         format!("att/{sent_file}"),
+        format!("{avatar_key}/animated"),
+        format!("{recent_key}/animated"),
         avatar_key,
         banner_key,
         recent_key,

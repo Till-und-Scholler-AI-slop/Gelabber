@@ -13,6 +13,7 @@ use egui::{
 };
 use parking_lot::Mutex;
 
+use super::animated_avatar::{Animated, AnimatedDialog, Answer};
 use crate::icons::{self, Icon};
 use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
@@ -1346,12 +1347,20 @@ pub enum ImageFile {
 /// The upload's body and type, or the message for the form.
 pub type Prepared = crate::task::Pending<Result<(Vec<u8>, &'static str), String>>;
 
-/// The picture for the crop dialog, or the message for the form.
-pub type Loading = crate::task::Pending<Result<Picture, String>>;
+/// A picked image, read: its first frame upright for the crop dialog, and
+/// what it can become as an animated avatar (GEL-330).
+pub struct Loaded {
+    picture: Picture,
+    animated: Option<Animated>,
+}
 
-/// Off the UI thread: read (the size first), decode, turn upright by its
-/// EXIF orientation and make the dialog's preview. A file too large or
-/// unreadable ends in the web's two messages and never reaches the dialog.
+/// The picture for the crop dialog, or the message for the form.
+pub type Loading = crate::task::Pending<Result<Loaded, String>>;
+
+/// Off the UI thread: read (the size first), check an animation's headers,
+/// decode, turn upright by its EXIF orientation and make the dialog's
+/// preview. A file too large or unreadable ends in the web's two messages
+/// and never reaches the dialog.
 pub fn load(ctx: &egui::Context, file: ImageFile) -> Loading {
     let textures = ctx.clone();
     crate::task::Pending::thread(
@@ -1364,6 +1373,7 @@ pub fn load(ctx: &egui::Context, file: ImageFile) -> Loading {
             if bytes.len() as u64 > MAX_IMAGE_BYTES {
                 return Err(too_large());
             }
+            let animated = Animated::of(&bytes);
             let full = decode(&bytes)?;
             let small = if full.width().max(full.height()) > PREVIEW_SIDE {
                 full.resize(
@@ -1384,9 +1394,12 @@ pub fn load(ctx: &egui::Context, file: ImageFile) -> Loading {
                 pixels,
                 egui::TextureOptions::LINEAR,
             );
-            Ok(Picture {
-                full: Arc::new(full),
-                preview,
+            Ok(Loaded {
+                picture: Picture {
+                    full: Arc::new(full),
+                    preview,
+                },
+                animated,
             })
         },
         || Err(unreadable()),
@@ -1469,10 +1482,13 @@ pub fn dropped_image_on_page(ctx: &egui::Context) -> Option<ImageFile> {
 }
 
 /// A picture's way from the file chooser or a drop to its upload: picked,
-/// loaded, cropped in the dialog, rendered. Nothing is written before
-/// "Anwenden".
+/// loaded, cropped in the dialog, rendered. An animated avatar skips the
+/// crop when it fits (GEL-330). Nothing is written before "Anwenden" or
+/// "Hochladen".
 pub struct ImageFlow {
     target: CropTarget,
+    /// An animated picture uploads as it is.
+    animated: bool,
     step: Step,
 }
 
@@ -1480,6 +1496,7 @@ enum Step {
     Picking(Picked),
     Loading(Loading),
     Cropping(CropDialog),
+    Animated(AnimatedDialog),
     Preparing(Prepared),
 }
 
@@ -1498,6 +1515,7 @@ impl ImageFlow {
     pub fn pick(ctx: &egui::Context, title: &str, target: CropTarget) -> Self {
         Self {
             target,
+            animated: false,
             step: Step::Picking(pick_file(ctx, title, &IMAGE_FILTER)),
         }
     }
@@ -1506,8 +1524,16 @@ impl ImageFlow {
     pub fn open(ctx: &egui::Context, file: ImageFile, target: CropTarget) -> Self {
         Self {
             target,
+            animated: false,
             step: Step::Loading(load(ctx, file)),
         }
+    }
+
+    /// An animated GIF or WebP uploads as it is when it fits, else its
+    /// first frame is offered to the crop (the avatar, GEL-330).
+    pub fn animated(mut self, animated: bool) -> Self {
+        self.animated = animated;
+        self
     }
 
     /// Applied, and the body is being rendered.
@@ -1518,8 +1544,14 @@ impl ImageFlow {
     /// This frame's part: takes what a worker finished and shows the
     /// dialog. The flow is `None` once it ended (cancelled, failed, ready).
     pub fn step(self, ctx: &egui::Context) -> (Option<Self>, Option<ImageEvent>) {
-        let target = self.target;
-        let next = |step| Some(Self { target, step });
+        let (target, animated) = (self.target, self.animated);
+        let next = |step| {
+            Some(Self {
+                target,
+                animated,
+                step,
+            })
+        };
         match self.step {
             Step::Picking(slot) => {
                 let picked = slot.lock().take();
@@ -1534,8 +1566,38 @@ impl ImageFlow {
             }
             Step::Loading(loading) => match loading.take() {
                 None => (next(Step::Loading(loading)), None),
-                Some(Ok(picture)) => (next(Step::Cropping(CropDialog::new(target, picture))), None),
+                Some(Ok(Loaded {
+                    picture,
+                    animated: Some(kind),
+                })) if animated => (
+                    next(Step::Animated(AnimatedDialog {
+                        picture,
+                        animated: kind,
+                    })),
+                    None,
+                ),
+                Some(Ok(Loaded { picture, .. })) => {
+                    (next(Step::Cropping(CropDialog::new(target, picture))), None)
+                }
                 Some(Err(message)) => (None, Some(ImageEvent::Failed(message))),
+            },
+            Step::Animated(dialog) => match dialog.show(ctx) {
+                None => (next(Step::Animated(dialog)), None),
+                Some(Answer::Cancel) => (None, None),
+                Some(Answer::Go) => match dialog.animated {
+                    Animated::Fits(data, kind) => (
+                        next(Step::Preparing(crate::task::Pending::thread(
+                            ctx,
+                            move || Ok((data, kind)),
+                            || Err(unreadable()),
+                        ))),
+                        Some(ImageEvent::Applied),
+                    ),
+                    Animated::Outside => (
+                        next(Step::Cropping(CropDialog::new(target, dialog.picture))),
+                        None,
+                    ),
+                },
             },
             Step::Cropping(mut dialog) => match dialog.show(ctx) {
                 None => (next(Step::Cropping(dialog)), None),
@@ -1945,7 +2007,9 @@ mod tests {
         let ctx = egui::Context::default();
         // Red on the left third, blue on the rest.
         let img = image::RgbaImage::from_fn(300, 100, |x, _| if x < 100 { RED } else { BLUE });
-        let picture = answer(load(&ctx, ImageFile::Bytes(png(img)))).expect("loaded");
+        let picture = answer(load(&ctx, ImageFile::Bytes(png(img))))
+            .expect("loaded")
+            .picture;
         let left = CropRect {
             x: 0.0,
             y: 0.0,
@@ -1963,7 +2027,9 @@ mod tests {
         );
 
         let clear = image::RgbaImage::from_pixel(30, 10, image::Rgba([1, 2, 3, 128]));
-        let picture = answer(load(&ctx, ImageFile::Bytes(png(clear)))).expect("loaded");
+        let picture = answer(load(&ctx, ImageFile::Bytes(png(clear))))
+            .expect("loaded")
+            .picture;
         let all = crate::widgets::crop::crop_rect(
             (30.0, 10.0),
             CropTarget::BANNER,
@@ -1993,7 +2059,9 @@ mod tests {
             .save(&small)
             .unwrap();
         let ctx = egui::Context::default();
-        let picture = answer(load(&ctx, ImageFile::Path(small))).expect("loaded");
+        let picture = answer(load(&ctx, ImageFile::Path(small)))
+            .expect("loaded")
+            .picture;
         assert_eq!((picture.full.width(), picture.full.height()), (30, 10));
         assert_eq!(picture.preview.resolution(), [30, 10]);
         assert_eq!(
@@ -2013,7 +2081,9 @@ mod tests {
     fn the_preview_is_small_and_the_source_whole() {
         let ctx = egui::Context::default();
         let img = image::RgbaImage::from_pixel(3000, 1500, RED);
-        let picture = answer(load(&ctx, ImageFile::Bytes(png(img)))).expect("loaded");
+        let picture = answer(load(&ctx, ImageFile::Bytes(png(img))))
+            .expect("loaded")
+            .picture;
         assert_eq!(picture.preview.resolution(), [1024, 512]);
         assert_eq!((picture.full.width(), picture.full.height()), (3000, 1500));
     }
@@ -2042,7 +2112,9 @@ mod tests {
         image::ImageEncoder::set_exif_metadata(&mut encoder, exif.to_vec()).unwrap();
         encoder.encode_image(&img).unwrap();
         let ctx = egui::Context::default();
-        let picture = answer(load(&ctx, ImageFile::Bytes(jpeg.into_inner()))).expect("loaded");
+        let picture = answer(load(&ctx, ImageFile::Bytes(jpeg.into_inner())))
+            .expect("loaded")
+            .picture;
         assert_eq!((picture.full.width(), picture.full.height()), (16, 32));
         let upright = picture.full.to_rgb8();
         assert!(
