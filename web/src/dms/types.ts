@@ -8,6 +8,9 @@ export type DmPeer = {
   /** The account was deleted (GEL-291): the DM stays readable and takes
    * nothing new. Absent otherwise. */
   deleted?: boolean;
+  /** Their status text from the profile card (GEL-279). Absent when none
+   *  is set, when the viewer blocks the peer and for a deleted account. */
+  status_text?: string;
 };
 
 /** A 1:1 DM as the signed-in user sees it. `peer` is the other person. */
@@ -21,6 +24,26 @@ export type DirectMessage = {
   /** The signed-in user blocks the peer (#565): unblock to write. A peer
    *  who blocks the signed-in user is not told (#619): nothing marks it. */
   blocked?: boolean;
+  /** The newest message the viewer can read here (GEL-279), absent when
+   *  there is none. The list is ordered by its `created_at`, newest first. */
+  last_message?: LastMessage;
+};
+
+/** What a message is besides its text. One that is several is the first
+ *  of: system, poll, voice, gif, image, file, forward, text. */
+export type LastMessageKind =
+  "system" | "poll" | "voice" | "gif" | "image" | "file" | "forward" | "text";
+
+/** A conversation's newest message, as its row in the list shows it. */
+export type LastMessage = {
+  id: string;
+  author_id: string;
+  /** One line, cut like a reply's excerpt (`replyExcerpt`): inline marks
+   *  and tokens kept, spoilers masked. Empty for a file, a GIF or a voice
+   *  message alone; a poll's question; a line of the server in plain text. */
+  excerpt: string;
+  kind: LastMessageKind;
+  created_at: string;
 };
 
 /**

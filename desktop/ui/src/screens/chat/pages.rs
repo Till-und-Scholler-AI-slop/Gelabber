@@ -222,7 +222,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             limited: false,
             request: dm.request.is_some().then(|| dm.clone()),
             closed: if dm.blocked {
-                Some(Closed::Blocked(dm.clone()))
+                Some(Closed::Blocked(Box::new(dm.clone())))
             } else if dm.peer.deleted {
                 Some(Closed::PeerDeleted)
             } else {

@@ -26,15 +26,20 @@ pub fn unread_label(badge: gelabber_client::Badge) -> Option<String> {
 }
 
 /// The crossed bell of a muted row, or of a channel whose own level is
-/// "Nichts" (GEL-195), ending at `right`: `tip` shows on hover and while
-/// the row has keyboard focus, and is the row's description. It is no Tab
-/// stop of its own. Returns its left edge.
-pub fn row_bell(ui: &Ui, painter: &Painter, row: &Response, tip: &str, right: f32) -> f32 {
+/// "Nichts" (GEL-195), ending at `right` on the line centred on
+/// `center_y`: `tip` shows on hover and while the row has keyboard focus,
+/// and is the row's description. It is no Tab stop of its own. Returns its
+/// left edge.
+pub fn row_bell(
+    ui: &Ui,
+    painter: &Painter,
+    row: &Response,
+    tip: &str,
+    right: f32,
+    center_y: f32,
+) -> f32 {
     let theme = Theme::of(ui.ctx());
-    let rect = Rect::from_min_size(
-        pos2(right - 14.0, row.rect.center().y - 7.0),
-        Vec2::splat(14.0),
-    );
+    let rect = Rect::from_min_size(pos2(right - 14.0, center_y - 7.0), Vec2::splat(14.0));
     icons::paint(painter, Icon::BellOff, rect.min, 14.0, theme.c.muted);
     let mark = ui.interact(rect, row.id.with("bell"), Sense::hover());
     if row.has_focus() && keyboard_focus(ui.ctx()) {

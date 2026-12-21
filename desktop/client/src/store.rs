@@ -5,6 +5,7 @@
 mod active_calls;
 mod arrivals;
 mod badges;
+mod dm_list;
 mod history;
 mod live;
 mod live_previews;
@@ -19,7 +20,7 @@ mod voice;
 
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
-pub use history::{ChannelMessages, excerpt};
+pub use history::{ChannelMessages, excerpt, plain_excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
 pub(crate) use live_previews::LiveKey;
 pub use live_previews::{LivePicture, PREVIEW_KEPT};

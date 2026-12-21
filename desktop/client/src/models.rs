@@ -1788,6 +1788,76 @@ pub struct DirectMessage {
     /// blocks the user is not told (#619): nothing marks it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
+    /// The newest message the user can read here (GEL-279), as they read
+    /// it; the server lists the DMs newest first by it. Absent before the
+    /// first message, and from a v0.27 server (remove in v0.29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<LastMessage>,
+}
+
+/// A DM's newest message in the list (GEL-279).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastMessage {
+    pub id: Uuid,
+    pub author_id: Uuid,
+    /// One line cut like a reply's excerpt ([`crate::store::excerpt`]),
+    /// tokens and inline marks kept; plain text for a poll (its question)
+    /// and a line of the server's. Empty for a message without text.
+    pub excerpt: String,
+    pub kind: LastMessageKind,
+    pub created_at: Timestamp,
+}
+
+/// What a message is besides its text, most specific first: the list
+/// names it where the excerpt is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LastMessageKind {
+    Text,
+    Image,
+    File,
+    Gif,
+    Voice,
+    Poll,
+    Forward,
+    System,
+}
+
+impl LastMessage {
+    /// The entry for `message` as this reader received it, with the kind
+    /// and excerpt the server would give it.
+    pub fn of(message: &Message) -> Self {
+        let files = &message.attachments;
+        let kind = if message.system.is_some() {
+            LastMessageKind::System
+        } else if message.poll.is_some() {
+            LastMessageKind::Poll
+        } else if files.iter().any(|a| a.voice.is_some()) {
+            LastMessageKind::Voice
+        } else if message.gif.is_some() {
+            LastMessageKind::Gif
+        } else if files.iter().any(|a| a.content_type.starts_with("image/")) {
+            LastMessageKind::Image
+        } else if !files.is_empty() {
+            LastMessageKind::File
+        } else if message.forward.is_some() {
+            LastMessageKind::Forward
+        } else {
+            LastMessageKind::Text
+        };
+        let excerpt = if message.is_plain() {
+            crate::store::plain_excerpt(&message.content)
+        } else {
+            crate::store::excerpt(&message.content)
+        };
+        Self {
+            id: message.id,
+            author_id: message.author.id,
+            excerpt,
+            kind,
+            created_at: message.created_at,
+        }
+    }
 }
 
 /// How many messages a request may carry until it is accepted: the API's
@@ -1899,6 +1969,11 @@ pub struct Peer {
     /// [`deleted_name`]. Writing into the DM answers `peer_deleted`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// The peer's status text (GEL-279). Absent when none is set, when the
+    /// user blocks the peer, for a deleted account, and from a v0.27
+    /// server (remove in v0.29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
 }
 
 impl Peer {
@@ -5043,5 +5118,35 @@ mod tests {
             &format!("<:fest:{id}>")
         ));
         assert!(!same_reaction(&format!("<:party:{id}>"), "\u{1f389}"));
+    }
+
+    /// GEL-279: a DM names its last message and the peer's status; a v0.27
+    /// server names neither, and the DM still reads (remove in v0.29).
+    #[test]
+    fn a_dm_names_its_last_message_and_the_peers_status() {
+        let with = serde_json::json!({
+            "id": "00000000-0000-4000-8000-0000000000d1", "kind": "dm",
+            "created_at": "2026-01-01T00:00:00Z",
+            "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas",
+                     "avatar_url": null, "status_text": "im Urlaub"},
+            "last_message": {
+                "id": "00000000-0000-4000-8000-0000000000e1",
+                "author_id": "00000000-0000-4000-8000-00000000007c",
+                "excerpt": "", "kind": "voice", "created_at": "2026-01-02T10:00:00Z"
+            }
+        });
+        let dm: DirectMessage = serde_json::from_value(with.clone()).unwrap();
+        assert_eq!(dm.peer.status_text.as_deref(), Some("im Urlaub"));
+        let last = dm.last_message.as_ref().unwrap();
+        assert_eq!(last.kind, LastMessageKind::Voice);
+        assert_eq!(serde_json::to_value(&dm).unwrap(), with);
+        let mut without = with;
+        without.as_object_mut().unwrap().remove("last_message");
+        without["peer"]
+            .as_object_mut()
+            .unwrap()
+            .remove("status_text");
+        let dm: DirectMessage = serde_json::from_value(without.clone()).unwrap();
+        assert_eq!((dm.last_message, dm.peer.status_text), (None, None));
     }
 }

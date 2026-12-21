@@ -102,6 +102,9 @@ crate::strings! {
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
     appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
         | "Also follows your device’s setting.";
+    appearance_dm_preview = "Nachrichtenvorschau in der DM-Liste" | "Message preview in the DM list";
+    appearance_dm_preview_hint = "Ohne sie zeigt die Liste unter dem Namen den Status der Person."
+        | "Without it the list shows the person’s status under their name.";
 
     chat_writing = "Beim Schreiben" | "While writing";
     chat_emoticons = "Emoticons wie :) in Emojis umwandeln" | "Convert emoticons like :) to emoji";

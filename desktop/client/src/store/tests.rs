@@ -1773,9 +1773,11 @@ fn the_rail_shows_unread_dms_newest_first() {
             name: format!("peer {channel}"),
             avatar_url: None,
             deleted: false,
+            status_text: None,
         },
         request: None,
         blocked: false,
+        last_message: None,
     };
     let mut s = State {
         dms: (1..=7).map(dm).collect(),

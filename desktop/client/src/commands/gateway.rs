@@ -109,7 +109,14 @@ impl Client {
                 self.flush_outbox();
             }
             GatewayEvent::Event(event) => {
-                let (removed, created, closed) = self.write(|s| {
+                // A v0.27 server lists no last messages; its rows show none
+                // (remove in v0.29).
+                let lists_last = self
+                    .http()
+                    .server_version()
+                    .is_none_or(|v| crate::version::at_least(&v, 0, 28));
+                let (removed, created, closed, reread_dms) = self.write(|s| {
+                    let reread_dms = lists_last && s.patch_dm_list(&event);
                     // The channel on screen was deleted (GEL-278); one the
                     // user lost access to is not.
                     let closed = event
@@ -125,8 +132,18 @@ impl Client {
                         // Someone blocked raises nothing, not even a
                         // mention (#565), nor does a line of the server's.
                         .filter(|m| !s.blocks_user(m.author.id) && m.system.is_none());
-                    (removed, created, closed)
+                    (removed, created, closed, reread_dms)
                 });
+                if reread_dms {
+                    self.run(
+                        "dms_last_message",
+                        {
+                            let this = self.clone();
+                            async move { this.read_dms().await }
+                        },
+                        |s, (read, list)| s.show_dms(read, list),
+                    );
+                }
                 if let Some((server, banned)) = removed {
                     self.removed_from(server, banned);
                 } else if event.is_access_change() {
