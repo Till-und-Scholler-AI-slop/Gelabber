@@ -77,7 +77,8 @@ async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
         res.body,
         json!({
             "registration": "open", "mail": false, "mail_failing": false,
-            "open_reports": 0, "open_feedback": 0, "report_mail": true, "warnings": [],
+            "open_reports": 0, "open_feedback": 0, "report_mail": true,
+            "profile_badge": false, "warnings": [],
         })
     );
 
@@ -122,7 +123,8 @@ async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
         res.body,
         json!({
             "registration": "invitation", "mail": false, "mail_failing": false,
-            "open_reports": 1, "open_feedback": 0, "report_mail": true, "warnings": [],
+            "open_reports": 1, "open_feedback": 0, "report_mail": true,
+            "profile_badge": false, "warnings": [],
         })
     );
     // The bootstrap writes no audit row.
@@ -3553,7 +3555,10 @@ async fn an_operator_turns_report_mails_off_and_on(pool: PgPool) {
 
     let res = set_report_mail(&mut lena, json!({ "report_mail": false })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "report_mail": false }));
+    assert_eq!(
+        res.body,
+        json!({ "report_mail": false, "profile_badge": false })
+    );
     let res = lena.send(Method::GET, "/api/operator", None).await;
     assert_eq!(res.body["report_mail"], false, "{}", res.body);
 
@@ -3574,7 +3579,10 @@ async fn an_operator_turns_report_mails_off_and_on(pool: PgPool) {
 
     let res = set_report_mail(&mut lena, json!({ "report_mail": true })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "report_mail": true }));
+    assert_eq!(
+        res.body,
+        json!({ "report_mail": true, "profile_badge": false })
+    );
     let res = lena.send(Method::GET, "/api/operator", None).await;
     assert_eq!(res.body["report_mail"], true, "{}", res.body);
 }

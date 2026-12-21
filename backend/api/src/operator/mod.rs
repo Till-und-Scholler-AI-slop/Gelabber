@@ -15,6 +15,7 @@ pub mod invitations;
 pub mod measure;
 pub mod messages;
 pub mod notice;
+pub mod preferences;
 pub mod report_mail;
 pub mod report_notices;
 pub mod reports;
@@ -44,7 +45,7 @@ pub fn router() -> Router<AppState> {
         .merge(invitations::router())
         .merge(messages::router())
         .merge(notice::router())
-        .merge(report_mail::router())
+        .merge(preferences::router())
         .merge(servers::router())
         .merge(reports::router())
         .merge(report_notices::router())
@@ -64,8 +65,8 @@ pub struct Overview {
     pub open_reports: i64,
     /// Feedback entries that are open (#542); pending ones are not.
     pub open_feedback: i64,
-    /// This operator gets report mails ([`report_mail`]).
-    pub report_mail: bool,
+    #[serde(flatten)]
+    pub preferences: preferences::Preferences,
     /// What the API warned about at start (GEL-172).
     pub warnings: Arc<[StartupWarning]>,
 }
@@ -85,7 +86,7 @@ async fn overview(State(state): State<AppState>, op: Operator) -> Result<Json<Ov
         mail_failing: state.mail.as_ref().is_some_and(|mail| mail.last_failed()),
         open_reports,
         open_feedback,
-        report_mail: report_mail::wanted(&state, op.user.id).await?,
+        preferences: preferences::of(&state, op.user.id).await?,
         warnings: state.startup_warnings.clone(),
     }))
 }

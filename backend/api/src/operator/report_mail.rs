@@ -8,24 +8,21 @@
 //! every [`SWEEP_EVERY`]; any API process may run it, because claiming the
 //! stamp is one statement that only one of them wins.
 //!
-//! `PATCH /api/operator/preferences` turns the mails off and on for the
-//! calling operator. Turning them on starts a fresh window, so nobody gets a
-//! mail about the reports of the months they were off.
+//! `PATCH /api/operator/preferences` ([`super::preferences`]) turns the mails
+//! off and on for the calling operator. Turning them on starts a fresh
+//! window, so nobody gets a mail about the reports of the months they were
+//! off.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::response::Json;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use super::access::{Operator, operator_accounts};
+use super::access::operator_accounts;
 use crate::auth;
-use crate::error::{ApiError, FieldErrors};
-use crate::json::Body;
+use crate::error::ApiError;
 use crate::limits::{self, MailBudget};
 use crate::mail::Mail;
 use crate::state::{AppState, Worker};
@@ -34,60 +31,6 @@ use crate::state::{AppState, Worker};
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// At most one report mail per operator in this many minutes.
 const WINDOW_MINUTES: i32 = 15;
-
-pub fn router() -> axum::Router<AppState> {
-    axum::Router::new().route(
-        "/api/operator/preferences",
-        axum::routing::patch(preferences),
-    )
-}
-
-/// Whether `user_id` gets report mails; without a row, yes.
-pub async fn wanted(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
-    let wanted: Option<bool> =
-        sqlx::query_scalar("SELECT report_mail FROM operator_preferences WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    Ok(wanted.unwrap_or(true))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PreferencesBody {
-    // A value, so that a missing or wrong one is a field error.
-    #[serde(default)]
-    report_mail: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Preferences {
-    pub report_mail: bool,
-}
-
-/// `PATCH /api/operator/preferences` with `{"report_mail": bool}`.
-async fn preferences(
-    State(state): State<AppState>,
-    op: Operator,
-    Body(body): Body<PreferencesBody>,
-) -> Result<Json<Preferences>, ApiError> {
-    let report_mail = body
-        .report_mail
-        .as_ref()
-        .and_then(serde_json::Value::as_bool)
-        .ok_or_else(|| ApiError::Validation(FieldErrors::from([("report_mail", "invalid")])))?;
-    let report_mail: bool = sqlx::query_scalar(
-        "INSERT INTO operator_preferences AS p (user_id, report_mail) VALUES ($1, $2) \
-         ON CONFLICT (user_id) DO UPDATE SET report_mail = EXCLUDED.report_mail, \
-             report_mail_at = CASE WHEN EXCLUDED.report_mail AND NOT p.report_mail \
-                 THEN now() ELSE p.report_mail_at END \
-         RETURNING report_mail",
-    )
-    .bind(op.user.id)
-    .bind(report_mail)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(Json(Preferences { report_mail }))
-}
 
 /// A report was filed: sends the mails now due, after the response.
 pub fn report_filed(state: &AppState) {

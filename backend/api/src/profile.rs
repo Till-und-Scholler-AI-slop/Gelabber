@@ -1,7 +1,8 @@
 //! `/api/me`: read and edit the signed-in user's own profile (names,
 //! avatar, profile card). `/api/users/{id}`: someone else's profile card,
 //! with whether the viewer may write them or ask them to be friends
-//! (GEL-320) and what the two share (GEL-102, `crate::mutual`).
+//! (GEL-320), what the two share (GEL-102, `crate::mutual`) and the
+//! operator badge (GEL-106).
 
 use axum::Router;
 use axum::extract::State;
@@ -20,6 +21,7 @@ use crate::gateway::protocol::UserFrame;
 use crate::i18n::Locale;
 use crate::json::Body;
 use crate::mutual::{self, Mutual};
+use crate::operator;
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -180,6 +182,9 @@ pub struct ProfileView {
     pub can_friend: bool,
     #[serde(flatten)]
     pub mutual: Mutual,
+    /// The operator badge (GEL-106, `operator::preferences::shows_badge`);
+    /// `false` where the viewer reads the card reduced.
+    pub operator: bool,
 }
 
 /// Visible to the person themselves, members of a shared server, DM peers
@@ -192,6 +197,7 @@ async fn profile_of(
     let seen = user::public_profile(&state.db, viewer.id, target)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let operator = seen.whole && operator::preferences::shows_badge(&state, target).await?;
     let mut conn = state.db.acquire().await?;
     let mutual = if seen.whole && viewer.id != target {
         mutual::between(&mut conn, viewer.id, target).await?
@@ -201,6 +207,7 @@ async fn profile_of(
     Ok(Json(ProfileView {
         profile: seen.profile,
         mutual,
+        operator,
         can_message: crate::dms::can_message(&mut conn, viewer.id, target).await?,
         can_friend: crate::friends::can_friend(&mut conn, viewer.id, target).await?,
     }))
