@@ -1953,25 +1953,35 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   border: 2px solid var(--lr-bg);
   border-radius: 50%;
 }
+/* Each presence has a shape of its own as well as a colour (GEL-111), as
+   the desktop app draws them (desktop/ui/src/widgets/avatar.rs). Sizes are
+   of the dot inside its ring; the cut-outs take the surface colour. */
 .gel-presence-o {
   background: var(--lr-online);
 }
+/* Away: a crescent. A circle of 3/8 the dot's width, centred a quarter in
+   from its top left, cuts it out. */
 .gel-presence-i {
-  background: var(--lr-warning);
+  background:
+    radial-gradient(
+      circle closest-side at 25% 25%,
+      var(--lr-bg) 150%,
+      transparent 150%
+    ),
+    var(--lr-warning);
 }
-.gel-presence-x {
-  background: var(--lr-muted);
-}
-/* Do not disturb (#590): red with a white bar, told apart by shape too. */
+/* Do not disturb (#590): red with a bar 56 % wide and 24 % tall. */
 .gel-presence-d {
   background:
     linear-gradient(var(--lr-bg), var(--lr-bg)) center / 56% 24% no-repeat,
     var(--lr-danger);
 }
-/* Your own avatar while invisible: a hollow ring, not offline grey. */
+/* Offline, and your own avatar while invisible: a hollow ring, the hole
+   half the dot's width. */
+.gel-presence-x,
 .gel-presence-v {
   background:
-    radial-gradient(circle, var(--lr-bg) 0 38%, transparent 39%),
+    radial-gradient(circle closest-side, var(--lr-bg) 50%, transparent 50%),
     var(--lr-muted);
 }
 /* Avatar decorations (profile card). Drawn around the avatar in the

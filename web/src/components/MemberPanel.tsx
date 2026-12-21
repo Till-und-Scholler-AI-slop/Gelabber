@@ -26,11 +26,7 @@ import {
 } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
 import { showsMuted } from "../voice/voiceStore.ts";
-import {
-  presenceOf,
-  usePresenceStore,
-  type PresenceGroup,
-} from "../ws/live.ts";
+import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { ClockIcon, CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
   groupMembers,
@@ -336,7 +332,6 @@ function MemberList({
               ) : (
                 <MemberRow
                   listed={row.member}
-                  presence={row.presence}
                   server={server}
                   me={me}
                   meUser={meUser}
@@ -377,7 +372,6 @@ function memberRowClass(row: MemberListRow<Member>): string {
 
 function MemberRow({
   listed,
-  presence,
   server,
   me,
   meUser,
@@ -390,7 +384,6 @@ function MemberRow({
   onOpenProfile,
 }: {
   listed: Member;
-  presence: PresenceGroup;
   server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
@@ -409,6 +402,11 @@ function MemberRow({
   const ts = useT(serversCatalog);
   const serverId = server.id;
   const self = listed.user_id === me;
+  // The member's own presence, not the group's: do not disturb is in
+  // "Online" and still shows its dot.
+  const status = usePresenceStore((state) =>
+    presenceOf(state.byServer, serverId, listed.user_id),
+  );
   // Only moderators get others' ends, and everyone their own (GEL-113).
   const timeout = useActiveTimeout(listed.timeout_until);
   const timeoutMark = timeout
@@ -465,7 +463,7 @@ function MemberRow({
           id={member.user_id}
           name={member.name}
           url={member.avatar_url}
-          status={presence}
+          status={status}
           size="md"
           className="member-presence-avatar"
           decoration={member.avatar_decoration}
@@ -474,7 +472,7 @@ function MemberRow({
         <span className="member-description">
           <strong>
             <StyledName
-              style={nameStyle(member, server, { offline: presence === "x" })}
+              style={nameStyle(member, server, { offline: status === "x" })}
             >
               {name}
             </StyledName>
