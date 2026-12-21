@@ -50,7 +50,11 @@ import { Avatar } from "./Avatar.tsx";
 import { useUserId } from "../auth/scope.ts";
 import { lostCallDiagnosable } from "../voice/media.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
-import { sharesSourceAudio, useMediaSettings } from "../voice/settings.ts";
+import {
+  sharesSourceAudio,
+  useCallShortcut,
+  useMediaSettings,
+} from "../voice/settings.ts";
 import { stopLocalSourceAudio } from "../voice/localSourceAudio.ts";
 import {
   CARRIES_CALL,
@@ -629,7 +633,8 @@ function CallPeople({
 
 function LeaveButton() {
   const t = useT(texts);
-  const tip = useTooltip({ label: t("call.leave") });
+  const keys = useCallShortcut("leave");
+  const tip = useTooltip({ label: t("call.leave"), detail: keys?.text });
   return (
     <>
       <button
@@ -637,6 +642,7 @@ function LeaveButton() {
         type="button"
         onClick={() => leaveVoice()}
         aria-label={t("call.leave")}
+        aria-keyshortcuts={keys?.aria}
         className="voice-control voice-control-compact voice-control-leave"
       >
         <HangUpIcon size={18} />

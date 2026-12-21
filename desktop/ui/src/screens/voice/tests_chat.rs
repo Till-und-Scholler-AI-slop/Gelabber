@@ -426,9 +426,9 @@ fn a_live_outside_the_call_keeps_the_stage_narrow() {
     assert_eq!(members.right(), 1280.0 - 248.0 - 744.0 + STAGE_MIN - 12.0);
 }
 
-/// Design review F2 and F7: where the chat takes the stage's place even
-/// without the member list, it names the channel and keeps the list's
-/// button.
+/// Design review F2 and F7: where the chat takes the stage's place, it
+/// names the channel and keeps the list's button. A narrow window has no
+/// column for the list (GEL-259): the button shows it over the page.
 #[test]
 fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() {
     let _config = TempConfig::new("voice-chat-panel-members");
@@ -466,14 +466,14 @@ fn the_chat_over_the_stage_names_the_channel_and_keeps_the_member_list_button() 
     });
     assert!(chat_open(&harness));
     let close = harness.get_by_label("Chat schließen").rect();
-    let members = harness.get_by_label("Mitgliederliste ausblenden").rect();
+    let members = harness.get_by_label("Mitgliederliste einblenden").rect();
     assert!(close.right() < members.left());
-    click(&mut harness, "Mitgliederliste ausblenden");
-    wait_for(&mut harness, "the list folded", |h| {
-        h.query_by_label("Mitgliederliste einblenden").is_some()
+    click(&mut harness, "Mitgliederliste einblenden");
+    wait_for(&mut harness, "the list over the page", |h| {
+        h.query_by_label("Mitgliederliste ausblenden").is_some()
     });
     wait_until_idle(&mut harness);
-    // A page of 712 still has no room for both: the chat stays.
+    // The page keeps its width under the list: the chat stays.
     assert!(chat_open(&harness));
 }
 
@@ -688,11 +688,11 @@ fn path(harness: &mut H) -> String {
         .path()
 }
 
-/// The narrow window (a page of 464) with the chat over the stage of
-/// "Wohnzimmer".
+/// The narrow window (a page of 532: up to 1130 the member list takes no
+/// column, GEL-259) with the chat over the stage of "Wohnzimmer".
 fn narrow_with_the_chat_open(api: &FakeApi) -> H {
     let mut harness = open(api);
-    harness.set_size(egui::vec2(1000.0, 800.0));
+    harness.set_size(egui::vec2(820.0, 800.0));
     harness.run_steps(2);
     press_button(&mut harness);
     wait_for(&mut harness, "the chat", chat_open);

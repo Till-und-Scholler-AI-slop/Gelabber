@@ -13,6 +13,7 @@ import { ReactionNoticeSetting } from "../components/ReactionNoticeSetting.tsx";
 import { InstallApp } from "../pwa/InstallApp.tsx";
 import { ThemesPanel } from "../theme/ThemesPanel.tsx";
 import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
+import { ShortcutSettings } from "../voice/ShortcutSettings.tsx";
 import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
 import { AboutArea } from "./AboutArea.tsx";
 import { AdvancedArea } from "./AdvancedArea.tsx";
@@ -48,6 +49,8 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
       );
     case "video":
       return <MediaSettingsForm key={area} section={area} />;
+    case "shortcuts":
+      return <ShortcutSettings />;
     case "notifications":
       return (
         <>

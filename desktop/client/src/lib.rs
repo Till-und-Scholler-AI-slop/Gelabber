@@ -10,6 +10,7 @@ pub mod device_sign_in;
 mod friends;
 pub mod gateway;
 pub mod http;
+pub mod media_cache;
 pub mod models;
 pub mod network;
 pub mod oidc;
@@ -35,7 +36,8 @@ pub use device_sign_in::{
 };
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
-pub use http::{ApiError, Download, DownloadError, Http, LimitScope, error_message};
+pub use http::{ApiError, Download, DownloadError, Http, LimitScope, Progress, error_message};
+pub use media_cache::{FetchError, MediaCache};
 pub use models::*;
 pub use network::NetworkFault;
 pub use preview::{Preview, preview_detail};
@@ -138,6 +140,8 @@ struct Inner {
     /// Stars reach the server in the order they were set.
     star_turn: tokio::sync::Mutex<()>,
     frame_tap: RwLock<Option<FrameTap>>,
+    /// Attachments fetched to disk to open or play (GEL-271).
+    media: MediaCache,
     /// The flush of the sends that wait for the connection.
     outbox: Mutex<outbox::Outbox>,
 }
@@ -206,6 +210,7 @@ impl Client {
                 star_change: AtomicU64::new(0),
                 star_turn: Default::default(),
                 frame_tap: RwLock::new(None),
+                media: MediaCache::default(),
                 outbox: Mutex::new(outbox::Outbox::default()),
             }),
         };
@@ -250,20 +255,17 @@ impl Client {
         &self.inner.http
     }
 
+    /// The folder of attachments fetched to open or play; the app sets
+    /// where it is ([`MediaCache::set_folder`]).
+    pub fn media(&self) -> &MediaCache {
+        &self.inner.media
+    }
+
     /// Whether this app and the server are too far apart, and which has to
     /// update (GEL-283); `None` while the server named no version.
     pub fn version_gap(&self) -> Option<version::VersionGap> {
         let server = self.inner.http.server_version()?;
         version::gap(version::APP_VERSION, &server)
-    }
-
-    /// Whether the server takes what limits a Live (`SigKind::Q`, GEL-226);
-    /// one of v0.25 refuses it (remove in v0.27).
-    pub fn takes_live_limits(&self) -> bool {
-        self.inner
-            .http
-            .server_version()
-            .is_some_and(|server| version::at_least(&server, 0, 26))
     }
 
     pub fn set_event_tap(&self, tap: Option<EventTap>) {

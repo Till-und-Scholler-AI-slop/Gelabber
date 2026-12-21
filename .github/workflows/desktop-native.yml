@@ -13,7 +13,7 @@ on:
         default: ""
       # Packaging runs after merge (main/v*), for releases and their candidates.
       package:
-        description: Build and test the packages (tarball, installer, pacman repository)
+        description: Build and test the packages (tarball, installer, pacman repository, Flatpak)
         type: boolean
         required: false
         default: false
@@ -1217,3 +1217,11 @@ jobs:
     if: inputs.package && !inputs.candidate && inputs.release_tag == ''
     needs: core-linux
     uses: ./.github/workflows/desktop-arch-repo.yml
+
+  # The Flatpak and its repository after merge (desktop-flatpak.yml), like
+  # the pacman repository: a release builds it in desktop-release.yml.
+  flatpak:
+    name: Flatpak and repository
+    if: inputs.package && !inputs.candidate && inputs.release_tag == ''
+    needs: core-linux
+    uses: ./.github/workflows/desktop-flatpak.yml

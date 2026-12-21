@@ -1,15 +1,13 @@
-//! Reads an audio attachment for playing: the file's own packets one at a
-//! time, decoded as they are needed. Symphonia takes the containers apart
+//! Reads an audio attachment, or the sound of a video, for playing: the
+//! file's own packets one at a time, decoded as they are needed. An audio
+//! attachment is in memory, a video a file of the media cache. Symphonia takes the containers apart
 //! and decodes everything but Opus, which goes to the media core.
-
-use std::io::Cursor;
-use std::sync::Arc;
 
 use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatReader, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{TimeBase, Timestamp};
 
@@ -59,8 +57,8 @@ struct Packets {
 }
 
 impl Packets {
-    fn open(data: Arc<[u8]>) -> Option<Self> {
-        let source = MediaSourceStream::new(Box::new(Cursor::new(data)), Default::default());
+    fn open(source: impl MediaSource + 'static) -> Option<Self> {
+        let source = MediaSourceStream::new(Box::new(source), Default::default());
         let format = symphonia::default::get_probe()
             .probe(&Hint::new(), source, Default::default(), Default::default())
             .ok()?;
@@ -110,8 +108,8 @@ impl Packets {
 /// How long a file plays, in milliseconds; `None` if it is no audio file.
 /// Read from its header, or counted where that says nothing (a browser's
 /// WebM recording).
-pub(crate) fn millis(data: Arc<[u8]>) -> Option<u64> {
-    let mut packets = Packets::open(data)?;
+pub(crate) fn millis(source: impl MediaSource + 'static) -> Option<u64> {
+    let mut packets = Packets::open(source)?;
     let told = packets
         .format
         .tracks()
@@ -136,8 +134,12 @@ pub(crate) fn millis(data: Arc<[u8]>) -> Option<u64> {
 
 impl AudioFile {
     /// The file from `from` milliseconds on; `None` if nothing here plays it.
-    pub(crate) fn open(data: Arc<[u8]>, from: u64, opus: MakeOpus) -> Option<Self> {
-        let mut packets = Packets::open(data)?;
+    pub(crate) fn open(
+        source: impl MediaSource + 'static,
+        from: u64,
+        opus: MakeOpus,
+    ) -> Option<Self> {
+        let mut packets = Packets::open(source)?;
         let decoder = if packets.codec.codec == CODEC_ID_OPUS {
             let channels = packets.codec.channels.as_ref().map_or(2, |c| c.count());
             Decoder::Opus(opus(channels.clamp(1, 2) as u8)?)
@@ -251,8 +253,14 @@ fn mix(frame: &[f32], channels: u16, out: &mut Vec<i16>) {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
     use crate::{fakes, ogg_opus, synth};
+
+    fn memory(data: &[u8]) -> Cursor<Vec<u8>> {
+        Cursor::new(data.to_vec())
+    }
 
     /// Three seconds of a 440 Hz tone from ffmpeg, as the browsers and other
     /// programs write it: Firefox's and this app's Ogg, Chrome's WebM without
@@ -276,7 +284,7 @@ mod tests {
     /// The samples from `from` milliseconds on, of one channel, and how long
     /// they play.
     fn played(data: &[u8], from: u64) -> (Vec<i16>, u64) {
-        let mut file = AudioFile::open(data.into(), from, fakes::opus_decoder).unwrap();
+        let mut file = AudioFile::open(memory(data), from, fakes::opus_decoder).unwrap();
         let mut samples = Vec::new();
         while file.read(&mut samples) {}
         let channels = usize::from(file.channels);
@@ -288,7 +296,7 @@ mod tests {
     #[test]
     fn every_kind_of_recording_plays_whole_and_knows_its_length() {
         for (name, data) in TONES {
-            let length = millis((*data).into()).unwrap();
+            let length = millis(memory(data)).unwrap();
             assert!((2950..3150).contains(&length), "{name}: {length} ms long");
             let (samples, millis) = played(data, 0);
             assert!((2950..3150).contains(&millis), "{name}: played {millis} ms");
@@ -313,7 +321,7 @@ mod tests {
     fn after_a_jump_the_sound_is_the_one_of_that_place() {
         let samples: Vec<f32> = (0..24_000).map(|n| n as f32 / 24_000.0).collect();
         let wav = synth::wave(&samples, 24_000, 1.0);
-        assert_eq!(millis(wav.as_slice().into()), Some(1000));
+        assert_eq!(millis(memory(&wav)), Some(1000));
         let (rest, _) = played(&wav, 250);
         let quarter = rest[0];
         assert!((8180..8210).contains(&quarter), "starts at {quarter}");
@@ -325,7 +333,7 @@ mod tests {
         let packets = vec![vec![31 << 3, 128, 0, 0]; 6];
         let file = ogg_opus::file(&packets, 312, 4800);
         // The delay counts into the length Symphonia tells.
-        assert_eq!(millis(file.as_slice().into()), Some(106));
+        assert_eq!(millis(memory(&file)), Some(106));
         let (samples, _) = played(&file, 0);
         assert_eq!(samples.len(), 4800);
     }
@@ -333,10 +341,10 @@ mod tests {
     #[test]
     fn what_is_no_audio_does_not_open() {
         let text = b"Das ist kein Ton.".repeat(1000);
-        assert_eq!(millis(text.as_slice().into()), None);
-        assert!(AudioFile::open(text.into(), 0, fakes::opus_decoder).is_none());
+        assert_eq!(millis(memory(&text)), None);
+        assert!(AudioFile::open(memory(&text), 0, fakes::opus_decoder).is_none());
         // Opus in a build without the media core.
-        assert!(AudioFile::open(TONES[0].1.into(), 0, |_| None).is_none());
+        assert!(AudioFile::open(memory(TONES[0].1), 0, |_| None).is_none());
     }
 
     #[test]

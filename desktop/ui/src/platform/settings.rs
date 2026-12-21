@@ -1,5 +1,7 @@
-//! `desktop.json`, as the Tauri app wrote it (its `Settings`): the chosen server and close-to-tray. Keys this app does not
-//! know stay as they are.
+//! `desktop.json`, as the Tauri app wrote it (its `Settings`): the chosen
+//! server and close-to-tray; since GEL-253 also starting in the background
+//! and drawing without the graphics card. Keys this app does not know stay
+//! as they are.
 
 use serde_json::{Map, Value};
 
@@ -36,16 +38,73 @@ pub fn set_server(origin: &str) -> Result<(), String> {
 
 /// Closing the window hides it in the tray; off by default.
 pub fn close_to_tray() -> bool {
-    load()
-        .get("close_to_tray")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    flag("close_to_tray")
 }
 
 pub fn set_close_to_tray(enabled: bool) -> Result<(), String> {
+    set_flag("close_to_tray", enabled)
+}
+
+fn flag(key: &str) -> bool {
+    load().get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn set_flag(key: &str, enabled: bool) -> Result<(), String> {
     change(|m| {
-        m.insert("close_to_tray".into(), Value::Bool(enabled));
+        m.insert(key.into(), Value::Bool(enabled));
     })
+}
+
+/// "Im Hintergrund starten": a start by the system keeps the window in the
+/// tray; off by default.
+pub fn start_hidden() -> bool {
+    flag("start_hidden")
+}
+
+pub fn set_start_hidden(enabled: bool) -> Result<(), String> {
+    set_flag("start_hidden", enabled)
+}
+
+/// "Ohne Grafikkarte zeichnen", from the next start on; off by default.
+pub fn software_render() -> bool {
+    flag("software_render")
+}
+
+pub fn set_software_render(enabled: bool) -> Result<(), String> {
+    set_flag("software_render", enabled)
+}
+
+/// Flatpak: whether the Background portal last let the app start with the
+/// system. The sandbox cannot read the entry the portal wrote.
+pub fn portal_autostart() -> bool {
+    flag("portal_autostart")
+}
+
+pub fn set_portal_autostart(enabled: bool) -> Result<(), String> {
+    set_flag("portal_autostart", enabled)
+}
+
+/// The start options besides `--server`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartOptions {
+    /// `--autostart`: the system started the app at sign-in
+    /// (`autostart::ARGUMENT`).
+    pub autostart: bool,
+    /// `--software-render`: this start draws without the graphics card,
+    /// whatever the setting says.
+    pub software_render: bool,
+}
+
+/// Like `--server`, a start by a link reads none of them.
+pub fn start_options(args: &[String]) -> StartOptions {
+    if link_argument(args).is_some() {
+        return StartOptions::default();
+    }
+    let has = |option: &str| args.iter().any(|a| a == option);
+    StartOptions {
+        autostart: has(super::autostart::ARGUMENT),
+        software_render: has("--software-render"),
+    }
 }
 
 /// The Tauri app's choice, first match wins: `--server <url>` (or
@@ -128,6 +187,37 @@ mod tests {
             configured_server(&args(&[]), Some(String::new())).as_deref(),
             Some("https://file.example")
         );
+    }
+
+    #[test]
+    fn the_start_options_and_their_defaults() {
+        let _config = TempConfig::new("start-options");
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(start_options(&args(&[])), StartOptions::default());
+        assert_eq!(
+            start_options(&args(&["--autostart", "--server", "https://a.example"])),
+            StartOptions {
+                autostart: true,
+                software_render: false
+            }
+        );
+        assert_eq!(
+            start_options(&args(&["--software-render"])),
+            StartOptions {
+                autostart: false,
+                software_render: true
+            }
+        );
+        // A link's start opens its window, drawn as the settings say.
+        let link = "gelabber://chat.example.org/invite/Ab3x";
+        assert_eq!(
+            start_options(&args(&[link, "--autostart", "--software-render"])),
+            StartOptions::default()
+        );
+        assert!(!start_hidden() && !software_render() && !portal_autostart());
+        set_start_hidden(true).unwrap();
+        set_software_render(true).unwrap();
+        assert!(start_hidden() && software_render() && !close_to_tray());
     }
 
     /// The system hands the link over as an argument; it never chooses

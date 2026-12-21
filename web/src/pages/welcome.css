@@ -80,7 +80,7 @@
 .welcome__next .pwa-install-disclosure:not([open]) {
   flex: 0 1 auto;
 }
-@media (max-width: 600px) {
+@container app (max-width: 600px) {
   .welcome {
     padding: var(--lr-space-8) var(--lr-space-4) var(--lr-space-6);
   }

@@ -145,10 +145,7 @@ async fn off_without_operators(pool: PgPool) {
     let mut ada = signed_in(&state, "ada@example.test").await;
     let res = ada.send(Method::GET, "/api/feedback/status", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(
-        res.body,
-        json!({ "enabled": false, "unread": 0, "diagnostics": true })
-    );
+    assert_eq!(res.body, json!({ "enabled": false, "unread": 0 }));
 
     let id = Uuid::new_v4();
     for (method, path, body) in [
@@ -186,10 +183,7 @@ async fn on_with_operators_and_signed_in_only(pool: PgPool) {
 
     let mut ada = signed_in(&state, "ada@example.test").await;
     let res = ada.send(Method::GET, "/api/feedback/status", None).await;
-    assert_eq!(
-        res.body,
-        json!({ "enabled": true, "unread": 0, "diagnostics": true })
-    );
+    assert_eq!(res.body, json!({ "enabled": true, "unread": 0 }));
 }
 
 #[sqlx::test]
@@ -681,10 +675,7 @@ async fn reading_clears_unread(pool: PgPool) {
     operator_reply(&mut lena, &id, "Eins").await;
     operator_reply(&mut lena, &id, "Zwei").await;
     let res = ada.send(Method::GET, "/api/feedback/status", None).await;
-    assert_eq!(
-        res.body,
-        json!({ "enabled": true, "unread": 1, "diagnostics": true })
-    );
+    assert_eq!(res.body, json!({ "enabled": true, "unread": 1 }));
 
     let shown = ada.send(Method::GET, "/api/feedback", None).await.body;
     let newest = shown["entries"][0]["messages"]

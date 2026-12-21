@@ -299,6 +299,16 @@ impl Launcher {
         }
     }
 
+    /// What shows, for the platform's pass.
+    pub fn page(&mut self) -> crate::platform::Page<'_> {
+        use crate::platform::Page;
+        match &mut self.stage {
+            Stage::App { app, .. } => Page::App(app.as_mut()),
+            Stage::Setup(_) => Page::Setup,
+            Stage::Retry(_) => Page::Retry,
+        }
+    }
+
     /// True while the app loads, an address is being checked or the
     /// sign-in pages' artwork decodes.
     pub fn busy(&self) -> bool {
@@ -379,7 +389,10 @@ impl Launcher {
     /// notice.
     pub fn open_link(&mut self, ctx: &egui::Context, href: &str) {
         let Some(link) = SchemeLink::parse(href) else {
-            crate::platform::files::notice(ctx, texts::link_refused().to_owned(), false);
+            crate::platform::files::notice(
+                ctx,
+                crate::platform::files::Notice::Info(texts::link_refused().to_owned()),
+            );
             return;
         };
         match self.current() {
@@ -693,6 +706,14 @@ impl eframe::App for Launcher {
         // The link's question on top takes Esc from every page under it.
         let link_escape = self.link_switch.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        // The app's pages do the same: the text size and its keys.
+        if !matches!(self.stage, Stage::App { .. }) {
+            use crate::screens::settings::{prefs, text_size};
+            if let Some(said) = text_size::keys(&ctx) {
+                self.toasts.text_size(said);
+            }
+            prefs::apply(&ctx, &prefs::get(&ctx));
+        }
         let now = Instant::now();
         match &mut self.stage {
             Stage::App {

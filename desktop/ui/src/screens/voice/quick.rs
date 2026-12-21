@@ -469,7 +469,11 @@ fn voice_input(ui: &mut Ui, p: &mut Prefs, rights: VoiceRights, width: f32) {
     } else {
         note(ui, texts::quick_ptt_only(), width);
     }
-    if rights.push_to_talk(p.voice_input == "ptt") && p.ptt_key.is_empty() {
+    if rights.push_to_talk(p.voice_input == "ptt")
+        && p.shortcuts
+            .effective(crate::shortcuts::CallAction::PushToTalk)
+            .is_none()
+    {
         ui.add_space(14.0 - 6.0);
         note(ui, texts::quick_no_key(), width);
     }

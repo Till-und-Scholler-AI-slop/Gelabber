@@ -5,7 +5,6 @@
 
 import { api, ApiError } from "../api/client.ts";
 import { livePreviewImage } from "./livePreviewImage.ts";
-import { useLivePreviewSupport } from "./livePreviewSupport.ts";
 import { useMediaSettings } from "./settings.ts";
 import { useVoice } from "./voiceStore.ts";
 
@@ -21,9 +20,7 @@ const REMOVE_RETRY_MS = 5_000;
  * apart. */
 type OwnLive = { channelId: string; stream: MediaStream; refusals: number };
 
-const enabled = (): boolean =>
-  useMediaSettings.getState().livePreview &&
-  useLivePreviewSupport.getState().supported;
+const enabled = (): boolean => useMediaSettings.getState().livePreview;
 
 export class LivePreviewSender {
   private live: OwnLive | null = null;
@@ -50,10 +47,6 @@ export class LivePreviewSender {
   }
 
   private follow(): void {
-    const switched = () => {
-      if (enabled()) this.due = true;
-      void this.run();
-    };
     this.unfollow = [
       useVoice.subscribe(({ localScreen }, before) => {
         if (localScreen === before.localScreen || !this.live) return;
@@ -61,9 +54,10 @@ export class LivePreviewSender {
         else this.end();
       }),
       useMediaSettings.subscribe((next, before) => {
-        if (next.livePreview !== before.livePreview) switched();
+        if (next.livePreview === before.livePreview) return;
+        if (next.livePreview) this.due = true;
+        void this.run();
       }),
-      useLivePreviewSupport.subscribe(switched),
     ];
   }
 
@@ -109,8 +103,7 @@ export class LivePreviewSender {
     if (!enabled()) {
       clearTimeout(this.timer);
       this.due = false;
-      if (!this.shown || !useLivePreviewSupport.getState().supported)
-        return false;
+      if (!this.shown) return false;
       if (await this.remove(live)) return true;
       this.again(live, REMOVE_RETRY_MS);
       return this.live !== live;

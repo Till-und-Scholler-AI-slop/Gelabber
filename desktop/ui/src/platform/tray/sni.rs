@@ -7,16 +7,45 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 
-use super::{Event, Events, Picture, Unread, menu_labels};
+use super::{Entry, Event, Events, Picture, Shown, menu};
 
 struct Item {
     events: Events,
     wake: Arc<dyn Fn() + Send + Sync>,
-    picture: Option<Picture>,
-    unread: Unread,
     online: Arc<AtomicBool>,
-    /// Open and quit, in the interface's language.
-    labels: [&'static str; 2],
+    look: Look,
+}
+
+/// What [`Shown`] looks like here, made on the window's thread.
+struct Look {
+    /// ARGB32 in network byte order, as the specification has it.
+    icon: Vec<ksni::Icon>,
+    title: String,
+    description: String,
+    menu: Vec<Entry>,
+}
+
+impl Look {
+    fn of(picture: Option<&Picture>, shown: &Shown) -> Self {
+        let icon = picture.map(|picture| ksni::Icon {
+            width: picture.width as i32,
+            height: picture.height as i32,
+            data: picture
+                .composed(shown)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[3], p[0], p[1], p[2]])
+                .collect(),
+        });
+        let mut lines = shown.tooltip().into_iter();
+        Self {
+            icon: icon.into_iter().collect(),
+            title: lines.next().unwrap_or_default(),
+            description: lines.collect::<Vec<_>>().join("\n"),
+            menu: menu(shown.call.as_ref()),
+        }
+    }
 }
 
 impl Item {
@@ -28,7 +57,7 @@ impl Item {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        crate::platform::APP_ID.into()
+        crate::platform::app_id().into()
     }
 
     fn title(&self) -> String {
@@ -42,27 +71,13 @@ impl ksni::Tray for Item {
     // No `icon_name`: hosts prefer a theme icon over the pixmap, so an
     // installed `gelabber` icon would hide the unread dot.
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        let Some(picture) = &self.picture else {
-            return Vec::new();
-        };
-        // RGBA to the specification's ARGB32 in network byte order.
-        let data = picture
-            .dotted(self.unread.dot())
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[3], p[0], p[1], p[2]])
-            .collect();
-        vec![ksni::Icon {
-            width: picture.width as i32,
-            height: picture.height as i32,
-            data,
-        }]
+        self.look.icon.clone()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: self.unread.tooltip(),
+            title: self.look.title.clone(),
+            description: self.look.description.clone(),
             ..Default::default()
         }
     }
@@ -72,21 +87,35 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        let [open, quit] = self.labels;
-        vec![
-            StandardItem {
-                label: open.into(),
-                activate: Box::new(|item: &mut Self| item.send(Event::Show)),
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: quit.into(),
-                activate: Box::new(|item: &mut Self| item.send(Event::Quit)),
-                ..Default::default()
-            }
-            .into(),
-        ]
+        // dbusmenu takes "_" for the access key; "__" is one underscore.
+        let text = |label: &str| label.replace('_', "__");
+        self.look
+            .menu
+            .iter()
+            .map(|entry| match entry {
+                Entry::Action {
+                    label,
+                    event,
+                    enabled,
+                } => {
+                    let event = *event;
+                    StandardItem {
+                        label: text(label),
+                        enabled: *enabled,
+                        activate: Box::new(move |item: &mut Self| item.send(event)),
+                        ..Default::default()
+                    }
+                    .into()
+                }
+                Entry::Heading(label) => StandardItem {
+                    label: text(label),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                Entry::Separator => ksni::MenuItem::Separator,
+            })
+            .collect()
     }
 
     fn watcher_online(&self) {
@@ -103,21 +132,27 @@ impl ksni::Tray for Item {
 pub struct Sni {
     handle: Handle<Item>,
     online: Arc<AtomicBool>,
+    picture: Option<Picture>,
 }
 
 impl Sni {
     pub fn start(events: Events, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
         let online = Arc::new(AtomicBool::new(true));
+        let picture = Picture::app(64);
         let item = Item {
             events,
             wake,
-            picture: Picture::app(64),
-            unread: Unread::default(),
             online: online.clone(),
-            labels: menu_labels(),
+            look: Look::of(picture.as_ref(), &Shown::default()),
         };
-        match item.spawn() {
-            Ok(handle) => Some(Self { handle, online }),
+        // A sandbox may own no well-known name: the item goes by its
+        // connection's unique name there (the Flatpak, GEL-249).
+        match item.disable_dbus_name(crate::platform::flatpak()).spawn() {
+            Ok(handle) => Some(Self {
+                handle,
+                online,
+                picture,
+            }),
             Err(e) => {
                 tracing::info!("no tray: {e}");
                 None
@@ -129,14 +164,10 @@ impl Sni {
         self.online.load(Ordering::Relaxed) && !self.handle.is_closed()
     }
 
-    pub fn set_unread(&self, unread: Unread) {
-        self.handle.update(|item| item.unread = unread);
-    }
-
-    /// The host asks for the menu and tooltip again after an update.
-    pub fn relabel(&self, _unread: Unread) {
-        let labels = menu_labels();
-        self.handle.update(|item| item.labels = labels);
+    /// The host asks for icon, tooltip and menu again after an update.
+    pub fn show(&self, shown: &Shown) {
+        let look = Look::of(self.picture.as_ref(), shown);
+        self.handle.update(|item| item.look = look);
     }
 }
 

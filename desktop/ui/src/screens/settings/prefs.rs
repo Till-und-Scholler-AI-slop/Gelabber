@@ -12,48 +12,106 @@ use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-/// `UI_SCALES` of interface/preferences.ts.
+/// `UI_SCALES` of interface/preferences.ts: the text sizes, smallest
+/// first. The stored keys of 100, 112.5 and 125 % are their old names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum UiScale {
+    Percent75,
+    Percent90,
     #[default]
     Compact,
     Standard,
     Large,
+    Percent150,
+    Percent175,
+    Percent200,
 }
 
+/// The width in points at 100 % that a text size above 125 % leaves at
+/// least (GEL-259): a narrower window draws a smaller step.
+pub const NARROWEST: f32 = 320.0;
+
 impl UiScale {
-    pub const ALL: [UiScale; 3] = [Self::Compact, Self::Standard, Self::Large];
+    pub const ALL: [UiScale; 8] = [
+        Self::Percent75,
+        Self::Percent90,
+        Self::Compact,
+        Self::Standard,
+        Self::Large,
+        Self::Percent150,
+        Self::Percent175,
+        Self::Percent200,
+    ];
 
     pub fn factor(self) -> f32 {
         match self {
+            Self::Percent75 => 0.75,
+            Self::Percent90 => 0.9,
             Self::Compact => 1.0,
             Self::Standard => 1.125,
             Self::Large => 1.25,
+            Self::Percent150 => 1.5,
+            Self::Percent175 => 1.75,
+            Self::Percent200 => 2.0,
         }
     }
 
     pub fn label(self) -> &'static str {
+        use gelabber_i18n::settings as texts;
         match self {
-            Self::Compact => gelabber_i18n::settings::appearance_scale_compact(),
-            Self::Standard => gelabber_i18n::settings::appearance_scale_standard(),
-            Self::Large => gelabber_i18n::settings::appearance_scale_large(),
+            Self::Percent75 => texts::appearance_scale_75(),
+            Self::Percent90 => texts::appearance_scale_90(),
+            Self::Compact => texts::appearance_scale_compact(),
+            Self::Standard => texts::appearance_scale_standard(),
+            Self::Large => texts::appearance_scale_large(),
+            Self::Percent150 => texts::appearance_scale_150(),
+            Self::Percent175 => texts::appearance_scale_175(),
+            Self::Percent200 => texts::appearance_scale_200(),
         }
     }
 
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
+            Self::Percent75 => "75",
+            Self::Percent90 => "90",
             Self::Compact => "compact",
             Self::Standard => "standard",
             Self::Large => "large",
+            Self::Percent150 => "150",
+            Self::Percent175 => "175",
+            Self::Percent200 => "200",
         }
     }
 
-    fn parse(s: &str) -> Self {
-        match s {
-            "standard" => Self::Standard,
-            "large" => Self::Large,
-            _ => Self::Compact,
-        }
+    pub(crate) fn parse(s: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|scale| scale.key() == s)
+            .unwrap_or_default()
+    }
+
+    /// The next step up, `None` at 200 %.
+    pub fn larger(self) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.factor() > self.factor())
+    }
+
+    /// The next step down, `None` at 75 %.
+    pub fn smaller(self) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .rev()
+            .find(|s| s.factor() < self.factor())
+    }
+
+    /// The step a window `width` points wide at 100 % draws for this
+    /// chosen size: the largest up to it that is 125 % or smaller, or
+    /// leaves [`NARROWEST`] points.
+    pub fn drawn(self, width: f32) -> Self {
+        Self::ALL
+            .into_iter()
+            .filter(|s| s.factor() <= self.factor())
+            .rfind(|s| s.factor() <= 1.25 || width / s.factor() >= NARROWEST)
+            .unwrap_or(self)
     }
 }
 
@@ -175,8 +233,10 @@ pub struct Prefs {
     pub taskbar_flash: bool,
     /// `activity` or `ptt`.
     pub voice_input: String,
-    pub ptt_key: String,
-    pub ptt_key_label: String,
+    /// The keys of the call's actions (GEL-256), push-to-talk's among
+    /// them; stored as `shortcuts`, push-to-talk's also as the older
+    /// `pttKey` and `pttKeyLabel`.
+    pub shortcuts: crate::shortcuts::Shortcuts,
     pub ptt_release_delay: f64,
     /// Input sensitivity (GEL-27): automatic, or below `gate_threshold_db`.
     pub gate_auto: bool,
@@ -224,6 +284,13 @@ pub struct Prefs {
     /// server or all DMs (GEL-137; the web's
     /// `localStorage["gelabber.search.conversationOnly"]`).
     pub search_conversation_only: bool,
+    /// The chat's videos (GEL-271), all of them together: their loudness
+    /// 0 to 1, whether they are muted, and their speed, one of
+    /// `gelabber_call::VIDEO_SPEEDS` (the web's
+    /// `localStorage["gelabber.video.speed"]`).
+    pub video_volume: f64,
+    pub video_muted: bool,
+    pub video_speed: f64,
 }
 
 impl Default for Prefs {
@@ -276,8 +343,7 @@ impl Default for Prefs {
             unread_dot: true,
             taskbar_flash: true,
             voice_input: "activity".into(),
-            ptt_key: String::new(),
-            ptt_key_label: String::new(),
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             ptt_release_delay: 200.0,
             gate_auto: true,
             gate_threshold_db: gelabber_call::logic::GATE_THRESHOLD_DEFAULT,
@@ -296,6 +362,9 @@ impl Default for Prefs {
             trusted_domains: Vec::new(),
             sign_out_unasked: false,
             search_conversation_only: false,
+            video_volume: 1.0,
+            video_muted: false,
+            video_speed: 1.0,
         }
     }
 }
@@ -321,9 +390,10 @@ fn stored_sound_groups(v: &Value) -> SoundGroups {
 
 impl Prefs {
     /// "Auf Standard zurücksetzen": what the Audio and Video pages hold, at
-    /// its defaults. The chosen devices stay, and all of push-to-talk and the
-    /// camera background: a reset must not open a microphone that a key keeps
-    /// closed, nor show the room behind someone whose camera runs.
+    /// its defaults. The chosen devices stay, all of push-to-talk, the
+    /// shortcuts (GEL-256) and the camera background: a reset must not open
+    /// a microphone that a key keeps closed, nor show the room behind
+    /// someone whose camera runs.
     pub fn reset_audio_video(&mut self) {
         let d = Self::default();
         *self = Self {
@@ -357,6 +427,16 @@ impl Prefs {
             spatial_audio: d.spatial_audio,
             ..self.clone()
         };
+    }
+
+    /// Tests: push-to-talk on `code` alone, recorded as `label`.
+    #[cfg(test)]
+    pub(crate) fn set_ptt_key(&mut self, code: &str, label: &str) {
+        use crate::shortcuts::{Binding, CallAction, Shortcut};
+        self.shortcuts.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::key(code), label),
+        );
     }
 
     fn from_json(v: &Value) -> Self {
@@ -443,8 +523,11 @@ impl Prefs {
             } else {
                 "activity".into()
             },
-            ptt_key: s("pttKey", ""),
-            ptt_key_label: s("pttKeyLabel", ""),
+            shortcuts: crate::shortcuts::Shortcuts::from_json(
+                v.get("shortcuts"),
+                &s("pttKey", ""),
+                &s("pttKeyLabel", ""),
+            ),
             ptt_release_delay: n("pttReleaseDelay", d.ptt_release_delay).clamp(0.0, 1000.0),
             gate_auto: b("gateAuto", d.gate_auto),
             gate_threshold_db: n("gateThresholdDb", d.gate_threshold_db)
@@ -494,6 +577,16 @@ impl Prefs {
                 }),
             sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
             search_conversation_only: b("searchConversationOnly", d.search_conversation_only),
+            video_volume: n("videoVolume", d.video_volume).clamp(0.0, 1.0),
+            video_muted: b("videoMuted", d.video_muted),
+            // `isPlaybackSpeed`: another number is the default.
+            video_speed: Some(n("videoSpeed", d.video_speed))
+                .filter(|speed| {
+                    gelabber_call::VIDEO_SPEEDS
+                        .iter()
+                        .any(|step| f64::from(*step) == *speed)
+                })
+                .unwrap_or(d.video_speed),
         }
     }
 
@@ -561,8 +654,11 @@ impl Prefs {
         put("unreadDot", json!(self.unread_dot));
         put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
-        put("pttKey", json!(self.ptt_key));
-        put("pttKeyLabel", json!(self.ptt_key_label));
+        put("shortcuts", self.shortcuts.to_json());
+        // For an older version, which reads only these (remove in v0.28).
+        let (ptt_key, ptt_label) = self.shortcuts.legacy_ptt();
+        put("pttKey", json!(ptt_key));
+        put("pttKeyLabel", json!(ptt_label));
         put("pttReleaseDelay", json!(self.ptt_release_delay));
         put("gateAuto", json!(self.gate_auto));
         put("gateThresholdDb", json!(self.gate_threshold_db));
@@ -582,6 +678,9 @@ impl Prefs {
             "searchConversationOnly",
             json!(self.search_conversation_only),
         );
+        put("videoVolume", json!(self.video_volume));
+        put("videoMuted", json!(self.video_muted));
+        put("videoSpeed", json!(self.video_speed));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -687,10 +786,26 @@ pub fn show_locale(ctx: &Context, locale: gelabber_i18n::Locale) {
     update(ctx, |p| p.locale = Some(locale));
 }
 
-/// Text size as egui zoom (the web's `zoom: var(--lr-ui-scale)`) and
-/// reduced motion as instant animations.
+/// The main window's width in points at 100 %: its points at the drawn
+/// size times that size, so it stays the same when the size changes.
+pub fn window_width(ctx: &Context) -> f32 {
+    let points = ctx.input_for(egui::ViewportId::ROOT, |i| i.content_rect().width());
+    (points * ctx.zoom_factor()).round()
+}
+
+/// The text size the window draws now ([`UiScale::drawn`]).
+pub fn drawn_scale(ctx: &Context, prefs: &Prefs) -> UiScale {
+    prefs.ui_scale.drawn(window_width(ctx))
+}
+
+/// Text size as egui zoom (the web's `zoom: var(--lr-ui-scale)`), limited
+/// by the window's width, and reduced motion as instant animations. Strg+Plus
+/// and its like are the app's ([`super::text_size`]), not egui's own zoom.
 pub fn apply(ctx: &Context, prefs: &Prefs) {
-    let factor = prefs.ui_scale.factor();
+    if ctx.options(|o| o.zoom_with_keyboard) {
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    }
+    let factor = drawn_scale(ctx, prefs).factor();
     if (ctx.zoom_factor() - factor).abs() > 0.001 {
         ctx.set_zoom_factor(factor);
     }
@@ -708,28 +823,194 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
 mod tests {
     use super::*;
 
-    /// The text sizes say how large they are (GEL-257); what is stored
-    /// stays the web's `compact`, `standard` and `large`.
+    /// The eight text sizes say how large they are (GEL-257, GEL-259), and
+    /// what older versions stored keeps its size.
     #[test]
     fn the_text_sizes_describe_their_size() {
         use gelabber_i18n::{Locale, on_this_thread};
         for (locale, labels) in [
             (
                 Locale::De,
-                ["Normal (100 %)", "Größer (112,5 %)", "Groß (125 %)"],
+                [
+                    "75 %",
+                    "90 %",
+                    "Normal (100 %)",
+                    "112,5 %",
+                    "125 %",
+                    "150 %",
+                    "175 %",
+                    "200 %",
+                ],
             ),
             (
                 Locale::En,
-                ["Normal (100%)", "Larger (112.5%)", "Large (125%)"],
+                [
+                    "75%",
+                    "90%",
+                    "Normal (100%)",
+                    "112.5%",
+                    "125%",
+                    "150%",
+                    "175%",
+                    "200%",
+                ],
             ),
         ] {
             let _locale = on_this_thread(locale);
             assert_eq!(UiScale::ALL.map(UiScale::label), labels);
         }
         assert_eq!(
-            UiScale::ALL.map(UiScale::key),
-            ["compact", "standard", "large"]
+            UiScale::ALL.map(UiScale::factor),
+            [0.75, 0.9, 1.0, 1.125, 1.25, 1.5, 1.75, 2.0]
         );
+        let stored = |key: &str| Prefs::from_json(&json!({ "uiScale": key })).ui_scale;
+        for (key, factor) in [("compact", 1.0), ("standard", 1.125), ("large", 1.25)] {
+            assert_eq!(stored(key).factor(), factor, "{key}");
+        }
+        for scale in UiScale::ALL {
+            let json = Prefs {
+                ui_scale: scale,
+                ..Prefs::default()
+            }
+            .to_json();
+            assert_eq!(Prefs::from_json(&json).ui_scale, scale);
+        }
+        assert_eq!(
+            UiScale::ALL.map(UiScale::key),
+            [
+                "75", "90", "compact", "standard", "large", "150", "175", "200"
+            ]
+        );
+        // What this version does not know, and nothing stored, is 100 %.
+        assert_eq!(stored("huge"), UiScale::Compact);
+        assert_eq!(Prefs::from_json(&json!({})).ui_scale, UiScale::Compact);
+        assert_eq!(UiScale::Percent75.smaller(), None);
+        assert_eq!(UiScale::Percent200.larger(), None);
+        assert_eq!(UiScale::Large.larger(), Some(UiScale::Percent150));
+        assert_eq!(UiScale::Compact.smaller(), Some(UiScale::Percent90));
+    }
+
+    /// A window narrower than 320 points at the chosen size draws the
+    /// largest step that leaves them; up to 125 % nothing is limited.
+    #[test]
+    fn a_narrow_window_draws_a_smaller_step() {
+        use UiScale::*;
+        for (chosen, width, drawn) in [
+            (Percent200, 1280.0, Percent200),
+            (Percent200, 640.0, Percent200),
+            (Percent200, 639.0, Percent175),
+            (Percent200, 560.0, Percent175),
+            (Percent200, 559.0, Percent150),
+            (Percent200, 480.0, Percent150),
+            (Percent200, 479.0, Large),
+            (Percent175, 480.0, Percent150),
+            (Percent150, 480.0, Percent150),
+            (Percent150, 300.0, Large),
+            (Large, 300.0, Large),
+            (Standard, 100.0, Standard),
+            (Percent75, 100.0, Percent75),
+        ] {
+            assert_eq!(chosen.drawn(width), drawn, "{chosen:?} at {width}");
+        }
+    }
+
+    /// egui's own Strg+Plus is off: where no page takes the key (a video's
+    /// own window), the text size does not jump for a frame.
+    #[test]
+    fn egui_does_not_zoom_by_itself() {
+        let ctx = Context::default();
+        let prefs = Prefs::default();
+        for events in [
+            vec![egui::Event::Key {
+                key: egui::Key::Plus,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            vec![],
+        ] {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| apply(ui.ctx(), &prefs));
+            out.textures_delta.clear();
+            assert_eq!(ctx.zoom_factor(), 1.0);
+        }
+    }
+
+    /// The drawn size follows the window, not the zoom it drew last: the
+    /// same window gives the same size in every pass.
+    #[test]
+    fn the_drawn_size_holds_still_in_a_window() {
+        let ctx = Context::default();
+        let prefs = Prefs {
+            ui_scale: UiScale::Percent200,
+            ..Prefs::default()
+        };
+        let mut zooms = Vec::new();
+        for pass in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: (pass == 0)
+                    .then(|| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 360.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| apply(ui.ctx(), &prefs));
+            out.textures_delta.clear();
+            zooms.push(ctx.zoom_factor());
+        }
+        assert_eq!(zooms, [1.0, 1.5, 1.5, 1.5]);
+        assert_eq!(window_width(&ctx), 480.0);
+    }
+
+    /// Push-to-talk on QWERTZ's Z, mute cleared, leave on Alt+F4.
+    fn some_shortcuts() -> crate::shortcuts::Shortcuts {
+        use crate::shortcuts::{Binding, CallAction, Shortcut, Shortcuts};
+        let mut s = Shortcuts::default();
+        s.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::key("KeyY"), "Z"),
+        );
+        s.clear(CallAction::Mute);
+        s.assign(
+            CallAction::Leave,
+            Shortcut::new(Binding::parse("Alt+F4").unwrap(), "F4"),
+        );
+        s
+    }
+
+    /// GEL-256: a push-to-talk key stored before the shortcuts is kept,
+    /// and an older version still reads it after the next write.
+    #[test]
+    fn the_push_to_talk_key_moves_into_the_shortcuts_and_stays_readable() {
+        use crate::shortcuts::{Binding, CallAction, Shortcut};
+        let before = json!({ "voiceInput": "ptt", "pttKey": "KeyY", "pttKeyLabel": "Z" });
+        let p = Prefs::from_json(&before);
+        assert_eq!(
+            p.shortcuts.user_assigned(CallAction::PushToTalk),
+            Some(&Shortcut::new(Binding::key("KeyY"), "Z"))
+        );
+        let written = p.to_json();
+        assert_eq!(written["pttKey"], "KeyY");
+        assert_eq!(written["pttKeyLabel"], "Z");
+        assert_eq!(
+            written["shortcuts"],
+            json!({ "pushToTalk": { "key": "KeyY", "label": "Z" } })
+        );
+        assert_eq!(Prefs::from_json(&written), p);
+        // A combination leaves an older version no key, so nothing is sent.
+        let mut combo = p.clone();
+        combo.shortcuts.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::parse("Control+Space").unwrap(), ""),
+        );
+        let written = combo.to_json();
+        assert_eq!(
+            (&written["pttKey"], &written["pttKeyLabel"]),
+            (&json!(""), &json!(""))
+        );
+        assert_eq!(Prefs::from_json(&written), combo);
     }
 
     #[test]
@@ -744,6 +1025,7 @@ mod tests {
             only_with_picture: true,
             picture_stats: true,
             voice_input: "ptt".into(),
+            shortcuts: some_shortcuts(),
             join_muted: true,
             join_deafened: true,
             ui_scale: UiScale::Large,
@@ -816,6 +1098,7 @@ mod tests {
             live_preview: true,
             auto_watch_lives: true,
             voice_input: "ptt".into(),
+            shortcuts: some_shortcuts(),
             join_muted: true,
             join_deafened: true,
             open_conversation_sound: true,
@@ -836,6 +1119,9 @@ mod tests {
             search_conversation_only: true,
             emoticons: true,
             spoilers: Spoilers::Moderated,
+            video_volume: 0.4,
+            video_muted: true,
+            video_speed: 1.25,
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
@@ -880,6 +1166,11 @@ mod tests {
         assert!(!partial.search_conversation_only);
         assert!(!partial.emoticons);
         assert_eq!(partial.spoilers, Spoilers::Click);
+        // Videos play at full loudness and at 1x until chosen otherwise; a
+        // speed the menu does not offer is 1x too.
+        assert_eq!((partial.video_volume, partial.video_muted), (1.0, false));
+        assert_eq!(partial.video_speed, 1.0);
+        assert_eq!(Prefs::from_json(&json!({"videoSpeed": 3})).video_speed, 1.0);
     }
 
     /// GEL-175: the switch of the others' mute that v0.24 stored names its

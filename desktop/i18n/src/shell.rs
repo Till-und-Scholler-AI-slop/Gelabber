@@ -133,6 +133,8 @@ crate::strings! {
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";
     keys_shift = "Umschalt" | "Shift";
+    /// The Windows or Super key, in a shortcut (GEL-256).
+    keys_super = "Super" | "Super";
     keys_enter = "Eingabe" | "Enter";
     keys_home = "Pos1" | "Home";
     keys_end = "Ende" | "End";
@@ -165,6 +167,10 @@ crate::strings! {
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
     shortcuts_help = "Diese Übersicht" | "This overview";
+    /// The desktop app's own (GEL-259): the text size of Darstellung.
+    shortcuts_text_larger = "Text größer" | "Larger text";
+    shortcuts_text_smaller = "Text kleiner" | "Smaller text";
+    shortcuts_text_normal = "Text in normaler Größe (100 %)" | "Text at normal size (100%)";
     shortcuts_messages = "In der Nachrichtenliste" | "In the message list";
     shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
     shortcuts_message_page = "Einen Bildschirm nach oben oder unten" | "One screen up or down";
@@ -189,6 +195,10 @@ crate::strings! {
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
     shortcuts_live = "Live gehen oder Live beenden" | "Go live or end your Live";
     shortcuts_push_to_talk = "Zum Sprechen gedrückt halten" | "Hold to talk";
+    shortcuts_camera = "Kamera ein oder aus" | "Camera on or off";
+    shortcuts_leave = "Anruf verlassen" | "Leave the call";
+    shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
+        | "Switch between voice activity and push to talk";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
@@ -236,7 +246,8 @@ crate::strings! {
     participant_deafened = "taub" | "deafened";
     participant_muted = "stumm" | "muted";
     participant_own_profile = "Dein Profil" | "Your profile";
-    participant_profile = "Profil und Lautstärke" | "Profile and volume";
+    participant_profile = "Profil" | "Profile";
+    participant_profile_and_volume = "Profil und Lautstärke" | "Profile and volume";
     participant_speaking = "spricht" | "speaking";
 
     channel_draft = "Entwurf" | "Draft";

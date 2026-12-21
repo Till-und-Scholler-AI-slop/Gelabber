@@ -38,7 +38,6 @@ import {
   voiceSessionForTests,
   type RtpSender,
 } from "./session.ts";
-import { useServerVersion } from "../serverVersion.ts";
 import {
   closeLiveHint,
   followLiveCauses,
@@ -87,7 +86,6 @@ import {
   useVoiceRoster,
   voiceOf,
 } from "./roster.ts";
-import { reportLivePreviews } from "./livePreviewSupport.ts";
 import {
   resetMediaSettingsForTests,
   useMediaSettings,
@@ -1245,7 +1243,6 @@ describe("voice session", () => {
 
   it("GEL-226: tells the call what limits the own Live, at most every five seconds", async () => {
     const f = install();
-    useServerVersion.setState({ server: "0.26.0" });
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     const base = { op: "sig" as const, s: "srv", c: "voice" };
     f.emitSig({ ...base, t: "j", u: "u-self" });
@@ -1295,11 +1292,6 @@ describe("voice session", () => {
     expect(told()).toEqual(["bw", "cpu", "cpu"]);
     last(null, 14);
     expect(told()).toEqual(["bw", "cpu", "cpu", null]);
-    // remove in v0.27: a v0.25 server refuses the kind.
-    useServerVersion.setState({ server: "0.25.0" });
-    last("cpu", 14);
-    expect(told()).toHaveLength(4);
-    useServerVersion.setState({ server: null });
   });
 
   it("GEL-454: a Live that ends takes the watch along; the next one asks again", async () => {
@@ -2362,7 +2354,7 @@ describe("voice session", () => {
     try {
       useMediaSettings.getState().patch({
         voiceInput: "ptt",
-        pttKey: "F13",
+        shortcuts: { pushToTalk: { key: "F13", label: "" } },
         pttReleaseDelay: 100,
       });
       const { sent, peers } = install();
@@ -6813,7 +6805,10 @@ describe("what the call's server allows (GEL-84)", () => {
   });
 
   it("without speak, push-to-talk opens nothing", async () => {
-    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    useMediaSettings.getState().patch({
+      voiceInput: "ptt",
+      shortcuts: { pushToTalk: { key: "F13", label: "" } },
+    });
     allow("join_voice");
     const f = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -7117,7 +7112,10 @@ describe("GEL-170: checking the microphone and the camera before others do", () 
   });
 
   it("push-to-talk sends nothing while the test runs", async () => {
-    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    useMediaSettings.getState().patch({
+      voiceInput: "ptt",
+      shortcuts: { pushToTalk: { key: "F13", label: "" } },
+    });
     const f = await call();
     const end = muteForMicrophoneTest();
     usePushToTalk.setState({ open: true });
@@ -7193,7 +7191,6 @@ describe("the Lives of a call (GEL-222)", () => {
     resetVoiceForTests();
     resetVoiceRoster();
     resetMediaSettingsForTests();
-    reportLivePreviews(undefined);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -7440,7 +7437,6 @@ describe("the Lives of a call (GEL-222)", () => {
         order.push(`${init.method} ${url}`);
         return new Response(null, { status: 204 });
       });
-      reportLivePreviews(true);
       useMediaSettings.getState().patch({ livePreview: true });
       const f = await inLounge();
       await f.join();

@@ -108,19 +108,19 @@ describe("user settings page", () => {
     );
   });
 
-  it("names the text sizes by their size, normal first", () => {
+  it("names the text sizes by their size, smallest first", () => {
     const sizes = (html: string, labels: string[]) => {
       const at = labels.map((label) => html.indexOf(`>${label}<`));
       expect(at.every((index) => index >= 0)).toBe(true);
       expect([...at].sort((a, b) => a - b)).toEqual(at);
     };
     const html = page();
-    expect(html).toContain('aria-label="Textgröße"');
-    expect(html).toMatch(/aria-checked="true"[^>]*>Normal \(100 %\)</);
-    sizes(html, ["Normal (100 %)", "Größer (112,5 %)", "Groß (125 %)"]);
+    expect(html).toMatch(/<label for="text-size"[^>]*>Textgröße/);
+    expect(html).toMatch(/selected=""[^>]*>Normal \(100 %\)</);
+    sizes(html, ["75 %", "Normal (100 %)", "112,5 %", "125 %", "200 %"]);
     setLocale("en", { persist: false });
     try {
-      sizes(page(), ["Normal (100%)", "Larger (112.5%)", "Large (125%)"]);
+      sizes(page(), ["75%", "Normal (100%)", "112.5%", "125%", "200%"]);
     } finally {
       setLocale("de", { persist: false });
     }

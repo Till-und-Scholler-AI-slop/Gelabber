@@ -221,19 +221,29 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             );
             // The hint: body gap 20 + margin-top 12.
             ui.add_space(32.0);
-            ui.horizontal(|ui| {
-                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    everything = ui
-                        .add(
-                            Button::new(shell::mark_everything_read())
-                                .small()
-                                .ghost()
-                                .disabled(!unread),
-                        )
-                        .clicked();
+            let button = || {
+                Button::new(shell::mark_everything_read())
+                    .small()
+                    .ghost()
+                    .disabled(!unread)
+            };
+            let (hint, muted) = (shell::switcher_hint(), theme.c.muted);
+            let beside = text::Block::single(ui, hint, text::META, muted).width()
+                + 12.0
+                + button().natural_width(ui);
+            if beside <= ui.available_width() {
+                ui.horizontal(|ui| {
+                    text::label(ui, hint, text::META, muted);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        everything = ui.add(button()).clicked();
+                    });
                 });
-            });
+            } else {
+                // A narrow window: the button under the hint, not over it.
+                text::label(ui, hint, text::META, muted);
+                ui.add_space(8.0);
+                everything = ui.add(button()).clicked();
+            }
         },
         None,
     );
@@ -274,22 +284,36 @@ fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
 pub type Shortcut = (Vec<String>, &'static str);
 
 /// `shortcutGroups` with the key names of a non-Mac keyboard: the
-/// workspace's keys, with the desktop app's Strg+Umschalt+S, the call's
+/// workspace's keys, with the desktop app's Strg+Umschalt+S and text size
+/// keys, the call's
 /// (`call_bar::shortcuts`, `kino_key`, the large view's M and Leertaste),
-/// then the message list's (`chat::list_keys`). `push_to_talk` is the key
-/// push-to-talk holds, when on.
-pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Shortcut>)> {
+/// then the message list's (`chat::list_keys`). The call's actions show
+/// the keys they have (GEL-256), none where there are none; push-to-talk's
+/// only while `ptt_on`.
+pub fn shortcut_groups(
+    keys_of: &crate::shortcuts::Shortcuts,
+    ptt_on: bool,
+) -> Vec<(&'static str, Vec<Shortcut>)> {
+    use crate::shortcuts::CallAction;
     let keys = |k: &[&str]| k.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
     let (ctrl, alt, shift) = (shell::keys_ctrl(), shell::keys_alt(), shell::keys_shift());
     let delete = format!("{} / {}", shell::keys_delete(), shell::keys_backspace());
-    let mut voice = vec![
-        (keys(&[ctrl, shift, "M"]), shell::shortcuts_mute()),
-        (keys(&[ctrl, shift, "D"]), shell::shortcuts_deafen()),
-        (keys(&[ctrl, shift, "L"]), shell::shortcuts_live()),
-    ];
-    if let Some(key) = push_to_talk {
-        voice.push((vec![key.to_owned()], shell::shortcuts_push_to_talk()));
-    }
+    let mut voice: Vec<Shortcut> = CallAction::ALL
+        .into_iter()
+        .filter(|a| *a != CallAction::PushToTalk || ptt_on)
+        .filter_map(|a| {
+            let what = match a {
+                CallAction::PushToTalk => shell::shortcuts_push_to_talk(),
+                CallAction::Mute => shell::shortcuts_mute(),
+                CallAction::Deafen => shell::shortcuts_deafen(),
+                CallAction::Camera => shell::shortcuts_camera(),
+                CallAction::Live => shell::shortcuts_live(),
+                CallAction::Leave => shell::shortcuts_leave(),
+                CallAction::VoiceInput => shell::shortcuts_voice_input(),
+            };
+            Some((keys_of.effective(a)?.parts(), what))
+        })
+        .collect();
     voice.push((keys(&["K"]), shell::shortcuts_cinema()));
     voice.push((keys(&["C"]), shell::shortcuts_voice_chat()));
     voice.push((
@@ -320,6 +344,10 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                 (keys(&[shift, "Esc"]), shell::shortcuts_server_read()),
                 // The desktop app's own (setup.rs), as "Instanz wechseln …".
                 (keys(&[ctrl, shift, "S"]), shell::shortcuts_switch_server()),
+                // The desktop app's text size (settings `text_size`, GEL-259).
+                (keys(&[ctrl, "+"]), shell::shortcuts_text_larger()),
+                (keys(&[ctrl, "-"]), shell::shortcuts_text_smaller()),
+                (keys(&[ctrl, "0"]), shell::shortcuts_text_normal()),
                 (keys(&[ctrl, "/"]), shell::shortcuts_help()),
             ],
         ),
@@ -387,8 +415,8 @@ const KBD: TextStyle = TextStyle::new(12.0, 600.0, 1.4);
 /// between rows.
 pub fn shortcut_sheet(ui: &mut Ui) -> bool {
     let ctx = ui.ctx().clone();
-    let push_to_talk = crate::screens::settings::media::push_to_talk_key_name(&ctx);
-    let groups = shortcut_groups(push_to_talk.as_deref());
+    let p = crate::screens::settings::prefs::get(&ctx);
+    let groups = shortcut_groups(&p.shortcuts, p.voice_input == "ptt");
     let output = Modal::new("shortcuts", shell::shortcuts_title()).show(
         &ctx,
         |ui| {
@@ -525,7 +553,10 @@ mod tests {
     /// push-to-talk only with a key, as `shortcutGroups` on the web.
     #[test]
     fn the_sheet_groups_the_call_keys() {
-        let groups = shortcut_groups(None);
+        use crate::shortcuts::{Binding, CallAction, Shortcuts, default_shortcut};
+        type Keys = crate::shortcuts::Shortcut;
+        let defaults = Shortcuts::default();
+        let groups = shortcut_groups(&defaults, false);
         let titles: Vec<&str> = groups.iter().map(|(t, _)| *t).collect();
         assert_eq!(
             titles,
@@ -537,17 +568,22 @@ mod tests {
             ]
         );
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
+        // Strg+Umschalt+M, D and L (⌘ for Strg on a Mac).
+        let default = |a| default_shortcut(a).unwrap().text();
         assert_eq!(
             voice,
             [
-                "Strg+Umschalt+M",
-                "Strg+Umschalt+D",
-                "Strg+Umschalt+L",
-                "K",
-                "C",
-                "M / Leertaste"
+                default(CallAction::Mute),
+                default(CallAction::Deafen),
+                default(CallAction::Live),
+                "K".into(),
+                "C".into(),
+                "M / Leertaste".into()
             ]
         );
+        if !cfg!(target_os = "macos") {
+            assert_eq!(voice[0], "Strg+Umschalt+M");
+        }
         assert!(
             groups[0]
                 .1
@@ -577,12 +613,48 @@ mod tests {
                 "Vorheriger oder nächster Kanal mit Erwähnung"
             )
         );
-        let with_ptt = shortcut_groups(Some("F"));
-        assert!(
-            with_ptt[1]
+        // GEL-259: the text size's keys, the desktop app's own.
+        let at = general
+            .iter()
+            .position(|(k, _)| k == "Strg++")
+            .expect("the text size");
+        assert_eq!(
+            general[at..at + 3],
+            [
+                ("Strg++".to_owned(), "Text größer"),
+                ("Strg+-".to_owned(), "Text kleiner"),
+                ("Strg+0".to_owned(), "Text in normaler Größe (100 %)"),
+            ]
+        );
+        // GEL-256: the keys the user assigned, none for a cleared one.
+        let mut keys = Shortcuts::default();
+        keys.assign(CallAction::PushToTalk, Keys::new(Binding::key("KeyF"), "F"));
+        keys.assign(
+            CallAction::Camera,
+            Keys::new(Binding::parse("Alt+F13").unwrap(), "F13"),
+        );
+        keys.clear(CallAction::Deafen);
+        let rows = |groups: &[(&str, Vec<super::Shortcut>)]| -> Vec<(String, &'static str)> {
+            groups[1]
                 .1
                 .iter()
-                .any(|(k, l)| k == &["F"] && *l == "Zum Sprechen gedrückt halten")
+                .take(4)
+                .map(|(k, l)| (k.join("+"), *l))
+                .collect()
+        };
+        assert_eq!(
+            rows(&shortcut_groups(&keys, true)),
+            [
+                ("F".into(), "Zum Sprechen gedrückt halten"),
+                (default(CallAction::Mute), "Stummschaltung ein oder aus"),
+                ("Alt+F13".into(), "Kamera ein oder aus"),
+                (default(CallAction::Live), "Live gehen oder Live beenden"),
+            ]
+        );
+        // Push-to-talk's key only while it is the voice input.
+        assert_eq!(
+            rows(&shortcut_groups(&keys, false))[0],
+            (default(CallAction::Mute), "Stummschaltung ein oder aus")
         );
     }
 
@@ -599,7 +671,7 @@ mod tests {
             (title, rows)
         };
         assert_eq!(
-            group(shortcut_groups(None)),
+            group(shortcut_groups(&Default::default(), false)),
             (
                 "In der Nachrichtenliste",
                 vec![
@@ -633,7 +705,7 @@ mod tests {
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
-            group(shortcut_groups(None)),
+            group(shortcut_groups(&Default::default(), false)),
             (
                 "In the message list",
                 vec![

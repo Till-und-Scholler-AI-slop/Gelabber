@@ -18,7 +18,7 @@ renamed, so a crash never leaves half a file.
 
 | File | Content | Written by the Tauri app too |
 |---|---|---|
-| `desktop.json` | `server`, `close_to_tray`; unknown keys are kept | yes |
+| `desktop.json` | `server`, `close_to_tray`; `start_hidden`, `software_render` and, in a Flatpak, `portal_autostart` (GEL-253); unknown keys are kept | `server`, `close_to_tray` |
 | `update.json` | `autoCheck` (read only) | yes |
 | `settings.json` | device settings (`screens/settings/prefs.rs`) | no |
 | `session.json` (0600) | `gelabber_session` cookie per server origin, only where the keyring did not take it (see Sign-in) | no |
@@ -106,6 +106,15 @@ without notifications; the settings page then shows the browser texts.
   "Gelabber öffnen" / "Beenden", a left click shows the window, a red dot
   for counted unread (mentions, DMs), a light dot for other unread, tooltip
   `Gelabber: 2 neue Nachrichten`.
+- In a call (GEL-245) the menu has, between "Gelabber öffnen" and
+  "Beenden", the channel as a heading, then mute, deafen and "Anruf
+  verlassen" with the call bar's words and sounds. A control a moderator,
+  the microphone test or the channel locks is greyed out and says why. The
+  icon gets a green disc in its lower left during a call and a red disc
+  crossed by a white bar while muted or deafened; the unread dot keeps the
+  lower right. The tooltip starts with `Plauderecke · Im Anruf` (or
+  `Stumm`, `Taub`). The actions go through `call_control.rs`, which needs
+  no window. Some hosts show a changed menu only when it is opened again.
 - Taskbar button on Windows (`taskbar.rs`): the same unread messages as an
   overlay, `1` to `9`, `9+`, or a light dot. After Explorer restarts it
   returns with the next change.
@@ -116,6 +125,42 @@ without notifications; the settings page then shows the browser texts.
   den Infobereich" appears in Settings › App only with a tray. Not on
   Wayland: winit 0.30 can neither hide the window there nor raise it again,
   so closing ends the app (the tray still shows the dot and "Beenden").
+  eframe 0.38 can open a window again after its loop returned
+  (`run_and_return`, `run_native_ext` with the same `egui::Context`), but
+  the new renderer gets only the textures that change after it starts: the
+  font atlas, pictures and emoji would be missing. So Settings › App says on
+  Wayland why closing to the tray and starting in the background are not
+  offered (GEL-253).
+- Starting with the system (`autostart.rs`, GEL-253): "Mit dem System
+  starten" shows what the system has, read each time. Linux:
+  `gelabber.desktop` in `$XDG_CONFIG_HOME/autostart` (or
+  `~/.config/autostart`), `Exec=gelabber --autostart` for the Arch package's
+  `/opt/gelabber/gelabber`, else the quoted full path; `Hidden=true` or
+  `X-GNOME-Autostart-enabled=false` count as off. Desktops without XDG
+  autostart (Hyprland) ignore the file; the app does not edit their
+  configuration. In a Flatpak (`/.flatpak-info`, `platform::flatpak`, GEL-249) the
+  Background portal writes the entry, and `portal_autostart` keeps what it
+  granted. Windows: the value `Gelabber` in
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; one Task Manager
+  switched off (`Explorer\StartupApproved\Run`, odd first byte) stays off and
+  the switch says where to change it. Each start points an existing entry at
+  the running program. The uninstaller removes both values.
+- Starting in the background: a start with `--autostart`, `start_hidden`
+  and a server hides the window on its first pass (eframe shows it after the
+  first frame, so it may flash once) and leaves only the tray icon. It shows
+  the window for the sign-in page, the setup screen, a notification that
+  opens a conversation, or when no tray turned up within 5 seconds. The page
+  that tries an unreachable server again stays in the tray (the network may
+  come up after the sign-in to the system). A start with `--autostart` while
+  the app runs asks nothing of it.
+- Drawing without the graphics card: `software_render` ("Ohne Grafikkarte
+  zeichnen", from the next start) or `--software-render` (this start only,
+  before the setting) pick wgpu's software adapter (device type CPU: WARP
+  on Windows, lavapipe from `vulkan-swrast` on Arch). When the graphics card
+  fails before the app is made, the start tries once more in software and
+  writes that to the log; Settings › App says why the app draws without the
+  graphics card. Without a software adapter the switch is off and says
+  what to install. A black or flickering window is not detected.
 - One instance: a Unix socket in `$XDG_RUNTIME_DIR` (0600), a loopback port
   with a secret on Windows. A second start shows the first window and ends;
   one started with a `gelabber://` link hands the link over first.
@@ -135,15 +180,21 @@ without notifications; the settings page then shows the browser texts.
   at least 480×360 (as the Tauri window), dark title bar through the window
   theme, size and position restored.
 
-## Push-to-talk (`ptt/`)
+## Global shortcuts (`ptt/`)
 
-While a call runs, the voice input is "ptt" and a key is set, the key is
-bound globally and its presses go to `Call::push_to_talk(pressed)`.
-`platform::ptt_status(ctx)` says whether the global key works
-(`Bound { trigger }`) or why not (`Failed { reason }`); voice code that
-wants its own binding can use `platform::ptt::bind(key, report)`. Linux uses
-the GlobalShortcuts portal (KDE, GNOME 48+, Hyprland:
-`bind = , F13, global, gelabber:push-to-talk`), Windows a low-level hook.
+While a call runs, the keys the user assigned in Settings › Tastenkürzel
+(GEL-256), and push-to-talk's while the voice input is "ptt", are bound
+globally through `platform::ptt::bind(&[Wanted], report)`. Their presses and
+releases go to `call_control::run`, which the tray uses too, so they work
+while the window is hidden. The default keys (Strg+Umschalt+M, D, L) stay
+in the window. `platform::global_shortcuts(ctx)` says which actions are
+bound (`Bound { triggers }`, with each key as the desktop names it) or why
+not (`Failed { reason }`); while an action is bound globally the window
+leaves its key alone, so one press does not count twice. Linux uses one
+GlobalShortcuts portal session (KDE, GNOME 48+, Hyprland:
+`bind = , F13, global, gelabber:push-to-talk`; the other ids are `mute`,
+`deafen`, `camera`, `live`, `leave`, `voice-input`), Windows one low-level
+hook thread.
 
 ## Screen kept on (`inhibit.rs`)
 

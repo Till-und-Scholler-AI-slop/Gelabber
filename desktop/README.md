@@ -39,13 +39,15 @@ client dropped its Tauri code.
 | `core/tests/screen_capture.rs` | Screen capture through the portal, H264, mediasoup, native decode, and the screen as the web client shares it: VP8 in two simulcast layers (`GELABBER_TEST_SCREEN=1`); on Windows the primary monitor through Windows.Graphics.Capture as VP8 in two layers (`GELABBER_TEST_SCREEN_MONITOR=1`) |
 | `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout, the microphone's sound as a voice message's recorder gets it (`GELABBER_TEST_AUDIO=1`) |
 | `core/tests/opus.rs` | The Opus encoder and decoder of voice messages; needs no device |
+| `core/tests/video_decoder.rs` | A video file's VP8, VP9, AV1 and H264 with B-frames decoded outside any call: a picture per unit in display order, the units' timestamps, the sink's limits, a broken unit, a dropped decoder; on the fixtures `core/tests/fixtures/video/make.sh` writes (H264 where the system decodes it, a must with `GELABBER_EXPECT_H264=1`) |
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
 | `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
-| `packaging/native/` | The packages: `tarball.sh`, `check-core.sh`, `check-glibc.sh` and `sysroot-cc.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `packaging/native/` | The packages: `tarball.sh`, `check-core.sh`, `check-glibc.sh` and `sysroot-cc.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, `install.sh` (the tarball's launcher entry), desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
+| `packaging/flatpak/` | The Flatpak `io.github.till_und_scholler_ai_slop.Gelabber` (the tarball repackaged) and its repository, not published yet; see its README |
 | `packaging/icons/` | The app icon (`icon.png`, `icon.ico`) for the packages and the installer |
 | `packaging/updater.pub` | The public key updates are checked with (see "Updates") |
 | `packaging/third-party-notices.py` | Writes `packaging/native/THIRD-PARTY-NOTICES.txt`; its tests are in `packaging/tests/` |
@@ -72,7 +74,9 @@ Server and settings: in the Tauri app's config directory
 `--server <url>`, `GELABBER_SERVER`, `server` in `desktop.json`, else the
 setup screen. `GELABBER_SMOKE=<seconds>` makes the app end
 after that long, with 0 once it painted its setup or login screen; CI's
-smoke tests use it.
+smoke tests use it. `--software-render` draws this start without the
+graphics card; `--autostart` is the start the system makes at sign-in
+(docs/native/platform.md).
 
 Language: German or English. Before any window the app
 takes the language this device showed last (`locale` in `settings.json`),
@@ -257,7 +261,7 @@ puts the tests' mediasoup on it; the CI job tries which one works.
 | Core: loopback call, video sinks; with their switches screen capture and voice | `cargo test --manifest-path desktop/Cargo.toml`; `GELABBER_TEST_SCREEN=1`, `GELABBER_TEST_AUDIO=1` inside `native/scripts/fake-desktop-session.sh`; on Windows `GELABBER_TEST_SCREEN_MONITOR=1` | CI, Linux and Windows (voice: Linux) |
 | App: starts, paints its setup screen and ends (`GELABBER_SMOKE`) | `packaging/native/smoke.sh <gelabber>`; on Windows the job starts `gelabber.exe` itself | CI, Linux (lavapipe under Xvfb, also the installed Arch package) and Windows |
 | Packages: names, files and arguments against the app and the Tauri app's installs | `python3 -m unittest discover -s desktop/packaging/tests`, with the pinned PyYAML as [AGENTS.md](../AGENTS.md#checks) installs it (`PYTHONPATH`) | CI |
-| Install, update and removal: Windows (the setup, then again as the updater runs it, then the uninstaller), Arch (`pacman -S`, a newer pkgrel with `-Syu`, `-Rns`, `install.sh`) | job `core-windows` (after merge), `packaging/arch/repo.sh test` | CI |
+| Install, update and removal: Windows (the setup, then again as the updater runs it, then the uninstaller), Arch (`pacman -S`, a newer pkgrel with `-Syu`, `-Rns`, `install.sh`), Flatpak (from its `.flatpakref` with the repository's key, the app started, a newer build, uninstall) | job `core-windows` (after merge), `packaging/arch/repo.sh test`, `packaging/flatpak/repo.sh test` | CI |
 | Against a seeded stack (API, media server, Vite and `web/scripts/parity/seed.mjs`): the client's sign-in, workspace, messages, typing, presence, kick, attachments, reconnect and account switch (`client/tests/live.rs`); signed in after a restart (`ui`, `platform::session`); the drawn app in a call: "Beitreten" to the call bar and "Verlassen", a person's volume and local mute as their voice's consumer plays it, and "Live gehen" without a screen picker (`ui`, `screens::voice::tests::live`, with the feature `media`); a native call with Chromium people from `web/scripts/parity/call.mjs` without devices (`GELABBER_FAKE_MEDIA=1`: dummy audio, test pattern camera and Live; speaking from the received bitrate), with mute, camera, reconnect, Live and watching (`call/tests/live.rs`) | `GELABBER_TEST_SERVER=http://127.0.0.1:5180 desktop/live-tests.sh`; with the stack started and seeded too: `desktop/live-stack.sh <logs> [<tag> <web>]` | On version pushes, `desktop/live-stack.sh <logs> --client-only` runs the client tests and fixture checks with this tree's API and Vite. Nightly, on release and hotfix pull requests and on full manual runs, `desktop-live` runs the entire suite against a server of this tree and against the previous minor's newest release (the release `.github/workflows/scripts/previous_release.sh` names: its published API and media images, and its web client, seed and `call.mjs` with its Playwright's Chromium; the desktop tests and the fixture file the seed writes are this tree's), as the app supports both |
 | The client's models against the API's answers, recorded into `client/tests/fixtures/` from a freshly seeded parity stack whose API runs with the parity environment only (a GIF key, mail, TURN or other operators change the answers). `models.rs` fails on a fixture that differs from its hash in `recorded.json`, a guard against stray edits, not a lock. Ids and times are stable placeholders (times keep their order and carry microseconds, as the server's do), so recording again changes little more than what changed: invite codes, the CSRF token, the media ticket, the presigned link and the order of a reaction's users still change every time; `recorded.json` names the recorder's tree and the commit the API was built from (`GELABBER_API_BUILD=<commit>` when recording; the recorder checks it is a commit). `--check` compares keys and value types, not values: it fails when the API no longer sends a key or type a fixture holds, and warns when it sends a new one. Gateway frames are compared per kind: `op` and `t`, an `e` on a channel or on the server, a `p` snapshot or update; the elements of other lists are pooled, so a key that only some of them carry (a message's reply) is checked only as a whole. Shapes every recording leaves empty are never compared (message attachments, `ice_servers`, `customThemes`) | `cargo test -p gelabber-client --test models`; record with `node desktop/client/tests/record-fixtures.mjs http://127.0.0.1:5180`, compare with `--check` | CI on pull requests; `--check` in the quick and full runs of `e2e-extended.yml` |
 | Third-party notices | `python3 -m unittest discover -s desktop/packaging/tests` (with the pinned PyYAML, as above), `packaging/third-party-notices.py --check` | CI |
@@ -297,9 +301,8 @@ instance per user, `gelabber://` links, global push-to-talk and the update
 check.
 
 `gelabber://<host>/<path>` links (GEL-312) open in the app. The Arch package
-and the Windows setup register the scheme; for the tarball see
-`packaging/native/README.txt` (`xdg-mime default gelabber.desktop
-x-scheme-handler/gelabber`). By hand: `gelabber gelabber://<host>/invite/<code>`
+and the Windows setup register the scheme; the tarball's `install.sh` does
+it for the user who runs it (`packaging/native/README.txt`). By hand: `gelabber gelabber://<host>/invite/<code>`
 opens the invite in the running app, or starts it.
 
 ## Updates
@@ -330,7 +333,8 @@ only when its trusted comment names the version the manifest announces
 installer cannot be passed off as a new version.
 
 Linux has no in-app updater: pacman updates the package from the
-`[gelabber]` repository, the tarball is replaced by hand. Nothing in the app
+`[gelabber]` repository, the software centre the Flatpak, and the tarball is
+replaced by hand. Nothing in the app
 writes to its own files.
 
 ### The updater key

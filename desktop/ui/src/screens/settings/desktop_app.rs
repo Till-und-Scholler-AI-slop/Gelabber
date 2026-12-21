@@ -1,13 +1,17 @@
 //! "App" in the desktop app: the updates (the automatic check, a check now,
-//! the install), what closing the window does and the log. The web's area
-//! offers installing Gelabber as an app, which the desktop app is already.
+//! the install), starting with the system, the window (closing to the tray,
+//! drawing without the graphics card) and the log. The web's area offers
+//! installing Gelabber as an app, which the desktop app is already.
+
+use std::sync::mpsc;
 
 use egui::{Color32, Id, Rect, Role, Sense, Ui, vec2};
 use gelabber_i18n::settings as texts;
 
 use super::controls::{self, Scope};
-use crate::platform::log;
+use crate::platform::autostart::{self, Status};
 use crate::platform::update::{self, Offer, SetupAsk, SetupView};
+use crate::platform::{DesktopInfo, Software, log};
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::Button;
@@ -15,22 +19,28 @@ use crate::widgets::Button;
 #[derive(Default)]
 pub struct State {
     /// desktop.json could not be written.
-    tray_failed: bool,
+    setting_failed: bool,
+    /// What the system has, read when the area showed.
+    autostart: Option<Status>,
+    /// A change on its way: the Background portal may ask the user first.
+    autostart_change: Option<mpsc::Receiver<Result<Status, String>>>,
+    /// Why the last change failed.
+    autostart_failed: Option<String>,
 }
 
 /// Whether the area has anything to show: the updates (published by the
-/// running app's Updater), a tray to close into or the log.
+/// running app's Updater), the desktop app's own settings or the log.
 pub fn has_content(ctx: &egui::Context) -> bool {
-    update::setup_view(ctx).is_some() || tray(ctx) || log::of(ctx).is_some()
+    update::setup_view(ctx).is_some() || desktop(ctx).is_some() || log::of(ctx).is_some()
 }
 
-fn tray(ctx: &egui::Context) -> bool {
-    crate::platform::desktop_info(ctx).is_some_and(|d| d.tray)
+fn desktop(ctx: &egui::Context) -> Option<DesktopInfo> {
+    crate::platform::desktop_info(ctx)
 }
 
 /// The page's subtitle: what it holds here.
 pub fn description(ctx: &egui::Context) -> &'static str {
-    match (update::setup_view(ctx).is_some(), tray(ctx)) {
+    match (update::setup_view(ctx).is_some(), desktop(ctx).is_some()) {
         (true, true) => texts::area_app_description_desktop(),
         (false, true) => texts::area_app_description_window(),
         (true, false) => texts::area_app_description_updates(),
@@ -44,8 +54,12 @@ pub fn area(ui: &mut Ui, s: &mut State) {
         updates(ui, &view);
         ui.add_space(32.0);
     }
-    if tray(&ctx) {
-        window(ui, s);
+    if let Some(info) = desktop(&ctx) {
+        if autostart::supported() {
+            start(ui, s, &info);
+            ui.add_space(32.0);
+        }
+        window(ui, s, &info);
         ui.add_space(32.0);
     }
     if let Some(log) = log::of(&ctx) {
@@ -135,14 +149,12 @@ fn updates(ui: &mut Ui, view: &SetupView) {
         let bar = Rect::from_min_size(track.min, vec2(track.width() * done, 3.0));
         ui.painter().rect_filled(bar, corner(2.0), c.accent);
     }
-    // What the update found offers here; pacman's says so in the line.
+    // What the update found offers here; a package manager's says so in the line.
     let offer = notice.map(|n| n.offer);
-    if offer == Some(Offer::PackageManager)
-        && let Some(n) = notice
-    {
+    if let Some(n) = notice.filter(|n| matches!(n.offer, Offer::PackageManager(_))) {
         ui.add_space(6.0);
         let hint = (controls::HINT, c.muted);
-        say(ui, "pacman", &n.text(), hint, width_text, Role::Label);
+        say(ui, "manager", &n.text(), hint, width_text, Role::Label);
     }
     if offer == Some(Offer::Restart) && view.can_install() {
         // What the install does, with the status it explains.
@@ -189,48 +201,151 @@ fn say(ui: &mut Ui, id: &str, line: &str, look: (TextStyle, Color32), width: f32
     crate::widgets::announce(&response, role, line);
 }
 
-/// "Fenster": closing into the tray (CloseToTray.tsx), with a tray only.
-fn window(ui: &mut Ui, s: &mut State) {
-    let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let Some(info) = crate::platform::desktop_info(&ctx).filter(|d| d.tray) else {
-        return;
+/// A hint under a group, in the hint's colour or as an error; screen
+/// readers find it too.
+fn note(ui: &mut Ui, line: &str, error: bool) {
+    let theme = Theme::of(ui.ctx());
+    let look = if error {
+        (text::META, theme.c.danger)
+    } else {
+        (controls::HINT, theme.c.muted)
     };
+    ui.add_space(6.0);
+    let w = ui.available_width().min(529.9);
+    say(ui, line, line, look, w, Role::Label);
+}
+
+/// "Start" (GEL-253): the system's autostart entry, read from the system,
+/// and starting in the tray, which needs a tray the window can hide in.
+fn start(ui: &mut Ui, s: &mut State, info: &DesktopInfo) {
+    let ctx = ui.ctx().clone();
+    if let Some(change) = &s.autostart_change {
+        match change.try_recv() {
+            Ok(done) => {
+                s.autostart_change = None;
+                s.autostart_failed = done.as_ref().err().cloned();
+                s.autostart = Some(done.or_else(|_| autostart::status()).unwrap_or(Status::Off));
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => s.autostart_change = None,
+        }
+    }
+    let status = *s.autostart.get_or_insert_with(|| {
+        autostart::status().unwrap_or_else(|e| {
+            tracing::warn!("autostart: {e}");
+            Status::Off
+        })
+    });
+    controls::group_legend(ui, texts::app_start_title(), Some(Scope::Device));
+    let mut on = status == Status::On;
+    let busy = s.autostart_change.is_some() || status == Status::SwitchedOff;
+    let hint = if cfg!(target_os = "linux") && !crate::platform::flatpak() {
+        Some(texts::app_autostart_hint_linux())
+    } else {
+        None
+    };
+    if controls::switch_row(ui, "autostart", texts::app_autostart(), hint, &mut on, busy) {
+        let (done, change) = mpsc::channel();
+        s.autostart_change = Some(change);
+        s.autostart_failed = None;
+        let wake = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("gelabber-autostart".into())
+            .spawn(move || {
+                let _ = done.send(autostart::set(on));
+                wake.request_repaint();
+            });
+        if let Err(e) = spawned {
+            s.autostart_change = None;
+            s.autostart_failed = Some(e.to_string());
+        }
+    }
+    if status == Status::SwitchedOff {
+        note(ui, texts::app_autostart_switched_off(), false);
+    }
+    if let Some(failed) = &s.autostart_failed {
+        note(ui, &texts::app_autostart_failed(failed), true);
+    }
+    if status == Status::On && info.can_hide_in_tray() {
+        ui.add_space(12.0);
+        let mut hidden = info.start_hidden;
+        if controls::switch_row(
+            ui,
+            "start-hidden",
+            texts::app_start_hidden(),
+            Some(texts::app_start_hidden_hint()),
+            &mut hidden,
+            false,
+        ) {
+            s.setting_failed = crate::platform::set_start_hidden(&ctx, hidden).is_err();
+        }
+    }
+}
+
+/// "Fenster": closing into the tray (CloseToTray.tsx), with a tray the
+/// window can hide in, and drawing without the graphics card.
+fn window(ui: &mut Ui, s: &mut State, info: &DesktopInfo) {
+    let ctx = ui.ctx().clone();
     controls::group_legend(ui, texts::app_window_title(), Some(Scope::Device));
-    let mut on = info.close_to_tray;
+    if info.can_hide_in_tray() {
+        let mut on = info.close_to_tray;
+        if controls::switch_row(
+            ui,
+            "close-to-tray",
+            texts::app_close_to_tray(),
+            Some(texts::app_close_to_tray_hint()),
+            &mut on,
+            false,
+        ) {
+            s.setting_failed = crate::platform::set_close_to_tray(&ctx, on).is_err();
+        }
+        ui.add_space(12.0);
+    } else if info.tray {
+        // Wayland: why both tray options are missing.
+        note(ui, texts::app_wayland_tray(), false);
+        ui.add_space(12.0);
+    }
+    let drawing = info.drawing;
+    let mut software = drawing.setting;
+    let missing = !drawing.available && !software;
     if controls::switch_row(
         ui,
-        "close-to-tray",
-        texts::app_close_to_tray(),
-        Some(texts::app_close_to_tray_hint()),
-        &mut on,
-        false,
+        "software-render",
+        texts::app_software_render(),
+        Some(texts::app_software_render_hint()),
+        &mut software,
+        missing,
     ) {
-        s.tray_failed = crate::platform::set_close_to_tray(&ctx, on).is_err();
+        s.setting_failed = crate::platform::set_software_render(&ctx, software).is_err();
     }
-    if s.tray_failed {
-        ui.add_space(6.0);
-        let w = ui.available_width();
-        controls::paragraph(
-            ui,
-            texts::app_setting_failed(),
-            text::META,
-            theme.c.danger,
-            w,
-        );
+    if missing {
+        note(ui, texts::app_software_render_missing(), false);
+    }
+    if let Some(why) = drawing.software {
+        let line = match why {
+            Software::Setting => texts::app_software_now_setting(),
+            Software::StartOption => texts::app_software_now_option(),
+            Software::Fallback => texts::app_software_now_fallback(),
+        };
+        note(ui, line, false);
+    }
+    if s.setting_failed {
+        note(ui, texts::app_setting_failed(), true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{description, log};
-    use crate::app::testkit::{FakeApi, launcher, wait_for_label, workspace};
+    use crate::app::testkit::{FakeApi, launcher, wait_for, wait_for_label, workspace};
     use crate::app::testkit::{click_node, click_role, id_of};
     use crate::platform::paths::testing::TempConfig;
     use crate::platform::update::{
-        Notice, Offer, Phase, SetupAsk, SetupView, show_setup, take_ask,
+        Manager, Notice, Offer, Phase, SetupAsk, SetupView, show_setup, take_ask,
     };
-    use crate::platform::{DesktopInfo, show_desktop_info};
+    use crate::platform::{DesktopInfo, Drawing, Software, settings, show_desktop_info};
     use crate::setup::Launcher;
     use egui::accesskit::{Role, Toggled};
     use egui_kittest::kittest::{NodeT, Queryable};
@@ -335,10 +450,22 @@ mod tests {
         assert!(harness.query_by_label("Update installieren").is_none());
         show_setup(
             &harness.ctx,
-            Some(offer(Offer::PackageManager, Phase::Offer)),
+            Some(offer(Offer::PackageManager(Manager::Pacman), Phase::Offer)),
         );
         harness.run_steps(3);
         assert!(harness.query_by_label_contains("über pacman").is_some());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
+        // The Flatpak's: the software centre, nothing to download.
+        show_setup(
+            &harness.ctx,
+            Some(offer(Offer::PackageManager(Manager::Flatpak), Phase::Offer)),
+        );
+        harness.run_steps(3);
+        assert!(
+            harness
+                .query_by_label_contains("über die Softwareverwaltung")
+                .is_some()
+        );
         assert!(harness.query_by_label("Update herunterladen").is_none());
 
         // With a tray: "Fenster" and its switch, moved from Benachrichtigungen.
@@ -346,8 +473,9 @@ mod tests {
             &harness.ctx,
             Some(DesktopInfo {
                 tray: true,
-                close_to_tray: false,
+                window_hides: true,
                 system_notifications: true,
+                ..DesktopInfo::default()
             }),
         );
         harness.run_steps(3);
@@ -355,10 +483,131 @@ mod tests {
         assert_eq!(tray.accesskit_node().toggled(), Some(Toggled::False));
         assert_eq!(
             description(&harness.ctx),
-            "Updates, Fenster und Log dieser App."
+            "Updates, Start, Fenster und Log dieser App."
         );
         show_setup(&harness.ctx, None);
-        assert_eq!(description(&harness.ctx), "Fenster und Log dieser App.");
+        assert_eq!(
+            description(&harness.ctx),
+            "Start, Fenster und Log dieser App."
+        );
+    }
+
+    const AUTOSTART: &str = "Mit dem System starten";
+    const HIDDEN: &str = "Im Hintergrund starten";
+    const SOFTWARE: &str = "Ohne Grafikkarte zeichnen";
+
+    fn toggled(harness: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<Toggled> {
+        harness
+            .query_all_by_role_and_label(Role::Switch, label)
+            .next()
+            .and_then(|n| n.accesskit_node().toggled())
+    }
+
+    fn flip(harness: &mut Harness, label: &str) {
+        click_node(harness, label, |h| {
+            h.get_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .map(id_of)
+        });
+    }
+
+    /// GEL-253: "Mit dem System starten" writes and removes the entry the
+    /// system reads, and only while it is on offers "Im Hintergrund
+    /// starten"; on Wayland both tray options are missing and the page
+    /// says why; "Ohne Grafikkarte zeichnen" is kept for the next start,
+    /// says why this start draws without the graphics card, and is missing
+    /// without a software renderer.
+    #[test]
+    fn the_app_area_starts_with_the_system_and_draws_without_the_graphics_card() {
+        let config = TempConfig::new("settings-app-start");
+        let entry = config.dir.join("autostart").join("gelabber.desktop");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, "Darstellung");
+        let x11 = DesktopInfo {
+            tray: true,
+            window_hides: true,
+            system_notifications: true,
+            drawing: Drawing {
+                available: true,
+                ..Drawing::default()
+            },
+            ..DesktopInfo::default()
+        };
+        show_desktop_info(&harness.ctx, Some(x11));
+        harness.run_steps(3);
+        click_role(&mut harness, Role::Link, "App");
+        wait_for(&mut harness, AUTOSTART, |h| toggled(h, AUTOSTART).is_some());
+        assert_eq!(toggled(&harness, AUTOSTART), Some(Toggled::False));
+        assert!(harness.query_by_label(HIDDEN).is_none());
+
+        flip(&mut harness, AUTOSTART);
+        wait_for(&mut harness, "the entry written", |h| {
+            toggled(h, AUTOSTART) == Some(Toggled::True)
+        });
+        let text = std::fs::read_to_string(&entry).unwrap();
+        assert!(text.contains(" --autostart\n"), "{text}");
+        wait_for(&mut harness, HIDDEN, |h| toggled(h, HIDDEN).is_some());
+        assert_eq!(toggled(&harness, HIDDEN), Some(Toggled::False));
+        flip(&mut harness, HIDDEN);
+        harness.run_steps(3);
+        assert!(settings::start_hidden());
+        assert_eq!(toggled(&harness, HIDDEN), Some(Toggled::True));
+
+        // Switched off, the file goes, and the option that needs it.
+        flip(&mut harness, AUTOSTART);
+        wait_for(&mut harness, "the entry removed", |h| {
+            toggled(h, AUTOSTART) == Some(Toggled::False)
+        });
+        assert!(!entry.exists());
+        assert!(harness.query_by_label(HIDDEN).is_none());
+
+        // Wayland: no tray options, and why.
+        show_desktop_info(
+            &harness.ctx,
+            Some(DesktopInfo {
+                window_hides: false,
+                ..x11
+            }),
+        );
+        harness.run_steps(3);
+        assert!(harness.query_by_label(TRAY).is_none());
+        assert!(
+            harness
+                .query_by_label_contains("Unter Wayland kann die App")
+                .is_some()
+        );
+
+        // Drawing: kept for the next start.
+        assert_eq!(toggled(&harness, SOFTWARE), Some(Toggled::False));
+        flip(&mut harness, SOFTWARE);
+        harness.run_steps(3);
+        assert!(settings::software_render());
+        assert_eq!(toggled(&harness, SOFTWARE), Some(Toggled::True));
+        assert!(harness.query_by_label_contains("zeichnet gerade").is_none());
+
+        // The graphics card failed at start, and nothing draws in software
+        // for the next one: the switch is missing, with what it needs.
+        settings::set_software_render(false).unwrap();
+        show_desktop_info(
+            &harness.ctx,
+            Some(DesktopInfo {
+                drawing: Drawing {
+                    setting: false,
+                    software: Some(Software::Fallback),
+                    available: false,
+                },
+                ..x11
+            }),
+        );
+        harness.run_steps(3);
+        assert!(switch(&harness, SOFTWARE).accesskit_node().is_disabled());
+        assert!(harness.query_by_label_contains("vulkan-swrast").is_some());
+        assert!(
+            harness
+                .query_by_label_contains("weil die Grafikkarte beim Start nicht ging")
+                .is_some()
+        );
     }
 
     #[test]

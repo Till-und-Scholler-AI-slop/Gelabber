@@ -7,6 +7,8 @@
 pub mod account_file;
 pub mod accounts;
 pub mod aumid;
+pub mod autostart;
+pub mod call_control;
 pub mod files;
 pub mod idle;
 pub mod inhibit;
@@ -30,7 +32,16 @@ pub mod update;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_folder, open_link, open_url};
+pub use open::{open_file, open_folder, open_link, open_url, opens, show_in_folder};
+
+/// What the launcher shows, for [`Platform::logic`].
+pub enum Page<'a> {
+    /// The setup screen: no server chosen yet.
+    Setup,
+    /// The page that tries the chosen server again.
+    Retry,
+    App(&'a mut GelabberApp),
+}
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,30 +49,87 @@ use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
 use gelabber_call::logic::{self as call_logic, CallIntent, Resume};
-use gelabber_client::{Client, GatewayStatus};
+use gelabber_client::{Client, GatewayStatus, Session};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::GelabberApp;
 use crate::route::Route;
 use crate::screens::settings::prefs;
-use crate::screens::voice::call_bar::{PttSource, push_to_talk_from};
 use crate::screens::{chat, shell};
+use call_control::{After, CallAction, Origin};
+
+/// The file Flatpak puts at the root of every sandbox.
+pub const FLATPAK_INFO: &str = "/.flatpak-info";
+
+/// The Flatpak's id (desktop/packaging/flatpak), which its desktop entry,
+/// icon and portal permissions carry; fixed once people have installed it.
+pub const FLATPAK_APP_ID: &str = "io.github.till_und_scholler_ai_slop.Gelabber";
+
+/// Whether this process runs in a Flatpak sandbox (GEL-249).
+pub fn flatpak() -> bool {
+    static FLATPAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLATPAK
+        .get_or_init(|| cfg!(target_os = "linux") && std::path::Path::new(FLATPAK_INFO).is_file())
+}
 
 /// The desktop entry's and the window's id (Wayland app id, notification
-/// `desktop-entry`, portal registration, tray id).
-pub const APP_ID: &str = "gelabber";
+/// `desktop-entry`, portal registration, tray id): `gelabber`, or the
+/// Flatpak's id in its sandbox, where the portals know the app by that.
+pub fn app_id() -> &'static str {
+    if flatpak() {
+        FLATPAK_APP_ID
+    } else {
+        "gelabber"
+    }
+}
 
 /// What the settings page shows only in the desktop app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DesktopInfo {
-    /// A tray is on screen: closing can hide the window there.
+    /// A tray is on screen.
     pub tray: bool,
+    /// The window can hide in the tray and come back: not on Wayland,
+    /// where winit neither hides nor raises it.
+    pub window_hides: bool,
     pub close_to_tray: bool,
+    /// "Im Hintergrund starten".
+    pub start_hidden: bool,
     /// The system shows the notifications (no browser permission): false
     /// once it turned out to have no notification service, true while it
     /// is still asked.
     pub system_notifications: bool,
+    pub drawing: Drawing,
+}
+
+impl DesktopInfo {
+    /// Closing and starting in the tray need both.
+    pub fn can_hide_in_tray(&self) -> bool {
+        self.tray && self.window_hides
+    }
+}
+
+/// How the window draws (GEL-253).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawing {
+    /// "Ohne Grafikkarte zeichnen", for the next start.
+    pub setting: bool,
+    /// Why this start draws without the graphics card, if it does.
+    pub software: Option<Software>,
+    /// The system has a software renderer (Linux: a software Vulkan
+    /// driver; Windows: WARP).
+    pub available: bool,
+}
+
+/// Why a start draws without the graphics card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Software {
+    /// "Ohne Grafikkarte zeichnen".
+    Setting,
+    /// `--software-render`.
+    StartOption,
+    /// The graphics card failed at start.
+    Fallback,
 }
 
 fn info_id() -> Id {
@@ -82,39 +150,141 @@ pub(crate) fn show_desktop_info(ctx: &Context, info: Option<DesktopInfo>) {
 
 /// `close_to_tray` of desktop.json, as the window's close reads it.
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
+/// `start_hidden` and `software_render` of desktop.json, for the settings page.
+static START_HIDDEN: AtomicBool = AtomicBool::new(false);
+static SOFTWARE_RENDER: AtomicBool = AtomicBool::new(false);
 
-/// The settings switch "Fenster schließen minimiert in den Infobereich".
-pub fn set_close_to_tray(ctx: &Context, enabled: bool) -> Result<(), String> {
-    settings::set_close_to_tray(enabled)?;
-    CLOSE_TO_TRAY.store(enabled, Ordering::Relaxed);
+/// Writes a switch of desktop.json and shows it on the settings page at once.
+fn set_switch(
+    ctx: &Context,
+    write: fn(bool) -> Result<(), String>,
+    kept: &AtomicBool,
+    shown: fn(&mut DesktopInfo) -> &mut bool,
+    enabled: bool,
+) -> Result<(), String> {
+    write(enabled)?;
+    kept.store(enabled, Ordering::Relaxed);
     ctx.data_mut(|d| {
         if let Some(info) = d
             .get_temp_mut_or_default::<Option<DesktopInfo>>(info_id())
             .as_mut()
         {
-            info.close_to_tray = enabled;
+            *shown(info) = enabled;
         }
     });
     Ok(())
 }
 
-/// The global push-to-talk key as the call sees it.
+/// The settings switch "Fenster schließen minimiert in den Infobereich".
+pub fn set_close_to_tray(ctx: &Context, enabled: bool) -> Result<(), String> {
+    set_switch(
+        ctx,
+        settings::set_close_to_tray,
+        &CLOSE_TO_TRAY,
+        |i| &mut i.close_to_tray,
+        enabled,
+    )
+}
+
+/// The settings switch "Im Hintergrund starten".
+pub fn set_start_hidden(ctx: &Context, enabled: bool) -> Result<(), String> {
+    set_switch(
+        ctx,
+        settings::set_start_hidden,
+        &START_HIDDEN,
+        |i| &mut i.start_hidden,
+        enabled,
+    )
+}
+
+/// The settings switch "Ohne Grafikkarte zeichnen".
+pub fn set_software_render(ctx: &Context, enabled: bool) -> Result<(), String> {
+    set_switch(
+        ctx,
+        settings::set_software_render,
+        &SOFTWARE_RENDER,
+        |i| &mut i.drawing.setting,
+        enabled,
+    )
+}
+
+/// How long a start in the background waits for a tray before it shows
+/// the window.
+const TRAY_WAIT: Duration = Duration::from_secs(5);
+
+/// A start in the background that has not settled yet: the window waits
+/// in the tray until a tray showed and an account is signed in, and comes
+/// out for whatever needs it.
+#[derive(Clone, Copy, Debug)]
+struct BackgroundStart {
+    /// A tray must show by then; `None` once one did.
+    tray_by: Option<Instant>,
+}
+
+/// The global shortcuts as the binding reports them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PttStatus {
-    /// Works outside the window; `trigger` as the desktop names it.
-    Bound { trigger: Option<String> },
+pub enum GlobalStatus {
+    /// They work outside the window; each action's key as the desktop
+    /// names it, where it says (Linux).
+    Bound { triggers: Vec<(CallAction, String)> },
     /// Only inside the window, and why.
     Failed { reason: String },
 }
 
-fn ptt_id() -> Id {
-    Id::unique("gelabber-ptt-status")
+/// The keys bound outside the window now (GEL-256): during a call, the
+/// ones the user assigned, push-to-talk's while it is the voice input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalShortcuts {
+    pub actions: Vec<CallAction>,
+    /// `None` while the binding has not answered yet.
+    pub status: Option<GlobalStatus>,
 }
 
-/// `None` while no global key is wanted (not in a call, voice activity).
-pub fn ptt_status(ctx: &Context) -> Option<PttStatus> {
-    ctx.data(|d| d.get_temp::<Option<PttStatus>>(ptt_id()))
+impl GlobalShortcuts {
+    /// The window leaves `action`'s key to the binding, so one press does
+    /// not count twice: only where the binding sees that key too. The
+    /// Windows hook (`hook`) watches every key it was given; a portal
+    /// shortcut has a key only once the desktop names one (Hyprland binds
+    /// none by itself, KDE none on a conflict), and the desktop takes that
+    /// key from the window.
+    pub fn bound(&self, action: CallAction, hook: bool) -> bool {
+        matches!(self.status, Some(GlobalStatus::Bound { .. }))
+            && self.actions.contains(&action)
+            && (hook || self.trigger(action).is_some())
+    }
+
+    /// The key the desktop reports for `action`.
+    pub fn trigger(&self, action: CallAction) -> Option<&str> {
+        match &self.status {
+            Some(GlobalStatus::Bound { triggers }) => triggers
+                .iter()
+                .find(|(a, _)| *a == action)
+                .map(|(_, t)| t.as_str()),
+            _ => None,
+        }
+    }
+}
+
+fn global_id() -> Id {
+    Id::unique("gelabber-global-shortcuts")
+}
+
+/// `None` while no global key is wanted (not in a call, nothing assigned).
+pub fn global_shortcuts(ctx: &Context) -> Option<GlobalShortcuts> {
+    ctx.data(|d| d.get_temp::<Option<GlobalShortcuts>>(global_id()))
         .flatten()
+}
+
+/// Tests: the global shortcuts as the binding would report them.
+#[cfg(test)]
+pub(crate) fn show_global_shortcuts(ctx: &Context, shown: Option<GlobalShortcuts>) {
+    ctx.data_mut(|d| d.insert_temp(global_id(), shown));
+}
+
+/// `action`'s key is bound outside the window now, and the binding sees
+/// it ([`GlobalShortcuts::bound`]).
+pub fn bound_globally(ctx: &Context, action: CallAction) -> bool {
+    global_shortcuts(ctx).is_some_and(|g| g.bound(action, cfg!(windows)))
 }
 
 /// Pointer or key input in the window: presence counts it as activity
@@ -153,6 +323,14 @@ pub struct Platform {
     hidden: bool,
     /// False on Wayland, where winit can neither hide nor raise the window.
     window_can_hide: bool,
+    /// A start by the system with "Im Hintergrund starten" (GEL-253),
+    /// until its first pass hides the window.
+    start_in_background: bool,
+    background: Option<BackgroundStart>,
+    /// Why this start draws without the graphics card, if it does.
+    software: Option<Software>,
+    /// The system has a software renderer.
+    software_available: bool,
     quitting: bool,
     front: Option<bool>,
     /// The egui pass whose input presence last looked at.
@@ -165,7 +343,7 @@ pub struct Platform {
     /// The call a crash or an update restart ended, until the gateway is
     /// ready to join it again (GEL-290).
     resume: Option<CallIntent>,
-    ptt: PttLink,
+    shortcuts: ShortcutLink,
     updates: update::Updater,
     /// The window title last sent (`titleWith`, or a sign-in page's).
     title: String,
@@ -190,6 +368,8 @@ impl Platform {
         let notifier = notify::Notifier::new(notify::start_backend, waker(&wake));
         let stored = state::load();
         CLOSE_TO_TRAY.store(settings::close_to_tray(), Ordering::Relaxed);
+        START_HIDDEN.store(settings::start_hidden(), Ordering::Relaxed);
+        SOFTWARE_RENDER.store(settings::software_render(), Ordering::Relaxed);
         Self {
             instance,
             tray: None,
@@ -199,6 +379,10 @@ impl Platform {
             started: false,
             hidden: false,
             window_can_hide: true,
+            start_in_background: false,
+            background: None,
+            software: None,
+            software_available: false,
             quitting: false,
             front: None,
             input_pass: None,
@@ -207,7 +391,7 @@ impl Platform {
             stored,
             restored_for: None,
             resume: None,
-            ptt: PttLink::default(),
+            shortcuts: ShortcutLink::default(),
             updates: update::Updater::default(),
             title: "Gelabber".into(),
             title_bar: None,
@@ -232,8 +416,23 @@ impl Platform {
         })
     }
 
+    /// Before the window opens: a start by the system with "Im Hintergrund
+    /// starten" keeps the window in the tray where it can.
+    pub fn start_in_background(&mut self) {
+        self.start_in_background = true;
+    }
+
+    /// Before the window opens: why this start draws without the graphics
+    /// card, if it does.
+    pub fn set_software(&mut self, software: Option<Software>) {
+        self.software = software;
+    }
+
     /// Once the window exists. On Wayland winit 0.30 ignores hiding, un-minimizing
     /// and focus, so a window closed to the tray would stay and never return.
+    /// eframe 0.38 could open a window again after its loop ended, but the
+    /// new renderer would lack every texture the old one had (the font
+    /// atlas, pictures, emoji): Wayland keeps closing the app (GEL-253).
     pub fn set_window(&mut self, cc: &eframe::CreationContext<'_>) {
         use eframe::egui_wgpu::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
         let wayland = matches!(
@@ -241,6 +440,13 @@ impl Platform {
             Ok(RawDisplayHandle::Wayland(_))
         );
         self.window_can_hide = !wayland;
+        if let Some(render) = &cc.wgpu_render_state {
+            use eframe::egui_wgpu::wgpu::DeviceType;
+            self.software_available = render
+                .available_adapters
+                .iter()
+                .any(|a| a.get_info().device_type == DeviceType::Cpu);
+        }
         #[cfg(windows)]
         {
             use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
@@ -291,10 +497,51 @@ impl Platform {
 
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
+        self.background = None;
         inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    fn hide_window(&mut self, ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        self.hidden = true;
+        // Its taskbar button goes, and may be back before the next tick.
+        #[cfg(windows)]
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.hidden();
+        }
+    }
+
+    /// A start in the background shows the window for the setup screen,
+    /// the sign-in, or when no tray turns up in time; it has settled once
+    /// a tray showed and an account is signed in. The page that tries the
+    /// server again waits in the tray: the network may come up later.
+    fn settle_background(&mut self, ctx: &Context, page: &Page<'_>) {
+        let Some(mut start) = self.background else {
+            return;
+        };
+        if self.tray.as_ref().is_some_and(tray::Tray::visible) {
+            start.tray_by = None;
+        }
+        let late = start.tray_by.is_some_and(|by| Instant::now() >= by);
+        let session = match page {
+            Page::App(app) => Some(app.client().with_state(|s| s.session.clone())),
+            Page::Setup | Page::Retry => None,
+        };
+        match session {
+            _ if late => self.show_window(ctx),
+            None if matches!(page, Page::Setup) => self.show_window(ctx),
+            Some(Session::Anonymous) => self.show_window(ctx),
+            Some(Session::Authenticated(_)) if start.tray_by.is_none() => self.background = None,
+            _ => {
+                self.background = Some(start);
+                if let Some(by) = start.tray_by {
+                    ctx.request_repaint_after(by.saturating_duration_since(Instant::now()));
+                }
+            }
+        }
     }
 
     /// The `gelabber://` links to open since the last call (GEL-312): the
@@ -308,7 +555,7 @@ impl Platform {
     }
 
     /// Every pass, also while the window is hidden in the tray.
-    pub fn logic(&mut self, ctx: &Context, app: Option<&mut GelabberApp>) {
+    pub fn logic(&mut self, ctx: &Context, page: Page<'_>) {
         if !self.started {
             self.start(ctx);
         }
@@ -316,6 +563,8 @@ impl Platform {
             self.show_window(ctx);
         }
         let events = std::mem::take(&mut *self.tray_events.lock());
+        // The call's entries need the app; without one there is no call.
+        let mut call_actions = Vec::new();
         for event in events {
             match event {
                 tray::Event::Show => self.show_window(ctx),
@@ -324,6 +573,7 @@ impl Platform {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
+                tray::Event::Call(action) => call_actions.push(action),
             }
         }
         // Close-to-tray needs a tray and a window that can hide and return.
@@ -336,14 +586,17 @@ impl Platform {
         // A call keeps running in the hidden window.
         if close && !self.quitting && CLOSE_TO_TRAY.load(Ordering::Relaxed) && tray_shown {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            self.hidden = true;
-            // Its taskbar button goes, and may be back before the next tick.
-            #[cfg(windows)]
-            if let Some(taskbar) = &mut self.taskbar {
-                taskbar.hidden();
-            }
+            self.hide_window(ctx);
         }
+        // eframe shows the window after its first frame; hidden again in
+        // the same pass, before anything is on screen for long.
+        if std::mem::take(&mut self.start_in_background) && self.window_can_hide {
+            self.hide_window(ctx);
+            self.background = Some(BackgroundStart {
+                tray_by: Some(Instant::now() + TRAY_WAIT),
+            });
+        }
+        self.settle_background(ctx, &page);
         // The window's passes go on in the tray: its pictures show nobody
         // anything there, and must not keep the screen on (GEL-152).
         inhibit::in_tray(ctx, self.hidden);
@@ -352,9 +605,16 @@ impl Platform {
             d.insert_temp(
                 info_id(),
                 Some(DesktopInfo {
-                    tray: tray_shown,
+                    tray: self.tray.as_ref().is_some_and(tray::Tray::visible),
+                    window_hides: self.window_can_hide,
                     close_to_tray: CLOSE_TO_TRAY.load(Ordering::Relaxed),
+                    start_hidden: START_HIDDEN.load(Ordering::Relaxed),
                     system_notifications: self.notifier.shows_notifications(),
+                    drawing: Drawing {
+                        setting: SOFTWARE_RENDER.load(Ordering::Relaxed),
+                        software: self.software,
+                        available: self.software_available,
+                    },
                 }),
             )
         });
@@ -371,14 +631,21 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::SetTheme(title_bar));
         }
         self.updates.setup(ctx);
+        let app = match page {
+            Page::App(app) => Some(app),
+            Page::Setup | Page::Retry => None,
+        };
         self.in_setup = app.is_none();
         let Some(app) = app else {
             // Leaving for another instance left the call.
             self.follow_call(None);
             self.save();
             self.show_unread(ctx, tray::Unread::default(), "Gelabber".into());
-            // The call ended with the app: the global key goes with it.
-            self.ptt.stop(ctx);
+            if let Some(tray) = &mut self.tray {
+                tray.set_call(None);
+            }
+            // The call ended with the app: the global keys go with it.
+            self.shortcuts.stop(ctx);
             // "Update installieren" on the setup screen: no call to wait for.
             if self.updates.tick_setup(ctx) {
                 self.quitting = true;
@@ -388,6 +655,10 @@ impl Platform {
             return;
         };
         let client = app.client().clone();
+        for action in call_actions {
+            let _ = call_control::run(ctx, app.call(), action, Origin::Outside, true);
+        }
+        self.show_call(app);
         let me = client.with_state(|s| s.me().map(|u| u.id));
         self.restore(ctx, &client, me);
         // A voice channel whose chat is closed is no conversation in front
@@ -457,7 +728,15 @@ impl Platform {
         if outcome.live_sound && p.message_sound && !deafened {
             call.play_sound(gelabber_call::Sound::LiveStart);
         }
-        self.ptt.tick(ctx, &call, &p);
+        if self.shortcuts.tick(ctx, &call, &p) == After::ShowWindow {
+            self.show_window(ctx);
+            // Wayland lets no window come to the front by itself.
+            if !self.window_can_hide {
+                ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+        }
         // Hidden, minimised or behind another window, the window sees no
         // key's release (no paint runs then): its hold ends here. The
         // global hook's hold is its own and goes on.
@@ -510,6 +789,20 @@ impl Platform {
         let window = title::window_title(route, host.as_deref(), place.as_deref(), unread);
         self.show_unread(ctx, unread, window);
         self.remember(ctx, client, me);
+    }
+
+    /// The call in the tray, each pass: it changes only with the call.
+    fn show_call(&mut self, app: &GelabberApp) {
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        let call = app.call();
+        let channel = call.with_state(crate::screens::voice::session::joined);
+        let name = channel.and_then(|(_, channel)| {
+            app.client()
+                .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+        });
+        tray.set_call(call.with_state(|s| call_control::InCall::of(s, name)));
     }
 
     /// The tray's dot, the window title, the taskbar's overlay and the
@@ -714,88 +1007,129 @@ impl Platform {
     }
 }
 
-/// Binds the global key while a call wants push-to-talk and hands the key
-/// to the call beside the window's own ([`push_to_talk_from`]).
-#[derive(Default)]
-struct PttLink {
-    /// The key and its label last bound or tried; a failed one is not tried
-    /// every pass.
-    key: Option<(String, String)>,
-    binding: Option<ptt::Ptt>,
-    events: Arc<Mutex<Vec<ptt::Event>>>,
-    status: Option<PttStatus>,
-    down: bool,
+/// The keys to bind outside the window: during a call, those the user
+/// assigned (not the defaults), push-to-talk's while push-to-talk is the
+/// voice input; only keys the platform binding knows. `None`: nothing to
+/// bind, so no binding (no portal session) at all.
+fn wanted_globally(call: &gelabber_call::Call, p: &prefs::Prefs) -> Option<Vec<ptt::Wanted>> {
+    let (in_call, rights) = call.with_state(|s| {
+        (
+            matches!(
+                s.status,
+                gelabber_call::CallStatus::Connecting
+                    | gelabber_call::CallStatus::Connected
+                    | gelabber_call::CallStatus::Reconnecting
+            ),
+            s.rights,
+        )
+    });
+    if !in_call {
+        return None;
+    }
+    // Push-to-talk also where the server allows no voice activity.
+    let ptt = rights.push_to_talk(p.voice_input == "ptt");
+    let wanted: Vec<ptt::Wanted> = CallAction::ALL
+        .into_iter()
+        .filter(|a| *a != CallAction::PushToTalk || ptt)
+        .filter_map(|action| {
+            let shortcut = p.shortcuts.user_assigned(action)?;
+            ptt::known(&shortcut.binding.code).then(|| ptt::Wanted {
+                action,
+                shortcut: shortcut.clone(),
+            })
+        })
+        .collect();
+    (!wanted.is_empty()).then_some(wanted)
 }
 
-impl PttLink {
+/// Binds the global keys while a call wants them and hands each press to
+/// [`call_control::run`] beside the window's own.
+#[derive(Default)]
+struct ShortcutLink {
+    /// The keys last bound or tried; a failed binding is not tried every
+    /// pass, and an unchanged list is not bound again (each binding is a
+    /// question of the desktop's on Linux).
+    wanted: Option<Vec<ptt::Wanted>>,
+    binding: Option<ptt::Global>,
+    events: Arc<Mutex<Vec<ptt::Event>>>,
+    status: Option<GlobalStatus>,
+    /// Push-to-talk's key is down.
+    ptt_down: bool,
+}
+
+impl ShortcutLink {
     /// No app (the setup screen), so no call: the binding (Windows hook,
     /// portal session) ends.
     fn stop(&mut self, ctx: &Context) {
-        if self.key.is_some() || self.status.is_some() {
+        if self.wanted.is_some() || self.status.is_some() {
             self.binding = None;
             self.events.lock().clear();
-            self.down = false;
+            self.ptt_down = false;
             self.status = None;
-            self.key = None;
-            ctx.data_mut(|d| d.insert_temp::<Option<PttStatus>>(ptt_id(), None));
+            self.wanted = None;
+            ctx.data_mut(|d| d.insert_temp::<Option<GlobalShortcuts>>(global_id(), None));
         }
     }
 
-    fn tick(&mut self, ctx: &Context, call: &gelabber_call::Call, p: &prefs::Prefs) {
-        let (in_call, rights) = call.with_state(|s| {
-            (
-                matches!(
-                    s.status,
-                    gelabber_call::CallStatus::Connecting
-                        | gelabber_call::CallStatus::Connected
-                        | gelabber_call::CallStatus::Reconnecting
-                ),
-                s.rights,
-            )
-        });
-        // Push-to-talk also where the server allows no voice activity.
-        let want =
-            (in_call && rights.push_to_talk(p.voice_input == "ptt") && !p.ptt_key.is_empty())
-                .then(|| (p.ptt_key.clone(), p.ptt_key_label.clone()));
-        if self.key != want {
+    fn tick(&mut self, ctx: &Context, call: &gelabber_call::Call, p: &prefs::Prefs) -> After {
+        let want = wanted_globally(call, p);
+        if self.wanted != want {
             // The old binding ends before a new one starts.
             self.binding = None;
             self.events.lock().clear();
-            if self.down {
-                self.down = false;
-                push_to_talk_from(ctx, call, PttSource::Hook, false);
+            if std::mem::take(&mut self.ptt_down) {
+                let _ =
+                    call_control::run(ctx, call, CallAction::PushToTalk, Origin::Outside, false);
             }
             self.status = None;
-            self.key = want.clone();
-            if let Some((key, label)) = want {
+            self.wanted = want.clone();
+            if let Some(wanted) = want {
                 let events = self.events.clone();
                 let wake = ctx.clone();
                 let report: ptt::Report = Arc::new(move |e| {
                     events.lock().push(e);
                     wake.request_repaint();
                 });
-                match ptt::bind(&key, &label, report) {
+                match ptt::bind(&wanted, report) {
                     Ok(binding) => self.binding = Some(binding),
-                    Err(reason) => self.status = Some(PttStatus::Failed { reason }),
+                    Err(reason) => self.status = Some(GlobalStatus::Failed { reason }),
                 }
             }
         }
+        let mut after = After::Done;
         for event in std::mem::take(&mut *self.events.lock()) {
-            match event {
-                ptt::Event::Press => {
-                    self.down = true;
-                    push_to_talk_from(ctx, call, PttSource::Hook, true);
+            let (action, down) = match event {
+                ptt::Event::Press(action) => (action, true),
+                ptt::Event::Release(action) => (action, false),
+                ptt::Event::Bound { triggers } => {
+                    self.status = Some(GlobalStatus::Bound { triggers });
+                    continue;
                 }
-                ptt::Event::Release => {
-                    self.down = false;
-                    push_to_talk_from(ctx, call, PttSource::Hook, false);
+                ptt::Event::Failed { reason } => {
+                    self.status = Some(GlobalStatus::Failed { reason });
+                    continue;
                 }
-                ptt::Event::Bound { trigger } => self.status = Some(PttStatus::Bound { trigger }),
-                ptt::Event::Failed { reason } => self.status = Some(PttStatus::Failed { reason }),
+            };
+            // While the settings record a key, its press is the
+            // recorder's (as in the window, `call_bar::shortcuts`): moving
+            // a key mutes, leaves or switches nothing. A release still goes
+            // through, so a held key never stays held.
+            if down && crate::screens::settings::shortcuts::recording_key(ctx) {
+                continue;
+            }
+            if action == CallAction::PushToTalk {
+                self.ptt_down = down;
+            }
+            if call_control::run(ctx, call, action, Origin::Outside, down) == After::ShowWindow {
+                after = After::ShowWindow;
             }
         }
-        let status = self.status.clone();
-        ctx.data_mut(|d| d.insert_temp(ptt_id(), status));
+        let shown = self.wanted.as_ref().map(|wanted| GlobalShortcuts {
+            actions: wanted.iter().map(|w| w.action).collect(),
+            status: self.status.clone(),
+        });
+        ctx.data_mut(|d| d.insert_temp(global_id(), shown));
+        after
     }
 }
 
@@ -824,14 +1158,14 @@ mod tests {
         ));
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
                 platform.paint(ui.ctx());
             });
             out.textures_delta.clear();
         }
         let info = desktop_info(&ctx).unwrap();
         assert!(!info.close_to_tray);
-        assert_eq!(ptt_status(&ctx), None);
+        assert_eq!(global_shortcuts(&ctx), None);
         platform.on_exit();
         let stored = state::load();
         let window = stored.window.unwrap();
@@ -868,7 +1202,7 @@ mod tests {
         let mut pass = || {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
         };
@@ -918,7 +1252,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1017,7 +1351,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1148,7 +1482,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, Some("/login".into()));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            platform.logic(ui.ctx(), Some(&mut app));
+            platform.logic(ui.ctx(), Page::App(&mut app));
         });
         out.textures_delta.clear();
         assert_eq!(platform.title, "Anmelden – 127.0.0.1:9 – Gelabber");
@@ -1191,7 +1525,7 @@ mod tests {
             // The tick is due on this pass.
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
             platform.title.clone()
@@ -1231,7 +1565,7 @@ mod tests {
                 },
             );
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
             client.closed_voice_chat()
@@ -1280,7 +1614,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .minimized = Some(true);
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(&mut app)));
             out.textures_delta.clear();
             out.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -1314,7 +1648,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(&mut app)));
             out.textures_delta.clear();
         };
         pass(Vec::new());
@@ -1343,7 +1677,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .inner_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
             out.textures_delta.clear();
         };
         pass(&mut platform, &mut app, egui::vec2(900.0, 700.0));
@@ -1381,17 +1715,21 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .minimized = Some(minimized);
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
             out.textures_delta.clear();
         };
         prefs::update(&ctx, |p| {
             p.voice_input = "ptt".into();
-            p.ptt_key = "KeyA".into();
+            p.shortcuts.assign(
+                CallAction::PushToTalk,
+                crate::shortcuts::Shortcut::new(crate::shortcuts::Binding::key("KeyA"), "A"),
+            );
         });
         let p = prefs::get(&ctx);
         call.set_settings(crate::screens::voice::sync::settings(&p));
         // Taken as bound already: no portal session on the developer's own bus.
-        platform.ptt.key = Some((p.ptt_key.clone(), p.ptt_key_label.clone()));
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        assert!(platform.shortcuts.wanted.is_some());
         push_to_talk_from(&ctx, &call, PttSource::Window, true);
         pass(&mut platform, &mut app, false);
         assert!(call.push_to_talk_held(), "shown: the window keeps it");
@@ -1400,7 +1738,10 @@ mod tests {
         push_to_talk_from(&ctx, &call, PttSource::Hook, true);
         pass(&mut platform, &mut app, true);
         assert!(call.push_to_talk_held(), "the hook holds while hidden");
-        assert!(platform.ptt.binding.is_none(), "no real shortcut was bound");
+        assert!(
+            platform.shortcuts.binding.is_none(),
+            "no real shortcut was bound"
+        );
         drop(config);
     }
 
@@ -1419,7 +1760,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             let before = inhibit::watching(&ctx).last();
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
                 crate::screens::voice::video::received(ui, ui.max_rect());
             });
             out.textures_delta.clear();
@@ -1436,6 +1777,328 @@ mod tests {
         drop(config);
     }
 
+    /// GEL-253: a start by the system with "Im Hintergrund starten" hides
+    /// the window on its first pass and keeps it in the tray while the
+    /// account signs in; the tray's "Gelabber öffnen" brings it back. It
+    /// comes out by itself for the sign-in page, the setup screen, or when
+    /// no tray showed in time.
+    #[test]
+    fn a_start_in_the_background_waits_in_the_tray() {
+        use crate::app::testkit::{FakeApi, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-background");
+        let ctx = Context::default();
+        // A pass; whether it asked the window to show or hide.
+        let pass_on = |platform: &mut Platform, page: Page<'_>| {
+            let mut page = Some(page);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), page.take().expect("one run"));
+            });
+            out.textures_delta.clear();
+            let commands = out
+                .viewport_output
+                .remove(&egui::ViewportId::ROOT)
+                .map(|v| v.commands)
+                .unwrap_or_default();
+            commands.into_iter().rev().find_map(|c| match c {
+                ViewportCommand::Visible(visible) => Some(visible),
+                _ => None,
+            })
+        };
+        let pass =
+            |platform: &mut Platform, app: &mut GelabberApp| pass_on(platform, Page::App(app));
+        let start = |signed_in: bool| {
+            let api = FakeApi::start(signed_in, |method, path, _| workspace(method, path));
+            let client = Client::new(&api.origin).unwrap();
+            let app = GelabberApp::with_context(&ctx, client.clone(), None);
+            client.restore_session();
+            let mut platform = Platform::new(None);
+            platform.start_in_background();
+            (api, client, app, platform)
+        };
+        let tray_shows = |platform: &mut Platform| {
+            platform.background = Some(BackgroundStart { tray_by: None });
+        };
+
+        let (_api, client, mut app, mut platform) = start(true);
+        assert_eq!(pass(&mut platform, &mut app), Some(false));
+        assert!(platform.hidden);
+        tray_shows(&mut platform);
+        eventually("the sign-in", || {
+            client.with_state(|s| matches!(s.session, Session::Authenticated(_)))
+        });
+        assert_eq!(pass(&mut platform, &mut app), None);
+        assert!(platform.hidden && platform.background.is_none(), "settled");
+        platform.tray_events.lock().push(tray::Event::Show);
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden);
+
+        // Nobody signed in: the sign-in page needs the window, from the
+        // first pass on once the answer is there (no stored sign-in may
+        // answer before any request).
+        let (_api, client, mut app, mut platform) = start(false);
+        eventually("the answer", || {
+            client.with_state(|s| s.session == Session::Anonymous)
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden && platform.background.is_none());
+
+        // No tray in time (Windows has a real one in tests: gone here).
+        let (_api, _client, mut app, mut platform) = start(true);
+        pass(&mut platform, &mut app);
+        platform.tray = None;
+        platform.background = Some(BackgroundStart {
+            tray_by: Some(Instant::now()),
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+
+        // The setup screen: no server to sign in to.
+        let mut platform = Platform::new(None);
+        platform.start_in_background();
+        let first = pass_on(&mut platform, Page::Setup);
+        assert!(!platform.hidden, "{first:?}");
+        assert_eq!(first, Some(true));
+
+        // The server does not answer yet (the network comes up after the
+        // sign-in to the system): its page tries again in the tray, and
+        // the app it opens then settles the start as above.
+        let mut platform = Platform::new(None);
+        platform.start_in_background();
+        assert_eq!(pass_on(&mut platform, Page::Retry), Some(false));
+        tray_shows(&mut platform);
+        assert_eq!(pass_on(&mut platform, Page::Retry), None);
+        assert!(platform.hidden && platform.background.is_some());
+        let (_api, client, mut app, _) = start(false);
+        eventually("the answer", || {
+            client.with_state(|s| s.session == Session::Anonymous)
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden && platform.background.is_none());
+    }
+
+    /// GEL-245: the tray's "Stummschalten" mutes the call, also while the
+    /// window is hidden; one a moderator muted stays as it is.
+    #[test]
+    fn the_tray_mutes_the_call_unless_a_moderator_did() {
+        use call_control::CallAction;
+        let config = paths::testing::TempConfig::new("platform-tray-mute");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let joined = gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        };
+        call.set_state(joined.clone());
+        platform.hidden = true;
+        let click = |platform: &mut Platform, app: &mut GelabberApp| {
+            platform
+                .tray_events
+                .lock()
+                .push(tray::Event::Call(CallAction::Mute));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(app));
+            });
+            out.textures_delta.clear();
+        };
+        click(&mut platform, &mut app);
+        assert_eq!(call.mute_presses(), [true]);
+        call.set_state(gelabber_call::CallState {
+            moderator_muted: true,
+            ..joined
+        });
+        click(&mut platform, &mut app);
+        assert_eq!(call.mute_presses(), [true], "locked");
+        drop(config);
+    }
+
+    /// GEL-256: the keys the user assigned are bound during a call only,
+    /// the defaults never, push-to-talk's while it is the voice input; a
+    /// global press does what the button does, also while the window is
+    /// hidden, and the Live key brings the window up with the Live menu
+    /// instead of sharing anything.
+    #[test]
+    fn global_shortcuts_act_on_the_call_while_the_window_is_hidden() {
+        use crate::shortcuts::{Binding, Shortcut};
+        let config = paths::testing::TempConfig::new("platform-global-keys");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let f = |n: &str| Shortcut::new(Binding::key(n), n);
+        prefs::update(&ctx, |p| {
+            p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
+            p.shortcuts.assign(CallAction::Camera, f("F14"));
+            p.shortcuts.assign(CallAction::Live, f("F15"));
+        });
+        let actions = |p: &prefs::Prefs| {
+            wanted_globally(&call, p).map(|w| w.iter().map(|w| w.action).collect::<Vec<_>>())
+        };
+        assert_eq!(actions(&prefs::get(&ctx)), None, "no call, nothing bound");
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        // Mute and deafen keep their defaults: in the window only.
+        assert_eq!(
+            actions(&prefs::get(&ctx)),
+            Some(vec![CallAction::Camera, CallAction::Live])
+        );
+        prefs::update(&ctx, |p| p.voice_input = "ptt".into());
+        let p = prefs::get(&ctx);
+        call.set_settings(crate::screens::voice::sync::settings(&p));
+        assert_eq!(
+            actions(&p),
+            Some(vec![
+                CallAction::PushToTalk,
+                CallAction::Camera,
+                CallAction::Live
+            ])
+        );
+        // Taken as bound: no hook or portal session on the developer's machine.
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        platform.hidden = true;
+        let pass = |platform: &mut Platform, app: &mut GelabberApp, events: &[ptt::Event]| {
+            platform.shortcuts.events.lock().extend_from_slice(events);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(app));
+            });
+            out.textures_delta.clear();
+        };
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Bound {
+                triggers: vec![(CallAction::Camera, "Alt+F13".into())],
+            }],
+        );
+        assert!(bound_globally(&ctx, CallAction::Camera));
+        assert!(!bound_globally(&ctx, CallAction::Mute));
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Press(CallAction::PushToTalk)],
+        );
+        assert!(call.push_to_talk_held());
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Release(CallAction::PushToTalk)],
+        );
+        assert!(!call.push_to_talk_held());
+        // The camera directly, without the question about the picture.
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Press(CallAction::Camera)],
+        );
+        assert_eq!(call.camera_presses(), [true]);
+        assert!(platform.hidden);
+        pass(
+            &mut platform,
+            &mut app,
+            &[ptt::Event::Press(CallAction::Live)],
+        );
+        assert!(!platform.hidden, "the window comes up for the Live menu");
+        assert!(crate::screens::voice::call_bar::live_menu_open(&ctx));
+        assert_eq!(call.live_stops(), 0);
+        drop(config);
+    }
+
+    /// GEL-256 review: while the settings record a key, a press the
+    /// global hook or portal reports is the recorder's. Pressing Alt+F14
+    /// to move it from the camera to mute neither switches the camera nor
+    /// holds push-to-talk; once recording ends the keys act again.
+    #[test]
+    fn global_presses_wait_while_a_key_is_recorded() {
+        use crate::shortcuts::{Binding, Shortcut};
+        let config = paths::testing::TempConfig::new("platform-global-recording");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let f = |n: &str| Shortcut::new(Binding::key(n), n);
+        prefs::update(&ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
+            p.shortcuts.assign(CallAction::Camera, f("F14"));
+        });
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        let p = prefs::get(&ctx);
+        call.set_settings(crate::screens::voice::sync::settings(&p));
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        let pass = |platform: &mut Platform,
+                    app: &mut GelabberApp,
+                    recording: bool,
+                    events: &[ptt::Event]| {
+            platform.shortcuts.events.lock().extend_from_slice(events);
+            if recording {
+                crate::screens::settings::shortcuts::mark_recording(&ctx);
+            }
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(app));
+            });
+            out.textures_delta.clear();
+        };
+        let press = [
+            ptt::Event::Press(CallAction::Camera),
+            ptt::Event::Press(CallAction::PushToTalk),
+        ];
+        pass(&mut platform, &mut app, true, &press);
+        assert!(call.camera_presses().is_empty(), "the recorder's key");
+        assert!(!call.push_to_talk_held());
+        let release = [
+            ptt::Event::Release(CallAction::Camera),
+            ptt::Event::Release(CallAction::PushToTalk),
+        ];
+        pass(&mut platform, &mut app, true, &release);
+        pass(&mut platform, &mut app, false, &[]);
+        pass(&mut platform, &mut app, false, &press);
+        assert_eq!(call.camera_presses(), [true]);
+        assert!(call.push_to_talk_held());
+        drop(config);
+    }
+
+    /// GEL-256 review: a portal shortcut the desktop gave no key (Hyprland
+    /// without a `bind` line, a KDE conflict) stays the window's, so the
+    /// assigned key works at least there; the Windows hook sees every key
+    /// it was given, so the window leaves those to it.
+    #[test]
+    fn the_window_keeps_keys_the_binding_does_not_see() {
+        let shortcuts = GlobalShortcuts {
+            actions: vec![CallAction::Mute, CallAction::Camera],
+            status: Some(GlobalStatus::Bound {
+                triggers: vec![(CallAction::Camera, "Alt+F13".into())],
+            }),
+        };
+        assert!(shortcuts.bound(CallAction::Camera, false));
+        assert!(
+            !shortcuts.bound(CallAction::Mute, false),
+            "no key from the desktop"
+        );
+        assert!(shortcuts.bound(CallAction::Mute, true), "the hook sees it");
+        assert!(!shortcuts.bound(CallAction::Live, true), "not bound at all");
+        let failed = GlobalShortcuts {
+            status: Some(GlobalStatus::Failed {
+                reason: "none".into(),
+            }),
+            ..shortcuts
+        };
+        assert!(!failed.bound(CallAction::Camera, true));
+    }
+
     /// "Instanz wechseln …" in a push-to-talk call: the setup screen has no
     /// call, so the global key (hook, portal session) is let go.
     #[test]
@@ -1443,15 +2106,24 @@ mod tests {
         let config = paths::testing::TempConfig::new("platform-ptt-setup");
         let ctx = Context::default();
         let mut platform = Platform::new(None);
-        platform.ptt.key = Some(("F13".into(), "F13".into()));
-        platform.ptt.status = Some(PttStatus::Bound { trigger: None });
-        ctx.data_mut(|d| d.insert_temp(ptt_id(), platform.ptt.status.clone()));
+        platform.shortcuts.wanted = Some(vec![ptt::Wanted {
+            action: CallAction::PushToTalk,
+            shortcut: crate::shortcuts::Shortcut::new(crate::shortcuts::Binding::key("F13"), "F13"),
+        }]);
+        platform.shortcuts.status = Some(GlobalStatus::Bound {
+            triggers: Vec::new(),
+        });
+        let shown = GlobalShortcuts {
+            actions: vec![CallAction::PushToTalk],
+            status: platform.shortcuts.status.clone(),
+        };
+        ctx.data_mut(|d| d.insert_temp(global_id(), Some(shown)));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            platform.logic(ui.ctx(), None);
+            platform.logic(ui.ctx(), Page::Setup);
         });
         out.textures_delta.clear();
-        assert_eq!(platform.ptt.key, None);
-        assert_eq!(ptt_status(&ctx), None);
+        assert_eq!(platform.shortcuts.wanted, None);
+        assert_eq!(global_shortcuts(&ctx), None);
         drop(config);
     }
 

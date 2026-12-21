@@ -513,7 +513,7 @@ pub(super) fn room_content(
     }
     if !room.here {
         y += 20.0;
-        y = actions(ui, app, room, left, y);
+        y = actions(ui, app, room, left, y, w);
     }
     let free = if room.here || !room.allowed {
         0
@@ -572,12 +572,22 @@ fn compact_card_height() -> f32 {
 }
 
 /// "Beitreten" (or the missing permission) with the microphone and headset
-/// to join with, the microphone test and the quick settings; returns the
-/// row's bottom.
-pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) -> f32 {
+/// to join with, the microphone test and the quick settings, in a row
+/// `width` wide; returns the row's bottom. The buttons go under "Beitreten"
+/// where they do not fit beside it (a narrow window at a large text size,
+/// GEL-259).
+pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32, width: f32) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let row = Rect::from_min_size(pos2(left, top), vec2(400.0, 44.0));
+    let mut row = Rect::from_min_size(pos2(left, top), vec2(400.0, 44.0));
+    // The icon buttons: the join toggles, the test and the settings.
+    let buttons = |n: f32| n * 36.0 + (n - 1.0) * 8.0;
+    let wrap = |row: &mut Rect, x: &mut f32, need: f32| {
+        if *x > left && *x + need > left + width {
+            *row = row.translate(vec2(0.0, 44.0 + 8.0));
+            *x = left;
+        }
+    };
     let mut x = left;
     if room.allowed {
         let label = if room.elsewhere {
@@ -595,7 +605,9 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         if join.clicked() {
             session::join(ui.ctx(), app, room.server, room.channel);
         }
-        x = join_toggles(ui, app, join.rect.right() + 8.0, row.center().y);
+        x = join.rect.right() + 8.0;
+        wrap(&mut row, &mut x, buttons(4.0));
+        x = join_toggles(ui, app, x, row.center().y);
     } else {
         let why = if room.preview {
             texts::room_preview()
@@ -615,6 +627,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         );
         crate::widgets::announce(&said, egui::Role::Label, why);
         x += p.width() + 8.0;
+        wrap(&mut row, &mut x, buttons(2.0));
     }
     let mic = Rect::from_min_size(pos2(x, row.center().y - 18.0), Vec2::splat(36.0));
     if ui
@@ -639,7 +652,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         .icon_size(17.0),
     );
     quick::button(ui, app, response, gear, quick::Panel::Call);
-    top + 44.0
+    row.bottom()
 }
 
 /// The microphone and headset a join starts with, beside "Beitreten"
@@ -1069,7 +1082,7 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
 }
 
 /// A dialog lies over the page and its call bar.
-pub(super) fn dialog_over(ctx: &egui::Context) -> bool {
+pub(crate) fn dialog_over(ctx: &egui::Context) -> bool {
     crate::screens::shell::dialog_open(ctx)
         || super::dialogs::open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -1080,26 +1093,29 @@ fn kino_return_id() -> egui::Id {
     egui::Id::unique("gelabber-kino-return")
 }
 
-/// The window's push-to-talk key while push-to-talk is the chosen input:
-/// Kino's K leaves it alone (the composer's typing only while the window
-/// follows it, `call_bar::following`).
-pub(super) fn window_ptt(
-    ctx: &egui::Context,
-) -> Option<crate::screens::settings::media::WindowKey> {
+/// The window's push-to-talk key while push-to-talk is the chosen input
+/// and its key is one alone: Kino's K leaves it alone (the composer's
+/// typing only while the window follows it, `call_bar::following`). A
+/// combination leaves the key alone to them (GEL-256).
+pub(super) fn window_ptt(ctx: &egui::Context) -> Option<crate::shortcuts::WindowKey> {
     let p = crate::screens::settings::prefs::get(ctx);
-    (p.voice_input == "ptt")
-        .then(|| crate::screens::settings::media::window_key(&p.ptt_key, &p.ptt_key_label))
-        .flatten()
+    if p.voice_input != "ptt" {
+        return None;
+    }
+    p.shortcuts
+        .effective(crate::shortcuts::CallAction::PushToTalk)
+        .filter(|s| !s.binding.mods.any())?
+        .window_key()
 }
 
 /// The push-to-talk key as Kino compares it with this press's `key`: by
 /// what typed its label, or this press when it is at its place.
 pub(crate) fn ptt_of(
-    ptt: Option<crate::screens::settings::media::WindowKey>,
+    ptt: Option<crate::shortcuts::WindowKey>,
     key: egui::Key,
     physical: Option<egui::Key>,
 ) -> Option<egui::Key> {
-    use crate::screens::settings::media::WindowKey;
+    use crate::shortcuts::WindowKey;
     match ptt? {
         WindowKey::Logical(k) => Some(k),
         WindowKey::Place(k) => (physical == Some(k)).then_some(key),
@@ -1415,7 +1431,7 @@ fn watch_strip(
                 off,
             );
             Tooltip::new(title)
-                .detail(Some(&detail))
+                .detail(detail.as_deref())
                 .on_hover_or_focus(&resp, Side::Above);
             let fill = if off {
                 c.danger_bg.gamma_multiply(0.45)
@@ -1492,7 +1508,7 @@ fn watch_strip(
 #[cfg(test)]
 mod tests {
     use super::ptt_of;
-    use crate::screens::settings::media::WindowKey;
+    use crate::shortcuts::WindowKey;
     use egui::Key;
 
     /// Kino leaves the push-to-talk key alone: QWERTZ's Z (stored at KeyY)

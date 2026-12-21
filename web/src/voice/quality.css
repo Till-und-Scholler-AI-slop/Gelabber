@@ -356,3 +356,8 @@
     transition: none;
   }
 }
+/* A shortcut's buttons (ShortcutSettings.tsx). */
+.shortcut-buttons {
+  display: flex;
+  gap: 8px;
+}

@@ -59,7 +59,7 @@ impl Badge {
 
 /// The desktop entry the dock matches the window with.
 fn app_uri() -> String {
-    format!("application://{}.desktop", crate::platform::APP_ID)
+    format!("application://{}.desktop", crate::platform::app_id())
 }
 
 fn properties(count: u32) -> HashMap<&'static str, Value<'static>> {

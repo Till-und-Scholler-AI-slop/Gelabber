@@ -61,6 +61,7 @@ fn channel(install: &Install) -> &'static str {
     match install {
         Install::Setup { .. } => texts::about_app_channel_setup(),
         Install::Pacman => texts::about_app_channel_pacman(),
+        Install::Flatpak => texts::about_app_channel_flatpak(),
         Install::Manual => texts::about_app_channel_manual(),
     }
 }
@@ -232,6 +233,7 @@ mod tests {
         let setup = Install::Setup { dir: "C:/x".into() };
         assert_eq!(channel(&setup), "In der App (Windows-Installer)");
         assert_eq!(channel(&Install::Pacman), "pacman (Paket gelabber-desktop)");
+        assert_eq!(channel(&Install::Flatpak), "Softwareverwaltung (Flatpak)");
         assert_eq!(channel(&Install::Manual), "Manuell (Release-Seite)");
     }
 

@@ -98,7 +98,9 @@ async fn registration_waits_for_the_confirmation_link(pool: PgPool) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "email_unverified");
     assert!(res.set_cookie(common::SESSION).is_none());
-    let sent = outbox(&mailer, 2).await;
+    // The earlier link ends once the relay took the new one.
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 2);
 
     // Only the newest link works, and only once.
     let old = post(
@@ -233,7 +235,8 @@ async fn whoever_confirms_a_pending_address_gets_the_password_they_typed(pool: P
     let mut ada = client(&state).await;
     let res = ada.register(ADA, PASSWORD, "Ada").await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-    let sent = outbox(&mailer, 2).await;
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 2);
     assert!(
         sent[1].body.contains("/verify-email#token="),
         "{}",
@@ -883,6 +886,61 @@ async fn asked_for_links_count_against_the_registration_mails(pool: PgPool) {
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     let sent = outbox(&mailer, 6).await;
     assert!(sent[5].body.contains("/reset-password#token="));
+}
+
+/// GEL-689: a new link ends the earlier ones only once the relay took its
+/// mail. While the relay refuses mail, the link already in the inbox works.
+#[sqlx::test]
+async fn a_refused_mail_leaves_the_link_in_the_inbox_working(pool: PgPool) {
+    let (state, mailer) = mail_state(pool);
+    let mut ada = client(&state).await;
+    let res = ada.register(ADA, PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let confirm = token(&outbox(&mailer, 1).await[0]);
+
+    // The relay goes down. Signing in asks for a new link, and so does a
+    // reset; the relay refuses both mails.
+    let mut down = state.clone();
+    let refusing = Mailer::refusing(&url::Url::parse("https://chat.example.org/").unwrap());
+    down.mail = Some(refusing.clone());
+    let mut during = client(&down).await;
+    let res = during.login(ADA, PASSWORD).await;
+    assert_eq!(res.body["error"], "email_unverified", "{}", res.body);
+    common::settled_mails(&refusing).await;
+    assert!(refusing.last_failed());
+
+    let res = post(
+        &mut ada,
+        "/api/auth/verify-email",
+        json!({ "token": confirm, "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // The same for a reset link.
+    let res = post(
+        &mut ada,
+        "/api/auth/password-reset",
+        json!({ "email": ADA }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let reset = token(&outbox(&mailer, 2).await[1]);
+    let res = post(
+        &mut during,
+        "/api/auth/password-reset",
+        json!({ "email": ADA }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    common::settled_mails(&refusing).await;
+    let res = post(
+        &mut ada,
+        "/api/auth/password-reset/confirm",
+        json!({ "token": reset, "password": "a brand new one" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 /// A relay that refuses every mail shows up in `/metrics`, not only in the

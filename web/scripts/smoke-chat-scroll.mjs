@@ -361,18 +361,10 @@ async function open({
     }
     // A picture that loads, or the app shows its error card instead (#348).
     if (url.pathname.startsWith("/api/attachments/"))
-      return route.fulfill(
-        url.searchParams.has("download")
-          ? {
-              contentType: "application/pdf",
-              headers: { "content-disposition": "attachment" },
-              body: "%PDF-1.4\n",
-            }
-          : {
-              contentType: "image/png",
-              body: pictures.get(url.pathname.split("/")[3]) ?? PIXEL,
-            },
-      );
+      return route.fulfill({
+        contentType: "image/png",
+        body: pictures.get(url.pathname.split("/")[3]) ?? PIXEL,
+      });
     if (url.pathname.startsWith("/api/")) {
       await route.fulfill({
         contentType: "application/json",
@@ -614,6 +606,10 @@ try {
   browser = await chromium.launch({
     executablePath: process.env.GELABBER_CHAT_BROWSER_EXECUTABLE || undefined,
     headless: true,
+    // A download passes by the routes: Chromium asks the network for it,
+    // and only its answer or failure begins the download. No name resolves,
+    // so it fails at once, without waiting on a name server (GEL-694).
+    args: ["--host-resolver-rules=MAP * ~NOTFOUND"],
     env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
   });
 
@@ -982,27 +978,26 @@ try {
     });
     const row = page.locator(".lr-attachment-file", { hasText: "vertrag.pdf" });
     const started = row.getByRole("status");
+    let downloaded = page.waitForEvent("download");
     await row.click();
     await started.filter({ hasText: "Download gestartet" }).waitFor();
+    await downloaded;
     // Plain clicks: Playwright's own would wait for the link to be enabled.
     const box = await row.boundingBox();
     for (let n = 0; n < 4; n++)
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.deepEqual(
-      downloads,
-      ["vertrag.pdf"],
-      `${label}: five clicks started ${downloads.length} downloads`,
-    );
     await started.waitFor({ state: "detached", timeout: 8000 });
     await row.getByText("48 KB").waitFor();
+    // Downloads begin in the order of their clicks: once this one began,
+    // any that the four clicks before it started would have begun too.
+    downloaded = page.waitForEvent("download");
     await row.click();
     await started.waitFor();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(
-      downloads.length,
-      2,
-      `${label}: a click after the notice did not download again`,
+    await downloaded;
+    assert.deepEqual(
+      downloads,
+      ["vertrag.pdf", "vertrag.pdf"],
+      `${label}: five clicks and one after the notice started ${downloads.length} downloads`,
     );
     console.log(
       `PASS: ${label}: five clicks save one copy and say so; once the notice is gone, a click saves the file again`,

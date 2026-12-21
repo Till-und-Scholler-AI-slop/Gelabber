@@ -808,14 +808,14 @@ html[data-compact-rooms="true"] .voice-room-participants {
   gap: 12px;
   margin-block: 16px;
 }
-@media (max-width: 1130px) {
+@container app (max-width: 1130px) {
   /* Room for the members button, fixed at the bar's right end. */
   .community-overview-layout:has(> .member-drawer-trigger)
     .community-overview__bar {
     padding-right: 156px;
   }
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   /* The phone's top bar already names the place. */
   .community-overview__bar {
     display: none;

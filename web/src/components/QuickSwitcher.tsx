@@ -15,7 +15,8 @@ import {
 } from "../servers/lastChannel.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
-import { usePushToTalkKeyName } from "../voice/settings.ts";
+import { useMediaSettings } from "../voice/settings.ts";
+import { callSheetKeys } from "../voice/shortcuts.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { CheckCheckIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
@@ -219,33 +220,37 @@ export function ShortcutSheet({
 }) {
   const t = useT(shell);
   const ids = useId();
-  // The push-to-talk key, only while push-to-talk is on and has one.
-  const pushToTalk = usePushToTalkKeyName();
+  // The call's keys, push-to-talk's only while it is on.
+  const shortcuts = useMediaSettings((s) => s.shortcuts);
+  const pushToTalkOn = useMediaSettings((s) => s.voiceInput === "ptt");
+  const mac = isMac();
   return (
     <Modal open={open} onClose={onClose} title={t("shortcuts.title")}>
-      {shortcutGroups(isMac(), pushToTalk).map((group, index) => (
-        <section
-          key={group.title}
-          className="shortcut-group"
-          aria-labelledby={`${ids}-${index}`}
-        >
-          <h3 id={`${ids}-${index}`} className="shortcut-group-title">
-            {group.title}
-          </h3>
-          <dl className="shortcut-list">
-            {group.shortcuts.map((shortcut) => (
-              <div key={`${shortcut.keys.join("+")} ${shortcut.label}`}>
-                <dt>
-                  {shortcut.keys.map((key) => (
-                    <kbd key={key}>{key}</kbd>
-                  ))}
-                </dt>
-                <dd>{shortcut.label}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
+      {shortcutGroups(mac, callSheetKeys(shortcuts, pushToTalkOn, mac)).map(
+        (group, index) => (
+          <section
+            key={group.title}
+            className="shortcut-group"
+            aria-labelledby={`${ids}-${index}`}
+          >
+            <h3 id={`${ids}-${index}`} className="shortcut-group-title">
+              {group.title}
+            </h3>
+            <dl className="shortcut-list">
+              {group.shortcuts.map((shortcut) => (
+                <div key={`${shortcut.keys.join("+")} ${shortcut.label}`}>
+                  <dt>
+                    {shortcut.keys.map((key) => (
+                      <kbd key={key}>{key}</kbd>
+                    ))}
+                  </dt>
+                  <dd>{shortcut.label}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ),
+      )}
     </Modal>
   );
 }

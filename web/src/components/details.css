@@ -200,7 +200,7 @@
 
 /* A phone: the panel takes the header's and the composer's place too, and
    the name opens it, as the header has no room for one more button. */
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .lr-message-pane:has(.lr-details-pane)
     > :not(dialog, :has(.lr-details-pane)) {
     display: none;

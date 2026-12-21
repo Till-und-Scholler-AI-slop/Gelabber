@@ -549,7 +549,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   opacity: 0;
   pointer-events: none;
 }
-@media (min-width: 641px) {
+@container app (min-width: 641px) {
   /* The frame before the first measure has no places yet. */
   .voice-stage:not([data-measured]) > .voice-stage-item {
     visibility: hidden;
@@ -624,10 +624,12 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
     margin-left: 0;
   }
 }
-@media (min-width: 641px) and (pointer: coarse) {
-  .voice-stage-people .voice-room-participant .voice-room-participant-more {
-    width: var(--lr-control-xs);
-    margin-left: 0;
+@media (pointer: coarse) {
+  @container app (min-width: 641px) {
+    .voice-stage-people .voice-room-participant .voice-room-participant-more {
+      width: var(--lr-control-xs);
+      margin-left: 0;
+    }
   }
 }
 /* People as tiles, like video tiles without video. */
@@ -933,13 +935,13 @@ html[data-compact-rooms="true"] .voice-room-seat {
   font: var(--lr-type-meta);
   margin-top: 16px;
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .voice-room {
     --voice-room-inline: 24px;
   }
 }
 /* A phone: three people to a row, as avatars with their names under them. */
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .voice-room {
     --voice-room-bottom: 24px;
     padding-top: 16px;
@@ -1189,7 +1191,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
   width: 13px;
   height: 13px;
 }
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   /* The people stage fills the room between the facts and the call bar. */
   .voice-room[data-stage="people"] {
     display: flex;
@@ -1291,7 +1293,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
     scale: 0.6;
   }
 }
-@media (min-width: 801px) {
+@container app (min-width: 801px) {
   /* One strip with the user panel (index.css): its height and line, the
      rows centred in it. Auto margins, unlike centring, give way when a
      short window makes the bar scroll. */
@@ -1322,7 +1324,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
   gap: 8px;
   min-width: 96px;
 }
-@media (min-width: 801px) {
+@container app (min-width: 801px) {
   /* Status left, who is in the call in the middle, controls right. */
   .voice-session-head {
     flex: 0 1 340px;
@@ -1351,7 +1353,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
 }
 /* A call that failed in its seat says so on a row of its own where the bar
    is narrow, with room for "Erneut versuchen". */
-@media (max-width: 1023px) {
+@container app (max-width: 1023px) {
   .voice-session-dock .voice-session-call.is-failed {
     flex-wrap: wrap;
     row-gap: 4px;
@@ -1360,7 +1362,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
     flex: 1 1 100%;
   }
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .voice-session-dock .voice-session-call.is-failed > .voice-control-leave {
     margin-left: auto;
   }
@@ -1635,14 +1637,14 @@ a.voice-session-link:hover > span {
 }
 /* While live the bar has one button more: its word needs a wide window, or
    "Verlassen" is squeezed. */
-@media (max-width: 1279px) {
+@container app (max-width: 1279px) {
   .voice-session-dock .voice-control-end-text {
     display: none;
   }
 }
 /* Below a laptop's width the bar after the sidebar has no room for words:
    "Kein Mikrofon" and "Verlassen" keep their names and tooltips only. */
-@media (max-width: 1023px) {
+@container app (max-width: 1023px) {
   .voice-session-dock .voice-control-text {
     display: none;
   }
@@ -2154,7 +2156,7 @@ a.voice-session-link:hover > span {
   gap: 8px;
 }
 /* The shell reserves the measured dock height with has-active-media. */
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .voice-session-dock {
     padding-top: 8px;
     padding-bottom: calc(8px + var(--lr-safe-bottom));
@@ -2186,7 +2188,7 @@ html[data-reduced-motion="true"]
   animation: none;
 }
 
-@media (max-width: 480px) {
+@container app (max-width: 480px) {
   /* Too narrow for one row: destination and leave on top, controls below,
      so the route back to the call never shrinks away. */
   .voice-session-dock .voice-session-call {

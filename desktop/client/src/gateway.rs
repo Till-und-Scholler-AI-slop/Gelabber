@@ -79,9 +79,6 @@ pub enum GatewayEvent {
     /// [`SESSION_ENDED`]), with why: `expired`, `signed_out`, … (GEL-83).
     /// The socket reconnects; the 401 that follows signs the client out.
     SessionEnded(String),
-    /// Whether the server takes preview pictures of Lives (`lp` of every
-    /// `ok`, GEL-222).
-    LivePreviews(bool),
     /// Every other frame: `sig`, `p`, `y`, `err`, `ns`, `rd`, `dm`.
     Frame(ServerFrame),
 }
@@ -785,12 +782,11 @@ impl Task {
     fn on_frame(&self, frame: ServerFrame) -> Vec<ClientFrame> {
         match frame {
             ServerFrame::Heartbeat => return vec![ClientFrame::Heartbeat],
-            ServerFrame::Ok { s, c, n, ep, v, lp } => {
+            ServerFrame::Ok { s, c, n, ep, v } => {
                 // A socket back after an upgrade learns of it here.
                 if let Some(version) = v {
                     self.http.note_server_version(&version);
                 }
-                (self.handler)(GatewayEvent::LivePreviews(lp));
                 let topic = Topic { s, c };
                 let gap = self.shared.cursors.lock().on_ok(topic, n, ep);
                 if gap {
@@ -1150,7 +1146,7 @@ mod tests {
     }
 
     /// `lp` (GEL-222) numbers a Live's newest preview picture, or takes it
-    /// back; `ok` says whether the server takes any, a v0.25 one nothing.
+    /// back.
     #[test]
     fn the_preview_picture_frames_decode_like_the_server_sends_them() {
         let (s, c, u) = (id(1), id(2), id(3));
@@ -1168,16 +1164,6 @@ mod tests {
             }
         );
         assert_eq!(lp(""), ServerFrame::LivePreview { s, c, u, n: None });
-        let offered = |text: &str| match serde_json::from_str(text).unwrap() {
-            ServerFrame::Ok { lp, .. } => lp,
-            frame => panic!("{frame:?}"),
-        };
-        assert!(offered(&format!(
-            r#"{{"op":"ok","s":"{s}","n":0,"v":"0.26.0","lp":true}}"#
-        )));
-        assert!(!offered(&format!(
-            r#"{{"op":"ok","s":"{s}","n":0,"v":"0.25.0"}}"#
-        )));
     }
 
     /// `pin` (GEL-116) names the message and whether it is pinned now.

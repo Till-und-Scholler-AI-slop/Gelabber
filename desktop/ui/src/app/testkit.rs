@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
@@ -140,8 +140,6 @@ pub struct FakeApi {
 #[derive(Default)]
 pub struct Gateway {
     serving: bool,
-    /// Whether an `ok` says `lp`: the server takes preview pictures of Lives.
-    live_previews: AtomicBool,
     received: Mutex<Vec<Value>>,
     unknown: Mutex<Vec<Value>>,
     sockets: Mutex<Vec<std::sync::mpsc::Sender<Value>>>,
@@ -183,11 +181,6 @@ impl Gateway {
             }
             sent
         });
-    }
-
-    /// From the next `ok` on, the server takes preview pictures of Lives.
-    pub fn offer_live_previews(&self) {
-        self.live_previews.store(true, Ordering::SeqCst);
     }
 
     /// The frames the app sent, oldest first.
@@ -260,9 +253,6 @@ impl Gateway {
                         let mut ok = json!({"op": "ok", "s": frame["s"], "n": n, "ep": EPOCH});
                         if !frame["c"].is_null() {
                             ok["c"] = frame["c"].clone();
-                        }
-                        if self.live_previews.load(Ordering::SeqCst) {
-                            ok["lp"] = json!(true);
                         }
                         if socket.send(ok.to_string().into()).is_err() {
                             return;

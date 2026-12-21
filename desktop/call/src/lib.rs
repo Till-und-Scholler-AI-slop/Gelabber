@@ -25,14 +25,21 @@ pub mod logic;
 #[cfg(feature = "media")]
 mod media;
 mod mic_clips;
+mod mp4_rotation;
 mod ogg_opus;
+mod pictures;
 mod playback;
+mod posters;
 pub mod ptt;
 mod recorder;
 mod socket;
 mod sounds;
 mod speakers;
 mod synth;
+mod video;
+mod video_file;
+#[cfg(test)]
+mod video_tests;
 mod voice_message;
 mod waveform;
 
@@ -52,6 +59,7 @@ pub use mic_clips::{MAX_LENGTH as MAX_MIC_CLIP, MicClips};
 pub use playback::{Playback, PlaybackPhase};
 pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
 pub use sounds::{SoundGroup, SoundGroups};
+pub use video::{Poster, Unplayable, VIDEO_SPEEDS, VideoPhase, VideoPlayback};
 pub use voice_message::in_call;
 
 /// Where a call stands, as the call bar shows it.
@@ -717,6 +725,12 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     camera_presses: Mutex<Vec<bool>>,
     #[cfg(feature = "testing")]
+    mute_presses: Mutex<Vec<bool>>,
+    #[cfg(feature = "testing")]
+    deafen_presses: Mutex<Vec<bool>>,
+    #[cfg(feature = "testing")]
+    leaves: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
     live_starts: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     live_stops: std::sync::atomic::AtomicU64,
@@ -1167,6 +1181,12 @@ impl Call {
                 #[cfg(feature = "testing")]
                 camera_presses: Mutex::new(Vec::new()),
                 #[cfg(feature = "testing")]
+                mute_presses: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                deafen_presses: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                leaves: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
                 live_starts: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 live_stops: std::sync::atomic::AtomicU64::new(0),
@@ -1613,7 +1633,8 @@ impl Call {
             return;
         };
         let player = self.inner.voice_messages.player();
-        player.play(id, self.clip_output(), Box::new(move |_| Ok(file)));
+        let load = playback::Load::Audio(Box::new(move |_| Ok(file)));
+        player.play(id, self.clip_output(), load);
     }
 
     /// Goes to `millis` of one of [`MicTest::clips`], as
@@ -1624,7 +1645,8 @@ impl Call {
         };
         let output = self.clip_output();
         let player = self.inner.voice_messages.player();
-        player.seek(id, millis, None, output, Box::new(move |_| Ok(file)));
+        let load = playback::Load::Audio(Box::new(move |_| Ok(file)));
+        player.seek(id, millis, None, output, load);
     }
 
     fn clip_output(&self) -> playback::Output {
@@ -1660,6 +1682,8 @@ impl Call {
     }
 
     pub fn leave(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.leaves.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::leave(&self.inner);
         self.sync_push_to_talk();
@@ -1672,6 +1696,8 @@ impl Call {
         if self.with_state(|s| s.moderator_muted || s.test_muted) {
             return;
         }
+        #[cfg(feature = "testing")]
+        self.inner.mute_presses.lock().push(muted);
         #[cfg(feature = "media")]
         media::set_muted(&self.inner, muted);
         #[cfg(not(feature = "media"))]
@@ -1684,6 +1710,8 @@ impl Call {
         if self.with_state(|s| s.moderator_deafened) {
             return;
         }
+        #[cfg(feature = "testing")]
+        self.inner.deafen_presses.lock().push(deafened);
         #[cfg(feature = "media")]
         media::set_deafened(&self.inner, deafened);
         #[cfg(not(feature = "media"))]
@@ -1743,6 +1771,24 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn camera_presses(&self) -> Vec<bool> {
         self.inner.camera_presses.lock().clone()
+    }
+
+    /// Tests: what [`Self::set_muted`] was asked for past its locks.
+    #[cfg(feature = "testing")]
+    pub fn mute_presses(&self) -> Vec<bool> {
+        self.inner.mute_presses.lock().clone()
+    }
+
+    /// Tests: what [`Self::set_deafened`] was asked for past its lock.
+    #[cfg(feature = "testing")]
+    pub fn deafen_presses(&self) -> Vec<bool> {
+        self.inner.deafen_presses.lock().clone()
+    }
+
+    /// Tests: how often [`Self::leave`] was called.
+    #[cfg(feature = "testing")]
+    pub fn leaves(&self) -> u64 {
+        self.inner.leaves.load(Ordering::Acquire)
     }
 
     /// Why the chosen background effect last ended here (GEL-184), until it
@@ -2178,7 +2224,6 @@ impl Call {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
-            GatewayEvent::LivePreviews(_) => return self.follow_live_preview(),
             _ => {}
         }
         #[cfg(feature = "media")]
@@ -2187,8 +2232,7 @@ impl Call {
 
     fn follow_live_preview(&self) {
         let on = self.inner.settings.read().live_preview;
-        let offered = self.inner.client.with_state(|s| s.live_previews_offered());
-        self.inner.live_preview.follow(on, offered);
+        self.inner.live_preview.follow(on);
     }
 
     /// A moderator took the call's seat (`vr`, GEL-145), or the server moved

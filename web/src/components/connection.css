@@ -46,7 +46,7 @@
 .gel-connection__icon {
   flex-shrink: 0;
 }
-@media (max-width: 480px) {
+@container app (max-width: 480px) {
   .gel-connection__pill {
     white-space: normal;
   }

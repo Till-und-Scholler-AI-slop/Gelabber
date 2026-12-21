@@ -1,7 +1,8 @@
 //! One app per user: a second start tells the running one to show its
 //! window (it may sit hidden in the tray), or hands it the `gelabber://`
 //! link it was started with (GEL-312), and ends before it opens one, as
-//! tauri-plugin-single-instance does for the Tauri app. A Unix socket in the
+//! tauri-plugin-single-instance does for the Tauri app. A start by the
+//! system (GEL-253) asks nothing and leaves a running app as it is. A Unix socket in the
 //! runtime directory on Unix, a loopback port with a secret on Windows
 //! (where a named mutex tells that an app runs).
 
@@ -28,6 +29,8 @@ enum Ask {
     /// Show the window and open the link. Empty for a link too long to
     /// hand over, which the app then refuses like any other it cannot open.
     Open(String),
+    /// Nothing: a start by the system only looks whether an app runs.
+    Nothing,
 }
 
 impl Ask {
@@ -41,16 +44,19 @@ impl Ask {
         }
     }
 
-    fn line(&self, secret: Option<&str>) -> String {
+    /// `None` for [`Ask::Nothing`], which sends no line.
+    fn line(&self, secret: Option<&str>) -> Option<String> {
         let (word, link) = match self {
             Self::Show => ("show", None),
             Self::Open(link) => ("open", Some(link.as_str())),
+            Self::Nothing => return None,
         };
-        [Some(word), secret, link]
+        let line = [Some(word), secret, link]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(" ");
+        Some(line)
     }
 
     /// The ask in `line`, when it carries `secret`.
@@ -217,6 +223,15 @@ fn serve_all<S: Timed + Send + 'static>(
     }
 }
 
+/// Asks the app at the other end; true when it runs and, asked something,
+/// answered.
+fn tell<S: Timed>(stream: S, ask: &Ask, secret: Option<&str>) -> bool {
+    match ask.line(secret) {
+        Some(line) => send(stream, &line),
+        None => true,
+    }
+}
+
 /// Sends the request; true when a running app answered.
 fn send<S: Timed>(mut stream: S, line: &str) -> bool {
     let deadline = Instant::now() + WAIT;
@@ -249,6 +264,12 @@ pub fn claim(link: Option<&str>) -> Claim {
     claim
 }
 
+/// A start by the system (`--autostart`): a running app is not asked to
+/// show itself.
+pub fn claim_quietly() -> Claim {
+    claim_for(&Ask::Nothing)
+}
+
 /// In the runtime directory, else the config directory: both the user's
 /// own, unlike a fixed name in /tmp that another user could take first.
 #[cfg(unix)]
@@ -275,7 +296,7 @@ fn claim_at(path: &std::path::Path, ask: &Ask) -> Claim {
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             match UnixStream::connect(path) {
                 Ok(stream) => {
-                    if send(stream, &ask.line(None)) {
+                    if tell(stream, ask, None) {
                         return Claim::Running;
                     }
                     // An app listens but does not answer: its socket stays.
@@ -329,7 +350,7 @@ fn ask_tcp(file: &std::path::Path, ask: &Ask) -> bool {
         && let Ok(port) = port.parse::<u16>()
         && let Ok(stream) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), WAIT)
     {
-        return send(stream, &ask.line(Some(secret)));
+        return tell(stream, ask, Some(secret));
     }
     false
 }
@@ -409,6 +430,8 @@ fn claim_for(ask: &Ask) -> Claim {
     };
     match first_by_mutex(&name()) {
         Ok(true) => listen_tcp(&file),
+        // Nothing to ask, and no message box at sign-in.
+        Ok(false) if *ask == Ask::Nothing => Claim::Running,
         Ok(false) => {
             let waited = wait_for_running(
                 || ask_tcp(&file, ask),
@@ -637,7 +660,7 @@ mod tests {
             (Ask::Open(LINK.into()), Some("s3cret")),
             (Ask::Open(String::new()), Some("s3cret")),
         ] {
-            let line = ask.line(secret);
+            let line = ask.line(secret).expect("a line");
             assert!(line.len() <= MAX_LINE, "{line}");
             assert_eq!(
                 Ask::read(line.trim_end(), secret),
@@ -656,7 +679,39 @@ mod tests {
             Ask::Open(String::new())
         );
         let longest = Ask::new(Some(&"x".repeat(MAX_LINK)));
-        assert!(longest.line(Some(&"0".repeat(32))).len() < MAX_LINE);
+        let line = longest.line(Some(&"0".repeat(32))).expect("a line");
+        assert!(line.len() < MAX_LINE);
+        assert_eq!(Ask::Nothing.line(Some("s3cret")), None);
+    }
+
+    /// GEL-253: a start by the system finds the running app without asking
+    /// it anything; with none running it is the app.
+    #[test]
+    fn a_start_by_the_system_leaves_the_running_app_alone() {
+        let file = std::env::temp_dir().join(format!(
+            "gelabber-test-{}.instance",
+            uuid::Uuid::new_v4().simple()
+        ));
+        assert!(matches!(claim_tcp(&file, &Ask::Nothing), Claim::First(_)));
+        let _ = std::fs::remove_file(&file);
+        let Claim::First(first) = claim_tcp(&file, &Ask::Show) else {
+            panic!("nothing runs yet");
+        };
+        let wake_ups = wake_ups(&first);
+        assert!(matches!(claim_tcp(&file, &Ask::Nothing), Claim::Running));
+        #[cfg(unix)]
+        {
+            let path = file.with_extension("sock");
+            let Claim::First(_app) = claim_at(&path, &Ask::Show) else {
+                panic!("nothing runs yet");
+            };
+            assert!(matches!(claim_at(&path, &Ask::Nothing), Claim::Running));
+            let _ = std::fs::remove_file(&path);
+        }
+        // No line went out: there is nothing the running app could obey.
+        assert!(!first.take_show());
+        assert!(wake_ups.try_recv().is_err(), "the running app was woken");
+        let _ = std::fs::remove_file(&file);
     }
 
     /// Anyone on the machine reaches the loopback port: a client that sends

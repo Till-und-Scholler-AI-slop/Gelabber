@@ -6,9 +6,14 @@
 
 import { create } from "zustand";
 
-import { keyNames } from "../components/shellShortcuts.ts";
-import { translate } from "../i18n/catalog.ts";
-import { voice } from "../i18n/catalogs/voice.ts";
+import {
+  bindingTypes,
+  holdsPushToTalk,
+  keyPress,
+  mousePress,
+  parseBinding,
+  type KeyBinding,
+} from "./shortcuts.ts";
 
 export type VoiceInputMode = "activity" | "ptt";
 
@@ -23,47 +28,6 @@ export function clampReleaseDelay(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value))
     return PTT_RELEASE_DELAY_DEFAULT;
   return Math.round(Math.min(PTT_RELEASE_DELAY_MAX, Math.max(0, value)));
-}
-
-/** The side buttons of a mouse, as the native app names them too. */
-const MOUSE_BUTTONS: Record<string, number> = { Mouse4: 3, Mouse5: 4 };
-
-/** The key as the settings show it, when no label was kept. */
-export function pushToTalkKeyLabel(code: string): string {
-  if (code === "Mouse4") return translate(voice, "pushToTalk.mouse4");
-  if (code === "Mouse5") return translate(voice, "pushToTalk.mouse5");
-  if (code === "Space") return translate(voice, "pushToTalk.space");
-  const key = code
-    .replace(/^Key(?=[A-Z]$)/, "")
-    .replace(/^Digit(?=\d$)/, "")
-    .replace(/^Numpad/, "Num ");
-  if (/.Left$/.test(key))
-    return translate(voice, "pushToTalk.left", { key: key.slice(0, -4) });
-  if (/.Right$/.test(key))
-    return translate(voice, "pushToTalk.right", { key: key.slice(0, -5) });
-  return key;
-}
-
-/** The label kept for a key: only a single printed character. Named keys
- * keep none, so `pushToTalkKeyLabel` names them in the current language,
- * whatever label was stored for them. */
-export function keptKeyLabel(label: unknown): string {
-  return typeof label === "string" && [...label].length === 1 ? label : "";
-}
-
-/** A key event's binding, or null for keys that cannot be one. */
-export function pushToTalkCode(event: { code: string }): string | null {
-  const code = event.code;
-  if (!code || code === "Escape" || code === "Enter" || code === "Backspace")
-    return null;
-  return code;
-}
-
-export function pushToTalkMouseCode(button: number): string | null {
-  return (
-    Object.entries(MOUSE_BUTTONS).find(([, value]) => value === button)?.[0] ??
-    null
-  );
 }
 
 type PushToTalkState = {
@@ -84,6 +48,7 @@ const off: PushToTalkState = {
 
 export const usePushToTalk = create<PushToTalkState>(() => ({ ...off }));
 
+/** `key` is a binding of voice/shortcuts.ts, as "F13" or "Control+KeyV". */
 export type PushToTalkBinding = { key: string; releaseDelay: number };
 
 let binding: PushToTalkBinding | null = null;
@@ -178,100 +143,6 @@ export function holdToTalk(down: boolean): void {
   setHeld("touch", down);
 }
 
-export type CallShortcut = "mute" | "deafen" | "live";
-
-const CALL_SHORTCUT_LETTERS: Record<CallShortcut, string> = {
-  mute: "M",
-  deafen: "D",
-  live: "L",
-};
-
-const CALL_SHORTCUT_KEYS: Record<string, CallShortcut> = {
-  KeyM: "mute",
-  KeyD: "deafen",
-  KeyL: "live",
-};
-
-/** Strg+Umschalt+M mutes, Strg+Umschalt+D deafens and Strg+Umschalt+L opens
- * the Live menu or ends the own Live (⌘ instead of Strg on a Mac), in text
- * fields too: the combination types nothing. A push-to-talk key on the same
- * letter keeps it, so one press never does both. */
-export function callShortcut(
-  event: Pick<
-    KeyboardEvent,
-    "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "repeat"
-  > & { isComposing?: boolean },
-  pttKey: string | null,
-): CallShortcut | null {
-  if (!event.shiftKey || event.altKey || event.repeat || event.isComposing)
-    return null;
-  // Strg or ⌘, not both: AltGr and other chords stay the system's.
-  if (event.ctrlKey === event.metaKey) return null;
-  const action = CALL_SHORTCUT_KEYS[event.code];
-  if (!action || event.code === pttKey) return null;
-  return action;
-}
-
-function applePlatform(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "")
-  );
-}
-
-/** How the tooltips write the shortcut, with the shortcut sheet's key
- * names: "Strg+Umschalt+M", on a Mac "⌘⇧M". */
-export function callShortcutLabel(action: CallShortcut): string {
-  const mac = applePlatform();
-  const { mod, shift } = keyNames(mac);
-  return [mod, shift, CALL_SHORTCUT_LETTERS[action]].join(mac ? "" : "+");
-}
-
-/** The tooltip of the microphone or headset button: what a press does,
- * and beneath it the shortcut, with push-to-talk's key while that holds
- * the open microphone. */
-export function callTip(
-  action: "mute" | "deafen",
-  off: boolean,
-  pushToTalkKey: string | null = null,
-): { label: string; detail: string } {
-  const label = translate(
-    voice,
-    action === "mute"
-      ? off
-        ? "controls.unmute"
-        : "controls.mute"
-      : off
-        ? "controls.undeafen"
-        : "controls.deafen",
-  );
-  const shortcut = callShortcutLabel(action);
-  return {
-    label,
-    detail:
-      action === "mute" && !off && pushToTalkKey
-        ? translate(voice, "controls.pushToTalkDetail", {
-            shortcut,
-            key: pushToTalkKey,
-          })
-        : shortcut,
-  };
-}
-
-/** The same shortcut for `aria-keyshortcuts`: "Control+Shift+M". */
-export function callShortcutKeys(action: CallShortcut): string {
-  return `${applePlatform() ? "Meta" : "Control"}+Shift+${CALL_SHORTCUT_LETTERS[action]}`;
-}
-
-/** Keys that write nothing into a text field; only these count while the
- * user types. */
-function writesNothing(code: string): boolean {
-  return (
-    /^(F\d{1,2}|Shift|Control|Alt|Meta|Mouse)/.test(code) ||
-    ["CapsLock", "Pause", "ScrollLock", "ContextMenu", "Insert"].includes(code)
-  );
-}
-
 function typingInto(target: EventTarget | null): boolean {
   if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement))
     return false;
@@ -283,30 +154,37 @@ function typingInto(target: EventTarget | null): boolean {
   );
 }
 
-/** A key that writes into the field it goes to is the user's text there,
- * not the push-to-talk key. */
-function typingHere(key: string, target: EventTarget | null): boolean {
-  return typingInto(target) && !writesNothing(key);
+/** A binding that writes into the field it goes to is the user's text
+ * there, not push-to-talk. */
+function typingHere(binding: KeyBinding, target: EventTarget | null): boolean {
+  return typingInto(target) && bindingTypes(binding);
 }
 
-/** The key while this page has the focus. */
+/** The binding while this page has the focus: held while its key is down
+ * with its modifiers, released as soon as its key comes up. */
 function listenInPage(key: string): () => void {
-  if (typeof window === "undefined") return () => {};
-  const button = MOUSE_BUTTONS[key];
+  const binding = parseBinding(key);
+  if (typeof window === "undefined" || !binding) return () => {};
   // The bound key does nothing else: Space would otherwise click a focused
   // button on every release, Tab move the focus, arrows scroll.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.code !== key || typingHere(key, event.target)) return;
+    if (
+      !holdsPushToTalk(binding, keyPress(event)) ||
+      typingHere(binding, event.target)
+    )
+      return;
     event.preventDefault();
     setHeld("page", true);
   };
   const onKeyUp = (event: KeyboardEvent) => {
-    if (event.code !== key) return;
-    if (!typingHere(key, event.target)) event.preventDefault();
+    if (event.code !== binding.code) return;
+    if (!typingHere(binding, event.target)) event.preventDefault();
     setHeld("page", false);
   };
   const onMouse = (down: boolean) => (event: MouseEvent) => {
-    if (button === undefined || event.button !== button) return;
+    const press = mousePress(event);
+    if (press?.code !== binding.code) return;
+    if (down && !holdsPushToTalk(binding, press)) return;
     // The side buttons would otherwise go back and forward in history.
     event.preventDefault();
     setHeld("page", down);

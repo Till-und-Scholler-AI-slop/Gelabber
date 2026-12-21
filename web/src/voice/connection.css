@@ -458,7 +458,7 @@
   font: var(--lr-type-meta);
 }
 
-@media (max-width: 520px) {
+@container app (max-width: 520px) {
   .connection-figures dd {
     font-size: 18px;
   }

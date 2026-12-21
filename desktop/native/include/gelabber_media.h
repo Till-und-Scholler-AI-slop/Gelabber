@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 16
+#define GM_ABI_VERSION 17
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -52,6 +52,7 @@ typedef struct gm_consumer gm_consumer;
 typedef struct gm_sound gm_sound;
 typedef struct gm_opus_encoder gm_opus_encoder;
 typedef struct gm_opus_decoder gm_opus_decoder;
+typedef struct gm_video_decoder gm_video_decoder;
 
 typedef enum gm_direction {
   GM_SEND = 0,
@@ -467,6 +468,34 @@ GM_API int gm_consumer_set_video_sink_limits(gm_consumer* consumer,
  * source. Calls for one source must not overlap. */
 GM_API int gm_source_set_video_sink(gm_source* source, gm_video_frame_fn fn, void* user);
 GM_API int gm_source_set_video_sink_limits(gm_source* source, const gm_video_sink_limits* limits);
+/* The video of a file, outside any call: the engine's decoders (VP8, VP9 and
+ * AV1 of the core, AV1 on the GPU where the system decodes it there, H264
+ * only through the system: GStreamer on Linux, Media Foundation on Windows).
+ * Needs no engine. One thread at a time per handle; on Windows not the UI
+ * thread, which Media Foundation would join to COM's multithreaded apartment.
+ *
+ * codec: "VP8", "VP9", "H264" or "AV1". NULL when the system has no decoder
+ * for it. Each picture goes to fn as I420 within limits (NULL: none), as for
+ * a consumer's sink: on the thread that called gm_video_decoder_decode, or
+ * on a thread of the decoder's own (GStreamer), so fn has to return quickly. */
+GM_API gm_video_decoder* gm_video_decoder_new(const char* codec, const gm_video_sink_limits* limits,
+                                              gm_video_frame_fn fn, void* user);
+/* One access unit: H264 in Annex B with SPS and PPS in front of each
+ * keyframe, a VP8 frame, a VP9 frame or superframe, an AV1 temporal unit.
+ * keyframe not 0 marks a unit that decodes on its own. Pictures come out in
+ * display order, now or after later units (a decoder's delay, H264's
+ * B-frames); nothing pushes the last ones out at the end of a stream. Each
+ * carries the timestamp_us of a unit: every unit's comes back once, except
+ * for a unit that is never shown (a VP8 alt-ref frame), but not always with
+ * that unit's picture (GStreamer hands out the oldest one in flight). Waits
+ * up to a second while 17 units have yielded no picture. -1 when the decoder
+ * refuses the unit: it then starts afresh and refuses every unit up to the
+ * next keyframe, as before the first one. A broken unit may also pass and
+ * yield a broken picture. */
+GM_API int gm_video_decoder_decode(gm_video_decoder* decoder, const uint8_t* data, size_t size,
+                                   int64_t timestamp_us, int keyframe);
+/* Once it returns, fn is not called again. */
+GM_API void gm_video_decoder_free(gm_video_decoder* decoder);
 /* {"framesReceived","width","height"} for video, {"audioLevel" 0..100,
  * "samplesPlayed"} for audio, plus libwebrtc stats under "rtc". Audio is only
  * decoded while playout runs. */

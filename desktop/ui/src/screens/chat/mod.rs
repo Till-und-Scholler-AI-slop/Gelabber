@@ -58,8 +58,10 @@ mod suggest;
 mod system;
 mod text_commands;
 pub mod text_file;
+mod thumbs;
 pub mod time;
 mod time_dialog;
+mod video_player;
 
 mod actions;
 mod overlays;
@@ -271,24 +273,29 @@ enum VoicePage {
 }
 
 impl ChatState {
-    /// Leaving a page drops a recording and stops what plays.
-    fn voice_at(&mut self, call: &gelabber_call::Call, page: VoicePage) {
+    /// Leaving a page drops a recording, stops what plays and leaves a
+    /// video's full screen.
+    fn voice_at(&mut self, ctx: &egui::Context, call: &gelabber_call::Call, page: VoicePage) {
         if self.voice_page.as_ref() != Some(&page) {
             call.discard_recording();
             call.stop_audio();
+            video_player::leave_full_screen(ctx);
             self.voice_page = Some(page);
         }
     }
 }
 
 /// After the pages of a pass: the one at `route` showed no conversation.
+/// Then a video full screen, and pausing the videos no longer drawn.
 pub fn voice_left(ctx: &egui::Context, call: &gelabber_call::Call, route: &crate::route::Route) {
     let state = chat_state(ctx);
     let mut chat = state.lock();
     let frame = ctx.cumulative_frame_nr();
     if chat.shown.is_none_or(|(_, at)| at != frame) {
-        chat.voice_at(call, VoicePage::Other(route.clone()));
+        chat.voice_at(ctx, call, VoicePage::Other(route.clone()));
     }
+    drop(chat);
+    video_player::after_pages(ctx, call);
 }
 
 /// Another account signed in: the chat's drafts, files, hits and lists of
@@ -586,7 +593,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         chat.gif = Default::default();
     }
     chat.shown = Some((channel, frame));
-    chat.voice_at(app.call, VoicePage::Conversation(channel));
+    chat.voice_at(ui.ctx(), app.call, VoicePage::Conversation(channel));
     // A request no page took up in time is dropped, as on the web: a
     // later visit opens as usual. A link within the open conversation
     // leaves a way back.
@@ -885,9 +892,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // `.lr-toast-space` between the typing bar and the composer.
     let toasts = crate::toasts::space(ui.ctx());
     let room = toasts + toasts.min(12.0);
+    // A window too low for the list leaves it none high, not less.
     let list_rect = Rect::from_min_max(
         pos2(page.left(), top),
-        pos2(page.right(), page.bottom() - composer_h - room - TYPING_BAR),
+        pos2(
+            page.right(),
+            (page.bottom() - composer_h - room - TYPING_BAR).max(top),
+        ),
     );
     let typing_rect = Rect::from_min_size(
         pos2(page.left(), list_rect.bottom()),
@@ -1462,7 +1473,8 @@ fn close_panel(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
 fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
     let pane = chat.panes.get(&channel);
     let composer = chat.composers.get(&channel);
-    pane.is_some_and(|p| {
+    video_player::full_screen_open(ctx)
+        || pane.is_some_and(|p| {
         p.menu.is_some()
             || p.lightbox.is_some()
             || p.text_view.is_some()
@@ -1609,6 +1621,8 @@ mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
 #[cfg(test)]
+mod tests_open;
+#[cfg(test)]
 mod tests_pins;
 #[cfg(test)]
 mod tests_polls;
@@ -1622,6 +1636,8 @@ mod tests_search;
 mod tests_text_files;
 #[cfg(test)]
 mod tests_uploads;
+#[cfg(test)]
+mod tests_video;
 #[cfg(test)]
 mod tests_voice;
 

@@ -8,6 +8,7 @@ import type { Badge, NotifyLevel } from "../messages/notifyLevel.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import type { Occupancy } from "../voice/userLimit.ts";
+import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 
 const fixture = vi.hoisted(() => ({
   badges: {} as Record<string, Badge>,
@@ -71,6 +72,7 @@ beforeEach(() => {
   fixture.speaking = [];
   fixture.mutes = {};
   fixture.levels = {};
+  useVoice.setState({ ...IDLE_VOICE });
 });
 
 const created_at = "2026-09-13T00:00:00Z";
@@ -453,14 +455,31 @@ function renderParticipant(flags: Partial<typeof participant.flags> = {}) {
 }
 
 // The row is a button so a tap, the keyboard and iOS (no contextmenu on
-// long-press) all open the profile with its volume controls.
+// long-press) all open the profile, with its volume controls for someone in
+// your own call.
 describe("sidebar voice participant, as read out", () => {
   it("is a button that says what it opens and keeps the voice state", async () => {
     const screen = await renderParticipant();
     const button = screen.getByRole("button", { name: /^Bob.*stumm$/ });
+    await expect.element(button).toHaveAccessibleDescription("Profil");
+  });
+
+  // GEL-275: only a profile opened on someone in your call has the volume.
+  it("promises the volume only for someone in your own call", async () => {
+    useVoice.setState({
+      ...IDLE_VOICE,
+      status: "joined",
+      serverId: "s1",
+      channelId: "voice",
+    });
+    const screen = await renderParticipant();
     await expect
-      .element(button)
+      .element(screen.getByRole("button"))
       .toHaveAccessibleDescription("Profil und Lautstärke");
+    useVoice.setState({ channelId: "other" });
+    await expect
+      .element(screen.getByRole("button"))
+      .toHaveAccessibleDescription("Profil");
   });
 
   it("says speaking in words, not by the ring alone", async () => {

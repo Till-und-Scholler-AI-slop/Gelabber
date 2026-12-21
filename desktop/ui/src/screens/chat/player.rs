@@ -124,7 +124,7 @@ impl Standing {
     }
 }
 
-fn named_button(response: &Response, enabled: bool, label: &str) {
+pub(super) fn named_button(response: &Response, enabled: bool, label: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled && response.hovered() {
         response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -134,7 +134,13 @@ fn named_button(response: &Response, enabled: bool, label: &str) {
 
 /// The place in the file as a slider over `rect`: a click or a drag goes
 /// there, ← and → skip 5 seconds. The place asked for, if any.
-fn seek(ui: &Ui, rect: Rect, id: egui::Id, millis: u64, length: u64) -> (Response, Option<u64>) {
+pub(super) fn seek(
+    ui: &Ui,
+    rect: Rect,
+    id: egui::Id,
+    millis: u64,
+    length: u64,
+) -> (Response, Option<u64>) {
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let shown = (millis as f64 / 1000.0).round();
     response.widget_info(|| egui::WidgetInfo::slider(true, shown, texts::audio_position()));

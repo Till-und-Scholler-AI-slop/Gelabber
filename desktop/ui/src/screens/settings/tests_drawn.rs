@@ -147,8 +147,9 @@ fn notifications_and_audio_point_to_each_other_and_to_the_tray() {
         assert_eq!(path(&world), "/settings/notifications");
         let info = crate::platform::DesktopInfo {
             tray: true,
-            close_to_tray: false,
+            window_hides: true,
             system_notifications: true,
+            ..Default::default()
         };
         crate::platform::show_desktop_info(&h.ctx, Some(info));
         h.run_steps(4);
@@ -191,18 +192,24 @@ fn old_area_addresses_forward_with_what_they_carry() {
     }
 }
 
-/// While "Taste festlegen" records, the window's back and forward leave the
-/// side mouse buttons alone (app.rs asks `recording_key`).
+/// While "Belegen" records, the window's back and forward leave the side
+/// mouse buttons alone (app.rs asks `recording_key`).
 #[test]
 fn recording_a_key_claims_the_side_buttons() {
+    use crate::shortcuts::CallAction;
     with_config("ptt-record", || {
-        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        let (mut h, _world, _client, _call) =
+            harness("/settings/shortcuts", settings_page("shortcuts"));
         super::prefs::update(&h.ctx, |p| p.voice_input = "ptt".into());
         h.run_steps(4);
-        assert!(!super::media::recording_key(&h.ctx));
-        h.get_by_label("Taste festlegen").click();
+        assert!(!super::shortcuts::recording_key(&h.ctx));
+        // Push-to-talk's row is the first.
+        h.get_all_by_label("Belegen")
+            .next()
+            .expect("Belegen")
+            .click();
         h.run_steps(2);
-        assert!(super::media::recording_key(&h.ctx));
+        assert!(super::shortcuts::recording_key(&h.ctx));
         h.event(egui::Event::PointerButton {
             pos: egui::pos2(640.0, 400.0),
             button: egui::PointerButton::Extra1,
@@ -210,10 +217,143 @@ fn recording_a_key_claims_the_side_buttons() {
             modifiers: egui::Modifiers::NONE,
         });
         // The frame that takes the button still counts as recording.
-        assert!(super::media::recording_key(&h.ctx));
+        assert!(super::shortcuts::recording_key(&h.ctx));
         h.run_steps(3);
-        assert!(!super::media::recording_key(&h.ctx));
-        assert_eq!(super::prefs::get(&h.ctx).ptt_key, "Mouse4");
+        assert!(!super::shortcuts::recording_key(&h.ctx));
+        let p = super::prefs::get(&h.ctx);
+        let ptt = p.shortcuts.user_assigned(CallAction::PushToTalk).unwrap();
+        assert_eq!(ptt.binding.to_string(), "Mouse4");
+    });
+}
+
+/// egui's modifiers for `mods`, as egui-winit reports them here: Strg is
+/// also the command key on Linux and Windows, ⌘ on a Mac.
+fn egui_modifiers(mods: crate::shortcuts::Mods) -> egui::Modifiers {
+    let mac = cfg!(target_os = "macos");
+    egui::Modifiers {
+        alt: mods.alt,
+        ctrl: mods.ctrl,
+        shift: mods.shift,
+        mac_cmd: mac && mods.meta,
+        command: if mac { mods.meta } else { mods.ctrl },
+    }
+}
+
+fn key_press(h: &mut H, key: egui::Key, mods: crate::shortcuts::Mods) {
+    h.event(egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: egui_modifiers(mods),
+    });
+    h.run_steps(3);
+}
+
+/// GEL-256: Tastenkürzel records a combination, refuses a key that types
+/// with the reason, asks before it moves a key another action has, and
+/// "Leeren" leaves an action without a key.
+#[test]
+fn shortcuts_record_move_and_clear_keys() {
+    use crate::shortcuts::{CallAction, Mods, default_shortcut};
+    with_config("shortcuts-area", || {
+        let (mut h, _world, _client, _call) =
+            harness("/settings/shortcuts", settings_page("shortcuts"));
+        h.set_size(vec2(1280.0, 1600.0));
+        h.run_steps(4);
+        let row = |action: CallAction| {
+            CallAction::ALL
+                .iter()
+                .position(|a| *a == action)
+                .expect("a row")
+        };
+        let click = |h: &mut H, label: &str, action: CallAction| {
+            h.get_all_by_label(label)
+                .nth(row(action))
+                .expect(label)
+                .click();
+            h.run_steps(2);
+        };
+        let effective = |h: &H, action| super::prefs::get(&h.ctx).shortcuts.effective(action);
+        // The defaults show with their keys, the others without.
+        let mute = default_shortcut(CallAction::Mute).unwrap();
+        h.get_by_label(&mute.text());
+        assert!(h.get_all_by_label("Keine Taste").count() >= 4);
+        // Strg+Alt+M for the camera.
+        click(&mut h, "Belegen", CallAction::Camera);
+        h.get_by_label("Taste oder Maustaste drücken … (Esc bricht ab)");
+        let ctrl_alt = Mods {
+            ctrl: true,
+            alt: true,
+            ..Mods::NONE
+        };
+        key_press(&mut h, egui::Key::M, ctrl_alt);
+        let camera = effective(&h, CallAction::Camera).expect("the camera's key");
+        assert_eq!(camera.binding.to_string(), "Control+Alt+KeyM");
+        assert_eq!(camera.text(), "Strg+Alt+M");
+        // Assigned by the user: also outside the window, where the app
+        // binds keys there (not on a Mac, where it is only developed).
+        let works = if cfg!(target_os = "macos") {
+            "Nur im Fenster"
+        } else {
+            "Überall, auch in anderen Programmen"
+        };
+        assert!(painted(&h, works));
+        // A key that types is refused, and says why.
+        click(&mut h, "Belegen", CallAction::Leave);
+        key_press(&mut h, egui::Key::K, Mods::NONE);
+        assert_eq!(effective(&h, CallAction::Leave), None);
+        assert!(painted(&h, "Nimm Strg, Alt oder Super dazu"));
+        // Mute's keys for leaving: asked first, then moved.
+        click(&mut h, "Belegen", CallAction::Leave);
+        key_press(&mut h, egui::Key::M, mute.binding.mods);
+        let asked = super::controls::question_for_test(&h.ctx).expect("the question");
+        assert_eq!(
+            asked.title,
+            format!(
+                "{} gehört schon zu „Stummschalten“. Hierher verschieben?",
+                mute.text()
+            )
+        );
+        assert_eq!(
+            effective(&h, CallAction::Leave),
+            None,
+            "not before the answer"
+        );
+        super::controls::answer_for_test(&h.ctx, "shortcut-move", true);
+        h.run_steps(3);
+        assert!(effective(&h, CallAction::Leave).is_some_and(|k| k.same_keys(&mute)));
+        assert_eq!(effective(&h, CallAction::Mute), None);
+        // "Leeren": no key, not even the default.
+        click(&mut h, "Leeren", CallAction::Deafen);
+        assert_eq!(effective(&h, CallAction::Deafen), None);
+        click(&mut h, "Leeren", CallAction::Leave);
+        assert_eq!(effective(&h, CallAction::Leave), None);
+        // Stored on this device, push-to-talk's still readable by an
+        // older version (none here).
+        let stored = super::prefs::get(&h.ctx).shortcuts.to_json();
+        assert_eq!(stored["mute"], serde_json::Value::Null);
+        assert_eq!(stored["camera"]["key"], "Control+Alt+KeyM");
+    });
+}
+
+/// GEL-256: Audio keeps the voice input and leads to the push-to-talk
+/// key under Tastenkürzel.
+#[test]
+fn audio_leads_to_the_push_to_talk_key() {
+    with_config("audio-shortcuts-link", || {
+        let (mut h, world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        super::prefs::update(&h.ctx, |p| p.voice_input = "ptt".into());
+        h.run_steps(4);
+        assert!(h.query_by_label("Belegen").is_none());
+        assert!(painted(
+            &h,
+            "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
+        ));
+        h.get_by_label("Die Taste für Push-to-Talk legst du unter Tastenkürzel fest")
+            .click();
+        h.run_steps(4);
+        assert_eq!(world.borrow().nav.location().path, "/settings/shortcuts");
     });
 }
 

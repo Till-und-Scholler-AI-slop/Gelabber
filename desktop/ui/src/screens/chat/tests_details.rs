@@ -274,12 +274,14 @@ fn a_dms_name_opens_its_details() {
 fn a_narrow_header_keeps_the_details_in_reach() {
     let _config = TempConfig::new("details-narrow");
     let (_api, mut harness) = open(&format!("/d/{DM}"));
-    harness.set_size(egui::vec2(620.0, 600.0));
+    // The page 356 wide: up to 800 the conversation list folds to the rail
+    // (GEL-259).
+    harness.set_size(egui::vec2(420.0, 600.0));
     wait_until_idle(&mut harness);
     let parts = [PEER, "Suchen", "Angepinnte Nachrichten", "Details"].map(|label| {
         let mut parts = harness.query_all_by_label(label).map(|part| part.rect());
         parts
-            .rfind(|part| part.top() < 48.0 && part.left() > 264.0)
+            .rfind(|part| part.top() < 48.0 && part.left() > 64.0)
             .expect(label)
     });
     for pair in parts.windows(2) {

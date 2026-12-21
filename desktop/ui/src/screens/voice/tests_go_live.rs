@@ -347,7 +347,7 @@ fn who_is_not_live_or_out_of_reach_has_nothing_to_watch() {
     }
 }
 
-fn secondary_click(h: &mut Harness<'_, Launcher>, at: egui::Pos2) {
+pub(super) fn secondary_click(h: &mut Harness<'_, Launcher>, at: egui::Pos2) {
     for pressed in [true, false] {
         h.event(egui::Event::PointerButton {
             pos: at,
@@ -366,7 +366,8 @@ fn the_menu_of_who_is_live_watches_or_opens_the_profile() {
     let (mut h, call) = open(&api, JONAS, true);
     let at = person_row(&h).expect("the row").center();
     secondary_click(&mut h, at);
-    click_role(&mut h, Role::MenuItem, "Profil und Lautstärke");
+    // Not in Jonas's call: his profile has no volume (GEL-275).
+    click_role(&mut h, Role::MenuItem, "Profil");
     wait_for_label(&mut h, "Live in Wohnzimmer");
     h.key_press(Key::Escape);
     wait_for(&mut h, "the profile closed", |h| {
@@ -391,7 +392,7 @@ fn the_menu_of_who_is_live_watches_or_opens_the_profile() {
     });
     seated(&api, JONAS, false);
     wait_for(&mut h, "the menu closed", |h| {
-        h.query_by_role_and_label(Role::MenuItem, "Profil und Lautstärke")
+        h.query_by_role_and_label(Role::MenuItem, "Zuschauen")
             .is_none()
     });
 }

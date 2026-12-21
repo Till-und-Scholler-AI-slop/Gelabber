@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useLocale } from "../i18n/locale.ts";
 
 import { ALL_CALL_SOUND_GROUPS } from "./callSoundGroups.ts";
-import { pushToTalkKeyLabel } from "./pushToTalk.ts";
+import { shortcutKeys } from "./shortcuts.ts";
 import {
   DEFAULT_MEDIA_SETTINGS,
   AUDIO_QUALITY,
@@ -544,9 +544,11 @@ describe("stream sound: what a share does", () => {
   });
 });
 
-describe("push-to-talk key: the stored label", () => {
+describe("push-to-talk key from before GEL-256", () => {
   const storage = () => useMediaSettings.persist.getOptions().storage!;
   afterEach(() => useLocale.setState({ locale: "de" }));
+  const pushToTalk = () =>
+    shortcutKeys("pushToTalk", useMediaSettings.getState().shortcuts)?.text;
 
   it("names a key saved with a German label in the current language", async () => {
     await storage().setItem("gelabber.media", {
@@ -557,10 +559,11 @@ describe("push-to-talk key: the stored label", () => {
       } as never,
     });
     await useMediaSettings.persist.rehydrate();
-    const s = useMediaSettings.getState();
-    expect(s.pttKeyLabel).toBe("");
+    expect(useMediaSettings.getState().shortcuts).toEqual({
+      pushToTalk: { key: "Space", label: "" },
+    });
     useLocale.setState({ locale: "en" });
-    expect(s.pttKeyLabel || pushToTalkKeyLabel(s.pttKey)).toBe("Space");
+    expect(pushToTalk()).toBe("Space");
   });
 
   it("keeps a printed key's character", async () => {
@@ -568,7 +571,27 @@ describe("push-to-talk key: the stored label", () => {
       state: { pttKey: "KeyY", pttKeyLabel: "Z" } as never,
     });
     await useMediaSettings.persist.rehydrate();
-    expect(useMediaSettings.getState().pttKeyLabel).toBe("Z");
+    expect(pushToTalk()).toBe("Z");
+  });
+
+  it("keeps the old fields readable for an older app", async () => {
+    resetMediaSettingsForTests();
+    useMediaSettings.getState().patch({
+      shortcuts: { pushToTalk: { key: "KeyY", label: "Z" } },
+    });
+    expect((await storage().getItem("gelabber.media"))?.state).toMatchObject({
+      pttKey: "KeyY",
+      pttKeyLabel: "Z",
+    });
+    // A combination leaves an older app without a key: its microphone
+    // stays closed rather than sending on a lone letter.
+    useMediaSettings.getState().patch({
+      shortcuts: { pushToTalk: { key: "Control+KeyY", label: "Z" } },
+    });
+    expect((await storage().getItem("gelabber.media"))?.state).toMatchObject({
+      pttKey: "",
+      pttKeyLabel: "",
+    });
   });
 });
 
@@ -635,8 +658,11 @@ describe("every setting on its own", () => {
     pushEnabled: false,
     pushKinds: ["dm", "request"],
     voiceInput: "ptt",
-    pttKey: "KeyV",
-    pttKeyLabel: "V",
+    shortcuts: {
+      pushToTalk: { key: "KeyV", label: "V" },
+      mute: null,
+      camera: { key: "Control+Alt+KeyC", label: "C" },
+    },
     pttReleaseDelay: 400,
     gateAuto: false,
     gateThresholdDb: -62,
@@ -660,7 +686,7 @@ describe("every setting on its own", () => {
       }
   });
 
-  it("resets audio and video, and keeps devices, the camera background, push-to-talk, the stage and notifications", () => {
+  it("resets audio and video, and keeps devices, the camera background, push-to-talk, the shortcuts, the stage and notifications", () => {
     useMediaSettings.getState().patch(CHOSEN);
     resetAudioVideoSettings();
     const {
@@ -673,8 +699,7 @@ describe("every setting on its own", () => {
       pictureStats,
       sourceAudioApp,
       voiceInput,
-      pttKey,
-      pttKeyLabel,
+      shortcuts,
       pttReleaseDelay,
       joinMuted,
       joinDeafened,
@@ -698,8 +723,7 @@ describe("every setting on its own", () => {
       pictureStats,
       sourceAudioApp,
       voiceInput,
-      pttKey,
-      pttKeyLabel,
+      shortcuts,
       pttReleaseDelay,
       joinMuted,
       joinDeafened,
@@ -729,7 +753,7 @@ describe("every setting on its own", () => {
       messageSound: true,
       videoUploadLimit: 0,
       sourceAudioApp: "",
-      pttKey: "",
+      shortcuts: {},
     });
   });
 

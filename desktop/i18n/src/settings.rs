@@ -35,6 +35,8 @@ crate::strings! {
     area_video_label = "Video" | "Video";
     area_video_description = "Kamera, Live gehen und Bildqualität."
         | "Camera, Go Live and picture quality.";
+    area_shortcuts_label = "Tastenkürzel" | "Shortcuts";
+    area_shortcuts_description = "Tasten für Aktionen im Anruf." | "Keys for actions in a call.";
     area_notifications_label = "Benachrichtigungen" | "Notifications";
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
@@ -43,11 +45,12 @@ crate::strings! {
     area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates, its window and its log.
-    area_app_description_desktop = "Updates, Fenster und Log dieser App."
-        | "Updates, window and log of this app.";
-    /// The desktop app's "App" area with a tray but no updates.
-    area_app_description_window = "Fenster und Log dieser App." | "Window and log of this app.";
-    /// The desktop app's "App" area with updates but no tray.
+    area_app_description_desktop = "Updates, Start, Fenster und Log dieser App."
+        | "Updates, start, window and log of this app.";
+    /// The desktop app's "App" area without updates.
+    area_app_description_window = "Start, Fenster und Log dieser App."
+        | "Start, window and log of this app.";
+    /// The "App" area with updates outside the desktop app.
     area_app_description_updates = "Updates und Log dieser App." | "Updates and log of this app.";
     area_app_description_log = "Log dieser App." | "Log of this app.";
     area_about_label = "Über" | "About";
@@ -82,9 +85,14 @@ crate::strings! {
     appearance_view = "Ansicht" | "View";
     appearance_text_size = "Textgröße" | "Text size";
     appearance_text_size_hint = "Gilt für die ganze Oberfläche." | "Applies to the whole interface.";
+    appearance_scale_75 = "75 %" | "75%";
+    appearance_scale_90 = "90 %" | "90%";
     appearance_scale_compact = "Normal (100 %)" | "Normal (100%)";
-    appearance_scale_standard = "Größer (112,5 %)" | "Larger (112.5%)";
-    appearance_scale_large = "Groß (125 %)" | "Large (125%)";
+    appearance_scale_standard = "112,5 %" | "112.5%";
+    appearance_scale_large = "125 %" | "125%";
+    appearance_scale_150 = "150 %" | "150%";
+    appearance_scale_175 = "175 %" | "175%";
+    appearance_scale_200 = "200 %" | "200%";
     appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
     appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
         | "Smaller avatars and less spacing.";
@@ -338,10 +346,8 @@ crate::strings! {
         | "Your microphone sends only while you hold the key.";
     media_ptt_only = "In diesem Server gilt nur Push-to-Talk. Deine Wahl gilt wieder in Servern, die Sprachaktivierung erlauben."
         | "Only push-to-talk works in this server. Your choice applies again in servers that allow voice activity.";
-    media_ptt_key = "Taste" | "Key";
     media_ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
         | "Press a key or mouse button… (Esc cancels)";
-    media_ptt_set_key = "Taste festlegen" | "Set key";
     media_ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
         | "Without a key, your microphone stays muted in calls.";
     media_ptt_release_delay = "Nachlaufzeit" | "Release delay";
@@ -368,11 +374,39 @@ crate::strings! {
         | "With the noise filter off the microphone stays unprocessed. The threshold is off then.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
-    media_ptt_global_in_call = "Während eines Anrufs hört die App die Taste auch, wenn ein anderes Fenster vorne ist."
-        | "In a call, the app hears the key even when another window is in front.";
     media_ptt_global_setting_up = "Die globale Taste wird eingerichtet …" | "Setting up the global key…";
-    media_ptt_global_active_windows = "Global aktiv, auch wenn ein anderes Fenster vorne ist."
-        | "Active globally, even when another window is in front.";
+
+    // Settings › Tastenkürzel (GEL-256): one row per call action.
+    shortcuts_push_to_talk = "Push-to-Talk" | "Push to talk";
+    shortcuts_mute = "Stummschalten" | "Mute";
+    shortcuts_deafen = "Taub schalten" | "Deafen";
+    shortcuts_camera = "Kamera" | "Camera";
+    shortcuts_live = "Live gehen oder beenden" | "Go live or end Live";
+    shortcuts_leave = "Anruf verlassen" | "Leave call";
+    shortcuts_voice_input = "Sprachübertragung wechseln" | "Switch voice input";
+    shortcuts_assign = "Belegen" | "Assign";
+    shortcuts_clear = "Leeren" | "Clear";
+    shortcuts_none = "Keine Taste" | "No key";
+    shortcuts_move = "Verschieben" | "Move";
+    shortcuts_intro = "Die Tasten wirken nur während eines Anrufs. Was du selbst belegst, wirkt auch, wenn ein anderes Programm vorne ist."
+        | "The keys only work during a call. Keys you assign yourself also work while another program is in front.";
+    shortcuts_window_only = "Nur im Fenster" | "Only in the window";
+    shortcuts_everywhere = "Überall, auch in anderen Programmen"
+        | "Everywhere, also in other programs";
+    shortcuts_refused_altgr = "Kombinationen mit Alt Gr schreiben Zeichen und lassen sich nicht belegen."
+        | "Combinations with AltGr type characters and cannot be assigned.";
+    shortcuts_refused_modifier = "Nimm Strg, Alt oder Super dazu oder eine Taste, die nichts schreibt (F1 bis F24, Maustaste 4 oder 5). Sonst löst schon das Schreiben einer Nachricht sie aus."
+        | "Add Ctrl, Alt or Super, or use a key that types nothing (F1 to F24, mouse button 4 or 5). Otherwise writing a message would trigger it.";
+    shortcuts_fixed_overview = "Tastenkürzel-Übersicht" | "Shortcut overview";
+    shortcuts_fixed_text_size = "Textgröße" | "Text size";
+    shortcuts_fixed_copy = "Kopieren" | "Copy";
+    shortcuts_fixed_paste = "Einfügen" | "Paste";
+    shortcuts_fixed_cut = "Ausschneiden" | "Cut";
+    shortcuts_fixed_undo = "Rückgängig" | "Undo";
+    shortcuts_fixed_back = "Zurück oder vor" | "Back or forward";
+    /// Audio's way to the push-to-talk key, which moved to Tastenkürzel.
+    shortcuts_audio_link = "Die Taste für Push-to-Talk legst du unter Tastenkürzel fest"
+        | "You set the push-to-talk key under Shortcuts";
 
     // The desktop app's "App" area.
     app_updates_title = "Updates" | "Updates";
@@ -387,6 +421,34 @@ crate::strings! {
         | "Closing the window minimises it to the notification area";
     app_close_to_tray_hint = "Ein laufender Anruf geht weiter. Beenden über das Symbol im Infobereich."
         | "A running call goes on. Quit from the icon in the notification area.";
+    // Start and drawing (GEL-253).
+    app_start_title = "Start" | "Start";
+    app_autostart = "Mit dem System starten" | "Start with the system";
+    app_autostart_hint_linux = "Die Arbeitsumgebung muss Autostart-Einträge unterstützen."
+        | "The desktop must support autostart entries.";
+    app_autostart_switched_off = "Im Task-Manager unter Autostart-Apps ausgeschaltet. Dort lässt es sich wieder einschalten."
+        | "Switched off in Task Manager under Startup apps. Switch it on again there.";
+    app_autostart_refused = "Das System lässt die App nicht mit dem System starten."
+        | "The system does not let the app start with it.";
+    /// The Background portal's question (Flatpak).
+    app_autostart_reason = "Gelabber startet mit dem System, auf Wunsch im Hintergrund."
+        | "Gelabber starts with the system, in the background if you like.";
+    app_start_hidden = "Im Hintergrund starten" | "Start in the background";
+    app_start_hidden_hint = "Nur das Symbol im Infobereich erscheint. „Gelabber öffnen“ dort öffnet das Fenster."
+        | "Only the icon in the notification area appears. “Open Gelabber” there opens the window.";
+    app_wayland_tray = "Unter Wayland kann die App ihr Fenster nicht im Infobereich verstecken und wieder öffnen. Deshalb gibt es hier weder Schließen in den Infobereich noch den Start im Hintergrund; Schließen beendet die App."
+        | "On Wayland the app cannot hide its window in the notification area and open it again. So there is neither closing to the notification area nor starting in the background here; closing quits the app.";
+    app_software_render = "Ohne Grafikkarte zeichnen" | "Draw without the graphics card";
+    app_software_render_hint = "Gilt ab dem nächsten Start. Hilft, wenn das Fenster schwarz bleibt oder flackert; große Fenster werden langsamer."
+        | "Applies from the next start. Helps when the window stays black or flickers; large windows get slower.";
+    app_software_render_missing = "Dafür fehlt ein Software-Treiber für Vulkan, unter Arch das Paket vulkan-swrast."
+        | "This needs a software Vulkan driver, on Arch the package vulkan-swrast.";
+    app_software_now_setting = "Die App zeichnet gerade ohne Grafikkarte."
+        | "The app is drawing without the graphics card.";
+    app_software_now_option = "Die App zeichnet gerade ohne Grafikkarte, weil sie mit --software-render gestartet wurde."
+        | "The app is drawing without the graphics card because it was started with --software-render.";
+    app_software_now_fallback = "Die App zeichnet gerade ohne Grafikkarte, weil die Grafikkarte beim Start nicht ging. Das Log nennt den Fehler."
+        | "The app is drawing without the graphics card because the graphics card failed at start. The log names the error.";
     app_log_title = "Log" | "Log";
     app_log_open = "Log-Ordner öffnen" | "Open log folder";
     app_log_verbose = "Ausführliches Log" | "Verbose log";
@@ -405,6 +467,7 @@ crate::strings! {
     about_app_channel = "Updates" | "Updates";
     about_app_channel_setup = "In der App (Windows-Installer)" | "In the app (Windows installer)";
     about_app_channel_pacman = "pacman (Paket gelabber-desktop)" | "pacman (package gelabber-desktop)";
+    about_app_channel_flatpak = "Softwareverwaltung (Flatpak)" | "Software centre (Flatpak)";
     about_app_channel_manual = "Manuell (Release-Seite)" | "Manual (release page)";
     about_app_copy = "Version kopieren" | "Copy version";
     about_app_copy_failed = "Kopieren nicht möglich." | "Could not copy.";
@@ -563,6 +626,27 @@ pub fn about_whats_new_version(version: &str) -> String {
     match get() {
         Locale::De => format!("Version {version}"),
         Locale::En => format!("Version {version}"),
+    }
+}
+
+/// Under "Textgröße" while the window is too narrow for the chosen size
+/// (GEL-259): both are step labels.
+pub fn appearance_text_size_narrow(chosen: &str, drawn: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Dieses Fenster ist zu schmal für {chosen}. Bis es breiter ist, gilt {drawn}.")
+        }
+        Locale::En => {
+            format!("This window is too narrow for {chosen}. Until it is wider, {drawn} is used.")
+        }
+    }
+}
+
+/// What screen readers hear after Strg+Plus, Strg+Minus or Strg+0 (GEL-259).
+pub fn appearance_text_size_now(size: &str) -> String {
+    match get() {
+        Locale::De => format!("Textgröße: {size}"),
+        Locale::En => format!("Text size: {size}"),
     }
 }
 
@@ -773,29 +857,43 @@ pub fn media_ptt_global_linux(bind: &str) -> String {
     }
 }
 
-/// "Global aktiv: {trigger}."
-pub fn media_ptt_global_active_trigger(trigger: &str) -> String {
+/// The recorded key is one that cannot be assigned: "{key} lässt sich nicht belegen.".
+pub fn shortcuts_refused_reserved(key: &str) -> String {
     match get() {
-        Locale::De => format!("Global aktiv: {trigger}."),
-        Locale::En => format!("Active globally: {trigger}."),
+        Locale::De => format!("{key} lässt sich nicht belegen."),
+        Locale::En => format!("{key} cannot be assigned."),
     }
 }
 
-/// "Global aktiv." followed by the Linux note.
-pub fn media_ptt_global_active(linux: &str) -> String {
+/// The recorded keys do something fixed in Gelabber.
+pub fn shortcuts_refused_fixed(keys: &str, function: &str) -> String {
     match get() {
-        Locale::De => format!("Global aktiv. {linux}"),
-        Locale::En => format!("Active globally. {linux}"),
+        Locale::De => format!("{keys} gehört in Gelabber schon zu „{function}“."),
+        Locale::En => format!("{keys} already does “{function}” in Gelabber."),
     }
 }
 
-/// The key only works in the foreground: why.
-pub fn media_ptt_global_failed(reason: &str) -> String {
+/// The question before the keys move from another call action.
+pub fn shortcuts_taken(keys: &str, action: &str) -> String {
     match get() {
-        Locale::De => {
-            format!("Die Taste wirkt nur, solange Gelabber im Vordergrund ist: {reason}")
-        }
-        Locale::En => format!("The key only works while Gelabber is in the foreground: {reason}"),
+        Locale::De => format!("{keys} gehört schon zu „{action}“. Hierher verschieben?"),
+        Locale::En => format!("{keys} already belongs to “{action}”. Move it here?"),
+    }
+}
+
+/// The key the desktop (Linux) reports for a global shortcut.
+pub fn shortcuts_desktop_key(trigger: &str) -> String {
+    match get() {
+        Locale::De => format!("Der Desktop meldet: {trigger}"),
+        Locale::En => format!("The desktop reports: {trigger}"),
+    }
+}
+
+/// No global shortcuts here (no portal, hook refused), and why.
+pub fn shortcuts_window_only_note(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Tastenkürzel wirken hier nur im Fenster: {reason}"),
+        Locale::En => format!("Shortcuts only work in the window here: {reason}"),
     }
 }
 
@@ -868,5 +966,13 @@ pub fn mbit(value: f64) -> String {
             Locale::De => format!("{} Mbit/s", number.replace('.', ",")),
             Locale::En => format!("{number} Mbit/s"),
         }
+    }
+}
+
+/// App › Start: the autostart entry could not be written or removed.
+pub fn app_autostart_failed(detail: &str) -> String {
+    match get() {
+        Locale::De => format!("Der Autostart-Eintrag ließ sich nicht ändern: {detail}"),
+        Locale::En => format!("The autostart entry could not be changed: {detail}"),
     }
 }

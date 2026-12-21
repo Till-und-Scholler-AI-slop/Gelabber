@@ -117,6 +117,11 @@ impl GelabberApp {
             // A video's own window keeps up while the main one is hidden.
             screens::voice::window::wake(&repaint_ctx);
         }));
+        // Files fetched to open or play are this run's only (GEL-271).
+        if let Some(folder) = crate::platform::paths::media_dir() {
+            client.media().set_folder(folder);
+            client.media().clear();
+        }
         let images = Images::new(client.clone());
         let mut session = Session::new();
         session.check(&client);
@@ -330,11 +335,12 @@ impl GelabberApp {
             }
         }
         // The mouse's back and forward buttons and Alt+←/→, as in the browser.
-        let ptt = screens::voice::call_bar::ptt_side_button(&ctx, &self.call);
+        let taken = screens::voice::call_bar::taken_side_buttons(&ctx, &self.call);
         // While the settings record a key, a side button is the key.
-        let recording = screens::settings::media::recording_key(&ctx);
-        let side =
-            |i: &egui::InputState, b| !recording && ptt != Some(b) && i.pointer.button_pressed(b);
+        let recording = screens::settings::shortcuts::recording_key(&ctx);
+        let side = |i: &egui::InputState, b| {
+            !recording && !taken.contains(&b) && i.pointer.button_pressed(b)
+        };
         let (back, forward) = ctx.input(|i| {
             (
                 side(i, egui::PointerButton::Extra1)
@@ -349,6 +355,10 @@ impl GelabberApp {
             self.nav.forward();
         }
 
+        // Strg+Plus, Strg+Minus and Strg+0, before any page takes the keys.
+        if let Some(said) = screens::settings::text_size::keys(&ctx) {
+            self.toasts.text_size(said);
+        }
         // The account's theme (or the one stored for the first paint), text
         // size and motion, on every page.
         screens::settings::apply_preferences(&ctx, &self.client);

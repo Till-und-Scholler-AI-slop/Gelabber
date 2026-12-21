@@ -6,9 +6,7 @@
 //! settings open from the small arrow beside the microphone and the
 //! headset (GEL-169); everything else from the user panel's gear.
 
-use egui::{
-    Color32, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
-};
+use egui::{Color32, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_call::{
     Call, CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus, VideoKey,
 };
@@ -19,6 +17,7 @@ use super::look;
 use super::{picture_stats, quick, session, sound_app, volume};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::platform::call_control::{self, CallAction, Origin};
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::{self, line, paint_mid};
 use crate::text::{self, Block, TextStyle};
@@ -171,48 +170,74 @@ fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<In
     })
 }
 
-/// Strg+Umschalt+M, +D and +L while joined (`callShortcuts.ts`), in text
-/// fields too. A held key counts once, and a push-to-talk key on the same
-/// letter keeps it.
-fn shortcuts(ui: &Ui, app: &AppCtx, state: &CallState) {
+/// The call's keys in the window while joined (GEL-256,
+/// `callShortcuts.ts`), in text fields too: each action's key, the
+/// defaults' Strg+Umschalt+M, +D and +L included, does what its button
+/// does (`call_control`). A held key counts once, and a push-to-talk key
+/// on the same key keeps it. A key bound outside the window is the
+/// binding's (`platform::ptt`), so one press does not count twice;
+/// push-to-talk itself is followed in [`push_to_talk`].
+fn shortcuts(ui: &Ui, app: &AppCtx) {
+    use crate::shortcuts::Mods;
     let ctx = ui.ctx();
+    // The settings record a key: it is theirs.
+    if crate::screens::settings::shortcuts::recording_key(ctx) {
+        return;
+    }
     let ptt = super::page::window_ptt(ctx);
-    let combo = Modifiers::COMMAND | Modifiers::SHIFT;
+    let stored = prefs::get(ctx).shortcuts;
+    let keys: Vec<_> = CallAction::ALL
+        .into_iter()
+        .filter(|a| *a != CallAction::PushToTalk)
+        .filter_map(|a| stored.effective(a).map(|s| (a, s)))
+        .collect();
     let mut pressed = Vec::new();
     ctx.input_mut(|i| {
+        let super_held = crate::shortcuts::super_held(i);
         i.events.retain(|event| {
-            let egui::Event::Key {
-                key: key @ (Key::M | Key::D | Key::L),
-                physical_key,
-                pressed: true,
-                repeat,
-                modifiers,
-            } = event
-            else {
+            let (found, repeat) = match event {
+                egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                } => {
+                    if super::page::ptt_of(ptt, *key, *physical_key) == Some(*key) {
+                        return true;
+                    }
+                    let mods = Mods::of(*modifiers, super_held);
+                    let found = keys
+                        .iter()
+                        .find(|(a, s)| s.pressed_by(*a, *key, *physical_key, mods));
+                    (found, *repeat)
+                }
+                egui::Event::PointerButton {
+                    button,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    let mods = Mods::of(*modifiers, super_held);
+                    let found = keys.iter().find(|(a, s)| {
+                        s.mouse_button() == Some(*button) && s.modifiers_match(*a, mods)
+                    });
+                    (found, false)
+                }
+                _ => return true,
+            };
+            let Some((action, _)) = found else {
                 return true;
             };
-            if !modifiers.matches_exact(combo)
-                || super::page::ptt_of(ptt, *key, *physical_key) == Some(*key)
-            {
-                return true;
-            }
             if !repeat {
-                pressed.push(*key);
+                pressed.push(*action);
             }
             false
         });
     });
-    for key in pressed {
-        match key {
-            Key::M => app.call.set_muted(!(state.muted || state.deafened)),
-            Key::D => app.call.set_deafened(!state.deafened),
-            // The own Live ends at once; else the Live menu opens, not under
-            // a dialog.
-            _ if state.live => app.call.stop_live(),
-            _ if super::page::dialog_over(ctx) => {}
-            _ => {
-                ctx.data_mut(|d| d.insert_temp(live_menu_id(), true));
-            }
+    for action in pressed {
+        if !crate::platform::bound_globally(ctx, action) {
+            let _ = call_control::run(ctx, app.call, action, Origin::Window, true);
         }
     }
 }
@@ -232,7 +257,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         }
         return;
     };
-    shortcuts(ui, app, &state);
+    shortcuts(ui, app);
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, c.panel);
     hairline_h(&painter, &theme, rect.left()..=rect.right(), rect.top());
@@ -272,7 +297,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let response = common::click(ui, leave, Id::unique("gelabber-call-leave"));
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::call_leave()));
-    Tooltip::new(texts::call_leave()).on_hover_or_focus(&response, Side::Above);
+    let leave_keys = key_text(ui.ctx(), CallAction::Leave);
+    Tooltip::new(texts::call_leave())
+        .detail(leave_keys.as_deref())
+        .on_hover_or_focus(&response, Side::Above);
     let fill = eased(
         ui.ctx(),
         response.id.with("hover"),
@@ -340,7 +368,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             Tone::Plain,
             texts::live_end(),
             texts::live_end(),
-            Some(texts::controls_live_shortcut()),
+            key_text(ui.ctx(), CallAction::Live).as_deref(),
         );
         x += 2.0;
         own_live(ui, app, &mut x, cy, narrow, server, channel);
@@ -362,7 +390,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             Tone::Plain,
             texts::live_go_live(),
             texts::live_go_live(),
-            Some(texts::controls_live_shortcut()),
+            key_text(ui.ctx(), CallAction::Live).as_deref(),
         );
         live_menu(ui, app, &live, &state, can_live);
     }
@@ -386,7 +414,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             } else {
                 texts::controls_camera_on()
             },
-            None,
+            key_text(ui.ctx(), CallAction::Camera).as_deref(),
         );
         if camera.clicked() {
             super::camera_preview::press(ui.ctx(), app.call);
@@ -439,7 +467,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             },
             texts::controls_deafen(),
             deafen_tip.0,
-            Some(&deafen_tip.1),
+            deafen_tip.1.as_deref(),
         );
         if deafen.clicked() {
             app.call.set_deafened(!state.deafened);
@@ -529,17 +557,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         // The call's gate, whichever source holds it (and its release delay).
         let held = app.call.with_state(|s| s.push_to_talk_open);
         let (title, mut detail) = call_tip(ui.ctx(), CallKey::Mute, muted);
+        let mut mark = |why: &str| {
+            detail = Some(match &detail {
+                Some(keys) => format!("{why} · {keys}"),
+                None => why.to_owned(),
+            });
+        };
         // A microphone that sends nothing keeps a mark, also after its
         // notice was put away (`logic::SilentMic`); the tooltip says why.
         let silent = state.mic_silent && !muted;
         if silent {
-            detail = format!("{} · {detail}", texts::controls_mic_silent());
+            mark(texts::controls_mic_silent());
         }
         // Another noise filter runs than the chosen one (GEL-233): the same
         // mark; the call settings at the arrow say which, why and what to do.
         let mismatch = super::diagnostics::filter_mismatch(&p.processing_mode, &state).is_some();
         if mismatch {
-            detail = format!("{} · {detail}", texts::controls_filter_mismatch());
+            mark(texts::controls_filter_mismatch());
         }
         let word = if state.muted && !state.deafened && !narrow {
             Some(texts::controls_muted())
@@ -564,7 +598,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             },
             texts::controls_mute(),
             title,
-            Some(&detail),
+            detail.as_deref(),
         );
         if silent || mismatch {
             let dot = warning_dot(ui, &mic);
@@ -933,18 +967,14 @@ pub fn push_to_talk_from(
     }
 }
 
-/// The side mouse button push-to-talk holds in a running call: it does not
-/// also go back or forward (pushToTalk.ts `onMouse`).
-pub fn ptt_side_button(
+/// The side mouse buttons the call's keys take in a running call:
+/// push-to-talk's while it is the voice input, and every other action's
+/// (GEL-256). They do not also go back or forward (pushToTalk.ts
+/// `onMouse`).
+pub fn taken_side_buttons(
     ctx: &egui::Context,
     call: &gelabber_call::Call,
-) -> Option<egui::PointerButton> {
-    let p = prefs::get(ctx);
-    let button = match p.ptt_key.as_str() {
-        "Mouse4" => egui::PointerButton::Extra1,
-        "Mouse5" => egui::PointerButton::Extra2,
-        _ => return None,
-    };
+) -> Vec<egui::PointerButton> {
     let (in_call, rights) = call.with_state(|s| {
         (
             matches!(
@@ -954,7 +984,38 @@ pub fn ptt_side_button(
             s.rights,
         )
     });
-    (in_call && rights.push_to_talk(p.voice_input == "ptt")).then_some(button)
+    if !in_call {
+        return Vec::new();
+    }
+    let p = prefs::get(ctx);
+    let ptt = rights.push_to_talk(p.voice_input == "ptt");
+    CallAction::ALL
+        .into_iter()
+        .filter(|a| *a != CallAction::PushToTalk || ptt)
+        .filter_map(|a| p.shortcuts.effective(a)?.mouse_button())
+        .collect()
+}
+
+/// The keys of `action` as tooltips name them; `None` without a key.
+fn key_text(
+    ctx: &egui::Context,
+    action: crate::platform::call_control::CallAction,
+) -> Option<String> {
+    prefs::get(ctx)
+        .shortcuts
+        .effective(action)
+        .map(|s| s.text())
+}
+
+/// Opens the Live menu (the Live key, GEL-256), shown with the call bar.
+pub(crate) fn open_live_menu(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(live_menu_id(), true));
+}
+
+/// The Live menu is open.
+#[cfg(test)]
+pub(crate) fn live_menu_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(live_menu_id())).unwrap_or(false)
 }
 
 /// Whether the window's key holds push-to-talk now, as last told to the call.
@@ -981,8 +1042,9 @@ fn place_id() -> Id {
 /// push-to-talk the input and the microphone on (`push_to_talk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Following {
-    /// The key it follows (`None` for Maustaste 4/5 or an unknown key).
-    pub key: Option<crate::screens::settings::media::WindowKey>,
+    /// The main key it follows (`None` for Maustaste 4/5 or an unknown
+    /// key).
+    pub key: Option<crate::shortcuts::WindowKey>,
     /// Whether that key is down now.
     pub down: bool,
     /// The pass that last followed it.
@@ -1002,26 +1064,44 @@ pub fn following(ctx: &egui::Context) -> Option<Following> {
     (f.pass + 1 >= ctx.cumulative_pass_nr()).then_some(f)
 }
 
-/// `hold` after this frame's input, for push-to-talk on `target`.
+/// What push-to-talk is held with in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Key(crate::shortcuts::WindowKey),
+    Button(egui::PointerButton),
+}
+
+/// `hold` after this frame's input, for push-to-talk on `target` with
+/// `shortcut`'s modifiers: it holds from a press with them, and lets go
+/// as the main key comes up, whatever the modifiers do (GEL-256).
 fn follow(
     mut hold: Hold,
-    target: crate::screens::settings::media::WindowKey,
+    target: Target,
+    shortcut: &crate::shortcuts::Shortcut,
     i: &egui::InputState,
 ) -> Hold {
-    use crate::screens::settings::media::WindowKey;
+    use crate::shortcuts::{Mods, WindowKey};
+    let super_held = crate::shortcuts::super_held(i);
+    let fits = |modifiers: &egui::Modifiers| {
+        shortcut.modifiers_match(CallAction::PushToTalk, Mods::of(*modifiers, super_held))
+    };
     for e in &i.events {
-        match e {
-            egui::Event::Key {
-                key,
-                physical_key,
-                pressed,
-                ..
-            } => {
+        match (e, target) {
+            (
+                egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed,
+                    modifiers,
+                    ..
+                },
+                Target::Key(target),
+            ) => {
                 let ours = match target {
                     WindowKey::Logical(k) => *key == k,
                     WindowKey::Place(k) => *physical_key == Some(k),
                 };
-                if *pressed && ours {
+                if *pressed && ours && fits(modifiers) {
                     hold = Hold {
                         down: true,
                         key: Some(*key),
@@ -1033,12 +1113,31 @@ fn follow(
                     hold.down = false;
                 }
             }
-            egui::Event::WindowFocused(false) => hold.down = false,
+            (
+                egui::Event::PointerButton {
+                    button,
+                    pressed,
+                    modifiers,
+                    ..
+                },
+                Target::Button(target),
+            ) if *button == target => {
+                if !*pressed {
+                    hold.down = false;
+                } else if fits(modifiers) {
+                    hold.down = true;
+                }
+            }
+            (egui::Event::WindowFocused(false), _) => hold.down = false,
             _ => {}
         }
     }
     // egui let the key go (a release seen in a frame not followed here).
-    if hold.down && hold.key.is_some_and(|k| !i.key_down(k)) {
+    let still = match target {
+        Target::Key(_) => hold.key.is_none_or(|k| i.key_down(k)),
+        Target::Button(b) => i.pointer.button_down(b),
+    };
+    if hold.down && !still {
         hold.down = false;
     }
     hold
@@ -1057,41 +1156,37 @@ pub fn release_window(ctx: &egui::Context, call: &gelabber_call::Call) {
     push_to_talk_from(ctx, call, PttSource::Window, false);
 }
 
-/// Push-to-talk inside the window: the chosen key (or Maustaste 4/5)
-/// opens the microphone while held.
+/// Push-to-talk inside the window: the chosen key or combination (or
+/// Maustaste 4/5) opens the microphone while held.
 fn push_to_talk(ui: &Ui, app: &AppCtx, active: bool) {
-    use crate::screens::settings::media::window_key;
     let id = window_id();
     let place_id = place_id();
     let was: bool = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(false);
-    if !active {
+    let shortcut = prefs::get(ui.ctx())
+        .shortcuts
+        .effective(CallAction::PushToTalk);
+    let Some(shortcut) = shortcut.filter(|_| active) else {
         release_window(ui.ctx(), app.call);
         return;
-    }
-    let p = prefs::get(ui.ctx());
-    let target = window_key(&p.ptt_key, &p.ptt_key_label);
+    };
+    let key = shortcut.window_key();
+    let target = match shortcut.mouse_button() {
+        Some(button) => Some(Target::Button(button)),
+        None => key.map(Target::Key),
+    };
     // Read outside `input`: the context's lock is not reentrant.
     let typing = !super::zoom::keyboard_free(ui.ctx());
     let hold_was: Hold = ui.ctx().data(|d| d.get_temp(place_id)).unwrap_or_default();
-    let (held, hold) = ui.input(|i| match p.ptt_key.as_str() {
-        "Mouse4" => (
-            i.pointer.button_down(egui::PointerButton::Extra1),
-            Hold::default(),
-        ),
-        "Mouse5" => (
-            i.pointer.button_down(egui::PointerButton::Extra2),
-            Hold::default(),
-        ),
-        _ => match target {
-            Some(target) => {
-                let hold = follow(hold_was, target, i);
-                (hold.down && !typing, hold)
-            }
-            None => (false, Hold::default()),
-        },
+    let (held, hold) = ui.input(|i| match target {
+        Some(target) => {
+            let hold = follow(hold_was, target, &shortcut, i);
+            let typed = typing && matches!(target, Target::Key(_));
+            (hold.down && !typed, hold)
+        }
+        None => (false, Hold::default()),
     });
     let following = Following {
-        key: target,
+        key,
         down: hold.down,
         pass: ui.ctx().cumulative_pass_nr(),
     };
@@ -1100,7 +1195,13 @@ fn push_to_talk(ui: &Ui, app: &AppCtx, active: bool) {
         d.insert_temp(following_id(), following);
     });
     if held != was {
-        push_to_talk_from(ui.ctx(), app.call, PttSource::Window, held);
+        let _ = call_control::run(
+            ui.ctx(),
+            app.call,
+            CallAction::PushToTalk,
+            Origin::Window,
+            held,
+        );
         ui.ctx().data_mut(|d| d.insert_temp(id, held));
     }
 }
@@ -1114,9 +1215,13 @@ pub(super) enum CallKey {
 
 /// `callTip`: the tooltip of the microphone or headset toggle, in the call
 /// bar and the fullscreen strip. What a press does, and beneath it the
-/// shortcut, with the push-to-talk key while that holds the open
-/// microphone.
-pub(super) fn call_tip(ctx: &egui::Context, which: CallKey, off: bool) -> (&'static str, String) {
+/// keys (none where there are none), with the push-to-talk key while that
+/// holds the open microphone.
+pub(super) fn call_tip(
+    ctx: &egui::Context,
+    which: CallKey,
+    off: bool,
+) -> (&'static str, Option<String>) {
     match which {
         CallKey::Mute => (
             if off {
@@ -1124,11 +1229,15 @@ pub(super) fn call_tip(ctx: &egui::Context, which: CallKey, off: bool) -> (&'sta
             } else {
                 texts::controls_mute()
             },
-            match crate::screens::settings::media::push_to_talk_key_name(ctx) {
-                Some(key) if !off => {
-                    texts::controls_push_to_talk_detail(texts::controls_mute_shortcut(), &key)
+            match (
+                key_text(ctx, CallAction::Mute),
+                crate::screens::settings::shortcuts::push_to_talk_key_name(ctx),
+            ) {
+                (Some(keys), Some(ptt)) if !off => {
+                    Some(texts::controls_push_to_talk_detail(&keys, &ptt))
                 }
-                _ => texts::controls_mute_shortcut().to_owned(),
+                (None, Some(ptt)) if !off => Some(texts::controls_push_to_talk_key(&ptt)),
+                (keys, _) => keys,
             },
         ),
         CallKey::Deafen => (
@@ -1137,7 +1246,7 @@ pub(super) fn call_tip(ctx: &egui::Context, which: CallKey, off: bool) -> (&'sta
             } else {
                 texts::controls_deafen()
             },
-            texts::controls_deafen_shortcut().to_owned(),
+            key_text(ctx, CallAction::Deafen),
         ),
     }
 }
@@ -1715,7 +1824,6 @@ fn live_menu(
     let mut p = prefs::get(&ctx);
     let sound = sound_on(&p.source_audio_share);
     let reason = live_unavailable(can_live, state.live_seat);
-    let previews = app.client.with_state(|s| s.live_previews_offered());
     let shown = Popover::new("live-menu", button.rect)
         .align_end()
         .scrolls()
@@ -1759,9 +1867,7 @@ fn live_menu(
             // "Text scharf halten", "Vorschaubild zeigen" and "Ton
             // mitsenden" with their switch tracks.
             sharp_switch(ui, &mut p, 320.0 - 18.0, 27.0);
-            if previews {
-                preview_switch(ui, &mut p, 320.0 - 18.0, 27.0);
-            }
+            preview_switch(ui, &mut p, 320.0 - 18.0, 27.0);
             sound_switch(ui, &mut p, 320.0 - 18.0, 27.0);
             sound_app::entry(ui, app.call, &mut p, false, 320.0 - 18.0, 27.0);
             quality(ui, app.call, &mut p, 320.0 - 18.0, None);
@@ -1993,7 +2099,6 @@ fn own_live(
     let mut p = prefs::get(&ctx);
     let before = p.clone();
     let call = app.call.clone();
-    let previews = app.client.with_state(|s| s.live_previews_offered());
     // Not while the first picker is still open.
     let source_runs = call.with_state(|s| {
         s.participants
@@ -2009,9 +2114,7 @@ fn own_live(
             call.switch_live_source();
         }
         sharp_switch(ui, &mut p, width, 0.0);
-        if previews {
-            preview_switch(ui, &mut p, width, 0.0);
-        }
+        preview_switch(ui, &mut p, width, 0.0);
         sound_switch(ui, &mut p, width, 0.0);
         sound_app::entry(ui, &call, &mut p, source_runs, width, 0.0);
         quality(ui, &call, &mut p, width, Some((VideoKey::live(me), count)));

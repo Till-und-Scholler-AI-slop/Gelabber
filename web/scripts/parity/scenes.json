@@ -1983,6 +1983,24 @@
       ]
     },
     {
+      "name": "member-profile-volume",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Profil von Jonas"
+        }
+      ]
+    },
+    {
       "name": "voice-menu-profile",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",

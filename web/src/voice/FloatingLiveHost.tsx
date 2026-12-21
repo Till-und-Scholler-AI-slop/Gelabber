@@ -6,10 +6,11 @@
 // view says so in a quiet toast.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
 
 import { useSession } from "../auth/session.ts";
 import { notify } from "../components/toasts.ts";
+import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { useServer } from "../servers/queries.ts";
@@ -30,19 +31,6 @@ import { useVoice, type VoiceState } from "./voiceStore.ts";
 
 /** The narrow layout (index.css): the view docks under the header. */
 const NARROW = "(max-width: 800px)";
-
-function subscribeNarrow(change: () => void): () => void {
-  const query = window.matchMedia(NARROW);
-  query.addEventListener("change", change);
-  return () => query.removeEventListener("change", change);
-}
-
-function useNarrow(): boolean {
-  return useSyncExternalStore(
-    subscribeNarrow,
-    () => window.matchMedia(NARROW).matches,
-  );
-}
 
 export function FloatingLiveHost({
   shownChannel,
@@ -72,7 +60,7 @@ export function FloatingLiveHost({
   const chosen = useFloatingLive((state) => state.chosen);
   const enabled = useMediaSettings((state) => state.liveFloat);
   const popout = usePopout((state) => state.open);
-  const narrow = useNarrow();
+  const narrow = useMediaQuery(NARROW);
   const { data: server } = useServer(call?.serverId);
 
   const onCallPage = call !== null && shownChannel === call.channelId;

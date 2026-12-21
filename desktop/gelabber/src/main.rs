@@ -4,17 +4,23 @@
 //! around the window (sign-in kept, notifications, tray, one instance,
 //! push-to-talk, updates) is `gelabber_ui::platform`. An update accepted
 //! in the window installs once it has closed (`update::run_pending`).
+//! `--autostart` is the system's start at sign-in, `--software-render`
+//! draws without the graphics card (GEL-253).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod smoke;
 
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use eframe::egui;
+use eframe::egui_wgpu::{WgpuSetup, wgpu};
 use gelabber_ui::Launcher;
-use gelabber_ui::platform::{self, Platform, aumid, instance, log, settings, state, update};
+use gelabber_ui::platform::{
+    self, Platform, Software, aumid, autostart, instance, log, settings, state, update,
+};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
@@ -132,7 +138,7 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.platform.logic(ctx, self.launcher.app());
+        self.platform.logic(ctx, self.launcher.page());
         for link in self.platform.take_links() {
             self.launcher.open_link(ctx, &link);
         }
@@ -156,6 +162,50 @@ impl eframe::App for Desktop {
     }
 }
 
+/// What the window's app is made of; taken by the start that gets that far.
+struct Parts {
+    platform: Platform,
+    log: Option<log::Log>,
+    server: Option<String>,
+    smoke: Option<smoke::Smoke>,
+}
+
+/// The renderer: the graphics card, or the system's software renderer
+/// (WARP on Windows, lavapipe or llvmpipe on Linux).
+fn native_options(viewport: egui::ViewportBuilder, software: bool) -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    if software && let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.native_adapter_selector = Some(Arc::new(software_adapter));
+    }
+    options
+}
+
+fn software_adapter(
+    adapters: &[wgpu::Adapter],
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
+    adapters
+        .iter()
+        .find(|a| {
+            a.get_info().device_type == wgpu::DeviceType::Cpu
+                && surface.is_none_or(|s| a.is_surface_supported(s))
+        })
+        .cloned()
+        .ok_or_else(|| {
+            "no software renderer (Linux: a software Vulkan driver, vulkan-swrast)".into() // i18n-ok
+        })
+}
+
+/// After a start that failed before its app was made: once more without
+/// the graphics card, unless this start drew without it already.
+fn fallback(failed_before_app: bool, software: Option<Software>) -> Option<Software> {
+    (failed_before_app && software.is_none()).then_some(Software::Fallback)
+}
+
 fn remember(server: &str) {
     if let Err(e) = settings::set_server(server) {
         note(&format!("gelabber: saving the server: {e}")); // i18n-ok
@@ -173,19 +223,26 @@ fn main() -> eframe::Result {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    let start = settings::start_options(&args);
     // A second start shows the running app, or hands it its link, and ends
-    // before it opens a window.
-    let instance = match instance::claim(settings::link_argument(&args)) {
+    // before it opens a window; one by the system leaves it as it is.
+    let claim = if start.autostart {
+        instance::claim_quietly()
+    } else {
+        instance::claim(settings::link_argument(&args))
+    };
+    let instance = match claim {
         instance::Claim::First(instance) => instance,
         instance::Claim::Running => return Ok(()),
     };
+    autostart::refresh();
     // The language before any window: this device's, the system's or English.
     gelabber_ui::setup::start_locale();
     let smoke = smoke::Smoke::from_env(std::env::var("GELABBER_SMOKE").ok().as_deref());
     let server = settings::configured_server(&args, std::env::var("GELABBER_SERVER").ok());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Gelabber")
-        .with_app_id(platform::APP_ID)
+        .with_app_id(platform::app_id())
         // The Tauri window's sizes.
         .with_inner_size(state::DEFAULT_SIZE)
         .with_min_inner_size(state::MIN_SIZE);
@@ -200,30 +257,64 @@ fn main() -> eframe::Result {
     if let Some(icon) = gelabber_ui::window_icon() {
         viewport = viewport.with_icon(icon);
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
+    let mut platform = Platform::new(Some(instance));
+    // The tray only where there is someone to sign in for; the platform
+    // shows the window when it needs one.
+    if start.autostart && settings::start_hidden() && server.is_some() {
+        platform.start_in_background();
+    }
+    let parts = RefCell::new(Some(Parts {
+        platform,
+        log,
+        server,
+        smoke,
+    }));
+    let run = |software: Option<Software>| {
+        let options = native_options(viewport.clone(), software.is_some());
+        eframe::run_native(
+            "Gelabber",
+            options,
+            Box::new(|cc| {
+                let Parts {
+                    mut platform,
+                    log,
+                    server,
+                    smoke,
+                } = parts.borrow_mut().take().expect("made once");
+                platform.set_window(cc);
+                platform.set_software(software);
+                if let Some(log) = log {
+                    log::show(&cc.egui_ctx, log);
+                }
+                let prepare = platform.prepare_hook();
+                let launcher =
+                    Launcher::with_prepare(cc, server, Box::new(remember), Some(prepare));
+                Ok(Box::new(Desktop {
+                    launcher,
+                    platform,
+                    smoke,
+                }))
+            }),
+        )
     };
-    let platform = Platform::new(Some(instance));
-    let result = eframe::run_native(
-        "Gelabber",
-        options,
-        Box::new(move |cc| {
-            let mut platform = platform;
-            platform.set_window(cc);
-            if let Some(log) = log {
-                log::show(&cc.egui_ctx, log);
-            }
-            let prepare = platform.prepare_hook();
-            let launcher = Launcher::with_prepare(cc, server, Box::new(remember), Some(prepare));
-            Ok(Box::new(Desktop {
-                launcher,
-                platform,
-                smoke,
-            }))
-        }),
-    );
+    let software = if start.software_render {
+        Some(Software::StartOption)
+    } else if settings::software_render() {
+        Some(Software::Setting)
+    } else {
+        None
+    };
+    let mut result = run(software);
+    // The parts are still there: the app was never made.
+    let unused = parts.borrow().is_some();
+    if let Err(e) = &result
+        && let Some(software) = fallback(unused, software)
+    {
+        note(&format!(
+            "gelabber: the graphics card could not be used ({e}); drawing without it" // i18n-ok
+        ));
+        result = run(Some(software));
+    }
     // The app has ended (instance and files released): the setup replaces it
     // and starts the new version.
     if let Err(e) = &result {
@@ -240,7 +331,34 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
+    use gelabber_ui::platform::Software;
     use gelabber_ui::platform::update::{pubkey, verify};
+
+    /// Only a start that failed before its app was made tries again, once,
+    /// and only if it was not drawing without the graphics card already.
+    #[test]
+    fn a_failed_start_draws_without_the_graphics_card_once() {
+        assert_eq!(super::fallback(true, None), Some(Software::Fallback));
+        assert_eq!(super::fallback(false, None), None);
+        for software in [Software::Setting, Software::StartOption, Software::Fallback] {
+            assert_eq!(super::fallback(true, Some(software)), None);
+        }
+    }
+
+    /// The software renderer is asked for only when wanted.
+    #[test]
+    fn the_software_renderer_is_chosen_only_when_wanted() {
+        let selector = |software| match super::native_options(Default::default(), software)
+            .wgpu_options
+            .wgpu_setup
+        {
+            super::WgpuSetup::CreateNew(setup) => setup.native_adapter_selector.is_some(),
+            super::WgpuSetup::Existing(_) => panic!("eframe makes its own"),
+        };
+        assert!(selector(true));
+        assert!(!selector(false));
+        assert!(super::software_adapter(&[], None).is_err());
+    }
 
     /// A log past its size at start moves aside; a small one is appended to.
     #[test]

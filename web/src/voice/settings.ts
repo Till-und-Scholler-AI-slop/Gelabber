@@ -17,11 +17,18 @@ import {
 import {
   asVoiceInputMode,
   clampReleaseDelay,
-  keptKeyLabel,
   PTT_RELEASE_DELAY_DEFAULT,
-  pushToTalkKeyLabel,
   type VoiceInputMode,
 } from "./pushToTalk.ts";
+import {
+  asCallShortcuts,
+  legacyPushToTalk,
+  migratedShortcuts,
+  shortcutKeys,
+  type CallAction,
+  type CallShortcuts,
+  type ShortcutKeys,
+} from "./shortcuts.ts";
 import { asPreferredCodec, type PreferredCodec } from "./videoCodec.ts";
 
 type VoiceSettingsKey = keyof typeof voiceSettings.de;
@@ -270,10 +277,9 @@ export type MediaSettings = {
   pushKinds: PushKind[];
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
-  /** The push-to-talk key: a `KeyboardEvent.code`, or `Mouse4`/`Mouse5`. */
-  pttKey: string;
-  /** The key as it was pressed when bound, for the settings. */
-  pttKeyLabel: string;
+  /** The call's shortcuts, push-to-talk's key among them (shortcuts.ts,
+   * GEL-256). Kept on this device only. */
+  shortcuts: CallShortcuts;
   /** Milliseconds the microphone stays open after the key comes up. */
   pttReleaseDelay: number;
   /** Input sensitivity (GEL-27): the gate finds its threshold itself. */
@@ -345,8 +351,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   pushEnabled: true,
   pushKinds: [...PUSH_KINDS],
   voiceInput: "activity",
-  pttKey: "",
-  pttKeyLabel: "",
+  shortcuts: {},
   pttReleaseDelay: PTT_RELEASE_DELAY_DEFAULT,
   gateAuto: true,
   gateThresholdDb: GATE_THRESHOLD_DEFAULT,
@@ -387,7 +392,15 @@ function mediaStorage() {
 }
 
 const SETTINGS_KEY = "gelabber.media";
-const settingsStorage = createJSONStorage<MediaSettings>(mediaStorage)!;
+
+/** What is stored: the settings, and push-to-talk's key as an app from
+ * before GEL-256 reads it (shortcuts.ts legacyPushToTalk). */
+type StoredMediaSettings = MediaSettings & {
+  pttKey: string;
+  pttKeyLabel: string;
+};
+
+const settingsStorage = createJSONStorage<StoredMediaSettings>(mediaStorage)!;
 
 /** Session registers this so a slider change hits the live peer without reload. */
 export function onMediaSettingsChange(
@@ -539,8 +552,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     pushEnabled: state.pushEnabled,
     pushKinds: state.pushKinds,
     voiceInput: state.voiceInput,
-    pttKey: state.pttKey,
-    pttKeyLabel: state.pttKeyLabel,
+    shortcuts: state.shortcuts,
     pttReleaseDelay: state.pttReleaseDelay,
     gateAuto: state.gateAuto,
     gateThresholdDb: state.gateThresholdDb,
@@ -668,8 +680,10 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.voiceInput !== undefined
               ? asVoiceInputMode(partial.voiceInput)
               : prev.voiceInput,
-          pttKey: partial.pttKey ?? prev.pttKey,
-          pttKeyLabel: partial.pttKeyLabel ?? prev.pttKeyLabel,
+          shortcuts:
+            partial.shortcuts !== undefined
+              ? asCallShortcuts(partial.shortcuts)
+              : prev.shortcuts,
           pttReleaseDelay:
             partial.pttReleaseDelay !== undefined
               ? clampReleaseDelay(partial.pttReleaseDelay)
@@ -688,10 +702,14 @@ export const useMediaSettings = create<MediaSettingsState>()(
     {
       name: SETTINGS_KEY,
       storage: settingsStorage,
-      partialize: (state): MediaSettings => snapshot(state),
+      partialize: (state): StoredMediaSettings => ({
+        ...snapshot(state),
+        // For an app from before GEL-256 (remove in v0.28).
+        ...legacyPushToTalk(state.shortcuts),
+      }),
       merge: (persisted, current) => {
         if (!persisted || typeof persisted !== "object") return current;
-        const stored = persisted as Partial<MediaSettings>;
+        const stored = persisted as Partial<StoredMediaSettings>;
         const text = (value: unknown, fallback: string) =>
           typeof value === "string" ? value : fallback;
         const flag = (value: unknown, fallback: boolean) =>
@@ -787,8 +805,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           onlyWithPicture: stored.onlyWithPicture === true,
           pictureStats: stored.pictureStats === true,
           voiceInput: asVoiceInputMode(stored.voiceInput),
-          pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
-          pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),
+          shortcuts: migratedShortcuts(stored),
           pttReleaseDelay: clampReleaseDelay(
             stored.pttReleaseDelay ?? PTT_RELEASE_DELAY_DEFAULT,
           ),
@@ -850,9 +867,10 @@ export function sourceAudioChoice(on: boolean): SourceAudioShare {
 }
 
 /** What "Auf Standard zurücksetzen" resets (GEL-190): what the Audio and
- * Video pages hold. Kept are the chosen devices, push-to-talk and the camera
- * background, as a reset must not open a microphone that a key keeps closed
- * nor show the room behind someone whose camera runs. */
+ * Video pages hold. Kept are the chosen devices, push-to-talk, the call's
+ * shortcuts and the camera background, as a reset must not open a
+ * microphone that a key keeps closed nor show the room behind someone whose
+ * camera runs. */
 const RESET: Record<keyof MediaSettings, boolean> = {
   audioInputId: false,
   audioOutputId: false,
@@ -899,8 +917,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   pushEnabled: false,
   pushKinds: false,
   voiceInput: false,
-  pttKey: false,
-  pttKeyLabel: false,
+  shortcuts: false,
   pttReleaseDelay: false,
   gateAuto: true,
   gateThresholdDb: true,
@@ -1171,12 +1188,19 @@ export async function listMediaDevices(): Promise<DeviceList> {
   return out;
 }
 
-/** The key push-to-talk holds, as the settings name it; `null` while
+/** An action's keys for the settings, its button's tooltip and
+ * `aria-keyshortcuts`; null while it has none. */
+export function useCallShortcut(action: CallAction): ShortcutKeys | null {
+  const shortcuts = useMediaSettings((s) => s.shortcuts);
+  return shortcutKeys(action, shortcuts);
+}
+
+/** The keys push-to-talk holds, as the settings name them; `null` while
  * push-to-talk is off or has no key. */
 export function usePushToTalkKeyName(): string | null {
   return useMediaSettings((s) =>
-    s.voiceInput === "ptt" && s.pttKey
-      ? s.pttKeyLabel || pushToTalkKeyLabel(s.pttKey)
+    s.voiceInput === "ptt"
+      ? (shortcutKeys("pushToTalk", s.shortcuts)?.text ?? null)
       : null,
   );
 }

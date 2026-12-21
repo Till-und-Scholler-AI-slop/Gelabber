@@ -303,7 +303,7 @@ namespace gelabber
 		class DecoderFactory : public webrtc::VideoDecoderFactory
 		{
 		public:
-			DecoderFactory()
+			explicit DecoderFactory(bool everyPicture) : everyPicture(everyPicture)
 			{
 	#if defined(WEBRTC_WIN)
 				if (!gelabber::FindMfCodecs(gelabber::SystemCodec::kH264).decoder.empty())
@@ -343,7 +343,7 @@ namespace gelabber
 	#if defined(WEBRTC_WIN)
 					auto system = gelabber::CreateMfDecoder(gelabber::SystemCodec::kAv1);
 	#elif defined(WEBRTC_LINUX)
-					auto system = gelabber::CreateGstDecoder(gelabber::SystemCodec::kAv1, av1Element, true);
+					auto system = gelabber::CreateGstDecoder(gelabber::SystemCodec::kAv1, av1Element, true, everyPicture);
 	#else
 					std::unique_ptr<webrtc::VideoDecoder> system;
 	#endif
@@ -359,17 +359,19 @@ namespace gelabber
 				return gelabber::CreateMfDecoder(gelabber::SystemCodec::kH264);
 	#elif defined(WEBRTC_LINUX)
 				if (fallback.empty())
-					return gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, element, false);
+					return gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, element, false, everyPicture);
 				return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
 				  env,
-				  gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, fallback, false),
-				  gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, element, true));
+				  gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, fallback, false, everyPicture),
+				  gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, element, true, everyPicture));
 	#else
 				return nullptr;
 	#endif
 			}
 
 		private:
+			// GStreamer's decoders keep every picture (a file's video).
+			const bool everyPicture;
 			SoftwareDecoderFactory software;
 			std::vector<webrtc::SdpVideoFormat> h264;
 			bool av1System{ false };
@@ -388,7 +390,12 @@ namespace gelabber
 
 	std::unique_ptr<webrtc::VideoDecoderFactory> CreateVideoDecoderFactory()
 	{
-		return std::make_unique<DecoderFactory>();
+		return std::make_unique<DecoderFactory>(false);
+	}
+
+	std::unique_ptr<webrtc::VideoDecoderFactory> CreateFileVideoDecoderFactory()
+	{
+		return std::make_unique<DecoderFactory>(true);
 	}
 
 	void SetSoftwareVideoEncoding(bool on)

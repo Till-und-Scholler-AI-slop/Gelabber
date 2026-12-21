@@ -1,0 +1,227 @@
+//! A narrow window, as drawn at a large text size (GEL-259): the side
+//! columns give way to the page, and the page's controls stay whole.
+
+use egui::accesskit::Role;
+use egui::{Rect, pos2, vec2};
+use egui_kittest::kittest::{By, NodeT, Queryable};
+use gelabber_i18n::{chat, members, shell, voice, voice_settings};
+
+use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_until_idle, workspace};
+use crate::platform::paths::testing::TempConfig;
+use crate::screens::layout;
+use crate::setup::Launcher;
+
+type H = egui_kittest::Harness<'static, Launcher>;
+
+const WOHNZIMMER: &str = "00000000-0000-4000-8000-0000000000c2";
+
+fn chat_route() -> String {
+    format!("/s/{HOME}/c/{ALLGEMEIN}")
+}
+
+/// The app at `route` with the text size `scale` stored, in a window `w`
+/// × `h` pixels.
+fn app(route: &str, scale: &str, w: f32, h: f32) -> (FakeApi, H) {
+    let path = crate::screens::settings::prefs::config_file("settings.json").expect("config");
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(path, format!(r#"{{"uiScale": "{scale}"}}"#)).expect("settings");
+    let api = FakeApi::start(true, |m, p, _| workspace(m, p));
+    let mut harness = launcher(&api, route);
+    wait_until_idle(&mut harness);
+    resize(&mut harness, w, h);
+    (api, harness)
+}
+
+/// A window `w` × `h` pixels: the harness counts points at the text size
+/// drawn, which the width decides, so twice.
+fn resize(harness: &mut H, w: f32, h: f32) {
+    for _ in 0..2 {
+        let zoom = harness.ctx.zoom_factor();
+        harness.set_size(vec2(w, h) / zoom);
+        harness.run_steps(4);
+    }
+    wait_until_idle(harness);
+}
+
+/// The window's width in points.
+fn width(harness: &H) -> f32 {
+    harness.ctx.content_rect().width()
+}
+
+/// A node's bounds, in points.
+fn bounds(harness: &H, node: &egui_kittest::Node<'_>) -> Rect {
+    let b = node.accesskit_node().bounding_box().expect("bounds");
+    let ppp = harness.ctx.pixels_per_point();
+    Rect::from_min_max(
+        pos2(b.x0 as f32, b.y0 as f32) / ppp,
+        pos2(b.x1 as f32, b.y1 as f32) / ppp,
+    )
+}
+
+fn rect(harness: &H, label: &str) -> Rect {
+    bounds(harness, &harness.get_by_label(label))
+}
+
+fn shown(harness: &H, label: &str) -> bool {
+    harness.query_by_label(label).is_some()
+}
+
+/// The controls right of the rail, in points.
+fn controls(harness: &H) -> Vec<(String, Rect)> {
+    let roles = [
+        Role::Button,
+        Role::Link,
+        Role::RadioButton,
+        Role::CheckBox,
+        Role::Switch,
+        Role::ComboBox,
+        Role::TextInput,
+    ];
+    roles
+        .iter()
+        .flat_map(|role| harness.query_all(By::new().role(*role)))
+        .map(|node| {
+            let label = node.accesskit_node().label().unwrap_or_default();
+            (label, bounds(harness, &node))
+        })
+        .filter(|(_, r)| r.left() >= layout::RAIL_WIDTH - 0.5)
+        .collect()
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.5
+}
+
+/// At 200 % a window 1280 pixels wide is drawn 640 points wide: the
+/// channel list folds to the rail (up to 800) and the member list leaves
+/// the page its room (up to 1130). Their buttons open them for now, one at
+/// a time; a wider window brings back what the user chose.
+#[test]
+fn a_narrow_window_gives_the_page_the_side_columns_room() {
+    let _config = TempConfig::new("narrow-columns");
+    let (_api, mut h) = app(&chat_route(), "200", 1280.0, 800.0);
+    assert!(close(width(&h), 640.0));
+    let owner = members::row_owner_profile_label("Lena");
+    // The page from the rail to the window's end.
+    assert!(close(
+        rect(&h, shell::channel_list_toggle()).left(),
+        layout::RAIL_WIDTH + 12.0
+    ));
+    assert!(close(
+        rect(&h, chat::header_members_show()).right(),
+        640.0 - 12.0
+    ));
+    assert!(!shown(&h, "musik"));
+    assert!(!shown(&h, &owner));
+
+    // The member list shows over the page, which keeps its width.
+    h.get_by_label(chat::header_members_show()).click();
+    h.run_steps(4);
+    assert!(shown(&h, &owner));
+    assert!(close(
+        rect(&h, chat::header_members_hide()).right(),
+        640.0 - 12.0
+    ));
+
+    // The channel list takes its place.
+    h.get_by_label(shell::channel_list_toggle()).click();
+    h.run_steps(4);
+    assert!(shown(&h, "musik"));
+    assert!(!shown(&h, &owner));
+
+    // Nothing of that was stored: a wide window shows both columns.
+    assert!(!layout::sidebars(&h.ctx).collapsed);
+    assert!(layout::members_chosen(&h.ctx));
+    resize(&mut h, 2560.0, 1600.0);
+    assert!(close(width(&h), 1280.0));
+    assert!(shown(&h, "musik"));
+    assert!(shown(&h, &owner));
+    assert!(close(
+        rect(&h, chat::header_members_hide()).right(),
+        1280.0 - layout::MEMBERS_WIDTH - 12.0
+    ));
+}
+
+/// The smallest window at 200 % is drawn 320 points wide: the chat
+/// header's buttons stay in the window and apart, the channel's name gives
+/// way to them, and the start's buttons wrap.
+#[test]
+fn the_smallest_window_keeps_the_chat_controls_whole() {
+    let _config = TempConfig::new("narrow-chat");
+    let (_api, h) = app(&chat_route(), "200", 480.0, 1200.0);
+    assert!(close(width(&h), 320.0));
+    let all = controls(&h);
+    let header: Vec<_> = all
+        .iter()
+        .filter(|(_, r)| r.top() < layout::HEADER_HEIGHT)
+        .collect();
+    // The channel list's button, search, pins, details, bell, members.
+    assert!(header.len() >= 6, "{header:?}");
+    for (i, (a, ra)) in header.iter().enumerate() {
+        for (b, rb) in &header[i + 1..] {
+            let overlap = ra.intersect(*rb);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{a} {ra:?} overlaps {b} {rb:?}"
+            );
+        }
+    }
+    for (label, r) in &all {
+        assert!(r.right() <= 320.0 + 0.5, "{label} {r:?} is cut off");
+    }
+    assert!(shown(&h, "Leute einladen"));
+}
+
+/// Settings at 320 points: the cards stack, every control stays in the
+/// window.
+#[test]
+fn the_smallest_window_keeps_the_settings_controls_whole() {
+    let _config = TempConfig::new("narrow-settings");
+    let (_api, h) = app("/settings/appearance", "200", 480.0, 2400.0);
+    assert!(close(width(&h), 320.0));
+    let all = controls(&h);
+    assert!(all.iter().any(|(label, _)| label == "System"));
+    for (label, r) in &all {
+        assert!(r.right() <= 320.0 + 0.5, "{label} {r:?} is cut off");
+    }
+}
+
+/// A voice channel at 320 points: the buttons beside "Beitreten" go under
+/// it.
+#[test]
+fn the_smallest_window_keeps_the_voice_buttons_whole() {
+    let _config = TempConfig::new("narrow-voice");
+    let route = format!("/s/{HOME}/c/{WOHNZIMMER}");
+    let (_api, h) = app(&route, "200", 480.0, 1200.0);
+    assert!(close(width(&h), 320.0));
+    for label in [
+        voice::room_test_microphone(),
+        voice_settings::quick_call_settings(),
+    ] {
+        let r = rect(&h, label);
+        assert!(r.right() <= 320.0, "{label} {r:?} is cut off");
+    }
+}
+
+/// Server settings at 640 points: the anchor row scrolls to the link the
+/// keyboard reaches.
+#[test]
+fn the_anchor_row_brings_a_link_into_view() {
+    let _config = TempConfig::new("narrow-anchors");
+    let (_api, mut h) = app(&format!("/s/{HOME}/settings"), "200", 1280.0, 800.0);
+    let last = h
+        .query_all(By::new().role(Role::Link))
+        .map(|n| {
+            (
+                n.accesskit_node().label().unwrap_or_default(),
+                bounds(&h, &n),
+            )
+        })
+        .max_by(|a, b| a.1.right().total_cmp(&b.1.right()))
+        .expect("anchors");
+    assert!(last.1.right() > 640.0, "the row fits: {last:?}");
+    h.get_by_label(&last.0).focus();
+    h.run_steps(4);
+    let r = rect(&h, &last.0);
+    assert!(r.right() <= 640.0, "{} {r:?} is out of view", last.0);
+}

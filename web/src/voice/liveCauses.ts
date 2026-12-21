@@ -6,7 +6,6 @@
 
 import { create } from "zustand";
 
-import { serverAtLeast } from "../serverVersion.ts";
 import type { LiveLimit } from "../ws/protocol.ts";
 import {
   CALL_QUALITY_LIMITS,
@@ -287,9 +286,7 @@ function sendLiveLimit(
     !state.channelId ||
     // Only the seat that announced its Live has a limit to tell.
     voice.awaitingJoin ||
-    !voice.announced.has("s") ||
-    // A v0.25 server refuses the kind (remove in v0.27).
-    !serverAtLeast(0, 26)
+    !voice.announced.has("s")
   )
     return;
   voice.sentLimit = { limit, at: now };

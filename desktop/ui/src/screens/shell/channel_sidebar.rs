@@ -1179,7 +1179,7 @@ fn person_row(
     let title = if me == Some(user) {
         shell::participant_own_profile()
     } else {
-        shell::participant_profile()
+        session::profile_label(app, detail.server.id, occupant.channel_id)
     };
     let person_id = Id::unique(("voice-person", occupant.channel_id, user));
     let watch_id = Id::unique(("voice-person-watch", occupant.channel_id, user));

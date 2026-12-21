@@ -44,7 +44,7 @@
   color: var(--lr-muted);
 }
 /* Phones have the top bar with the drawer button instead. */
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .operator-header {
     display: none;
   }
@@ -565,7 +565,7 @@
 }
 
 /* Phones: every row becomes a card, each cell labelled by its column. */
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .operator-search {
     flex-basis: 100%;
   }
@@ -632,7 +632,7 @@
   }
 }
 
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .operator-form-fields {
     grid-template-columns: 1fr;
   }
@@ -826,7 +826,7 @@
   text-transform: uppercase;
 }
 
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .operator-feedback-head {
     padding: var(--lr-space-3);
   }

@@ -8,7 +8,6 @@ import {
   showLivePreview,
   useLivePreviews,
 } from "./livePreviews.ts";
-import { useLivePreviewSupport } from "./livePreviewSupport.ts";
 import { useVoiceRoster } from "./roster.ts";
 
 /**
@@ -20,7 +19,6 @@ export function useLivePreview(
   person: { userId: string; channelId: string } | null,
 ): string | null {
   const me = useSession((s) => s.user?.id);
-  const supported = useLivePreviewSupport((s) => s.supported);
   const channelId = person?.channelId ?? "";
   const userId = person?.userId ?? "";
   const live = useVoiceRoster((s) =>
@@ -28,7 +26,6 @@ export function useLivePreview(
   );
   const serverId = server.id;
   const shows =
-    supported &&
     live &&
     userId !== me &&
     canJoinVoice(server) &&

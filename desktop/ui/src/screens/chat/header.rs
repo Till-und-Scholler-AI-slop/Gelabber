@@ -92,6 +92,13 @@ pub fn search_id(channel: uuid::Uuid) -> egui::Id {
 const NAME_MIN: f32 = 80.0;
 /// The lock after the name of a limited channel, with its gap.
 const LOCK_ROOM: f32 = 10.0 + 14.0;
+/// With less room than this the name is left out, rather than run under
+/// the buttons (a narrow window at a large text size, GEL-259).
+const NAME_FLOOR: f32 = 24.0;
+/// A page narrower than this sets its buttons 6 apart, as the column does:
+/// the smallest window at 150 % keeps them all beside the channel list's
+/// button.
+const TIGHT_BELOW: f32 = 300.0;
 
 /// Draws the header at the top of `page`. `details`: what was shared here is
 /// listed now (GEL-148).
@@ -133,7 +140,11 @@ pub fn show(
     // (`.voice-chat-column.is-column`): gap 6, the title at 16.
     let column = matches!(title, Title::VoiceChat { column: true, .. });
     let close = matches!(title, Title::VoiceChat { column: false, .. });
-    let gap = if column { 6.0 } else { 10.0 };
+    let gap = if column || rect.width() < TIGHT_BELOW {
+        6.0
+    } else {
+        10.0
+    };
     // Right side, from the end: the member toggle, the chat's close
     // button where it covers the stage (the stage's member toggle goes
     // with the stage, so the chat has one too), the bell, the details,
@@ -191,7 +202,7 @@ pub fn show(
         (right - 260.0 - 10.0 - name_left).max(name_need)
     };
     let name_block = |name: &str, room: f32| {
-        let mut job = crate::text::job(name, TITLE, c.text, Some(room.max(40.0)));
+        let mut job = crate::text::job(name, TITLE, c.text, Some(room));
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         Block::new(ui, job, TITLE)
@@ -214,6 +225,8 @@ pub fn show(
         Title::VoiceChat { .. } => Some(Icon::ChatLines),
         Title::Dm { .. } => None,
     };
+    // The glyph only where it stays clear of the search's button.
+    let glyph = glyph.filter(|_| !narrow || icon_left + icon + gap <= right - 34.0);
     if let Some(glyph) = glyph {
         icons::paint(
             ui.painter(),
@@ -224,7 +237,9 @@ pub fn show(
         );
     }
     match title {
-        Title::Channel { name, limited, .. } if !covered => {
+        Title::Channel { name, limited, .. }
+            if !covered && name_room - if limited { LOCK_ROOM } else { 0.0 } >= NAME_FLOOR =>
+        {
             // `.lr-channel-title-lock` keeps its 14 and the 10 gap.
             let lock_room = if limited { LOCK_ROOM } else { 0.0 };
             let block = name_block(name, name_room - lock_room);
@@ -249,7 +264,7 @@ pub fn show(
             presence,
             deleted,
         } => {
-            let block = (!covered).then(|| name_block(name, name_room));
+            let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
             // The name opens the details, the avatar alone the profile.
             let button = Rect::from_min_size(
                 pos2(icon_left - 6.0, mid - 20.0),
@@ -307,7 +322,7 @@ pub fn show(
         Title::VoiceChat {
             name,
             column: false,
-        } if !covered => {
+        } if !covered && name_room - 8.0 - chat.width() >= NAME_FLOOR => {
             let block = name_block(name, name_room - 8.0 - chat.width());
             block.paint(ui.painter(), pos2(name_left, name_top));
             name_shown = Some((name, block.width()));

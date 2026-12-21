@@ -946,6 +946,7 @@ mod tests {
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),
+                start: None,
             },
         );
         click(&mut h, "Neue Codes");

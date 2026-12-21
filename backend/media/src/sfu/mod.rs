@@ -768,14 +768,12 @@ impl Sfu {
         Self::watch_authority(Arc::downgrade(self), channel, Arc::downgrade(&peer));
         Ok(id)
     }
-    /// `hideCameras` is always `true`: v0.25 clients send `w` with `k:"v"`
-    /// only where they read it. remove in v0.27.
     pub async fn join_data(&self, id: PeerId, channel: Uuid) -> Result<Value, SfuError> {
         let room = self.room(channel).await?;
         let data = room.data.lock().await;
         let peer = &data.peers.get(&id).ok_or(SfuError::NotInRoom)?.peer;
         Ok(
-            json!({"c":channel,"u":peer.authority.claim.u,"v":MEDIA_PROTOCOL_VERSION,"generation":id.0,"hideCameras":true,"routerRtpCapabilities":room.router.get().ok_or(SfuError::Unavailable)?.rtp_capabilities()}),
+            json!({"c":channel,"u":peer.authority.claim.u,"v":MEDIA_PROTOCOL_VERSION,"generation":id.0,"routerRtpCapabilities":room.router.get().ok_or(SfuError::Unavailable)?.rtp_capabilities()}),
         )
     }
     /// Signaling may close only after leave has confirmed native resource stop
