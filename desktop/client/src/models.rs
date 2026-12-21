@@ -3035,6 +3035,13 @@ pub enum ScheduledTarget {
         /// `None` once the DM is gone.
         peer: Option<Author>,
     },
+    /// A group (GEL-311). `name` is absent while it has none and once the
+    /// author is no longer a member; a group that is gone reads as a `Dm`
+    /// without a peer.
+    Group {
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// A kind this client does not know.
     #[default]
     #[serde(other)]

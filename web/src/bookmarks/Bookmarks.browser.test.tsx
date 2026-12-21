@@ -342,6 +342,16 @@ describe("the Saved list", () => {
           peer: bea,
         },
       }),
+      row("m8", {
+        saved: {
+          ...inChannel(message("m8", "Samstag um neun")),
+          server_id: null,
+          server_name: null,
+          channel_name: "Wanderfreunde",
+          channel_kind: "group",
+          peer: null,
+        },
+      }),
     ];
     await open();
     await expect
@@ -353,7 +363,7 @@ describe("the Saved list", () => {
       .getByRole("article")
       .elements()
       .map((article) => article.textContent);
-    expect(shown).toHaveLength(3);
+    expect(shown).toHaveLength(4);
     expect(shown[0]).toContain("#planung · Verein");
     expect(shown[0]).toContain("Bea");
     expect(shown[0]).toContain("Fällig seit:");
@@ -361,6 +371,8 @@ describe("the Saved list", () => {
     expect(shown[1]).not.toContain("Erledigt");
     expect(shown[2]).toContain("@Bea");
     expect(shown[2]).toContain("Nur für dich");
+    expect(shown[3]).toContain("Wanderfreunde");
+    expect(shown[3]).toContain("Samstag um neun");
   });
 
   it("ends a due reminder with Erledigt and keeps the bookmark", async () => {

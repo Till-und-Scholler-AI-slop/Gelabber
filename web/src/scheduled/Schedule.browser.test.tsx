@@ -576,6 +576,30 @@ describe("the list", () => {
     await expect.element(act("Weg", "Jetzt senden")).not.toBeInTheDocument();
   });
 
+  it("names a group by its name, else as a group, and links to it", async () => {
+    await openList(
+      scheduled({
+        id: "named",
+        content: "Samstag?",
+        channel_id: "g1",
+        target: { kind: "group", name: "Wanderfreunde" },
+      }),
+      scheduled({
+        id: "unnamed",
+        content: "Sonntag?",
+        channel_id: "g2",
+        target: { kind: "group" },
+        send_at: inHours(5).toISOString(),
+      }),
+    );
+    await expect
+      .element(row("Samstag?").getByRole("link", { name: "Wanderfreunde" }))
+      .toHaveAttribute("href", "/d/g1");
+    await expect
+      .element(row("Sonntag?").getByRole("link", { name: "Gruppe" }))
+      .toHaveAttribute("href", "/d/g2");
+  });
+
   it("sends now, and says there what is in the way", async () => {
     await openList(scheduled({ id: "a", content: "Los", failure: "blocked" }));
     refusal = { status: 403, error: "blocked" };

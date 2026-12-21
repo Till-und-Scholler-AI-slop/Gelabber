@@ -196,6 +196,32 @@ fn place(s: &State, m: &Scheduled) -> Place {
                 },
             }
         }
+        ScheduledTarget::Group { name } => {
+            let group = m.channel_id.and_then(|id| s.group(id));
+            let members: Vec<Member> = group
+                .map(|g| {
+                    g.members
+                        .iter()
+                        .filter(|member| !member.deleted)
+                        .map(|member| Member::person(member.id, member.shown_name()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Place {
+                name: name
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| group.map(|g| s.group_label(g)))
+                    .unwrap_or_else(|| texts::schedule_group().to_owned()),
+                path: m.channel_id.map(|id| format!("/d/{id}")),
+                names: Names {
+                    mentionable: members.clone(),
+                    members,
+                    keywords: false,
+                    me: my_id,
+                },
+            }
+        }
         ScheduledTarget::Unknown => Place {
             name: texts::schedule_conversation().to_owned(),
             ..Place::default()
