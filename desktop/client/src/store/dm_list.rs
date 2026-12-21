@@ -56,6 +56,13 @@ impl State {
         Some(self.dms.remove(at))
     }
 
+    /// The user is no longer in group `id` (GEL-311): it leaves the list,
+    /// and its unread count the DM, tray and dock badges.
+    pub fn drop_group(&mut self, id: Uuid) {
+        self.take_dm(id);
+        self.read.remove(&id);
+    }
+
     /// A message event of a listed DM: a new message becomes the row's
     /// last one and moves the row to the top, under the pinned ones (a
     /// pinned row keeps its place among them), an edit of the last one

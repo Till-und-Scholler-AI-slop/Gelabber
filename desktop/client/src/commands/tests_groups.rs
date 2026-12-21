@@ -37,7 +37,22 @@ fn a_group_frame_reads_the_group_and_a_gone_one_leaves_the_list_and_its_page() {
     let (url, _) = routes(answer);
     let client = Client::new(&url).unwrap();
     signed_in(&client, SHOWN);
-    client.write(|s| s.dms = vec![serde_json::from_value(group(SHOWN, "Alt")).unwrap()]);
+    client.write(|s| {
+        s.dms = vec![serde_json::from_value(group(SHOWN, "Alt")).unwrap()];
+        s.read.insert(
+            SHOWN,
+            serde_json::from_value(serde_json::json!({
+                "channel_id": SHOWN, "server_id": null, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-12-01T00:00:00Z", "latest_order": 3,
+                "unread_count": 3, "mention_count": 0, "suppress_everyone": false,
+            }))
+            .unwrap(),
+        );
+    });
+    let now: crate::models::Timestamp = "2026-12-21T00:00:00Z".parse().unwrap();
+    // The tray and dock count it while it is not in front.
+    assert_eq!(client.with_state(|s| s.outside_badge(None, now).count), 3);
 
     client.on_gateway(GatewayEvent::Frame(ServerFrame::Group { c: JOINED }));
     wait("the joined group is listed", || {
@@ -53,4 +68,6 @@ fn a_group_frame_reads_the_group_and_a_gone_one_leaves_the_list_and_its_page() {
         client.with_state(|s| matches!(s.op(&key), Some(OpState::Failed(e)) if e.is_gone()))
     });
     assert!(client.with_state(|s| s.group(JOINED).is_some()));
+    // Its unread messages no longer count anywhere.
+    assert_eq!(client.with_state(|s| s.outside_badge(None, now).count), 0);
 }

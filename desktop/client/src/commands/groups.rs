@@ -72,9 +72,7 @@ impl Client {
         self.run(
             format!("group_leave:{group}"),
             async move { http.leave_group(group).await },
-            move |s, ()| {
-                s.take_dm(group);
-            },
+            move |s, ()| s.drop_group(group),
         );
     }
 
@@ -93,7 +91,7 @@ impl Client {
                 Ok(Conversation::Dm(_)) => {}
                 Err(error) if error.is_gone() => {
                     let shown = this.write_in(epoch, |s| {
-                        s.take_dm(channel);
+                        s.drop_group(channel);
                         s.view.channel == Some(channel)
                     });
                     if shown == Some(true) {
