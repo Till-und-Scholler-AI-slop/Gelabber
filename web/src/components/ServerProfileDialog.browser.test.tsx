@@ -112,6 +112,18 @@ it("starts with what is saved, the account's values as placeholders", async () =
     .toHaveValue("sie/ihr");
 });
 
+// The row's style once came with the settings page alone.
+it("keeps the emoji button on the row of the about text's count", async () => {
+  const { dialog } = await open();
+  const count = dialog.getByText("0 / 300 Zeichen").element();
+  const emoji = dialog.getByRole("button", { name: "Emoji einfügen" });
+  const [row, button] = [count, emoji.element()].map((one) =>
+    one.getBoundingClientRect(),
+  );
+  expect(button!.left).toBeGreaterThan(row!.right);
+  expect(button!.top).toBeLessThan(row!.bottom);
+});
+
 it("sends the texts that changed, trimmed, and closes", async () => {
   const onClose = vi.fn();
   const { dialog, field, save } = await open(onClose);
@@ -185,6 +197,7 @@ it("says at the field why the server refused the nickname, and stays open", asyn
     )
     .toBeVisible();
   await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect.element(field).toHaveFocus();
   expect(onClose).not.toHaveBeenCalled();
 });
 

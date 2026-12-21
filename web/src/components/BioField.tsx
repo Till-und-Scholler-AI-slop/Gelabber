@@ -15,6 +15,7 @@ import { EmojiPickerLoader } from "./ReactionBar.tsx";
 import { NO_SERVER_EMOJI, ServerEmojiContext } from "./serverEmojiContext.ts";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
+import "./bioField.css";
 
 export function BioField({
   id,
@@ -74,7 +75,7 @@ export function BioField({
           {error}
         </p>
       ) : null}
-      <div className="settings-bio-meta">
+      <div className="bio-field__meta">
         <p
           id={countId}
           className={length > BIO_MAX ? "ui-field-error" : "ui-hint"}

@@ -146,7 +146,8 @@ function ServerProfileForm({
   const tc = useT(common);
   const formId = useId();
   const [edits, setEdits] = useState<ServerProfileTexts>({});
-  const { errors, clearField, setFields, fromError } = useFormErrors();
+  const form = useRef<HTMLFormElement>(null);
+  const { errors, clearField, setFields, fromError } = useFormErrors(form);
   const save = useSaveServerProfile(serverId);
   const value = (field: TextField) => edits[field] ?? profile[field] ?? "";
   const edit = (field: TextField, text: string) => {
@@ -244,7 +245,12 @@ function ServerProfileForm({
           />
         ) : null}
       </PictureField>
-      <form onSubmit={onSubmit} noValidate className="server-profile__texts">
+      <form
+        ref={form}
+        onSubmit={onSubmit}
+        noValidate
+        className="server-profile__texts"
+      >
         <div>
           <Field
             id={`${formId}-nickname`}
