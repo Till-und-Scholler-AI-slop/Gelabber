@@ -13,7 +13,6 @@ use super::go_live::{
 };
 use crate::app::testkit::{FakeApi, HOME, LENA, Reply, click, wait_for, wait_until_idle};
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::settings::prefs;
 use crate::setup::Launcher;
 
 const BLUE: [u8; 3] = [0, 0, 255];
