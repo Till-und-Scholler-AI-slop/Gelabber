@@ -35,6 +35,7 @@ import {
 import type { Member, Server, ServerDetail } from "../servers/types.ts";
 import {
   applyProfileChanged,
+  applyProfileFrame,
   parseProfileChange,
   type ProfileChange,
 } from "../profile/changes.ts";
@@ -729,8 +730,7 @@ export function useRealtimeBridge(
         return;
       }
       if (frame.op !== "pf") return;
-      const profile = parseProfileChange(frame.p);
-      if (profile) applyProfileChanged(client, userId, generation, profile);
+      applyProfileFrame(client, userId, generation, frame);
     });
     const offErr = gateway.onErr((err) => {
       if ((err.e === "kicked" || err.e === "banned") && err.s && userId) {

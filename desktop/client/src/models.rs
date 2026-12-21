@@ -5104,9 +5104,20 @@ pub enum ServerFrame {
         native: bool,
     },
     /// Someone the account shares a DM with changed their profile
-    /// (GEL-278); applied as the member event `k: "m"` is.
+    /// (GEL-278); applied as the member event `k: "m"` is. When the
+    /// account itself changed on some device, `u` says when its status ends
+    /// (`Some(None)` never, GEL-111); a v0.28 server sends none (remove in
+    /// v0.30).
     #[serde(rename = "pf")]
-    Profile { p: ProfileUpdate },
+    Profile {
+        p: ProfileUpdate,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        u: Option<Option<Timestamp>>,
+    },
     /// An operator published or removed the notice for everyone
     /// (GEL-308): fetch `/notice` again.
     #[serde(rename = "nt")]

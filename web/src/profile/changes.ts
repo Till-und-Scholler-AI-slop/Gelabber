@@ -77,10 +77,9 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
 
 /**
  * Shows `profile` wherever it is cached: the person's member rows, their
- * messages and replies, the DM with them, their row in the friend list,
- * and for your own the account itself (another device's edit, or the end
- * of your status, GEL-111). The same profile comes from every
- * shared server and from `pf`; applying it again changes nothing. Their
+ * messages and replies, the DM with them and their row in the friend list.
+ * The same profile comes from every shared server and from `pf`; applying
+ * it again changes nothing. Their
  * full card holds more than the frame carries; it is read again, and so is
  * whether a server's blocked words flag their new name (GEL-154).
  */
@@ -94,7 +93,6 @@ export function applyProfileChanged(
   applyAuthorProfile(client, userId, generation, profile);
   applyPeerProfile(client, userId, generation, profile);
   applyFriendProfile(client, userId, generation, profile);
-  if (profile.user_id === userId) applyOwnProfile(profile);
   void client.invalidateQueries({
     queryKey: profileKeys.detail(userId, generation, profile.user_id),
     exact: true,
@@ -104,13 +102,28 @@ export function applyProfileChanged(
   });
 }
 
-/** Your own account as the change shows it. While this tab writes the
- * profile, the write's answer wins. Without a status its end goes too. */
-function applyOwnProfile(profile: ProfileChange): void {
+/** Shows the profile an account frame `pf` carries: to your own sockets it
+ * brings the end of your status too. */
+export function applyProfileFrame(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  frame: { p: unknown; u?: unknown },
+): void {
+  const profile = parseProfileChange(frame.p);
+  if (!profile) return;
+  applyProfileChanged(client, userId, generation, profile);
+  if (frame.u === null || text(frame.u)) applyOwnProfile(profile, frame.u);
+}
+
+/** Your own account after an edit on any device or the end of its status
+ * (GEL-111): only `pf` to your own sockets carries `until`, when the status
+ * ends, so the server events leave the account alone. While this tab writes
+ * the profile, the write's answer wins. */
+function applyOwnProfile(profile: ProfileChange, until: string | null): void {
   const user = useSession.getState().user;
   if (user?.id !== profile.user_id || useProfileWrites.getState().pending > 0)
     return;
-  const ended = !profile.status_text && !profile.status_emoji;
   useSession.setState({
     user: {
       ...user,
@@ -123,7 +136,7 @@ function applyOwnProfile(profile: ProfileChange): void {
       avatar_decoration: profile.avatar_decoration,
       name_font: profile.name_font,
       name_color: profile.name_color,
-      ...(ended ? { status_until: null } : {}),
+      status_until: until,
     },
   });
 }

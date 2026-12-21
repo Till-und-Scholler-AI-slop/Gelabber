@@ -92,7 +92,9 @@ impl Client {
                     s.live_previews_missed();
                 });
                 let this = self.clone();
-                self.spawn(async move { this.reload_presence_mode().await });
+                self.spawn(async move {
+                    tokio::join!(this.reload_presence_mode(), this.reload_account());
+                });
                 // Before the call is joined again (GEL-198).
                 let presence = self.inner.local.lock().presence.set_connected(true);
                 self.send_frame(presence);
@@ -328,7 +330,12 @@ impl Client {
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
-            ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
+            ServerFrame::Profile { p, u } => self.write(|s| {
+                s.apply_profile(&p);
+                if let Some(until) = u {
+                    s.apply_own_status(&p, until);
+                }
+            }),
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),

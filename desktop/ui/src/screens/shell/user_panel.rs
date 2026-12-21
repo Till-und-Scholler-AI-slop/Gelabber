@@ -1584,11 +1584,12 @@ mod tests {
         let mut harness = launcher(&api, "/");
         open_menu(&mut harness);
         assert_eq!(text(&harness).as_deref(), Some("Im Zug"));
-        api.gateway.push(serde_json::json!({"op": "pf", "p": {
-            "user_id": id, "name": "Lena", "username": "lena", "avatar_url": null,
-            "status_text": null, "status_emoji": null, "accent_color": null,
-            "avatar_decoration": null
-        }}));
+        api.gateway
+            .push(serde_json::json!({"op": "pf", "u": null, "p": {
+                "user_id": id, "name": "Lena", "username": "lena", "avatar_url": null,
+                "status_text": null, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": null
+            }}));
         wait_for(&mut harness, "the ended status to go", |h| {
             text(h).as_deref().unwrap_or_default().is_empty()
         });

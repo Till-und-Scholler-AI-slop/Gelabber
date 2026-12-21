@@ -2119,12 +2119,11 @@ fn a_leave_drops_the_member_and_is_no_removal() {
 }
 
 /// GEL-111: a profile change brings the status emoji to the member row,
-/// the DM with them (not while I block them) and the friend list; my own
-/// reaches my account, and an ended status (both empty) ends its end too.
+/// the DM with them (not while I block them) and the friend list.
 #[test]
 fn a_profile_change_carries_the_status_emoji() {
     let mut s = workspace();
-    let (jonas, kai, me) = (id(1), id(3), id(5));
+    let (jonas, kai) = (id(1), id(3));
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({
             "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
@@ -2146,10 +2145,6 @@ fn a_profile_change_carries_the_status_emoji() {
         ]}))
         .unwrap(),
     );
-    if let Session::Authenticated(user) = &mut s.session {
-        user.status_text = Some("alt".into());
-        user.status_until = Some(Some("2026-12-21T23:00:00Z".parse().unwrap()));
-    }
     let profile = |user: Uuid, name: &str, text: Option<&str>, emoji: Option<&str>| ProfileUpdate {
         user_id: user,
         name: name.into(),
@@ -2178,14 +2173,6 @@ fn a_profile_change_carries_the_status_emoji() {
     );
     let friend = &s.friends.as_ref().unwrap().friends[0];
     assert_eq!(friend.status_emoji.as_deref(), Some("🌴"));
-
-    // My status ended: the sweep's change empties it.
-    s.apply_profile(&profile(me, "Lena", None, None));
-    let user = s.me().unwrap();
-    assert_eq!(
-        (&user.status_text, &user.status_emoji, user.status_until),
-        (&None, &None, Some(None))
-    );
 }
 
 /// `k: "m"` (GEL-278): a member's new profile reaches their member row

@@ -2709,11 +2709,12 @@ mod tests {
             h.query_by_label("Statustext").is_some() && value(h, "Statustext") == "Im Zug"
         });
         let me = lena();
-        api.gateway.push(serde_json::json!({"op": "pf", "p": {
-            "user_id": me["id"], "name": "Lena", "username": "lena", "avatar_url": null,
-            "status_text": null, "status_emoji": null, "accent_color": null,
-            "avatar_decoration": null
-        }}));
+        api.gateway
+            .push(serde_json::json!({"op": "pf", "u": null, "p": {
+                "user_id": me["id"], "name": "Lena", "username": "lena", "avatar_url": null,
+                "status_text": null, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": null
+            }}));
         wait_for(&mut harness, "the ended status to go", |h| {
             value(h, "Statustext").is_empty()
         });

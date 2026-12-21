@@ -345,6 +345,42 @@ async fn the_sweep_leaves_a_status_set_again(pool: PgPool) {
     );
 }
 
+/// A status set on one device reaches the account's other ones with its
+/// end, also without any server or DM; a DM peer hears of no end.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_new_status_reaches_the_accounts_other_devices_with_its_end(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut ada_ws = ws::connect(addr, &ada).await;
+    ws::registered(&mut ada_ws).await;
+    for until in [json!(in_an_hour()), Value::Null] {
+        let body = json!({ "status_text": "Im Zug", "status_emoji": "🚆", "status_until": until });
+        let res = patch_me(&mut ada, body).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let frame = ws::until(&mut ada_ws, |f| f["op"] == "pf").await;
+        assert_eq!(frame["p"]["status_text"], "Im Zug", "{frame}");
+        assert!(frame.as_object().unwrap().contains_key("u"), "{frame}");
+        assert_eq!(frame["u"], res.body["status_until"], "{frame}");
+    }
+
+    let mut dan = signed_in(&state, "dan@example.com", "Dan").await;
+    ada.befriend(dan.user_id()).await;
+    let ada_id = ada.user_id().to_owned();
+    let res = dan
+        .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    let mut dan_ws = ws::connect(addr, &dan).await;
+    ws::registered(&mut dan_ws).await;
+    let body = json!({ "status_text": "Da", "status_until": in_an_hour() });
+    let res = patch_me(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let frame = ws::until(&mut dan_ws, |f| f["op"] == "pf").await;
+    assert_eq!(frame["p"]["status_text"], "Da", "{frame}");
+    assert!(!frame.as_object().unwrap().contains_key("u"), "{frame}");
+}
+
 async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws {
     let mut ws = ws::connect(addr, client).await;
     ws::send(&mut ws, json!({ "op": "s", "s": server })).await;

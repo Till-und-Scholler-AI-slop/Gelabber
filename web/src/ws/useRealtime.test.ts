@@ -19,7 +19,11 @@ import {
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
 import { Gateway, type SocketLike } from "./client.ts";
-import { applyProfileChanged, parseProfileChange } from "../profile/changes.ts";
+import {
+  applyProfileChanged,
+  applyProfileFrame,
+  parseProfileChange,
+} from "../profile/changes.ts";
 import { getServer } from "../servers/api.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { dmKeys } from "../dms/queries.ts";
@@ -27,10 +31,11 @@ import type { DirectMessage } from "../dms/types.ts";
 import { friendKeys } from "../friends/queries.ts";
 import type { FriendList } from "../friends/types.ts";
 import { profileKeys } from "../profile/queries.ts";
-import { statusLine } from "../profile/status.ts";
+import { statusDraftOf, statusLine, statusPatch } from "../profile/status.ts";
 import { resetMalformedReports } from "../api/wire.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { AccountFrame, ChatEvent } from "./protocol.ts";
+import { followSession } from "./useGateway.ts";
 import {
   ACCESS_CHANGE_QUIET_MS,
   READY_SPREAD_MS,
@@ -1259,6 +1264,27 @@ it("a resync during the spread joins the waiting round", async () => {
   expect(calls.filter((path) => path.includes("/messages"))).toHaveLength(2);
 });
 
+it("reads the account again on a reconnect, for a status set meanwhile (GEL-111)", async () => {
+  const { gateway: ws, socket, sockets } = gateway();
+  const status = {
+    status_text: "Im Bus",
+    status_emoji: "🚌",
+    status_until: "2026-12-21T20:00:00Z",
+  };
+  install((url) =>
+    json(url.pathname === "/api/me" ? { ...ada, ...status } : []),
+  );
+  await login(ada.email, "password123");
+  cleanups.push(followSession(ws));
+  expect(useSession.getState().user).toEqual(ada);
+  socket.close();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1]!.emit("open");
+  await vi.waitFor(() =>
+    expect(useSession.getState().user).toMatchObject(status),
+  );
+});
+
 it("DM and topicless resync received before bridge attachment remain recoverable", async () => {
   const queryClient = client();
   const { gateway: ws, socket } = gateway();
@@ -2102,49 +2128,68 @@ describe("live profile changes (GEL-278)", () => {
     expect(friend.user.name).toBe("Bea Neu");
   });
 
-  it("takes your own ended status off the account (GEL-111)", () => {
-    const queryClient = seeded();
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "user-b",
-        email: "bea@example.com",
-        name: "Bea",
-        username: "bea",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00Z",
-        locale: "de",
-        status_text: "Im Urlaub",
-        status_emoji: "🏖️",
-        status_until: "2026-12-21T23:00:00Z",
-      },
+  describe("your own account (GEL-111)", () => {
+    // Set here to end at 18:00; it is 18:30.
+    const NOW = new Date("2026-12-21T18:30:00Z");
+    const bea = {
+      ...ada,
+      locale: "de" as const,
+      id: "user-b",
+      status_text: "Im Zug",
+      status_emoji: "🚆",
+      status_until: "2026-12-21T18:00:00Z",
+    };
+    beforeEach(() => {
+      useSession.setState({ status: "authenticated", user: bea });
     });
-    try {
-      applyProfileChanged(
-        queryClient,
-        "user-b",
-        1,
-        parseProfileChange(
-          profile({
-            status_text: null,
-            status_emoji: null,
-            name_font: "italic",
-            name_color: "teal",
-          }),
-        )!,
-      );
-      expect(useSession.getState().user).toMatchObject({
-        name: "Bea Neu",
-        status_text: null,
-        status_emoji: null,
-        status_until: null,
-        name_font: "italic",
-        name_color: "teal",
+    const account = () => useSession.getState().user!;
+
+    it.each([
+      ["2026-12-21T20:00:00Z", "kept"],
+      [null, "never"],
+    ] as const)(
+      "takes a status another device set with its end %s",
+      (until, end) => {
+        const other = { status_text: "Im Bus", status_emoji: "🚌" };
+        applyProfileFrame(seeded(), "user-b", 1, {
+          p: profile({ ...other, name_font: "italic", name_color: "teal" }),
+          u: until,
+        });
+        expect(account()).toMatchObject({
+          ...other,
+          name: "Bea Neu",
+          name_font: "italic",
+          name_color: "teal",
+          status_until: until,
+        });
+        const draft = statusDraftOf(account(), NOW);
+        expect(draft).toEqual({ text: "Im Bus", emoji: "🚌", end });
+        // An edit keeps the new end, and the live status can be cleared.
+        expect(
+          statusPatch({ ...draft, text: "Im Bus 5" }, account(), NOW),
+        ).toMatchObject({ status_text: "Im Bus 5", status_until: until });
+        expect(
+          statusPatch({ ...draft, text: "", emoji: "" }, account(), NOW),
+        ).toEqual({ status_text: "", status_emoji: "", status_until: null });
+      },
+    );
+
+    it("loses its status with the end", () => {
+      const none = { status_text: null, status_emoji: null };
+      const queryClient = seeded();
+      applyProfileFrame(queryClient, "user-b", 1, {
+        p: profile(none),
+        u: null,
       });
-    } finally {
-      useSession.setState({ status: "unknown", user: null });
-    }
+      expect(account()).toMatchObject({ ...none, status_until: null });
+    });
+
+    it("stays as it is on a change that names no end", () => {
+      const queryClient = seeded();
+      applyGatewayEvent(queryClient, "user-b", 1, changed());
+      applyProfileFrame(queryClient, "user-b", 1, { p: profile() });
+      expect(account()).toBe(bea);
+    });
   });
 
   it("keeps the status of a DM peer the viewer blocks hidden (GEL-111)", () => {

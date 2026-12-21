@@ -1054,6 +1054,24 @@ export async function updateProfile(patch: ProfilePatch): Promise<User> {
 }
 
 /**
+ * Reads the account again after a reconnect: a change made on another
+ * device meanwhile sent this tab nothing (GEL-111). Dropped when the
+ * account changed here in the meantime; a failure leaves it as it is.
+ */
+export async function rereadAccount(): Promise<void> {
+  const before = useSession.getState().user;
+  const stamp = takeStamp();
+  if (!before) return;
+  try {
+    const user = whole(await api<unknown>("/me"), isUser, "account");
+    if (stampHolds(stamp) && useSession.getState().user === before)
+      useSession.setState({ user });
+  } catch {
+    // Offline again: the next connection reads it.
+  }
+}
+
+/**
  * Uploads an image rendered by `renderCrop` at `AVATAR_TARGET`; the profile then points at
  * it (#208). Not optimistic: the new URL only exists once the server
  * stored the file.

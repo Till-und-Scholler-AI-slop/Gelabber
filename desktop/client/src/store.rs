@@ -1202,29 +1202,28 @@ impl State {
         None
     }
 
+    /// My own status after an edit on any device, or its end (GEL-111):
+    /// text, emoji and end together, which only `pf` to my own sockets
+    /// carries.
+    pub(crate) fn apply_own_status(&mut self, profile: &ProfileUpdate, until: Option<Timestamp>) {
+        if let Session::Authenticated(me) = &mut self.session
+            && me.id == profile.user_id
+        {
+            me.status_text.clone_from(&profile.status_text);
+            me.status_emoji.clone_from(&profile.status_emoji);
+            me.status_until = Some(until);
+        }
+    }
+
     /// Someone's new profile (`k: "m"` from each of their servers, `pf`
     /// from a DM, GEL-278) in every copy of it held here: member rows
     /// (role and join date stay), message and reply authors, DM peers,
-    /// group members and friends, with their name style (GEL-82), and for
-    /// my own, my account's status (GEL-111: an ended status goes this
-    /// way). The full card is read again when next opened: its bio, banner
+    /// group members and friends, with their name style (GEL-82). The
+    /// full card is read again when next opened: its bio, banner
     /// and pronouns are not in the update. Taking the same update twice
     /// changes nothing.
     pub fn apply_profile(&mut self, profile: &ProfileUpdate) {
         let user = profile.user_id;
-        if let Session::Authenticated(me) = &mut self.session
-            && me.id == user
-        {
-            me.status_text.clone_from(&profile.status_text);
-            me.status_emoji.clone_from(&profile.status_emoji);
-            // Without a status there is no end; a v0.28 server sends none.
-            if profile.status_text.is_none()
-                && profile.status_emoji.is_none()
-                && me.status_until.is_some()
-            {
-                me.status_until = Some(None);
-            }
-        }
         if let Some(list) = &mut self.friends {
             for friend in list.friends.iter_mut().filter(|f| f.user.id == user) {
                 friend.status_text.clone_from(&profile.status_text);

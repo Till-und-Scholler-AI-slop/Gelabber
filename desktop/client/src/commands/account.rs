@@ -255,6 +255,24 @@ impl Client {
         }
     }
 
+    /// The account as the server has it, after a (re)connect: a change made
+    /// on another device meanwhile sent this one nothing (GEL-111). Dropped
+    /// when the account changed here in the meantime.
+    pub(super) async fn reload_account(&self) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let Some(before) = self.with_state(|s| s.me().cloned()) else {
+            return;
+        };
+        if let Ok(user) = http.me().await {
+            self.write_in(epoch, |s| {
+                if s.me() == Some(&before) {
+                    s.session = Session::Authenticated(Box::new(user));
+                }
+            });
+        }
+    }
+
     /// Op key `privacy`: both account settings of what notifications say
     /// (`PUT /api/notification-privacy`); the answer is what the server
     /// keeps.

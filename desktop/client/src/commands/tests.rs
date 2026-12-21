@@ -1391,6 +1391,83 @@ fn a_deactivated_account_signs_out_with_its_notice() {
     );
 }
 
+/// GEL-111: a status another device set in place of one whose end has
+/// passed shows here with its own end; its removal takes the end along. A
+/// member event, which names no end, leaves my account as it is.
+#[test]
+fn my_status_follows_another_device_with_its_end() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let at = |hour: u32| -> crate::models::Timestamp {
+        format!("2026-12-21T{hour}:00:00Z").parse().unwrap()
+    };
+    client.write(|s| {
+        if let Session::Authenticated(me) = &mut s.session {
+            me.status_text = Some("Im Zug".into());
+            me.status_until = Some(Some(at(18)));
+        }
+    });
+    let profile = |text: Option<&str>| {
+        serde_json::json!({
+            "user_id": Uuid::from_u128(1), "name": "Ich", "username": "ich", "avatar_url": null,
+            "status_text": text, "status_emoji": null, "accent_color": null,
+            "avatar_decoration": null,
+        })
+    };
+    let shown = || client.with_state(|s| s.me().unwrap().status_at(at(19)));
+    let send = |text: Option<&str>, until: Option<crate::models::Timestamp>| {
+        let frame = serde_json::json!({"op": "pf", "p": profile(text), "u": until});
+        client.on_gateway(GatewayEvent::Frame(serde_json::from_value(frame).unwrap()));
+    };
+
+    client.write(|s| s.apply_profile(&serde_json::from_value(profile(Some("Im Bus"))).unwrap()));
+    assert_eq!(
+        client.with_state(|s| s.me().unwrap().status_text.clone()),
+        Some("Im Zug".to_owned())
+    );
+
+    for until in [Some(at(20)), None] {
+        send(Some("Im Bus"), until);
+        assert_eq!(shown().as_deref(), Some("Im Bus"), "{until:?}");
+        assert_eq!(
+            client.with_state(|s| s.me().unwrap().status_until),
+            Some(until)
+        );
+    }
+    send(None, None);
+    assert_eq!(shown(), None);
+}
+
+/// GEL-111: a status set on another device while this one was offline
+/// arrives with the next connection.
+#[test]
+fn a_reconnect_reads_the_account_again() {
+    let (url, _) = routes(|request| {
+        if request.starts_with("GET /api/me ") {
+            (
+                "200 OK",
+                r#"{"id":"00000000-0000-0000-0000-000000000001","email":"ich@example.test","name":"Ich","username":"ich","username_chosen":true,"created_at":"2026-10-01T00:00:00Z","locale":"de","status_text":"Im Bus","status_emoji":"🚌","status_until":null}"#
+                    .to_owned(),
+            )
+        } else {
+            (
+                "404 Not Found",
+                r#"{"error":"not_found","message":"x"}"#.to_owned(),
+            )
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.on_gateway(GatewayEvent::Ready);
+    wait("the status set meanwhile", || {
+        client.with_state(|s| {
+            s.me()
+                .is_some_and(|me| me.status_text.as_deref() == Some("Im Bus"))
+        })
+    });
+}
+
 /// The 401 that ends the session takes the reason the gateway's close
 /// frame gave (GEL-83); a socket that opened again since forgets it,
 /// and without one the session expired.
