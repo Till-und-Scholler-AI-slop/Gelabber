@@ -2694,6 +2694,12 @@ mod tests {
         // Moderation's panel: its name, the delete, the ten switches.
         harness.get_by_role_and_label(A11y::Button, "Rolle löschen");
         harness.get_by_label("Name");
+        harness
+            .query_all_by_label("Server verwalten")
+            .next()
+            .expect("Server verwalten")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_node(&mut harness, "Server verwalten", |h| {
             h.query_all_by_label("Server verwalten").next().map(id_of)
         });
@@ -2714,6 +2720,10 @@ mod tests {
             !logged(&log, "DELETE", &path).is_empty()
         });
         // The owner's panel: no delete, every switch on and fixed.
+        harness
+            .get_by_role_and_label(A11y::Button, "Inhaber")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_role(&mut harness, A11y::Button, "Inhaber");
         wait_for(&mut harness, "the owner's panel", |h| {
             h.query_by_label("Rolle löschen").is_none()
