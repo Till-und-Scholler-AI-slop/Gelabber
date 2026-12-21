@@ -3,20 +3,25 @@
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
-import type { DirectMessage } from "./types.ts";
+import type { DirectMessage, Group } from "./types.ts";
 
 export type DmMenuActions = {
   /** `true` pins it, `false` lets it go. */
   pin: (pin: boolean) => void;
   close: () => void;
+  /** A group's instead of `close` (GEL-311). */
+  leave: () => void;
 };
 
 /**
  * "Anheften", or "Lösen" while pinned, and "Unterhaltung schließen". A
- * message request is declined instead of closed, so it has no close.
+ * message request is declined instead of closed, so it has no close. A
+ * group cannot be closed, only left (GEL-311): "Gruppe verlassen".
  */
 export function dmEntries(
-  dm: Pick<DirectMessage, "pinned_at" | "request">,
+  dm:
+    | Pick<DirectMessage, "kind" | "pinned_at" | "request">
+    | Pick<Group, "kind" | "pinned_at">,
   actions: DmMenuActions,
 ): MenuEntry[] {
   const pinned = dm.pinned_at !== undefined;
@@ -28,7 +33,15 @@ export function dmEntries(
       onSelect: () => actions.pin(!pinned),
     },
   ];
-  if (!dm.request)
+  if (dm.kind === "group")
+    entries.push({
+      kind: "item",
+      label: translate(dms, "group.leave"),
+      icon: "arrow-right",
+      danger: true,
+      onSelect: actions.leave,
+    });
+  else if (!dm.request)
     entries.push({
       kind: "item",
       label: translate(dms, "row.close"),

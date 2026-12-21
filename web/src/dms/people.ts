@@ -5,7 +5,7 @@
 import { matchScore } from "../components/quickSwitch.ts";
 import type { FriendPerson } from "../friends/types.ts";
 import type { ServerDetail } from "../servers/types.ts";
-import type { DirectMessage } from "./types.ts";
+import type { Conversation } from "./types.ts";
 import { compareNames } from "../i18n/format.ts";
 
 export type DmCandidate = {
@@ -22,7 +22,7 @@ export type DmCandidate = {
 
 export function dmCandidates(
   details: readonly ServerDetail[],
-  dms: readonly DirectMessage[],
+  dms: readonly Conversation[],
   me: string | undefined,
   friends: readonly FriendPerson[] = [],
 ): DmCandidate[] {
@@ -58,8 +58,9 @@ export function dmCandidates(
   }
   const recent: DmCandidate[] = [];
   for (const dm of dms) {
-    // A deleted account takes no new message (GEL-291).
-    if (dm.peer.deleted) continue;
+    // A group is no person to write to; a deleted account takes no new
+    // message (GEL-291).
+    if (dm.kind !== "dm" || dm.peer.deleted) continue;
     // An accepted DM stays open whatever the two share now.
     const person = add(dm.peer.id, dm.peer.name, dm.peer.avatar_url);
     person.dmId = dm.id;

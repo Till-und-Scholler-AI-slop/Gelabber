@@ -152,7 +152,12 @@ export type ApiErrorCode =
   /** The server pauses joins right now (GEL-157). */
   | "joins_paused"
   /** A pause in a shared server holds back new direct messages (GEL-157). */
-  | "dms_paused";
+  | "dms_paused"
+  /** A group would have more than ten members (GEL-311). */
+  | "group_full"
+  /** Someone cannot be added to a group (GEL-311). The message names
+   * them, in the reader's language, and never says why. */
+  | "group_member_refused";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -613,6 +618,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "waiting_period",
   "joins_paused",
   "dms_paused",
+  "group_full",
+  "group_member_refused",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {
@@ -954,9 +961,21 @@ function rememberServerClock(response: Response): void {
   if (Number.isFinite(date)) clockOffsetMs = Date.now() - date;
 }
 
+/**
+ * What this client knows beyond what the previous minor version did, as
+ * the `X-Gelabber-Knows` header says it on every request: comma-separated
+ * tokens, so later features add theirs. Without `groups` the server leaves
+ * group conversations (GEL-311) out of every answer. The web app is always
+ * served by its own server, so it never meets one that does not know them.
+ */
+export const KNOWS = "groups";
+
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({ Accept: "application/json" });
+  const headers = new Headers({
+    Accept: "application/json",
+    "X-Gelabber-Knows": KNOWS,
+  });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {

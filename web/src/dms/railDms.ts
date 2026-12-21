@@ -3,12 +3,12 @@
 // app picks them the same way (desktop/client/src/store.rs `rail_dms`).
 import { badgeOf } from "../messages/notifyLevel.ts";
 import type { ReadState } from "../messages/readState.ts";
-import type { DirectMessage } from "./types.ts";
+import type { Conversation } from "./types.ts";
 
 /** At most this many avatars; the DM button counts the rest. */
 export const RAIL_DMS_MAX = 5;
 
-export type RailDm = { dm: DirectMessage; count: number };
+export type RailDm = { dm: Conversation; count: number };
 
 /**
  * Listed DMs whose badge has a number, newest message first, at most `max`.
@@ -18,7 +18,7 @@ export type RailDm = { dm: DirectMessage; count: number };
  * message request, which is not listed until it is accepted.
  */
 export function railDms(
-  dms: readonly DirectMessage[] | undefined,
+  dms: readonly Conversation[] | undefined,
   rows: readonly ReadState[] | undefined,
   reading: string | null,
   now: number,

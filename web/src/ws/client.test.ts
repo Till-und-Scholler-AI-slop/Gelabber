@@ -188,10 +188,13 @@ describe("gateway client", () => {
     socket.emit("message", '{"op":"jn","s":"srv"}');
     socket.emit("message", '{"op":"jq","s":"srv","n":2}');
     socket.emit("message", '{"op":"vm","s":"srv","c":"voice"}');
+    // A group changed or was left (GEL-311).
+    socket.emit("message", '{"op":"group","c":"g1"}');
     expect(frames).toEqual([
       { op: "jn", s: "srv" },
       { op: "jq", s: "srv", n: 2 },
       { op: "vm", s: "srv", c: "voice" },
+      { op: "group", c: "g1" },
     ]);
     stop();
     gateway.stop();
@@ -788,11 +791,12 @@ describe("gateway client", () => {
       socket?.closeWith(TOO_MANY_CONNECTIONS, "too_many_connections");
     };
 
-    it("opens the gateway on the page's host", () => {
-      expect(gatewayUrl()).toBe("/ws");
+    it("opens the gateway on the page's host, saying it knows groups", () => {
+      // Without `knows=groups` no group frame reaches the socket (GEL-311).
+      expect(gatewayUrl()).toBe("/ws?knows=groups");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
-        expect(gatewayUrl()).toBe("wss://chat.test/ws");
+        expect(gatewayUrl()).toBe("wss://chat.test/ws?knows=groups");
       } finally {
         vi.unstubAllGlobals();
       }

@@ -85,9 +85,19 @@ function SwitcherBody({
         badges,
         current,
         unread: everything.unread,
+        viewer: userId,
         nicknames,
       }),
-    [servers, details, dms, badges, current, everything.unread, nicknames],
+    [
+      servers,
+      details,
+      dms,
+      badges,
+      current,
+      everything.unread,
+      userId,
+      nicknames,
+    ],
   );
   const options = rankEntries(entries, query).map(
     (entry): PickerOption<SwitchTarget> => ({

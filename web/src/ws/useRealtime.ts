@@ -12,8 +12,9 @@ import { useSession } from "../auth/session.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { notify } from "../components/toasts.ts";
 import { listDms } from "../dms/api.ts";
+import { applyGroupFrame } from "../dms/groupQueries.ts";
 import { dmKeys } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation } from "../dms/types.ts";
 import { listServers } from "../servers/api.ts";
 import { serverKeys } from "../servers/queries.ts";
 import {
@@ -344,7 +345,7 @@ export function attachRealtimeRecovery(
         // DMs already in the cached list are subscribed through the
         // notification topics. The snapshot need not predate the resync: a
         // replaced attempt or a list refetch may already have written it.
-        const cachedDms = client.getQueryData<DirectMessage[]>(
+        const cachedDms = client.getQueryData<Conversation[]>(
           dmKeys.list(stamp.userId, stamp.generation),
         );
         const alreadyListed = new Set(
@@ -699,7 +700,16 @@ export function useRealtimeBridge(
         notify(translate(shell, "removed.channelDeleted"));
     });
     const offAccount = gateway.onAccount((frame) => {
-      if (frame.op !== "pf" || !userId || !alive()) return;
+      if (!userId || !alive()) return;
+      if (frame.op === "group") {
+        if (typeof frame.c === "string" && frame.c)
+          void applyGroupFrame(client, { userId, generation }, frame.c, {
+            viewing: () => viewingChannel.current === frame.c,
+            leave: () => navigate({ to: "/d", replace: true }),
+          });
+        return;
+      }
+      if (frame.op !== "pf") return;
       const profile = parseProfileChange(frame.p);
       if (profile) applyProfileChanged(client, userId, generation, profile);
     });

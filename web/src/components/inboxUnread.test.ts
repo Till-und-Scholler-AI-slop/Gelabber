@@ -108,6 +108,7 @@ describe("the inbox's unread conversations", () => {
       dms,
       serverId: null,
       now: NOW,
+      viewer: "me",
     });
     expect(shown(groups)).toEqual([
       ["DMs", ["Bo 3@0", "Cy 1@0"]],
@@ -137,6 +138,7 @@ describe("the inbox's unread conversations", () => {
       dms,
       serverId: null,
       now: NOW,
+      viewer: "me",
     };
     expect(shown(unreadGroups(input))).toEqual([["DMs", ["Bo 3@0"]]]);
     expect(unreadServers(muted, NOW)).toEqual([]);
@@ -152,6 +154,7 @@ describe("the inbox's unread conversations", () => {
           dms,
           serverId: werkbank.id,
           now: NOW,
+          viewer: "me",
         }),
       ),
     ).toEqual([["Werkbank", ["bau 4@1"]]]);
@@ -167,6 +170,7 @@ describe("the inbox's unread conversations", () => {
           dms: [],
           serverId: null,
           now: NOW,
+          viewer: "me",
         }),
       ),
     ).toEqual([["Werkbank", ["bau 4@1"]]]);

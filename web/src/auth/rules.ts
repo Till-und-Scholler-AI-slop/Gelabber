@@ -762,6 +762,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.joinsPaused");
     case "dms_paused":
       return translate(auth, "error.dmsPaused");
+    case "group_full":
+      return translate(auth, "error.groupFull");
+    case "group_member_refused":
+      return translate(auth, "error.groupMemberRefused");
   }
 }
 
@@ -819,6 +823,9 @@ export function oidcErrorMessage(code: OidcError): string {
 /** An error as `apiErrorMessage` reads it; `reference` and `body` are
  * `ApiError`'s. */
 export type ErrorCopy = Pick<ApiError, "code" | "retryAfter"> & {
+  /** The server's own sentence, shown for the codes whose sentence names
+   * someone (`group_member_refused`). */
+  message?: string;
   reference?: string | null;
   body?: ApiError["body"];
 };
@@ -880,6 +887,9 @@ export function apiErrorMessage(
   if (error.code === "forbidden" && error.body?.reason === CHANNEL_FULL) {
     return translate(auth, "error.channelFull");
   }
+  // "{Name} kann nicht hinzugefügt werden.", as the server says it (GEL-311).
+  if (error.code === "group_member_refused" && error.message)
+    return error.message;
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });
   return errorMessage(error.code);
