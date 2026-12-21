@@ -599,6 +599,16 @@
       ]
     },
     {
+      "name": "dm-profile-column",
+      "path": "/d/{dm}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Profilspalte"
+        }
+      ]
+    },
+    {
       "name": "notify-channel",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
