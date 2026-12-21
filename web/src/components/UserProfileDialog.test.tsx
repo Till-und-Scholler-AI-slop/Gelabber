@@ -35,6 +35,8 @@ const card = (id: string, extra: Partial<PublicProfile>): PublicProfile => ({
   avatar_url: null,
   created_at: "2026-10-01T00:00:00Z",
   deactivated: false,
+  can_message: true,
+  can_friend: true,
   ...extra,
 });
 
@@ -141,6 +143,18 @@ describe("DM peer profile dialog", () => {
     const lifted = actions(render());
     expect(lifted).toContain("Blockieren");
     expect(lifted).toContain("Freund hinzufügen");
+  });
+
+  // GEL-320: no "Freund hinzufügen" that their settings would refuse.
+  it("offers a friend request only when the card allows one", () => {
+    const actions = (html: string) =>
+      [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+    expect(actions(render(card(PEER, { can_friend: false })))).not.toContain(
+      "Freund hinzufügen",
+    );
+    expect(actions(render(card(PEER, { can_friend: true })))).toContain(
+      "Freund hinzufügen",
+    );
   });
 
   it("fills in the fetched card", () => {

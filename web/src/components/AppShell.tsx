@@ -17,6 +17,7 @@ import { useBookmarksBridge } from "../bookmarks/queries.ts";
 import { useReminderNoticeBridge } from "../bookmarks/reminderNotices.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useNicknamesBridge } from "../people/nicknames.ts";
+import { usePrivacyBridge } from "../account/privacy.ts";
 import { NicknameHost } from "../people/NicknameDialog.tsx";
 import { ModerationHost } from "./MemberActions.tsx";
 import { useRequestNoticeBridge } from "../friends/notices.ts";
@@ -82,6 +83,7 @@ function AuthenticatedRealtime() {
   useRequestNoticeBridge();
   useBlocksBridge();
   useNicknamesBridge();
+  usePrivacyBridge();
   useScheduledBridge();
   useBookmarksBridge();
   useReminderNoticeBridge();

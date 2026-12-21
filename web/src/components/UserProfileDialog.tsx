@@ -65,7 +65,11 @@ export function UserProfileDialog({
         <div className="member-profile__actions">
           {self ? null : (
             <>
-              <FriendButton userId={userId} name={shown} />
+              <FriendButton
+                userId={userId}
+                name={shown}
+                canFriend={card?.can_friend}
+              />
               <NicknameActions userId={userId} name={person.name} />
               <BlockButton userId={userId} name={shown} />
               <ReportButton userId={userId} name={person.name} />

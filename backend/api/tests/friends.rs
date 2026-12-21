@@ -1030,6 +1030,115 @@ async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
     assert_eq!(res.body["fields"]["code"], "unknown", "{}", res.body);
 }
 
+// ---- Who may send a friend request (GEL-320) --------------------------------
+
+async fn friend_requests_from(client: &mut Client, from: &str) {
+    let res = client
+        .send(
+            Method::PUT,
+            "/api/privacy",
+            Some(json!({ "friend_requests": from })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["friend_requests"], from);
+}
+
+/// Each setting of Ada's by each way of asking: Bob shares a server with
+/// her, Cara does not. A refused request answers exactly as one to nobody
+/// does, so the asker cannot tell the setting from a missing person.
+#[sqlx::test]
+async fn each_setting_admits_its_ways_and_refuses_as_unknown(pool: PgPool) {
+    let mut w = world(pool).await;
+    let ada = w.ada.user_id().to_owned();
+    let code = code_of(&mut w.ada).await;
+    let nobody = Uuid::new_v4().to_string();
+    let unknown_id = ask(&mut w.bob, json!({ "user_id": nobody })).await;
+    assert_eq!(unknown_id.status, StatusCode::NOT_FOUND);
+    let unknown_name = ask(&mut w.cara, json!({ "username": "nobody" })).await;
+    let unknown_code = ask(&mut w.cara, json!({ "code": "ZZZZ-ZZZZ" })).await;
+    assert_eq!(unknown_code.body["fields"]["code"], "unknown");
+
+    // (setting, [Bob by profile, Bob by username, Cara by username, Cara by code])
+    let table = [
+        ("everyone", [true, true, true, true]),
+        ("servers", [true, true, false, true]),
+        ("code", [false, false, false, true]),
+        ("none", [false, false, false, false]),
+    ];
+    for (setting, admitted) in table {
+        friend_requests_from(&mut w.ada, setting).await;
+        let tries = [
+            ("bob", json!({ "user_id": ada }), &unknown_id),
+            ("bob", json!({ "username": "ada" }), &unknown_name),
+            ("cara", json!({ "username": "ada" }), &unknown_name),
+            ("cara", json!({ "code": code }), &unknown_code),
+        ];
+        for ((who, body, unknown), admitted) in tries.into_iter().zip(admitted) {
+            let asker = if who == "bob" {
+                &mut w.bob
+            } else {
+                &mut w.cara
+            };
+            let res = ask(asker, body.clone()).await;
+            if admitted {
+                assert_eq!(
+                    res.status,
+                    StatusCode::CREATED,
+                    "{setting} {body}: {}",
+                    res.body
+                );
+                let path = format!("/api/friends/requests/{ada}");
+                let res = asker.send(Method::DELETE, &path, None).await;
+                assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+            } else {
+                assert_eq!(res.status, unknown.status, "{setting} {body}: {}", res.body);
+                assert_eq!(res.body, unknown.body, "{setting} {body}");
+            }
+        }
+    }
+    assert!(
+        friends(&mut w.ada).await["incoming"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Someone the account asked can always ask back, which makes them
+/// friends, whatever the account's setting.
+#[sqlx::test]
+async fn asking_back_works_whatever_the_setting(pool: PgPool) {
+    let mut w = world(pool).await;
+    let cara_code = code_of(&mut w.cara).await;
+    friend_requests_from(&mut w.ada, "none").await;
+    let res = ask(&mut w.ada, json!({ "code": cara_code })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let res = ask(&mut w.cara, json!({ "username": "ada" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["status"], "friends");
+    assert_eq!(
+        friends(&mut w.ada).await["friends"][0]["user"]["name"],
+        "Cara"
+    );
+}
+
+/// A friend code typed into the username field counts as the code: it
+/// reaches someone who takes requests only by code.
+#[sqlx::test]
+async fn a_code_typed_as_a_username_counts_as_the_code(pool: PgPool) {
+    let mut w = world(pool).await;
+    let code = code_of(&mut w.ada).await;
+    friend_requests_from(&mut w.ada, "code").await;
+    let res = ask(&mut w.cara, json!({ "username": "ada" })).await;
+    assert_eq!(res.body["fields"]["username"], "unknown", "{}", res.body);
+    let typed = code.replace('-', "").to_lowercase();
+    let res = ask(&mut w.cara, json!({ "username": typed })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["peer"]["id"], w.ada.user_id());
+}
+
 // ---- Live events ----------------------------------------------------------
 
 #[sqlx::test]

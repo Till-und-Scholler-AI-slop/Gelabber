@@ -137,7 +137,8 @@ pub const AREAS: [Area; 15] = [
         group: "app",
         label: texts::area_privacy_label,
         description: texts::area_privacy_description,
-        scope: Some(Scope::Device),
+        // Requests in the account (GEL-320), trusted domains on the device.
+        scope: None,
     },
     Area {
         id: "advanced",
@@ -272,6 +273,7 @@ pub(crate) struct PageState {
     pub media: media::State,
     pub shortcuts: shortcuts::State,
     pub notifications: notifications::State,
+    pub privacy: privacy::State,
     pub chat: chat::State,
     pub advanced: advanced::State,
     pub desktop_app: desktop_app::State,
@@ -631,7 +633,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             "video" => media::video(&mut child, app, &mut st.media),
             "shortcuts" => shortcuts::area(&mut child, &mut st.shortcuts),
             "notifications" => notifications::area(&mut child, app, &mut st.notifications),
-            "privacy" => privacy::area(&mut child),
+            "privacy" => privacy::area(&mut child, app, &mut st.privacy),
             "advanced" => advanced::area(&mut child, &user, &mut st.advanced),
             "app" => desktop_app::area(&mut child, &mut st.desktop_app),
             "about" => about::area(&mut child, app, &mut st.about),

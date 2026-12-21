@@ -2,7 +2,8 @@
 // accept theirs, or "Befreundet". None for someone the user blocks
 // (GEL-316): the block ended any friendship and lifting it does not bring
 // one back. "Befreundet" and "Anfrage gesendet" open a menu that ends the
-// friendship or withdraws the request (GEL-313).
+// friendship or withdraws the request (GEL-313). No "Freund hinzufügen"
+// when their settings would refuse the request (GEL-320).
 
 import { useRef, useState } from "react";
 
@@ -26,10 +27,13 @@ import {
 export function FriendButton({
   userId,
   name,
+  canFriend,
 }: {
   userId: string;
   /** As the viewer sees it, for the removal's question. */
   name: string;
+  /** Their profile's `can_friend`; unknown while it loads. */
+  canFriend: boolean | undefined;
 }) {
   const t = useT(friendsCatalog);
   const me = useUserId();
@@ -96,6 +100,7 @@ export function FriendButton({
         </Button>
       );
     case "none":
+      if (canFriend === false) return null;
       return (
         <Button
           size="sm"

@@ -35,12 +35,18 @@ impl FriendAction {
 }
 
 impl Client {
-    /// `GET /api/friends`. Op key `friends`.
+    /// `GET /api/friends`. Op key `friends`. The loaded profiles are read
+    /// again with it: whether one offers "Nachricht senden" and "Freund
+    /// hinzufügen" follows friendships and blocks (GEL-320).
     pub fn load_friends(&self) {
         let http = self.http().clone();
         self.run("friends", async move { http.friends().await }, |s, list| {
             s.friends = Some(list)
         });
+        let loaded: Vec<Uuid> = self.with_state(|s| s.profiles.keys().copied().collect());
+        for user in loaded {
+            self.load_profile(user);
+        }
     }
 
     /// `fr`: the friend list is read again; with `n` someone asked the
