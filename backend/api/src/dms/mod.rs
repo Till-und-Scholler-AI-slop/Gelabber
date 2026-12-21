@@ -30,6 +30,8 @@
 //! The protocol `s` field for a DM is the channel id itself, so subscribe
 //! / typing / events stay on the existing frames.
 
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -119,6 +121,32 @@ pub enum LastMessageKind {
     Forward,
     /// A line the server wrote ([`crate::messages::system`]).
     System,
+}
+
+/// A row of `GET /api/dms/requests`: the request and what its recipient
+/// needs to decide on it (GEL-318).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct MessageRequest {
+    #[serde(flatten)]
+    pub dm: DirectMessage,
+    /// The first message of the request that is still there, as the
+    /// recipient reads it. Absent once every one was deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_message: Option<LastMessage>,
+    /// At most [`SHARED_SERVERS_NAMED`] of the servers both are members
+    /// of, by name. A server the operator blocked does not count.
+    pub shared_servers: Vec<SharedServer>,
+    /// How many servers both are members of, those named included.
+    pub shared_server_count: usize,
+}
+
+/// How many shared servers a request names; the rest it counts.
+pub const SHARED_SERVERS_NAMED: usize = 2;
+
+#[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
+pub struct SharedServer {
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// A pending message request as one side sees it.
@@ -252,7 +280,8 @@ impl From<DmRow> for DirectMessage {
 /// joins `last`.
 macro_rules! dm_columns {
     () => {
-        "SELECT c.id, c.created_at, \
+        concat!(
+            "SELECT c.id, c.created_at, \
                 p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
                 u.deleted_at IS NOT NULL AS peer_deleted, u.status_text AS peer_status_text, \
                 c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
@@ -260,23 +289,41 @@ macro_rules! dm_columns {
                         WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = p.user_id AND b.blocked_id = me.user_id) AS blocked_by, \
-                me.pinned_at, me.closed_at, \
-                last.id AS last_id, last.author_id AS last_author_id, \
-                last.created_at AS last_created_at, last.content AS last_content, \
-                last.is_system AS last_system, last.is_poll AS last_poll, \
-                last.is_voice AS last_voice, last.is_gif AS last_gif, \
-                last.has_image AS last_image, last.has_file AS last_file, \
-                last.is_forward AS last_forward "
+                me.pinned_at, me.closed_at, ",
+            last_columns!()
+        )
     };
 }
 
-/// The newest message of DM `c` that the caller `me` reads (GEL-279): not
-/// one the peer keeps for themselves (#619), and their own text of an edit
-/// they kept for themselves (GEL-21). The index on
-/// `(channel_id, created_at DESC, id DESC)` finds it.
+/// The columns of [`LastRow`] from the message `last` joins.
+macro_rules! last_columns {
+    () => {
+        "last.id AS last_id, last.author_id AS last_author_id, \
+         last.created_at AS last_created_at, last.content AS last_content, \
+         last.is_system AS last_system, last.is_poll AS last_poll, \
+         last.is_voice AS last_voice, last.is_gif AS last_gif, \
+         last.has_image AS last_image, last.has_file AS last_file, \
+         last.is_forward AS last_forward "
+    };
+}
+
+/// The newest message of DM `c` that the caller `me` reads (GEL-279), as
+/// `last`.
 macro_rules! last_message {
     () => {
-        " LEFT JOIN LATERAL (\
+        message_lateral!("DESC")
+    };
+}
+
+/// One message of DM `c` that the caller `me` reads, as `last`: the newest
+/// (`"DESC"`) or the oldest (`"ASC"`). Not one the peer keeps for
+/// themselves (#619), and their own text of an edit they kept for
+/// themselves (GEL-21). The index on `(channel_id, created_at DESC, id
+/// DESC)` finds it from either end.
+macro_rules! message_lateral {
+    ($order:literal) => {
+        concat!(
+            " LEFT JOIN LATERAL (\
             SELECT m.id, m.author_id, m.created_at, \
                    CASE WHEN m.author_id = me.user_id \
                         THEN COALESCE(m.sender_only_content, m.content) \
@@ -293,8 +340,13 @@ macro_rules! last_message {
                    m.forward_message_id IS NOT NULL AS is_forward \
             FROM messages m \
             WHERE m.channel_id = c.id AND (NOT m.sender_only OR m.author_id = me.user_id) \
-            ORDER BY m.created_at DESC, m.id DESC LIMIT 1\
+            ORDER BY m.created_at ",
+            $order,
+            ", m.id ",
+            $order,
+            " LIMIT 1\
          ) last ON true "
+        )
     };
 }
 
@@ -367,11 +419,12 @@ async fn open_dm(
 }
 
 /// `GET /api/dms/requests`: message requests to the caller that were
-/// written into and are not declined, newest first.
+/// written into and are not declined, by their newest message, newest
+/// first.
 async fn list_requests(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-) -> Result<Json<Vec<DirectMessage>>, ApiError> {
+) -> Result<Json<Vec<MessageRequest>>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
         dm_columns!(),
         "FROM channel_members me \
@@ -389,7 +442,89 @@ async fn list_requests(
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.into_iter().map(DirectMessage::from).collect()))
+    let dms: Vec<DirectMessage> = rows.into_iter().map(DirectMessage::from).collect();
+    if dms.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let mut firsts = first_messages(&state.db, user.id, &dms).await?;
+    let mut shared = shared_servers(&state.db, user.id, &dms).await?;
+    Ok(Json(
+        dms.into_iter()
+            .map(|dm| {
+                let servers = shared.remove(&dm.peer.id).unwrap_or_default();
+                MessageRequest {
+                    first_message: firsts.remove(&dm.id),
+                    shared_server_count: servers.len(),
+                    shared_servers: servers.into_iter().take(SHARED_SERVERS_NAMED).collect(),
+                    dm,
+                }
+            })
+            .collect(),
+    ))
+}
+
+#[derive(FromRow)]
+struct FirstRow {
+    channel_id: Uuid,
+    #[sqlx(flatten)]
+    last: LastRow,
+}
+
+/// The oldest message of each of `dms` that `user_id` reads, by channel.
+async fn first_messages(
+    db: &PgPool,
+    user_id: Uuid,
+    dms: &[DirectMessage],
+) -> Result<HashMap<Uuid, LastMessage>, ApiError> {
+    let channels: Vec<Uuid> = dms.iter().map(|dm| dm.id).collect();
+    let rows = sqlx::query_as::<_, FirstRow>(concat!(
+        "SELECT c.id AS channel_id, ",
+        last_columns!(),
+        "FROM unnest($1::uuid[]) AS c(id) CROSS JOIN (SELECT $2::uuid AS user_id) me",
+        message_lateral!("ASC")
+    ))
+    .bind(&channels)
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| Some((row.channel_id, row.last.into_message()?)))
+        .collect())
+}
+
+#[derive(FromRow)]
+struct SharedRow {
+    peer_id: Uuid,
+    #[sqlx(flatten)]
+    server: SharedServer,
+}
+
+/// The servers `user_id` shares with each peer of `dms`, by name, by peer.
+/// Only servers both are members of; none the operator blocked.
+async fn shared_servers(
+    db: &PgPool,
+    user_id: Uuid,
+    dms: &[DirectMessage],
+) -> Result<HashMap<Uuid, Vec<SharedServer>>, ApiError> {
+    let peers: Vec<Uuid> = dms.iter().map(|dm| dm.peer.id).collect();
+    let rows = sqlx::query_as::<_, SharedRow>(
+        "SELECT y.user_id AS peer_id, s.id, s.name \
+         FROM server_members x \
+         JOIN server_members y ON y.server_id = x.server_id AND y.user_id = ANY($2) \
+         JOIN servers s ON s.id = x.server_id AND s.blocked_at IS NULL \
+         WHERE x.user_id = $1 \
+         ORDER BY lower(s.name), s.id",
+    )
+    .bind(user_id)
+    .bind(&peers)
+    .fetch_all(db)
+    .await?;
+    let mut by_peer: HashMap<Uuid, Vec<SharedServer>> = HashMap::new();
+    for row in rows {
+        by_peer.entry(row.peer_id).or_default().push(row.server);
+    }
+    Ok(by_peer)
 }
 
 /// The request the caller received in DM `channel_id`, locked: `None` when
