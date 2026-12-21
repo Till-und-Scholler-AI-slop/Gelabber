@@ -10,7 +10,6 @@ import {
   formatBinding,
   keyName,
   keyPress,
-  legacyPushToTalk,
   migratedShortcuts,
   mousePress,
   parseBinding,
@@ -118,22 +117,6 @@ describe("settings from before GEL-256", () => {
         pttKey: "F13",
       }),
     ).toEqual({ pushToTalk: null });
-  });
-
-  it("writes push-to-talk's key for an older app only while it has no modifiers", () => {
-    expect(
-      legacyPushToTalk({ pushToTalk: { key: "KeyY", label: "Z" } }),
-    ).toEqual({ pttKey: "KeyY", pttKeyLabel: "Z" });
-    expect(
-      legacyPushToTalk({ pushToTalk: { key: "ControlLeft", label: "" } }),
-    ).toEqual({ pttKey: "ControlLeft", pttKeyLabel: "" });
-    expect(
-      legacyPushToTalk({ pushToTalk: { key: "Control+KeyV", label: "V" } }),
-    ).toEqual({ pttKey: "", pttKeyLabel: "" });
-    expect(legacyPushToTalk({ pushToTalk: null })).toEqual({
-      pttKey: "",
-      pttKeyLabel: "",
-    });
   });
 });
 

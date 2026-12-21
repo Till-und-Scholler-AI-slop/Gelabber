@@ -2,11 +2,23 @@
 
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useGonePlace } from "../components/gonePlace.ts";
+import { UserIcon } from "../components/Icons.tsx";
+import {
+  toggleDmProfile,
+  useDmProfileOpen,
+} from "../components/memberPanelState.ts";
+import {
+  MEMBERS_BREAKPOINT,
+  memberListShown,
+} from "../components/sidebarLayout.ts";
+import { useMediaQuery } from "../components/useMediaQuery.ts";
+import { UserProfilePanel } from "../components/UserProfilePanel.tsx";
+import { WorkspaceDrawer } from "../components/WorkspaceNavigation.tsx";
 import { useDisplayName } from "../people/nicknames.ts";
 import { PanePersonPlace, type PanePlace } from "../people/panePlace.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
@@ -140,9 +152,24 @@ function DmChat({
   const own = profile !== null && profile === me?.id;
   const person = own ? me : dm.peer;
   usePlaceTitle(name);
+  // The profile column (GEL-324): beside the messages on wide screens,
+  // remembered; a drawer over the page's right end below that, not.
+  const wide = !useMediaQuery(`(max-width: ${MEMBERS_BREAKPOINT}px)`);
+  const columnOpen = useDmProfileOpen();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const column = wide && columnOpen && !gone;
+  const profileShown = !gone && (wide ? columnOpen : drawerOpen);
+  useEffect(() => (column ? memberListShown() : undefined), [column]);
+  const columnRef = useRef<HTMLElement>(null);
+  const drawerId = useId();
+  // The header's way to the peer's profile: the open column, else the dialog.
+  const openPeerProfile = () => {
+    if (column) columnRef.current?.focus();
+    else setProfile(dm.peer.id);
+  };
   const peerMenu = usePersonMenu(dm.peer, {
     surface: "conversation",
-    openProfile: () => setProfile(dm.peer.id),
+    openProfile: openPeerProfile,
   });
   const mentionable = useMemo(
     () => [
@@ -197,10 +224,10 @@ function DmChat({
                         <button
                           type="button"
                           className="dm-peer-button"
-                          aria-haspopup="dialog"
+                          aria-haspopup={column ? undefined : "dialog"}
                           aria-label={t("conversation.profileOf", { name })}
                           title={t("conversation.profileOf", { name })}
-                          onClick={() => setProfile(dm.peer.id)}
+                          onClick={openPeerProfile}
                           {...peerMenu.trigger}
                         >
                           {avatar}
@@ -211,6 +238,25 @@ function DmChat({
                       </h1>
                       {peerMenu.menu}
                     </>
+                  }
+                  actions={
+                    gone ? undefined : (
+                      <button
+                        type="button"
+                        className={`lr-header-icon dm-profile-toggle${profileShown ? " is-on" : ""}`}
+                        aria-pressed={profileShown}
+                        aria-controls={drawerId}
+                        aria-label={t("profile.toggle")}
+                        title={
+                          profileShown ? t("profile.hide") : t("profile.show")
+                        }
+                        onClick={() =>
+                          wide ? toggleDmProfile() : setDrawerOpen(true)
+                        }
+                      >
+                        <UserIcon size={18} />
+                      </button>
+                    )
                   }
                   channelId={dm.id}
                   channelName={name}
@@ -289,6 +335,37 @@ function DmChat({
           </div>
         </div>
       </div>
+      {gone ? null : (
+        <WorkspaceDrawer
+          id={drawerId}
+          title={t("profile.heading")}
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          breakpoint={MEMBERS_BREAKPOINT}
+          className={`member-panel-drawer${columnOpen ? "" : " is-collapsed"}`}
+        >
+          <aside
+            ref={columnRef}
+            className="member-panel"
+            aria-label={t("profile.heading")}
+            tabIndex={-1}
+          >
+            <header className="member-panel-heading">
+              <h2>{t("profile.heading")}</h2>
+            </header>
+            {profileShown ? (
+              <div className="dm-profile-body">
+                <UserProfilePanel
+                  userId={dm.peer.id}
+                  known={{ name: dm.peer.name, avatar_url: dm.peer.avatar_url }}
+                  presence={status}
+                  active
+                />
+              </div>
+            ) : null}
+          </aside>
+        </WorkspaceDrawer>
+      )}
       {gone && !own ? null : (
         <UserProfileDialog
           userId={person.id}

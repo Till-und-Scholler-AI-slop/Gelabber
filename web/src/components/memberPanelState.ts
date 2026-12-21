@@ -10,11 +10,16 @@
 // while it is open and only the list's room lets it stand beside the
 // stage. The list's button then shows it again over the chat, which takes
 // the stage's place or steps aside; neither is remembered.
+//
+// A direct message's profile column (GEL-324) takes the list's place on
+// wide screens. One flag for all direct messages, kept apart from the
+// list's, closed until the user opens it.
 
 import { create } from "zustand";
 
 const KEY = "gelabber.members.hidden";
 const VIDEO_KEY = "gelabber.members.hiddenWithVideo";
+const DM_PROFILE_KEY = "gelabber.dms.profileOpen";
 
 type PanelState = {
   /** Next to conversations and rooms without pictures. */
@@ -28,6 +33,8 @@ type PanelState = {
   chatRoom: boolean;
   /** The user showed the list anyway, while `chatRoom`. */
   keptOverChat: boolean;
+  /** The profile column next to a direct message. */
+  dmProfileOpen: boolean;
 };
 
 function load(key: string): boolean | null {
@@ -39,9 +46,9 @@ function load(key: string): boolean | null {
   }
 }
 
-function save(key: string, hidden: boolean): void {
+function save(key: string, value: boolean): void {
   try {
-    localStorage.setItem(key, hidden ? "1" : "0");
+    localStorage.setItem(key, value ? "1" : "0");
   } catch {
     /* Storage can be blocked; the toggle still works for this tab. */
   }
@@ -53,6 +60,7 @@ const usePanel = create<PanelState>(() => ({
   video: false,
   chatRoom: false,
   keptOverChat: false,
+  dmProfileOpen: load(DM_PROFILE_KEY) ?? false,
 }));
 
 /** The user's choice where the list is now: next to pictures or not. */
@@ -130,4 +138,14 @@ export function useMemberPanelChosen(): boolean {
 /** The list's state outside React. */
 export function memberPanelHidden(): boolean {
   return hiddenOf(usePanel.getState());
+}
+
+export function useDmProfileOpen(): boolean {
+  return usePanel((state) => state.dmProfileOpen);
+}
+
+export function toggleDmProfile(): void {
+  const dmProfileOpen = !usePanel.getState().dmProfileOpen;
+  usePanel.setState({ dmProfileOpen });
+  save(DM_PROFILE_KEY, dmProfileOpen);
 }

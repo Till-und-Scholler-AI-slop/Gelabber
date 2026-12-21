@@ -452,9 +452,20 @@ pub async fn run(
             frame = rx.recv() => {
                 let Some(frame) = frame else { break };
                 let Ok(batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
-                // Redis lost its state (GEL-164): announce the socket on every
-                // server again before the client reads `resync`.
+                // Redis lost its state (GEL-164) or notices were lost: read
+                // whom the account is blocked by again, since a lost `bb`
+                // frame is one of those notices (GEL-709), and announce the
+                // socket on every server again before the client reads
+                // `resync`. Without the blockers the socket ends, as at
+                // connect.
                 if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
+                    blockers = match crate::blocks::blockers_of(&state.gateway_db, user.id).await {
+                        Ok(blockers) => blockers,
+                        Err(err) => {
+                            warn!(error = err.code(), user_id = %user.id, "blockers not read again");
+                            break;
+                        }
+                    };
                     announce_everywhere(&state, conn, user.id).await;
                 }
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
@@ -895,8 +906,13 @@ async fn subscribe(
             if !forwards.is_empty() {
                 let origins =
                     crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
+                let knows = state.gateway.knows(conn).await;
                 for frame in &mut frames {
-                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
+                    if let Some(origin) = frame
+                        .forward()
+                        .and_then(|id| origins.get(&id))
+                        .filter(|origin| origin.told_to(knows))
+                    {
                         frame.set_origin(origin);
                     }
                 }
@@ -1183,7 +1199,8 @@ type Rosters = HashMap<Uuid, Roster>;
 /// Frames queued for the socket of `user`, whom `blockers` block, each as
 /// they may read it, without those not for them ([`ServerFrame::for_user`]):
 /// possibly none. A block change updates `blockers` where it stands in the
-/// queue and adds the frames it brings.
+/// queue and adds the frames it brings. A `resync` ends the batch, so that
+/// the frames after it pass the blockers the caller reads again.
 fn take_batch(
     first: ServerFrame,
     rx: &mut mpsc::Receiver<ServerFrame>,
@@ -1194,6 +1211,7 @@ fn take_batch(
     let mut bytes = 0;
     let mut next = Some(first);
     while let Some(frame) = next {
+        let resync = matches!(frame, ServerFrame::Resync);
         let frames = match frame {
             ServerFrame::BlockedBy(change) => change.apply(blockers),
             frame => vec![frame],
@@ -1205,7 +1223,7 @@ fn take_batch(
                 batch.push((frame, json));
             }
         }
-        if batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
+        if resync || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
             break;
         }
         next = rx.try_recv().ok();
@@ -1274,6 +1292,7 @@ async fn deliver(
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?
                     .get(&id)
+                && origin.told_to(state.gateway.knows(conn).await)
             {
                 frame.set_origin(origin);
                 json = to_json(&frame)?;

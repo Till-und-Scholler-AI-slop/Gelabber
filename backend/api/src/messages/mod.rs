@@ -94,6 +94,7 @@ use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::gateway::{EventDraft, EventKind, delivery};
 use crate::gifs::{self, Gif, GifPick};
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::path::Id;
 use crate::previews::{self, LinkPreview, urls::preview_urls};
 use crate::servers::channel::{self, ChannelKind};
@@ -468,6 +469,7 @@ async fn list_messages(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     Query(params): Query<ListParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
@@ -493,6 +495,7 @@ async fn list_messages(
     attachments::for_messages(&state.db, &mut page.messages).await?;
     replies::for_messages(&state.db, &mut page.messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
+    forwards::tell(&mut page.messages, knows);
     Ok(Json(page))
 }
 
@@ -500,32 +503,41 @@ async fn create_message(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     headers: HeaderMap,
     Body(body): Body<CreateBody>,
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
     let own_host = previews::request_host(&headers);
+    let created = |mut sent: Written| {
+        forwards::tell([&mut sent.message], knows);
+        (StatusCode::CREATED, Json(sent)).into_response()
+    };
+    let again = |mut sent: Message| {
+        forwards::tell([&mut sent], knows);
+        Json(sent).into_response()
+    };
     let Some(nonce) = body.nonce else {
         let sent = send_message(state, user, channel_id, access, own_host, body, None).await?;
-        return Ok((StatusCode::CREATED, Json(sent)).into_response());
+        return Ok(created(sent));
     };
     // A send repeated by a client that could not tell whether the first
     // one arrived (GEL-306) answers with that message, before the checks
     // and side effects of a new one: its uploads are bound by now.
     let (db, author) = (state.db.clone(), access.reader(user.id));
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
-        return Ok(Json(sent).into_response());
+        return Ok(again(sent));
     }
     match send_message(state, user, channel_id, access, own_host, body, None).await {
         // The same attempt, sent again while this one ran, was written
         // first; the unique index fails this insert, or its uploads are
         // bound already.
         Err(err) => match sent_before(&db, channel_id, author, nonce).await? {
-            Some(sent) => Ok(Json(sent).into_response()),
+            Some(sent) => Ok(again(sent)),
             None => Err(err),
         },
-        Ok(sent) => Ok((StatusCode::CREATED, Json(sent)).into_response()),
+        Ok(sent) => Ok(created(sent)),
     }
 }
 

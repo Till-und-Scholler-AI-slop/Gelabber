@@ -985,3 +985,89 @@ async fn a_mention_reaches_only_members_and_everyone_reaches_nobody(pool: PgPool
         bob.body
     );
 }
+
+/// A forward out of a group tells a v0.27 client only when the original
+/// was written: given the group's id, it would open the group as a direct
+/// message (GEL-710). Every answer that carries the forward, and its live
+/// and replayed event, keep the group from it.
+#[sqlx::test]
+async fn a_forward_out_of_a_group_names_it_only_to_who_knows_groups(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut w = World::new(state).await;
+    let id = group_of_three(&mut w).await;
+    let bob = World::id(&w.bob);
+    let dm = call(
+        &mut w.ada,
+        Method::POST,
+        "/api/dms",
+        Some(json!({ "user_id": bob })),
+    )
+    .await;
+    let dm = dm.body["id"].as_str().unwrap().to_owned();
+    let original = say(&mut w.ada, &id, "Treffpunkt Bahnhof").await;
+    let mut old = common::ws::connect(addr, &w.bob).await;
+    common::ws::registered(&mut old).await;
+    let mut new = knowing_socket(addr, &w.bob).await;
+    let subscribe = json!({ "op": "s", "s": dm, "c": dm });
+    common::ws::send(&mut old, subscribe.clone()).await;
+    common::ws::send(&mut new, subscribe).await;
+    let before = common::ws::until(&mut old, |f| f["op"] == "ok").await["n"].clone();
+    common::ws::until(&mut new, |f| f["op"] == "ok").await;
+
+    // Ada's client does not know groups either.
+    let path = format!("/api/channels/{dm}/messages");
+    let body = json!({ "forward_of": original["id"] });
+    let sent = w.ada.send(Method::POST, &path, Some(body)).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    assert!(!names(&sent.body, &id), "{}", sent.body);
+    let forward = sent.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        sent.body["forward"]["created_at"], original["created_at"],
+        "{}",
+        sent.body
+    );
+
+    let created = |f: &Value| f["op"] == "e" && f["i"] == forward.as_str();
+    let event = common::ws::until(&mut old, created).await;
+    assert!(!names(&event, &id), "{event}");
+    let event = common::ws::until(&mut new, created).await;
+    assert_eq!(event["d"]["forward"]["origin"]["channel_id"], id.as_str());
+    let mut later = common::ws::connect(addr, &w.bob).await;
+    common::ws::registered(&mut later).await;
+    let resume = json!({ "op": "s", "s": dm, "c": dm, "n": before });
+    common::ws::send(&mut later, resume).await;
+    let replayed = common::ws::until(&mut later, created).await;
+    assert!(!names(&replayed, &id), "{replayed}");
+
+    w.bob
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{dm}/pins/{forward}"),
+            None,
+        )
+        .await;
+    w.bob
+        .send(
+            Method::PUT,
+            &format!("/api/me/bookmarks/{forward}"),
+            Some(json!({})),
+        )
+        .await;
+    let reaction = format!("/api/messages/{forward}/reactions/%F0%9F%91%8D");
+    let res = w.bob.send(Method::PUT, &reaction, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(!names(&res.body, &id), "{}", res.body);
+    for path in [
+        path.clone(),
+        format!("/api/channels/{dm}/messages/{forward}/context"),
+        format!("/api/channels/{dm}/pins"),
+        "/api/me/bookmarks".to_owned(),
+        "/api/dms/messages/search?q=treffpunkt".to_owned(),
+    ] {
+        let old = w.bob.send(Method::GET, &path, None).await;
+        assert_eq!(old.status, StatusCode::OK, "{path}: {}", old.body);
+        assert!(!names(&old.body, &id), "{path}: {}", old.body);
+        let new = call(&mut w.bob, Method::GET, &path, None).await;
+        assert!(names(&new.body, &id), "{path}: {}", new.body);
+    }
+}

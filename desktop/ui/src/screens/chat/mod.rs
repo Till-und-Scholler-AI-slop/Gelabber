@@ -87,6 +87,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::screens::layout;
 use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
@@ -705,6 +706,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let pins_open = matches!(panel, Some(Panel::Pins(_)));
     let details_open = matches!(panel, Some(Panel::Details(_)));
     details::settle(client, channel, details_open);
+    // A DM's profile column (GEL-324): not for a deleted account, nor in a
+    // window that folds the conversation list.
+    let width = ui.ctx().content_rect().width();
+    let profile =
+        conv.peer.as_ref().is_some_and(|peer| !peer.deleted) && !layout::channels_narrow(width);
     let title = match (&conv.peer, &conv.group) {
         (Some(peer), _) => header::Title::Dm {
             name: &peer.name,
@@ -735,7 +741,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         channel,
         title,
         // Beside a voice channel's chat the stage's header has the toggle.
-        conv.server.is_some() && conv.voice_chat.is_none(),
+        if conv.server.is_some() && conv.voice_chat.is_none() {
+            Some(header::Toggle::Members)
+        } else {
+            profile.then_some(header::Toggle::Profile)
+        },
         conv.muted,
         header::PinsButton {
             on: pins_open,
@@ -788,6 +798,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if head.peer_clicked && conv.group.is_some() {
         let name = client.with_state(|s| s.group(channel).and_then(|g| g.name.clone()));
         crate::screens::shell::groups::open(ui.ctx(), channel, name);
+    } else if head.peer_clicked
+        && layout::members_beside(width)
+        && layout::profile_visible(ui.ctx())
+    {
+        crate::screens::shell::overlays::profile::focus_column(ui.ctx());
     } else if head.peer_clicked
         && let Some(peer) = conv.members.first()
     {
@@ -1695,6 +1710,8 @@ mod tests_people;
 mod tests_pins;
 #[cfg(test)]
 mod tests_polls;
+#[cfg(test)]
+mod tests_profile_column;
 #[cfg(test)]
 mod tests_reactions;
 #[cfg(test)]

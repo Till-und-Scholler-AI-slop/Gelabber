@@ -407,16 +407,6 @@ impl Shortcuts {
         }
         Value::Object(m)
     }
-
-    /// `pttKey` and `pttKeyLabel` for an older version: push-to-talk's key
-    /// alone, else none (it then keeps the microphone closed).
-    /// (remove in v0.28)
-    pub fn legacy_ptt(&self) -> (String, String) {
-        match self.user_assigned(CallAction::PushToTalk) {
-            Some(s) if !s.binding.mods.any() => (s.binding.code.clone(), s.label.clone()),
-            _ => (String::new(), String::new()),
-        }
-    }
 }
 
 /// Why a key cannot be assigned.
@@ -790,25 +780,22 @@ mod tests {
     }
 
     #[test]
-    fn the_old_push_to_talk_key_moves_in_and_stays_readable() {
+    fn the_old_push_to_talk_key_moves_in() {
         // Before GEL-256: only pttKey and pttKeyLabel.
         let s = Shortcuts::from_json(None, "KeyY", "Z");
         let ptt = s.user_assigned(CallAction::PushToTalk).unwrap();
         assert_eq!(ptt, &shortcut("KeyY", "Z"));
-        assert_eq!(s.legacy_ptt(), ("KeyY".into(), "Z".into()));
         // An egui name stored long ago is kept as it is.
         let old = Shortcuts::from_json(None, "Backtick", "Backtick");
-        assert_eq!(old.legacy_ptt(), ("Backtick".into(), "Backtick".into()));
+        let ptt = old.user_assigned(CallAction::PushToTalk).unwrap();
+        assert_eq!(
+            (ptt.binding.code.as_str(), ptt.label.as_str()),
+            ("Backtick", "Backtick")
+        );
         // `shortcuts` wins, also a cleared key.
         let cleared = json!({ "pushToTalk": null });
         let s = Shortcuts::from_json(Some(&cleared), "KeyY", "Z");
         assert_eq!(s.effective(CallAction::PushToTalk), None);
-        assert_eq!(s.legacy_ptt(), (String::new(), String::new()));
-        // A combination is no key for an older version: none, so its
-        // push-to-talk keeps the microphone closed.
-        let mut s = Shortcuts::default();
-        s.assign(CallAction::PushToTalk, shortcut("Control+Space", ""));
-        assert_eq!(s.legacy_ptt(), (String::new(), String::new()));
         assert_eq!(Shortcuts::from_json(None, "", ""), Shortcuts::default());
     }
 

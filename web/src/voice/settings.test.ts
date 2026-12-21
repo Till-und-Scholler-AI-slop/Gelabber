@@ -573,26 +573,6 @@ describe("push-to-talk key from before GEL-256", () => {
     await useMediaSettings.persist.rehydrate();
     expect(pushToTalk()).toBe("Z");
   });
-
-  it("keeps the old fields readable for an older app", async () => {
-    resetMediaSettingsForTests();
-    useMediaSettings.getState().patch({
-      shortcuts: { pushToTalk: { key: "KeyY", label: "Z" } },
-    });
-    expect((await storage().getItem("gelabber.media"))?.state).toMatchObject({
-      pttKey: "KeyY",
-      pttKeyLabel: "Z",
-    });
-    // A combination leaves an older app without a key: its microphone
-    // stays closed rather than sending on a lone letter.
-    useMediaSettings.getState().patch({
-      shortcuts: { pushToTalk: { key: "Control+KeyY", label: "Z" } },
-    });
-    expect((await storage().getItem("gelabber.media"))?.state).toMatchObject({
-      pttKey: "",
-      pttKeyLabel: "",
-    });
-  });
 });
 
 describe("every setting on its own", () => {

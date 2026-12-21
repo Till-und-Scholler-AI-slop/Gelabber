@@ -236,10 +236,13 @@ export async function coreScenarios(h, f) {
       check([200, 201].includes(sent.status), "message-request-send-failed", {
         status: sent.status,
       });
-      // No reload, navigation or manual fetch on the recipient.
+      // No reload, navigation or manual fetch on the recipient. The row
+      // shows who asks and the start of the message (GEL-318).
       const request = f.member.page
         .getByRole("list", { name: "Nachrichtenanfragen" })
-        .getByRole("link", { name: "E2E Watch", exact: true });
+        .getByRole("listitem")
+        .filter({ hasText: "E2E Watch" })
+        .filter({ hasText: "E2E synthetic message request" });
       let live = true;
       try {
         await request.waitFor({ state: "visible", timeout: 8_000 });

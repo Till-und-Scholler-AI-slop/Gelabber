@@ -237,8 +237,8 @@ pub struct Prefs {
     /// `activity` or `ptt`.
     pub voice_input: String,
     /// The keys of the call's actions (GEL-256), push-to-talk's among
-    /// them; stored as `shortcuts`, push-to-talk's also as the older
-    /// `pttKey` and `pttKeyLabel`.
+    /// them; stored as `shortcuts`, read from the older `pttKey` and
+    /// `pttKeyLabel` while that has none for push-to-talk.
     pub shortcuts: crate::shortcuts::Shortcuts,
     pub ptt_release_delay: f64,
     /// Input sensitivity (GEL-27): automatic, or below `gate_threshold_db`.
@@ -661,10 +661,6 @@ impl Prefs {
         put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
         put("shortcuts", self.shortcuts.to_json());
-        // For an older version, which reads only these (remove in v0.28).
-        let (ptt_key, ptt_label) = self.shortcuts.legacy_ptt();
-        put("pttKey", json!(ptt_key));
-        put("pttKeyLabel", json!(ptt_label));
         put("pttReleaseDelay", json!(self.ptt_release_delay));
         put("gateAuto", json!(self.gate_auto));
         put("gateThresholdDb", json!(self.gate_threshold_db));
@@ -986,10 +982,9 @@ mod tests {
         s
     }
 
-    /// GEL-256: a push-to-talk key stored before the shortcuts is kept,
-    /// and an older version still reads it after the next write.
+    /// GEL-256: a push-to-talk key stored before the shortcuts is kept.
     #[test]
-    fn the_push_to_talk_key_moves_into_the_shortcuts_and_stays_readable() {
+    fn the_push_to_talk_key_moves_into_the_shortcuts() {
         use crate::shortcuts::{Binding, CallAction, Shortcut};
         let before = json!({ "voiceInput": "ptt", "pttKey": "KeyY", "pttKeyLabel": "Z" });
         let p = Prefs::from_json(&before);
@@ -998,25 +993,11 @@ mod tests {
             Some(&Shortcut::new(Binding::key("KeyY"), "Z"))
         );
         let written = p.to_json();
-        assert_eq!(written["pttKey"], "KeyY");
-        assert_eq!(written["pttKeyLabel"], "Z");
         assert_eq!(
             written["shortcuts"],
             json!({ "pushToTalk": { "key": "KeyY", "label": "Z" } })
         );
         assert_eq!(Prefs::from_json(&written), p);
-        // A combination leaves an older version no key, so nothing is sent.
-        let mut combo = p.clone();
-        combo.shortcuts.assign(
-            CallAction::PushToTalk,
-            Shortcut::new(Binding::parse("Control+Space").unwrap(), ""),
-        );
-        let written = combo.to_json();
-        assert_eq!(
-            (&written["pttKey"], &written["pttKeyLabel"]),
-            (&json!(""), &json!(""))
-        );
-        assert_eq!(Prefs::from_json(&written), combo);
     }
 
     #[test]

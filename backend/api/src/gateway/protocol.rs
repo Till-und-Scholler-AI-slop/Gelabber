@@ -794,10 +794,6 @@ pub enum ServerFrame {
         /// whose socket comes back after an upgrade learns of it (GEL-283).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<String>,
-        /// Takes preview images of Lives (GEL-222). Always set: v0.26 clients
-        /// offer them only where it is (remove in v0.28).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        lp: bool,
     },
     #[serde(rename = "e")]
     Event {
@@ -1219,7 +1215,6 @@ impl ServerFrame {
             n,
             ep: None,
             v: Some(crate::SERVER_VERSION.to_owned()),
-            lp: true,
         }
     }
 
@@ -2234,7 +2229,7 @@ mod tests {
         assert_eq!(
             json,
             format!(
-                r#"{{"op":"ok","s":"{}","n":4,"v":"{}","lp":true}}"#,
+                r#"{{"op":"ok","s":"{}","n":4,"v":"{}"}}"#,
                 Uuid::from_u128(1),
                 crate::SERVER_VERSION
             )

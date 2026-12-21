@@ -95,6 +95,13 @@ crate::strings! {
         | "You won't get messages from the group any more. Your messages stay there.";
     group_left = "Gruppe verlassen." | "Group left.";
     group_not_left = "Gruppe nicht verlassen." | "Group not left.";
+
+    // The peer's profile beside a DM (GEL-324): the header's toggle, its
+    // tooltip and the column's heading.
+    profile_panel = "Profilspalte" | "Profile panel";
+    profile_show = "Profil einblenden" | "Show profile";
+    profile_hide = "Profil ausblenden" | "Hide profile";
+    profile_heading = "Profil" | "Profile";
 }
 
 /// "{n} Mitglieder" (GEL-311): a group's size in its row and header.

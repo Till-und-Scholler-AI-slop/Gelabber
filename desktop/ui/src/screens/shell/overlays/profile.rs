@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::confirm::Question;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, paint_card};
 use crate::screens::shell::{common, member_messages};
@@ -24,7 +25,7 @@ use crate::screens::voice::{hint, session, volume};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, hairline_h,
+    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, hairline_h, hairline_v,
 };
 
 pub struct MemberDialog {
@@ -948,33 +949,40 @@ pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Respons
     response
 }
 
-/// The DM peer's card (`UserProfileDialog`).
-pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
-    let ctx = ui.ctx().clone();
-    if !d.requested {
-        d.requested = true;
-        app.client.load_profile(d.user);
-    }
-    app.client.load_calls(Some(d.user));
-    let data = app.client.with_state(|s| {
-        // A DM peer, a friend without a DM (the friend list's avatar,
-        // GEL-285), or someone of a server they left once their profile is
-        // in (GEL-313).
+/// What the body of `UserProfileDialog` shows of `user`: the card, the
+/// presence, the voice place and whether it is the viewer's own.
+struct UserBody {
+    person: CardPerson,
+    presence: Presence,
+    place: Option<PersonCall>,
+    own: bool,
+    /// The profile did not load: the card has what is known.
+    failed: bool,
+}
+
+impl UserBody {
+    fn of(s: &gelabber_client::State, user: Uuid) -> Option<Self> {
+        // A DM peer, also of a message request, a friend without a DM (the
+        // friend list's avatar, GEL-285), or someone of a server they left
+        // once their profile is in (GEL-313).
         let friend = || {
             s.friends
                 .as_ref()?
                 .friends
                 .iter()
-                .find(|f| f.user.id == d.user)
+                .find(|f| f.user.id == user)
         };
-        let (known, status) = match s.dm_with(d.user) {
+        let dm = s
+            .dm_with(user)
+            .or_else(|| s.dm_requests.as_ref()?.iter().find(|d| d.peer.id == user));
+        let (known, status) = match dm {
             Some(dm) => (
                 CardPerson {
                     name: dm.peer.name.clone(),
                     avatar_url: dm.peer.avatar_url.clone(),
                     ..CardPerson::default()
                 },
-                s.presence_of(dm.id, d.user),
+                s.presence_of(dm.id, user),
             ),
             None => match friend() {
                 Some(friend) => (
@@ -989,63 +997,201 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
                 ),
                 None => (
                     CardPerson {
-                        name: s.profiles.get(&d.user)?.name.clone(),
+                        name: s.profiles.get(&user)?.name.clone(),
                         ..CardPerson::default()
                     },
                     s.presence
                         .values()
-                        .find_map(|people| people.get(&d.user).copied())
+                        .find_map(|people| people.get(&user).copied())
                         .unwrap_or(gelabber_client::PresenceStatus::Offline),
                 ),
             },
         };
-        let person = card_of(s, d.user, known);
-        let own = s.me().is_some_and(|me| me.id == d.user);
-        Some((person, common::presence(status), s.person_call(d.user), own))
+        Some(Self {
+            person: card_of(s, user, known),
+            presence: common::presence(status),
+            place: s.person_call(user),
+            own: s.me().is_some_and(|me| me.id == user),
+            failed: !s.profiles.contains_key(&user)
+                && matches!(s.op(&profile_op(user)), Some(OpState::Failed(_))),
+        })
+    }
+}
+
+fn profile_op(user: Uuid) -> String {
+    format!("profile:{user}")
+}
+
+/// What was pressed in the body.
+#[derive(Default)]
+struct Pressed {
+    close: bool,
+    taken: Option<Entry>,
+}
+
+/// The card, "Erneut versuchen" once the profile failed, the voice place
+/// and the actions; `close`: with the dialog's "Schließen". `first`: the
+/// frame the dialog opened in.
+fn user_body(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    user: Uuid,
+    body: &UserBody,
+    first: bool,
+    close: bool,
+) -> Pressed {
+    let mut pressed = Pressed::default();
+    ui.spacing_mut().item_spacing.y = 22.0;
+    card(ui, app, &body.person, body.presence);
+    if body.failed
+        && ui
+            .add(Button::new(gelabber_i18n::common::try_again()).small())
+            .clicked()
+    {
+        app.client.load_profile(user);
+    }
+    if let Some(place) = &body.place {
+        pressed.taken = place_row(ui, app, user, place, true, first);
+    }
+    actions(ui, 36.0, |ui| {
+        // My own card has nothing to do to myself.
+        if !body.own {
+            friend_button(ui, app, user, &body.person.name, 36.0);
+            block_button(ui, app, user, &body.person.name, 36.0);
+            report_button(ui, user, &body.person.name, 36.0);
+        }
+        if close {
+            let button = close_button(ui, 36.0);
+            if first && body.place.is_none() {
+                button.request_focus();
+            }
+            pressed.close = button.clicked();
+        }
     });
-    let Some((person, presence, place, own)) = data else {
+    pressed
+}
+
+/// The DM peer's card (`UserProfileDialog`).
+pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
+    let ctx = ui.ctx().clone();
+    if !d.requested {
+        d.requested = true;
+        app.client.load_profile(d.user);
+    }
+    app.client.load_calls(Some(d.user));
+    let Some(body) = app.client.with_state(|s| UserBody::of(s, d.user)) else {
         // Kept open while the profile loads.
-        let key = format!("profile:{}", d.user);
         return matches!(
-            app.client.with_state(|s| s.op(&key).cloned()),
+            app.client
+                .with_state(|s| s.op(&profile_op(d.user)).cloned()),
             Some(OpState::Pending)
         );
     };
-    let title = members::profile_title(person.nickname.as_deref().unwrap_or(&person.name));
-    let mut done = false;
-    let mut taken = None;
+    let title =
+        members::profile_title(body.person.nickname.as_deref().unwrap_or(&body.person.name));
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-user-open"));
+    let mut pressed = Pressed::default();
     let output = Modal::new("user-profile", &title).show(
         &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 22.0;
-            card(ui, app, &person, presence);
-            if let Some(place) = &place {
-                taken = place_row(ui, app, d.user, place, true, first);
-            }
-            actions(ui, 36.0, |ui| {
-                // My own card has nothing to do to myself.
-                if !own {
-                    friend_button(ui, app, d.user, &person.name, 36.0);
-                    block_button(ui, app, d.user, &person.name, 36.0);
-                    report_button(ui, d.user, &person.name, 36.0);
-                }
-                let close = close_button(ui, 36.0);
-                if first && place.is_none() {
-                    close.request_focus();
-                }
-                if close.clicked() {
-                    done = true;
-                }
-            });
-        },
+        |ui| pressed = user_body(ui, app, d.user, &body, first, true),
         None,
     );
-    if let Some((way, place)) = taken.zip(place.as_ref()) {
+    if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
         entry::enter(&ctx, app, way, place.server, place.channel, &[d.user]);
         return false;
     }
-    !(output.close_requested || done)
+    !(output.close_requested || pressed.close)
+}
+
+fn column_focus_id() -> egui::Id {
+    egui::Id::unique("gelabber-profile-column-focus")
+}
+
+/// The DM's avatar with the column open: the focus goes into the column
+/// instead of a dialog opening.
+pub fn focus_column(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(column_focus_id(), true));
+}
+
+/// The peer's profile beside a DM, or over its end in a narrower window
+/// (GEL-324): the member list's panel with the heading "Profil" and the
+/// dialog's body without "Schließen". The profile is asked for each time
+/// the column shows.
+pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, 0.0, c.panel);
+    hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
+    // The heading row of the member list (`member-panel-heading`).
+    let heading = gelabber_i18n::dms::profile_heading();
+    let title = Block::single(
+        ui,
+        heading,
+        TextStyle::new(15.0, 650.0, 1.5).tracking(-0.2 / 15.0),
+        c.text,
+    );
+    let at = pos2(
+        rect.left() + 1.0 + 16.0,
+        rect.top() + 25.5 - title.height() / 2.0,
+    );
+    title.paint(&painter, at);
+    let read = ui.interact(
+        Rect::from_min_size(at, title.size()),
+        egui::Id::unique(("gelabber-profile-column-heading", user)),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&read, egui::Role::Heading, heading);
+    hairline_h(
+        &painter,
+        &theme,
+        rect.left() + 1.0..=rect.right(),
+        rect.top() + layout::HEADER_HEIGHT - 1.0,
+    );
+
+    // Asked again once the column was away for a frame or shows another
+    // person.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let shown_id = egui::Id::unique("gelabber-profile-column-shown");
+    let last = ui.ctx().data(|d| d.get_temp::<(Uuid, u64)>(shown_id));
+    if last.is_none_or(|(u, f)| u != user || f + 1 < frame) {
+        app.client.load_profile(user);
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(shown_id, (user, frame)));
+    app.client.load_calls(Some(user));
+    let Some(body) = app.client.with_state(|s| UserBody::of(s, user)) else {
+        return;
+    };
+
+    let list = Rect::from_min_max(
+        pos2(rect.left() + 1.0, rect.top() + layout::HEADER_HEIGHT),
+        rect.max,
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    child.set_clip_rect(list.intersect(ui.clip_rect()));
+    let take = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(column_focus_id()))
+        .unwrap_or(false);
+    crate::app::focus_anchor(&child, column_focus_id().with("anchor"), list.min, take);
+    let pressed = egui::ScrollArea::vertical()
+        .id_salt(("profile-column", user))
+        .max_height(list.height())
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    user_body(ui, app, user, &body, false, false)
+                })
+                .inner
+        })
+        .inner;
+    if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
+        entry::enter(ui.ctx(), app, way, place.server, place.channel, &[user]);
+    }
 }
 
 #[cfg(test)]
