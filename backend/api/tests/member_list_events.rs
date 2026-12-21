@@ -4,7 +4,9 @@
 //! row. A member leaving on their own (GEL-22) publishes one
 //! `{"t": "c", "d": {"k": "l"}}`, never the removal event `t: "d"`. A
 //! nickname set or reset (GEL-91) publishes the member event
-//! `{"t": "e", "d": {"k": "m", "profile": …, "nickname": …}}`.
+//! `{"t": "e", "d": {"k": "m", "profile": …, "nickname": …,
+//! "server_avatar_url": …}}`, and so does any other change of what a member
+//! shows in the server (GEL-94).
 
 use crate::common;
 
@@ -356,4 +358,54 @@ async fn a_nickname_change_reaches_the_members(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     // The unchanged nickname sent nothing: the reset comes next.
     member_event(&next_server_event(&mut ws).await, Value::Null);
+}
+
+/// GEL-94: the members hear of every change of what a member shows in the
+/// server: the event carries the picture, and what only the card shows is
+/// read again with it. A change that changes nothing sends nothing.
+#[sqlx::test]
+async fn a_server_profile_change_reaches_the_members(pool: PgPool) {
+    let (addr, state) = serve(pool).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let mut bob = registered(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut ada).await;
+    let code = invite_code(&mut ada, server).await;
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ws = watch(addr, &ada, server).await;
+    let own = format!("/api/servers/{server}/members/me");
+
+    let (status, saved) = bob
+        .send_bytes(
+            Method::PUT,
+            &format!("{own}/avatar"),
+            "image/png",
+            gelabber_api::image_size::fixtures::png(64, 64),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let event = next_server_event(&mut ws).await;
+    assert_eq!(event["d"]["k"], "m", "{event}");
+    assert!(saved["avatar_url"].is_string(), "{saved}");
+    assert_eq!(event["d"]["server_avatar_url"], saved["avatar_url"]);
+    assert_eq!(event["d"]["profile"]["avatar_url"], Value::Null, "{event}");
+
+    for bio in ["Tank", "Tank", "Heiler"] {
+        let res = bob
+            .send(Method::PATCH, &own, Some(json!({ "bio": bio })))
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let res = bob
+        .send(Method::DELETE, &format!("{own}/avatar"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // Two for the texts: the same one again sent nothing.
+    for avatar in [&saved["avatar_url"], &saved["avatar_url"], &Value::Null] {
+        let event = next_server_event(&mut ws).await;
+        assert_eq!(event["d"]["k"], "m", "{event}");
+        assert_eq!(&event["d"]["server_avatar_url"], avatar, "{event}");
+    }
 }

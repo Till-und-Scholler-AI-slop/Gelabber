@@ -1,11 +1,12 @@
 //! `/api/me`: read and edit the signed-in user's own profile (names,
 //! avatar, profile card). `/api/users/{id}`: someone else's profile card,
 //! with whether the viewer may write them or ask them to be friends
-//! (GEL-320), what the two share (GEL-102, `crate::mutual`) and the
-//! operator badge (GEL-106).
+//! (GEL-320), what the two share (GEL-102, `crate::mutual`), the operator
+//! badge (GEL-106) and what the person shows in one server (GEL-94,
+//! `crate::servers::member_profile`).
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::Json;
 use axum::routing::{get, put};
 use chrono::Utc;
@@ -23,6 +24,7 @@ use crate::json::Body;
 use crate::mutual::{self, Mutual};
 use crate::operator;
 use crate::path::Id;
+use crate::servers::member_profile::{self, ServerProfile, Shown};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -195,6 +197,15 @@ pub struct ProfileView {
     /// The operator badge (GEL-106, `operator::preferences::shows_badge`);
     /// `false` where the viewer reads the card reduced.
     pub operator: bool,
+    /// What the person shows in the server asked about, in place of the
+    /// values above; `null` without one, or when either is no member of it.
+    pub server_profile: Option<ServerProfile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProfileParams {
+    /// The server the card opens in.
+    server: Option<String>,
 }
 
 /// Visible to the person themselves, members of a shared server, DM peers
@@ -203,7 +214,13 @@ async fn profile_of(
     State(state): State<AppState>,
     CurrentUser(viewer): CurrentUser,
     Id(target): Id,
+    Query(params): Query<ProfileParams>,
 ) -> Result<Json<ProfileView>, ApiError> {
+    let server: Option<Uuid> = params
+        .server
+        .map(|raw| raw.parse())
+        .transpose()
+        .map_err(|_| ApiError::BadRequest("server must be a server's id".into()))?;
     let seen = user::public_profile(&state, viewer.id, target)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -214,10 +231,17 @@ async fn profile_of(
     } else {
         Mutual::default()
     };
+    let server_profile = match server {
+        Some(server) => {
+            member_profile::seen(&mut conn, viewer.id, target, server, seen.whole).await?
+        }
+        None => None,
+    };
     Ok(Json(ProfileView {
         profile: seen.profile,
         mutual,
         operator,
+        server_profile,
         can_message: crate::dms::can_message(&mut conn, viewer.id, target).await?,
         can_friend: crate::friends::can_friend(&mut conn, viewer.id, target).await?,
     }))
@@ -285,28 +309,35 @@ pub(crate) async fn summary(state: &AppState, user: &User) -> ProfileSummary {
 }
 
 /// After a committed profile change (GEL-278): the server event
-/// `{"k": "m", "profile": …, "nickname": …}` once in every server the
-/// person is a member of, with their nickname there (GEL-91), and the user
-/// frame `pf` to everyone who shares a DM with them and, with the status's
+/// `{"k": "m", "profile": …, "nickname": …, "server_avatar_url": …}` once in
+/// every server the person is a member of, with what they show there
+/// ([`Shown`]), and the user frame `pf` to everyone who shares a DM with them and, with the status's
 /// end, to the person's own sockets (GEL-111). Best effort: a client that
 /// misses it catches up with its next refetch.
 pub(crate) async fn publish_changed(state: &AppState, user: &User) {
     let profile = summary(state, user).await;
-    let servers: Vec<(Uuid, Option<String>)> =
-        match sqlx::query_as("SELECT server_id, nickname FROM server_members WHERE user_id = $1")
-            .bind(user.id)
-            .fetch_all(&state.db)
-            .await
-        {
-            Ok(servers) => servers,
-            Err(err) => {
-                tracing::warn!(error = %err, "profile change: servers not read");
-                Vec::new()
-            }
-        };
-    for (server_id, nickname) in servers {
-        crate::servers::nickname::publish_member(state, server_id, &profile, nickname.as_deref())
-            .await;
+    #[derive(sqlx::FromRow)]
+    struct ShownIn {
+        server_id: Uuid,
+        #[sqlx(flatten)]
+        shown: Shown,
+    }
+    let servers: Vec<ShownIn> = match sqlx::query_as(
+        "SELECT server_id, nickname, avatar_url AS server_avatar_url \
+         FROM server_members WHERE user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(servers) => servers,
+        Err(err) => {
+            tracing::warn!(error = %err, "profile change: servers not read");
+            Vec::new()
+        }
+    };
+    for ShownIn { server_id, shown } in servers {
+        member_profile::publish_member(state, server_id, &profile, &shown).await;
     }
     let peers: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT DISTINCT peer.user_id FROM channel_members me \
