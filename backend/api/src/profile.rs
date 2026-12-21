@@ -285,3 +285,41 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
         }
     }
 }
+
+/// Clears statuses whose end passed (GEL-111), a batch at a time, and
+/// announces each like an edit ([`publish_changed`]), to the account's own
+/// sockets as well (`pf`). They read as unset since their end already; this
+/// tells the open clients. A row locked by a change is skipped, and the end
+/// is checked again as the row is written, so a status set again at that
+/// moment stays. The rows stay locked until announced, so a change right
+/// after is announced after this. With several API processes each is
+/// cleared, and announced, once.
+pub async fn sweep_statuses(state: &AppState) -> Result<usize, ApiError> {
+    let mut tx = state.db.begin().await?;
+    let ended: Vec<User> = sqlx::query_as(concat!(
+        "WITH due AS ( \
+             SELECT id FROM users WHERE status_until <= now() \
+             ORDER BY status_until LIMIT $1 FOR NO KEY UPDATE SKIP LOCKED) \
+         UPDATE users u SET status_text = NULL, status_emoji = NULL, status_until = NULL \
+         FROM due WHERE u.id = due.id AND u.status_until <= now() \
+         RETURNING ",
+        crate::user_columns!()
+    ))
+    .bind(crate::presence::SWEEP_BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    for user in &ended {
+        publish_changed(state, user).await;
+        let frame = UserFrame::Profile {
+            p: ProfileSummary::from(user),
+        };
+        if let Err(err) = state.gateway.publish_user(user.id, &frame).await {
+            tracing::warn!(
+                error = err.code(),
+                "ended status not announced to its owner"
+            );
+        }
+    }
+    tx.commit().await?;
+    Ok(ended.len())
+}
