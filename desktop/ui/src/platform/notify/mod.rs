@@ -1133,6 +1133,9 @@ impl Notifier {
         }
         let missed = self.missed.remove(&tag).unwrap_or(0);
         let label = label(state, event.s, channel, dm);
+        // A group's author does not name it: it is titled like a channel,
+        // with the group as the place (GEL-311).
+        let by_author = dm && state.group(channel).is_none();
         let text = crate::screens::chat::poll::one_line(
             &message,
             &names(state, event.s, channel, dm),
@@ -1142,7 +1145,7 @@ impl Notifier {
         let text = rules::notification_text(
             hides_content(state),
             &message.author.name,
-            dm,
+            by_author,
             mentioned,
             &label,
             &preview,
@@ -1202,10 +1205,14 @@ fn hides_content(state: &State) -> bool {
 }
 
 /// `channelLabel`: the author already names a DM, the place says what it
-/// is; a channel with its server, as several have a "#allgemein" (GEL-201).
+/// is; a group its name (GEL-311); a channel with its server, as several
+/// have a "#allgemein" (GEL-201).
 fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
     if dm {
-        return gelabber_i18n::app::notify_direct_message().into();
+        return state.group(channel).map_or_else(
+            || gelabber_i18n::app::notify_direct_message().into(),
+            |group| state.group_label(group),
+        );
     }
     let Some(d) = state.server_details.get(&server) else {
         return gelabber_i18n::app::notify_channel().into();
@@ -2038,6 +2045,49 @@ mod tests {
         notifier.pass(&st, without(Kind::Dm, false, 3));
         assert_eq!(fake.shown.lock().len(), 1);
         assert_eq!(fake.shown.lock()[0].body, "hallo");
+    }
+
+    /// GEL-311: a group's message is titled with the group, as its author
+    /// alone does not say where it came from; a mention names the group
+    /// above the text.
+    #[test]
+    fn a_group_message_names_the_group() {
+        let (me, anna, ben, group) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let member = |id: Uuid, name: &str| json!({"id": id, "name": name, "avatar_url": null, "joined_at": "2026-12-01T00:00:00Z"});
+        st.dms = vec![
+            serde_json::from_value(json!({
+                "id": group, "kind": "group", "created_at": "2026-12-01T00:00:00Z",
+                "name": "Wanderfreunde",
+                "members": [member(me, "Lena"), member(anna, "Anna"), member(ben, "Ben")],
+            }))
+            .unwrap(),
+        ];
+        let shown = |content: &str, mentions: &[Uuid]| {
+            let (mut notifier, fake) = notifier();
+            let tap = notifier.tap(Arc::new(|| {}));
+            tap(&created(group, group, anna, content, mentions));
+            notifier.pass(&st, cx(false));
+            let shown = fake.shown.lock();
+            assert_eq!(shown.len(), 1, "{content}");
+            (shown[0].title.clone(), shown[0].body.clone())
+        };
+        assert_eq!(
+            shown("Samstag?", &[]),
+            ("Anna · Wanderfreunde".to_owned(), "Samstag?".to_owned())
+        );
+        assert_eq!(
+            shown("Kommst du?", &[me]),
+            (
+                "Anna hat dich erwähnt".to_owned(),
+                "Wanderfreunde\nKommst du?".to_owned()
+            )
+        );
     }
 
     /// GEL-235: "Freundschafts- und Nachrichtenanfragen" off, a request

@@ -469,7 +469,12 @@ export function createMessageNotices(
             { userId, generation },
             {
               author: message.author.name,
-              dm,
+              // A group's author does not name it: titled like a
+              // channel, with the group as the place (GEL-311).
+              dm:
+                dm &&
+                listedConversation(client, userId, generation, event.c)
+                  ?.kind !== "group",
               mentioned,
               label,
               preview,
