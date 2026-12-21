@@ -178,12 +178,6 @@ impl Client {
             GatewayEvent::SessionEnded(reason) => {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
-            ref event @ GatewayEvent::LivePreviews(offered) => {
-                if self.with_state(|s| s.live_previews_offered()) != offered {
-                    self.write(|s| s.offer_live_previews(offered));
-                    self.voice_hook(event);
-                }
-            }
             GatewayEvent::Frame(frame) => {
                 let voice = match &frame {
                     // A refused channel status or room seat leaves the call

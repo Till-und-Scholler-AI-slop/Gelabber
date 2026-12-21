@@ -44,8 +44,6 @@ struct Own {
     source: u64,
     /// The switch.
     on: bool,
-    /// A v0.25 server takes no pictures (remove in v0.27).
-    offered: bool,
 }
 
 pub(crate) struct LivePreview {
@@ -98,11 +96,8 @@ impl LivePreview {
         self.own.borrow().source
     }
 
-    pub fn follow(&self, on: bool, offered: bool) {
-        self.change(|own| {
-            own.on = on;
-            own.offered = offered;
-        });
+    pub fn follow(&self, on: bool) {
+        self.change(|own| own.on = on);
     }
 
     fn change(&self, change: impl FnOnce(&mut Own)) {
@@ -197,7 +192,7 @@ impl Sender {
         server: &impl Transfer,
     ) -> Option<Instant> {
         let now = *own.borrow_and_update();
-        let Some(channel) = now.live.filter(|_| now.offered) else {
+        let Some(channel) = now.live else {
             *self = Self::default();
             return None;
         };

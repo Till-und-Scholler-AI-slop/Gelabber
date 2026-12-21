@@ -651,7 +651,7 @@ Message { "id", "from": "you"|"operators", "text", "created_at", "new": bool }
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/feedback/status` | — | `200 {"enabled": bool, "unread": int, "diagnostics": true}`; `unread` counts the caller's entries with `unread: true`. While the feature is off `enabled` is `false` and `unread` 0, never `404`. `diagnostics` (v0.25): v0.25 clients offer "Diagnose mitschicken" only with it, newer ones do not read it (remove in v0.27) | `401` |
+| `GET /api/feedback/status` | — | `200 {"enabled": bool, "unread": int}`; `unread` counts the caller's entries with `unread: true`. While the feature is off `enabled` is `false` and `unread` 0, never `404`. | `401` |
 | `POST /api/feedback/images` | the raw image bytes, at most 5 MiB (5,242,880 bytes); the type is read from the bytes, any `Content-Type` passes (clients send the image's) | `201 {"image": uuid}` | `404` off; `413` over 5 MiB (plain text, §17; clients check the size first); `422 image: invalid` (not PNG, JPEG or WebP by its bytes, or declaring more than 8192 px on a side); the staged upload expires after 10 minutes unclaimed; `429 rate_limited` (`up`, or the `feedback` bucket is already full, so a doomed entry costs no quota); `429 quota_exceeded` |
 | `POST /api/feedback` | `{"kind", "text", "image": uuid?, "diagnostics": object?, "context": {"client": "web"\|"desktop", "os", "app_version", "locale", "page"}}` | `201 Entry` (`messages: []`) | `404` off; `422` with field codes below; `429 rate_limited` (`feedback`) |
 | `GET /api/feedback?offset=` | `offset` ≥ 0, default 0 | `200 {"entries": [Entry], "total": int}`, 20 per page, latest activity first (`last_activity_at DESC, id DESC`) | `404` off; `422 offset: invalid` |
