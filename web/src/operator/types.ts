@@ -16,11 +16,9 @@ export type OperatorOverview = {
   open_reports: number;
   /** Feedback entries with status `open`. */
   open_feedback: number;
-  /** This operator gets a mail per new report. */
-  report_mail: boolean;
   /** What the API warned about its configuration at start (GEL-172). */
   warnings: StartupWarning[];
-};
+} & OperatorPreferences;
 
 /** A configuration warning the API logged at start. */
 export type StartupWarning = {
@@ -31,8 +29,13 @@ export type StartupWarning = {
   docs: string;
 };
 
-/** `PATCH /api/operator/preferences`. */
-export type OperatorPreferences = { report_mail: boolean };
+/** What an operator set for themselves. */
+export type OperatorPreferences = {
+  /** A mail per new report. */
+  report_mail: boolean;
+  /** The badge "Betreiber" on their profile card (GEL-106). */
+  profile_badge: boolean;
+};
 
 export type Person = { id: string; name: string };
 

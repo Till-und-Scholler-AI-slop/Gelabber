@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
+import type { ProfileBadge } from "../profile/badges.ts";
 
 import { AvatarFrame } from "./AvatarFrame.tsx";
 import { ProfileCardView } from "./ProfileCard.tsx";
@@ -10,6 +11,8 @@ const BANNER =
   "/api/banners/0f8fad5b-d9cb-469f-a165-70867728950e/0f8fad5b-d9cb-469f-a165-70867728950e";
 
 describe("profile card", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
   it("shows every part someone filled in", () => {
     const html = renderToStaticMarkup(
       <ProfileCardView
@@ -57,6 +60,54 @@ describe("profile card", () => {
     expect(card(false)).not.toContain("Deaktiviert");
     setLocale("en", { persist: false });
     expect(card(true)).toContain(">Deactivated</p>");
+  });
+
+  it("names each badge with what it means, in their order (GEL-106)", () => {
+    const badges = (shown: readonly ProfileBadge[]) => {
+      const html = renderToStaticMarkup(
+        <ProfileCardView
+          id="u1"
+          person={{ name: "Ada", avatar_url: null }}
+          badges={shown}
+        />,
+      );
+      const row = html.match(
+        /<ul class="profile-badges" aria-label="[^"]+">(.*?)<\/ul>/,
+      )?.[1];
+      return [
+        ...(row ?? "").matchAll(
+          /role="img" aria-label="([^"]+)" tabindex="0"/g,
+        ),
+      ].map((match) => match[1]);
+    };
+    const all: ProfileBadge[] = [
+      { kind: "operator" },
+      { kind: "owner" },
+      { kind: "age", years: 2 },
+    ];
+    expect(badges(all)).toEqual([
+      "Betreiber: Betreibt diese Instanz.",
+      "Server-Inhaber: Inhaber dieses Servers.",
+      "2 Jahre dabei: Das Konto ist mindestens 2 Jahre alt.",
+    ]);
+    expect(badges([{ kind: "age", years: 1 }])).toEqual([
+      "1 Jahr dabei: Das Konto ist mindestens 1 Jahr alt.",
+    ]);
+    setLocale("en", { persist: false });
+    expect(badges(all)).toEqual([
+      "Operator: Runs this instance.",
+      "Server owner: Owner of this server.",
+      "2-year account: The account is at least 2 years old.",
+    ]);
+    expect(
+      renderToStaticMarkup(
+        <ProfileCardView
+          id="u1"
+          person={{ name: "Ada", avatar_url: null }}
+          badges={[]}
+        />,
+      ),
+    ).not.toContain("profile-badges");
   });
 
   it("leaves unset parts out and falls back to the banner color", () => {

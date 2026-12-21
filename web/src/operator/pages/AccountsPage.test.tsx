@@ -38,6 +38,7 @@ vi.mock("../queries.ts", () => ({
     return { refetch: vi.fn(), ...fixture.result };
   },
   useOperatorOverview: () => ({ data: fixture.overview }),
+  useOperatorAction: () => ({ isPending: false, mutate: vi.fn() }),
   useOperatorRefresh: () => vi.fn(),
 }));
 vi.mock("../../components/ui/ChipGroup.tsx", () => ({

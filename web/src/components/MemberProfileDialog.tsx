@@ -1,3 +1,4 @@
+import { serverNow } from "../api/client.ts";
 import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
@@ -15,6 +16,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { useMemberMessages } from "../messages/useMemberMessages.ts";
+import { badgesOf } from "../profile/badges.ts";
 import { useUserProfile } from "../profile/queries.ts";
 import { can } from "../servers/permissions.ts";
 import { rolesOf } from "../servers/roles.ts";
@@ -95,14 +97,20 @@ export function MemberProfileDialog({
       : undefined;
   const self = member?.user_id === me;
   const sessionUser = useSession((s) => s.user);
+  const operator = useSession((s) => s.operator);
   // Your own card comes from the session, which every save updates at once.
-  const { data } = useUserProfile(memberId, Boolean(member) && !self);
+  // Only an operator reads it, for whether they show the badge (GEL-106).
+  const { data } = useUserProfile(
+    memberId,
+    Boolean(member) && (!self || operator),
+  );
   const card = data?.id === memberId ? data : undefined;
   const person: CardPerson | null = member
     ? self && sessionUser
       ? sessionUser
       : withCard(member, card, member.user_id)
     : null;
+  const created = (self ? sessionUser : card)?.created_at;
   // As the viewer sees them here: by their nickname for them (GEL-313),
   // else theirs in the server (GEL-91); the card names the account too.
   const shown = showPerson({
@@ -135,6 +143,15 @@ export function MemberProfileDialog({
               server,
             )}
             presence={presence}
+            badges={badgesOf(
+              {
+                created_at: created,
+                operator: card?.operator,
+                owner: member.role === "owner",
+                deactivated: person.deactivated,
+              },
+              serverNow(),
+            )}
           />
           <dl className="member-profile__details">
             <div>
@@ -158,10 +175,7 @@ export function MemberProfileDialog({
                 </dd>
               </div>
             ) : null}
-            <ProfileDate
-              label={t("profile.created")}
-              at={(self ? sessionUser : card)?.created_at}
-            />
+            <ProfileDate label={t("profile.created")} at={created} />
             <ProfileDate
               label={t("profile.friendsSince")}
               at={card?.friends_since}

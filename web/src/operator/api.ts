@@ -49,8 +49,8 @@ export function searchOf(
 export const getOverview = (signal?: AbortSignal) =>
   api<OperatorOverview>("/operator", { signal });
 
-/** Whether this operator gets a mail per new report. */
-export const updatePreferences = (input: OperatorPreferences) =>
+/** Changes the preferences named, and answers with all of them. */
+export const updatePreferences = (input: Partial<OperatorPreferences>) =>
   api<OperatorPreferences>("/operator/preferences", {
     method: "PATCH",
     body: input,

@@ -72,6 +72,9 @@ export type PublicProfile = ProfileCard & {
   friends_since?: string | null;
   mutual_servers?: SharedList<MutualServer>;
   mutual_friends?: SharedList<FriendPerson>;
+  /** An instance operator who shows it (GEL-106). Absent from a v0.28
+   * server (remove in v0.30). */
+  operator?: boolean;
 };
 
 /** What a profile lists of the viewer's own (GEL-102): the first entries by

@@ -65,6 +65,7 @@ const overview: OperatorOverview = {
   open_reports: 1,
   open_feedback: 0,
   report_mail: true,
+  profile_badge: false,
   warnings: [],
 };
 
