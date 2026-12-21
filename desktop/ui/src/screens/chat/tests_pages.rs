@@ -358,6 +358,60 @@ fn a_sent_request_message_counts_down_at_once() {
     harness.get_by_label(full);
 }
 
+/// GEL-318: one's own request takes text alone, so the composer has no GIF
+/// button where an accepted DM has one; after the request's last message
+/// the composer says to wait and takes nothing.
+#[test]
+fn a_request_composer_offers_text_alone_and_waits_after_the_last_message() {
+    use crate::app::testkit::{launcher_with, wait_until_idle};
+    for (n, request) in [
+        None,
+        Some(json!({"incoming": false, "remaining": 1})),
+        Some(json!({"incoming": false, "remaining": 0})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let _config = TempConfig::new(&format!("dm-request-text-only-{n}"));
+        let mut dm = json!({
+            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "peer": {"id": "00000000-0000-4000-8000-00000000007c", "name": "Jonas", "avatar_url": null},
+        });
+        if let Some(request) = &request {
+            dm["request"] = request.clone();
+        }
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/gifs") => Some(Reply::json(json!({"enabled": true, "provider": "klipy"}))),
+            ("GET", "/dms") => Some(Reply::json(json!([dm.clone()]))),
+            ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::json(dm.clone())),
+            _ => dms(method, path),
+        });
+        let client = gelabber_client::Client::new(&api.origin).expect("client");
+        let state = client.clone();
+        let mut harness = launcher_with(&api, client, &format!("/d/{DM}"));
+        wait_for(&mut harness, "the GIF status", |_| {
+            state.with_state(|s| s.gifs.is_some())
+        });
+        wait_until_idle(&mut harness);
+        let field = harness.query_by_label_contains("Nachricht an").is_some();
+        let gif = harness.query_by_label("GIF senden").is_some();
+        match n {
+            0 => assert!(field && gif, "an accepted DM: field {field}, GIF {gif}"),
+            1 => {
+                harness.get_by_label(
+                    "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+                );
+                assert!(field && !gif, "a request: field {field}, GIF {gif}");
+            }
+            _ => {
+                let waits = "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+                assert_eq!(harness.query_all_by_label(waits).count(), 1, "said once");
+                assert!(!field && !gif, "full: field {field}, GIF {gif}");
+            }
+        }
+    }
+}
+
 /// A send into the user's message request whose answer was lost goes
 /// again with its nonce; the server answers with the message it saved and
 /// counted once, and the DM's note says what it counted (#563, GEL-97).

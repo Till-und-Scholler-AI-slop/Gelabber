@@ -80,7 +80,11 @@ pub(crate) fn second_line(dm: &DirectMessage, reader: &Reader, preview: bool) ->
 
 /// The excerpt as plain text with mentions as `@Name`, as a reply's header
 /// reads it; where it has no text, what the message is.
-fn message_text(dm: &DirectMessage, last: &LastMessage, reader: &Reader) -> Option<String> {
+pub(crate) fn message_text(
+    dm: &DirectMessage,
+    last: &LastMessage,
+    reader: &Reader,
+) -> Option<String> {
     let excerpt = last.excerpt.as_str();
     let text = match last.kind {
         LastMessageKind::System => excerpt.to_owned(),

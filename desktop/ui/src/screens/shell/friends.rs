@@ -23,6 +23,8 @@ use uuid::Uuid;
 /// The page body's width (`.friends-page__body`).
 const MEASURE: f32 = 640.0;
 const ROW: f32 = 56.0;
+/// From one line of a row to the next.
+const LINE: f32 = 19.0;
 /// The list is read again this often while it is on screen: online dots
 /// come with the list, not live.
 const REFRESH: Duration = Duration::from_secs(60);
@@ -155,6 +157,9 @@ pub(crate) struct RowPerson<'a> {
     pub avatar_url: Option<&'a str>,
     /// The line under the name ("@lena · Online").
     pub under: Option<&'a str>,
+    /// A third line, under `under`: a request's time and servers (GEL-318).
+    /// The row grows by a line.
+    pub note: Option<&'a str>,
 }
 
 /// The row of a person the friends list carries, under their username.
@@ -175,6 +180,7 @@ fn friend_row(
         name: &person.name,
         avatar_url: person.avatar_url.as_deref(),
         under: Some(&under),
+        note: None,
     };
     person_row(ui, app, &person, presence, buttons, width)
 }
@@ -191,7 +197,13 @@ pub(crate) fn person_row(
 ) -> Option<usize> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+    let details: Vec<&str> = [person.under, person.note].into_iter().flatten().collect();
+    let height = if person.note.is_some() {
+        ROW + LINE
+    } else {
+        ROW
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let avatar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 18.0), Vec2::splat(36.0));
     Avatar::new(person.name)
         .image(person.avatar_url, app.images)
@@ -217,16 +229,17 @@ pub(crate) fn person_row(
         c.text,
         right - left,
     );
-    match person.under {
-        Some(under) => {
-            let detail = line(ui, under, text::META, c.muted, right - left);
-            paint_mid(ui.painter(), &name, left, rect.center().y - 9.0);
-            paint_mid(ui.painter(), &detail, left, rect.center().y + 10.0);
-            let at = Rect::from_min_size(pos2(left, rect.center().y + 1.0), detail.size());
-            let read = ui.interact(at, ui.scope_id().with(("under", under)), Sense::hover());
-            crate::widgets::announce(&read, egui::Role::Label, under);
-        }
-        None => paint_mid(ui.painter(), &name, left, rect.center().y),
+    // The name, and each line under it a line further down: together
+    // centred on the row.
+    let name_y = rect.center().y - 9.0 * details.len() as f32;
+    paint_mid(ui.painter(), &name, left, name_y);
+    for (i, under) in details.into_iter().enumerate() {
+        let y = name_y + LINE * (i + 1) as f32;
+        let detail = line(ui, under, text::META, c.muted, right - left);
+        paint_mid(ui.painter(), &detail, left, y);
+        let at = Rect::from_min_size(pos2(left, y - 9.0), detail.size());
+        let read = ui.interact(at, ui.scope_id().with(("under", under)), Sense::hover());
+        crate::widgets::announce(&read, egui::Role::Label, under);
     }
     hairline_h(ui.painter(), &theme, rect.x_range(), rect.bottom() - 0.5);
     clicked
@@ -535,6 +548,7 @@ pub fn requests_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let c = theme.c;
     ui.painter().rect_filled(rect, 0.0, c.bg);
     refresh(ui, "dm_requests", || app.client.load_dm_requests());
+    open_accepted(ui, app);
     controls::header(ui, rect, t::requests_title(), None);
     let (list, op) = app
         .client
@@ -585,17 +599,86 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
             .ghost()
             .disabled(pending_op(app, &format!("dm_decline:{}", dm.id))),
     ];
+    let (text, meta) = request_lines(app, dm);
     let person = RowPerson {
         name: dm.peer.shown_name(),
         avatar_url: dm.peer.avatar_url.as_deref(),
-        under: None,
+        under: text.as_deref().or(meta.as_deref()),
+        note: text.as_ref().and(meta.as_deref()),
     };
     match person_row(ui, app, &person, None, buttons, width) {
         Some(0) => app.nav.navigate(&format!("/d/{}", dm.id)),
-        Some(1) => app.client.accept_dm_request(dm.id),
-        Some(2) => app.client.decline_dm_request(dm.id),
+        Some(1) => {
+            app.client.accept_dm_request(dm.id);
+            ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<Vec<Uuid>>(accepting_id())
+                    .push(dm.id)
+            });
+        }
+        Some(2) => app.client.decline_dm_request(dm.id, false),
         _ => {}
     }
+}
+
+/// What a request's row says under the name (GEL-318): the start of its
+/// first message, and the time of that message with the servers both are
+/// on. From a v0.27 server neither (remove in v0.29).
+fn request_lines(app: &AppCtx, dm: &DirectMessage) -> (Option<String>, Option<String>) {
+    let first = dm.first_message.as_ref();
+    let text = first.and_then(|first| {
+        let (me, channels) = app.client.with_state(|s| {
+            let me = s.me().map(|u| (u.id, u.name.clone()));
+            (
+                me.unwrap_or_default(),
+                crate::screens::chat::mentions::known_channels(s),
+            )
+        });
+        let reader = super::dm_sidebar::Reader {
+            id: me.0,
+            name: &me.1,
+            channels: &channels,
+        };
+        super::dm_sidebar::message_text(dm, first, &reader)
+    });
+    let now = app.client.http().server_now();
+    let when =
+        first.map(|first| crate::screens::chat::time::format_list_time(first.created_at, now));
+    let names: Vec<&str> = dm.shared_servers.iter().map(|s| s.name.as_str()).collect();
+    let via = (!names.is_empty())
+        .then(|| t::requests_via(&names, dm.shared_server_count.unwrap_or(names.len())));
+    let meta = [when, via]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    (text, Some(meta).filter(|m| !m.is_empty()))
+}
+
+/// The requests accepted from the list (GEL-318): each opens once the
+/// server took the answer; one that failed stays in the list.
+fn accepting_id() -> Id {
+    Id::unique("gelabber-requests-accepting")
+}
+
+/// Opens the conversation of a request accepted from the list.
+fn open_accepted(ui: &Ui, app: &mut AppCtx) {
+    let mut accepting: Vec<Uuid> = ui.data(|d| d.get_temp(accepting_id())).unwrap_or_default();
+    if accepting.is_empty() {
+        return;
+    }
+    accepting.retain(|id| {
+        let key = format!("dm_accept:{id}");
+        match app.client.with_state(|s| s.op(&key).cloned()) {
+            Some(OpState::Pending) => true,
+            Some(OpState::Done) => {
+                app.client.clear_op(key);
+                app.nav.navigate(&format!("/d/{id}"));
+                false
+            }
+            _ => false,
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(accepting_id(), accepting));
 }
 
 /// The bar instead of the composer while the peer's request waits
@@ -650,7 +733,7 @@ pub fn incoming_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessag
         app.client.accept_dm_request(dm.id);
     }
     if child.put(d, decline).clicked() {
-        app.client.decline_dm_request(dm.id);
+        app.client.decline_dm_request(dm.id, true);
         app.nav.navigate("/d/requests");
     }
     if child.put(b, block).clicked() {
@@ -658,14 +741,12 @@ pub fn incoming_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessag
     }
 }
 
-/// The note above the composer while the user's own request waits.
+/// The note above the composer while the user's own request may take
+/// more messages. After the last one the composer itself says to wait
+/// (GEL-318).
 pub fn outgoing_note(dm: &DirectMessage) -> Option<String> {
-    let request = dm.request.filter(|r| !r.incoming)?;
-    Some(if request.remaining > 0 {
-        t::bar_outgoing(dm.peer.shown_name(), request.remaining)
-    } else {
-        t::bar_outgoing_full(dm.peer.shown_name())
-    })
+    let request = dm.request.filter(|r| !r.incoming && r.remaining > 0)?;
+    Some(t::bar_outgoing(dm.peer.shown_name(), request.remaining))
 }
 
 /// The incoming-request bar's height.
@@ -847,5 +928,129 @@ mod tests {
             &mut h,
             "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
         );
+    }
+
+    const REQUEST: &str = "00000000-0000-4000-8000-0000000000d2";
+
+    /// Mara's request to Lena, as `GET /dms/requests` lists it: her first
+    /// message at `at`, on four servers with Lena.
+    fn request_from_mara(at: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
+        serde_json::json!({
+            "id": REQUEST, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "peer": {"id": "00000000-0000-4000-8000-00000000007d", "name": "Mara",
+                     "avatar_url": null},
+            "request": {"incoming": true, "remaining": 1},
+            "first_message": {
+                "id": "00000000-0000-4000-8000-000000000301",
+                "author_id": "00000000-0000-4000-8000-00000000007d",
+                "excerpt": "Hallo **Lena**, kennst du mich noch?",
+                "kind": "text",
+                "created_at": at.to_rfc3339(),
+            },
+            "shared_servers": [
+                {"id": "00000000-0000-4000-8000-0000000005a1", "name": "Atelier"},
+                {"id": "00000000-0000-4000-8000-0000000005a2", "name": "Club"},
+            ],
+            "shared_server_count": 4,
+        })
+    }
+
+    /// The requests page with Mara's request; the API answers accepting it
+    /// with `accept`.
+    fn requests_page(config: &str, at: &str, accept: Reply) -> (TempConfig, Page) {
+        requests_page_at(config, at, accept, chrono::Utc::now())
+    }
+
+    /// [`requests_page`] with Mara's first message written at `first`.
+    fn requests_page_at(
+        config: &str,
+        at: &str,
+        accept: Reply,
+        first: chrono::DateTime<chrono::Utc>,
+    ) -> (TempConfig, Page) {
+        let config = TempConfig::new(config);
+        let accept = Mutex::new(Some(accept));
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms/requests") => {
+                Some(Reply::json(serde_json::json!([request_from_mara(first)])))
+            }
+            ("GET", p) if p == format!("/dms/{REQUEST}") => {
+                Some(Reply::json(request_from_mara(first)))
+            }
+            ("GET", p) if p == format!("/channels/{REQUEST}/messages") => Some(Reply::json(
+                serde_json::json!({"messages": [], "has_more": false}),
+            )),
+            ("POST", p) if p == format!("/dms/{REQUEST}/accept") => accept.lock().take(),
+            ("POST", p) if p == format!("/dms/{REQUEST}/decline") => {
+                Some(Reply::status(204, serde_json::Value::Null))
+            }
+            _ => crate::app::testkit::workspace(method, path),
+        });
+        let mut h = launcher(&api, at);
+        wait_until_idle(&mut h);
+        (config, h)
+    }
+
+    /// GEL-318: a request says what there is to decide on: the start of the
+    /// first message, its time and the servers both are on.
+    #[test]
+    fn a_request_shows_its_first_message_time_and_shared_servers() {
+        let at = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let (_config, mut h) = requests_page_at(
+            "requests-row",
+            "/d/requests",
+            Reply::error(500, "internal"),
+            at,
+        );
+        wait_for_label(&mut h, "Hallo Lena, kennst du mich noch?");
+        let when = crate::screens::chat::time::format_list_time(at, chrono::Utc::now());
+        h.get_by_label(&format!("{when} · über Atelier, Club und 2 weitere"));
+    }
+
+    /// GEL-318: when accepting failed, the list stays.
+    #[test]
+    fn a_failed_accept_stays_in_the_list() {
+        let (_config, mut h) = requests_page(
+            "requests-accept-fails",
+            "/d/requests",
+            Reply::error(500, "internal"),
+        );
+        click_role(&mut h, Role::Button, "Annehmen");
+        wait_for(&mut h, "the failure's toast", |h| {
+            h.query_by_label_contains("Das hat nicht geklappt.")
+                .is_some()
+        });
+        // The error's toast stays on screen: the page does not go idle.
+        h.run_steps(10);
+        assert_eq!(
+            h.state_mut().app().expect("app").nav().route().path(),
+            "/d/requests"
+        );
+    }
+
+    /// GEL-318: "Annehmen" in the list opens the conversation once the
+    /// server took it.
+    #[test]
+    fn accepting_from_the_list_opens_the_conversation() {
+        let mut accepted = request_from_mara(chrono::Utc::now());
+        accepted.as_object_mut().expect("dm").remove("request");
+        let (_config, mut h) =
+            requests_page("requests-accept", "/d/requests", Reply::json(accepted));
+        click_role(&mut h, Role::Button, "Annehmen");
+        crate::app::testkit::wait_for_path(&mut h, &format!("/d/{REQUEST}"));
+    }
+
+    /// GEL-318: "Ablehnen" in the opened request goes back to the list and
+    /// says it went through.
+    #[test]
+    fn declining_in_the_conversation_returns_to_the_list() {
+        let (_config, mut h) = requests_page(
+            "requests-decline",
+            &format!("/d/{REQUEST}"),
+            Reply::error(500, "internal"),
+        );
+        click_role(&mut h, Role::Button, "Ablehnen");
+        crate::app::testkit::wait_for_path(&mut h, "/d/requests");
+        wait_for_label(&mut h, "Anfrage abgelehnt.");
     }
 }

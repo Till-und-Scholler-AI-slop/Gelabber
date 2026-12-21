@@ -60,7 +60,7 @@ impl Client {
 
     /// [`Self::run`] whose `apply` may return a notice, shown once the
     /// operation went through (a confirmation with "Rückgängig").
-    fn run_then<T, F, A>(&self, op: String, work: F, apply: A)
+    pub(crate) fn run_then<T, F, A>(&self, op: String, work: F, apply: A)
     where
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,

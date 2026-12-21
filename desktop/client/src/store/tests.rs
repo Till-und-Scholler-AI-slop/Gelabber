@@ -1780,6 +1780,9 @@ fn the_rail_shows_unread_dms_newest_first() {
         last_message: None,
         pinned_at: None,
         closed_at: None,
+        first_message: None,
+        shared_servers: Vec::new(),
+        shared_server_count: None,
     };
     let mut s = State {
         dms: (1..=7).map(dm).collect(),
