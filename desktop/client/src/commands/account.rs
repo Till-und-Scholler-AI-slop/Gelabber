@@ -1,6 +1,6 @@
 use super::{SettingTarget, record_locale};
 use crate::Client;
-use crate::http::ApiError;
+use crate::http::{ApiError, Download};
 use crate::models::{
     AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions, Gif,
     ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
@@ -447,7 +447,9 @@ impl Client {
         self.write(|s| s.ops.insert("export_download".into(), OpState::Pending));
         let this = self.clone();
         self.spawn(async move {
-            let result = http.download_to(EXPORT_DOWNLOAD_PATH, &target).await;
+            let result = http
+                .download_to(EXPORT_DOWNLOAD_PATH, &target, Download::Archive, |_| {})
+                .await;
             this.write(|s| s.ops.remove("export_download"));
             done(result.map(drop));
         });

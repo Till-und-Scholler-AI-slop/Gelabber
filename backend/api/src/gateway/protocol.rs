@@ -289,7 +289,7 @@ pub enum SigKind {
     /// wants to.
     Seat,
     /// What limits the user's Live changed (GEL-226); without `r` nothing
-    /// does. Only for those in the channel. Clients before v0.26 skip it.
+    /// does. Only for those in the channel.
     Q,
 }
 
@@ -379,9 +379,8 @@ pub struct VoiceEntry {
     /// it. Absent for a seat an API before v0.15 wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
-    /// Occupant publishes a camera (GEL-165). Sent as `false` too: a v0.25
-    /// client keeps what it knew when a row does not say.
-    #[serde(default)]
+    /// Occupant publishes a camera (GEL-165).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub v: bool,
     /// Muted by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -788,9 +787,8 @@ pub enum ServerFrame {
         /// whose socket comes back after an upgrade learns of it (GEL-283).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<String>,
-        /// Takes preview images of Lives (GEL-222). Clients offer them only
-        /// where it is set: a v0.25 server has no route for them
-        /// (remove in v0.27).
+        /// Takes preview images of Lives (GEL-222). Always set: v0.26 clients
+        /// offer them only where it is (remove in v0.28).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         lp: bool,
     },
@@ -2094,11 +2092,7 @@ mod tests {
         assert!(json.contains(r#""m":true"#));
         assert!(json.contains(r#""s":true"#));
         assert!(!json.contains(r#""d""#));
-        // Said even when off: a v0.25 client keeps what it knew without it.
-        assert!(json.contains(r#""v":false"#));
-        // Likewise the calls, with nobody in one: without them a v0.25
-        // client offers no status.
-        assert!(json.contains(r#""calls":[]"#));
+        assert!(!json.contains(r#""v""#));
         assert!(!json.contains("\"n\""));
     }
 
@@ -2138,7 +2132,7 @@ mod tests {
         );
         assert_eq!(
             snap,
-            serde_json::json!({"op": "sig", "t": "r", "s": s, "snap": [{"u": u, "c": c, "v": false}]})
+            serde_json::json!({"op": "sig", "t": "r", "s": s, "snap": [{"u": u, "c": c}]})
         );
         let status = |text: Option<&str>| {
             json(ServerFrame::from(VoiceStatus {

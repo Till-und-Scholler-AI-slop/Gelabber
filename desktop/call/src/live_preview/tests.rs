@@ -95,17 +95,16 @@ fn refused(status: u16, retry_after: Option<f64>) -> Result<(), ApiError> {
 }
 
 const ON: bool = true;
-const OFFERED: bool = true;
 
 /// The sender of a Live about to start, showing source 1.
-fn live(on: bool, offered: bool) -> (LivePreview, Fake) {
+fn live(on: bool) -> (LivePreview, Fake) {
     let preview = LivePreview::default();
     let fake = Fake {
         start: Instant::now(),
         log: Arc::default(),
         answered: Arc::default(),
     };
-    preview.follow(on, offered);
+    preview.follow(on);
     assert_eq!(preview.new_source(), 1);
     tokio::spawn(run(preview.own.subscribe(), fake.clone()));
     (preview, fake)
@@ -117,7 +116,7 @@ async fn seconds(n: u64) {
 
 #[tokio::test(start_paused = true)]
 async fn a_picture_goes_out_with_the_live_and_every_minute() {
-    let (preview, fake) = live(ON, OFFERED);
+    let (preview, fake) = live(ON);
     seconds(5).await;
     assert_eq!(fake.asked(), [], "not before the server knows the Live");
     preview.announce(LOUNGE);
@@ -130,27 +129,25 @@ async fn a_picture_goes_out_with_the_live_and_every_minute() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn nothing_goes_out_with_the_switch_off_or_to_a_server_without_pictures() {
-    for (on, offered) in [(!ON, OFFERED), (ON, !OFFERED)] {
-        let (preview, fake) = live(on, offered);
-        preview.announce(LOUNGE);
-        preview.new_source();
-        seconds(300).await;
-        assert_eq!(fake.asked(), []);
-        assert_eq!(fake.log.lock().frames, 0);
-    }
+async fn nothing_goes_out_with_the_switch_off() {
+    let (preview, fake) = live(!ON);
+    preview.announce(LOUNGE);
+    preview.new_source();
+    seconds(300).await;
+    assert_eq!(fake.asked(), []);
+    assert_eq!(fake.log.lock().frames, 0);
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_switch_takes_effect_during_the_live() {
-    let (preview, fake) = live(!ON, OFFERED);
+    let (preview, fake) = live(!ON);
     preview.announce(LOUNGE);
     seconds(10).await;
-    preview.follow(ON, OFFERED);
+    preview.follow(ON);
     seconds(20).await;
     assert_eq!(fake.asked(), [(10, Put(1))]);
     fake.answer([refused(500, None)]);
-    preview.follow(!ON, OFFERED);
+    preview.follow(!ON);
     seconds(300).await;
     assert_eq!(fake.asked(), [(30, Delete), (35, Delete)]);
 }
@@ -159,11 +156,11 @@ async fn the_switch_takes_effect_during_the_live() {
 /// it is the last word.
 #[tokio::test(start_paused = true)]
 async fn the_removal_comes_after_a_picture_on_its_way() {
-    let (preview, fake) = live(ON, OFFERED);
+    let (preview, fake) = live(ON);
     fake.log.lock().slow = true;
     preview.announce(LOUNGE);
     seconds(1).await;
-    preview.follow(!ON, OFFERED);
+    preview.follow(!ON);
     seconds(3).await;
     assert_eq!(fake.asked(), [(0, Put(1))]);
     fake.log.lock().slow = false;
@@ -176,7 +173,7 @@ async fn the_removal_comes_after_a_picture_on_its_way() {
 
 #[tokio::test(start_paused = true)]
 async fn another_source_is_shown_at_once() {
-    let (preview, fake) = live(ON, OFFERED);
+    let (preview, fake) = live(ON);
     preview.announce(LOUNGE);
     seconds(20).await;
     preview.new_source();
@@ -188,7 +185,7 @@ async fn another_source_is_shown_at_once() {
 /// one right away.
 #[tokio::test(start_paused = true)]
 async fn the_old_source_does_not_stay_while_the_new_one_has_to_wait() {
-    let (preview, fake) = live(ON, OFFERED);
+    let (preview, fake) = live(ON);
     preview.announce(LOUNGE);
     seconds(4).await;
     fake.answer([refused(429, Some(6.0))]);
@@ -207,7 +204,7 @@ async fn the_old_source_does_not_stay_while_the_new_one_has_to_wait() {
 /// the next minute's.
 #[tokio::test(start_paused = true)]
 async fn a_refused_picture_is_tried_again_shortly() {
-    let (preview, fake) = live(ON, OFFERED);
+    let (preview, fake) = live(ON);
     fake.answer((0..6).map(|_| refused(403, None)));
     preview.announce(LOUNGE);
     seconds(66).await;
@@ -218,7 +215,7 @@ async fn a_refused_picture_is_tried_again_shortly() {
 /// After a reconnect the server knows neither the Live nor its picture.
 #[tokio::test(start_paused = true)]
 async fn a_live_announced_again_gets_a_new_picture() {
-    let (preview, fake) = live(ON, OFFERED);
+    let (preview, fake) = live(ON);
     preview.announce(LOUNGE);
     seconds(10).await;
     preview.announce(LOUNGE);

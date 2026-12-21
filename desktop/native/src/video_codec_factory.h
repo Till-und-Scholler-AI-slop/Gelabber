@@ -14,6 +14,9 @@ namespace gelabber
 {
 	std::unique_ptr<webrtc::VideoEncoderFactory> CreateVideoEncoderFactory();
 	std::unique_ptr<webrtc::VideoDecoderFactory> CreateVideoDecoderFactory();
+	// The same decoders for a file's video (gm_video_decoder), which put out
+	// every picture: one that piles up behind a slow receiver waits for it.
+	std::unique_ptr<webrtc::VideoDecoderFactory> CreateFileVideoDecoderFactory();
 
 	// Whether the encoders created from now on, by every encoder factory,
 	// leave out the hardware ones; see gm_set_software_video_encoding.

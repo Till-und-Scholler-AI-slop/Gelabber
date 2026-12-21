@@ -39,6 +39,7 @@ client dropped its Tauri code.
 | `core/tests/screen_capture.rs` | Screen capture through the portal, H264, mediasoup, native decode, and the screen as the web client shares it: VP8 in two simulcast layers (`GELABBER_TEST_SCREEN=1`); on Windows the primary monitor through Windows.Graphics.Capture as VP8 in two layers (`GELABBER_TEST_SCREEN_MONITOR=1`) |
 | `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout, the microphone's sound as a voice message's recorder gets it (`GELABBER_TEST_AUDIO=1`) |
 | `core/tests/opus.rs` | The Opus encoder and decoder of voice messages; needs no device |
+| `core/tests/video_decoder.rs` | A video file's VP8, VP9, AV1 and H264 with B-frames decoded outside any call: a picture per unit in display order, the units' timestamps, the sink's limits, a broken unit, a dropped decoder; on the fixtures `core/tests/fixtures/video/make.sh` writes (H264 where the system decodes it, a must with `GELABBER_EXPECT_H264=1`) |
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |

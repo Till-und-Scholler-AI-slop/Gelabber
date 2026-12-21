@@ -25,14 +25,21 @@ pub mod logic;
 #[cfg(feature = "media")]
 mod media;
 mod mic_clips;
+mod mp4_rotation;
 mod ogg_opus;
+mod pictures;
 mod playback;
+mod posters;
 pub mod ptt;
 mod recorder;
 mod socket;
 mod sounds;
 mod speakers;
 mod synth;
+mod video;
+mod video_file;
+#[cfg(test)]
+mod video_tests;
 mod voice_message;
 mod waveform;
 
@@ -52,6 +59,7 @@ pub use mic_clips::{MAX_LENGTH as MAX_MIC_CLIP, MicClips};
 pub use playback::{Playback, PlaybackPhase};
 pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
 pub use sounds::{SoundGroup, SoundGroups};
+pub use video::{Poster, Unplayable, VIDEO_SPEEDS, VideoPhase, VideoPlayback};
 pub use voice_message::in_call;
 
 /// Where a call stands, as the call bar shows it.
@@ -1625,7 +1633,8 @@ impl Call {
             return;
         };
         let player = self.inner.voice_messages.player();
-        player.play(id, self.clip_output(), Box::new(move |_| Ok(file)));
+        let load = playback::Load::Audio(Box::new(move |_| Ok(file)));
+        player.play(id, self.clip_output(), load);
     }
 
     /// Goes to `millis` of one of [`MicTest::clips`], as
@@ -1636,7 +1645,8 @@ impl Call {
         };
         let output = self.clip_output();
         let player = self.inner.voice_messages.player();
-        player.seek(id, millis, None, output, Box::new(move |_| Ok(file)));
+        let load = playback::Load::Audio(Box::new(move |_| Ok(file)));
+        player.seek(id, millis, None, output, load);
     }
 
     fn clip_output(&self) -> playback::Output {
@@ -2214,7 +2224,6 @@ impl Call {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
-            GatewayEvent::LivePreviews(_) => return self.follow_live_preview(),
             _ => {}
         }
         #[cfg(feature = "media")]
@@ -2223,8 +2232,7 @@ impl Call {
 
     fn follow_live_preview(&self) {
         let on = self.inner.settings.read().live_preview;
-        let offered = self.inner.client.with_state(|s| s.live_previews_offered());
-        self.inner.live_preview.follow(on, offered);
+        self.inner.live_preview.follow(on);
     }
 
     /// A moderator took the call's seat (`vr`, GEL-145), or the server moved

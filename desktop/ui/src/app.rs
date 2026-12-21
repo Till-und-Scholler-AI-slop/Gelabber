@@ -117,6 +117,11 @@ impl GelabberApp {
             // A video's own window keeps up while the main one is hidden.
             screens::voice::window::wake(&repaint_ctx);
         }));
+        // Files fetched to open or play are this run's only (GEL-271).
+        if let Some(folder) = crate::platform::paths::media_dir() {
+            client.media().set_folder(folder);
+            client.media().clear();
+        }
         let images = Images::new(client.clone());
         let mut session = Session::new();
         session.check(&client);

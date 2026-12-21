@@ -59,7 +59,6 @@ import type { LiveSeat } from "../voice/voiceStore.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
 import { LiveQuality } from "../voice/LiveQuality.tsx";
 import { LiveSending } from "../voice/PictureStats.tsx";
-import { useLivePreviewSupport } from "../voice/livePreviewSupport.ts";
 import { switchLiveSource } from "../voice/liveSource.ts";
 import { micLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
@@ -815,11 +814,9 @@ export function KeepSharpSwitch({
  * Live before they join. */
 function PreviewSwitch({ role }: { role: "menuitemcheckbox" | "switch" }) {
   const t = useT(voice);
-  const supported = useLivePreviewSupport((s) => s.supported);
   const on = useMediaSettings((s) => s.livePreview);
   const patch = useMediaSettings((s) => s.patch);
   const hintId = useId();
-  if (!supported) return null;
   return (
     <button
       type="button"

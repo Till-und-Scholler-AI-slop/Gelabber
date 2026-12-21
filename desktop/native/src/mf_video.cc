@@ -1356,12 +1356,15 @@ namespace gelabber
 			{
 				LONGLONG time = 0;
 				sample->GetSampleTime(&time);
-				while (!pending.empty() && pending.front().time < time)
-					pending.pop_front();
-				if (pending.empty() || pending.front().time != time || !callback)
+				// Frames come out in display order, each with its input's time:
+				// with B-frames (a file's H264) an earlier input still comes
+				// after this one, and stays.
+				const auto entry = std::find_if(
+				  pending.begin(), pending.end(), [time](const Pending& entry) { return entry.time == time; });
+				if (entry == pending.end() || !callback)
 					return;
-				const Pending meta = pending.front();
-				pending.pop_front();
+				const Pending meta = *entry;
+				pending.erase(entry);
 				sinceOutput = 0;
 
 				winrt::com_ptr<IMFMediaBuffer> buffer;

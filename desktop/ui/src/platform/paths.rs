@@ -41,6 +41,30 @@ pub(super) fn base_dir() -> Option<PathBuf> {
     }
 }
 
+/// The folder of attachments fetched to open or play (GEL-271,
+/// `gelabber_client::MediaCache`): the app's cache folder, which only this
+/// user reads (`%LOCALAPPDATA%` on Windows, `Library/Caches` on macOS,
+/// `$XDG_CACHE_HOME` or `~/.cache` else); with `GELABBER_CONFIG_DIR` and in
+/// tests, in the config directory.
+pub fn media_dir() -> Option<PathBuf> {
+    let configured = std::env::var_os("GELABBER_CONFIG_DIR").is_some_and(|d| !d.is_empty());
+    if configured || cfg!(test) {
+        return config_dir().map(|dir| dir.join("media"));
+    }
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let base = if cfg!(windows) {
+        var("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| PathBuf::from(h).join("Library/Caches"))
+    } else {
+        var("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".cache")))
+    };
+    base.map(|base| base.join(IDENTIFIER).join("media"))
+}
+
 /// A file in the config directory.
 pub fn file(name: &str) -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(name))

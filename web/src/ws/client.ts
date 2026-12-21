@@ -22,7 +22,6 @@ import {
   topicKey,
 } from "./protocol.ts";
 import { reportServerVersion } from "../serverVersion.ts";
-import { reportLivePreviews } from "../voice/livePreviewSupport.ts";
 
 /**
  * `limited`: the server closed a socket because the account has too many
@@ -655,7 +654,6 @@ export class Gateway {
         return;
       case "ok": {
         reportServerVersion(frame.v);
-        reportLivePreviews(frame.lp);
         const key = topicKey(frame);
         const current = this.gaps.get(key) ?? this.cursors.get(key);
         if (frame.ep && current && frame.ep !== current.ep) {

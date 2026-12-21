@@ -52,9 +52,6 @@ pub struct Status {
     pub enabled: bool,
     /// The caller's entries with an operator reply they have not seen.
     pub unread: i64,
-    /// Always `true`: v0.25 clients offer a call's diagnostics (GEL-190)
-    /// only where they read it. remove in v0.27.
-    pub diagnostics: bool,
 }
 
 /// `GET /api/feedback/status`: whether feedback is on, and the unread
@@ -67,7 +64,6 @@ async fn status(
         return Ok(Json(Status {
             enabled: false,
             unread: 0,
-            diagnostics: true,
         }));
     }
     let unread: i64 = sqlx::query_scalar(
@@ -79,7 +75,6 @@ async fn status(
     Ok(Json(Status {
         enabled: true,
         unread,
-        diagnostics: true,
     }))
 }
 

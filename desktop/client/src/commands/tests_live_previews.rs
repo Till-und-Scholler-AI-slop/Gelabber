@@ -22,7 +22,6 @@ fn client(answer: fn(&str) -> (&'static str, String), since: u64) -> (Client, Se
     let client = Client::new(&url).unwrap();
     signed_in(&client, LOUNGE);
     may_join(&client, &["join_voice"]);
-    client.on_gateway(GatewayEvent::LivePreviews(true));
     roster(&client, serde_json::json!([live(ADA, LOUNGE, since)]));
     (client, seen)
 }
@@ -142,8 +141,8 @@ fn a_picture_goes_with_its_live() {
     }
 }
 
-/// Only who may join hears of a picture, and only for someone else's Live
-/// on a server that takes them: nothing else asks.
+/// Only who may join hears of a picture, and only for someone else's Live:
+/// nothing else asks.
 #[test]
 fn nothing_is_asked_for_that_may_not_be_seen() {
     let (client, seen) = client(picture, 100);
@@ -161,15 +160,9 @@ fn nothing_is_asked_for_that_may_not_be_seen() {
     none(CLOSED, BEN);
     may_join(&client, &[]);
     none(LOUNGE, ADA);
-    may_join(&client, &["join_voice"]);
-    client.on_gateway(GatewayEvent::LivePreviews(false));
-    none(LOUNGE, ADA);
     assert_eq!(asked(&seen), 0);
-
-    client.on_gateway(GatewayEvent::LivePreviews(true));
+    may_join(&client, &["join_voice"]);
     wait("the picture", || shown(&client).is_some());
-    client.on_gateway(GatewayEvent::LivePreviews(false));
-    assert_eq!(shown(&client), None);
 }
 
 /// The answers here are given by hand, to come when they should.

@@ -420,6 +420,8 @@ pub enum Download {
     Text,
     /// Any attachment saved to disk.
     File,
+    /// The data export, streamed to disk ([`Http::download_to`]): no cap.
+    Archive,
 }
 
 impl Download {
@@ -430,8 +432,33 @@ impl Download {
             // The largest attachment any server allows (GEL-614).
             Self::File => crate::AttachmentLimits::FILE_CEILING as usize,
             Self::Text => 100 * 1024,
+            Self::Archive => usize::MAX,
         }
     }
+}
+
+/// How far a download to disk is: the bytes written, and how many there
+/// are where the server said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+impl Progress {
+    /// The share written, 0 to 100; `None` without a known total.
+    pub fn percent(self) -> Option<u8> {
+        let total = self.total.filter(|&t| t > 0)?;
+        Some((self.done.min(total) * 100 / total) as u8)
+    }
+}
+
+/// The start of a resource ([`Http::first_bytes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub bytes: Vec<u8>,
+    /// How long the whole resource is.
+    pub length: u64,
 }
 
 #[derive(Clone)]
@@ -1142,16 +1169,70 @@ impl Http {
         Ok(bytes)
     }
 
-    /// Streams a resource of the own origin (the data export) into the
-    /// file at `path`, without a cap and without holding it in memory, as
-    /// [`Self::bytes`] would. A redirect to the object store is followed.
-    /// The bytes go to `<path>.part` first and replace `path` only when
-    /// complete, so a failed download leaves no half file and keeps one
-    /// that was there. Returns the number of bytes written.
+    /// The first `max` bytes of a resource of the own origin, such as the
+    /// start of a video for its first picture, asked for with a range
+    /// request, which a redirect to the object store keeps. A server that
+    /// answers with the whole resource is read no further than `max`.
+    pub async fn first_bytes(&self, path: &str, max: u64) -> Result<Start, ApiError> {
+        let url = self.url(path);
+        let cookies = self.cookies_for(&url, None);
+        let last = max.saturating_sub(1);
+        let mut req = self
+            .client
+            .get(url)
+            .header(header::RANGE, format!("bytes=0-{last}"))
+            .timeout(DOWNLOAD_TOTAL);
+        if let Some(cookies) = &cookies {
+            req = req.header(header::COOKIE, cookies.as_str());
+        }
+        let mut res = tokio::time::timeout(DOWNLOAD_IDLE, req.send())
+            .await
+            .map_err(ApiError::timeout)?
+            .map_err(ApiError::from_reqwest)?;
+        let status = res.status();
+        // "bytes 0-1023/4096" of a part, else the length of the whole.
+        let whole = match status {
+            StatusCode::PARTIAL_CONTENT => res
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.rsplit_once('/'))
+                .and_then(|(_, total)| total.trim().parse().ok()),
+            _ => res.content_length(),
+        };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = next_chunk(&mut res).await? {
+            let room = usize::try_from(max).unwrap_or(usize::MAX) - bytes.len();
+            bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            if bytes.len() as u64 >= max {
+                break;
+            }
+        }
+        if !status.is_success() {
+            let error = self.refused(envelope(status, &bytes, None));
+            if error.is_unauthenticated() {
+                self.report_unauthenticated(session_in(cookies.as_deref()));
+            }
+            return Err(error);
+        }
+        let length = whole.unwrap_or(bytes.len() as u64).max(bytes.len() as u64);
+        Ok(Start { bytes, length })
+    }
+
+    /// Streams a resource of the own origin (the data export, an
+    /// attachment) into the file `target`, at most `kind`'s cap, without
+    /// holding it in memory as [`Self::bytes`] would; `progress` hears of
+    /// each piece written. A redirect to the object store is followed. The
+    /// bytes go to a hidden partial file next to `target` first and replace
+    /// `target` only when complete, so a failed or dropped download leaves
+    /// no half file and keeps one that was there. Returns the number of
+    /// bytes written.
     pub async fn download_to(
         &self,
         path: &str,
         target: &std::path::Path,
+        kind: Download,
+        mut progress: impl FnMut(Progress),
     ) -> Result<u64, DownloadError> {
         use tokio::io::AsyncWriteExt;
 
@@ -1160,7 +1241,7 @@ impl Http {
         let mut req = self
             .client
             .get(url)
-            // Large archives: no limit on the whole, only on silence.
+            // Large files: no limit on the whole, only on silence.
             .timeout(DOWNLOAD_TOTAL);
         if let Some(cookies) = &cookies {
             req = req.header(header::COOKIE, cookies.as_str());
@@ -1183,28 +1264,31 @@ impl Http {
             }
             return Err(error.into());
         }
-        let mut part = target.as_os_str().to_owned();
-        part.push(".part");
-        let part = std::path::PathBuf::from(part);
+        let max = kind.max_bytes() as u64;
+        let too_large =
+            || DownloadError::Api(ApiError::Decode(texts::error_too_large(max as usize)));
+        let total = res.content_length();
+        if total.is_some_and(|n| n > max) {
+            return Err(too_large());
+        }
         let io = |e: std::io::Error| DownloadError::File(e.to_string());
-        let written = async {
-            let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
-            let mut written = 0u64;
-            while let Some(chunk) = next_chunk(&mut res).await? {
-                file.write_all(&chunk).await.map_err(io)?;
-                written += chunk.len() as u64;
+        let part = Partial::next_to(target);
+        let mut file = tokio::fs::File::create(&part.0).await.map_err(io)?;
+        let mut done = 0u64;
+        while let Some(chunk) = next_chunk(&mut res).await? {
+            done += chunk.len() as u64;
+            if done > max {
+                return Err(too_large());
             }
-            file.flush().await.map_err(io)?;
-            file.sync_all().await.map_err(io)?;
-            drop(file);
-            tokio::fs::rename(&part, target).await.map_err(io)?;
-            Ok(written)
+            file.write_all(&chunk).await.map_err(io)?;
+            progress(Progress { done, total });
         }
-        .await;
-        if written.is_err() {
-            let _ = tokio::fs::remove_file(&part).await;
-        }
-        written
+        file.flush().await.map_err(io)?;
+        file.sync_all().await.map_err(io)?;
+        drop(file);
+        tokio::fs::rename(&part.0, target).await.map_err(io)?;
+        part.kept();
+        Ok(done)
     }
 
     /// Any successful body with a `csrf_token` string replaces the token
@@ -1270,6 +1354,34 @@ pub enum DownloadError {
     Api(#[from] ApiError),
     #[error("{0}")]
     File(String),
+}
+
+/// The partial file of a [`Http::download_to`], removed when dropped before
+/// it became the target: on an error and when the download's future is
+/// dropped. Hidden (a leading dot) and numbered, so two downloads to one
+/// target never share one.
+struct Partial(std::path::PathBuf);
+
+impl Partial {
+    fn next_to(target: &std::path::Path) -> Self {
+        static PARTIALS: AtomicUsize = AtomicUsize::new(0);
+        let n = PARTIALS.fetch_add(1, Ordering::Relaxed);
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        Self(target.with_file_name(format!(".{name}.{}-{n}.part", std::process::id())))
+    }
+
+    /// Renamed to the target: nothing left to remove.
+    fn kept(mut self) {
+        self.0 = std::path::PathBuf::new();
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
 }
 
 /// [`Http::download_to`] and [`Http::bytes`]: the whole may take long, a
@@ -2121,14 +2233,19 @@ mod tests {
         let http = Http::new(&base).unwrap();
         http.restore_session_cookie("tok");
         let written = runtime
-            .block_on(http.download_to("/api/me/export/download", &target))
+            .block_on(http.download_to(
+                "/api/me/export/download",
+                &target,
+                Download::Archive,
+                |_| {},
+            ))
             .unwrap();
         assert_eq!(written, size as u64);
         assert_eq!(std::fs::metadata(&target).unwrap().len(), size as u64);
         assert!(seen.lock()[0].contains("gelabber_session=tok"));
         let gone = dir.join("gone.zip");
         let error = runtime
-            .block_on(http.download_to("/api/elsewhere", &gone))
+            .block_on(http.download_to("/api/elsewhere", &gone, Download::Archive, |_| {}))
             .unwrap_err();
         let DownloadError::Api(error) = error else {
             panic!("{error:?}");
@@ -2142,10 +2259,102 @@ mod tests {
         assert_eq!(leftovers.len(), 1, "{leftovers:?}");
         // A folder that is not there fails on this side, not the server's.
         let error = runtime
-            .block_on(http.download_to("/api/me/export/download", &dir.join("no/such.zip")))
+            .block_on(http.download_to(
+                "/api/me/export/download",
+                &dir.join("no/such.zip"),
+                Download::Archive,
+                |_| {},
+            ))
             .unwrap_err();
         assert!(matches!(error, DownloadError::File(_)), "{error:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An attachment streams to disk with how far it is, the share known
+    /// from the answer's length; one longer than `Download::File` allows is
+    /// refused before a byte is written.
+    #[test]
+    fn an_attachment_streams_to_disk_with_its_progress() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let size = 300_000;
+        let too_large = Download::File.max_bytes() + 1;
+        let (base, _) = serve(move |head| {
+            if head.starts_with("GET /api/attachments/clip ") {
+                ok_body(size)
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {too_large}\r\nConnection: close\r\n\r\n"
+                )
+                .into_bytes()
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("gelabber-download-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let http = Http::new(&base).unwrap();
+        let target = dir.join("clip.mp4");
+        let mut heard = Vec::new();
+        let written = runtime
+            .block_on(
+                http.download_to("/api/attachments/clip", &target, Download::File, |p| {
+                    heard.push(p)
+                }),
+            )
+            .unwrap();
+        assert_eq!(written, size as u64);
+        assert_eq!(std::fs::metadata(&target).unwrap().len(), size as u64);
+        let last = heard.last().copied().unwrap();
+        assert_eq!(last.done, size as u64);
+        assert_eq!(last.percent(), Some(100));
+        assert!(heard.iter().all(|p| p.total == Some(size as u64)));
+        assert!(heard.windows(2).all(|w| w[0].done < w[1].done));
+        let big = dir.join("big.mkv");
+        let error = runtime
+            .block_on(
+                http.download_to("/api/attachments/big", &big, Download::File, |_| {
+                    panic!("nothing is written")
+                }),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error, DownloadError::Api(ApiError::Decode(_))),
+            "{error:?}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("clip.mp4")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A video's first picture needs only its start: a range is asked for,
+    /// and the whole length comes from the part's `Content-Range`, or from
+    /// a server that sends the whole, which is read only as far as asked.
+    #[test]
+    fn the_start_of_an_attachment_comes_with_the_whole_length() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = serve(|head| {
+            if head.starts_with("GET /api/attachments/part ") {
+                let mut out = b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/5000\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".to_vec();
+                out.extend_from_slice(&[7; 100]);
+                out
+            } else {
+                ok_body(300_000)
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        http.restore_session_cookie("tok");
+        let part = runtime
+            .block_on(http.first_bytes("/api/attachments/part", 100))
+            .unwrap();
+        assert_eq!((part.bytes, part.length), (vec![7; 100], 5000));
+        let head = seen.lock()[0].to_ascii_lowercase();
+        assert!(head.contains("range: bytes=0-99\r\n"), "{head}");
+        assert!(head.contains("gelabber_session=tok"), "{head}");
+        let whole = runtime
+            .block_on(http.first_bytes("/api/attachments/whole", 1000))
+            .unwrap();
+        assert_eq!((whole.bytes.len(), whole.length), (1000, 300_000));
     }
 
     #[test]

@@ -11,7 +11,6 @@ import {
   useLiveVolumes,
 } from "./liveVolume.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
-import { reportLivePreviews } from "./livePreviewSupport.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 
 class Sentinel extends EventTarget {
@@ -450,7 +449,6 @@ describe("zooming into a watched Live", () => {
 
 describe("the own Live with a preview image (GEL-222)", () => {
   afterEach(() => {
-    reportLivePreviews(undefined);
     resetMediaSettingsForTests();
     stopDrawing();
   });
@@ -462,8 +460,6 @@ describe("the own Live with a preview image (GEL-222)", () => {
     const screen = await render(
       <VoiceTile stream={stream} label="Mia" own screen />,
     );
-    expect(notice().query()).toBeNull();
-    reportLivePreviews(true);
     await expect.element(notice()).toBeVisible();
     useMediaSettings.getState().patch({ livePreview: false });
     await expect.element(notice()).not.toBeInTheDocument();

@@ -27,7 +27,6 @@ import { Streams } from "../pages/CommunityOverview.tsx";
 import type { Permission, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "./LiveHint.tsx";
 import { onLivePreviewFrame } from "./livePreviews.ts";
-import { reportLivePreviews } from "./livePreviewSupport.ts";
 import { applyVoiceSig, resetVoiceRoster } from "./roster.ts";
 
 const member = (user_id: string, name: string) => ({
@@ -87,13 +86,11 @@ beforeEach(() => {
       : new Response(pictures.get(current));
   });
   useSession.setState({ user: { id: "lena", name: "Lena" } as never });
-  reportLivePreviews(true);
   applyVoiceSig({ op: "sig", t: "j", s: "s1", c: "sofa", u: "jonas" });
   sig("p");
 });
 afterEach(() => {
   resetVoiceRoster();
-  reportLivePreviews(undefined);
   useSession.setState({ user: null });
   vi.restoreAllMocks();
 });
@@ -194,13 +191,6 @@ describe("at the Live badge of the channel list", () => {
 
   it.each([
     ["who may not join", () => row({ permissions: [] })],
-    [
-      "on a server that has none",
-      () => {
-        reportLivePreviews(undefined);
-        return row({});
-      },
-    ],
     [
       "for the own Live",
       () => {

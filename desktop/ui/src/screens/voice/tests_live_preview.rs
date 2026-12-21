@@ -13,7 +13,6 @@ use super::go_live::{
 };
 use crate::app::testkit::{FakeApi, HOME, LENA, Reply, click, wait_for, wait_until_idle};
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::settings::prefs;
 use crate::setup::Launcher;
 
 const BLUE: [u8; 3] = [0, 0, 255];
@@ -43,7 +42,7 @@ struct Server {
     green: Arc<AtomicBool>,
 }
 
-fn server(offers: bool) -> Server {
+fn server() -> Server {
     let status = Arc::new(AtomicU16::new(200));
     let green = Arc::new(AtomicBool::new(false));
     let (now, newer) = (status.clone(), green.clone());
@@ -66,9 +65,6 @@ fn server(offers: bool) -> Server {
             })
         },
     );
-    if offers {
-        api.gateway.offer_live_previews();
-    }
     Server { api, status, green }
 }
 
@@ -127,7 +123,7 @@ fn card_of_jonas(h: &Harness<'_, Launcher>) -> bool {
 #[test]
 fn the_overview_shows_the_newest_picture_of_a_live() {
     let _config = TempConfig::new("live-preview-overview");
-    let server = server(true);
+    let server = server();
     let (mut h, _call) = open(&server.api, JONAS, true);
     go(&mut h, &format!("/s/{HOME}"));
     assert!(card_of_jonas(&h));
@@ -154,7 +150,7 @@ fn the_overview_shows_the_newest_picture_of_a_live() {
 #[test]
 fn the_live_mark_in_the_channel_list_shows_the_picture() {
     let _config = TempConfig::new("live-preview-list");
-    let server = server(true);
+    let server = server();
     let (mut h, _call) = open(&server.api, JONAS, true);
     h.set_size(egui::vec2(1600.0, 800.0));
     wait_for_pixels(&mut h, "the pill's picture", BLUE, &PILL);
@@ -182,7 +178,7 @@ fn the_live_mark_in_the_channel_list_shows_the_picture() {
 #[test]
 fn a_live_without_a_picture_keeps_the_avatar_and_the_tooltip() {
     let _config = TempConfig::new("live-preview-none");
-    let server = server(true);
+    let server = server();
     server.status.store(404, Ordering::SeqCst);
     let (mut h, _call) = open(&server.api, JONAS, true);
     go(&mut h, &format!("/s/{HOME}"));
@@ -193,31 +189,12 @@ fn a_live_without_a_picture_keeps_the_avatar_and_the_tooltip() {
     assert_eq!(server.asked(), 1);
 }
 
-/// A server that does not offer it (v0.25) is not asked, and who is live
-/// there gets no switch and no "Vorschau sichtbar".
-#[test]
-fn without_the_servers_word_there_are_no_pictures_and_no_switch() {
-    let _config = TempConfig::new("live-preview-not-offered");
-    let server = server(false);
-    let (mut h, call) = open(&server.api, JONAS, true);
-    prefs::update(&h.ctx, |p| p.live_preview = true);
-    go(&mut h, &format!("/s/{HOME}"));
-    assert!(card_of_jonas(&h));
-    assert_eq!(server.asked(), 0);
-    call.set_state(in_lounge(false));
-    click(&mut h, GO_LIVE);
-    wait_for(&mut h, "the menu", |h| {
-        h.query_by_label("Text scharf halten").is_some()
-    });
-    assert!(h.query_by_label(SWITCH).is_none());
-}
-
 /// The switch lies in the menu before and during the own Live, off until
 /// someone asks for it; the call follows it, and the own tile says so.
 #[test]
 fn who_goes_live_chooses_whether_members_see_a_picture() {
     let _config = TempConfig::new("live-preview-switch");
-    let server = server(true);
+    let server = server();
     let (mut h, call) = open(&server.api, LENA, true);
     call.set_state(in_lounge(false));
     click(&mut h, GO_LIVE);

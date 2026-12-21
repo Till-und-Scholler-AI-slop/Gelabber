@@ -28,6 +28,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 import { LiveMenuItems, VoiceControls } from "../components/VoiceControls.tsx";
 import { VoiceSessionControls } from "../components/VoiceSessionControls.tsx";
+import { voice } from "../i18n/catalogs/voice.ts";
 import {
   canChooseSpeaker,
   canPlaceVoices,
@@ -159,7 +160,9 @@ describe("capture controls", () => {
     for (const label of ["Kamera", "Live gehen"])
       expect(control(html, label)).toContain('aria-pressed="false"');
     expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
-    expect(html + menu()).not.toMatch(/Go Live|Teilen|teilen|Bildschirm/);
+    // The preview's hint says what members see, not what the Live is called.
+    const named = menu().replace(voice.de["live.previewHint"], "");
+    expect(html + named).not.toMatch(/Go Live|Teilen|teilen|Bildschirm/);
   });
 
   it("without go_live the Live entry is dimmed and says why", async () => {

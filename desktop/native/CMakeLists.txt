@@ -160,7 +160,7 @@ target_include_directories(rnnoise
 target_compile_options(rnnoise PRIVATE -w)
 
 add_library(gelabber_media SHARED src/gelabber_media.cc src/capture_dsp.cc src/camera_source.cc
-  src/video_codec_factory.cc)
+  src/video_codec_factory.cc src/file_video_decoder.cc)
 target_include_directories(gelabber_media
   PUBLIC include
   PRIVATE ${mediasoupclient_SOURCE_DIR}/include)

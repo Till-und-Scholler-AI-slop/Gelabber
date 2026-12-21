@@ -269,6 +269,7 @@ impl Toasts {
                 Notice::Info(text) => self.notify(text),
                 Notice::Failed(text) => self.error(text),
                 Notice::Saved(path) => self.saved(path),
+                Notice::Open(path) => crate::platform::open_file(ctx, &path),
             }
         }
     }

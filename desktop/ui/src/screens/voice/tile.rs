@@ -1498,11 +1498,7 @@ pub fn picture(
             }
         }
         // Who has not joined sees a picture of it (GEL-222).
-        if pic.own
-            && !float
-            && prefs::get(ui.ctx()).live_preview
-            && app.client.with_state(|s| s.live_previews_offered())
-        {
+        if pic.own && !float && prefs::get(ui.ctx()).live_preview {
             let words = texts::live_preview_visible();
             tag(ui, Icon::Eye, c.text, words, words);
         }
