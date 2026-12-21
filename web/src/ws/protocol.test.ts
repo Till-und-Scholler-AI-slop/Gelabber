@@ -176,6 +176,8 @@ describe("ws protocol", () => {
       { op: "fr" },
       { op: "mr" },
       { op: "bl" },
+      // The viewer's nicknames changed (GEL-313).
+      { op: "nn" },
       // A scheduled message was added, sent or failed (GEL-96).
       { op: "sc" },
       { op: "nf", front: ["ch"], native: true },

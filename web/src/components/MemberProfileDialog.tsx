@@ -2,6 +2,8 @@ import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
 import { FriendButton } from "../friends/FriendButton.tsx";
+import { NicknameActions } from "../people/NicknameActions.tsx";
+import { useNicknames } from "../people/nicknames.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
@@ -53,6 +55,8 @@ export function MemberProfileDialog({
     Boolean(room && s.live[server.id]?.[room.channelId]?.[memberId ?? ""]),
   );
   const blocked = useBlockedIds().has(memberId ?? "");
+  // The viewer's nickname for them (GEL-313).
+  const nickname = useNicknames().get(memberId ?? "");
   // Whose volume you can set: someone you are in a voice room with.
   const myRoom = useVoice((s) =>
     s.status === "joined" && s.serverId === server.id ? s.channelId : null,
@@ -121,14 +125,18 @@ export function MemberProfileDialog({
         self
           ? t("profile.own")
           : t("profile.title", {
-              name: member?.name ?? t("profile.someone"),
+              name: nickname ?? member?.name ?? t("profile.someone"),
             })
       }
       onClose={close}
     >
       {member && person ? (
         <div className="member-profile">
-          <ProfileCardView person={person} presence={presence} />
+          <ProfileCardView
+            person={person}
+            nickname={self ? undefined : nickname}
+            presence={presence}
+          />
           <dl className="member-profile__details">
             <div>
               <dt>{t("profile.server")}</dt>
@@ -214,10 +222,17 @@ export function MemberProfileDialog({
                 {t("profile.messages", { name: member.name })}
               </Button>
             ) : null}
-            {self ? null : <FriendButton userId={member.user_id} />}
             {self ? null : (
               <>
-                <BlockButton userId={member.user_id} name={member.name} />
+                <FriendButton
+                  userId={member.user_id}
+                  name={nickname ?? member.name}
+                />
+                <NicknameActions userId={member.user_id} name={member.name} />
+                <BlockButton
+                  userId={member.user_id}
+                  name={nickname ?? member.name}
+                />
                 <ReportButton userId={member.user_id} name={member.name} />
               </>
             )}

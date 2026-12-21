@@ -256,6 +256,11 @@ export type AccountFrame =
       op: "bl";
     }
   | {
+      /** The signed-in user's nicknames changed (GEL-313): fetch them
+       * again. */
+      op: "nn";
+    }
+  | {
       /** The account's scheduled messages changed (GEL-96): fetch them
        * again. */
       op: "sc";
@@ -419,6 +424,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||
+    op === "nn" ||
     op === "sc" ||
     op === "bm" ||
     op === "nf" ||

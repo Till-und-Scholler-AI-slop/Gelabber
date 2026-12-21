@@ -17,6 +17,7 @@ import {
 import type { Reply } from "../messages/types.ts";
 import { useMentions } from "./mentionContext.ts";
 import { RoleMention } from "./RoleMention.tsx";
+import { PersonButton } from "../people/PersonButton.tsx";
 
 /** What the server stored for a message: `@everyone` / `@here` without
  * the right (or over the limit) went out as plain text, and so did a role
@@ -90,10 +91,21 @@ export function mentionRenderer(
       part.type === "mention"
         ? part.userId === me && (!ping || ping.everyone || mentionsMe)
         : !!ping?.everyone || mentionsMe;
+    const name = part.type === "mention" ? names.get(part.userId) : undefined;
     const label =
       part.type === "mention"
-        ? `@${names.get(part.userId) ?? translate(chat, "mention.unknown")}`
+        ? `@${name ?? translate(chat, "mention.unknown")}`
         : `@${part.type}`;
+    // A click opens their profile, a right click their menu (GEL-313).
+    if (part.type === "mention" && name !== undefined && interactive)
+      return (
+        <PersonButton
+          person={{ id: part.userId, name }}
+          className={`lr-mention ${own ? "is-me" : ""}`}
+        >
+          {label}
+        </PersonButton>
+      );
     return (
       <span
         className={`lr-mention ${own ? "is-me" : ""}`}

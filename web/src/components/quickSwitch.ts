@@ -10,6 +10,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { presenceOf, type PresenceMap } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { personName } from "./personName.ts";
+import { displayName } from "../people/displayName.ts";
 
 export type SwitchTarget =
   | { kind: "server"; serverId: string }
@@ -30,6 +31,9 @@ export type SwitchEntry = {
   avatar?: string | null;
   /** A direct message's other person, for their presence. */
   peerId?: string;
+  /** Found by this name too: the peer's account name where `label` is the
+   * viewer's nickname for them (GEL-313). */
+  alias?: string;
 };
 
 const NO_BADGE: Badge = { count: 0, dot: false };
@@ -47,6 +51,7 @@ export function switchEntries({
   badges,
   current,
   unread,
+  nicknames = new Map(),
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
@@ -56,6 +61,9 @@ export function switchEntries({
   current: string | undefined;
   /** Something to mark read. */
   unread: boolean;
+  /** The viewer's nicknames, by user id: a conversation is named by its
+   * peer's. */
+  nicknames?: ReadonlyMap<string, string>;
 }): SwitchEntry[] {
   const entries: SwitchEntry[] = [];
   if (unread)
@@ -72,7 +80,8 @@ export function switchEntries({
     entries.push({
       id: `dm:${dm.id}`,
       kind: "dm",
-      label: personName(dm.peer),
+      label: displayName(dm.peer, nicknames),
+      alias: personName(dm.peer),
       detail: translate(shell, "switcher.dmDetail"),
       target: { kind: "dm", channelId: dm.id },
       badge: badges.get(dm.id) ?? NO_BADGE,
@@ -171,8 +180,12 @@ export function rankEntries<Entry extends SwitchEntry>(
 ): Entry[] {
   return entries
     .flatMap((entry, index) => {
-      const score = matchScore(query, entry.label);
-      return score === null ? [] : [{ entry, score, index }];
+      const scores = [entry.label, entry.alias ?? ""].flatMap((label) => {
+        const score = label ? matchScore(query, label) : null;
+        return score === null ? [] : [score];
+      });
+      if (scores.length === 0) return [];
+      return [{ entry, score: Math.max(...scores), index }];
     })
     .sort(
       (a, b) =>

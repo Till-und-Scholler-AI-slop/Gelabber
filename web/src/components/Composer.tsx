@@ -25,6 +25,11 @@ import {
   useReplyTarget,
 } from "../messages/replyTarget.ts";
 import { useChatDraft } from "../messages/drafts.ts";
+import {
+  takeMention,
+  useMentionRequest,
+  type MentionRequest,
+} from "../people/requests.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import {
@@ -708,6 +713,24 @@ export function Composer({
       input?.setSelectionRange(start + text.length, start + text.length);
     });
   };
+
+  // "Erwähnen" in a person's menu (GEL-313): `@name ` at the caret, sent
+  // as a mention of that person even where two share the name.
+  const takeRequest = useEffectEvent((request: MentionRequest) => {
+    takeMention();
+    const { id, name } = request.person;
+    suggestions.remember(name, id);
+    insertText((before) =>
+      before === "" || /\s$/.test(before) ? `@${name} ` : ` @${name} `,
+    );
+  });
+  useEffect(
+    () =>
+      useMentionRequest.subscribe(({ request }) => {
+        if (request?.channelId === channelId) takeRequest(request);
+      }),
+    [channelId],
+  );
 
   const pasteToFile = () => {
     if (longPaste === null) return;

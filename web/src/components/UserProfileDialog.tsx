@@ -2,6 +2,8 @@ import { useSession } from "../auth/store.ts";
 import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { FriendButton } from "../friends/FriendButton.tsx";
+import { NicknameActions } from "../people/NicknameActions.tsx";
+import { useNicknames } from "../people/nicknames.ts";
 import { useUserProfile } from "../profile/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -40,24 +42,32 @@ export function UserProfileDialog({
     useCallServers(open && !blocked ? userId : null),
     userId,
   );
+  // The viewer's nickname for them (GEL-313).
+  const nickname = useNicknames().get(userId);
+  const shown = self ? person.name : (nickname ?? person.name);
   const t = useT(members);
   const tc = useT(common);
   return (
     <Modal
       open={open}
-      title={t("profile.title", { name: person.name })}
+      title={t("profile.title", { name: shown })}
       onClose={onClose}
     >
       <div className="member-profile">
-        <ProfileCardView person={person} presence={presence} />
+        <ProfileCardView
+          person={person}
+          nickname={self ? undefined : nickname}
+          presence={presence}
+        />
         {place ? (
           <ProfilePlace userId={userId} place={place} named onLeave={onClose} />
         ) : null}
         <div className="member-profile__actions">
-          <FriendButton userId={userId} />
           {self ? null : (
             <>
-              <BlockButton userId={userId} name={person.name} />
+              <FriendButton userId={userId} name={shown} />
+              <NicknameActions userId={userId} name={person.name} />
+              <BlockButton userId={userId} name={shown} />
               <ReportButton userId={userId} name={person.name} />
             </>
           )}

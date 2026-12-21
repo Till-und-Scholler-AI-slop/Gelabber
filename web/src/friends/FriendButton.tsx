@@ -1,42 +1,93 @@
 // A profile card's friend button (#563): add, the request already sent,
 // accept theirs, or "Befreundet". None for someone the user blocks
 // (GEL-316): the block ended any friendship and lifting it does not bring
-// one back.
+// one back. "Befreundet" and "Anfrage gesendet" open a menu that ends the
+// friendship or withdraws the request (GEL-313).
+
+import { useRef, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useBlockedIds } from "../blocks/queries.ts";
+import { RowMenu } from "../components/RowMenu.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
+import { people } from "../i18n/catalogs/people.ts";
 import {
+  confirmRemoveFriend,
   relationTo,
   useAcceptFriend,
   useFriends,
+  useRemoveFriend,
   useSendFriendRequest,
+  useWithdrawFriend,
 } from "./queries.ts";
 
-export function FriendButton({ userId }: { userId: string }) {
+export function FriendButton({
+  userId,
+  name,
+}: {
+  userId: string;
+  /** As the viewer sees it, for the removal's question. */
+  name: string;
+}) {
   const t = useT(friendsCatalog);
   const me = useUserId();
   const { data } = useFriends();
   const send = useSendFriendRequest();
   const accept = useAcceptFriend();
+  const withdraw = useWithdrawFriend();
+  const remove = useRemoveFriend();
   const blocked = useBlockedIds().has(userId);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState(false);
   const relation = relationTo(data, me, userId);
   if (blocked || relation === undefined || relation === "self") return null;
-  const busy = send.isPending || accept.isPending;
+  const busy =
+    send.isPending ||
+    accept.isPending ||
+    withdraw.isPending ||
+    remove.isPending;
   switch (relation) {
     case "friend":
-      return (
-        <Button size="sm" variant="ghost" disabled>
-          {t("card.friends")}
-        </Button>
-      );
     case "outgoing":
       return (
-        <Button size="sm" variant="ghost" disabled>
-          {t("card.pending")}
-        </Button>
+        <>
+          <Button
+            ref={anchor}
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            onClick={() => setMenu((open) => !open)}
+          >
+            {t(relation === "friend" ? "card.friends" : "card.pending")}
+          </Button>
+          <RowMenu
+            open={menu}
+            onClose={() => setMenu(false)}
+            anchor={anchor}
+            label={translate(people, "friend.menuLabel", { name })}
+            entries={[
+              relation === "friend"
+                ? {
+                    kind: "item",
+                    label: translate(people, "menu.removeFriend"),
+                    danger: true,
+                    onSelect: () =>
+                      void confirmRemoveFriend(name).then((ok) => {
+                        if (ok) remove.mutate(userId);
+                      }),
+                  }
+                : {
+                    kind: "item",
+                    label: translate(people, "menu.withdraw"),
+                    onSelect: () => withdraw.mutate(userId),
+                  },
+            ]}
+          />
+        </>
       );
     case "incoming":
       return (

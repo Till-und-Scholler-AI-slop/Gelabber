@@ -17,6 +17,7 @@ import { useDirectoryStatus } from "../discover/queries.ts";
 import { findCachedDm, useDms, useOpenDm } from "../dms/queries.ts";
 import { REQUEST_MESSAGE_LIMIT } from "../dms/types.ts";
 import { useFriends } from "../friends/queries.ts";
+import { useNicknames } from "../people/nicknames.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -99,6 +100,7 @@ function NewMessageBody({
     else openDm.mutate(person.id, { onSuccess: (dm) => go(dm.id) });
   };
 
+  const nicknames = useNicknames();
   // Not before everyone is known: a second person may have the name.
   const known = !loading && !friendsPending && !dmsPending;
   const writeToNamed = useEffectEvent(() => {
@@ -118,10 +120,10 @@ function NewMessageBody({
         query={query}
         onQuery={setQuery}
         busy={openDm.isPending}
-        options={filterCandidates(people, query).map((person) => ({
+        options={filterCandidates(people, query, nicknames).map((person) => ({
           id: person.id,
           value: person,
-          label: person.name,
+          label: nicknames.get(person.id) ?? person.name,
           detail: person.dmId
             ? t("newMessage.continue")
             : person.friend

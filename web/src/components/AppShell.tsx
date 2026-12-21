@@ -16,6 +16,9 @@ import { BookmarkDialogs } from "../bookmarks/BookmarkDialogs.tsx";
 import { useBookmarksBridge } from "../bookmarks/queries.ts";
 import { useReminderNoticeBridge } from "../bookmarks/reminderNotices.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
+import { useNicknamesBridge } from "../people/nicknames.ts";
+import { NicknameHost } from "../people/NicknameDialog.tsx";
+import { ModerationHost } from "./MemberActions.tsx";
 import { useRequestNoticeBridge } from "../friends/notices.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { NoticeBanner } from "../notice/NoticeBanner.tsx";
@@ -78,6 +81,7 @@ function AuthenticatedRealtime() {
   useFriendsBridge();
   useRequestNoticeBridge();
   useBlocksBridge();
+  useNicknamesBridge();
   useScheduledBridge();
   useBookmarksBridge();
   useReminderNoticeBridge();
@@ -183,6 +187,8 @@ export function AppShell() {
       ) : null}
       {user ? <InvitePromptHost /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
+      {user ? <NicknameHost key={`nickname-${user.id}`} /> : null}
+      {user ? <ModerationHost key={`moderation-${user.id}`} /> : null}
       {user ? <ForwardHost key={`forward-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
       {user ? <ScheduledDialog key={`scheduled-${user.id}`} /> : null}

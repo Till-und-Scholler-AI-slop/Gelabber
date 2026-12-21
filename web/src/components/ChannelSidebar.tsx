@@ -60,6 +60,7 @@ import { copyLink } from "./copyLink.ts";
 import { rowBell } from "./notificationActions.ts";
 import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
+import { useDisplayName } from "../people/nicknames.ts";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import {
   HOVER_ACTIONS,
@@ -1146,6 +1147,8 @@ export function ParticipantRowView({
   });
   const menu = useRowMenu();
   if (!offer && menu.open) menu.close();
+  // The viewer's nickname for them, if any (GEL-313).
+  const shown = useDisplayName();
   const roving = useRovingRow(true, stop, true);
   const openProfile = () => onOpenProfile(member.user_id);
   const person = live
@@ -1178,7 +1181,9 @@ export function ParticipantRowView({
         url={member.avatar_url}
         className={speaking ? "is-speaking" : ""}
       />
-      <span className="sidebar-participant-name">{member.name}</span>
+      <span className="sidebar-participant-name">
+        {shown({ id: member.user_id, name: member.name })}
+      </span>
       {/* The avatar ring alone is colour: the bars say it in shape, and
           in words for screen readers. A speaker icon would read as "in
           the channel", as in the member list. */}

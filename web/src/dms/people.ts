@@ -74,15 +74,21 @@ export function dmCandidates(
   return [...recent, ...rest];
 }
 
-/** The candidates whose name matches, best match first. */
+/** The candidates whose name, or the viewer's nickname for them
+ * (GEL-313), matches, best match first. */
 export function filterCandidates(
   candidates: readonly DmCandidate[],
   query: string,
+  nicknames: ReadonlyMap<string, string> = new Map(),
 ): DmCandidate[] {
   return candidates
     .flatMap((person, index) => {
-      const score = matchScore(query, person.name);
-      return score === null ? [] : [{ person, score, index }];
+      const scores = [person.name, nicknames.get(person.id)].flatMap((name) => {
+        const score = name === undefined ? null : matchScore(query, name);
+        return score === null ? [] : [score];
+      });
+      if (scores.length === 0) return [];
+      return [{ person, score: Math.max(...scores), index }];
     })
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map(({ person }) => person);

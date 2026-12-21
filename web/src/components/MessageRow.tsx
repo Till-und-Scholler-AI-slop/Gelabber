@@ -131,6 +131,8 @@ import {
   JumpTo,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
+import { useDisplayName } from "../people/nicknames.ts";
+import { PersonButton } from "../people/PersonButton.tsx";
 import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
@@ -312,7 +314,10 @@ function MessageRowContent({
   const id = useId();
   const whoId = `${id}who`;
   const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
+  // What goes out (a forward, a report) keeps the account's name; what
+  // the viewer reads shows their nickname for the author (GEL-313).
   const authorName = personName(message.author);
+  const shownAuthor = useDisplayName()(message.author);
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -668,7 +673,8 @@ function MessageRowContent({
         onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
           if (
             !ownTarget(event) ||
-            (event.target as Element).closest("textarea, input")
+            // A held finger on a person opens their menu (GEL-313).
+            (event.target as Element).closest("textarea, input, [data-person]")
           )
             return;
           const touch = {
@@ -814,7 +820,7 @@ function MessageRowContent({
       open={menu !== null}
       onClose={() => setMenu(null)}
       anchor={menu === "row" ? rowRef : moreButton}
-      author={authorName}
+      author={shownAuthor}
       actions={menuActions}
       link={menuOn.link}
       image={menuPicture && imageActions(lightboxImage(menuPicture))}
@@ -922,7 +928,7 @@ function MessageRowContent({
         </span>
         <div className="min-w-0 flex-1">
           <span id={whoId} className="sr-only">
-            {authorName}, {when}
+            {shownAuthor}, {when}
           </span>
           {poll ??
             (message.content && !linkOnly ? (
@@ -980,13 +986,22 @@ function MessageRowContent({
       {...menuHandlers}
     >
       {savedMark}
-      <Avatar name={message.author.name} url={message.author.avatar_url} />
+      <PersonButton
+        person={message.author}
+        known={message.author}
+        picture
+        className="lr-message-avatar"
+      >
+        <Avatar name={message.author.name} url={message.author.avatar_url} />
+      </PersonButton>
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}
         {forward ? <ForwardHeader forward={forward} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
-            <RoleName color={authorColor}>{authorName}</RoleName>
+            <PersonButton person={message.author} known={message.author}>
+              <RoleName color={authorColor}>{shownAuthor}</RoleName>
+            </PersonButton>
           </span>
           <span id={whenId} className="contents">
             {status ?? (
