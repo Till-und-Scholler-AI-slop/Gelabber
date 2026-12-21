@@ -56,6 +56,7 @@ import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
+import { memberPicture } from "../people/displayName.ts";
 
 /** Header button: show or hide the member list on wide screens. */
 export function MemberPanelToggle() {
@@ -468,7 +469,7 @@ function MemberRow({
         <PresenceAvatar
           id={member.user_id}
           name={member.name}
-          url={member.avatar_url}
+          url={memberPicture(member)}
           status={status}
           size="md"
           className="member-presence-avatar"

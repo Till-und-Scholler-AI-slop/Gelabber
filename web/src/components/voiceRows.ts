@@ -28,7 +28,11 @@ export const CROWD_AVATARS = 8;
 export type ParticipantRow = {
   kind: "participant";
   key: string;
-  member: Pick<Member, "user_id" | "name" | "avatar_url"> & AvatarFrameFields;
+  member: Pick<
+    Member,
+    "user_id" | "name" | "avatar_url" | "server_avatar_url"
+  > &
+    AvatarFrameFields;
   flags: VoiceFlags;
   live: boolean;
 };

@@ -103,6 +103,15 @@ describe("reporting a message or a person", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("names the server a person was seen in (GEL-94)", async () => {
+    await report({ kind: "account", id: "bea", name: "Bea", server: "s1" });
+    await expect.element(thanks()).toBeVisible();
+    expect(sent.api).toHaveBeenCalledWith("/users/bea/reports", {
+      method: "POST",
+      body: { reason: "harassment", server_id: "s1" },
+    });
+  });
+
   it("closes after a server's report, which has nobody to block", async () => {
     const onClose = await report({
       kind: "server",

@@ -31,7 +31,7 @@ import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
 import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
-import { withCard } from "./profileStyle.ts";
+import { inServer, withCard } from "./profileStyle.ts";
 import { Button } from "./ui/Button.tsx";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
 
@@ -97,13 +97,10 @@ export function MemberProfileDialog({
       : undefined;
   const self = member?.user_id === me;
   const sessionUser = useSession((s) => s.user);
-  const operator = useSession((s) => s.operator);
   // Your own card comes from the session, which every save updates at once.
-  // Only an operator reads it, for whether they show the badge (GEL-106).
-  const { data } = useUserProfile(
-    memberId,
-    Boolean(member) && (!self || operator),
-  );
+  // It is read all the same: for what you show here (GEL-94), and for
+  // whether an operator shows the badge (GEL-106).
+  const { data } = useUserProfile(memberId, Boolean(member), server.id);
   const card = data?.id === memberId ? data : undefined;
   const person: CardPerson | null = member
     ? self && sessionUser
@@ -111,6 +108,8 @@ export function MemberProfileDialog({
       : withCard(member, card, member.user_id)
     : null;
   const created = (self ? sessionUser : card)?.created_at;
+  const here =
+    member && person && inServer(person, member, card?.server_profile);
   // As the viewer sees them here: by their nickname for them (GEL-313),
   // else theirs in the server (GEL-91); the card names the account too.
   const shown = showPerson({
@@ -136,7 +135,8 @@ export function MemberProfileDialog({
         <div className="member-profile">
           <ProfileCardView
             id={member.user_id}
-            person={person}
+            person={here ?? person}
+            serverProfile={Boolean(here)}
             shownName={shown !== person.name ? shown : undefined}
             nameStyle={nameStyle(
               // The session has no tag; your member row does.
@@ -248,7 +248,11 @@ export function MemberProfileDialog({
                 />
                 <NicknameActions userId={member.user_id} name={member.name} />
                 <BlockButton userId={member.user_id} name={shown} />
-                <ReportButton userId={member.user_id} name={member.name} />
+                <ReportButton
+                  userId={member.user_id}
+                  name={member.name}
+                  server={server.id}
+                />
               </>
             )}
             <GhostButton onClick={close}>{tc("close")}</GhostButton>

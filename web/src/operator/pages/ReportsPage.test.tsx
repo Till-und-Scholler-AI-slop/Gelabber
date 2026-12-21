@@ -366,6 +366,22 @@ describe("Meldungen page", () => {
     );
   });
 
+  it("shows what a person had set in the server they were reported from (GEL-94)", () => {
+    const row = accountReport();
+    row.snapshot.server_profile = {
+      server: { id: "s1", name: "Filmclub" },
+      nickname: "Uhren-Bea",
+      avatar_url: null,
+      banner_url: "/api/server-banners/s1/bea/f",
+      bio: "Schreibt mir privat",
+      pronouns: null,
+    };
+    fixture.result = { data: page([row]) };
+    expect(text(render())).toMatch(
+      /Billige Uhren unter uhren\.example Serverprofil in Filmclub Spitzname Uhren-Bea Banner Eigenes Bild Über mich Schreibt mir privat Tom/,
+    );
+  });
+
   it("links a message in a channel and in a DM to its conversation", () => {
     const { snapshot } = messageReport();
     expect(conversationPath(snapshot)).toBe("/s/s1/c/c1?m=m1");

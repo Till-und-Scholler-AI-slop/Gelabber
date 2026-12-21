@@ -141,9 +141,13 @@ export function validateAvatarUrl(raw: string): FieldCode | null {
   return null;
 }
 
-const UPLOADED_BANNER = new RegExp(`^/api/banners/${UUID}/${UUID}$`, "i");
+const UPLOADED_BANNER = new RegExp(
+  `^/api/(?:banners|server-banners/${UUID})/${UUID}/${UUID}$`,
+  "i",
+);
 
-/** A banner the API stores itself (`PUT /api/me/banner`). */
+/** A banner the API stores itself: the account's (`PUT /api/me/banner`), or
+ * a member's in one server (GEL-94). */
 export function isUploadedBanner(url: string | null | undefined): boolean {
   return url != null && UPLOADED_BANNER.test(url.trim());
 }

@@ -138,6 +138,7 @@ import {
   type SectionId,
 } from "./serverSettingsSections.ts";
 import "./settings.css";
+import { memberPicture } from "../people/displayName.ts";
 
 export function ServerSettingsPage() {
   const { serverId } = useParams({ from: "/workspace/s/$serverId/settings" });
@@ -1293,7 +1294,7 @@ function MembersSection({
               <PresenceAvatar
                 id={member.user_id}
                 name={member.name}
-                url={member.avatar_url}
+                url={memberPicture(member)}
                 status={presenceOf(byServer, server.id, member.user_id)}
               />
               <div className="server-settings-row__main">

@@ -221,11 +221,15 @@ export const servers = defineCatalog(
     "member.timeoutLifted": "Auszeit von {name} aufgehoben",
     "error.timeoutNotGiven": "Auszeit nicht gegeben.",
     "error.timeoutNotLifted": "Auszeit nicht aufgehoben.",
-    // The name the user goes by in one server (GEL-91).
+    // What the user shows in one server (GEL-91, GEL-94).
     "serverProfile.title": "Serverprofil bearbeiten",
     "serverProfile.label": "Spitzname",
     "serverProfile.hint":
-      "Nur auf diesem Server. Leer lassen, um deinen Kontonamen zu zeigen.",
+      "Nur auf diesem Server. Was du nicht setzt, zeigt den Wert deines Kontos.",
+    "serverProfile.useAccount": "Kontowert verwenden",
+    "serverProfile.useAccountFor": "{field}: Kontowert verwenden",
+    "serverProfile.saved": "Gespeichert.",
+    "serverProfile.loadFailed": "Serverprofil nicht geladen.",
     "serverProfile.saving": "Speichert…",
     "serverProfile.tooLong": "Höchstens 64 Zeichen.",
     "serverProfile.invalid": "Der Spitzname enthält Steuerzeichen.",
@@ -442,7 +446,11 @@ export const servers = defineCatalog(
     "serverProfile.title": "Edit server profile",
     "serverProfile.label": "Nickname",
     "serverProfile.hint":
-      "Only on this server. Leave it empty to show your account name.",
+      "Only on this server. What you do not set shows your account’s value.",
+    "serverProfile.useAccount": "Use account value",
+    "serverProfile.useAccountFor": "{field}: use account value",
+    "serverProfile.saved": "Saved.",
+    "serverProfile.loadFailed": "Server profile not loaded.",
     "serverProfile.saving": "Saving…",
     "serverProfile.tooLong": "64 characters at most.",
     "serverProfile.invalid": "The nickname contains control characters.",

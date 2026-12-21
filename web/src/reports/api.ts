@@ -22,7 +22,10 @@ const ROUTE = {
 export const fileReport = (target: ReportTarget, input: ReportInput) =>
   api<{ id: string; created_at: string }>(ROUTE[target.kind](target.id), {
     method: "POST",
-    body: input,
+    body:
+      target.kind === "account" && target.server
+        ? { ...input, server_id: target.server }
+        : input,
   });
 
 /** A server's open flags, oldest first; flag moderators only. */

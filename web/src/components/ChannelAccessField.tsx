@@ -40,6 +40,7 @@ import { IconButton } from "./ui/IconButton.tsx";
 import { Input } from "./ui/Input.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import "./channelAccess.css";
+import { memberPicture } from "../people/displayName.ts";
 
 const COPY = {
   channel: {
@@ -228,7 +229,7 @@ export function ChannelAccessMembers({
               <Avatar
                 id={member.user_id}
                 name={member.name}
-                url={member.avatar_url}
+                url={memberPicture(member)}
                 decorative
               />
               <span className="channel-members__name">{member.name}</span>
@@ -296,7 +297,7 @@ export function ChannelAccessMembers({
                 <Avatar
                   id={member.user_id}
                   name={member.name}
-                  url={member.avatar_url}
+                  url={memberPicture(member)}
                   decorative
                 />
                 {member.name}
@@ -373,7 +374,7 @@ function SeenByRow({
       <Avatar
         id={member.user_id}
         name={member.name}
-        url={member.avatar_url}
+        url={memberPicture(member)}
         decorative
       />
       <span className="channel-seen-by__name">

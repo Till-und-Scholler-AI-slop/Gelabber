@@ -44,6 +44,7 @@ import {
   type MenuPerson,
 } from "../people/usePersonEntries.ts";
 import "./room.css";
+import { memberPicture } from "../people/displayName.ts";
 
 /** A camera as the room shows it. */
 export type CameraTile = {
@@ -248,7 +249,7 @@ export function Participant({
               // Initials and colour stay the account's (GEL-313).
               id={id}
               name={member?.name ?? name}
-              url={member?.avatar_url ?? fallbackAvatar}
+              url={member ? memberPicture(member) : fallbackAvatar}
               size="lg"
               className={speaking ? "is-speaking" : ""}
             />

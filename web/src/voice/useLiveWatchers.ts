@@ -14,6 +14,7 @@ import {
   type VoiceFlags,
 } from "./roster.ts";
 import { watchersOf } from "./watchers.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 /** `name` is the plain name, for the avatar and the order; `label` is what
  * the row reads, "(du)" on the own one. */
@@ -82,7 +83,7 @@ export function useLiveWatchers({
       id,
       name,
       label: id === me ? t("people.you", { name }) : name,
-      url: member?.avatar_url ?? null,
+      url: member ? memberPicture(member) : null,
     };
   };
   const sorted = (ids: string[]) =>

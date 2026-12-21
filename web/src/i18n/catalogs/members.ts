@@ -29,6 +29,8 @@ export const members = defineCatalog(
     "card.away": "Abwesend",
     "card.dnd": "Nicht stören",
     "card.about": "Über mich",
+    // The card shows what they set for this server (GEL-94).
+    "card.serverProfile": "Serverprofil",
     "card.copyUsername": "Benutzernamen kopieren",
     "card.copyFailed": "Kopieren nicht möglich.",
     "card.avatar.open": "Profilbild von {name} vergrößern",
@@ -138,6 +140,7 @@ export const members = defineCatalog(
     "card.away": "Away",
     "card.dnd": "Do not disturb",
     "card.about": "About me",
+    "card.serverProfile": "Server profile",
     "card.copyUsername": "Copy username",
     "card.copyFailed": "Could not copy.",
     "card.avatar.open": "Enlarge {name}’s profile picture",

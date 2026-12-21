@@ -113,6 +113,7 @@ import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import "./overview.css";
+import { memberPicture } from "../people/displayName.ts";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
@@ -295,12 +296,13 @@ function CallRow({
   const members = new Map(server.members.map((m) => [m.user_id, m]));
   const people = room.people
     .map((id) => {
-      const account = members.get(id)?.name ?? tv("people.member");
+      const member = members.get(id);
+      const account = member?.name ?? tv("people.member");
       return {
         id,
         name: showPerson({ id, name: account }).name,
         initials: account,
-        avatar: members.get(id)?.avatar_url ?? null,
+        avatar: member ? memberPicture(member) : null,
       };
     })
     .sort((a, b) => compareNames(a.name, b.name));
@@ -481,7 +483,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
             <Avatar
               id={live.userId}
               name={member?.name ?? ""}
-              url={member?.avatar_url ?? null}
+              url={member ? memberPicture(member) : null}
               size="lg"
               decorative
             />
@@ -508,7 +510,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
           <Avatar
             id={live.userId}
             name={member?.name ?? ""}
-            url={member?.avatar_url ?? null}
+            url={member ? memberPicture(member) : null}
             decorative
           />
           <span className="overview-stream__name">
@@ -924,7 +926,7 @@ function OverviewMessage({
       <Avatar
         id={message.author.id}
         name={message.author.name}
-        url={message.author.avatar_url}
+        url={shown(message.author).avatarUrl}
       />
       <div className="overview-message__body">
         <div className="overview-message__top">
@@ -1098,7 +1100,7 @@ function SharedItem({
 }) {
   const t = useT(servers);
   const tc = useT(chat);
-  const author = useShownPerson()(file.author).name;
+  const author = useShownPerson()(file.author);
   const navigate = useNavigate();
   const covered = !useSpoilersShown() && Boolean(file.spoiler);
   const open = () => {
@@ -1130,7 +1132,7 @@ function SharedItem({
             }
             alt={
               (covered ? undefined : file.description) ??
-              t("overview.pictureBy", { name: author })
+              t("overview.pictureBy", { name: author.name })
             }
             loading="lazy"
           />
@@ -1163,10 +1165,10 @@ function SharedItem({
         <Avatar
           id={file.author.id}
           name={file.author.name}
-          url={file.author.avatar_url}
+          url={author.avatarUrl}
           decorative
         />
-        <span className="overview-shared__name">{author}</span>
+        <span className="overview-shared__name">{author.name}</span>
         <time dateTime={file.created_at} title={formatFull(file.created_at)}>
           {formatWhen(file.created_at)}
         </time>

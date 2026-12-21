@@ -188,11 +188,13 @@ const APP_ICON = "/icons/icon-192.png";
 // picture (Android's status bar; GEL-514). As `BADGE` in
 // src/pwa/notifications.ts.
 const BADGE = "/icons/badge-96.png";
-// An uploaded picture (backend/api/src/avatars.rs), nothing else of the API.
+// An uploaded picture, of an account or of a member in one server (GEL-94,
+// backend/api/src/avatars.rs and servers/member_profile.rs), nothing else of
+// the API.
 // An animated one (GEL-330) has the same address, which serves its first
 // frame.
 const AVATAR =
-  /^\/api\/avatars\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  /^\/api\/(?:avatars|server-avatars\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 // As `ICON_MAX_BYTES`, `ICON_LOAD_MS` and `ICON_WAIT_MS` in
 // src/pwa/notifications.ts.
 const ICON_MAX_BYTES = 256 * 1024;

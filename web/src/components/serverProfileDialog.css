@@ -1,0 +1,20 @@
+/* "Serverprofil bearbeiten" (ServerProfileDialog.tsx). */
+.server-profile,
+.server-profile__texts {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.server-profile__picture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.server-profile__banner {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  border-radius: var(--lr-radius-md);
+  object-fit: cover;
+}

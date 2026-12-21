@@ -47,6 +47,7 @@ import { ScheduledEdit } from "./ScheduledEdit.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
 import { formatSendAt } from "./times.ts";
 import "./scheduled.css";
+import { memberPicture } from "../people/displayName.ts";
 
 const REASONS: Record<string, () => string> = {
   no_access: () => translate(chat, "schedule.reason.noAccess"),
@@ -359,7 +360,7 @@ function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
           id: member.user_id,
           name: member.name,
           username: member.username,
-          avatar_url: member.avatar_url,
+          avatar_url: memberPicture(member),
         }));
       const channel = detail.channels.find((row) => row.id === channel_id);
       return {

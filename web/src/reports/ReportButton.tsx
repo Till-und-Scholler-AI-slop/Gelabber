@@ -8,16 +8,19 @@ import { openReport } from "./reportTarget.ts";
 export function ReportButton({
   userId,
   name,
+  server,
 }: {
   userId: string;
   name: string;
+  /** The server the profile is open in. */
+  server?: string;
 }) {
   const t = useT(reports);
   return (
     <Button
       size="sm"
       variant="ghost"
-      onClick={() => openReport({ kind: "account", id: userId, name })}
+      onClick={() => openReport({ kind: "account", id: userId, name, server })}
     >
       {t("action.report")}
     </Button>
