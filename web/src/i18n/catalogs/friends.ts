@@ -69,6 +69,12 @@ export const friends = defineCatalog(
     "requests.empty": "Keine Nachrichtenanfragen.",
     "requests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
     "requests.open": "Ansehen",
+    "requests.via": "über {servers}",
+    "requests.moreServers": {
+      one: "einen weiteren",
+      other: "{count} weitere",
+    },
+    "requests.declined": "Anfrage abgelehnt.",
     "bar.incoming":
       "{name} möchte dir schreiben. Wenn du annimmst, könnt ihr euch frei schreiben. Befreundet seid ihr dadurch nicht.",
     "bar.outgoing": {
@@ -153,6 +159,12 @@ export const friends = defineCatalog(
     "requests.empty": "No message requests.",
     "requests.loadFailed": "Couldn’t load the requests.",
     "requests.open": "View",
+    "requests.via": "via {servers}",
+    "requests.moreServers": {
+      one: "1 more",
+      other: "{count} more",
+    },
+    "requests.declined": "Request declined.",
     "bar.incoming":
       "{name} wants to message you. If you accept, you can write freely. It doesn’t make you friends.",
     "bar.outgoing": {

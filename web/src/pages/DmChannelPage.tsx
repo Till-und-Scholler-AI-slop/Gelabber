@@ -30,6 +30,7 @@ import { ClosedBar } from "../blocks/ClosedBar.tsx";
 import { RequestBar } from "../friends/RequestsPage.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
+import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import type { WideSearch } from "../messages/MessageSearch.tsx";
 
@@ -103,10 +104,15 @@ function DmChat({
   dms: readonly DirectMessage[];
 }) {
   const t = useT(dmsCatalog);
+  const tf = useT(friendsCatalog);
   const typing = useTypingInput(dm.id, dm.id, true);
   // A deleted peer (GEL-291): the conversation stays readable, without a
   // profile and taking nothing new.
   const gone = dm.peer.deleted === true;
+  // One's own request took its last message (#563): the composer waits for
+  // the answer and keeps its draft (GEL-318).
+  const outgoing = dm.request && !dm.request.incoming ? dm.request : undefined;
+  const requestFull = outgoing !== undefined && outgoing.remaining <= 0;
   const name = personName(dm.peer);
   const members = [{ user_id: dm.peer.id, name }];
   const status = usePresenceStore((s) =>
@@ -208,11 +214,18 @@ function DmChat({
                 channelId={dm.id}
                 channelName={name}
                 path={conversationPath({ dmId: dm.id })}
-                canSend={!dm.request?.incoming && !dm.blocked && !gone}
+                canSend={
+                  !dm.request?.incoming && !dm.blocked && !gone && !requestFull
+                }
+                readOnlyNote={
+                  requestFull
+                    ? tf("bar.outgoingFull", { name: dm.peer.name })
+                    : undefined
+                }
                 canReact={!dm.request?.incoming && !dm.blocked && !gone}
                 canPin={!dm.request?.incoming && !dm.blocked && !gone}
                 canSendFiles={!dm.request && !gone}
-                canPoll={!dm.request}
+                textOnly={dm.request !== undefined}
                 composer={
                   gone ? (
                     <p className="request-bar request-bar--note" role="status">
@@ -249,13 +262,13 @@ function DmChat({
                 }}
                 footer={
                   <>
-                    {dm.request && !dm.request.incoming ? (
+                    {outgoing && !requestFull ? (
                       <RequestBar
                         channelId={dm.id}
                         peerId={dm.peer.id}
                         peerName={dm.peer.name}
                         incoming={false}
-                        remaining={dm.request.remaining}
+                        remaining={outgoing.remaining}
                       />
                     ) : null}
                     <TypingBar channelId={dm.id} members={members} />

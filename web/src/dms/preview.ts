@@ -55,6 +55,17 @@ function messageLine(
   return text || kindWord(last.kind);
 }
 
+/** `last`, a message of `dm`, on one line for `viewer`. */
+export function previewLine(
+  dm: DirectMessage,
+  last: LastMessage,
+  viewer: MentionMember,
+): string {
+  // In a DM the viewer and the peer are whom a mention can name.
+  const members = [viewer, { id: dm.peer.id, name: personName(dm.peer) }];
+  return messageLine(last, members);
+}
+
 /**
  * The second line of `dm`'s row for `viewer`. With `showMessages` (the
  * device's setting) the last message, else, or without one, the peer's
@@ -67,9 +78,7 @@ export function rowPreview(
 ): RowPreview {
   const last = showMessages ? dm.last_message : undefined;
   if (last) {
-    // In a DM the viewer and the peer are whom a mention can name.
-    const members = [viewer, { id: dm.peer.id, name: personName(dm.peer) }];
-    const text = messageLine(last, members);
+    const text = previewLine(dm, last, viewer);
     if (text)
       return {
         kind: "message",
