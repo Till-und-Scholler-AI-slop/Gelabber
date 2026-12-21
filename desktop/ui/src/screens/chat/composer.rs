@@ -196,6 +196,36 @@ impl ComposerState {
         }
     }
 
+    /// "Erwähnen" of the person menu (GEL-313): `@name ` at the caret in
+    /// the mention format the draft sends, with the account's name, never
+    /// a nickname; the draft takes the keyboard.
+    pub fn mention(&mut self, name: &str, user: Uuid) {
+        let at = self
+            .last_caret
+            .or(self.kept_caret)
+            .unwrap_or(self.draft.chars().count())
+            .min(self.draft.chars().count());
+        let byte = self
+            .draft
+            .char_indices()
+            .nth(at)
+            .map_or(self.draft.len(), |(b, _)| b);
+        let before = self.draft[..byte].chars().next_back();
+        let space = if before.is_none_or(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let text = format!("{space}@{name} ");
+        self.draft.insert_str(byte, &text);
+        self.picked.insert(name.to_owned(), user);
+        let after = at + text.chars().count();
+        self.caret = Some(after);
+        self.last_caret = Some(after);
+        self.kept_caret = Some(after);
+        self.focus = true;
+    }
+
     /// Inserts `emoji` at the caret (emoji picker). `focus`: the draft takes
     /// the keyboard back; false while the picker stays open (Shift).
     pub fn insert(&mut self, emoji: &str, focus: bool) {
@@ -227,8 +257,8 @@ impl ComposerState {
 pub const BOTTOM: f32 = 14.0;
 
 /// The GIF button, from the server's answer (`useGifStatus`): none until
-/// it answered or after a failed check; switched off by the instance, it
-/// stays, quiet, and says why (GEL-219).
+/// it answered, after a failed check and in a message request (GEL-318);
+/// switched off by the instance, it stays, quiet, and says why (GEL-219).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gifs {
     Unknown,

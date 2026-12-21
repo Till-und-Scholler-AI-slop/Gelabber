@@ -1,6 +1,7 @@
 //! The conversation header (chat.css `.lr-channel-header`,
 //! MessagePane.tsx, ChannelPage.tsx, DmChannelPage.tsx): the title, the
-//! search field with its Strg F hint, the bell and the member toggle.
+//! search field with its Strg F hint, the bell and the member toggle, or
+//! in a DM the profile's.
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::chat as texts;
@@ -31,6 +32,13 @@ pub enum Title<'a> {
         /// The account was deleted (GEL-291): no profile to open and no
         /// presence, only the name.
         deleted: bool,
+    },
+    /// A group of friends (GEL-311): two members' avatars stacked, which
+    /// open its name and members, and its name.
+    Group {
+        name: &'a str,
+        faces: &'a [(String, Option<String>)],
+        count: usize,
     },
     /// The chat of a voice channel (GEL-211, components/VoiceChat.tsx).
     VoiceChat {
@@ -64,6 +72,15 @@ pub struct HeaderOut {
     /// The search field's frame.
     pub search_rect: Rect,
     pub mid: f32,
+}
+
+/// The column a header's last button shows or hides.
+#[derive(Clone, Copy)]
+pub enum Toggle {
+    /// A server's member list.
+    Members,
+    /// A DM peer's profile (GEL-324).
+    Profile,
 }
 
 /// The button of the pin list (GEL-116).
@@ -108,7 +125,7 @@ pub fn show(
     page: Rect,
     channel: uuid::Uuid,
     title: Title,
-    members_toggle: bool,
+    toggle: Option<Toggle>,
     muted: bool,
     pins: PinsButton,
     details: bool,
@@ -145,7 +162,7 @@ pub fn show(
     } else {
         10.0
     };
-    // Right side, from the end: the member toggle, the chat's close
+    // Right side, from the end: the member or profile toggle, the chat's close
     // button where it covers the stage (the stage's member toggle goes
     // with the stage, so the chat has one too), the bell, the details,
     // the pin list, the search.
@@ -155,7 +172,10 @@ pub fn show(
         right -= 32.0 + gap;
         r
     };
-    let toggle_rect = (members_toggle || close).then(&mut take);
+    // Over the stage the chat has the stage's member toggle too.
+    let toggle = toggle
+        .or(close.then_some(Toggle::Members))
+        .map(|toggle| (toggle, take()));
     let close_rect = close.then(&mut take);
     let bell_rect = take();
     let (id, label) = (details_id(channel), texts::details_title());
@@ -175,7 +195,7 @@ pub fn show(
     // Where the name starts, after the icon or the avatar.
     let (icon, gap_after) = match title {
         Title::Channel { .. } => (18.0, 10.0),
-        Title::Dm { .. } => (32.0, 10.0),
+        Title::Dm { .. } | Title::Group { .. } => (32.0, 10.0),
         Title::VoiceChat { .. } => (18.0, 8.0),
     };
     let icon_left = rect.left() + lead + 20.0;
@@ -212,7 +232,7 @@ pub fn show(
     // the person.
     let bell_name = match &title {
         Title::Channel { name, .. } => texts::header_bell_label(&format!("#{name}"), muted),
-        Title::Dm { name, .. } | Title::VoiceChat { name, .. } => {
+        Title::Dm { name, .. } | Title::Group { name, .. } | Title::VoiceChat { name, .. } => {
             texts::header_bell_label(name, muted)
         }
     };
@@ -223,7 +243,7 @@ pub fn show(
         Title::Channel { voice: false, .. } => Some(Icon::Hash),
         Title::Channel { .. } | Title::VoiceChat { column: false, .. } => Some(Icon::Speaker),
         Title::VoiceChat { .. } => Some(Icon::ChatLines),
-        Title::Dm { .. } => None,
+        Title::Dm { .. } | Title::Group { .. } => None,
     };
     // The glyph only where it stays clear of the search's button.
     let glyph = glyph.filter(|_| !narrow || icon_left + icon + gap <= right - 34.0);
@@ -316,6 +336,63 @@ pub fn show(
                 Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
                 out.peer_clicked = response.clicked();
             }
+        }
+        Title::Group { name, faces, count } => {
+            let block = (!covered && name_room >= NAME_FLOOR).then(|| name_block(name, name_room));
+            // As a DM's: the name opens the details, the avatars the
+            // group's own dialog.
+            let button = Rect::from_min_size(
+                pos2(icon_left - 6.0, mid - 20.0),
+                vec2(6.0 + 32.0 + 6.0, 40.0),
+            );
+            let response = ui.interact(
+                button,
+                egui::Id::unique(("gelabber-group-head", channel)),
+                Sense::click(),
+            );
+            let members = gelabber_i18n::dms::group_member_count(count);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {members}"))
+            });
+            let fill = eased(
+                ui.ctx(),
+                response.id.with("hover"),
+                response.hovered(),
+                Color32::TRANSPARENT,
+                c.hover,
+            );
+            ui.painter().rect_filled(button, corner(7.0), fill);
+            let size = 22.0;
+            let spots = [
+                Rect::from_min_size(pos2(icon_left, mid - 16.0), Vec2::splat(size)),
+                Rect::from_min_size(
+                    pos2(icon_left + 32.0 - size, mid + 16.0 - size),
+                    Vec2::splat(size),
+                ),
+            ];
+            for (i, ((face, url), spot)) in faces.iter().zip(spots).enumerate() {
+                if i > 0 {
+                    ui.painter()
+                        .circle_filled(spot.center(), size / 2.0 + 2.0, c.bg);
+                }
+                Avatar::new(face)
+                    .image(url.as_deref(), images)
+                    .paint(ui, spot);
+            }
+            if let Some(block) = block {
+                block.paint(ui.painter(), pos2(name_left, name_top));
+                out.title_right = name_left + block.width();
+                name_shown = Some((name, block.width()));
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            Tooltip::new(&format!(
+                "{}, {members}",
+                gelabber_i18n::dms::group_details()
+            ))
+            .on_hover(&response, Side::Below);
+            out.peer_clicked = response.clicked();
         }
         // In the stage's place it names the channel as the stage's header
         // did, with "Chat" after it (`.voice-chat-title.is-named`).
@@ -494,14 +571,7 @@ pub fn show(
         }
         Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
         return finish(
-            ui,
-            out,
-            id,
-            bell_rect,
-            toggle_rect,
-            close_rect,
-            muted,
-            &bell_name,
+            ui, out, id, bell_rect, toggle, close_rect, muted, &bell_name,
         );
     }
     let color = c.text;
@@ -559,26 +629,19 @@ pub fn show(
     Tooltip::new(texts::pane_search_hint()).on_hover(&field_resp, Side::Below);
 
     finish(
-        ui,
-        out,
-        id,
-        bell_rect,
-        toggle_rect,
-        close_rect,
-        muted,
-        &bell_name,
+        ui, out, id, bell_rect, toggle, close_rect, muted, &bell_name,
     )
 }
 
 /// The bell and the buttons at the end (`.lr-header-icon`): the close
-/// button of a voice channel's chat, and the member toggle.
+/// button of a voice channel's chat, and the member or profile toggle.
 #[allow(clippy::too_many_arguments)]
 fn finish(
     ui: &mut Ui,
     mut out: HeaderOut,
     id: egui::Id,
     bell_rect: Rect,
-    toggle_rect: Option<Rect>,
+    toggle: Option<(Toggle, Rect)>,
     close_rect: Option<Rect>,
     muted: bool,
     bell_name: &str,
@@ -604,8 +667,12 @@ fn finish(
         button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         out.close_clicked = button.clicked();
     }
-    if let Some(r) = toggle_rect {
-        self::members_toggle(ui, r, id.with("members"));
+    match toggle {
+        Some((Toggle::Members, r)) => {
+            members_toggle(ui, r, id.with("members"));
+        }
+        Some((Toggle::Profile, r)) => profile_toggle(ui, r, id.with("profile")),
+        None => {}
     }
     out
 }
@@ -631,6 +698,25 @@ pub fn members_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) -> egui::Response {
         layout::toggle_members(ui.ctx());
     }
     toggle
+}
+
+/// The DM's profile column (GEL-324), as the member list's toggle: its
+/// name stays, its tooltip says what a click does.
+fn profile_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) {
+    use gelabber_i18n::dms;
+    let on = layout::profile_visible(ui.ctx());
+    let tip = if on {
+        dms::profile_hide()
+    } else {
+        dms::profile_show()
+    };
+    let toggle = header_icon(ui, rect, Icon::User, 18.0, on, tip, id);
+    toggle.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, on, dms::profile_panel())
+    });
+    if toggle.clicked() {
+        layout::toggle_profile(ui.ctx());
+    }
 }
 
 /// The conversation's name, which opens its details.

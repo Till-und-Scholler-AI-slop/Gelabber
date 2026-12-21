@@ -353,7 +353,8 @@ const isMention: Check<Mention> = (value): value is Mention =>
   textOrNull(value.channel_name) &&
   (value.channel_kind === "text" ||
     value.channel_kind === "voice" ||
-    value.channel_kind === "dm");
+    value.channel_kind === "dm" ||
+    value.channel_kind === "group");
 
 /** A page of mentions with its whole rows. The next page starts below the
  *  oldest row the server sent, also when that row was left out. */

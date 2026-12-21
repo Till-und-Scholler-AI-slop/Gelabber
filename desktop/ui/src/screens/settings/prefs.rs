@@ -164,6 +164,9 @@ pub struct Prefs {
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
     pub reduced_motion: bool,
+    /// "Nachrichtenvorschau in der DM-Liste" (GEL-279): a DM row shows the
+    /// start of its last message under the name, else the status text.
+    pub dm_preview: bool,
     /// ":)" and its like are sent as emoji (GEL-344).
     pub emoticons: bool,
     pub spoilers: Spoilers,
@@ -234,8 +237,8 @@ pub struct Prefs {
     /// `activity` or `ptt`.
     pub voice_input: String,
     /// The keys of the call's actions (GEL-256), push-to-talk's among
-    /// them; stored as `shortcuts`, push-to-talk's also as the older
-    /// `pttKey` and `pttKeyLabel`.
+    /// them; stored as `shortcuts`, read from the older `pttKey` and
+    /// `pttKeyLabel` while that has none for push-to-talk.
     pub shortcuts: crate::shortcuts::Shortcuts,
     pub ptt_release_delay: f64,
     /// Input sensitivity (GEL-27): automatic, or below `gate_threshold_db`.
@@ -300,6 +303,7 @@ impl Default for Prefs {
             compact_rooms: false,
             participant_names: false,
             reduced_motion: false,
+            dm_preview: true,
             emoticons: false,
             spoilers: Spoilers::Click,
             audio_input_id: String::new(),
@@ -454,6 +458,7 @@ impl Prefs {
             compact_rooms: b("compactRooms", d.compact_rooms),
             participant_names: b("participantNames", d.participant_names),
             reduced_motion: b("reducedMotion", d.reduced_motion),
+            dm_preview: b("dmPreview", d.dm_preview),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
                 .into_iter()
@@ -599,6 +604,7 @@ impl Prefs {
         put("compactRooms", json!(self.compact_rooms));
         put("participantNames", json!(self.participant_names));
         put("reducedMotion", json!(self.reduced_motion));
+        put("dmPreview", json!(self.dm_preview));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
         put("audioInputId", json!(self.audio_input_id));
@@ -655,10 +661,6 @@ impl Prefs {
         put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
         put("shortcuts", self.shortcuts.to_json());
-        // For an older version, which reads only these (remove in v0.28).
-        let (ptt_key, ptt_label) = self.shortcuts.legacy_ptt();
-        put("pttKey", json!(ptt_key));
-        put("pttKeyLabel", json!(ptt_label));
         put("pttReleaseDelay", json!(self.ptt_release_delay));
         put("gateAuto", json!(self.gate_auto));
         put("gateThresholdDb", json!(self.gate_threshold_db));
@@ -980,10 +982,9 @@ mod tests {
         s
     }
 
-    /// GEL-256: a push-to-talk key stored before the shortcuts is kept,
-    /// and an older version still reads it after the next write.
+    /// GEL-256: a push-to-talk key stored before the shortcuts is kept.
     #[test]
-    fn the_push_to_talk_key_moves_into_the_shortcuts_and_stays_readable() {
+    fn the_push_to_talk_key_moves_into_the_shortcuts() {
         use crate::shortcuts::{Binding, CallAction, Shortcut};
         let before = json!({ "voiceInput": "ptt", "pttKey": "KeyY", "pttKeyLabel": "Z" });
         let p = Prefs::from_json(&before);
@@ -992,25 +993,11 @@ mod tests {
             Some(&Shortcut::new(Binding::key("KeyY"), "Z"))
         );
         let written = p.to_json();
-        assert_eq!(written["pttKey"], "KeyY");
-        assert_eq!(written["pttKeyLabel"], "Z");
         assert_eq!(
             written["shortcuts"],
             json!({ "pushToTalk": { "key": "KeyY", "label": "Z" } })
         );
         assert_eq!(Prefs::from_json(&written), p);
-        // A combination leaves an older version no key, so nothing is sent.
-        let mut combo = p.clone();
-        combo.shortcuts.assign(
-            CallAction::PushToTalk,
-            Shortcut::new(Binding::parse("Control+Space").unwrap(), ""),
-        );
-        let written = combo.to_json();
-        assert_eq!(
-            (&written["pttKey"], &written["pttKeyLabel"]),
-            (&json!(""), &json!(""))
-        );
-        assert_eq!(Prefs::from_json(&written), combo);
     }
 
     #[test]
@@ -1090,6 +1077,7 @@ mod tests {
         let p = Prefs {
             ui_scale: UiScale::Large,
             participant_names: true,
+            dm_preview: false,
             input_gain: 1.5,
             spatial_audio: true,
             live_ducking: true,
@@ -1146,6 +1134,9 @@ mod tests {
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
         assert!(!partial.participant_names);
+        // The DM list shows the last messages until switched off (GEL-279).
+        assert!(partial.dm_preview);
+        assert_eq!(p.to_json()["dmPreview"], false);
         // Off until someone asks for them (GEL-201, GEL-194).
         assert!(!partial.open_conversation_sound && !partial.spatial_audio);
         // The floating view floats top right, small, until chosen otherwise.

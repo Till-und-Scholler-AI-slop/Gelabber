@@ -167,8 +167,9 @@ pub struct MessageToasts {
 /// What a toast announces.
 #[derive(Clone, Debug)]
 enum Source {
-    /// A message in a channel or a DM.
-    Message,
+    /// A message in a channel or a DM, with its author's account name:
+    /// the picture's initials keep it under a nickname (GEL-313).
+    Message(String),
     /// An official message from the operators (GEL-191): their mark in
     /// place of a picture, and a click opens their conversation.
     Operator,
@@ -253,7 +254,7 @@ impl MessageToasts {
                 avatar: None,
                 mentioned: false,
                 preview: "Hast du kurz Zeit?".into(),
-                source: Source::Message,
+                source: Source::Message("Jonas".into()),
             },
             now,
         );
@@ -445,6 +446,10 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                         ctx,
                         chat_panel::Preview {
                             channel: incoming.channel,
+                            account: match &incoming.source {
+                                Source::Message(account) => account.clone(),
+                                _ => incoming.author.clone(),
+                            },
                             author: incoming.author,
                             avatar: incoming.avatar,
                             text: incoming.preview,
@@ -804,7 +809,8 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
         if message.author.id == me {
             return None;
         }
-        let dm = s.dm(channel);
+        // A DM or a group (GEL-311): a conversation outside servers.
+        let dm = s.conversation_people(channel);
         let (level, muted, suppress_everyone) = match s.read.get(&channel) {
             Some(row) => (row.level, row.is_muted(at), row.suppress_everyone),
             None => {
@@ -844,18 +850,24 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             return None;
         }
         let mut voice_chat = false;
-        let (label, names) = match dm {
-            Some(dm) => (
-                // The author already names a DM: the place says what it is.
-                chat::toast_direct_message().to_owned(),
-                HashMap::from([
-                    (
-                        me.to_string(),
-                        s.me().map(|m| m.name.clone()).unwrap_or_default(),
-                    ),
-                    (dm.peer.id.to_string(), dm.peer.shown_name().to_owned()),
-                ]),
-            ),
+        let (label, names) = match &dm {
+            Some(people) => {
+                let mut names: HashMap<String, String> = people
+                    .iter()
+                    .map(|(id, name)| (id.to_string(), name.clone()))
+                    .collect();
+                names.insert(
+                    me.to_string(),
+                    s.me().map(|m| m.name.clone()).unwrap_or_default(),
+                );
+                // The author already names a DM: the place says what it
+                // is; a group's is its name.
+                let label = match s.group(channel) {
+                    Some(group) => s.group_label(group),
+                    None => chat::toast_direct_message().to_owned(),
+                };
+                (label, names)
+            }
             None => {
                 let detail = s.detail(server);
                 let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
@@ -880,11 +892,14 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             dm: dm.is_some(),
             voice_chat,
             label,
-            author: message.author.name.clone(),
+            // The viewer's nickname for them (GEL-313).
+            author: s
+                .display_name(message.author.id, &message.author.name)
+                .to_owned(),
             avatar: message.author.avatar_url.clone(),
             mentioned,
             preview,
-            source: Source::Message,
+            source: Source::Message(message.author.name.clone()),
         })
     })
 }
@@ -1098,6 +1113,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 } else {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
+                        Source::Message(account) => account,
                         _ => &toast.author,
                     };
                     common::avatar(
@@ -1350,7 +1366,7 @@ mod tests {
             avatar: None,
             mentioned: false,
             preview: "Hallo".into(),
-            source: Source::Message,
+            source: Source::Message("Jonas".into()),
         }
     }
 

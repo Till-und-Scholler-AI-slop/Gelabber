@@ -30,6 +30,7 @@ async fn person(state: &AppState, email: &str, name: &str) -> Client {
 struct World {
     ada: Client,
     bob: Client,
+    server: String,
     /// The server's text channel.
     channel: String,
 }
@@ -68,7 +69,12 @@ async fn world(state: AppState) -> World {
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)
         .await;
     assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-    World { ada, bob, channel }
+    World {
+        ada,
+        bob,
+        server: sid,
+        channel,
+    }
 }
 
 async fn block(client: &mut Client, user: &str) -> Response {
@@ -1407,4 +1413,284 @@ async fn an_edit_of_a_seen_message_keeps_only_its_own_previews(pool: PgPool) {
     )
     .await;
     assert_eq!(again.body["previews"][0]["url"], "https://example.org/");
+}
+
+/// Ada's whole card, and Bob's alike.
+fn full_card() -> Value {
+    json!({
+        "bio": "Über mich", "pronouns": "sie/ihr", "status_text": "Im Urlaub",
+        "accent_color": "#3366ff", "banner_color": "#112233", "avatar_decoration": "rainbow",
+    })
+}
+
+/// The member row of `user` in the server as `client` reads it.
+async fn member_row(client: &mut Client, server: &str, user: &str) -> Value {
+    let res = client
+        .send(Method::GET, &format!("/api/servers/{server}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user_id"] == user)
+        .unwrap_or_else(|| panic!("{user} listed: {}", res.body))
+        .clone()
+}
+
+/// `user`'s profile card as `client` reads it.
+async fn card(client: &mut Client, user: &str) -> Value {
+    let res = client
+        .send(Method::GET, &format!("/api/users/{user}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+}
+
+/// The peer of `client`'s DM with `user`, as `GET /api/dms` lists it.
+async fn dm_peer(client: &mut Client, user: &str) -> Value {
+    let res = client.send(Method::GET, "/api/dms", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dm| dm["peer"]["id"] == user)
+        .unwrap_or_else(|| panic!("DM with {user} listed: {}", res.body))["peer"]
+        .clone()
+}
+
+/// Someone blocked reads the blocker's card reduced (GEL-316): no about
+/// text, pronouns, status text, banner or colours, on the card, in the
+/// member list, which still lists the blocker, and in the DM list, and the
+/// banner does not load. The blocker reads theirs whole. An unblock gives it all back.
+#[sqlx::test]
+async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+    for client in [&mut w.ada, &mut w.bob] {
+        let res = client
+            .send(Method::PATCH, "/api/me", Some(full_card()))
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(8, 4, image::Rgb([20, 40, 200]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let (status, me) = w
+        .ada
+        .send_bytes(Method::PUT, "/api/me/banner", "image/png", png)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let banner = me["banner_url"].as_str().unwrap().to_owned();
+
+    let whole = card(&mut w.bob, &ada).await;
+    assert_eq!(whole["bio"], "Über mich", "{whole}");
+    assert_eq!(whole["banner_url"], banner.as_str(), "{whole}");
+    let dm = open_dm(&mut w.bob, &ada).await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let peer = dm_peer(&mut w.bob, &ada).await;
+    assert_eq!(peer["status_text"], "Im Urlaub", "{peer}");
+
+    assert_eq!(block(&mut w.ada, &bob).await.status, StatusCode::NO_CONTENT);
+    let reduced = card(&mut w.bob, &ada).await;
+    for field in [
+        "bio",
+        "pronouns",
+        "status_text",
+        "accent_color",
+        "banner_color",
+        "banner_url",
+    ] {
+        assert_eq!(reduced[field], Value::Null, "{field}: {reduced}");
+    }
+    assert_eq!(reduced["name"], "Ada", "{reduced}");
+    assert_eq!(reduced["username"], whole["username"], "{reduced}");
+    assert_eq!(reduced["avatar_decoration"], "rainbow", "{reduced}");
+    assert_eq!(reduced["created_at"], whole["created_at"], "{reduced}");
+    let (status, _, _) = w.bob.send_raw(Method::GET, &banner, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the banner is the card's");
+    let row = member_row(&mut w.bob, &w.server, &ada).await;
+    assert_eq!(row["status_text"], Value::Null, "{row}");
+    assert_eq!(row["accent_color"], Value::Null, "{row}");
+    assert_eq!(row["avatar_decoration"], "rainbow", "{row}");
+    assert_eq!(row["name"], "Ada", "{row}");
+    let peer = dm_peer(&mut w.bob, &ada).await;
+    assert!(peer.get("status_text").is_none(), "{peer}");
+    assert_eq!(peer["name"], "Ada", "{peer}");
+
+    // Nothing is hidden from Ada.
+    let bobs = card(&mut w.ada, &bob).await;
+    assert_eq!(bobs["bio"], "Über mich", "{bobs}");
+    assert_eq!(bobs["status_text"], "Im Urlaub", "{bobs}");
+    let row = member_row(&mut w.ada, &w.server, &bob).await;
+    assert_eq!(row["status_text"], "Im Urlaub", "{row}");
+    assert_eq!(row["accent_color"], "#3366ff", "{row}");
+    let (status, _, _) = w.ada.send_raw(Method::GET, &banner, None).await;
+    assert_eq!(status, StatusCode::OK, "her own banner");
+
+    assert_eq!(
+        unblock(&mut w.ada, &bob).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(card(&mut w.bob, &ada).await, whole);
+    let row = member_row(&mut w.bob, &w.server, &ada).await;
+    assert_eq!(row["status_text"], "Im Urlaub", "{row}");
+    let peer = dm_peer(&mut w.bob, &ada).await;
+    assert_eq!(peer["status_text"], "Im Urlaub", "{peer}");
+    let (status, _, _) = w.bob.send_raw(Method::GET, &banner, None).await;
+    assert_eq!(status, StatusCode::OK, "the banner loads again");
+}
+
+/// Subscribes `ws` to `server` and returns its presence snapshot.
+async fn watch_server(ws: &mut ws::Ws, server: &str) -> Value {
+    ws::send(ws, json!({ "op": "s", "s": server })).await;
+    ws::until(ws, |f| f["op"] == "ok").await;
+    ws::until(ws, |f| f["op"] == "p" && f.get("snap").is_some()).await
+}
+
+/// Who is in a presence snapshot, and how.
+fn snapshot_status(snap: &Value, user: &str) -> Option<String> {
+    snap["snap"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["u"] == user)
+        .map(|entry| entry["st"].as_str().unwrap().to_owned())
+}
+
+/// Over the sockets (GEL-316): from the moment of a block the one blocked
+/// reads the blocker offline and reduced, on a socket that is open and on
+/// one opened later, in live presence, snapshots, `pf` and the server's
+/// profile event. From the moment of the unblock they read the blocker's
+/// real status and summary again, without a reload.
+#[sqlx::test]
+async fn the_one_blocked_sees_the_blocker_offline_and_reduced_live(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut w = world(state).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+    // A DM between them, so that Ada's profile changes reach Bob as `pf`.
+    let dm = open_dm(&mut w.bob, &ada).await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let res = w
+        .ada
+        .send(Method::PATCH, "/api/me", Some(full_card()))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ada_ws = connect(addr, &w.ada).await;
+    ws::registered(&mut ada_ws).await;
+    let mut bob_ws = connect(addr, &w.bob).await;
+    let snap = watch_server(&mut bob_ws, &w.server).await;
+    assert_eq!(snapshot_status(&snap, &ada).as_deref(), Some("o"), "{snap}");
+    let about_ada = |op: &'static str| {
+        let ada = ada.clone();
+        move |f: &Value| {
+            f["op"] == op && (f["u"] == ada.as_str() || f["p"]["user_id"] == ada.as_str())
+        }
+    };
+
+    assert_eq!(block(&mut w.ada, &bob).await.status, StatusCode::NO_CONTENT);
+    let offline = ws::until(&mut bob_ws, about_ada("p")).await;
+    assert_eq!(offline["st"], "x", "{offline}");
+    assert_eq!(offline["s"], w.server.as_str(), "{offline}");
+    let pf = ws::until(&mut bob_ws, about_ada("pf")).await;
+    assert_eq!(pf["p"]["status_text"], Value::Null, "{pf}");
+    assert_eq!(pf["p"]["accent_color"], Value::Null, "{pf}");
+    assert_eq!(pf["p"]["name"], "Ada", "{pf}");
+    assert_eq!(pf["p"]["avatar_decoration"], "rainbow", "{pf}");
+
+    // What Ada changes now reaches Bob the same way.
+    let res = w
+        .ada
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({ "mode": "idle", "duration": "1h" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let idle = ws::until(&mut bob_ws, about_ada("p")).await;
+    assert_eq!(idle["st"], "x", "{idle}");
+    let res = w
+        .ada
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "name": "Ada L.", "status_text": "Zurück" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let event = ws::until(&mut bob_ws, |f| f["op"] == "e" && f["d"]["k"] == "m").await;
+    let profile = &event["d"]["profile"];
+    assert_eq!(profile["name"], "Ada L.", "{event}");
+    assert_eq!(profile["status_text"], Value::Null, "{event}");
+    assert_eq!(profile["accent_color"], Value::Null, "{event}");
+    let pf = ws::until(&mut bob_ws, about_ada("pf")).await;
+    assert_eq!(pf["p"]["name"], "Ada L.", "{pf}");
+    assert_eq!(pf["p"]["status_text"], Value::Null, "{pf}");
+
+    // A socket Bob opens now does not list her.
+    let mut later_ws = connect(addr, &w.bob).await;
+    let snap = watch_server(&mut later_ws, &w.server).await;
+    assert_eq!(snapshot_status(&snap, &ada), None, "{snap}");
+
+    assert_eq!(
+        unblock(&mut w.ada, &bob).await.status,
+        StatusCode::NO_CONTENT
+    );
+    for ws in [&mut bob_ws, &mut later_ws] {
+        let back = ws::until(ws, about_ada("p")).await;
+        assert_eq!(back["st"], "i", "her real status: {back}");
+        let pf = ws::until(ws, about_ada("pf")).await;
+        assert_eq!(pf["p"]["name"], "Ada L.", "{pf}");
+        assert_eq!(pf["p"]["status_text"], "Zurück", "{pf}");
+        assert_eq!(pf["p"]["accent_color"], "#3366ff", "{pf}");
+    }
+}
+
+/// A block whose `bb` frame the process missed (GEL-709), say published
+/// while its Pub/Sub reconnected: the `resync` that stands in for lost
+/// notices has the socket read whom its account is blocked by again, so
+/// the blocker is gone from the next snapshot and reaches it reduced.
+#[sqlx::test]
+async fn a_block_without_its_notice_is_honoured_after_resync(pool: PgPool) {
+    let state = common::ws_state(pool.clone());
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut w = world(state.clone()).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+    let dm = open_dm(&mut w.bob, &ada).await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let mut ada_ws = connect(addr, &w.ada).await;
+    ws::registered(&mut ada_ws).await;
+    let mut bob_ws = connect(addr, &w.bob).await;
+    let snap = watch_server(&mut bob_ws, &w.server).await;
+    assert_eq!(snapshot_status(&snap, &ada).as_deref(), Some("o"), "{snap}");
+
+    sqlx::query("INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1::uuid, $2::uuid)")
+        .bind(&ada)
+        .bind(&bob)
+        .execute(&pool)
+        .await
+        .unwrap();
+    state.gateway.resync().await;
+    ws::until(&mut bob_ws, |f| f["op"] == "resync").await;
+
+    let snap = watch_server(&mut bob_ws, &w.server).await;
+    assert_eq!(snapshot_status(&snap, &ada), None, "{snap}");
+    let res = w
+        .ada
+        .send(Method::PATCH, "/api/me", Some(full_card()))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let pf = ws::until(&mut bob_ws, |f| {
+        f["op"] == "pf" && f["p"]["user_id"] == ada.as_str()
+    })
+    .await;
+    assert_eq!(pf["p"]["status_text"], Value::Null, "{pf}");
+    assert_eq!(pf["p"]["accent_color"], Value::Null, "{pf}");
 }

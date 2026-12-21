@@ -17,6 +17,7 @@ mod dm_index;
 mod dm_sidebar;
 mod edges;
 pub mod friends;
+pub mod groups;
 mod home;
 mod joins_pause;
 pub(crate) mod member_messages;
@@ -26,10 +27,13 @@ pub(crate) mod operator_messages;
 pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
+pub(crate) mod person_menu;
 pub(crate) mod preview;
 mod rail;
 pub(crate) mod row_menu;
 mod state;
+#[cfg(test)]
+mod tests_groups;
 #[cfg(test)]
 mod tests_narrow;
 pub mod top_notices;
@@ -152,9 +156,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         && fold.is_some()
         && layout::sidebars(ui.ctx()).chat_open;
     layout::set_members_chat_room(ui.ctx(), chat_room);
+    // A DM's profile takes the member list's place (GEL-324).
+    let profile = match route {
+        Route::Dm(c) if layout::profile_visible(ui.ctx()) => profile_peer(app, c),
+        _ => None,
+    };
     let members_shown = match route {
         // The overview's panel opens and closes as on the channel pages.
         Route::Server(_) | Route::Channel(..) => layout::members_visible(ui.ctx()),
+        Route::Dm(_) => profile.is_some(),
         _ => false,
     } && blocked_route(app, &route).is_none();
     // A narrow window shows the list over the page instead (GEL-259).
@@ -290,7 +300,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             if beside {
                 members::show(ui, app, members_rect(content, cols), s, None);
             } else if over {
-                members_over(ui, app, page, s, None);
+                over_page(ui, page, "gelabber-members-over", |ui, rect| {
+                    members::show(ui, app, rect, s, None);
+                });
             }
         }
         Route::Channel(s, c) => {
@@ -313,7 +325,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             if beside {
                 members::show(ui, app, members_rect(content, cols), s, Some(c));
             } else if over {
-                members_over(ui, app, page, s, Some(c));
+                over_page(ui, page, "gelabber-members-over", |ui, rect| {
+                    members::show(ui, app, rect, s, Some(c));
+                });
             }
         }
         Route::ServerSettings(s) => {
@@ -372,8 +386,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 dm_sidebar::show(ui, app, sidebar, Some(c));
             }
             panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
-            chat::dm_page(&mut main, app, c);
+            let page = layout::page_rect(content, cols, beside);
+            chat::dm_page(&mut page_ui(ui, page, cols), app, c);
+            // After the page: the column follows the composer in Tab order.
+            if let Some(peer) = profile {
+                if beside {
+                    overlays::profile::column(ui, app, members_rect(content, cols), peer);
+                } else {
+                    over_page(ui, page, "gelabber-profile-over", |ui, rect| {
+                        overlays::profile::column(ui, app, rect, peer);
+                    });
+                }
+            }
         }
         Route::Discover(search) => {
             if open {
@@ -569,10 +593,20 @@ pub fn dialog_open(ctx: &egui::Context) -> bool {
     state::with(ctx, |s| s.dialog.is_some())
 }
 
-/// The member list where a narrow window has no room for its column: over
-/// the end of `page`, under its header, so the button that opened it stays
-/// in view to close it.
-fn members_over(ui: &Ui, app: &mut AppCtx, page: Rect, server: Uuid, channel: Option<Uuid>) {
+/// The peer of the DM `channel` whose profile can show: none for a group
+/// or a deleted account.
+fn profile_peer(app: &AppCtx, channel: Uuid) -> Option<Uuid> {
+    app.client.with_state(|s| {
+        s.dm(channel)
+            .filter(|dm| !dm.peer.deleted)
+            .map(|dm| dm.peer.id)
+    })
+}
+
+/// The member list or a DM's profile where a narrow window has no room for
+/// its column: over the end of `page`, under its header, so the button that
+/// opened it stays in view to close it.
+fn over_page(ui: &Ui, page: Rect, id: &str, draw: impl FnOnce(&mut Ui, Rect)) {
     let width = layout::sidebars(ui.ctx())
         .members
         .unwrap_or(layout::MEMBERS_WIDTH)
@@ -581,13 +615,13 @@ fn members_over(ui: &Ui, app: &mut AppCtx, page: Rect, server: Uuid, channel: Op
         pos2(page.right() - width, page.top() + layout::HEADER_HEIGHT),
         page.max,
     );
-    egui::Area::new(egui::Id::unique("gelabber-members-over"))
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Middle)
         .fixed_pos(rect.min)
         .constrain(false)
         .show(ui.ctx(), |ui| {
             ui.set_min_size(rect.size());
-            members::show(ui, app, rect, server, channel);
+            draw(ui, rect);
         });
 }
 
@@ -827,7 +861,10 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
                 | Route::Dm(_)
         ) =>
         {
-            s.dms.iter().map(|d| d.id).collect()
+            s.dms
+                .iter()
+                .map(gelabber_client::Conversation::id)
+                .collect()
         }
         None => Vec::new(),
     });

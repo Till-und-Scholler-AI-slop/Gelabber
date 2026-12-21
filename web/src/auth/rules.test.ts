@@ -353,6 +353,20 @@ describe("admission and operator codes (#517)", () => {
     );
   });
 
+  it("names a refused group member as the server does, never why (GEL-311)", () => {
+    const refused = new ApiError(
+      "group_member_refused",
+      403,
+      "Anna kann nicht hinzugefügt werden.",
+    );
+    expect(apiErrorMessage(refused)).toBe(
+      "Anna kann nicht hinzugefügt werden.",
+    );
+    expect(apiErrorMessage(new ApiError("group_full", 409, "Full."))).toBe(
+      "Die Gruppe ist voll: höchstens 10 Mitglieder.",
+    );
+  });
+
   it("says a DM's peer deleted their account (GEL-291)", () => {
     expect(apiErrorMessage(new ApiError("peer_deleted", 409, "Deleted."))).toBe(
       "Dieses Konto wurde gelöscht.",

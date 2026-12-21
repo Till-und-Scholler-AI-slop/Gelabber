@@ -13,18 +13,30 @@ import { render } from "vitest-browser-react";
 import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import { useToasts } from "../components/toasts.ts";
+import { openDm } from "../dms/api.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { sendRequest } from "./api.ts";
 import { validateFriendsSearch } from "./search.ts";
+import type { Friend, FriendList } from "./types.ts";
+
+const list = vi.hoisted(() => ({
+  current: { friends: [], incoming: [], outgoing: [] } as FriendList,
+}));
 
 vi.mock("./api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api.ts")>()),
   sendRequest: vi.fn(),
 }));
 
+vi.mock("../dms/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../dms/api.ts")>()),
+  openDm: vi.fn(),
+}));
+
 vi.mock("./queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./queries.ts")>()),
   useFriends: () => ({
-    data: { friends: [], incoming: [], outgoing: [] },
+    data: list.current,
     isPending: false,
     isError: false,
     isFetching: false,
@@ -43,8 +55,16 @@ async function renderAt(address: string) {
     validateSearch: validateFriendsSearch,
     component: () => <FriendsPage {...friends.useSearch()} />,
   });
+  const dm = createRoute({
+    getParentRoute: () => root,
+    path: "/d/$channelId",
+  });
+  const settings = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/$area",
+  });
   const router = createRouter({
-    routeTree: root.addChildren([friends]),
+    routeTree: root.addChildren([friends, dm, settings]),
     history: createMemoryHistory({ initialEntries: [address] }),
   });
   await render(
@@ -57,6 +77,45 @@ async function renderAt(address: string) {
     .toBeVisible();
   return router;
 }
+
+function friend(
+  username: string,
+  name: string,
+  more: Partial<Pick<Friend, "status" | "status_text">> = {},
+): Friend {
+  return {
+    user: { id: username, name, username, avatar_url: null },
+    since: "2026-01-01T00:00:00.000Z",
+    ...more,
+  };
+}
+
+const lena = friend("lena", "Lena Berg", {
+  status: "d",
+  status_text: "Bin im Urlaub",
+});
+const kai = friend("kai", "Kai Lenz", { status_text: "Bis Montag weg" });
+
+const signedIn = () =>
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "me",
+      email: "me@example.com",
+      name: "Ich",
+      username: "ich",
+      username_chosen: true,
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    },
+  });
+
+afterEach(() => {
+  list.current = { friends: [], incoming: [], outgoing: [] };
+  useSession.setState({ status: "unknown", user: null });
+  useInstallation.setState({ desktop: null });
+});
 
 const addForm = () => page.getByRole("heading", { name: "Freund hinzufügen" });
 
@@ -83,7 +142,7 @@ describe("friends page", () => {
       .toBeVisible();
   });
 
-  it("opens Alle for an unknown tab", async () => {
+  it("opens Alle for an unknown tab while nobody is online", async () => {
     await renderAt("/d/friends?tab=blocked");
     await expect
       .element(page.getByText("Noch keine Freunde.", { exact: false }))
@@ -188,5 +247,153 @@ describe("sending a friend request", () => {
       .toEqual([
         "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",
       ]);
+  });
+});
+
+// GEL-285: who is online, the search field, status text, and the ways out
+// of a row.
+describe("the friend list", () => {
+  const rows = () => page.getByRole("list", { name: /^(Online|Alle)$/ });
+
+  it("opens Online while anyone is online, and keeps it in the address", async () => {
+    list.current = { friends: [lena, kai], incoming: [], outgoing: [] };
+    const router = await renderAt("/d/friends");
+    await expect
+      .element(page.getByRole("radio", { name: "Online" }))
+      .toBeChecked();
+    await expect
+      .poll(() => router.state.location.search)
+      .toEqual({
+        tab: "online",
+      });
+    await expect.element(rows().getByText("Lena Berg")).toBeVisible();
+    expect(rows().getByText("Kai Lenz").query()).toBeNull();
+  });
+
+  it("opens Alle while nobody is online", async () => {
+    list.current = { friends: [kai], incoming: [], outgoing: [] };
+    const router = await renderAt("/d/friends");
+    await expect
+      .element(page.getByRole("radio", { name: "Alle" }))
+      .toBeChecked();
+    await expect
+      .poll(() => router.state.location.search)
+      .toEqual({
+        tab: "all",
+      });
+    await expect.element(rows().getByText("Kai Lenz")).toBeVisible();
+  });
+
+  it("says when nobody is online on Online", async () => {
+    list.current = { friends: [kai], incoming: [], outgoing: [] };
+    await renderAt("/d/friends?tab=online");
+    await expect
+      .element(page.getByText("Gerade ist niemand online."))
+      .toBeVisible();
+  });
+
+  it("shows the username, presence and status text under the name", async () => {
+    list.current = { friends: [lena, kai], incoming: [], outgoing: [] };
+    await renderAt("/d/friends?tab=all");
+    await expect
+      .element(page.getByText("@lena · Nicht stören · Bin im Urlaub"))
+      .toBeVisible();
+    // Offline friends still say theirs.
+    await expect.element(page.getByText("@kai · Bis Montag weg")).toBeVisible();
+  });
+
+  it("searches names and usernames in the open tab", async () => {
+    list.current = { friends: [lena, kai], incoming: [], outgoing: [] };
+    await renderAt("/d/friends?tab=all");
+    const search = page.getByRole("searchbox", { name: "Freunde suchen" });
+    await search.fill("LEN");
+    await expect.element(rows().getByText("Lena Berg")).toBeVisible();
+    await expect.element(rows().getByText("Kai Lenz")).toBeVisible();
+    await search.fill("berg");
+    await expect.element(rows().getByText("Lena Berg")).toBeVisible();
+    expect(rows().getByText("Kai Lenz").query()).toBeNull();
+    await search.fill("zoe");
+    await expect
+      .element(page.getByText("Niemand passt zu „zoe“."))
+      .toBeVisible();
+    await page.getByRole("radio", { name: "Online" }).click();
+    await search.fill("kai");
+    await expect
+      .element(page.getByText("Niemand passt zu „kai“."))
+      .toBeVisible();
+  });
+
+  it("opens the conversation from a row, and the profile from its avatar", async () => {
+    signedIn();
+    vi.mocked(openDm).mockReset();
+    vi.mocked(openDm).mockResolvedValue({
+      id: "dm-lena",
+      kind: "dm",
+      created_at: "2026-01-01T00:00:00.000Z",
+      peer: { ...lena.user },
+    } as never);
+    list.current = { friends: [lena], incoming: [], outgoing: [] };
+    const router = await renderAt("/d/friends?tab=online");
+    await page.getByRole("button", { name: "Profil von Lena Berg" }).click();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    expect(openDm).not.toHaveBeenCalled();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Schließen" })
+      .first()
+      .click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await page.getByText("@lena · Nicht stören · Bin im Urlaub").click();
+    await expect.poll(() => router.state.location.pathname).toBe("/d/dm-lena");
+    expect(openDm).toHaveBeenCalledWith("lena");
+  });
+
+  it("leads to the blocked people in the settings", async () => {
+    await renderAt("/d/friends?tab=all");
+    await expect
+      .element(page.getByRole("link", { name: "Blockierte Personen" }))
+      .toHaveAttribute("href", "/settings/blocked");
+  });
+});
+
+// GEL-285: a friend link opens Hinzufügen with its code in the field.
+describe("a friend link's code", () => {
+  beforeEach(() => vi.mocked(sendRequest).mockReset());
+
+  it("waits in the field until the request is sent", async () => {
+    signedIn();
+    vi.mocked(sendRequest).mockResolvedValue({
+      status: "pending",
+      peer: { id: "bo", name: "Bo", username: "bo", avatar_url: null },
+    });
+    const router = await renderAt("/d/friends?tab=add&code=k7qx-m2pd");
+    const field = page.getByLabelText("Benutzername oder Freundescode");
+    await expect.element(field).toHaveValue("K7QX-M2PD");
+    expect(sendRequest).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Anfrage senden" }).click();
+    await expect.element(field).toHaveValue("");
+    expect(vi.mocked(sendRequest).mock.calls.map(([target]) => target)).toEqual(
+      [{ code: "K7QX-M2PD" }],
+    );
+    expect(router.state.location.search).toEqual({ tab: "add" });
+  });
+
+  it("offers the desktop app where it runs", async () => {
+    useInstallation.setState({ desktop: "linux" });
+    await renderAt("/d/friends?tab=add&code=K7QX-M2PD");
+    await expect
+      .element(page.getByRole("link", { name: "In der Desktop-App öffnen" }))
+      .toHaveAttribute("href", `gelabber://${location.host}/friend/K7QX-M2PD`);
+  });
+
+  it("offers no desktop app without a link's code", async () => {
+    useInstallation.setState({ desktop: "linux" });
+    await renderAt("/d/friends?tab=add");
+    await expect
+      .element(page.getByLabelText("Benutzername oder Freundescode"))
+      .toHaveValue("");
+    expect(
+      page.getByRole("link", { name: "In der Desktop-App öffnen" }).query(),
+    ).toBeNull();
   });
 });

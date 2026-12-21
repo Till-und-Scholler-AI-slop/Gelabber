@@ -71,6 +71,8 @@ pub mod tokens;
 pub mod validate;
 mod workflows;
 
+pub(crate) use workflows::read_latest;
+
 use std::collections::BTreeMap;
 
 use axum::Router;
@@ -92,6 +94,7 @@ use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::gateway::{EventDraft, EventKind, delivery};
 use crate::gifs::{self, Gif, GifPick};
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::path::Id;
 use crate::previews::{self, LinkPreview, urls::preview_urls};
 use crate::servers::channel::{self, ChannelKind};
@@ -466,6 +469,7 @@ async fn list_messages(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     Query(params): Query<ListParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
@@ -491,6 +495,7 @@ async fn list_messages(
     attachments::for_messages(&state.db, &mut page.messages).await?;
     replies::for_messages(&state.db, &mut page.messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
+    forwards::tell(&mut page.messages, knows);
     Ok(Json(page))
 }
 
@@ -498,32 +503,41 @@ async fn create_message(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     headers: HeaderMap,
     Body(body): Body<CreateBody>,
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
     let own_host = previews::request_host(&headers);
+    let created = |mut sent: Written| {
+        forwards::tell([&mut sent.message], knows);
+        (StatusCode::CREATED, Json(sent)).into_response()
+    };
+    let again = |mut sent: Message| {
+        forwards::tell([&mut sent], knows);
+        Json(sent).into_response()
+    };
     let Some(nonce) = body.nonce else {
         let sent = send_message(state, user, channel_id, access, own_host, body, None).await?;
-        return Ok((StatusCode::CREATED, Json(sent)).into_response());
+        return Ok(created(sent));
     };
     // A send repeated by a client that could not tell whether the first
     // one arrived (GEL-306) answers with that message, before the checks
     // and side effects of a new one: its uploads are bound by now.
     let (db, author) = (state.db.clone(), access.reader(user.id));
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
-        return Ok(Json(sent).into_response());
+        return Ok(again(sent));
     }
     match send_message(state, user, channel_id, access, own_host, body, None).await {
         // The same attempt, sent again while this one ran, was written
         // first; the unique index fails this insert, or its uploads are
         // bound already.
         Err(err) => match sent_before(&db, channel_id, author, nonce).await? {
-            Some(sent) => Ok(Json(sent).into_response()),
+            Some(sent) => Ok(again(sent)),
             None => Err(err),
         },
-        Ok(sent) => Ok((StatusCode::CREATED, Json(sent)).into_response()),
+        Ok(sent) => Ok(created(sent)),
     }
 }
 
@@ -799,7 +813,11 @@ async fn send_message(
                 }
             }
         }
-        MessagingChannel::Server { .. } => crate::dms::request::Gate::Open,
+        // A group has no requests, and a block there only folds messages
+        // on the clients, as on a server.
+        MessagingChannel::Server { .. } | MessagingChannel::Group { .. } => {
+            crate::dms::request::Gate::Open
+        }
     };
     let sender_only = gate == crate::dms::request::Gate::SenderOnly;
     // An answer the peer can read must not quote one they cannot (#619).
@@ -898,6 +916,9 @@ async fn send_message(
         });
     }
     message.sender_only = sender_only;
+    if let MessagingChannel::Dm { .. } = &access {
+        crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
+    }
     persist_event(
         &mut tx,
         access.event_server_id(),
@@ -914,10 +935,7 @@ async fn send_message(
         gifs.shared(pick.slug.trim(), pick.query.trim(), user.id);
     }
     delivery::wake(&state);
-    let server = match &access {
-        MessagingChannel::Server { member, .. } => Some(member.server.id),
-        MessagingChannel::Dm { .. } => None,
-    };
+    let server = access.server_id();
     match gate {
         crate::dms::request::Gate::Open => crate::push::announce(&state, &message, server),
         // Nobody else hears of it (#619).
@@ -1190,7 +1208,9 @@ async fn update_message(
             )
             .await?
         }
-        MessagingChannel::Server { .. } => crate::blocks::Edit::Message,
+        MessagingChannel::Server { .. } | MessagingChannel::Group { .. } => {
+            crate::blocks::Edit::Message
+        }
     };
     if edit == crate::blocks::Edit::OwnView {
         let server = access.event_server_id();
@@ -1220,8 +1240,8 @@ async fn update_message(
             .ok_or(ApiError::NotFound)?;
             mentioned.named_anew(&content, &before)
         }
-        // Every message of a DM is meant for the other side already.
-        MessagingChannel::Dm { .. } => Vec::new(),
+        // Every message of a DM or a group is meant for the others already.
+        MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => Vec::new(),
     };
     // Only a new text marks the message edited; alt texts alone do not.
     // The text is everyone's now, also for an author who kept their own
@@ -1628,11 +1648,7 @@ async fn delete_message(
     .await?;
     tx.commit().await?;
     delivery::wake(&state);
-    let server = match &access {
-        MessagingChannel::Server { member, .. } => Some(member.server.id),
-        MessagingChannel::Dm { .. } => None,
-    };
-    crate::push::recall(&state, (&current).into(), server);
+    crate::push::recall(&state, (&current).into(), access.server_id());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1830,6 +1846,35 @@ async fn persist_event(
         },
     )
     .await
+}
+
+/// Writes `line` by `author` into group `channel` (GEL-311), whose channel
+/// lock the caller holds, and queues it for the members' sockets. Like
+/// every system line it notifies nobody.
+pub(crate) async fn write_group_line(
+    db: &mut sqlx::PgConnection,
+    channel: Uuid,
+    author: Uuid,
+    line: &SystemMessage,
+) -> Result<(), ApiError> {
+    let id: Uuid = sqlx::query_scalar(concat!(
+        "INSERT INTO messages (channel_id, author_id, content, system, created_at) \
+         VALUES ($1, $2, $3, $4, ",
+        sent_now!(),
+        ") RETURNING id",
+    ))
+    .bind(channel)
+    .bind(author)
+    .bind(line.plain())
+    .bind(sqlx::types::Json(line))
+    .fetch_one(&mut *db)
+    .await?;
+    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
+        .bind(id)
+        .bind(None::<Uuid>)
+        .fetch_one(&mut *db)
+        .await?;
+    persist_event(db, channel, EventKind::C, &mut Message::from(row), None).await
 }
 
 /// GEL-21: puts what everyone reads on `message` (text, edit time, alt
@@ -2069,8 +2114,8 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
     Ok(())
 }
 
-/// A server's text or voice channel (via server membership) or a 1:1 DM
-/// (via channel_members).
+/// A server's text or voice channel (via server membership), or a 1:1 DM or
+/// a group (via channel_members).
 pub(crate) enum MessagingChannel {
     /// The caller is a member who sees the channel ([`Membership::sees`]).
     Server {
@@ -2080,14 +2125,28 @@ pub(crate) enum MessagingChannel {
     Dm {
         channel: channel::Channel,
     },
+    /// A group (GEL-311): its members write as in a DM, and each reads what
+    /// was written since they joined (`joined_at`).
+    Group {
+        channel: channel::Channel,
+        joined_at: DateTime<Utc>,
+    },
 }
 
 impl MessagingChannel {
-    /// Protocol `s`: the real server, or the DM channel id.
+    /// Protocol `s`: the real server, or the DM's or group's channel id.
     pub(crate) fn event_server_id(&self) -> Uuid {
         match self {
             Self::Server { member, .. } => member.server.id,
-            Self::Dm { channel } => channel.id,
+            Self::Dm { channel } | Self::Group { channel, .. } => channel.id,
+        }
+    }
+
+    /// The server, `None` for a DM or a group.
+    pub(crate) fn server_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Server { member, .. } => Some(member.server.id),
+            Self::Dm { .. } | Self::Group { .. } => None,
         }
     }
 
@@ -2105,25 +2164,25 @@ impl MessagingChannel {
                 }
                 Ok(())
             }
-            Self::Dm { .. } => Ok(()),
+            Self::Dm { .. } | Self::Group { .. } => Ok(()),
         }
     }
 
-    /// Reacting has its own flag (GEL-329); DMs need none.
+    /// Reacting has its own flag (GEL-329); DMs and groups need none.
     pub(crate) fn require_react(&self) -> Result<(), ApiError> {
         match self {
             Self::Server { member, .. } => member.require(Permission::AddReactions),
-            Self::Dm { .. } => Ok(()),
+            Self::Dm { .. } | Self::Group { .. } => Ok(()),
         }
     }
 
     /// Pinning has its own flag, which `manage_messages` includes (GEL-116);
-    /// in a DM both people pin.
+    /// in a DM both people pin, in a group every member.
     pub(crate) fn require_pin(&self) -> Result<(), ApiError> {
         match self {
             Self::Server { member, .. } if member.can(Permission::ManageMessages) => Ok(()),
             Self::Server { member, .. } => member.require(Permission::PinMessages),
-            Self::Dm { .. } => Ok(()),
+            Self::Dm { .. } | Self::Group { .. } => Ok(()),
         }
     }
 
@@ -2131,16 +2190,18 @@ impl MessagingChannel {
     pub(crate) fn embeds_links(&self) -> bool {
         match self {
             Self::Server { member, .. } => member.can(Permission::EmbedLinks),
-            Self::Dm { .. } => true,
+            Self::Dm { .. } | Self::Group { .. } => true,
         }
     }
 
     /// The oldest moment the caller reads messages from
-    /// ([`Membership::history_from`]); a DM shows its whole history.
+    /// ([`Membership::history_from`]); a DM shows its whole history, a group
+    /// what was written since the caller joined it.
     pub(crate) fn history_from(&self) -> Option<DateTime<Utc>> {
         match self {
             Self::Server { member, .. } => member.history_from(),
             Self::Dm { .. } => None,
+            Self::Group { joined_at, .. } => Some(*joined_at),
         }
     }
 
@@ -2155,14 +2216,14 @@ impl MessagingChannel {
     pub(crate) fn require_send_files(&self) -> Result<(), ApiError> {
         match self {
             Self::Server { member, .. } => member.require(Permission::SendFiles),
-            Self::Dm { .. } => Ok(()),
+            Self::Dm { .. } | Self::Group { .. } => Ok(()),
         }
     }
 
     pub(crate) fn require_manage_messages(&self) -> Result<(), ApiError> {
         match self {
             Self::Server { member, .. } => member.require(Permission::ManageMessages),
-            Self::Dm { .. } => Err(ApiError::Forbidden(
+            Self::Dm { .. } | Self::Group { .. } => Err(ApiError::Forbidden(
                 "You can only delete your own messages.",
             )),
         }
@@ -2177,13 +2238,28 @@ pub(crate) async fn messaging_channel(
     let channel = channel::get(db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if channel.kind == ChannelKind::Dm {
-        channel::require_participant(db, channel.id, user_id).await?;
-        return Ok(MessagingChannel::Dm { channel });
+    if channel.kind.is_conversation() {
+        let joined_at: DateTime<Utc> = sqlx::query_scalar(
+            "SELECT joined_at FROM channel_members WHERE channel_id = $1 AND user_id = $2",
+        )
+        .bind(channel.id)
+        .bind(user_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+        return Ok(conversation(channel, joined_at));
     }
     let server_id = channel.server_id.ok_or(ApiError::NotFound)?;
     let member = membership::load(db, server_id, user_id).await?;
     server_channel(member, channel)
+}
+
+/// A DM or a group the caller is a member of since `joined_at`.
+fn conversation(channel: channel::Channel, joined_at: DateTime<Utc>) -> MessagingChannel {
+    match channel.kind {
+        ChannelKind::Group => MessagingChannel::Group { channel, joined_at },
+        _ => MessagingChannel::Dm { channel },
+    }
 }
 
 /// A server channel the caller is a member of: a `404` unless they see it.
@@ -2203,8 +2279,8 @@ fn server_channel(
 
 /// The writer step of every message write: share-lock the server row (kick,
 /// ban and permission changes take it exclusively), take the channel lock,
-/// then read access again, so it holds until commit. DM membership is held
-/// likewise. Slow outside work belongs before this.
+/// then read access again, so it holds until commit. DM and group
+/// membership is held likewise. Slow outside work belongs before this.
 pub(crate) async fn lock_access(
     tx: &mut sqlx::PgConnection,
     channel_id: Uuid,
@@ -2224,15 +2300,15 @@ pub(crate) async fn lock_access(
         let member = membership::load(&mut *tx, server, user_id).await?;
         return server_channel(member, channel);
     }
-    let participant: Option<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id=$2 FOR SHARE",
+    let joined_at: DateTime<Utc> = sqlx::query_scalar(
+        "SELECT joined_at FROM channel_members WHERE channel_id=$1 AND user_id=$2 FOR SHARE",
     )
     .bind(channel.id)
     .bind(user_id)
     .fetch_optional(&mut *tx)
-    .await?;
-    participant.ok_or(ApiError::NotFound)?;
-    Ok(MessagingChannel::Dm { channel })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(conversation(channel, joined_at))
 }
 
 /// `$1` the message; `$2` the viewer ([`message_columns`]), or NULL for

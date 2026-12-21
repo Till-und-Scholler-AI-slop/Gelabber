@@ -526,6 +526,18 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    // The names the two gave each other (GEL-313) go with either account.
+    for (owner, target) in [(ada_id, cara_id), (cara_id, ada_id)] {
+        sqlx::query(
+            "INSERT INTO user_nicknames (owner_id, target_id, nickname, updated_at) \
+             VALUES ($1, $2, 'Spitz', now())",
+        )
+        .bind(owner)
+        .bind(target)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -576,6 +588,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM bookmarks WHERE user_id = $1",
             "bookmarks",
+        ),
+        (
+            "SELECT COUNT(*) FROM user_nicknames WHERE owner_id = $1 OR target_id = $1",
+            "nicknames",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");
@@ -1560,4 +1576,94 @@ async fn the_date_is_mailed_at_once_and_the_deletion_after_the_purge(pool: PgPoo
         "{}",
         sent[2].body
     );
+}
+
+/// GEL-311: a deleted account leaves its groups without a line, with its
+/// messages as it chose; the others hear of it, and the last one to go
+/// deletes the group with what is in it.
+#[sqlx::test]
+async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
+    let (addr, state) = serve(pool.clone()).await;
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let mut cara = signed_up(&state, "cara@example.com", "Cara").await;
+    let ids: Vec<Uuid> = [&ada, &bob, &cara]
+        .iter()
+        .map(|client| Uuid::parse_str(client.user_id()).unwrap())
+        .collect();
+    ada.befriend(bob.user_id()).await;
+    ada.befriend(cara.user_id()).await;
+    let knows = |builder: &mut axum::http::request::Builder| {
+        builder
+            .headers_mut()
+            .unwrap()
+            .insert("x-gelabber-knows", "groups".parse().unwrap());
+    };
+    let created = ada
+        .send_with(
+            Method::POST,
+            "/api/dms/groups",
+            Some(json!({ "user_ids": [bob.user_id(), cara.user_id()] })),
+            knows,
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let group = id_of(&created.body);
+    let group_id = Uuid::parse_str(&group).unwrap();
+    post(&mut ada, &group, json!({ "content": "von Ada" })).await;
+    post(&mut bob, &group, json!({ "content": "von Bob" })).await;
+    let mut bob_ws = ws::connect_to(
+        addr,
+        "/ws?knows=groups",
+        Some(&bob.jar[common::SESSION]),
+        None,
+    )
+    .await;
+    ws::registered(&mut bob_ws).await;
+
+    let res = delete_me(
+        &mut ada,
+        json!({ "password": PASSWORD, "keep_messages": true }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    purged(&state, ids[0]).await;
+    until(&mut bob_ws, |f| {
+        f["op"] == "group" && f["c"] == group.as_str()
+    })
+    .await;
+    let got = bob
+        .send_with(Method::GET, &format!("/api/dms/{group}"), None, knows)
+        .await;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    assert_eq!(
+        got.body["members"].as_array().unwrap().len(),
+        2,
+        "{}",
+        got.body
+    );
+    let page = bob
+        .send(
+            Method::GET,
+            &format!("/api/channels/{group}/messages"),
+            None,
+        )
+        .await;
+    let messages = page.body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "kept, and no line: {}", page.body);
+
+    let res = delete_me(&mut bob, json!({ "password": PASSWORD })).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    purged(&state, ids[1]).await;
+    let sql = "SELECT COUNT(*) FROM messages WHERE channel_id = $1";
+    assert_eq!(count(&pool, sql, group_id).await, 1, "Ada's kept one");
+    let res = delete_me(&mut cara, json!({ "password": PASSWORD })).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    purged(&state, ids[2]).await;
+    for sql in [
+        "SELECT COUNT(*) FROM channels WHERE id = $1",
+        "SELECT COUNT(*) FROM messages WHERE channel_id = $1",
+    ] {
+        assert_eq!(count(&pool, sql, group_id).await, 0, "{sql}");
+    }
 }

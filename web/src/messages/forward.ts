@@ -10,7 +10,7 @@ import {
   type SwitchTarget,
 } from "../components/quickSwitch.ts";
 import { countRequestSend } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation as Listed } from "../dms/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { can } from "../servers/permissions.ts";
 import { talksIn } from "../servers/roles.ts";
@@ -48,7 +48,7 @@ export function forwardConversations({
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
-  dms: readonly DirectMessage[];
+  dms: readonly Listed[];
   latest: ReadonlyMap<string, number>;
   userId: string;
   files: boolean;
@@ -57,10 +57,11 @@ export function forwardConversations({
   const writable = new Set<string>();
   for (const dm of dms)
     if (
-      !dm.blocked &&
-      !dm.peer.deleted &&
-      (!dm.request ||
-        (!dm.request.incoming && dm.request.remaining > 0 && textOnly))
+      dm.kind === "group" ||
+      (!dm.blocked &&
+        !dm.peer.deleted &&
+        (!dm.request ||
+          (!dm.request.incoming && dm.request.remaining > 0 && textOnly)))
     )
       writable.add(dm.id);
   for (const server of details) {
@@ -83,6 +84,7 @@ export function forwardConversations({
     badges: NO_BADGES,
     current: undefined,
     unread: false,
+    viewer: userId,
   })
     .filter(
       (entry): entry is Conversation =>

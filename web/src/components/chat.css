@@ -350,10 +350,31 @@ button.dm-peer-button:hover {
 .lr-message-row:focus-visible {
   outline-offset: -2px;
 }
-.lr-message-row > .gel-avatar {
+.lr-message-row > .gel-avatar,
+.lr-message-avatar > .gel-avatar {
   width: 36px;
   height: 36px;
+}
+.lr-message-row > .gel-avatar,
+.lr-message-avatar {
   margin-top: 2px;
+}
+.lr-message-avatar {
+  display: flex;
+  flex: none;
+}
+/* A person in a message (GEL-313): a click opens the profile, a right
+   click their menu. The text stays selectable. */
+.lr-person {
+  cursor: pointer;
+}
+.lr-person[role="button"]:hover {
+  text-decoration: underline;
+}
+.lr-person:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 /* Saved by the account (GEL-120), in the row's margin: it moves nothing. */
 .lr-message-saved {
@@ -411,6 +432,10 @@ button.dm-peer-button:hover {
 }
 .lr-reply-header.is-deleted {
   font-style: italic;
+  cursor: default;
+}
+/* A quote of someone the user blocks, folded (GEL-316). */
+.lr-reply-header.is-blocked {
   cursor: default;
 }
 .lr-reply-author {
@@ -3538,6 +3563,12 @@ span.lr-reactors-person {
 @container app (min-width: 1131px) {
   .member-panel-drawer.is-collapsed {
     display: none !important;
+  }
+}
+@container app (max-width: 800px) {
+  /* Phones open a direct message's profile from the avatar (GEL-324). */
+  .dm-profile-toggle {
+    display: none;
   }
 }
 

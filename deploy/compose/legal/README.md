@@ -34,11 +34,31 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   when a person last opened the pin list of each channel, until the channel
   or their account is deleted. Deleting the account leaves the pin without
   the person.
+- **Pinned and closed conversations:** for each direct message a person pins
+  or closes in their list, the server stores when they did, until they undo
+  it, a new message reopens it or the conversation or account is deleted.
+  The other person does not see it.
+- **Groups:** a group conversation has up to 10 members, added by a member
+  who is their friend. The server stores who is in it and since when, its
+  name, and who renamed it, added someone or left it, as lines in the
+  conversation. Every current member sees the members and reads the
+  messages written since they joined, also after being added again; who
+  left reads nothing more. Deleting the account leaves its groups, and the
+  last member to leave deletes the group with its messages and files.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The
   entry stays until the person removes it or their account is deleted, also
   when the message itself is deleted.
+- **Nicknames for friends:** a person can store a name of their own for a
+  friend. Only they see it; the friend is not told. The server stores it
+  until the person removes it, also after the friendship ends, and deletes
+  it when either of the two accounts is deleted.
+- **Who may send requests:** a person chooses whether members of shared
+  servers may send them message requests and who may send them friend
+  requests. The server stores both choices with the account until it is
+  deleted. Others are not shown the choice; they only no longer get the
+  button to send such a request.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

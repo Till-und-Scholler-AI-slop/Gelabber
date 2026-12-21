@@ -696,6 +696,27 @@ describe("private DM discovery and topicless resync", () => {
       socket.sent.map((s) => JSON.parse(s)).some((s) => s.c === "foreign"),
     ).toBe(false);
   });
+  // GEL-282: closing on another device announces the DM with this frame.
+  it("drops a DM from the cached list once the server no longer lists it", async () => {
+    const queryClient = client();
+    const { gateway: ws, socket } = gateway();
+    install((url) => {
+      if (url.pathname === "/api/dms") return json([{ id: "kept" }]);
+      if (url.pathname === "/api/servers") return json([]);
+      return json({ messages: [], has_more: false });
+    });
+    await login(ada.email, "password123");
+    const stamp = takeStamp()!;
+    const list = dmKeys.list(stamp.userId, stamp.generation);
+    queryClient.setQueryData(list, [{ id: "closed" }, { id: "kept" }]);
+    cleanups.push(
+      attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
+    );
+    socket.frame({ op: "dm", c: "closed" });
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryData(list)).toEqual([{ id: "kept" }]),
+    );
+  });
   it("preserves first-message deltas arriving while the discovered REST history is held", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();

@@ -11,7 +11,8 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { useDms } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import { useConversationName } from "../dms/group.ts";
+import type { Conversation } from "../dms/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
@@ -224,11 +225,12 @@ function MentionRow({
 }: {
   mention: Mention;
   detail: ServerDetail | undefined;
-  dms: readonly DirectMessage[];
+  dms: readonly Conversation[];
 }) {
   const t = useT(shell);
   const me = useUserId();
   const self = useSession((state) => state.user);
+  const nameOf = useConversationName();
   const { message } = mention;
   const dm =
     mention.server_id === null
@@ -242,7 +244,14 @@ function MentionRow({
         }))
       : [
           ...(self ? [{ id: self.id, name: self.name }] : []),
-          ...(dm ? [{ id: dm.peer.id, name: dm.peer.name }] : []),
+          ...(dm?.kind === "dm"
+            ? [{ id: dm.peer.id, name: dm.peer.name }]
+            : []),
+          ...(dm?.kind === "group"
+            ? dm.members
+                .filter((member) => member.id !== self?.id)
+                .map((member) => ({ id: member.id, name: member.name }))
+            : []),
           { id: message.author.id, name: message.author.name },
         ];
     return mentionRenderer(
@@ -257,7 +266,7 @@ function MentionRow({
     mention.server_id === null ? (
       <span className="inbox-where">
         <span className="inbox-where__place">
-          {personName(dm?.peer ?? message.author)}
+          {dm ? nameOf(dm) : personName(message.author)}
         </span>
         <span className="inbox-where__detail">{t("rail.dms")}</span>
       </span>
@@ -365,6 +374,7 @@ function Unread({ serverId }: { serverId: string | null }) {
     dms: dms ?? [],
     serverId,
     now,
+    viewer: useUserId(),
   });
   const markMany = useMarkManyRead();
   const everything = useMarkEverythingRead();

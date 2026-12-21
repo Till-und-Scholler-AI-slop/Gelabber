@@ -31,11 +31,15 @@ export type CardPerson = CardFields & {
  */
 export function ProfileCardView({
   person,
+  nickname,
   presence,
   preview = false,
   children,
 }: {
   person: CardPerson;
+  /** The viewer's nickname for them (GEL-313): the title, with the
+   * account's name beneath it. */
+  nickname?: string | undefined;
   /** Of a form not saved yet: nothing to copy. */
   preview?: boolean;
   presence?: PresenceStatus | undefined;
@@ -90,7 +94,10 @@ export function ProfileCardView({
       </div>
       <div className="profile-card__body">
         <div className="profile-card__identity">
-          <h3>{person.name}</h3>
+          <h3>{nickname ?? person.name}</h3>
+          {nickname !== undefined ? (
+            <p className="profile-card__account-name">{person.name}</p>
+          ) : null}
           {person.username ? (
             <div className="profile-card__username">
               <span>@{person.username}</span>

@@ -10,6 +10,7 @@ export const friends = defineCatalog(
     "nav.requests": "Anfragen",
     "nav.label": "Freunde und Anfragen",
     "page.title": "Freunde",
+    "tab.online": "Online",
     "tab.all": "Alle",
     "tab.pending": "Ausstehend",
     "tab.add": "Hinzufügen",
@@ -17,6 +18,10 @@ export const friends = defineCatalog(
     "list.empty":
       "Noch keine Freunde. Schick eine Anfrage per Benutzername, Freundescode oder über das Profil von jemandem.",
     "list.loadFailed": "Die Freundesliste konnte nicht geladen werden.",
+    "list.nobodyOnline": "Gerade ist niemand online.",
+    "search.label": "Freunde suchen",
+    "search.none": "Niemand passt zu „{query}“.",
+    "blocked.link": "Blockierte Personen",
     "active.title": "Gerade aktiv",
     "active.all": "Alle anzeigen",
     "active.fewer": "Weniger anzeigen",
@@ -29,6 +34,7 @@ export const friends = defineCatalog(
     "pending.incoming": "Eingegangen",
     "pending.outgoing": "Gesendet",
     "action.message": "Nachricht",
+    "action.profile": "Profil von {name}",
     "action.remove": "Entfernen",
     "action.removeConfirm": "{name} aus deinen Freunden entfernen?",
     "action.removeHint":
@@ -51,12 +57,20 @@ export const friends = defineCatalog(
       "Wer diesen Code hat, kann dir eine Freundschaftsanfrage schicken.",
     "code.copy": "Kopieren",
     "code.copied": "Freundescode kopiert.",
+    "code.copyLink": "Link kopieren",
+    "code.linkCopyFailed":
+      "Kopieren ging nicht. Öffne den QR-Code, darunter steht der Link zum Markieren.",
+    "code.qr": "QR-Code",
+    "code.qrLabel": "QR-Code mit dem Link zu deinem Freundescode",
+    "code.share": "Teilen",
+    "code.shareTitle": "Mein Freundescode",
     "code.copyFailed":
       "Kopieren ging nicht. Markiere den Code und kopiere ihn selbst.",
     "code.regenerate": "Neuen Code erstellen",
     "code.regenerateConfirm": "Neuen Freundescode erstellen?",
     "code.regenerateHint":
-      "Der alte Code funktioniert danach nicht mehr. Schon gesendete Anfragen bleiben.",
+      "Der alte Code, seine Links und QR-Codes funktionieren danach nicht mehr. Schon gesendete Anfragen bleiben.",
+    "code.renewHint": "Ein neuer Code macht alte Links und QR-Codes ungültig.",
     "code.regenerateFailed": "Kein neuer Code erstellt.",
     "code.loading": "Code wird geladen …",
     "card.add": "Freund hinzufügen",
@@ -69,6 +83,12 @@ export const friends = defineCatalog(
     "requests.empty": "Keine Nachrichtenanfragen.",
     "requests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
     "requests.open": "Ansehen",
+    "requests.via": "über {servers}",
+    "requests.moreServers": {
+      one: "einen weiteren",
+      other: "{count} weitere",
+    },
+    "requests.declined": "Anfrage abgelehnt.",
     "bar.incoming":
       "{name} möchte dir schreiben. Wenn du annimmst, könnt ihr euch frei schreiben. Befreundet seid ihr dadurch nicht.",
     "bar.outgoing": {
@@ -96,6 +116,7 @@ export const friends = defineCatalog(
     "nav.requests": "Requests",
     "nav.label": "Friends and requests",
     "page.title": "Friends",
+    "tab.online": "Online",
     "tab.all": "All",
     "tab.pending": "Pending",
     "tab.add": "Add",
@@ -103,6 +124,10 @@ export const friends = defineCatalog(
     "list.empty":
       "No friends yet. Send a request by username, friend code or from someone’s profile.",
     "list.loadFailed": "Couldn’t load your friends.",
+    "list.nobodyOnline": "Nobody is online right now.",
+    "search.label": "Search friends",
+    "search.none": "Nobody matches “{query}”.",
+    "blocked.link": "Blocked people",
     "active.title": "Active now",
     "active.all": "Show all",
     "active.fewer": "Show fewer",
@@ -115,6 +140,7 @@ export const friends = defineCatalog(
     "pending.incoming": "Received",
     "pending.outgoing": "Sent",
     "action.message": "Message",
+    "action.profile": "{name}’s profile",
     "action.remove": "Remove",
     "action.removeConfirm": "Remove {name} from your friends?",
     "action.removeHint":
@@ -136,11 +162,19 @@ export const friends = defineCatalog(
     "code.hint": "Anyone with this code can send you a friend request.",
     "code.copy": "Copy",
     "code.copied": "Friend code copied.",
+    "code.copyLink": "Copy link",
+    "code.linkCopyFailed":
+      "Couldn’t copy. Open the QR code; the link is under it to select.",
+    "code.qr": "QR code",
+    "code.qrLabel": "QR code with the link to your friend code",
+    "code.share": "Share",
+    "code.shareTitle": "My friend code",
     "code.copyFailed": "Couldn’t copy. Select the code and copy it yourself.",
     "code.regenerate": "Create a new code",
     "code.regenerateConfirm": "Create a new friend code?",
     "code.regenerateHint":
-      "The old code stops working. Requests already sent stay.",
+      "The old code, its links and QR codes stop working. Requests already sent stay.",
+    "code.renewHint": "A new code makes old links and QR codes useless.",
     "code.regenerateFailed": "No new code created.",
     "code.loading": "Loading code …",
     "card.add": "Add friend",
@@ -153,6 +187,12 @@ export const friends = defineCatalog(
     "requests.empty": "No message requests.",
     "requests.loadFailed": "Couldn’t load the requests.",
     "requests.open": "View",
+    "requests.via": "via {servers}",
+    "requests.moreServers": {
+      one: "1 more",
+      other: "{count} more",
+    },
+    "requests.declined": "Request declined.",
     "bar.incoming":
       "{name} wants to message you. If you accept, you can write freely. It doesn’t make you friends.",
     "bar.outgoing": {

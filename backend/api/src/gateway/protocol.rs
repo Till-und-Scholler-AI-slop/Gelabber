@@ -4,6 +4,7 @@
 //! with `t` = create/edit/delete. Voice presence is `op: "sig"` — live
 //! only, no seq, never mixed into the chat stream.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -773,6 +774,12 @@ pub enum ServerFrame {
     Resync,
     #[serde(rename = "dm")]
     Dm { c: Uuid },
+    /// Group `c` changed for the account (GEL-311): created, renamed,
+    /// someone added or gone, or the account left it. The client reads the
+    /// group again, and a `404` tells it that it is no longer a member.
+    /// Only for a socket that said `knows=groups` (`crate::knows`).
+    #[serde(rename = "group")]
+    Group { c: Uuid },
     #[serde(rename = "h")]
     Heartbeat,
     #[serde(rename = "ok")]
@@ -787,10 +794,6 @@ pub enum ServerFrame {
         /// whose socket comes back after an upgrade learns of it (GEL-283).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<String>,
-        /// Takes preview images of Lives (GEL-222). Always set: v0.26 clients
-        /// offer them only where it is (remove in v0.28).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        lp: bool,
     },
     #[serde(rename = "e")]
     Event {
@@ -957,6 +960,16 @@ pub enum ServerFrame {
     /// blocked person is not told.
     #[serde(rename = "bl")]
     Blocks,
+    /// The account's private nicknames changed (GEL-313): one was set or
+    /// removed on some device. Fetch `/api/me/nicknames` again. Only to the
+    /// account's own sockets; the person named is not told.
+    #[serde(rename = "nn")]
+    Nicknames,
+    /// Whom the account takes message and friend requests from changed
+    /// (GEL-320), on some device. Fetch `/api/privacy` again. Only to the
+    /// account's own sockets.
+    #[serde(rename = "pv")]
+    Privacy,
     /// The account's scheduled messages changed (GEL-96): one was added,
     /// edited, deleted, sent or failed. Fetch `/api/me/scheduled` again.
     #[serde(rename = "sc")]
@@ -1054,6 +1067,45 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<RingNotice>,
     },
+    /// Someone blocked or unblocked the account (GEL-316). Never written to
+    /// a socket: the connection task updates whom it hides
+    /// ([`BlockChange::apply`]) and sends what follows from it.
+    #[serde(skip)]
+    BlockedBy(Box<BlockChange>),
+}
+
+/// `u` blocked (`on`) or unblocked the account of the sockets that hear of
+/// it (GEL-316), with what those read of `u` from now on: its profile
+/// summary `p` and its status `st` on each server and DM `at` it is
+/// announced on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockChange {
+    pub u: Uuid,
+    pub on: bool,
+    pub p: ProfileSummary,
+    pub st: PresenceStatus,
+    pub at: Vec<Uuid>,
+}
+
+impl BlockChange {
+    /// Updates `blockers`, whom the socket's account is blocked by, and
+    /// returns the frames that show `u` anew: its presence on each of `at`
+    /// and its profile. They still pass [`ServerFrame::for_user`], so after
+    /// a block they read offline and reduced.
+    pub fn apply(self, blockers: &mut HashSet<Uuid>) -> Vec<ServerFrame> {
+        if self.on {
+            blockers.insert(self.u);
+        } else {
+            blockers.remove(&self.u);
+        }
+        let mut frames: Vec<ServerFrame> = self
+            .at
+            .iter()
+            .map(|s| ServerFrame::presence(*s, self.u, self.st))
+            .collect();
+        frames.push(ServerFrame::Profile { p: self.p });
+        frames
+    }
 }
 
 /// Who rings, and how (GEL-202).
@@ -1163,7 +1215,6 @@ impl ServerFrame {
             n,
             ep: None,
             v: Some(crate::SERVER_VERSION.to_owned()),
-            lp: true,
         }
     }
 
@@ -1312,7 +1363,10 @@ impl ServerFrame {
         HistoryCut::Quoted(frame)
     }
 
-    /// The frame as `user` may read it. A message event names under
+    /// The frame as `user` may read it, whom `blockers` block (GEL-316):
+    /// each of them reads offline, is left out of presence snapshots, and
+    /// has the reduced summary ([`ProfileSummary::reduced`]) in `pf` and in
+    /// a server event's profile or member row. A message event names under
     /// [`HIDDEN_MENTIONS`] whom it mentions without showing it to others
     /// (GEL-43): that list never goes out, and `user`, when on it, reads
     /// themselves among the `mentions`, in their stored (ascending) order.
@@ -1321,8 +1375,13 @@ impl ServerFrame {
     /// quoted message's author's copy carries [`REPLY_AUTHOR_VIEW`]. An event
     /// marked [`AUTHOR_ONLY`] is `None` for everyone but its author, and only
     /// the copy of the one under [`POLL_VOTER`] says what they voted for.
-    pub fn for_user(self, user: Uuid) -> Option<Self> {
-        let (t, s, c, n, ep, i, d, r) = match self {
+    pub fn for_user(self, user: Uuid, blockers: &HashSet<Uuid>) -> Option<Self> {
+        let frame = if blockers.is_empty() {
+            self
+        } else {
+            self.behind_blocks(blockers)
+        };
+        let (t, s, c, n, ep, i, d, r) = match frame {
             Self::Event {
                 t,
                 s,
@@ -1405,6 +1464,71 @@ impl ServerFrame {
         })
     }
 
+    /// The part of [`Self::for_user`] that hides `blockers`.
+    fn behind_blocks(self, blockers: &HashSet<Uuid>) -> Self {
+        match self {
+            Self::Presence {
+                s,
+                u: Some(u),
+                snap,
+                ..
+            } if blockers.contains(&u) => Self::Presence {
+                s,
+                u: Some(u),
+                st: Some(PresenceStatus::Offline),
+                snap,
+            },
+            Self::Presence {
+                s,
+                u,
+                st,
+                snap: Some(mut snap),
+            } => {
+                snap.retain(|entry| !blockers.contains(&entry.u));
+                Self::Presence {
+                    s,
+                    u,
+                    st,
+                    snap: Some(snap),
+                }
+            }
+            Self::Profile { p } if blockers.contains(&p.user_id) => {
+                Self::Profile { p: p.reduced() }
+            }
+            Self::Event {
+                t,
+                s,
+                c,
+                n,
+                ep,
+                i,
+                d: Some(mut d),
+                r,
+            } => {
+                for key in ["profile", "member"] {
+                    let blocker = d[key]["user_id"]
+                        .as_str()
+                        .and_then(|id| id.parse().ok())
+                        .is_some_and(|id| blockers.contains(&id));
+                    if blocker {
+                        reduce_summary(&mut Arc::make_mut(&mut d)[key]);
+                    }
+                }
+                Self::Event {
+                    t,
+                    s,
+                    c,
+                    n,
+                    ep,
+                    i,
+                    d: Some(d),
+                    r,
+                }
+            }
+            frame => frame,
+        }
+    }
+
     /// The message of an event that carries a poll.
     pub fn poll(&self) -> Option<Uuid> {
         match self {
@@ -1468,6 +1592,17 @@ impl ServerFrame {
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
+    }
+}
+
+/// `row`, a profile summary or a member row of an event, with the fields
+/// [`ProfileSummary::reduced`] clears emptied.
+fn reduce_summary(row: &mut Value) {
+    let reduced = serde_json::from_value::<ProfileSummary>(row.clone())
+        .map(ProfileSummary::reduced)
+        .and_then(serde_json::to_value);
+    if let (Value::Object(fields), Ok(Value::Object(reduced))) = (row, reduced) {
+        fields.extend(reduced);
     }
 }
 
@@ -1565,6 +1700,10 @@ pub enum UserFrame {
     },
     #[serde(rename = "bl")]
     Blocks,
+    #[serde(rename = "nn")]
+    Nicknames,
+    #[serde(rename = "pv")]
+    Privacy,
     #[serde(rename = "sc")]
     Scheduled,
     #[serde(rename = "bm")]
@@ -1615,6 +1754,10 @@ pub enum UserFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         n: Option<RingNotice>,
     },
+    /// To the account someone blocked or unblocked (GEL-316). It stays
+    /// between API processes; sockets get [`ServerFrame::BlockedBy`].
+    #[serde(rename = "bb")]
+    BlockedBy(BlockChange),
 }
 
 impl UserFrame {
@@ -1634,6 +1777,8 @@ impl UserFrame {
             UserFrame::Friends { n } => ServerFrame::Friends { n },
             UserFrame::MessageRequests { n } => ServerFrame::MessageRequests { n },
             UserFrame::Blocks => ServerFrame::Blocks,
+            UserFrame::Nicknames => ServerFrame::Nicknames,
+            UserFrame::Privacy => ServerFrame::Privacy,
             UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
@@ -1644,6 +1789,7 @@ impl UserFrame {
             UserFrame::VoiceRemoved { s, c, to, r } => ServerFrame::VoiceRemoved { s, c, to, r },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
             UserFrame::Ring { s, c, n } => ServerFrame::Ring { s, c, n },
+            UserFrame::BlockedBy(change) => ServerFrame::BlockedBy(Box::new(change)),
             UserFrame::VoiceModerated { .. } => return None,
         })
     }
@@ -1830,6 +1976,98 @@ mod tests {
         assert!(json.starts_with(r#"{"op":"e","t":"c""#));
     }
 
+    /// GEL-316: whom the reader is blocked by reads offline, leaves the
+    /// snapshot and has the reduced summary in `pf`, in the profile event
+    /// and in the member row of a join; everyone else is untouched.
+    #[test]
+    fn frames_about_a_blocker_read_offline_and_reduced() {
+        let (reader, blocker, other, s) = (
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            Uuid::from_u128(9),
+        );
+        let blockers = HashSet::from([blocker]);
+        let read = |frame: ServerFrame| {
+            serde_json::to_value(frame.for_user(reader, &blockers).unwrap()).unwrap()
+        };
+        let summary = |user: Uuid| ProfileSummary {
+            user_id: user,
+            name: "Ada".into(),
+            username: "ada".into(),
+            avatar_url: Some("/a.png".into()),
+            status_text: Some("Im Urlaub".into()),
+            accent_color: Some("#3366ff".into()),
+            avatar_decoration: Some("rainbow".into()),
+        };
+        let reduced = |user: Uuid| {
+            serde_json::json!({
+                "user_id": user, "name": "Ada", "username": "ada", "avatar_url": "/a.png",
+                "status_text": null, "accent_color": null, "avatar_decoration": "rainbow",
+            })
+        };
+        let event = |d: serde_json::Value| {
+            ServerFrame::event(Event {
+                t: EventKind::E,
+                s,
+                c: None,
+                n: 1,
+                ep: None,
+                r: None,
+                i: None,
+                d: Some(Arc::new(d)),
+            })
+        };
+
+        let online = |u| ServerFrame::presence(s, u, PresenceStatus::Online);
+        assert_eq!(read(online(blocker))["st"], "x");
+        assert_eq!(read(online(other))["st"], "o");
+        let snap = ServerFrame::presence_snap(
+            s,
+            [blocker, other]
+                .map(|u| PresenceEntry {
+                    u,
+                    st: PresenceStatus::Online,
+                })
+                .to_vec(),
+        );
+        assert_eq!(
+            read(snap)["snap"],
+            serde_json::json!([{ "u": other, "st": "o" }])
+        );
+        assert_eq!(
+            read(ServerFrame::Profile {
+                p: summary(blocker)
+            })["p"],
+            reduced(blocker)
+        );
+        assert_eq!(
+            read(ServerFrame::Profile { p: summary(other) })["p"],
+            serde_json::to_value(summary(other)).unwrap()
+        );
+        let changed = |u| event(serde_json::json!({ "k": "m", "profile": summary(u) }));
+        assert_eq!(read(changed(blocker))["d"]["profile"], reduced(blocker));
+        assert_eq!(
+            read(changed(other))["d"]["profile"]["status_text"],
+            "Im Urlaub"
+        );
+        let joined = |u| {
+            let mut member = serde_json::to_value(summary(u)).unwrap();
+            member["joined_at"] = "2026-12-01T00:00:00Z".into();
+            member["role"] = "member".into();
+            event(serde_json::json!({ "k": "j", "member": member }))
+        };
+        let row = read(joined(blocker))["d"]["member"].clone();
+        let mut want = reduced(blocker);
+        want["joined_at"] = "2026-12-01T00:00:00Z".into();
+        want["role"] = "member".into();
+        assert_eq!(row, want);
+        assert_eq!(
+            read(joined(other))["d"]["member"]["accent_color"],
+            "#3366ff"
+        );
+    }
+
     /// Hidden mentions (GEL-43) never go out; the one they name reads
     /// themselves among the mentions, in order.
     #[test]
@@ -1853,18 +2091,18 @@ mod tests {
         };
         let sent = event(serde_json::json!({"mentions": [a, c], "hidden_mentions": [b]}));
         assert_eq!(
-            delta(sent.clone().for_user(b).unwrap()),
+            delta(sent.clone().for_user(b, &HashSet::new()).unwrap()),
             serde_json::json!({"mentions": [a, b, c]})
         );
         assert_eq!(
-            delta(sent.for_user(a).unwrap()),
+            delta(sent.for_user(a, &HashSet::new()).unwrap()),
             serde_json::json!({"mentions": [a, c]})
         );
         // Anything else passes untouched.
         let plain = event(serde_json::json!({"mentions": [a]}));
-        assert_eq!(plain.clone().for_user(a), Some(plain));
+        assert_eq!(plain.clone().for_user(a, &HashSet::new()), Some(plain));
         assert_eq!(
-            ServerFrame::Heartbeat.for_user(a),
+            ServerFrame::Heartbeat.for_user(a, &HashSet::new()),
             Some(ServerFrame::Heartbeat)
         );
 
@@ -1876,7 +2114,7 @@ mod tests {
             "author_view": {"content": "neu", "edited_at": "2026-11-23T10:00:00Z"},
         }));
         assert_eq!(
-            delta(edited.clone().for_user(a).unwrap()),
+            delta(edited.clone().for_user(a, &HashSet::new()).unwrap()),
             serde_json::json!({
                 "author": {"id": a},
                 "content": "neu",
@@ -1884,7 +2122,7 @@ mod tests {
             })
         );
         assert_eq!(
-            delta(edited.for_user(b).unwrap()),
+            delta(edited.for_user(b, &HashSet::new()).unwrap()),
             serde_json::json!({"author": {"id": a}, "content": "alt", "edited_at": null})
         );
         // An event marked for its author reaches no one else.
@@ -1894,10 +2132,10 @@ mod tests {
             "author_only": true,
         }));
         assert_eq!(
-            delta(own.clone().for_user(a).unwrap()),
+            delta(own.clone().for_user(a, &HashSet::new()).unwrap()),
             serde_json::json!({"author": {"id": a}, "content": "neu"})
         );
-        assert_eq!(own.for_user(b), None);
+        assert_eq!(own.for_user(b, &HashSet::new()), None);
         // A quote of the author's own text reads so for its author alone.
         let quoting = event(serde_json::json!({
             "author": {"id": b},
@@ -1905,14 +2143,14 @@ mod tests {
             "reply_author_view": "neu",
         }));
         assert_eq!(
-            delta(quoting.clone().for_user(a).unwrap()),
+            delta(quoting.clone().for_user(a, &HashSet::new()).unwrap()),
             serde_json::json!({
                 "author": {"id": b},
                 "reply": {"id": c, "author": {"id": a}, "excerpt": "neu"},
             })
         );
         assert_eq!(
-            delta(quoting.for_user(b).unwrap()),
+            delta(quoting.for_user(b, &HashSet::new()).unwrap()),
             serde_json::json!({
                 "author": {"id": b},
                 "reply": {"id": c, "author": {"id": a}, "excerpt": "alt"},
@@ -1991,7 +2229,7 @@ mod tests {
         assert_eq!(
             json,
             format!(
-                r#"{{"op":"ok","s":"{}","n":4,"v":"{}","lp":true}}"#,
+                r#"{{"op":"ok","s":"{}","n":4,"v":"{}"}}"#,
                 Uuid::from_u128(1),
                 crate::SERVER_VERSION
             )
@@ -2353,6 +2591,8 @@ mod tests {
                 r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
+            (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
+            (super::UserFrame::Privacy, r#"{"op":"pv"}"#),
             (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
             (super::UserFrame::Bookmarks { n: None }, r#"{"op":"bm"}"#),
             (

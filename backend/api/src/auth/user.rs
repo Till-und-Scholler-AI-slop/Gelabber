@@ -49,10 +49,22 @@ pub struct ProfileCard {
     pub avatar_decoration: Option<String>,
 }
 
+impl ProfileCard {
+    /// The card as someone its owner blocks reads it (GEL-316): without
+    /// the about text, pronouns, status text, banner and colours. The
+    /// avatar decoration stays, like the name and the picture.
+    pub fn reduced(self) -> Self {
+        Self {
+            avatar_decoration: self.avatar_decoration,
+            ..Self::default()
+        }
+    }
+}
+
 /// The part of a profile that member lists, message authors and the DM
 /// list show. Sent live when the profile changes: the server event
 /// `{"k": "m", "profile": …}` and the user frame `pf`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow, PartialEq, Eq)]
 pub struct ProfileSummary {
     pub user_id: Uuid,
     pub name: String,
@@ -61,6 +73,18 @@ pub struct ProfileSummary {
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+}
+
+impl ProfileSummary {
+    /// The summary as someone its owner blocks reads it: the fields
+    /// [`ProfileCard::reduced`] clears are empty.
+    pub fn reduced(self) -> Self {
+        Self {
+            status_text: None,
+            accent_color: None,
+            ..self
+        }
+    }
 }
 
 impl From<&User> for ProfileSummary {
@@ -94,7 +118,8 @@ pub struct PublicProfile {
 }
 
 /// Who may see `u`'s profile card (bound as `$1` = viewer): themselves,
-/// someone sharing a server, or the peer of a DM. A macro so the queries
+/// someone sharing a server, the peer of a DM or a member of a shared group
+/// (GEL-311), or a friend. A macro so the queries
 /// below stay `&'static str` (`concat!`).
 macro_rules! card_visible_to_viewer {
     () => {
@@ -105,7 +130,7 @@ macro_rules! card_visible_to_viewer {
                 WHERE a.user_id = $1 AND b.user_id = u.id) \
      OR EXISTS (SELECT 1 FROM channel_members a \
                 JOIN channel_members b ON b.channel_id = a.channel_id \
-                JOIN channels c ON c.id = a.channel_id AND c.kind = 'dm' \
+                JOIN channels c ON c.id = a.channel_id AND c.kind IN ('dm', 'group') \
                 WHERE a.user_id = $1 AND b.user_id = u.id) \
      OR EXISTS (SELECT 1 FROM friendships f \
                 WHERE f.user_low = LEAST($1, u.id) AND f.user_high = GREATEST($1, u.id)))"
@@ -114,30 +139,53 @@ macro_rules! card_visible_to_viewer {
 
 /// `PublicProfile` of `target` if `viewer` may see it: themselves, someone
 /// sharing a server, the peer of a DM, or a friend (#563). Otherwise `None`, so a stranger's
-/// id is indistinguishable from a missing one.
+/// id is indistinguishable from a missing one. Someone `target` blocks reads
+/// the reduced card ([`ProfileCard::reduced`], GEL-316).
 pub async fn public_profile(
     db: &PgPool,
     viewer: Uuid,
     target: Uuid,
 ) -> Result<Option<PublicProfile>, ApiError> {
-    Ok(sqlx::query_as::<_, PublicProfile>(concat!(
+    #[derive(FromRow)]
+    struct Row {
+        #[sqlx(flatten)]
+        profile: PublicProfile,
+        blocks_viewer: bool,
+    }
+    let row = sqlx::query_as::<_, Row>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, \
                 u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
-                u.deactivated_at IS NOT NULL AS deactivated \
+                u.deactivated_at IS NOT NULL AS deactivated, \
+                EXISTS (SELECT 1 FROM user_blocks b \
+                        WHERE b.blocker_id = u.id AND b.blocked_id = $1) AS blocks_viewer \
          FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
         card_visible_to_viewer!()
     ))
     .bind(viewer)
     .bind(target)
     .fetch_optional(db)
-    .await?)
+    .await?;
+    Ok(row.map(
+        |Row {
+             mut profile,
+             blocks_viewer,
+         }| {
+            if blocks_viewer {
+                profile.card = profile.card.reduced();
+            }
+            profile
+        },
+    ))
 }
 
-/// Whether `viewer` may see `target`'s profile card, by the same rule as
-/// [`public_profile`]. Gates banner downloads, which only the card shows.
+/// Whether `viewer` may see `target`'s full profile card: by the rule of
+/// [`public_profile`], and `target` does not block them. Gates banner
+/// downloads, which only the card shows.
 pub async fn card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar::<_, bool>(concat!(
-        "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
+        "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM user_blocks b \
+                             WHERE b.blocker_id = u.id AND b.blocked_id = $1) AND ",
         card_visible_to_viewer!(),
         ")"
     ))

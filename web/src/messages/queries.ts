@@ -29,7 +29,12 @@ import { notifyDroppedMentions } from "./droppedMentions.ts";
 import type { ReplyTarget } from "./drafts.ts";
 import { refreshReplyTarget } from "./replyTarget.ts";
 import { refreshBlocks } from "../blocks/queries.ts";
-import { countRequestSend } from "../dms/queries.ts";
+import {
+  applyDmMessageCreated,
+  applyDmMessageDeleted,
+  applyDmMessageEdited,
+  countRequestSend,
+} from "../dms/queries.ts";
 import {
   scopeGeneration,
   stampHolds,
@@ -1280,6 +1285,7 @@ export function applyChannelEvent(
       event.i,
       event.r,
     );
+    applyDmMessageDeleted(client, userId, generation, channelId, event.i);
     return;
   }
   if (event.t !== "c" && event.t !== "e") return;
@@ -1298,8 +1304,12 @@ export function applyChannelEvent(
   };
   if (event.t === "c") {
     applyMessageCreated(client, userId, generation, channelId, message);
+    applyDmMessageCreated(client, userId, generation, channelId, message);
     confirmEcho(channelId, userId, message);
-  } else applyMessageEdited(client, userId, generation, channelId, message);
+  } else {
+    applyMessageEdited(client, userId, generation, channelId, message);
+    applyDmMessageEdited(client, userId, generation, channelId, message);
+  }
 }
 
 type DeleteContext = import("../auth/scope.ts").ScopeStamp & {

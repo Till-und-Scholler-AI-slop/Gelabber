@@ -1548,6 +1548,42 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A conversation's name and the time of its last message, and below them
+   the start of that message or the peer's status (GEL-279). The row keeps
+   its height with one line or two. */
+.dm-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.dm-row-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+/* A conversation pinned to the top of the list (GEL-282). */
+.dm-row-pin {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--lr-muted);
+}
+.dm-row-time {
+  flex-shrink: 0;
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+.dm-row-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86em;
+}
+.dm-row.is-unread .dm-row-preview {
+  color: var(--lr-text);
+}
 .dm-row-typing {
   display: inline-flex;
   flex-shrink: 0;
@@ -2058,6 +2094,14 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 14px 10px 16px;
+  scrollbar-width: thin;
+}
+/* A direct message's profile column (GEL-324). */
+.dm-profile-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
   scrollbar-width: thin;
 }
 /* Rows of the virtual list (#613): placed by the list, measured as they

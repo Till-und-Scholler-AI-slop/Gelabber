@@ -106,7 +106,8 @@ function LanguageSettings() {
   );
 }
 
-/** Settings area "Darstellung": light or dark, text size, room density. */
+/** Settings area "Darstellung": light or dark, text size, room density,
+ * the DM list's message preview. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
@@ -242,6 +243,15 @@ export function AppearanceSettings() {
           checked={preferences.participantNames}
           onChange={(event) =>
             preferences.patch({ participantNames: event.target.checked })
+          }
+        />
+        <Switch
+          className="settings-row"
+          label={t("appearance.dmPreview")}
+          description={t("appearance.dmPreviewHint")}
+          checked={preferences.dmPreview}
+          onChange={(event) =>
+            preferences.patch({ dmPreview: event.target.checked })
           }
         />
         <Switch

@@ -20,7 +20,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    Message, MessageRow, MessagingChannel, lock_access, message_for, persist_event,
+    Message, MessageRow, MessagingChannel, forwards, lock_access, message_for, persist_event,
     tokens::{Token, token_at},
 };
 use crate::{
@@ -32,6 +32,7 @@ use crate::{
         protocol::{ReactionNotice, UserFrame},
     },
     i18n::Locale,
+    knows::Knows,
     servers::{
         audit::{self, Action, Entry},
         emoji,
@@ -159,37 +160,50 @@ pub(super) fn router() -> Router<AppState> {
 async fn add(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
-    mutate(&state, id, user.id, &emoji, true).await.map(Json)
+    let message = mutate(&state, id, user.id, &emoji, true).await?;
+    Ok(told(message, knows))
 }
 async fn remove(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
-    mutate(&state, id, user.id, &emoji, false).await.map(Json)
+    let message = mutate(&state, id, user.id, &emoji, false).await?;
+    Ok(told(message, knows))
 }
 
 async fn remove_one(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String, Uuid)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji, of)) = path.map_err(|_| ApiError::NotFound)?;
-    moderate(&state, id, user.id, &emoji, Some(of))
-        .await
-        .map(Json)
+    let message = moderate(&state, id, user.id, &emoji, Some(of)).await?;
+    Ok(told(message, knows))
 }
 async fn remove_all(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
-    moderate(&state, id, user.id, &emoji, None).await.map(Json)
+    let message = moderate(&state, id, user.id, &emoji, None).await?;
+    Ok(told(message, knows))
+}
+
+/// The answer with the message as the caller's client is told it
+/// ([`forwards::tell`]).
+fn told(mut message: Message, knows: Knows) -> Json<Message> {
+    forwards::tell([&mut message], knows);
+    Json(message)
 }
 
 async fn mutate(
@@ -318,6 +332,9 @@ const NOTICE_WINDOW: Duration = Duration::from_secs(10 * 60);
 struct Heard {
     locale: Locale,
     server: Option<Uuid>,
+    /// The message is in a group (GEL-311): only sockets that know groups
+    /// hear of it. remove in v0.29.
+    in_group: bool,
     name: String,
     avatar_url: Option<String>,
     others: i64,
@@ -328,8 +345,8 @@ struct Heard {
 /// to an account deleted or disabled, not from someone they block, not
 /// where they no longer see the channel, muted it or its server, or set it
 /// to "nothing", and only where their `reaction_notices` asks for it: in
-/// DMs by default. The first reaction in [`NOTICE_WINDOW`] tells at once,
-/// the rest of the window stays quiet.
+/// DMs and groups by default. The first reaction in [`NOTICE_WINDOW`]
+/// tells at once, the rest of the window stays quiet.
 async fn notify(
     state: &AppState,
     message: &Message,
@@ -338,7 +355,7 @@ async fn notify(
 ) -> Result<(), ApiError> {
     let author = message.author.id;
     let heard: Option<Heard> = sqlx::query_as(
-        "SELECT a.locale, c.server_id AS server, r.name, r.avatar_url,
+        "SELECT a.locale, c.server_id AS server, c.kind='group' AS in_group, r.name, r.avatar_url,
                 (SELECT count(DISTINCT o.user_id) FROM message_reactions o
                  WHERE o.message_id=$1 AND NOT o.sender_only
                    AND o.user_id<>a.id AND o.user_id<>r.id
@@ -355,12 +372,15 @@ async fn notify(
            AND ss.scope_kind='server' AND ss.scope_id=c.server_id
          WHERE m.id=$1 AND a.id<>r.id
            AND a.deleted_at IS NULL AND a.disabled_at IS NULL AND a.deactivated_at IS NULL
-           AND (a.reaction_notices='all' OR (a.reaction_notices='dms' AND c.kind='dm'))
+           AND (a.reaction_notices='all'
+                OR (a.reaction_notices='dms' AND c.kind IN ('dm','group')))
            AND NOT EXISTS (SELECT 1 FROM user_blocks b
                            WHERE b.blocker_id=a.id AND b.blocked_id=r.id)
-           AND CASE WHEN c.kind='dm' THEN EXISTS (
+           AND CASE WHEN c.kind IN ('dm','group') THEN EXISTS (
                     SELECT 1 FROM channel_members cm
-                    WHERE cm.channel_id=c.id AND cm.user_id=a.id)
+                    WHERE cm.channel_id=c.id AND cm.user_id=a.id
+                      -- A group's member reads from when they joined.
+                      AND (c.kind='dm' OR m.created_at>=cm.joined_at))
                ELSE EXISTS (
                     SELECT 1 FROM server_members sm
                     JOIN servers s ON s.id=sm.server_id AND s.blocked_at IS NULL
@@ -400,11 +420,13 @@ async fn notify(
         excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,
         at: chrono::Utc::now(),
     };
-    if let Err(error) = state
-        .gateway
-        .publish_user(author, &UserFrame::Reaction(notice.clone()))
-        .await
-    {
+    let frame = UserFrame::Reaction(notice.clone());
+    let published = if heard.in_group {
+        state.gateway.publish_group_user(author, &frame).await
+    } else {
+        state.gateway.publish_user(author, &frame).await
+    };
+    if let Err(error) = published {
         tracing::debug!(error = error.code(), "reaction notice not announced");
     }
     crate::push::reaction::announce(state, author, notice);

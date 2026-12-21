@@ -80,6 +80,10 @@ pub enum ConfirmAction {
     LeaveServer {
         server: Uuid,
     },
+    /// Leaves a group of friends (GEL-311).
+    LeaveGroup {
+        group: Uuid,
+    },
     /// Signing out (components/logout.tsx). With nothing to lose,
     /// `dont_ask` is the checkbox that ends the question on this device.
     Logout {
@@ -98,9 +102,10 @@ pub enum ConfirmAction {
     },
     /// A new friend code; the old one stops working.
     RegenerateFriendCode,
-    /// Blocks someone (#565).
+    /// Blocks someone (#565); `name` for the toast.
     Block {
         user: Uuid,
+        name: String,
     },
     /// Deletes a scheduled message (GEL-96).
     DeleteScheduled {
@@ -188,13 +193,28 @@ impl Question {
         }
     }
 
+    /// Ends a friendship (#563): the friend list's question, which the
+    /// person menu and the profile ask too (GEL-313).
+    pub fn remove_friend(user: Uuid, name: &str) -> Self {
+        use gelabber_i18n::friends as t;
+        Self::danger(
+            t::action_remove_confirm(name),
+            Some(t::action_remove_hint()),
+            t::action_remove(),
+            ConfirmAction::RemoveFriend { user },
+        )
+    }
+
     /// `confirmBlock` (blocks/queries.ts, #565).
     pub fn block(user: Uuid, name: &str) -> Self {
         Self::danger(
             gelabber_i18n::blocks::confirm_title(name),
             Some(gelabber_i18n::blocks::confirm_message()),
             gelabber_i18n::blocks::action_block(),
-            ConfirmAction::Block { user },
+            ConfirmAction::Block {
+                user,
+                name: name.to_owned(),
+            },
         )
     }
 
@@ -256,6 +276,17 @@ impl Question {
             message.as_deref(),
             shell::accounts_sign_out_all_confirm(),
             ConfirmAction::SignOutAll,
+        )
+    }
+
+    /// "„{name}“ verlassen?" for a group (GEL-311): one's own messages
+    /// stay.
+    pub fn leave_group(group: Uuid, name: &str) -> Self {
+        Self::danger(
+            gelabber_i18n::dms::group_leave_title(name),
+            Some(gelabber_i18n::dms::group_leave_note()),
+            gelabber_i18n::dms::group_leave(),
+            ConfirmAction::LeaveGroup { group },
         )
     }
 
@@ -741,6 +772,12 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
                 app.nav.replace("/");
             }
         }
+        ConfirmAction::LeaveGroup { group } => {
+            app.client.leave_group(group);
+            if *app.nav.route() == Route::Dm(group) {
+                app.nav.replace("/d");
+            }
+        }
         ConfirmAction::Logout { dont_ask } => {
             if dont_ask == Some(true) {
                 prefs::update(ctx, |p| p.sign_out_unasked = true);
@@ -753,7 +790,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             .client
             .friend_action(gelabber_client::FriendAction::Remove, user),
         ConfirmAction::RegenerateFriendCode => app.client.regenerate_friend_code(),
-        ConfirmAction::Block { user } => app.client.block_user(user),
+        ConfirmAction::Block { user, ref name } => app.client.block_user(user, name),
         ConfirmAction::DeleteScheduled { id } => app
             .client
             .change_scheduled(id, gelabber_client::ScheduledChange::Delete),

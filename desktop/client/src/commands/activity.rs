@@ -19,7 +19,7 @@ impl Client {
 
     async fn mark_read_now(&self, channel: Uuid) {
         // A voice channel has a chat to read too (GEL-211).
-        let known = self.with_state(|s| s.dm(channel).is_some() || s.channel(channel).is_some());
+        let known = self.with_state(|s| s.is_conversation(channel) || s.channel(channel).is_some());
         if !known {
             return;
         }
@@ -141,11 +141,69 @@ impl Client {
                 let id = dm.id;
                 this.write(|s| {
                     if s.dm(id).is_none() {
-                        s.dms.insert(0, dm);
+                        s.put_dm(dm);
                     }
                 });
                 this.open_conversation(None, id);
             }
+        });
+    }
+
+    /// Whether the server pins and closes DMs (GEL-282); a v0.27 server
+    /// has no such routes (remove in v0.29).
+    pub fn arranges_dms(&self) -> bool {
+        self.http()
+            .server_version()
+            .is_none_or(|v| crate::version::at_least(&v, 0, 28))
+    }
+
+    /// "Anheften" or "Lösen" (GEL-282): the answer puts the DM where the
+    /// list's order has it. Op key `dm_pin:<id>` or `dm_unpin:<id>`, whose
+    /// failure is a toast.
+    pub fn pin_dm(&self, dm: Uuid, pinned: bool) {
+        let http = self.http().clone();
+        let op = if pinned { "dm_pin" } else { "dm_unpin" };
+        self.run(
+            format!("{op}:{dm}"),
+            async move { http.pin_dm(dm, pinned).await },
+            |s, dm| s.put_dm(dm),
+        );
+    }
+
+    /// "Unterhaltung schließen" (GEL-282): the DM leaves the list at once.
+    /// Once closed, `text` shows with "Rückgängig" ([`Self::reopen_dm`]);
+    /// a failure puts it back and is a toast (op key `dm_close:<id>`).
+    pub fn close_dm(&self, dm: Uuid, text: String) {
+        let epoch = self.epoch();
+        // A group is left, never closed (GEL-311).
+        let Some(Some(closed)) = self.write_in(epoch, |s| {
+            s.dm(dm).is_some().then(|| s.take_dm(dm)).flatten()
+        }) else {
+            return;
+        };
+        let this = self.clone();
+        self.spawn(async move {
+            let http = this.http().clone();
+            let key = format!("dm_close:{dm}");
+            if this.op_in(epoch, &key, http.close_dm(dm)).await.is_some() {
+                if let Some(closed) = closed.as_dm() {
+                    let undo = Undo::ClosedDm {
+                        peer: closed.peer.id,
+                    };
+                    this.notify(Notice::Undoable { text, undo });
+                }
+            } else {
+                this.write_in(epoch, |s| s.put_dm(closed));
+            }
+        });
+    }
+
+    /// Brings a closed DM back into the list (GEL-282): `POST /api/dms`
+    /// with its peer. Op key `dm`.
+    pub fn reopen_dm(&self, peer: Uuid) {
+        let http = self.http().clone();
+        self.run("dm", async move { http.open_dm(peer).await }, |s, dm| {
+            s.put_dm(dm)
         });
     }
 
@@ -174,7 +232,7 @@ impl Client {
             return;
         }
         let server = self.with_state(|s| {
-            if s.dm(channel).is_some() {
+            if s.is_conversation(channel) {
                 Some(channel)
             } else {
                 s.channel(channel).and_then(|c| c.server_id)

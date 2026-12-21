@@ -41,6 +41,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::auth::user::ProfileSummary;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::i18n;
@@ -189,16 +190,13 @@ impl From<Membership> for ServerView {
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
 pub struct MemberRow {
-    pub user_id: Uuid,
-    pub name: String,
-    pub username: String,
-    pub avatar_url: Option<String>,
+    /// The names, the picture and the parts of the profile card the member
+    /// list shows; the rest comes from `GET /api/users/{id}` when a card
+    /// opens.
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub profile: ProfileSummary,
     pub joined_at: DateTime<Utc>,
-    /// The parts of the profile card the member list shows; the rest comes
-    /// from `GET /api/users/{id}` when a card opens.
-    pub status_text: Option<String>,
-    pub accent_color: Option<String>,
-    pub avatar_decoration: Option<String>,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
     /// When the member's timeout ends (GEL-113). Only moderators and the
@@ -368,23 +366,29 @@ async fn get_server(
 async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, ApiError> {
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji, blockers) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(db, server_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
+        crate::blocks::blockers_of(db, member.user_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
         .map(|mut user| {
-            if !moderates && user.user_id != member.user_id {
+            let id = user.profile.user_id;
+            if !moderates && id != member.user_id {
                 user.timeout_until = None;
             }
+            // Listed all the same, with the card of someone blocked (GEL-316).
+            if blockers.contains(&id) {
+                user.profile = user.profile.reduced();
+            }
             Member {
-                role: if user.user_id == owner_id {
+                role: if id == owner_id {
                     Role::Owner
                 } else {
                     Role::Member
@@ -919,23 +923,20 @@ pub(crate) async fn account_alive(
     Ok(found.is_some())
 }
 
-/// `409 user_deactivated` while the owner of `user_id` deactivated the
-/// account (GEL-287): nothing new reaches it, no DM and no friend request.
-/// After [`account_alive`], which waits for a deactivation in progress.
-pub(crate) async fn refuse_deactivated(
+/// Whether the owner of `user_id` deactivated the account (GEL-287):
+/// nothing new reaches it, no DM and no friend request (`409
+/// user_deactivated`). After [`account_alive`], which waits for a
+/// deactivation in progress.
+pub(crate) async fn deactivated(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,
-) -> Result<(), ApiError> {
-    let deactivated: bool = sqlx::query_scalar(
+) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deactivated_at IS NOT NULL)",
     )
     .bind(user_id)
     .fetch_one(&mut *conn)
-    .await?;
-    if deactivated {
-        return Err(ApiError::UserDeactivated);
-    }
-    Ok(())
+    .await?)
 }
 
 /// Whether an account can take over a server ([`account_usable`]).

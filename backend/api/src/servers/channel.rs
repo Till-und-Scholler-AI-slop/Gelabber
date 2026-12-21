@@ -65,6 +65,9 @@ pub enum ChannelKind {
     Voice,
     /// 1:1 DM. Not creatable via `/api/servers/{id}/channels`.
     Dm,
+    /// A group conversation among friends (GEL-311), opened via
+    /// `/api/dms/groups`.
+    Group,
 }
 
 impl ChannelKind {
@@ -73,6 +76,7 @@ impl ChannelKind {
             Self::Text => "text",
             Self::Voice => "voice",
             Self::Dm => "dm",
+            Self::Group => "group",
         }
     }
 
@@ -81,13 +85,21 @@ impl ChannelKind {
             "text" => Some(Self::Text),
             "voice" => Some(Self::Voice),
             "dm" => Some(Self::Dm),
+            "group" => Some(Self::Group),
             _ => None,
         }
+    }
+
+    /// A conversation of its `channel_members` outside any server: a DM or
+    /// a group. Where only a DM fits (a pair key, one peer, requests,
+    /// closing), ask for [`Self::Dm`] itself.
+    pub fn is_conversation(self) -> bool {
+        matches!(self, Self::Dm | Self::Group)
     }
 }
 
 impl From<String> for ChannelKind {
-    /// Column → enum. The CHECK constraint guarantees one of the three names.
+    /// Column → enum. The CHECK constraint guarantees one of the four names.
     fn from(value: String) -> Self {
         Self::from_name(&value).unwrap_or(Self::Text)
     }
@@ -672,26 +684,6 @@ pub async fn get<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     .bind(channel_id)
     .fetch_optional(db)
     .await?)
-}
-
-/// The caller is one of the (exactly two) DM participants.
-pub async fn require_participant(
-    db: &PgPool,
-    channel_id: Uuid,
-    user_id: Uuid,
-) -> Result<(), ApiError> {
-    let is_member: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel_id = $1 AND user_id = $2)",
-    )
-    .bind(channel_id)
-    .bind(user_id)
-    .fetch_one(db)
-    .await?;
-    if is_member {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound)
-    }
 }
 
 /// A category id from the client is only usable if it belongs to the same

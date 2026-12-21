@@ -288,6 +288,29 @@ mod tests {
         assert_eq!(list.counts(Uuid::from_u128(5)), (1, 2));
     }
 
+    /// A group's target keeps its name, and one without a name reads as a
+    /// group, not as a kind this client does not know (GEL-311).
+    #[test]
+    fn a_group_target_reads_with_and_without_a_name() {
+        let list = list(json!([
+            row(
+                1,
+                json!({"target": {"kind": "group", "name": "Wanderfreunde"}})
+            ),
+            row(2, json!({"target": {"kind": "group"}})),
+        ]));
+        let [named, unnamed] = &list.messages[..] else {
+            panic!("{list:?}");
+        };
+        assert_eq!(
+            named.target,
+            ScheduledTarget::Group {
+                name: Some("Wanderfreunde".into())
+            }
+        );
+        assert_eq!(unnamed.target, ScheduledTarget::Group { name: None });
+    }
+
     /// The list's answer from before a deletion comes after it: the deleted
     /// message stays away.
     #[test]

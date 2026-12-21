@@ -408,7 +408,7 @@ describe("a moderator's entries in a participant's menu", () => {
       );
       const menu = screen.getByRole("dialog", { name });
       await expect
-        .element(menu.getByRole("button", { name: "Profil ansehen" }))
+        .element(menu.getByRole("button", { name: "Profil", exact: true }))
         .toBeVisible();
       expect(
         menu.getByRole("button", { name: "Für alle stummschalten" }).elements(),

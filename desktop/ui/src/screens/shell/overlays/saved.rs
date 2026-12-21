@@ -90,7 +90,7 @@ impl Shown {
         };
         let files = message.attachments.iter().filter(|f| f.voice.is_none());
         Self {
-            place: place(saved),
+            place: place(s, saved),
             path: rules::message_path(
                 saved.server_id,
                 message.channel_id,
@@ -110,7 +110,16 @@ impl Shown {
     }
 }
 
-fn place(saved: &SavedMessage) -> String {
+fn place(s: &State, saved: &SavedMessage) -> String {
+    if saved.channel_kind == ChannelKind::Group {
+        // Its name, else its members as the DM list names them (GEL-311).
+        return saved
+            .channel_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .or_else(|| s.group(saved.message.channel_id).map(|g| s.group_label(g)))
+            .unwrap_or_else(|| texts::schedule_group().to_owned());
+    }
     match (&saved.channel_name, &saved.server_name) {
         (Some(channel), Some(server)) => format!("#{channel} · {server}"),
         _ => saved

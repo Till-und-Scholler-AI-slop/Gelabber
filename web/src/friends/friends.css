@@ -19,6 +19,32 @@
 .friends-page__header h1 {
   font: var(--lr-type-title-sm);
 }
+/* "Blockierte Personen" (GEL-285): at the header's end, away from the tabs. */
+.friends-page__blocked {
+  margin-left: auto;
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.friends-page__blocked:hover {
+  color: var(--lr-text);
+  text-decoration: underline;
+}
+/* "Freunde suchen" over Online and Alle, the magnifier inside the field. */
+.friends-search {
+  position: relative;
+}
+.friends-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  translate: 0 -50%;
+  color: var(--lr-muted);
+  pointer-events: none;
+}
+.friends-search .ui-field {
+  width: 100%;
+  padding-left: 38px;
+}
 .friends-page__body {
   display: flex;
   flex: 1;
@@ -63,6 +89,26 @@ div.friends-empty {
 .friend-row:first-child {
   border-top: 0;
 }
+/* A friend's row opens the conversation; its avatar opens the profile. */
+.friend-row.is-clickable {
+  border-radius: var(--lr-radius);
+  cursor: pointer;
+}
+.friend-row.is-clickable:hover {
+  background: var(--lr-hover);
+}
+.friend-row__avatar {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.friend-row__avatar:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
 .friend-row__name {
   display: flex;
   flex: 1;
@@ -72,12 +118,6 @@ div.friends-empty {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.friend-row__link {
-  color: var(--lr-text);
-}
-.friend-row__link:hover {
-  text-decoration: underline;
 }
 .friend-row__detail {
   color: var(--lr-muted);
@@ -171,6 +211,37 @@ div.friends-empty {
   margin-bottom: 10px;
   color: var(--lr-muted);
 }
+/* The QR code of the friend link, with the link to select under it. */
+.friend-code__qr {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.friend-code__qr .qr-code {
+  width: 180px;
+  max-width: 100%;
+  border-radius: var(--lr-radius-md);
+}
+.friend-code__qr figcaption {
+  color: var(--lr-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+/* "Neuen Code erstellen" with what it does to links and QR codes. */
+.friend-code__renew {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 12px;
+}
+.friend-code__renew .friend-code__hint {
+  margin-bottom: 0;
+  font-size: 13px;
+}
 .friend-code__value {
   padding: 4px 10px;
   border-radius: var(--lr-radius);
@@ -212,4 +283,43 @@ div.friends-empty {
   gap: 2px;
   padding: 8px 8px 4px;
   border-bottom: 1px solid var(--lr-border);
+}
+/* A message request (GEL-318): the whole row opens it, through the area of
+   its "Ansehen" link; "Annehmen" and "Ablehnen" lie above that area. */
+.request-row {
+  position: relative;
+  cursor: pointer;
+}
+.request-row:hover {
+  background: var(--lr-hover);
+}
+.request-row__open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.request-row .friend-row__actions > button {
+  position: relative;
+  z-index: 1;
+}
+.request-row__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.request-row__heading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.request-row__time {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.request-row__text {
+  color: var(--lr-text);
+  font-weight: 400;
 }

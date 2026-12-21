@@ -45,6 +45,11 @@
   font-weight: 650;
   overflow-wrap: anywhere;
 }
+/* The account's name under the viewer's nickname for them (GEL-313). */
+.profile-card__account-name {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
 .profile-card__username {
   display: flex;
   flex-wrap: wrap;

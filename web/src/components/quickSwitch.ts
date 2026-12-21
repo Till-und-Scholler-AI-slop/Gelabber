@@ -1,7 +1,7 @@
 // What the quick switcher (Strg+K) offers and in which order, apart from
 // the DOM so it can be tested in node.
 
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation } from "../dms/types.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { channelOrder } from "../servers/rows.ts";
@@ -10,6 +10,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { presenceOf, type PresenceMap } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { personName } from "./personName.ts";
+import { conversationName, otherMembers } from "../dms/group.ts";
 
 export type SwitchTarget =
   | { kind: "server"; serverId: string }
@@ -26,10 +27,14 @@ export type SwitchEntry = {
   detail: string | null;
   target: SwitchTarget;
   badge: Badge;
-  /** A direct message's picture or a server's icon. */
+  /** A direct message's picture, a group's first other member's, or a
+   *  server's icon. */
   avatar?: string | null;
   /** A direct message's other person, for their presence. */
   peerId?: string;
+  /** Found by this name too: the peer's account name where `label` is the
+   * viewer's nickname for them (GEL-313). */
+  alias?: string;
 };
 
 const NO_BADGE: Badge = { count: 0, dot: false };
@@ -47,15 +52,22 @@ export function switchEntries({
   badges,
   current,
   unread,
+  viewer,
+  nicknames = new Map(),
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
-  dms: readonly DirectMessage[];
+  dms: readonly Conversation[];
   /** By channel id. */
   badges: ReadonlyMap<string, Badge>;
   current: string | undefined;
   /** Something to mark read. */
   unread: boolean;
+  /** The signed-in user: a group without a name is named by its others. */
+  viewer: string;
+  /** The viewer's nicknames, by user id: a conversation is named by its
+   * peer's. */
+  nicknames?: ReadonlyMap<string, string>;
 }): SwitchEntry[] {
   const entries: SwitchEntry[] = [];
   if (unread)
@@ -69,16 +81,27 @@ export function switchEntries({
     });
   for (const dm of dms) {
     if (dm.id === current) continue;
-    entries.push({
+    const shared = {
       id: `dm:${dm.id}`,
       kind: "dm",
-      label: personName(dm.peer),
+      label: conversationName(dm, viewer, nicknames),
       detail: translate(shell, "switcher.dmDetail"),
       target: { kind: "dm", channelId: dm.id },
       badge: badges.get(dm.id) ?? NO_BADGE,
-      avatar: dm.peer.avatar_url,
-      peerId: dm.peer.id,
-    });
+    } as const;
+    entries.push(
+      dm.kind === "dm"
+        ? {
+            ...shared,
+            alias: personName(dm.peer),
+            avatar: dm.peer.avatar_url,
+            peerId: dm.peer.id,
+          }
+        : {
+            ...shared,
+            avatar: otherMembers(dm, viewer)[0]?.avatar_url ?? null,
+          },
+    );
   }
   for (const server of servers) {
     const detail = details.find((row) => row.id === server.id);
@@ -171,8 +194,12 @@ export function rankEntries<Entry extends SwitchEntry>(
 ): Entry[] {
   return entries
     .flatMap((entry, index) => {
-      const score = matchScore(query, entry.label);
-      return score === null ? [] : [{ entry, score, index }];
+      const scores = [entry.label, entry.alias ?? ""].flatMap((label) => {
+        const score = label ? matchScore(query, label) : null;
+        return score === null ? [] : [score];
+      });
+      if (scores.length === 0) return [];
+      return [{ entry, score: Math.max(...scores), index }];
     })
     .sort(
       (a, b) =>

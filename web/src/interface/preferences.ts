@@ -55,6 +55,9 @@ type Preferences = {
   compactRooms: boolean;
   /** What a double tap on a message reacts with (GEL-100). */
   defaultReaction: string;
+  /** The DM list shows the start of each conversation's last message
+   *  (GEL-279). */
+  dmPreview: boolean;
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
   /** The channel list names everyone in a busy voice channel too (GEL-165). */
@@ -66,6 +69,7 @@ type Preferences = {
 const defaults: Preferences = {
   compactRooms: false,
   defaultReaction: "👍",
+  dmPreview: true,
   emoticons: false,
   participantNames: false,
   reducedMotion: false,
@@ -87,6 +91,7 @@ export function parsePreferences(saved: unknown): Preferences {
       saved.defaultReaction
         ? saved.defaultReaction
         : defaults.defaultReaction,
+    dmPreview: !("dmPreview" in saved && saved.dmPreview === false),
     emoticons: "emoticons" in saved && saved.emoticons === true,
     participantNames:
       "participantNames" in saved && saved.participantNames === true,
@@ -121,6 +126,7 @@ export const useInterfacePreferences = create<
       const value = {
         compactRooms: next.compactRooms ?? current.compactRooms,
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
+        dmPreview: next.dmPreview ?? current.dmPreview,
         emoticons: next.emoticons ?? current.emoticons,
         participantNames: next.participantNames ?? current.participantNames,
         reducedMotion: next.reducedMotion ?? current.reducedMotion,

@@ -1,5 +1,7 @@
 //! `/api/me`: read and edit the signed-in user's own profile (names,
-//! avatar, profile card). `/api/users/{id}`: someone else's profile card.
+//! avatar, profile card). `/api/users/{id}`: someone else's profile card,
+//! with whether the viewer may write them or ask them to be friends
+//! (GEL-320).
 
 use axum::Router;
 use axum::extract::State;
@@ -126,17 +128,35 @@ async fn update_me(
     }
 }
 
-/// Visible to the person themselves, members of a shared server and DM
-/// peers; anyone else gets the same `404` as for an unknown id.
+/// `GET /api/users/{id}`: the card and what the viewer may start with
+/// the person (GEL-320).
+#[derive(Debug, Serialize)]
+pub struct ProfileView {
+    #[serde(flatten)]
+    pub profile: PublicProfile,
+    /// `POST /api/dms` would not refuse the viewer (`dms::can_message`).
+    pub can_message: bool,
+    /// A friend request by profile would not be refused
+    /// (`friends::can_friend`).
+    pub can_friend: bool,
+}
+
+/// Visible to the person themselves, members of a shared server, DM peers
+/// and friends; anyone else gets the same `404` as for an unknown id.
 async fn profile_of(
     State(state): State<AppState>,
     CurrentUser(viewer): CurrentUser,
     Id(target): Id,
-) -> Result<Json<PublicProfile>, ApiError> {
-    user::public_profile(&state.db, viewer.id, target)
+) -> Result<Json<ProfileView>, ApiError> {
+    let profile = user::public_profile(&state.db, viewer.id, target)
         .await?
-        .map(Json)
-        .ok_or(ApiError::NotFound)
+        .ok_or(ApiError::NotFound)?;
+    let mut conn = state.db.acquire().await?;
+    Ok(Json(ProfileView {
+        profile,
+        can_message: crate::dms::can_message(&mut conn, viewer.id, target).await?,
+        can_friend: crate::friends::can_friend(&mut conn, viewer.id, target).await?,
+    }))
 }
 
 /// `PUT /api/me/locale` with `{"locale":"en"}` (issue #515): the account's
@@ -219,7 +239,7 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
     }
     let peers: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT DISTINCT peer.user_id FROM channel_members me \
-         JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
+         JOIN channels c ON c.id = me.channel_id AND c.kind IN ('dm', 'group') \
          JOIN channel_members peer ON peer.channel_id = me.channel_id AND peer.user_id <> me.user_id \
          WHERE me.user_id = $1",
     )

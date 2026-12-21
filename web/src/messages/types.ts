@@ -199,6 +199,16 @@ function plainExcerpt(content: string): string {
   return cut === line ? line : `${cut}…`;
 }
 
+/** `message` on one line, as the server excerpts it for a reply and the
+ *  DM list. */
+export function lineExcerpt(
+  message: Pick<Message, "content" | "poll" | "system">,
+): string {
+  return (message.poll || message.system ? plainExcerpt : replyExcerpt)(
+    message.content,
+  );
+}
+
 /** The preview of a message that is there: its author is known. */
 export type AnsweredMessage = Reply & Required<Pick<Reply, "author">>;
 
@@ -210,9 +220,7 @@ export function replyTo(original: Message): AnsweredMessage {
     author: original.author.deleted
       ? { id: original.author.id, name: original.author.name, deleted: true }
       : { id: original.author.id, name: original.author.name },
-    excerpt: (original.poll || original.system ? plainExcerpt : replyExcerpt)(
-      original.content,
-    ),
+    excerpt: lineExcerpt(original),
     has_attachment: original.attachments.length > 0,
     voice_ms: original.attachments[0]?.voice?.duration_ms,
     has_gif: Boolean(original.gif),
@@ -411,13 +419,13 @@ export type MessagePage = {
 
 /** One of the account's recent mentions (`GET /api/me/mentions`, GEL-221),
  * with where it was: the server and channel names as the server knows
- * them; a direct message has neither. */
+ * them; a direct message and a group (GEL-311) have neither. */
 export type Mention = {
   message: Message;
   server_id: string | null;
   server_name: string | null;
   channel_name: string | null;
-  channel_kind: "text" | "voice" | "dm";
+  channel_kind: "text" | "voice" | "dm" | "group";
 };
 
 /** A page of mentions, newest first. `next`: the `before` of the page

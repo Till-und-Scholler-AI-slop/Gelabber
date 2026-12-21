@@ -154,7 +154,7 @@ fn people_take_seats_around_the_table() {
     assert!(at(&h, "Platz 10 nehmen").right() < top.left());
     // A person's menu, as on their tile.
     click(&mut h, "Optionen für Mira");
-    wait_for_label(&mut h, "Profil ansehen");
+    wait_for_label(&mut h, "Profil");
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
 

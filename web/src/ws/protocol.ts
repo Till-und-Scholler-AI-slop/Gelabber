@@ -192,6 +192,13 @@ export type PinFrame = {
 /** Frames for every socket of the account, whatever it subscribed to. */
 export type AccountFrame =
   | {
+      /** Group conversation `c` was created, renamed, or someone joined or
+       * left it (GEL-311): read it again; a 404 means the account is no
+       * longer a member. Only a socket that said `knows=groups` gets it. */
+      op: "group";
+      c: string;
+    }
+  | {
       /** Notification settings changed on some device: fetch them again. */
       op: "ns";
     }
@@ -254,6 +261,16 @@ export type AccountFrame =
   | {
       /** The signed-in user blocked or unblocked someone (#565). */
       op: "bl";
+    }
+  | {
+      /** The signed-in user's nicknames changed (GEL-313): fetch them
+       * again. */
+      op: "nn";
+    }
+  | {
+      /** Who may send the account message and friend requests changed
+       * (GEL-320): fetch `/api/privacy` again. */
+      op: "pv";
     }
   | {
       /** The account's scheduled messages changed (GEL-96): fetch them
@@ -408,6 +425,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "lp" ||
     op === "resync" ||
     op === "dm" ||
+    op === "group" ||
     op === "ns" ||
     op === "rd" ||
     op === "lc" ||
@@ -419,6 +437,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||
+    op === "nn" ||
+    op === "pv" ||
     op === "sc" ||
     op === "bm" ||
     op === "nf" ||

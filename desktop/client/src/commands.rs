@@ -9,6 +9,7 @@ mod bookmarks;
 mod conversations;
 mod directory;
 mod gateway;
+mod groups;
 mod live_previews;
 mod mentions;
 mod messages;
@@ -60,7 +61,7 @@ impl Client {
 
     /// [`Self::run`] whose `apply` may return a notice, shown once the
     /// operation went through (a confirmation with "Rückgängig").
-    fn run_then<T, F, A>(&self, op: String, work: F, apply: A)
+    pub(crate) fn run_then<T, F, A>(&self, op: String, work: F, apply: A)
     where
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
@@ -207,6 +208,8 @@ mod tests;
 mod tests_bookmarks;
 #[cfg(test)]
 mod tests_forwards;
+#[cfg(test)]
+mod tests_groups;
 #[cfg(test)]
 mod tests_live_previews;
 #[cfg(test)]

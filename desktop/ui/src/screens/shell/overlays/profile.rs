@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::confirm::Question;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, paint_card};
 use crate::screens::shell::{common, member_messages};
@@ -24,7 +25,7 @@ use crate::screens::voice::{hint, session, volume};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, hairline_h,
+    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, hairline_h, hairline_v,
 };
 
 pub struct MemberDialog {
@@ -88,10 +89,13 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
             bio: me.bio.clone(),
             avatar_decoration: me.avatar_decoration.clone(),
             deactivated: false,
+            nickname: None,
         };
     }
+    // The viewer's nickname as the title (GEL-313).
+    let nickname = s.nickname(user).map(str::to_owned);
     let Some(p) = s.profiles.get(&user) else {
-        return known;
+        return CardPerson { nickname, ..known };
     };
     CardPerson {
         name: p.name.clone(),
@@ -105,6 +109,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         bio: p.bio.clone(),
         avatar_decoration: p.avatar_decoration.clone(),
         deactivated: p.deactivated,
+        nickname,
     }
 }
 
@@ -214,15 +219,31 @@ fn actions(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// The profile card's friend button (`FriendButton`, #563): add, the
-/// request sent, accept theirs, or already friends.
-fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, height: f32) {
+/// request sent, accept theirs, or already friends; none while the user
+/// blocks the person (GEL-316). "Befreundet" opens a menu with the
+/// nickname's entries and "Freund entfernen" (asked first), "Anfrage
+/// gesendet" one with "Anfrage zurückziehen" (GEL-313). No "Freund
+/// hinzufügen" where the server would refuse it (GEL-320). `name` is the
+/// account's.
+fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, name: &str, height: f32) {
     use gelabber_client::{FriendAction, FriendTarget, OpState, Relation};
     use gelabber_i18n::friends as t;
-    let (relation, sending, accepting) = app.client.with_state(|s| {
+    let (relation, sending, accepting, withdrawing, nickname) = app.client.with_state(|s| {
+        // A v0.27 server does not say: offered (remove in v0.29).
+        let can_add = s.profiles.get(&user).and_then(|p| p.can_friend) != Some(false);
         (
-            s.friends.as_ref().map(|f| f.relation(user)),
+            s.friends
+                .as_ref()
+                .filter(|_| !s.blocks_user(user))
+                .map(|f| f.relation(user))
+                .filter(|relation| can_add || *relation != Relation::None),
             matches!(s.op("friend_send"), Some(OpState::Pending)),
             matches!(s.op(&FriendAction::Accept.op(user)), Some(OpState::Pending)),
+            matches!(
+                s.op(&FriendAction::Withdraw.op(user)),
+                Some(OpState::Pending)
+            ),
+            s.nicknames_supported().then(|| s.nickname(user).is_some()),
         )
     });
     let Some(relation) = relation else {
@@ -230,19 +251,60 @@ fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, height: f32) {
     };
     let (label, enabled) = match relation {
         Relation::None => (t::card_add(), !sending),
-        Relation::Outgoing => (t::card_pending(), false),
+        Relation::Outgoing => (t::card_pending(), !withdrawing),
         Relation::Incoming => (t::card_incoming(), !accepting),
-        Relation::Friend => (t::card_friends(), false),
+        Relation::Friend => (t::card_friends(), true),
     };
-    let clicked = ui
-        .add(Button::new(label).height(height).disabled(!enabled))
-        .clicked();
-    if clicked {
+    let button = ui.add(Button::new(label).height(height).disabled(!enabled));
+    let open_id = button.id.with("menu");
+    let open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    if button.clicked() {
         match relation {
             Relation::None => app.client.send_friend_request(FriendTarget::User(user)),
             Relation::Incoming => app.client.friend_action(FriendAction::Accept, user),
-            _ => {}
+            Relation::Outgoing | Relation::Friend => {
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, !open));
+            }
         }
+    }
+    if !open || !matches!(relation, Relation::Outgoing | Relation::Friend) {
+        return;
+    }
+    use super::super::person_menu::Act;
+    let picks: Vec<Act> = match relation {
+        Relation::Outgoing => vec![Act::Withdraw],
+        _ => [
+            nickname.map(|_| Act::SetNickname),
+            nickname.filter(|has| *has).map(|_| Act::RemoveNickname),
+            Some(Act::Unfriend),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    };
+    let shown = crate::widgets::Popover::new(("profile-friend-menu", user), button.rect)
+        .min_width(218.0)
+        .show(ui.ctx(), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut picked = None;
+            for act in &picks {
+                if member_menu_item(ui, act.label(), false).clicked() {
+                    picked = Some(*act);
+                }
+            }
+            picked
+        });
+    if shown.is_none_or(|picked| picked.is_some()) {
+        ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+    }
+    match shown.flatten() {
+        Some(Act::Withdraw) => app.client.friend_action(FriendAction::Withdraw, user),
+        Some(Act::Unfriend) => super::ask(ui.ctx(), Question::remove_friend(user, name)),
+        Some(Act::SetNickname) => super::open_nickname(ui.ctx(), app, user, name),
+        Some(Act::RemoveNickname) => app.client.remove_nickname(user),
+        _ => {}
     }
 }
 
@@ -514,6 +576,9 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         timed_out: bool,
         busy: bool,
         dm: Option<Uuid>,
+        /// "Nachricht senden": not where the server would refuse the DM
+        /// (GEL-320).
+        can_message: bool,
     }
     let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
@@ -588,7 +653,9 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                         Some(OpState::Pending)
                     )
                 }),
-            dm: s.dms.iter().find(|x| x.peer.id == m.user_id).map(|x| x.id),
+            dm: s.dm_with(m.user_id).map(|x| x.id),
+            // A v0.27 server does not say: offered (remove in v0.29).
+            can_message: s.profiles.get(&m.user_id).and_then(|p| p.can_message) != Some(false),
         })
     });
     // Gone from the detail (kicked, left): the dialog closes.
@@ -616,7 +683,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let title = if data.me {
         members::profile_own().to_owned()
     } else {
-        members::profile_title(&data.name)
+        members::profile_title(data.person.nickname.as_deref().unwrap_or(&data.name))
     };
     let mut done = false;
     let mut go: Option<String> = None;
@@ -683,38 +750,57 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             }
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {
-                    lr_primary(ui, None, members::profile_edit(), false)
+                    Some(lr_primary(ui, None, members::profile_edit(), false))
                 } else if d.opening {
-                    lr_primary(ui, Some(Icon::Chat), members::profile_opening(), true)
+                    Some(lr_primary(
+                        ui,
+                        Some(Icon::Chat),
+                        members::profile_opening(),
+                        true,
+                    ))
+                } else if data.can_message {
+                    Some(lr_primary(
+                        ui,
+                        Some(Icon::Chat),
+                        members::profile_message(),
+                        false,
+                    ))
                 } else {
-                    lr_primary(ui, Some(Icon::Chat), members::profile_message(), false)
+                    None
                 };
-                if first && data.place.is_none() {
-                    primary.request_focus();
-                }
-                if primary.clicked() {
-                    if data.me {
-                        go = Some("/settings/profile".into());
-                    } else if let Some(dm) = data.dm {
-                        go = Some(format!("/d/{dm}"));
-                    } else {
-                        app.client.start_dm(d.member);
-                        d.opening = true;
+                let height = primary.as_ref().map_or(PRIMARY_H, |p| p.rect.height());
+                if let Some(primary) = &primary {
+                    if first && data.place.is_none() {
+                        primary.request_focus();
+                    }
+                    if primary.clicked() {
+                        if data.me {
+                            go = Some("/settings/profile".into());
+                        } else if let Some(dm) = data.dm {
+                            go = Some(format!("/d/{dm}"));
+                        } else {
+                            app.client.start_dm(d.member);
+                            d.opening = true;
+                        }
                     }
                 }
                 if search_in.is_some() {
                     let label = members::profile_messages(&data.name);
                     let button = Button::new(&label)
-                        .height(primary.rect.height())
+                        .height(height)
                         .max_width(ui.max_rect().width());
                     show_messages = ui.add(button).clicked();
                 }
                 if !data.me {
-                    friend_button(ui, app, d.member, primary.rect.height());
-                    block_button(ui, app, d.member, &data.name, primary.rect.height());
-                    report_button(ui, d.member, &data.name, primary.rect.height());
+                    friend_button(ui, app, d.member, &data.name, height);
+                    block_button(ui, app, d.member, &data.name, height);
+                    report_button(ui, d.member, &data.name, height);
                 }
-                if close_button(ui, primary.rect.height()).clicked() {
+                let close = close_button(ui, height);
+                if first && data.place.is_none() && primary.is_none() {
+                    close.request_focus();
+                }
+                if close.clicked() {
                     done = true;
                 }
             });
@@ -863,6 +949,128 @@ pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Respons
     response
 }
 
+/// What the body of `UserProfileDialog` shows of `user`: the card, the
+/// presence, the voice place and whether it is the viewer's own.
+struct UserBody {
+    person: CardPerson,
+    presence: Presence,
+    place: Option<PersonCall>,
+    own: bool,
+    /// The profile did not load: the card has what is known.
+    failed: bool,
+}
+
+impl UserBody {
+    fn of(s: &gelabber_client::State, user: Uuid) -> Option<Self> {
+        // A DM peer, also of a message request, a friend without a DM (the
+        // friend list's avatar, GEL-285), or someone of a server they left
+        // once their profile is in (GEL-313).
+        let friend = || {
+            s.friends
+                .as_ref()?
+                .friends
+                .iter()
+                .find(|f| f.user.id == user)
+        };
+        let dm = s
+            .dm_with(user)
+            .or_else(|| s.dm_requests.as_ref()?.iter().find(|d| d.peer.id == user));
+        let (known, status) = match dm {
+            Some(dm) => (
+                CardPerson {
+                    name: dm.peer.name.clone(),
+                    avatar_url: dm.peer.avatar_url.clone(),
+                    ..CardPerson::default()
+                },
+                s.presence_of(dm.id, user),
+            ),
+            None => match friend() {
+                Some(friend) => (
+                    CardPerson {
+                        name: friend.user.name.clone(),
+                        avatar_url: friend.user.avatar_url.clone(),
+                        ..CardPerson::default()
+                    },
+                    friend
+                        .status
+                        .unwrap_or(gelabber_client::PresenceStatus::Offline),
+                ),
+                None => (
+                    CardPerson {
+                        name: s.profiles.get(&user)?.name.clone(),
+                        ..CardPerson::default()
+                    },
+                    s.presence
+                        .values()
+                        .find_map(|people| people.get(&user).copied())
+                        .unwrap_or(gelabber_client::PresenceStatus::Offline),
+                ),
+            },
+        };
+        Some(Self {
+            person: card_of(s, user, known),
+            presence: common::presence(status),
+            place: s.person_call(user),
+            own: s.me().is_some_and(|me| me.id == user),
+            failed: !s.profiles.contains_key(&user)
+                && matches!(s.op(&profile_op(user)), Some(OpState::Failed(_))),
+        })
+    }
+}
+
+fn profile_op(user: Uuid) -> String {
+    format!("profile:{user}")
+}
+
+/// What was pressed in the body.
+#[derive(Default)]
+struct Pressed {
+    close: bool,
+    taken: Option<Entry>,
+}
+
+/// The card, "Erneut versuchen" once the profile failed, the voice place
+/// and the actions; `close`: with the dialog's "Schließen". `first`: the
+/// frame the dialog opened in.
+fn user_body(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    user: Uuid,
+    body: &UserBody,
+    first: bool,
+    close: bool,
+) -> Pressed {
+    let mut pressed = Pressed::default();
+    ui.spacing_mut().item_spacing.y = 22.0;
+    card(ui, app, &body.person, body.presence);
+    if body.failed
+        && ui
+            .add(Button::new(gelabber_i18n::common::try_again()).small())
+            .clicked()
+    {
+        app.client.load_profile(user);
+    }
+    if let Some(place) = &body.place {
+        pressed.taken = place_row(ui, app, user, place, true, first);
+    }
+    actions(ui, 36.0, |ui| {
+        // My own card has nothing to do to myself.
+        if !body.own {
+            friend_button(ui, app, user, &body.person.name, 36.0);
+            block_button(ui, app, user, &body.person.name, 36.0);
+            report_button(ui, user, &body.person.name, 36.0);
+        }
+        if close {
+            let button = close_button(ui, 36.0);
+            if first && body.place.is_none() {
+                button.request_focus();
+            }
+            pressed.close = button.clicked();
+        }
+    });
+    pressed
+}
+
 /// The DM peer's card (`UserProfileDialog`).
 pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
     let ctx = ui.ctx().clone();
@@ -871,55 +1079,119 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
         app.client.load_profile(d.user);
     }
     app.client.load_calls(Some(d.user));
-    let data = app.client.with_state(|s| {
-        let dm = s.dms.iter().find(|x| x.peer.id == d.user)?;
-        let person = card_of(
-            s,
-            d.user,
-            CardPerson {
-                name: dm.peer.name.clone(),
-                avatar_url: dm.peer.avatar_url.clone(),
-                ..CardPerson::default()
-            },
+    let Some(body) = app.client.with_state(|s| UserBody::of(s, d.user)) else {
+        // Kept open while the profile loads.
+        return matches!(
+            app.client
+                .with_state(|s| s.op(&profile_op(d.user)).cloned()),
+            Some(OpState::Pending)
         );
-        let presence = common::presence(s.presence_of(dm.id, d.user));
-        Some((person, presence, s.person_call(d.user)))
-    });
-    let Some((person, presence, place)) = data else {
-        return false;
     };
-    let title = members::profile_title(&person.name);
-    let mut done = false;
-    let mut taken = None;
+    let title =
+        members::profile_title(body.person.nickname.as_deref().unwrap_or(&body.person.name));
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-user-open"));
+    let mut pressed = Pressed::default();
     let output = Modal::new("user-profile", &title).show(
         &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 22.0;
-            card(ui, app, &person, presence);
-            if let Some(place) = &place {
-                taken = place_row(ui, app, d.user, place, true, first);
-            }
-            actions(ui, 36.0, |ui| {
-                friend_button(ui, app, d.user, 36.0);
-                block_button(ui, app, d.user, &person.name, 36.0);
-                report_button(ui, d.user, &person.name, 36.0);
-                let close = close_button(ui, 36.0);
-                if first && place.is_none() {
-                    close.request_focus();
-                }
-                if close.clicked() {
-                    done = true;
-                }
-            });
-        },
+        |ui| pressed = user_body(ui, app, d.user, &body, first, true),
         None,
     );
-    if let Some((way, place)) = taken.zip(place.as_ref()) {
+    if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
         entry::enter(&ctx, app, way, place.server, place.channel, &[d.user]);
         return false;
     }
-    !(output.close_requested || done)
+    !(output.close_requested || pressed.close)
+}
+
+fn column_focus_id() -> egui::Id {
+    egui::Id::unique("gelabber-profile-column-focus")
+}
+
+/// The DM's avatar with the column open: the focus goes into the column
+/// instead of a dialog opening.
+pub fn focus_column(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(column_focus_id(), true));
+}
+
+/// The peer's profile beside a DM, or over its end in a narrower window
+/// (GEL-324): the member list's panel with the heading "Profil" and the
+/// dialog's body without "Schließen". The profile is asked for each time
+/// the column shows.
+pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, 0.0, c.panel);
+    hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
+    // The heading row of the member list (`member-panel-heading`).
+    let heading = gelabber_i18n::dms::profile_heading();
+    let title = Block::single(
+        ui,
+        heading,
+        TextStyle::new(15.0, 650.0, 1.5).tracking(-0.2 / 15.0),
+        c.text,
+    );
+    let at = pos2(
+        rect.left() + 1.0 + 16.0,
+        rect.top() + 25.5 - title.height() / 2.0,
+    );
+    title.paint(&painter, at);
+    let read = ui.interact(
+        Rect::from_min_size(at, title.size()),
+        egui::Id::unique(("gelabber-profile-column-heading", user)),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&read, egui::Role::Heading, heading);
+    hairline_h(
+        &painter,
+        &theme,
+        rect.left() + 1.0..=rect.right(),
+        rect.top() + layout::HEADER_HEIGHT - 1.0,
+    );
+
+    // Asked again once the column was away for a frame or shows another
+    // person.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let shown_id = egui::Id::unique("gelabber-profile-column-shown");
+    let last = ui.ctx().data(|d| d.get_temp::<(Uuid, u64)>(shown_id));
+    if last.is_none_or(|(u, f)| u != user || f + 1 < frame) {
+        app.client.load_profile(user);
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(shown_id, (user, frame)));
+    app.client.load_calls(Some(user));
+    let Some(body) = app.client.with_state(|s| UserBody::of(s, user)) else {
+        return;
+    };
+
+    let list = Rect::from_min_max(
+        pos2(rect.left() + 1.0, rect.top() + layout::HEADER_HEIGHT),
+        rect.max,
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    child.set_clip_rect(list.intersect(ui.clip_rect()));
+    let take = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(column_focus_id()))
+        .unwrap_or(false);
+    crate::app::focus_anchor(&child, column_focus_id().with("anchor"), list.min, take);
+    let pressed = egui::ScrollArea::vertical()
+        .id_salt(("profile-column", user))
+        .max_height(list.height())
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    user_body(ui, app, user, &body, false, false)
+                })
+                .inner
+        })
+        .inner;
+    if let Some((way, place)) = pressed.taken.zip(body.place.as_ref()) {
+        entry::enter(ui.ctx(), app, way, place.server, place.channel, &[user]);
+    }
 }
 
 #[cfg(test)]
@@ -1116,6 +1388,134 @@ mod tests {
                     .query_by_role_and_label(Role::Label, "Deaktiviert")
                     .is_some(),
                 deactivated
+            );
+        }
+    }
+
+    /// GEL-316: Lena blocks her friend Jonas from his profile. A toast says
+    /// so, and while the block stands the profile offers "Blockierung
+    /// aufheben" and no friendship. Lifting it brings back "Blockieren" and
+    /// "Freund hinzufügen", not the friendship, which the block ended.
+    #[test]
+    fn blocking_from_the_profile_says_so_and_offers_no_friendship() {
+        use crate::app::testkit::{click_last, click_role, wait_for_label};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _config = TempConfig::new("member-profile-block");
+        let blocked = Arc::new(AtomicBool::new(false));
+        let friends = Arc::new(AtomicBool::new(true));
+        let (b, f) = (blocked.clone(), friends.clone());
+        let base = jonas_route(false, Log::default());
+        let block = format!("/users/me/blocks/{JONAS}");
+        let api = FakeApi::start(true, move |method, path, body| {
+            let jonas =
+                json!({"id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null});
+            match (method, path) {
+                ("GET", "/friends") => {
+                    let list = if f.load(Ordering::SeqCst) {
+                        json!([{"user": jonas, "since": "2026-01-01T00:00:00Z"}])
+                    } else {
+                        json!([])
+                    };
+                    Some(Reply::json(
+                        json!({"friends": list, "incoming": [], "outgoing": []}),
+                    ))
+                }
+                ("GET", "/users/me/blocks") => Some(Reply::json(if b.load(Ordering::SeqCst) {
+                    json!([{"id": JONAS, "name": "Jonas", "avatar_url": null,
+                            "created_at": "2026-12-21T10:00:00Z"}])
+                } else {
+                    json!([])
+                })),
+                ("PUT", p) if p == block => {
+                    b.store(true, Ordering::SeqCst);
+                    f.store(false, Ordering::SeqCst);
+                    Some(Reply::status(204, serde_json::Value::Null))
+                }
+                ("DELETE", p) if p == block => {
+                    b.store(false, Ordering::SeqCst);
+                    Some(Reply::status(204, serde_json::Value::Null))
+                }
+                _ => base(method, path, body),
+            }
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            h.query_by_role_and_label(Role::Button, label).is_some()
+        };
+        wait_for(&mut harness, "his profile", |h| {
+            button(h, "Befreundet") && button(h, "Blockieren")
+        });
+
+        click_role(&mut harness, Role::Button, "Blockieren");
+        wait_for_label(&mut harness, "Jonas blockieren?");
+        click_last(&mut harness, Role::Button, "Blockieren");
+        wait_for_label(&mut harness, "Jonas blockiert.");
+        wait_for(&mut harness, "the block", |h| {
+            button(h, "Blockierung aufheben")
+        });
+        wait_until_idle(&mut harness);
+        assert!(blocked.load(Ordering::SeqCst));
+        for friendship in ["Befreundet", "Freund hinzufügen"] {
+            assert!(!button(&harness, friendship), "{friendship}");
+        }
+
+        click_role(&mut harness, Role::Button, "Blockierung aufheben");
+        wait_for(&mut harness, "the block lifted", |h| {
+            button(h, "Blockieren") && button(h, "Freund hinzufügen")
+        });
+        assert!(!button(&harness, "Befreundet"));
+    }
+
+    /// GEL-320: Jonas's profile offers "Nachricht senden" and "Freund
+    /// hinzufügen" unless the server says it would refuse them; a v0.27
+    /// server says nothing, and both are offered (remove in v0.29).
+    #[test]
+    fn the_profile_offers_only_what_the_server_allows() {
+        for (can_message, can_friend) in [
+            (None, None),
+            (Some(true), Some(true)),
+            (Some(false), Some(true)),
+            (Some(true), Some(false)),
+        ] {
+            let _config = TempConfig::new("member-profile-can");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if path == format!("/users/{JONAS}") {
+                    if let Some(can) = can_message {
+                        reply.body["can_message"] = can.into();
+                    }
+                    if let Some(can) = can_friend {
+                        reply.body["can_friend"] = can.into();
+                    }
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+                h.query_by_role_and_label(Role::Button, label).is_some()
+            };
+            wait_for(&mut harness, "his profile", |h| {
+                dd_of(h, "Konto erstellt").is_some() && button(h, "Blockieren")
+            });
+            wait_until_idle(&mut harness);
+            let case = format!("{can_message:?} {can_friend:?}");
+            assert_eq!(
+                button(&harness, "Nachricht senden"),
+                can_message != Some(false),
+                "{case}"
+            );
+            assert_eq!(
+                button(&harness, "Freund hinzufügen"),
+                can_friend != Some(false),
+                "{case}"
             );
         }
     }

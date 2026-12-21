@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use super::{Message, MessageRow, messaging_channel, written_from};
+use super::{Message, MessageRow, forwards, messaging_channel, written_from};
 use crate::{
     attachments,
     auth::session::{CurrentSession, CurrentUser},
@@ -21,9 +21,10 @@ use crate::{
         protocol::{ReadSync, UserFrame},
     },
     json::Body,
+    knows::Knows,
     path::{Id, Ids},
     push,
-    servers::{channel::ChannelKind, membership},
+    servers::membership,
     state::AppState,
 };
 
@@ -72,21 +73,30 @@ pub(crate) struct ReadState {
     /// message counts as a mention only by `<@id>`, a role the user holds or
     /// a reply to them (`names_personally`). False for a DM.
     pub(crate) suppress_everyone: bool,
+    /// The conversation is a group (GEL-311): its position reaches only the
+    /// sockets that know groups ([`announce_read`]). remove in v0.29.
+    #[serde(skip)]
+    pub(crate) in_group: bool,
 }
 
 // One statement takes a consistent snapshot of membership, cursors and rows.
 // The chats of voice channels count like text channels (GEL-211).
+// `$4`: the client knows groups (GEL-311, `crate::knows`; remove in
+// v0.29); without, a group is there only when asked for by its id.
 pub(crate) const UNREAD: &str = "WITH visible AS (
-    SELECT c.id AS channel_id, c.server_id, sm.joined_at
+    SELECT c.id AS channel_id, c.server_id, sm.joined_at, false AS in_group
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     -- A blocked server's channels count as gone.
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
     WHERE c.kind IN ('text','voice') AND channel_visible_to(c.id, $1)
     UNION ALL
-    SELECT c.id, c.server_id, cm.joined_at
+    SELECT c.id, c.server_id, cm.joined_at, c.kind='group'
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
-    -- A message request to the caller is counted in its own tab (#563).
-    WHERE c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1)
+    -- A message request to the caller is counted in its own tab (#563),
+    -- but its read position is kept like any other (GEL-318): asked for
+    -- by its id ($2), it is there.
+    WHERE (c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1 OR c.id=$2))
+       OR (c.kind='group' AND ($4 OR c.id=$2))
 ), mutes AS (
     SELECT v.channel_id,
       cs.level AS channel_level, ss.level AS server_level,
@@ -145,7 +155,7 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
       ELSE GREATEST(CASE WHEN n.channel_muted THEN n.channel_until END,
                     CASE WHEN n.server_muted THEN n.server_until END)
     END AS muted_until,
-    n.suppress_everyone
+    n.suppress_everyone, v.in_group
   FROM visible v JOIN mutes n ON n.channel_id=v.channel_id
   LEFT JOIN channel_read_state r ON r.user_id=$1 AND r.channel_id=v.channel_id
     AND r.membership_at=v.joined_at
@@ -154,12 +164,14 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
 async fn unread(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     Ok(Json(
         sqlx::query_as(UNREAD)
             .bind(user.id)
             .bind(None::<Uuid>)
             .bind(None::<Vec<Uuid>>)
+            .bind(knows.groups)
             .fetch_all(&state.db)
             .await?,
     ))
@@ -187,6 +199,29 @@ async fn mark_read(
     Id(channel_id): Id,
     Body(body): Body<ReadBody>,
 ) -> Result<Json<ReadState>, ApiError> {
+    Ok(Json(
+        read(&state, &session, channel_id, body.message_id).await?,
+    ))
+}
+
+/// Reads `channel_id` up to its newest message, as "Als gelesen markieren"
+/// does: closing a DM (GEL-282).
+pub(crate) async fn read_latest(
+    state: &AppState,
+    session: &CurrentSession,
+    channel_id: Uuid,
+) -> Result<(), ApiError> {
+    read(state, session, channel_id, None).await.map(drop)
+}
+
+/// Moves the read position of `channel_id` forward to `message_id`, or the
+/// newest message, and tells the account's other sockets.
+async fn read(
+    state: &AppState,
+    session: &CurrentSession,
+    channel_id: Uuid,
+    message_id: Option<Uuid>,
+) -> Result<ReadState, ApiError> {
     let user = &session.user;
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let mut tx = state.db.begin().await?;
@@ -197,7 +232,7 @@ async fn mark_read(
     let channel = crate::servers::channel::get(&mut *tx, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let joined_at: DateTime<Utc> = if channel.kind == ChannelKind::Dm {
+    let joined_at: DateTime<Utc> = if channel.kind.is_conversation() {
         sqlx::query_scalar(
             "SELECT joined_at FROM channel_members WHERE channel_id=$1 AND user_id=$2 FOR SHARE",
         )
@@ -217,7 +252,7 @@ async fn mark_read(
         .await?
         .ok_or(ApiError::NotFound)?
     };
-    let newest: Option<(Uuid, DateTime<Utc>, i64)> = match body.message_id {
+    let newest: Option<(Uuid, DateTime<Utc>, i64)> = match message_id {
         Some(id) => Some(
             sqlx::query_as(
                 "SELECT id,created_at,created_order FROM messages WHERE id=$1 AND channel_id=$2",
@@ -243,10 +278,11 @@ async fn mark_read(
             .bind(user.id)
             .bind(channel_id)
             .bind(None::<Vec<Uuid>>)
+            .bind(false)
             .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
-        return Ok(Json(row));
+        return Ok(row);
     };
     let moved = sqlx::query("INSERT INTO channel_read_state (user_id,channel_id,membership_at,message_at,message_id,created_order)
         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id,channel_id) DO UPDATE
@@ -259,13 +295,14 @@ async fn mark_read(
         .bind(user.id)
         .bind(channel_id)
         .bind(None::<Vec<Uuid>>)
+        .bind(false)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
     if moved {
-        announce_read(&state, &session, std::slice::from_ref(&row), false).await;
+        announce_read(state, session, std::slice::from_ref(&row), false).await;
     }
-    Ok(Json(row))
+    Ok(row)
 }
 
 /// Tells the account's other sockets (other tabs, other devices). Best
@@ -298,25 +335,36 @@ async fn announce_read(
             .collect();
         push::withdraw(state, user, &session.hash, reads);
     }
-    let frame = UserFrame::Read {
-        d: rows
-            .iter()
-            .map(|row| ReadSync {
-                channel_id: row.channel_id,
-                server_id: row.server_id,
-                read_message_id: row.read_message_id,
-                read_at: row.read_at,
-                read_order: row.read_order,
-                membership_at: row.membership_at,
-                latest_order: row.latest_order,
-                unread_count: row.unread_count,
-                mention_count: row.mention_count,
-                rewound,
-            })
-            .collect(),
+    let sync = |row: &ReadState| ReadSync {
+        channel_id: row.channel_id,
+        server_id: row.server_id,
+        read_message_id: row.read_message_id,
+        read_at: row.read_at,
+        read_order: row.read_order,
+        membership_at: row.membership_at,
+        latest_order: row.latest_order,
+        unread_count: row.unread_count,
+        mention_count: row.mention_count,
+        rewound,
     };
-    if let Err(error) = state.gateway.publish_user(user, &frame).await {
-        tracing::debug!(error = error.code(), "read position not announced");
+    // A group's position goes only to the sockets that know groups.
+    let (groups, others): (Vec<&ReadState>, Vec<&ReadState>) =
+        rows.iter().partition(|row| row.in_group);
+    for (rows, group) in [(others, false), (groups, true)] {
+        if rows.is_empty() {
+            continue;
+        }
+        let frame = UserFrame::Read {
+            d: rows.into_iter().map(sync).collect(),
+        };
+        let published = if group {
+            state.gateway.publish_group_user(user, &frame).await
+        } else {
+            state.gateway.publish_user(user, &frame).await
+        };
+        if let Err(error) = published {
+            tracing::debug!(error = error.code(), "read position not announced");
+        }
     }
 }
 
@@ -324,12 +372,15 @@ async fn announce_read(
 /// one statement. Forward only, like `mark_read`: a cursor that is already
 /// further (a newer mark that won the race) stays. Returns the conversations
 /// whose cursor moved.
+/// `groups`: the client knows groups (GEL-311, remove in v0.29); with `dms`
+/// they are read too.
 async fn read_up_to_latest(
     tx: &mut sqlx::PgConnection,
     user: Uuid,
     server: Option<Uuid>,
     dms: bool,
     servers: bool,
+    groups: bool,
 ) -> sqlx::Result<Vec<Uuid>> {
     lock_memberships(tx, user, server, dms, servers).await?;
     sqlx::query_scalar(
@@ -342,7 +393,7 @@ async fn read_up_to_latest(
             UNION ALL
             SELECT c.id, cm.joined_at
             FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
-            WHERE c.kind='dm' AND $3 AND $2::uuid IS NULL
+            WHERE (c.kind='dm' OR (c.kind='group' AND $5)) AND $3 AND $2::uuid IS NULL
         )
         INSERT INTO channel_read_state (user_id,channel_id,membership_at,message_at,message_id,created_order)
         SELECT $1, v.channel_id, v.joined_at, l.created_at, l.id, l.created_order
@@ -367,6 +418,7 @@ async fn read_up_to_latest(
     .bind(server)
     .bind(dms)
     .bind(servers)
+    .bind(groups)
     .fetch_all(&mut *tx)
     .await
 }
@@ -374,7 +426,8 @@ async fn read_up_to_latest(
 /// As for a single read: holding the memberships keeps a leave or kick
 /// from landing between them and the write, so no position is written for a
 /// conversation just left. Membership first, then read state, the same order
-/// a leave takes. `server` narrows the servers to one and leaves out the DMs.
+/// a leave takes. `server` narrows the servers to one and leaves out the DMs
+/// and groups.
 async fn lock_memberships(
     tx: &mut sqlx::PgConnection,
     user: Uuid,
@@ -393,7 +446,8 @@ async fn lock_memberships(
     .await?;
     sqlx::query(
         "SELECT 1 FROM channel_members cm JOIN channels c ON c.id=cm.channel_id \
-         WHERE cm.user_id=$1 AND c.kind='dm' AND $2 ORDER BY cm.channel_id FOR SHARE OF cm",
+         WHERE cm.user_id=$1 AND c.kind IN ('dm','group') AND $2 ORDER BY cm.channel_id \
+         FOR SHARE OF cm",
     )
     .bind(user)
     .bind(dms && server.is_none())
@@ -427,7 +481,7 @@ async fn set_positions(
             UNION ALL
             SELECT c.id, cm.joined_at
             FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
-            WHERE c.kind='dm' AND c.id=ANY($2)
+            WHERE c.kind IN ('dm','group') AND c.id=ANY($2)
         ), target AS (
             SELECT v.channel_id, v.joined_at, l.id, l.created_at, l.created_order
             FROM visible v JOIN wanted w ON w.channel_id=v.channel_id
@@ -476,10 +530,12 @@ async fn finish_bulk_read(
     let changed: Vec<ReadState> = if moved.is_empty() {
         Vec::new()
     } else {
+        // `moved` holds a group only where the client may hear of it.
         sqlx::query_as(UNREAD)
             .bind(user)
             .bind(None::<Uuid>)
             .bind(&moved)
+            .bind(true)
             .fetch_all(&mut *tx)
             .await?
     };
@@ -518,7 +574,7 @@ async fn mark_server_read(
     bulk_read_limit(&state, user.id)?;
     let mut tx = state.db.begin().await?;
     membership::lock_server_conn(&mut tx, server_id, false).await?;
-    let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), false, true).await?;
+    let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), false, true, false).await?;
     finish_bulk_read(&state, tx, &session, moved, false).await
 }
 
@@ -536,18 +592,21 @@ struct ReadAllBody {
     scope: ReadScope,
 }
 
-/// Everything read, or only the direct messages.
+/// Everything read, or only the direct messages, groups among them for a
+/// client that knows them.
 async fn mark_all_read(
     State(state): State<AppState>,
     session: CurrentSession,
+    knows: Knows,
     Body(body): Body<ReadAllBody>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     let user = &session.user;
     bulk_read_limit(&state, user.id)?;
+    let all = body.scope == ReadScope::All;
     let mut attempt = 1;
     loop {
         let mut tx = state.db.begin().await?;
-        match read_up_to_latest(&mut tx, user.id, None, true, body.scope == ReadScope::All).await {
+        match read_up_to_latest(&mut tx, user.id, None, true, all, knows.groups).await {
             Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, false).await,
             Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
                 tracing::debug!(attempt, error = %err, "read-all raced a delete, again");
@@ -572,11 +631,9 @@ async fn mark_unread(
     Body(body): Body<UnreadBody>,
 ) -> Result<Json<ReadState>, ApiError> {
     let user = &session.user;
-    let access = messaging_channel(&state.db, channel_id, user.id).await?;
-    let server = match &access {
-        super::MessagingChannel::Server { member, .. } => Some(member.server.id),
-        super::MessagingChannel::Dm { .. } => None,
-    };
+    let server = messaging_channel(&state.db, channel_id, user.id)
+        .await?
+        .server_id();
     let mut tx = state.db.begin().await?;
     if let Some(server) = server {
         membership::lock_server_conn(&mut tx, server, false).await?;
@@ -597,6 +654,7 @@ async fn mark_unread(
         .bind(user.id)
         .bind(channel_id)
         .bind(None::<Vec<Uuid>>)
+        .bind(false)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -688,6 +746,7 @@ async fn context(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Ids(channel_id, message_id): Ids,
+    knows: Knows,
 ) -> Result<Json<MessageContext>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     // Without `read_history` the target and what is around it start at the
@@ -727,6 +786,7 @@ async fn context(
     attachments::for_messages(&state.db, &mut messages).await?;
     super::replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
     crate::previews::for_messages(&state.db, &mut messages).await?;
+    forwards::tell(&mut messages, knows);
     Ok(Json(MessageContext {
         target_id: message_id,
         messages,

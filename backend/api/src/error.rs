@@ -157,6 +157,19 @@ pub enum ApiError {
     /// 409: the sender of a message request has sent as many messages as a
     /// request allows before it is accepted.
     MessageRequestLimit,
+    /// 409: closing a DM that is still a message request (GEL-282): the
+    /// recipient declines it instead.
+    MessageRequestOpen,
+    /// 403: someone who cannot join the group (GEL-311): not a friend of
+    /// the one who adds them, or a block between them and a member. The
+    /// message names the first such person, in the caller's language, and
+    /// never says why.
+    GroupMemberRefused { name: String, locale: Locale },
+    /// 409: the group would have more members than allowed
+    /// (`dms::group::MAX_MEMBERS`).
+    GroupFull,
+    /// 409: closing a group, which can only be left.
+    GroupNotClosable,
     /// 409: a friend request to someone who is a friend already.
     AlreadyFriends,
     /// 409: the person declined the caller's last friend request, and the
@@ -328,6 +341,10 @@ impl ApiError {
             Self::DmNotAllowed => "dm_not_allowed",
             Self::MessageRequestPending => "message_request_pending",
             Self::MessageRequestLimit => "message_request_limit",
+            Self::MessageRequestOpen => "message_request_open",
+            Self::GroupMemberRefused { .. } => "group_member_refused",
+            Self::GroupFull => "group_full",
+            Self::GroupNotClosable => "group_not_closable",
             Self::AlreadyFriends => "already_friends",
             Self::FriendRequestDeclined { .. } => "friend_request_declined",
             Self::FriendRequestsFull => "friend_requests_full",
@@ -396,7 +413,11 @@ impl ApiError {
             Self::OwnsServers(_) => StatusCode::CONFLICT,
             Self::ExportPending => StatusCode::CONFLICT,
             Self::DmNotAllowed | Self::MessageRequestPending => StatusCode::FORBIDDEN,
+            Self::GroupMemberRefused { .. } => StatusCode::FORBIDDEN,
             Self::MessageRequestLimit
+            | Self::MessageRequestOpen
+            | Self::GroupFull
+            | Self::GroupNotClosable
             | Self::AlreadyFriends
             | Self::FriendRequestDeclined { .. }
             | Self::FriendRequestsFull
@@ -492,6 +513,17 @@ impl ApiError {
             Self::MessageRequestLimit => {
                 "Wait until your message request is accepted to send more."
             }
+            Self::MessageRequestOpen => "A message request cannot be closed.",
+            Self::GroupMemberRefused {
+                name,
+                locale: Locale::De,
+            } => return Cow::Owned(format!("{name} kann nicht hinzugefügt werden.")),
+            Self::GroupMemberRefused {
+                name,
+                locale: Locale::En,
+            } => return Cow::Owned(format!("{name} can't be added.")),
+            Self::GroupFull => "A group has at most 10 members.",
+            Self::GroupNotClosable => "A group cannot be closed, only left.",
             Self::AlreadyFriends => "You are already friends.",
             Self::FriendRequestDeclined { .. } => "You can send a new friend request later.",
             Self::FriendRequestsFull => {

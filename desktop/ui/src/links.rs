@@ -15,7 +15,9 @@ pub const SCHEME: &str = "gelabber";
 
 /// The first path segments of the pages the app opens itself; `/api/…`,
 /// uploads and `/operator` stay the browser's.
-const IN_APP: [&str; 6] = ["s", "d", "invite", "settings", "discover", "profile"];
+const IN_APP: [&str; 7] = [
+    "s", "d", "invite", "friend", "settings", "discover", "profile",
+];
 
 /// Same scheme, host and port as the instance the app is signed in to.
 fn own(base: &Url, url: &Url) -> bool {
@@ -221,6 +223,11 @@ mod tests {
                 "/discover?q=film".into(),
             ),
             ("https://chat.example.org/profile".into(), "/profile".into()),
+            // GEL-285: a friend code's link.
+            (
+                "https://chat.example.org/friend/K7QX-M2PD".into(),
+                "/friend/K7QX-M2PD".into(),
+            ),
             (
                 "https://CHAT.example.org/s/a/c/b#chat".into(),
                 "/s/a/c/b#chat".into(),
@@ -384,6 +391,11 @@ mod tests {
                 format!("/d/{C}"),
             ),
             (
+                "gelabber://chat.example.org/friend/K7QX-M2PD".to_owned(),
+                "https://chat.example.org",
+                "/friend/K7QX-M2PD".to_owned(),
+            ),
+            (
                 "gelabber://chat.example.org/discover?q=film".to_owned(),
                 "https://chat.example.org",
                 "/discover?q=film".to_owned(),
@@ -415,6 +427,7 @@ mod tests {
             "gelabber://chat.example.org/s/a/c/b",
             "gelabber://chat.example.org/invite",
             "gelabber://chat.example.org/invite/a/b",
+            "gelabber://chat.example.org/friend",
             "gelabber://lena:secret@chat.example.org/invite/x",
             "gelabber://chat example.org/invite/x",
             "gelabber:invite/x",

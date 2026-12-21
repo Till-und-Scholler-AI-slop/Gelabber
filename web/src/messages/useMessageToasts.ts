@@ -6,8 +6,9 @@ import { serverNow } from "../api/client.ts";
 import { blocksAuthor, useBlocks } from "../blocks/queries.ts";
 import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { conversationName } from "../dms/group.ts";
 import { dmKeys } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation } from "../dms/types.ts";
 import { knownChannels } from "../servers/knownChannels.ts";
 import { readDefaultLevel, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
@@ -67,6 +68,7 @@ import {
 } from "../components/voiceChatState.ts";
 import type { Message } from "./types.ts";
 import { isMessage } from "../api/wire.ts";
+import { nicknameOf } from "../people/nicknames.ts";
 import { asGif } from "./types.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
 
@@ -134,14 +136,32 @@ export function channelLabel(
   event: Place,
   dm: boolean,
 ): string {
-  // A DM's author already names the conversation: the place says what it is.
-  if (dm) return translate(chat, "toast.directMessage");
+  // A DM's author already names the conversation: the place says what it
+  // is. A group says its name (GEL-311).
+  if (dm) {
+    const group = listedConversation(client, userId, generation, event.c);
+    return group?.kind === "group"
+      ? conversationName(group, userId)
+      : translate(chat, "toast.directMessage");
+  }
   if (!event.c) return translate(chat, "toast.channel");
   const channel = channelOf(client, userId, generation, event);
   if (!channel) return translate(chat, "toast.channel");
   return channel.kind === "voice"
     ? translate(chat, "toast.voiceChat", { voice: channel.name })
     : `#${channel.name}`;
+}
+
+/** The conversation of the DM list with id `channelId`, if cached. */
+function listedConversation(
+  client: ReturnType<typeof useQueryClient>,
+  userId: string,
+  generation: number,
+  channelId: string | undefined,
+): Conversation | undefined {
+  return client
+    .getQueryData<Conversation[]>(dmKeys.list(userId, generation))
+    ?.find((row) => row.id === channelId);
 }
 
 /** Names for the mention tokens of a preview, from what is cached: the
@@ -160,11 +180,18 @@ function conversationNames(
   const me = useSession.getState().user;
   const own = me ? [{ id: me.id, name: me.name }] : [];
   if (dm) {
-    const peer = client
-      .getQueryData<DirectMessage[]>(dmKeys.list(userId, generation))
-      ?.find((row) => row.id === event.c)?.peer;
+    const listed = listedConversation(client, userId, generation, event.c);
+    const others =
+      listed === undefined
+        ? []
+        : listed.kind === "dm"
+          ? [listed.peer]
+          : listed.members.filter((member) => member.id !== me?.id);
     return {
-      members: peer ? [...own, { id: peer.id, name: peer.name }] : own,
+      members: [
+        ...own,
+        ...others.map((person) => ({ id: person.id, name: person.name })),
+      ],
       roles: [],
     };
   }
@@ -413,7 +440,8 @@ export function createMessageNotices(
         serverId: event.s,
         dm,
         channelLabel: label,
-        author: message.author.name,
+        // The viewer's nickname for the author, if any (GEL-313).
+        author: nicknameOf(userId, message.author.id) ?? message.author.name,
         authorAvatar: message.author.avatar_url ?? null,
         mentioned,
         preview,
@@ -441,7 +469,12 @@ export function createMessageNotices(
             { userId, generation },
             {
               author: message.author.name,
-              dm,
+              // A group's author does not name it: titled like a
+              // channel, with the group as the place (GEL-311).
+              dm:
+                dm &&
+                listedConversation(client, userId, generation, event.c)
+                  ?.kind !== "group",
               mentioned,
               label,
               preview,

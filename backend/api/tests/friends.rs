@@ -191,6 +191,29 @@ async fn people_on_a_shared_server_start_a_message_request(pool: PgPool) {
     assert!(!unread.body.to_string().contains(&dm), "{}", unread.body);
 }
 
+/// GEL-282: a message request is not closed: its recipient declines it,
+/// and it is not in their list to close.
+#[sqlx::test]
+async fn a_message_request_cannot_be_closed(pool: PgPool) {
+    let World {
+        mut ada, mut bob, ..
+    } = world(pool).await;
+    let res = open_dm(&mut ada, bob.user_id()).await;
+    let dm = res.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        text(&mut ada, &dm, "Hi Bob!").await.status,
+        StatusCode::CREATED
+    );
+    let path = format!("/api/dms/{dm}/close");
+    let res = ada.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+    assert_eq!(res.body["error"], "message_request_open");
+    assert_eq!(dm_ids(&mut ada).await, vec![dm.clone()]);
+    let res = bob.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    assert_eq!(requests(&mut bob).await.len(), 1);
+}
+
 #[sqlx::test]
 async fn strangers_cannot_open_a_dm(pool: PgPool) {
     let World {
@@ -517,6 +540,110 @@ async fn deleting_does_not_give_the_limit_back(pool: PgPool) {
     );
 }
 
+/// A server `owner` creates and `others` join; its id.
+async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &str) -> String {
+    let server = owner
+        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
+        .await;
+    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
+    let sid = server.body["id"].as_str().unwrap().to_owned();
+    let invite = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap().to_owned();
+    for other in others {
+        let joined = other
+            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+            .await;
+        assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    }
+    sid
+}
+
+/// GEL-318: a request in the list shows the start of its first message,
+/// that message's time and the servers both people are on: two by name
+/// and how many in all. A server only one of them is on, or one the
+/// operator blocked, does not count. A deleted first message hands over to
+/// the next; with none left, the row has no message.
+#[sqlx::test]
+async fn the_request_list_shows_the_first_message_and_the_shared_servers(pool: PgPool) {
+    let mut w = world(pool.clone()).await;
+    shared_server(&mut w.ada, &mut [&mut w.bob], "Werkstatt").await;
+    shared_server(&mut w.ada, &mut [&mut w.bob], "Atelier").await;
+    shared_server(&mut w.ada, &mut [], "Allein").await;
+    let blocked = shared_server(&mut w.ada, &mut [&mut w.bob], "Gesperrt").await;
+    sqlx::query("UPDATE servers SET blocked_at = now() WHERE id = $1::uuid")
+        .bind(&blocked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let dm = request_dm(&mut w).await;
+    let first = text(&mut w.ada, &dm, "Hallo **Bob**, kennst du mich?").await;
+    let first_id = first.body["id"].as_str().unwrap().to_owned();
+    let second = text(&mut w.ada, &dm, "Wir sind beide im Club.").await;
+    let second_id = second.body["id"].as_str().unwrap().to_owned();
+
+    let row = &requests(&mut w.bob).await[0];
+    assert_eq!(row["first_message"]["id"], first_id.as_str(), "{row}");
+    assert_eq!(
+        row["first_message"]["excerpt"],
+        "Hallo **Bob**, kennst du mich?"
+    );
+    assert_eq!(row["first_message"]["created_at"], first.body["created_at"]);
+    // The newest message stays where it was: the list is ordered by it.
+    assert_eq!(row["last_message"]["id"], second_id.as_str());
+    let names: Vec<&str> = row["shared_servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Atelier", "Club"], "{row}");
+    assert_eq!(row["shared_server_count"], 3, "{row}");
+
+    for (id, next) in [(&first_id, Some(&second_id)), (&second_id, None)] {
+        let res = w
+            .ada
+            .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+        let row = &requests(&mut w.bob).await[0];
+        match next {
+            Some(next) => assert_eq!(row["first_message"]["id"], next.as_str(), "{row}"),
+            None => assert!(row.get("first_message").is_none(), "{row}"),
+        }
+        assert_eq!(row["shared_server_count"], 3, "{row}");
+    }
+}
+
+/// GEL-318: opening a request saves where its recipient read to, as in any
+/// conversation; the badges still leave it out until it is accepted.
+#[sqlx::test]
+async fn the_recipient_reads_a_request(pool: PgPool) {
+    let mut w = world(pool).await;
+    let dm = request_dm(&mut w).await;
+    let sent = text(&mut w.ada, &dm, "Hallo Bob").await;
+    let res = w
+        .bob
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{dm}/read"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["channel_id"], dm.as_str());
+    assert_eq!(res.body["read_message_id"], sent.body["id"]);
+    assert_eq!(res.body["unread_count"], 0);
+    let unread = w.bob.send(Method::GET, "/api/messages/unread", None).await;
+    assert_eq!(unread.status, StatusCode::OK, "{}", unread.body);
+    assert!(!unread.body.to_string().contains(&dm), "{}", unread.body);
+}
+
 #[sqlx::test]
 async fn an_empty_request_goes_to_whoever_writes_first(pool: PgPool) {
     let mut w = world(pool).await;
@@ -676,6 +803,35 @@ async fn asking_back_accepts(pool: PgPool) {
         friends(&mut w.ada).await["friends"][0]["user"]["name"],
         "Bob"
     );
+}
+
+#[sqlx::test]
+async fn the_list_shows_a_friends_status_text(pool: PgPool) {
+    let mut w = world(pool).await;
+    let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
+    ask(&mut w.ada, json!({ "user_id": bob })).await;
+    ask(&mut w.bob, json!({ "user_id": ada })).await;
+    let code = code_of(&mut w.ada).await;
+    ask(&mut w.cara, json!({ "code": code })).await;
+    ask(&mut w.ada, json!({ "username": "cara" })).await;
+    let res = w
+        .bob
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "status_text": "Bin im Urlaub" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let list = friends(&mut w.ada).await;
+    let [bob, cara] = list["friends"].as_array().unwrap().as_slice() else {
+        panic!("two friends: {list}");
+    };
+    assert_eq!(bob["user"]["name"], "Bob");
+    assert_eq!(bob["status_text"], "Bin im Urlaub");
+    assert_eq!(cara["user"]["name"], "Cara");
+    assert!(cara.get("status_text").is_none(), "{cara}");
 }
 
 #[sqlx::test]
@@ -872,6 +1028,115 @@ async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
     assert_eq!(list["friends"].as_array().unwrap().len(), 1, "Cara stays");
     let res = ask(&mut w.cara, json!({ "code": code })).await;
     assert_eq!(res.body["fields"]["code"], "unknown", "{}", res.body);
+}
+
+// ---- Who may send a friend request (GEL-320) --------------------------------
+
+async fn friend_requests_from(client: &mut Client, from: &str) {
+    let res = client
+        .send(
+            Method::PUT,
+            "/api/privacy",
+            Some(json!({ "friend_requests": from })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["friend_requests"], from);
+}
+
+/// Each setting of Ada's by each way of asking: Bob shares a server with
+/// her, Cara does not. A refused request answers exactly as one to nobody
+/// does, so the asker cannot tell the setting from a missing person.
+#[sqlx::test]
+async fn each_setting_admits_its_ways_and_refuses_as_unknown(pool: PgPool) {
+    let mut w = world(pool).await;
+    let ada = w.ada.user_id().to_owned();
+    let code = code_of(&mut w.ada).await;
+    let nobody = Uuid::new_v4().to_string();
+    let unknown_id = ask(&mut w.bob, json!({ "user_id": nobody })).await;
+    assert_eq!(unknown_id.status, StatusCode::NOT_FOUND);
+    let unknown_name = ask(&mut w.cara, json!({ "username": "nobody" })).await;
+    let unknown_code = ask(&mut w.cara, json!({ "code": "ZZZZ-ZZZZ" })).await;
+    assert_eq!(unknown_code.body["fields"]["code"], "unknown");
+
+    // (setting, [Bob by profile, Bob by username, Cara by username, Cara by code])
+    let table = [
+        ("everyone", [true, true, true, true]),
+        ("servers", [true, true, false, true]),
+        ("code", [false, false, false, true]),
+        ("none", [false, false, false, false]),
+    ];
+    for (setting, admitted) in table {
+        friend_requests_from(&mut w.ada, setting).await;
+        let tries = [
+            ("bob", json!({ "user_id": ada }), &unknown_id),
+            ("bob", json!({ "username": "ada" }), &unknown_name),
+            ("cara", json!({ "username": "ada" }), &unknown_name),
+            ("cara", json!({ "code": code }), &unknown_code),
+        ];
+        for ((who, body, unknown), admitted) in tries.into_iter().zip(admitted) {
+            let asker = if who == "bob" {
+                &mut w.bob
+            } else {
+                &mut w.cara
+            };
+            let res = ask(asker, body.clone()).await;
+            if admitted {
+                assert_eq!(
+                    res.status,
+                    StatusCode::CREATED,
+                    "{setting} {body}: {}",
+                    res.body
+                );
+                let path = format!("/api/friends/requests/{ada}");
+                let res = asker.send(Method::DELETE, &path, None).await;
+                assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+            } else {
+                assert_eq!(res.status, unknown.status, "{setting} {body}: {}", res.body);
+                assert_eq!(res.body, unknown.body, "{setting} {body}");
+            }
+        }
+    }
+    assert!(
+        friends(&mut w.ada).await["incoming"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Someone the account asked can always ask back, which makes them
+/// friends, whatever the account's setting.
+#[sqlx::test]
+async fn asking_back_works_whatever_the_setting(pool: PgPool) {
+    let mut w = world(pool).await;
+    let cara_code = code_of(&mut w.cara).await;
+    friend_requests_from(&mut w.ada, "none").await;
+    let res = ask(&mut w.ada, json!({ "code": cara_code })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let res = ask(&mut w.cara, json!({ "username": "ada" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["status"], "friends");
+    assert_eq!(
+        friends(&mut w.ada).await["friends"][0]["user"]["name"],
+        "Cara"
+    );
+}
+
+/// A friend code typed into the username field counts as the code: it
+/// reaches someone who takes requests only by code.
+#[sqlx::test]
+async fn a_code_typed_as_a_username_counts_as_the_code(pool: PgPool) {
+    let mut w = world(pool).await;
+    let code = code_of(&mut w.ada).await;
+    friend_requests_from(&mut w.ada, "code").await;
+    let res = ask(&mut w.cara, json!({ "username": "ada" })).await;
+    assert_eq!(res.body["fields"]["username"], "unknown", "{}", res.body);
+    let typed = code.replace('-', "").to_lowercase();
+    let res = ask(&mut w.cara, json!({ "username": typed })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["peer"]["id"], w.ada.user_id());
 }
 
 // ---- Live events ----------------------------------------------------------

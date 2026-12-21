@@ -18,18 +18,21 @@ pub mod health;
 pub mod i18n;
 pub mod image_size;
 pub mod json;
+pub mod knows;
 pub mod limits;
 pub mod mail;
 pub mod media;
 pub mod messages;
 pub mod metrics;
 mod migrations;
+pub mod nicknames;
 pub mod notifications;
 pub mod operator;
 pub mod password;
 pub mod path;
 pub mod presence;
 pub mod previews;
+pub mod privacy;
 pub mod profile;
 pub mod push;
 pub mod request_id;
@@ -92,11 +95,13 @@ pub fn app(state: AppState) -> Router {
         .merge(dms::router())
         .merge(friends::router())
         .merge(blocks::router())
+        .merge(nicknames::router())
         .merge(messages::router())
         .merge(media::router())
         .merge(attachments::router())
         .merge(gifs::router())
         .merge(notifications::router())
+        .merge(privacy::router())
         .merge(push::router())
         .merge(previews::router())
         .merge(operator::router())

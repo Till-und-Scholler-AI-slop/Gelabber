@@ -1726,6 +1726,49 @@ mod tests {
         assert!(lost.retry);
     }
 
+    /// GEL-318: what a message request refuses, in words, with no retry.
+    #[test]
+    fn a_refused_request_message_names_what_a_request_takes() {
+        use gelabber_client::store::SendStage::Bind;
+        use serde_json::json;
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let case = |status: u16, code: &str, fields: serde_json::Value| {
+            let failure = send_failure(Bind, &api(status, code, fields), false, Utc::now());
+            (failure.text, failure.retry)
+        };
+        for (fields, text) in [
+            (
+                json!({ "content": "request_link" }),
+                "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
+            ),
+            (
+                json!({ "content": "request_mention" }),
+                "In einer Nachrichtenanfrage gehen keine Erwähnungen.",
+            ),
+            (
+                json!({ "gif": "request_text_only" }),
+                "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+            ),
+            (
+                json!({ "attachment_ids": "request_text_only" }),
+                "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+            ),
+        ] {
+            assert_eq!(
+                case(422, "validation_failed", fields.clone()),
+                (text.to_owned(), false),
+                "{fields}"
+            );
+        }
+        assert_eq!(
+            case(409, "message_request_limit", json!({})),
+            (
+                "Mehr Nachrichten gehen erst, wenn die Anfrage angenommen ist.".to_owned(),
+                false
+            )
+        );
+    }
+
     #[test]
     fn a_failed_send_reads_in_german() {
         use gelabber_client::store::SendStage::{Bind, Upload};

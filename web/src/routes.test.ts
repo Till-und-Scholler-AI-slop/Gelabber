@@ -593,12 +593,62 @@ describe("the directory route", () => {
 });
 
 describe("the friends page", () => {
-  it("opens the tab its address names, and Alle for any other", () => {
+  it("opens the tab its address names, and none for any other", () => {
     const tabOf = (search: string) =>
       router.matchRoutes("/d/friends", { tab: search }).at(-1)?.search;
+    expect(tabOf("online")).toEqual({ tab: "online" });
+    expect(tabOf("all")).toEqual({ tab: "all" });
     expect(tabOf("add")).toEqual({ tab: "add" });
     expect(tabOf("pending")).toEqual({ tab: "pending" });
+    // The page then picks Online or Alle itself.
     expect(tabOf("blocked")).toEqual({ tab: undefined });
+  });
+
+  it("keeps a friend code from the address only in its stored shape", () => {
+    const codeOf = (code: unknown) =>
+      (
+        router.matchRoutes("/d/friends", { tab: "add", code }).at(-1)
+          ?.search as { code?: string } | undefined
+      )?.code;
+    expect(codeOf("k7qx-m2pd")).toBe("K7QX-M2PD");
+    expect(codeOf("K7QXM2PD")).toBe("K7QX-M2PD");
+    expect(codeOf(23456789)).toBe("2345-6789");
+    expect(codeOf("<script>")).toBeUndefined();
+    expect(codeOf("K7QX-M2P")).toBeUndefined();
+  });
+});
+
+// GEL-285: the link a friend code is shared as.
+describe("a friend link", () => {
+  it("opens Hinzufügen with the code in the field", () => {
+    expect(
+      router.matchRoutes("/friend/K7QX-M2PD", {}).map((m) => m.routeId),
+    ).toEqual(["__root__", "/friend/$code"]);
+    expect(redirectedTo(guard("/friend/$code", { code: "k7qx-m2pd" }))).toBe(
+      "/d/friends?tab=add&code=K7QX-M2PD",
+    );
+  });
+
+  it("opens Hinzufügen with an empty field for a code that cannot be one", () => {
+    expect(redirectedTo(guard("/friend/$code", { code: "<b>x</b>" }))).toBe(
+      "/d/friends?tab=add",
+    );
+  });
+
+  it("goes through the sign-in and back", async () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const target = redirectedTo(guard("/friend/$code", { code: "K7QX-M2PD" }));
+    const workspace = router.routesById["/workspace"].options.beforeLoad;
+    let thrown: unknown;
+    try {
+      await workspace?.({ location: { href: target } } as never);
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as { options: unknown }).options).toMatchObject({
+      to: "/login",
+      search: { redirect: "/d/friends?tab=add&code=K7QX-M2PD" },
+    });
   });
 });
 

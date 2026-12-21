@@ -471,7 +471,7 @@ All card keys are always present (serialised `null` when unset). Key order on th
 |---|---|---|---|---|
 | `GET /api/me` | not called by web (session payload is used) | — | `200 User` | 401 |
 | `PATCH /api/me` | `session.ts:425` | any subset of `{name, username, username_chosen, avatar_url, bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration}` (all `Option<String>`, `profile.rs:26-39`). Absent or `null` = unchanged; `""` = clear (not allowed for `name` and `username`). `username_chosen: true` keeps a generated username, `false` does nothing. | `200 User` (fresh row). Empty/no-op patch returns current user. | `422` codes: name required/too_long/invalid; username as in §3.1a; avatar_url too_long(>2048)/invalid(not `https://host…`)/stale (an `/api/avatars/…` URL other than the current one); bio/pronouns/status_text too_long/invalid (control or bidi chars U+202A–202E, U+2066–2069); colours invalid; banner_url invalid/stale (only `""` or the current value accepted); avatar_decoration invalid. `409 username_change_limit`: nothing of the patch is saved. `401` if the row vanished. |
-| `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile` | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
+| `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile`; v0.28 (GEL-320) with `can_message: bool` and `can_friend: bool` for the viewer (§5.6) | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
 | `PUT /api/me/avatar` | `session.ts:450,460` | raw image bytes; web sends 256×256 WebP (quality 0.85), else JPEG 0.85 or PNG (`web/src/auth/avatarImage.ts:2-15,87-114`); `Content-Type` = blob type, server ignores it and sniffs | `200 User` with new `avatar_url` | `400 bad_request` not PNG/JPEG/WebP or declared size > 256×256; body > 512 KiB → 413 (plain text); `429` up bucket / `quota_exceeded`; not optimistic |
 | `PUT /api/me/banner` | `session.ts:455` | raw bytes, web 960×320 WebP/JPEG | `200 User` with new `banner_url` | as avatar, max 960×320, body ≤ 1 MiB |
 | `GET /api/avatars/{user}/{file}` | `<img src>` | cookie | `200` image bytes; `Content-Type` sniffed (`image/png|jpeg|webp`), `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` (`avatars.rs:327-363`) | `401` without session; `404` unknown/oversized. Any signed-in user may load any avatar. |
@@ -541,7 +541,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25), `dm_list.json` (v0.28, only if there are any)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -564,10 +564,14 @@ account.json                                { id, email, name, username (v0.22),
                                               friend_requests: { incoming: [ {id, name, at} ],
                                                                  outgoing: [ {id, name, at} ] },       pending only
                                               blocks: [ {id, name, avatar_url, created_at} ],            v0.11, newest first
+                                              nicknames: [ {id, name, nickname, updated_at} ],           v0.28, oldest change first
+                                              message_requests: bool,                                    v0.28 (GEL-320), §5.6
+                                              friend_requests_from: "everyone" | "servers" | "code" | "none",   v0.28 (GEL-320), §5.6
                                               gif_favourites: [ {gif, created_at} ] }                    v0.23
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 messages/servers/<server-id>/<channel-id>.json
-messages/dms/<channel-id>.json
+messages/dms/<channel-id>.json              a DM or group the person wrote in; v0.28 (GEL-707): also every group they are
+                                              a member of, with no messages of theirs
 scheduled_messages.json                     v0.23: { messages: [ {id, channel_id, target, created_at, send_at, failure, content,
                                               reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
@@ -578,6 +582,8 @@ pins.json                                   v0.25: { pins: [ {message_id, channe
                                               views: [ {channel_id, seen_at} ] }, both newest first;
                                               pins: what the person pinned and is still pinned;
                                               views: when they last opened a channel's or DM's pin list
+dm_list.json                                v0.28, only if there are any: [ {channel_id, pinned_at | null, closed_at | null} ],
+                                              the DMs the person pinned or closed in their list, newest first
 files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
@@ -587,7 +593,8 @@ servers/<server-id>.json                    v0.22: a server the person owns (bel
 A channel file:
 
 ```json
-{ "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null },
+{ "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null,
+               "members": [ {"id","name","joined_at"} ] },                                  v0.28, a group only (GEL-311)
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
                   "poll": <Poll> | null, "system": {"kind", "params"} | null,                            v0.23
                   "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null,
@@ -960,11 +967,14 @@ All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol
 
 `DirectMessage`: `{id: uuid (the DM channel id), kind: "dm", created_at: ts, peer: {id, name, avatar_url: nullable}, request?: {incoming: bool, remaining: int}, blocked?: true}`. `blocked` (the caller blocks the peer) is present only while true (v0.11, #565, §5.4). v0.11 also sent `closed` (the peer blocks the caller); since v0.12 (#619) nothing tells the caller. `request` is present only while the DM is a message request (v0.11, #563): `incoming: true` means the peer started it and the caller accepts or declines; otherwise the caller started it and may still send `remaining` messages (0 to 3).
 
+v0.28 (GEL-282): `pinned_at?: ts` is present while the caller has the DM pinned, `closed_at?: ts` while they have it closed (only `GET /api/dms/{id}` and `POST /api/dms` can show it, the list leaves closed DMs out). Both belong to the caller alone: the peer sees neither. A closed DM keeps its history and comes back into the caller's list with the next message they read there (also their own, a scheduled one or a poll's end; not one the peer keeps for themselves under a block, #619) and when they call `POST /api/dms` with the peer. Closing keeps the pin and the mute. Each change reaches the caller's sockets as `{"op":"dm","c":<id>}`, so the list is read again.
+
 ### 5.1 Who may open a DM (v0.11)
 
 - Friends open an ordinary DM.
 - People who share a server open a **message request**: the opener may send at most 3 messages of plain text, with no links (anything that reads as a host name, a scheme, `www.` or an IPv4 address, also when split by invisible characters or markdown marks), mentions, files, GIFs or polls (`422` with `fields.content` `request_link` | `request_mention`, `fields.attachment_ids`/`fields.gif` `request_text_only`; an edit follows the same text rules). Every message sent counts, deleted ones too. The recipient can neither write nor react before accepting (`403 message_request_pending`). The fourth message is `409 message_request_limit`.
 - Anyone else gets `403 dm_not_allowed` and can only send a friend request by code (§5.3).
+- v0.28 (GEL-320): someone who turned message requests off (§5.6) gets none from a shared server: a new DM from someone who is not a friend answers `403 dm_not_allowed`, as for a stranger. Friends, DMs that exist and pending requests stay as they are.
 - v0.20 (GEL-157): a server whose active pause of joins covers DMs (§4.3) does not count as shared. People who are not friends and share only such servers get `403 dms_paused` for a new DM, and the sender of a pending request gets `403 dms_paused` when writing, editing or reacting in it. Friends, DMs that exist as ordinary DMs, accepting a request and reading stay as they are.
 - Every DM that existed before v0.11 counts as accepted. Removing a friend or leaving the shared server does not close a DM or a pending request.
 - A request nobody wrote into yet (opened, no message) goes to whoever writes first: when the other person calls `POST /api/dms`, the answer is the same channel with `request.incoming: false`.
@@ -975,12 +985,14 @@ All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `GET /api/dms` | `listDms` | — | `200 DirectMessage[]` ordered by newest message time (or channel creation when empty) DESC, then id. Requests sent **to** the caller are not in it | 401 |
+| `GET /api/dms` | `listDms` | — | `200 DirectMessage[]`: v0.28 pinned ones first by `pinned_at` DESC, then by newest message time (or channel creation when empty) DESC, then id. Requests sent **to** the caller and (v0.28) DMs the caller closed are not in it | 401 |
 | `GET /api/dms/{id}` | `getDm` | — | `200 DirectMessage`, also an incoming request | `404` not a participant |
-| `POST /api/dms` | `openDm` | `{user_id: string}` | `201` newly created, `200` existing (idempotent per pair, whatever the relation is now) | `422 user_id: required\|invalid` (also self); `404` unknown user; `403 dm_not_allowed` (v0.11) for a new DM, `403 dms_paused` (v0.20, §5.1) while a pause covers every shared server, with a stranger |
+| `POST /api/dms` | `openDm` | `{user_id: string}` | `201` newly created, `200` existing (idempotent per pair, whatever the relation is now); v0.28 a DM the caller closed is open again | `422 user_id: required\|invalid` (also self); `404` unknown user; `403 dm_not_allowed` (v0.11) for a new DM (v0.28 also from a shared server while the peer takes no message requests, §5.6), `403 dms_paused` (v0.20, §5.1) while a pause covers every shared server, with a stranger |
 | `GET /api/dms/requests` | `listRequests` | — | `200 DirectMessage[]`: requests to the caller that were written into and not declined, newest message first | 401 |
 | `POST /api/dms/{id}/accept` | `acceptRequest` | — | `200 DirectMessage` without `request`; both sides get `{"op":"dm","c":<id>}` | `404` not an incoming request of the caller |
 | `POST /api/dms/{id}/decline` | `declineRequest` | — | `204` | `404` as accept |
+| `PUT /api/dms/{id}/pin`, `DELETE /api/dms/{id}/pin` | `pinDm`, `unpinDm` | — | v0.28 (GEL-282): `200 DirectMessage` pinned (a pinned one keeps its `pinned_at`) or not | `404` not a participant, or an incoming request |
+| `POST /api/dms/{id}/close` | `closeDm` | — | v0.28 (GEL-282): `204`; the DM leaves the caller's list and is read up to its newest message (`rd`, §7) | `404` as pin; `409 message_request_open` for a message request, which its recipient declines instead |
 
 Messages, reads, notification settings and attachments of a DM use the channel routes below with the DM id as `{id}`; permissions do not apply in DMs (both participants may send/upload, within the request rules above), and only the author may delete (`messages/mod.rs`). The recipient of a request hears of it with its first message: `{"op":"mr"}` (protocol-gateway §3) and a push "X möchte dir schreiben" to `/d/requests`, once per request.
 
@@ -998,6 +1010,8 @@ Messages, reads, notification settings and attachments of a DM use the channel r
 | `DELETE /api/friends/{user}` | — | `204`; their DM stays usable | `404` not friends |
 | `GET /api/me/friend-code` | — | `200 {code}`, created on first use | 401 |
 | `POST /api/me/friend-code` | none (CSRF) | `200 {code}`, a new one; the old one stops working at once | 401 |
+
+v0.28 (GEL-320): a request the recipient's setting refuses (§5.6) answers exactly as for no such person: `404` by `user_id`, `422` `code: unknown` or `username: unknown`. The checks run in this order: account gone or blocking the caller, `blocked`, `user_deactivated`, `already_friends`, asking back (always works), already pending (`200`), `friend_request_declined`, then the setting.
 
 Every change goes to both accounts' sockets as `{"op":"fr"}` (protocol-gateway §3), which read `GET /api/friends` again. A new request (not one re-sent within an hour of withdrawing it) pushes "X hat dir eine Freundschaftsanfrage geschickt" to `/d/friends`. Friend-request pushes belong to no channel, so channel notification settings do not hold them back.
 
@@ -1018,6 +1032,34 @@ In an existing DM nothing tells B (v0.12, #619): B's composer stays and B writes
 Blocking ends their friendship, deletes friend requests both ways and declines a pending message request from B (its messages stay), in one transaction. A request A sent stays open: while the block stands it is in neither side's `GET /api/dms/requests` and `POST /api/dms/{id}/accept` answers `404`; after an unblock it is live again. B's pushes and mention counts (`mention_count`, §7) do not reach A, in DMs and on shared servers, and the clients raise no toast or notification for B's messages. The clients fold B's messages in server channels ("N blockierte Nachrichten · Anzeigen") and hide B's typing; in a DM under a block the server drops typing (`op: "y"`) both ways. Unblocking leaves an accepted DM usable and restores no friendship.
 
 A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET /api/dms` again, plus `mr` when B's request to A was declined; B is not told, and only hears `fr` when a friendship or a friend request went.
+
+### 5.5 Private nicknames (v0.28, GEL-313, `backend/api/src/nicknames.rs`)
+
+`Nickname`: `{user_id, nickname}`. A nickname is a name an account gives a friend, which only that account reads. It is trimmed and has 1 to 32 characters (Unicode scalar values), none of them a control character.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/me/nicknames` | — | `200 Nickname[]`, the caller's own, of accounts not deleted | 401 |
+| `PUT /api/users/{user}/nickname` | `{nickname}` | `204`, idempotent; replaces one set before | `400 bad_request` for oneself, or a nickname empty after trimming, longer than 32 characters or with a control character; `404` unknown or deleted; `403 forbidden` not a friend |
+| `DELETE /api/users/{user}/nickname` | — | `204`, also when there is none, friends or not | 401 |
+
+A nickname stays when the friendship ends, until its owner removes it, and goes when either account is deleted. A change goes to the owner's sockets alone as `{"op":"nn"}` (protocol-gateway §3), which read `GET /api/me/nicknames` again; the person named is never told. Nothing else on the server uses a nickname: pushes, mails, reports, mentions and the audit log keep the account name. A server before v0.28 answers `404` for the list: clients take that as no nicknames.
+
+### 5.6 Who may send requests (v0.28, GEL-320, `backend/api/src/privacy.rs`)
+
+`Privacy`: `{"message_requests": bool, "friend_requests": "everyone"|"servers"|"code"|"none"}`, by default `true` and `"everyone"`, the rules from before.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/privacy` | — | `200 Privacy` | 401 |
+| `PUT /api/privacy` | any subset of `Privacy`; a field left out stays as it is | `200 Privacy`, the whole object | `400 bad_request` for a value not in the list, as for any body that does not match; 401 |
+
+- `message_requests: false`: members of a shared server cannot start a message request with the account (§5.1). Friends still open a DM; DMs and requests that exist stay.
+- `friend_requests`: who may send the account a friend request (§5.3). `everyone`: anyone. `servers`: members of a shared server (a server whose pause covers DMs counts), and anyone by friend code. `code`: only by friend code. `none`: nobody. A friend code typed into the `username` field counts as the code. Someone the account asked already can always ask back, which makes the two friends.
+- A sender refused by either setting hears what a stranger or an unknown person hears, never the setting.
+- A change goes to the account's sockets as `{"op":"pv"}` (protocol-gateway §3), which read `GET /api/privacy` again.
+- `GET /api/users/{id}` (§3.2) carries for the viewer: `can_message`, `true` when `POST /api/dms` would not refuse them as a stranger (a DM between the two exists; or they are friends; or they share a server and the person takes message requests; or a pause covers each shared server, which answers `dms_paused` itself), `false` for oneself, a block either way and a deactivated account. `can_friend`, `true` when a friend request by `user_id` would not be refused as unknown, blocked, deactivated or already friends: either one has a request pending to the other, or the person's `friend_requests` admits a request by profile. Clients hide "Nachricht senden" and "Freund hinzufügen" while it is `false`.
+- A server before v0.28 answers `404` for `GET /api/privacy` and sends neither profile field: clients then hide the settings and offer both buttons as before.
 
 ## 6. Messages (`backend/api/src/messages/mod.rs`; web `web/src/messages/api.ts`, `types.ts`)
 
@@ -1478,6 +1520,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/dms/{id} | yes | 5 |
 | GET | /api/dms/requests | yes | 5.2 (v0.11) |
 | POST | /api/dms/{id}/accept, /api/dms/{id}/decline | yes | 5.2 (v0.11) |
+| PUT, DELETE | /api/dms/{id}/pin | yes | 5.2 (v0.28) |
+| POST | /api/dms/{id}/close | yes | 5.2 (v0.28) |
 | GET | /api/friends | yes | 5.3 (v0.11) |
 | DELETE | /api/friends/{id} | yes | 5.3 (v0.11) |
 | POST | /api/friends/requests | yes | 5.3 (v0.11) |
@@ -1486,6 +1530,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET, POST | /api/me/friend-code | yes | 5.3 (v0.11) |
 | GET | /api/users/me/blocks | yes | 5.4 (v0.11) |
 | PUT, DELETE | /api/users/me/blocks/{id} | yes | 5.4 (v0.11) |
+| GET | /api/me/nicknames | yes (v0.28) | 5.5 |
+| GET, PUT | /api/privacy | yes (v0.28) | 5.6 |
+| PUT, DELETE | /api/users/{id}/nickname | yes (v0.28) | 5.5 |
 | GET, POST | /api/channels/{id}/messages | yes | 6 |
 | PATCH, DELETE | /api/messages/{id} | yes | 6 |
 | DELETE | /api/messages/{id}/previews | yes | 6 |

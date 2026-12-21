@@ -13,6 +13,7 @@ crate::strings! {
         | "This account was deleted. You can read the conversation but not write here any more.";
     list_label = "Unterhaltungen" | "Conversations";
     new_message = "Neue Nachricht" | "New message";
+    group_alone = "Nur du" | "Only you";
     new_message_person = "Person" | "Person";
     new_message_placeholder = "Name suchen" | "Search for a name";
     new_message_continue = "Unterhaltung fortsetzen" | "Continue conversation";
@@ -44,6 +45,121 @@ crate::strings! {
     operator_toast_label = "Offizielle Nachricht" | "Official message";
     /// Above the sender in the popup of a message request (GEL-242).
     request_toast_label = "Nachrichtenanfrage" | "Message request";
+
+    // A row's second line (GEL-279): what the last message is where it
+    // has no text.
+    preview_image = "Bild" | "Image";
+    preview_file = "Datei" | "File";
+    preview_gif = "GIF" | "GIF";
+    preview_voice = "Sprachnachricht" | "Voice message";
+    preview_poll = "Umfrage" | "Poll";
+    preview_forward = "Weitergeleitete Nachricht" | "Forwarded message";
+
+    // A conversation's row (GEL-282): the mark of a pinned one, its
+    // menu's entries, the toast once closed (with "Rückgängig") and what a
+    // failure says.
+    row_pinned = "Angeheftet" | "Pinned";
+    row_pin = "Anheften" | "Pin";
+    row_unpin = "Lösen" | "Unpin";
+    row_close = "Unterhaltung schließen" | "Close conversation";
+    row_closed = "Unterhaltung geschlossen." | "Conversation closed.";
+    row_not_closed = "Unterhaltung nicht geschlossen." | "Conversation not closed.";
+    row_not_pinned = "Unterhaltung nicht angeheftet." | "Conversation not pinned.";
+    row_not_unpinned = "Unterhaltung nicht gelöst." | "Conversation not unpinned.";
+
+    // Groups of friends (GEL-311): "Neue Nachricht" picks up to nine,
+    // a group's header and its row menu.
+    new_message_people = "Personen" | "People";
+    new_message_write = "Nachricht schreiben" | "Write message";
+    new_message_group_hint = "Wähle bis zu neun Freunde. Mit zwei oder mehr entsteht eine Gruppe."
+        | "Pick up to nine friends. Two or more make a group.";
+    new_message_limit = "Höchstens neun Personen." | "Nine people at most.";
+    group_create = "Gruppe erstellen" | "Create group";
+    /// The first line of a group's history.
+    group_start = "Anfang der Gruppe." | "Start of the group.";
+    /// The header's button that opens the group's name and members.
+    group_details = "Gruppe: Name und Mitglieder" | "Group: name and members";
+    group_name = "Gruppenname (optional)" | "Group name (optional)";
+    group_name_placeholder = "Ohne Namen zeigt die Gruppe ihre Mitglieder." | "Without a name the group shows its members.";
+    group_not_created = "Gruppe nicht erstellt." | "Group not created.";
+    group_rename = "Gruppe umbenennen" | "Rename group";
+    group_not_renamed = "Gruppe nicht umbenannt." | "Group not renamed.";
+    group_members = "Mitglieder" | "Members";
+    group_add = "Freunde hinzufügen" | "Add friends";
+    group_add_none = "Keine Freunde, die noch nicht in der Gruppe sind." | "No friends who aren't in the group yet.";
+    group_add_confirm = "Hinzufügen" | "Add";
+    group_not_added = "Niemand hinzugefügt." | "Nobody added.";
+    group_full = "Eine Gruppe hat höchstens zehn Mitglieder." | "A group has ten members at most.";
+    group_leave = "Gruppe verlassen" | "Leave group";
+    group_leave_note = "Du bekommst keine Nachrichten mehr aus der Gruppe. Deine Nachrichten bleiben dort."
+        | "You won't get messages from the group any more. Your messages stay there.";
+    group_left = "Gruppe verlassen." | "Group left.";
+    group_not_left = "Gruppe nicht verlassen." | "Group not left.";
+
+    // The peer's profile beside a DM (GEL-324): the header's toggle, its
+    // tooltip and the column's heading.
+    profile_panel = "Profilspalte" | "Profile panel";
+    profile_show = "Profil einblenden" | "Show profile";
+    profile_hide = "Profil ausblenden" | "Hide profile";
+    profile_heading = "Profil" | "Profile";
+}
+
+/// "{n} Mitglieder" (GEL-311): a group's size in its row and header.
+pub fn group_member_count(count: usize) -> String {
+    match get() {
+        Locale::De => format!(
+            "{count} {}",
+            crate::plural(count as u64, "Mitglied", "Mitglieder")
+        ),
+        Locale::En => format!(
+            "{count} {}",
+            crate::plural(count as u64, "member", "members")
+        ),
+    }
+}
+
+/// "„{name}“ verlassen?": the question before leaving a group.
+pub fn group_leave_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ verlassen?"),
+        Locale::En => format!("Leave “{name}”?"),
+    }
+}
+
+/// The line `group_renamed` (GEL-311); `name` `None` removed the name.
+pub fn system_group_renamed(by: &str, name: Option<&str>) -> String {
+    match (get(), name) {
+        (Locale::De, Some(name)) => format!("{by} hat die Gruppe in „{name}“ umbenannt."),
+        (Locale::En, Some(name)) => format!("{by} renamed the group to “{name}”."),
+        (Locale::De, None) => format!("{by} hat den Gruppennamen entfernt."),
+        (Locale::En, None) => format!("{by} removed the group name."),
+    }
+}
+
+/// The line `group_added` (GEL-311).
+pub fn system_group_added(by: &str, users: &[&str]) -> String {
+    let users = crate::intl::and_list(users);
+    match get() {
+        Locale::De => format!("{by} hat {users} hinzugefügt."),
+        Locale::En => format!("{by} added {users}."),
+    }
+}
+
+/// The line `group_left` (GEL-311).
+pub fn system_group_left(user: &str) -> String {
+    match get() {
+        Locale::De => format!("{user} hat die Gruppe verlassen."),
+        Locale::En => format!("{user} left the group."),
+    }
+}
+
+/// A row's second line for the user's own last message (GEL-279):
+/// "Du: {text}".
+pub fn preview_own(text: &str) -> String {
+    match get() {
+        Locale::De => format!("Du: {text}"),
+        Locale::En => format!("You: {text}"),
+    }
 }
 
 /// The popup and the notification of a new message request (GEL-242).

@@ -429,6 +429,21 @@ function Target({
       <span className="scheduled-target">{name}</span>
     );
   }
+  if (target.kind === "group") {
+    const name = target.name || t("schedule.group");
+    return channel_id ? (
+      <Link
+        to="/d/$channelId"
+        params={{ channelId: channel_id }}
+        className="scheduled-target"
+        onClick={closeScheduled}
+      >
+        {name}
+      </Link>
+    ) : (
+      <span className="scheduled-target">{name}</span>
+    );
+  }
   const name = `#${target.channel_name} · ${target.server_name}`;
   const voice = detail?.channels.some(
     (channel) => channel.id === channel_id && channel.kind === "voice",

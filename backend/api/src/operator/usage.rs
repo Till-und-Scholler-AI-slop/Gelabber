@@ -58,6 +58,7 @@ pub struct Servers {
 pub struct Messages {
     pub server_24h: i64,
     pub server_7d: i64,
+    /// Direct messages and groups (GEL-311).
     pub dm_7d: i64,
 }
 
@@ -102,10 +103,10 @@ async fn usage(State(state): State<AppState>, op: Operator) -> Result<Json<Usage
     .fetch_one(&state.db)
     .await?;
     let messages: Messages = sqlx::query_as(
-        "SELECT COUNT(*) FILTER (WHERE c.kind <> 'dm' \
+        "SELECT COUNT(*) FILTER (WHERE c.server_id IS NOT NULL \
                  AND m.created_at > now() - interval '24 hours') AS server_24h, \
-             COUNT(*) FILTER (WHERE c.kind <> 'dm') AS server_7d, \
-             COUNT(*) FILTER (WHERE c.kind = 'dm') AS dm_7d \
+             COUNT(*) FILTER (WHERE c.server_id IS NOT NULL) AS server_7d, \
+             COUNT(*) FILTER (WHERE c.server_id IS NULL) AS dm_7d \
          FROM messages m JOIN channels c ON c.id = m.channel_id \
          WHERE m.created_at > now() - interval '7 days'",
     )

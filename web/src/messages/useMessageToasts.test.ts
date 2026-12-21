@@ -7,6 +7,7 @@ import {
   oneCue,
   type MessageNotification,
 } from "../pwa/notifications.ts";
+import { dmKeys } from "../dms/queries.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
@@ -442,6 +443,40 @@ describe("a new message", () => {
     await w.hear(created("dm1", "dm1", { content: "hallo" }));
     expect(w.notified[2]).toMatchObject({ title: "Ada", body: "hallo" });
     expect(w.notified[2]).not.toHaveProperty("titleMany");
+  });
+
+  // GEL-311: a group's author does not say where it came from.
+  it("titles a group's notification with the group's name", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    const member = (id: string, name: string) => ({
+      id,
+      name,
+      avatar_url: null,
+      joined_at: "2026-12-01T00:00:00Z",
+    });
+    w.client.setQueryData(dmKeys.list("me", 0), [
+      {
+        id: "g1",
+        kind: "group",
+        created_at: "2026-12-01T00:00:00Z",
+        name: "Wanderfreunde",
+        members: [member("me", "Lena"), member("ada", "Ada"), member("bo", "Bo")],
+      },
+    ]);
+    await w.hear(created("g1", "g1", { content: "Samstag?" }));
+    expect(w.notified[0]).toMatchObject({
+      title: "Ada · Wanderfreunde",
+      body: "Samstag?",
+      path: "/d/g1",
+    });
+    w.state.now += 5_000;
+    await w.hear(
+      created("g1", "g1", { mentions: ["me"], content: "Kommst du?" }),
+    );
+    expect(w.notified[1]).toMatchObject({
+      title: "Ada hat dich erwähnt",
+      body: "Wanderfreunde\nKommst du?",
+    });
   });
 
   // GEL-211 with GEL-201: a voice channel's chat announces as GEL-211 says

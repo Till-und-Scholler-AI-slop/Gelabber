@@ -412,7 +412,7 @@ async fn end(
     if initial.author.id != user.id {
         match &access {
             MessagingChannel::Server { .. } => access.require_manage_messages()?,
-            MessagingChannel::Dm { .. } => {
+            MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => {
                 return Err(ApiError::Forbidden("You can only end your own polls."));
             }
         }
@@ -482,6 +482,12 @@ async fn close(
     .bind(hidden)
     .bind(sqlx::types::Json(&line))
     .fetch_one(&mut *tx)
+    .await?;
+    crate::dms::reopen(
+        &mut *tx,
+        message.channel_id,
+        hidden.then_some(message.author.id),
+    )
     .await?;
     let mut line = stored(tx, line_id, None).await?;
     persist_event(tx, server, EventKind::C, &mut line, None).await?;

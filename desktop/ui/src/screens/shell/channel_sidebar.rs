@@ -980,7 +980,14 @@ fn channel_row(
         name_right = seats.left() - 10.0;
     }
     if let Some(tip) = &bell {
-        name_right = common::row_bell(ui, &painter, &response, tip, name_right) - 10.0;
+        name_right = common::row_bell(
+            ui,
+            &painter,
+            &response,
+            tip,
+            name_right,
+            response.rect.center().y,
+        ) - 10.0;
     }
     let style = if unread {
         text::BODY.weight(600.0)

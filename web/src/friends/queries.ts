@@ -19,12 +19,14 @@ import {
   useUserId,
 } from "../auth/scope.ts";
 import { ApiError } from "../api/client.ts";
+import { confirmAction } from "../components/confirm.ts";
 import { notifyError } from "../components/toasts.ts";
 import * as dmRemote from "../dms/api.ts";
 import { cacheOpenedDm, dmKeys } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { DirectMessage, MessageRequest } from "../dms/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
+import { profileKeys } from "../profile/queries.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { getGateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
@@ -91,10 +93,16 @@ export function relationTo(
   return "none";
 }
 
+/** The list, and the open profiles: whether one offers "Nachricht senden"
+ * and "Freund hinzufügen" follows the friendship (GEL-320). */
 function refreshFriends(client: QueryClient, userId: string): Promise<void> {
-  return client.invalidateQueries({
-    queryKey: friendKeys.list(userId, scopeGeneration()),
-  });
+  const generation = scopeGeneration();
+  return Promise.all([
+    client.invalidateQueries({ queryKey: friendKeys.list(userId, generation) }),
+    client.invalidateQueries({
+      queryKey: profileKeys.all(userId, generation),
+    }),
+  ]).then(() => undefined);
 }
 
 function refreshRequests(client: QueryClient, userId: string): Promise<void> {
@@ -145,6 +153,17 @@ export const useWithdrawFriend = () =>
 export const useRemoveFriend = () =>
   useFriendAction(remote.removeFriend, "action.failed");
 
+/** "{name} aus deinen Freunden entfernen?", as the friend list and a
+ * person's menu ask it; resolves to the answer. */
+export function confirmRemoveFriend(name: string): Promise<boolean> {
+  return confirmAction({
+    title: translate(friendsCatalog, "action.removeConfirm", { name }),
+    message: translate(friendsCatalog, "action.removeHint"),
+    confirmLabel: translate(friendsCatalog, "action.remove"),
+    tone: "danger",
+  });
+}
+
 export function useRegenerateFriendCode() {
   const client = useQueryClient();
   return useMutation({
@@ -190,7 +209,7 @@ export function useDeclineDmRequest() {
     onMutate: () => takeStamp(),
     onSuccess: (_data, channelId, stamp) => {
       if (!stampHolds(stamp)) return;
-      client.setQueryData<DirectMessage[]>(
+      client.setQueryData<MessageRequest[]>(
         friendKeys.requests(stamp.userId, stamp.generation),
         (current) => current?.filter((dm) => dm.id !== channelId),
       );

@@ -326,7 +326,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | op | Exact JSON shape (omitted keys shown in [brackets]) | Notes | Ref |
 |---|---|---|---|
 | `h` | `{"op":"h"}` | heartbeat, reply `h` | `protocol.rs:434-435,858-861` |
-| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"][,"lp":true]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it. `lp` (v0.26, GEL-222): always `true`, the server takes preview images of Lives (§5.2.6); v0.26 clients offer none without it, newer ones do not read it (remove in v0.28) | `protocol.rs:436-444,550-557` |
+| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it. | `protocol.rs:436-444,550-557` |
 | `e` | `{"op":"e","t":"c","s":"<uuid>",["c":"<uuid>",]"n":7,["ep":"<uuid>",]["i":"<uuid>",]["d":{…},]["r":123]}` | sequenced event, see §4. Key order on the wire: `op,t,s,c,n,ep,i,d,r` | `protocol.rs:445-460,537-548` |
 | `gap` | `{"op":"gap","s":"<uuid>",["ep":"<uuid>",]["c":"<uuid>"]}` | resume impossible / epoch changed → refetch via REST | `protocol.rs:461-468` |
 | `resync` | `{"op":"resync"}` | resubscribe everything, rediscover lists | `protocol.rs:430-431` |
@@ -349,13 +349,15 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `fr` | `{"op":"fr"}` | v0.11 (#563): friends or friend requests of this account changed (a new, accepted, declined or withdrawn request, a removed friend) → refetch `GET /api/friends` | `protocol.rs` (`ServerFrame::Friends`, `UserFrame::Friends`), `friends/mod.rs` (`announce`) |
 | `mr` | `{"op":"mr"}` | v0.11: the incoming message requests of this account changed (a first message, an accept, a decline) → refetch `GET /api/dms/requests` | `protocol.rs` (`ServerFrame::MessageRequests`), `dms/mod.rs`, `messages/mod.rs` |
 | `bl` | `{"op":"bl"}` | v0.11 (#565): this account blocked or unblocked someone, on any device → refetch `GET /api/users/me/blocks` and `GET /api/dms` (their `blocked`). Only to the blocker | `protocol.rs` (`ServerFrame::Blocks`, `UserFrame::Blocks`), `blocks/mod.rs` |
+| `nn` | `{"op":"nn"}` | v0.28 (GEL-313): this account's private nicknames changed (one was set or removed, on any device) → refetch `GET /api/me/nicknames`. Only to the account's own sockets; the person named is not told. Older clients ignore it | `protocol.rs` (`ServerFrame::Nicknames`, `UserFrame::Nicknames`), `nicknames.rs` |
+| `pv` | `{"op":"pv"}` | v0.28 (GEL-320): whom this account takes message and friend requests from changed, on any device → refetch `GET /api/privacy` (protocol-rest-auth §5.6). Only to the account's own sockets. Older clients ignore it | `protocol.rs` (`ServerFrame::Privacy`, `UserFrame::Privacy`), `privacy.rs` |
 | `sc` | `{"op":"sc"}` | v0.23 (GEL-96): this account's scheduled messages changed (one was added, edited, deleted, sent or failed) → refetch `GET /api/me/scheduled`. Older clients ignore it | `protocol.rs` (`ServerFrame::Scheduled`, `UserFrame::Scheduled`), `messages/scheduled.rs` |
 | `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language, `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
 | `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"][,"r":"afk"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. With `r` `"afk"` (v0.25, GEL-198) the server moved the user for inactivity (§5.2.4): the notice is "You were moved to {channel} for inactivity." and the client is idle at once; a v0.24 client shows the moderator's notice. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
 | `rg` | `{"op":"rg","s":"<srv>","c":"<chan>"[,"n":{"id":"<uuid>","at":ts,"u":{"id","name","avatar_url"}[,"q":true]}]}` | v0.25 (GEL-202): `u` rings this account into the voice channel `c` (§5.2.3): show the notice for two minutes. `q`: no sound and no system notification. `id` and `at` are those of its push. Without `n` the ring was answered on some device: take its notice down. Older clients ignore it | `protocol.rs` (`ServerFrame::Ring`, `UserFrame::Ring`), `servers/ring.rs` |
 
-`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `sc`, `bm`, `nf`, `rg`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
+`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nn`, `pv`, `sc`, `bm`, `nf`, `rg`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
 
 ### 3.1 Error codes on `/ws`
 
@@ -777,6 +779,16 @@ restart the record's mode is put back before a socket connects or
 subscribes again (a marker key `p:mc:<user>` that goes with the copy keeps
 that to about one database read per account; while it is still `pending`,
 other sockets of the account check too, so none announces itself first).
+
+Blocks (v0.28, GEL-316, `backend/api/src/blocks/mod.rs`): the sockets of
+someone that A blocks read A as offline. A `p` frame about A arrives with
+`st:"x"`, and presence snapshots leave A out. A's `pf` frame and A's
+`profile` or `member` row in a server event carry no `status_text` and no
+`accent_color` (`ServerFrame::for_user`). Each socket reads whom its account
+is blocked by when it opens. A block or an unblock sends that socket A's
+`p` on each server and DM A is announced on, and A's `pf`, also without a
+shared DM, so the change shows at once. Nothing is hidden from A, and voice
+(`sig`) is unchanged.
 
 Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 `desktop/client/src/presence.rs`):

@@ -35,11 +35,13 @@
 //!   diagnostics sent along and the replies to it in `feedback.json`, and
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191);
-//! - **messages:** their own messages per channel under `messages/`, those
+//! - **messages:** their own messages per channel under `messages/`, with
+//!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
 //!   `bookmarks.json` (GEL-120), and which they pinned and when they last
-//!   opened a pin list in `pins.json` (GEL-673);
+//!   opened a pin list in `pins.json` (GEL-673), and the DMs they pinned
+//!   or closed in their list in `dm_list.json` (GEL-282);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -548,6 +550,8 @@ struct AccountRow {
     reaction_notices: String,
     typing_style: String,
     live_notices: bool,
+    message_requests: bool,
+    friend_requests_from: String,
     locale: Locale,
     avatar_url: Option<String>,
     banner_url: Option<String>,
@@ -607,6 +611,16 @@ struct FriendRow {
     at: DateTime<Utc>,
 }
 
+/// One of `nicknames` in `account.json` (GEL-313): `id` and `name` are the
+/// friend's account.
+#[derive(Serialize, FromRow)]
+struct NicknameRow {
+    id: Uuid,
+    name: String,
+    nickname: String,
+    updated_at: DateTime<Utc>,
+}
+
 #[derive(Serialize, FromRow)]
 struct InviteRow {
     code: String,
@@ -626,6 +640,8 @@ struct ChannelRow {
     server_name: Option<String>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
+    /// A group's members while the person is one of them (GEL-311).
+    members: Option<sqlx::types::Json<serde_json::Value>>,
 }
 
 #[derive(FromRow)]
@@ -638,7 +654,8 @@ struct MessageRow {
     gif: Option<sqlx::types::Json<Value>>,
     poll: Option<sqlx::types::Json<Value>>,
     system: Option<sqlx::types::Json<Value>>,
-    forward: Option<sqlx::types::Json<Value>>,
+    /// As a reader gets it: without whether its origin is a group.
+    forward: Option<sqlx::types::Json<crate::messages::forwards::Forward>>,
 }
 
 #[derive(FromRow)]
@@ -761,6 +778,7 @@ impl Archive {
             self.poll_votes()?;
             self.bookmarks()?;
             self.pins()?;
+            self.dm_list()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -807,6 +825,7 @@ impl Archive {
                         age_confirmed_at, bio, pronouns, \
                         status_text, accent_color, banner_color, avatar_decoration, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
+                        message_requests, friend_requests_from, \
                         locale, avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users WHERE id = $1",
             )
@@ -915,6 +934,17 @@ impl Archive {
             )
             .fetch_all(&db),
         )?;
+        // The names the person gave friends, for themselves (GEL-313).
+        let nicknames: Vec<NicknameRow> = self.wait(
+            sqlx::query_as(
+                "SELECT u.id, u.name, n.nickname, n.updated_at FROM user_nicknames n \
+                 JOIN users u ON u.id = n.target_id \
+                 WHERE n.owner_id = $1 AND u.deleted_at IS NULL \
+                 ORDER BY n.updated_at, u.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         self.json(
             "account.json",
             &json!({
@@ -937,6 +967,9 @@ impl Archive {
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
                 "live_notices": row.live_notices,
+                // Whom the person takes requests from (GEL-320).
+                "message_requests": row.message_requests,
+                "friend_requests_from": row.friend_requests_from,
                 "typing_style": row.typing_style,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.
@@ -952,6 +985,7 @@ impl Archive {
                 "friend_code": friend_code,
                 "friends": friends,
                 "friend_requests": {"incoming": incoming, "outgoing": outgoing},
+                "nicknames": nicknames,
             }),
         )?;
 
@@ -975,14 +1009,20 @@ impl Archive {
         Ok(())
     }
 
-    /// Every channel the person wrote in: the files they sent there and one
-    /// entry with their messages, each if the request chose it.
+    /// Every channel the person wrote in, and every group they are a member
+    /// of (GEL-707): the files they sent there and one entry with their
+    /// messages, each if the request chose it.
     fn channels(&mut self) -> Result<(), ApiError> {
         let user_id = self.user_id;
         let db = self.db.clone();
         let channels: Vec<Uuid> = self.wait(
             sqlx::query_scalar(
-                "SELECT DISTINCT channel_id FROM messages WHERE author_id = $1 ORDER BY channel_id",
+                "SELECT channel_id FROM messages WHERE author_id = $1 \
+                 UNION \
+                 SELECT m.channel_id FROM channel_members m \
+                 JOIN channels c ON c.id = m.channel_id AND c.kind = 'group' \
+                 WHERE m.user_id = $1 \
+                 ORDER BY channel_id",
             )
             .bind(user_id)
             .fetch_all(&db),
@@ -1000,7 +1040,16 @@ impl Archive {
             let channel: Option<ChannelRow> = self.wait(
                 sqlx::query_as(
                     "SELECT c.id, c.name, c.kind, s.id AS server_id, s.name AS server_name, \
-                            peer.id AS peer_id, peer.name AS peer_name \
+                            peer.id AS peer_id, peer.name AS peer_name, \
+                            CASE WHEN c.kind = 'group' AND EXISTS ( \
+                                     SELECT 1 FROM channel_members me \
+                                     WHERE me.channel_id = c.id AND me.user_id = $2) \
+                                 THEN (SELECT jsonb_agg(jsonb_build_object( \
+                                                  'id', u.id, 'name', u.name, \
+                                                  'joined_at', g.joined_at) \
+                                              ORDER BY g.joined_at, u.id) \
+                                       FROM channel_members g JOIN users u ON u.id = g.user_id \
+                                       WHERE g.channel_id = c.id) END AS members \
                      FROM channels c \
                      LEFT JOIN servers s ON s.id = c.server_id \
                      LEFT JOIN LATERAL ( \
@@ -1029,14 +1078,27 @@ impl Archive {
                 Some(server_id) => format!("messages/servers/{server_id}/{}.json", channel.id),
                 None => format!("messages/dms/{}.json", channel.id),
             };
+            let mut about = json!({
+                "id": channel.id,
+                "name": channel.name,
+                "kind": channel.kind,
+                "server": server,
+                "peer": peer,
+            });
+            // A group names its members (GEL-311), and only to a member:
+            // who left it learns neither its name nor its members now.
+            if channel.kind == "group" {
+                about["name"] = json!(
+                    channel
+                        .members
+                        .as_ref()
+                        .map(|_| channel.name.as_str())
+                        .filter(|name| !name.is_empty())
+                );
+                about["members"] = channel.members.map_or(json!([]), |members| members.0);
+            }
             let file = ChannelFile {
-                channel: json!({
-                    "id": channel.id,
-                    "name": channel.name,
-                    "kind": channel.kind,
-                    "server": server,
-                    "peer": peer,
-                }),
+                channel: about,
                 messages: MessagePages {
                     db: self.db.clone(),
                     handle: self.handle.clone(),
@@ -1097,9 +1159,12 @@ impl Archive {
     /// it.
     fn scheduled_messages(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
-        let scheduled =
-            self.handle
-                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
+        let scheduled = self.handle.block_on(crate::messages::scheduled::load(
+            &db,
+            self.user_id,
+            None,
+            true,
+        ))?;
         let mut copied = HashSet::new();
         if self.options.files {
             let files: Vec<StoredFile> = self.wait(
@@ -1215,6 +1280,26 @@ impl Archive {
         self.json("pins.json", &json!({ "pins": pins, "views": views }))
     }
 
+    /// `dm_list.json`, only if there is any: the DMs and groups the person
+    /// pinned or closed in their list, newest first.
+    fn dm_list(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let rows: Vec<DmListRow> = self.wait(
+            sqlx::query_as(
+                "SELECT m.channel_id, m.pinned_at, m.closed_at FROM channel_members m \
+                 JOIN channels c ON c.id = m.channel_id AND c.kind IN ('dm', 'group') \
+                 WHERE m.user_id = $1 AND (m.pinned_at IS NOT NULL OR m.closed_at IS NOT NULL) \
+                 ORDER BY GREATEST(m.pinned_at, m.closed_at) DESC, m.channel_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.json("dm_list.json", &rows)
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -1305,6 +1390,14 @@ struct PinRow {
 struct PinViewRow {
     channel_id: Uuid,
     seen_at: DateTime<Utc>,
+}
+
+/// One entry of `dm_list.json`.
+#[derive(Serialize, FromRow)]
+struct DmListRow {
+    channel_id: Uuid,
+    pinned_at: Option<DateTime<Utc>>,
+    closed_at: Option<DateTime<Utc>>,
 }
 
 /// One entry of `operator_messages.json`.

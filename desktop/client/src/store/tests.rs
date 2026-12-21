@@ -1773,12 +1773,19 @@ fn the_rail_shows_unread_dms_newest_first() {
             name: format!("peer {channel}"),
             avatar_url: None,
             deleted: false,
+            status_text: None,
         },
         request: None,
         blocked: false,
+        last_message: None,
+        pinned_at: None,
+        closed_at: None,
+        first_message: None,
+        shared_servers: Vec::new(),
+        shared_server_count: None,
     };
     let mut s = State {
-        dms: (1..=7).map(dm).collect(),
+        dms: (1..=7).map(|n| dm(n).into()).collect(),
         ..State::default()
     };
     let mut muted = row(5, 4, Some(50));
@@ -1799,7 +1806,7 @@ fn the_rail_shows_unread_dms_newest_first() {
     let ids = |s: &State, max| {
         s.rail_dms(now, max)
             .into_iter()
-            .map(|(dm, count)| (dm.id, count))
+            .map(|(dm, count)| (dm.id(), count))
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -1807,6 +1814,16 @@ fn the_rail_shows_unread_dms_newest_first() {
         vec![(id(3), 1), (id(1), 2), (id(4), 3), (id(7), 1)]
     );
     assert_eq!(ids(&s, 2), vec![(id(3), 1), (id(1), 2)]);
+    // A pin (GEL-282) leads the list, not the rail.
+    let Conversation::Dm(mut pinned) = s.dms.remove(6) else {
+        unreachable!()
+    };
+    pinned.pinned_at = Some(now);
+    s.dms.insert(0, pinned.into());
+    assert_eq!(
+        ids(&s, 5),
+        vec![(id(3), 1), (id(1), 2), (id(4), 3), (id(7), 1)]
+    );
     // The one being read leaves the rail.
     s.view.channel = Some(id(3));
     assert_eq!(ids(&s, 2), vec![(id(1), 2), (id(4), 3)]);
@@ -2125,7 +2142,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         }))
         .unwrap()
     };
-    s.dms = vec![dm(200, jonas, "Jonas"), dm(201, kai, "Kai")];
+    s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
     s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
     let card = |user: Uuid, name: &str| -> PublicProfile {
         serde_json::from_value(serde_json::json!({
@@ -2172,9 +2189,12 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     assert_eq!(messages[1].author.id, kai);
     let quoted = messages[2].reply.as_ref().unwrap().author.as_ref().unwrap();
     assert_eq!(quoted.name, "Jonas B.");
-    assert_eq!(s.dms[0].peer.name, "Jonas B.");
-    assert_eq!(s.dms[0].peer.avatar_url.as_deref(), Some("/a/jonas.png"));
-    assert_eq!(s.dms[1].peer.name, "Kai");
+    assert_eq!(s.dm(id(200)).unwrap().peer.name, "Jonas B.");
+    assert_eq!(
+        s.dm(id(200)).unwrap().peer.avatar_url.as_deref(),
+        Some("/a/jonas.png")
+    );
+    assert_eq!(s.dm(id(201)).unwrap().peer.name, "Kai");
     assert_eq!(s.dm(id(202)).unwrap().peer.name, "Jonas B.");
     assert!(!s.profiles.contains_key(&jonas));
     assert!(s.profiles.contains_key(&kai));

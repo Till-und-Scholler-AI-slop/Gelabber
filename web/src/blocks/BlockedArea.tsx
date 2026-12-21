@@ -61,7 +61,7 @@ function BlockedRow({ person }: { person: BlockedUser }) {
           size="sm"
           aria-describedby={describedBy}
           disabled={unblock.isPending}
-          onClick={() => unblock.mutate(person.id)}
+          onClick={() => unblock.mutate(person)}
         >
           {t("action.unblock")}
         </Button>

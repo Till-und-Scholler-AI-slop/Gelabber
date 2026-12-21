@@ -885,7 +885,7 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        .ws_url("/ws")
+        .ws_url(&format!("/ws?knows={}", crate::http::KNOWS))
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1136,6 +1136,8 @@ mod tests {
             ("fr", ServerFrame::Friends { n: None }),
             ("mr", ServerFrame::MessageRequests { n: None }),
             ("bl", ServerFrame::Blocks),
+            ("nn", ServerFrame::Nicknames),
+            ("pv", ServerFrame::Privacy),
             ("sc", ServerFrame::Scheduled),
         ] {
             let text = format!(r#"{{"op":"{op}"}}"#);
@@ -1143,6 +1145,14 @@ mod tests {
             assert_eq!(f, frame);
             assert_eq!(serde_json::to_string(&f).unwrap(), text);
         }
+    }
+
+    /// `group` (GEL-311) names the group that changed.
+    #[test]
+    fn the_group_frame_decodes_like_the_server_sends_it() {
+        let text = format!(r#"{{"op":"group","c":"{}"}}"#, id(4));
+        let frame: ServerFrame = serde_json::from_str(&text).unwrap();
+        assert_eq!(frame, ServerFrame::Group { c: id(4) });
     }
 
     /// `lp` (GEL-222) numbers a Live's newest preview picture, or takes it
@@ -1672,7 +1682,8 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        assert!(uri.ends_with("/ws"), "{uri}");
+        // The app knows groups (GEL-311; remove in v0.29).
+        assert!(uri.ends_with("/ws?knows=groups"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

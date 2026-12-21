@@ -19,6 +19,8 @@
 //! that it did (GEL-43): they are mentioned as `hidden`, which only they
 //! read. Everything others read treats them as offline, so a member the
 //! text names is reached by the name alone, as an offline one would be.
+//! A member who blocks the author shows offline to them (GEL-316), so
+//! `@here` treats them as invisible too (GEL-708).
 
 use uuid::Uuid;
 
@@ -26,7 +28,7 @@ use super::MessagingChannel;
 use crate::{
     error::ApiError,
     previews::urls::prose,
-    servers::{membership::Membership, permissions::Permission},
+    servers::{channel::ChannelKind, membership::Membership, permissions::Permission},
     state::AppState,
 };
 
@@ -137,7 +139,8 @@ pub struct Resolved {
     /// without a granted `@here`. Stored so an edit can keep them.
     pub here_users: Option<Vec<Uuid>>,
     /// Those among `users` only they themselves see as mentioned: invisible
-    /// members `@here` reached (GEL-43).
+    /// members `@here` reached (GEL-43), and those who block the author
+    /// (GEL-708).
     pub hidden: Vec<Uuid>,
     pub dropped: Vec<Dropped>,
 }
@@ -239,8 +242,9 @@ pub(crate) async fn resolve(
         dropped.push(Dropped::Named);
     }
     match access {
-        // Two people: `@everyone` and `@here` both mean the other one.
-        MessagingChannel::Dm { channel } => {
+        // Only members are named. Two people: `@everyone` and `@here` both
+        // mean the other one. In a group (GEL-311) they mean nobody.
+        MessagingChannel::Dm { channel } | MessagingChannel::Group { channel, .. } => {
             let users: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id=ANY($2) \
                  AND user_id<>$3 ORDER BY user_id",
@@ -250,10 +254,11 @@ pub(crate) async fn resolve(
             .bind(author)
             .fetch_all(&state.db)
             .await?;
+            let everyone = channel.kind == ChannelKind::Dm && (parsed.everyone || parsed.here);
             Ok(Resolved {
                 users,
                 roles: Vec::new(),
-                everyone: parsed.everyone || parsed.here,
+                everyone,
                 here_users: None,
                 hidden: Vec::new(),
                 dropped,
@@ -298,16 +303,18 @@ pub(crate) async fn resolve(
             } else if here {
                 // Best effort: without Redis `@here` reaches nobody, the
                 // message itself still goes out. Invisible members (#590)
-                // are there all the same and are reached.
+                // are there all the same and are reached, and so are those
+                // who block the author, to whom they show offline (GEL-708).
                 match state.gateway.present_members(member.server.id).await {
                     Ok(online) => {
+                        let blockers = crate::blocks::blockers_of(&state.db, author).await?;
                         for entry in online
                             .into_iter()
                             .filter(|entry| entry.u != author)
                             .take(MAX_HERE)
                         {
                             reached.push(entry.u);
-                            if entry.invisible {
+                            if entry.invisible || blockers.contains(&entry.u) {
                                 invisible.push(entry.u);
                             }
                         }

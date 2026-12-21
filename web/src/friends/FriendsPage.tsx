@@ -1,30 +1,42 @@
-// `/d/friends` (#563): the friend list (all · pending), adding a friend by
-// username or code, and the signed-in user's own code. The tab comes from
-// the address.
+// `/d/friends` (#563): the friend list (online · all · pending), adding a
+// friend by username or code, and the signed-in user's own code. The tab
+// comes from the address; without one the page picks "Online" or "Alle"
+// once the list is in, and a friend link fills in its code (GEL-285).
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  useEffect,
+  useId,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { ApiError } from "../api/client.ts";
 import { fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
 import { normaliseUsername, validateUsername } from "../auth/username.ts";
 import { useBlockedIds } from "../blocks/queries.ts";
-import { confirmAction } from "../components/confirm.ts";
-import { PlusIcon } from "../components/Icons.tsx";
+import { PlusIcon, SearchIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
+import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
 import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
+import { auth as authCatalog } from "../i18n/catalogs/auth.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { members as membersCatalog } from "../i18n/catalogs/members.ts";
+import { desktopAppLink } from "../pwa/desktopApp.ts";
+import { useInstallation } from "../pwa/install.ts";
 import {
   activeCalls,
   personCall,
@@ -35,8 +47,11 @@ import { useVoice } from "../voice/session.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
 import { currentCall } from "../voice/watchLive.ts";
 import { ActiveCalls } from "./ActiveCalls.tsx";
+import { friendLinkPath, type FriendCode } from "./code.ts";
 import { FriendCodeCard } from "./FriendCodeCard.tsx";
+import { defaultTab, friendsShown } from "./list.ts";
 import {
+  confirmRemoveFriend,
   useAcceptFriend,
   useDeclineFriend,
   useFriends,
@@ -45,23 +60,37 @@ import {
   useWithdrawFriend,
 } from "./queries.ts";
 import type { Friend, FriendPerson, FriendRequest } from "./types.ts";
-import type { FriendsTab } from "./search.ts";
+import type { FriendsSearch, FriendsTab } from "./search.ts";
 import "./friends.css";
 
-export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
+export function FriendsPage({ tab, code }: FriendsSearch) {
   const t = useT(friendsCatalog);
   const navigate = useNavigate();
   const { data, isPending, isError, isFetching, refetch } = useFriends({
     live: true,
   });
-  const calls = useCallServers(tab === "all" ? "anyone" : null);
+  // Chosen once: from then on the address holds it, so the tab does not
+  // change when someone comes online or goes offline.
+  const shown = tab ?? (data ? defaultTab(data.friends) : undefined);
+  const listed = shown === "online" || shown === "all" ? shown : null;
+  // Kept while switching between Online and Alle, not after leaving.
+  const [query, setQuery] = useState("");
+  const calls = useCallServers(listed ? "anyone" : null);
   const pendingCount = data ? data.incoming.length : 0;
   const show = (next: FriendsTab) =>
     void navigate({
       to: "/d/friends",
-      search: next === "all" ? {} : { tab: next },
+      search: { tab: next },
       replace: true,
     });
+  useEffect(() => {
+    if (!tab && shown)
+      void navigate({
+        to: "/d/friends",
+        search: { tab: shown },
+        replace: true,
+      });
+  }, [tab, shown, navigate]);
 
   return (
     <div className="friends-page">
@@ -69,9 +98,10 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
         <h1>{t("page.title")}</h1>
         <ChipGroup<FriendsTab>
           label={t("tabs.label")}
-          value={tab}
+          value={shown ?? null}
           onChange={show}
           options={[
+            { value: "online", label: t("tab.online") },
             { value: "all", label: t("tab.all") },
             {
               value: "pending",
@@ -83,14 +113,21 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
             { value: "add", label: t("tab.add") },
           ]}
         />
+        <Link
+          to="/settings/$area"
+          params={{ area: "blocked" }}
+          className="friends-page__blocked"
+        >
+          {t("blocked.link")}
+        </Link>
       </header>
       <div className="friends-page__body">
-        {tab === "all" ? (
+        {listed ? (
           <RunningCalls servers={calls} friends={data?.friends} />
         ) : null}
-        {tab === "add" ? (
+        {shown === "add" ? (
           <>
-            <AddFriend />
+            <AddFriend key={code} code={code} />
             <FriendCodeCard />
           </>
         ) : isPending && !isError ? (
@@ -101,15 +138,18 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
             pending={isFetching}
             onRetry={() => void refetch()}
           />
-        ) : tab === "all" ? (
+        ) : shown === "pending" ? (
+          <PendingRows incoming={data.incoming} outgoing={data.outgoing} />
+        ) : listed ? (
           <FriendRows
+            tab={listed}
             friends={data.friends}
             calls={calls}
+            query={query}
+            onQuery={setQuery}
             onAdd={() => show("add")}
           />
-        ) : (
-          <PendingRows incoming={data.incoming} outgoing={data.outgoing} />
-        )}
+        ) : null}
       </div>
     </div>
   );
@@ -135,15 +175,22 @@ function RunningCalls({
 }
 
 function FriendRows({
+  tab,
   friends,
   calls,
+  query,
+  onQuery,
   onAdd,
 }: {
+  tab: "online" | "all";
   friends: Friend[];
   calls: readonly CallServer[];
+  query: string;
+  onQuery: (query: string) => void;
   onAdd: () => void;
 }) {
   const t = useT(friendsCatalog);
+  const [profile, setProfile] = useState<Friend | null>(null);
   if (friends.length === 0)
     return (
       <div className="friends-empty">
@@ -153,25 +200,63 @@ function FriendRows({
         </Button>
       </div>
     );
+  const rows = friendsShown(friends, tab, query);
+  const typed = query.trim();
   return (
-    <ul className="friend-list" aria-label={t("tab.all")}>
-      {friends.map((friend) => (
-        <FriendRow
-          key={friend.user.id}
-          friend={friend}
-          place={personCall(calls, friend.user.id)}
+    <>
+      <div className="friends-search">
+        <SearchIcon size={16} aria-hidden="true" />
+        <Input
+          type="search"
+          aria-label={t("search.label")}
+          placeholder={t("search.label")}
+          value={query}
+          onChange={(event) => onQuery(event.target.value)}
         />
-      ))}
-    </ul>
+      </div>
+      {rows.length === 0 ? (
+        <p className="friends-empty" role="status">
+          {typed ? t("search.none", { query: typed }) : t("list.nobodyOnline")}
+        </p>
+      ) : (
+        <ul
+          className="friend-list"
+          aria-label={tab === "online" ? t("tab.online") : t("tab.all")}
+        >
+          {rows.map((friend) => (
+            <FriendRow
+              key={friend.user.id}
+              friend={friend}
+              place={personCall(calls, friend.user.id)}
+              onProfile={() => setProfile(friend)}
+            />
+          ))}
+        </ul>
+      )}
+      {profile ? (
+        <UserProfileDialog
+          userId={profile.user.id}
+          known={{
+            name: profile.user.name,
+            avatar_url: profile.user.avatar_url,
+          }}
+          presence={profile.status ?? "x"}
+          open
+          onClose={() => setProfile(null)}
+        />
+      ) : null}
+    </>
   );
 }
 
 function FriendRow({
   friend,
   place,
+  onProfile,
 }: {
   friend: Friend;
   place: PersonCall | null;
+  onProfile: () => void;
 }) {
   const t = useT(friendsCatalog);
   const tm = useT(membersCatalog);
@@ -193,17 +278,31 @@ function FriendRow({
     else openDm.mutate(user.id, { onSuccess: (dm) => go(dm.id) });
   };
   const unfriend = async () => {
-    const ok = await confirmAction({
-      title: t("action.removeConfirm", { name: user.name }),
-      message: t("action.removeHint"),
-      confirmLabel: t("action.remove"),
-      tone: "danger",
-    });
-    if (ok) remove.mutate(user.id);
+    if (await confirmRemoveFriend(user.name)) remove.mutate(user.id);
+  };
+  // The row opens the conversation, like "Nachricht", which keyboards and
+  // screen readers use; its buttons do what they say.
+  const rowClick = (event: MouseEvent<HTMLLIElement>) => {
+    if (openDm.isPending) return;
+    if ((event.target as Element).closest("button, a")) return;
+    message();
   };
   return (
-    <li className="friend-row">
-      <PresenceAvatar name={user.name} url={user.avatar_url} status={status} />
+    <li className="friend-row is-clickable" onClick={rowClick}>
+      <button
+        type="button"
+        className="friend-row__avatar"
+        aria-haspopup="dialog"
+        aria-label={t("action.profile", { name: user.name })}
+        title={t("action.profile", { name: user.name })}
+        onClick={onProfile}
+      >
+        <PresenceAvatar
+          name={user.name}
+          url={user.avatar_url}
+          status={status}
+        />
+      </button>
       <PersonName user={user}>
         {friend.status ? (
           <>
@@ -213,6 +312,12 @@ function FriendRow({
               : friend.status === "d"
                 ? t("status.dnd")
                 : t("status.idle")}
+          </>
+        ) : null}
+        {friend.status_text ? (
+          <>
+            {" · "}
+            {friend.status_text}
           </>
         ) : null}
         {place ? (
@@ -350,10 +455,14 @@ function PendingRows({
 /** The API's fields whose errors "Hinzufügen" shows at its one input. */
 const TARGET_FIELDS = ["username", "code"] as const;
 
-function AddFriend() {
+/** `code`: from a friend link; it waits in the field to be sent. */
+function AddFriend({ code }: { code: FriendCode | undefined }) {
   const t = useT(friendsCatalog);
+  const ta = useT(authCatalog);
   const id = useId();
-  const [target, setTarget] = useState("");
+  const navigate = useNavigate();
+  const desktop = useInstallation((state) => state.desktop);
+  const [target, setTarget] = useState<string>(code ?? "");
   const [error, setError] = useState<string | null>(null);
   const send = useSendFriendRequest(TARGET_FIELDS);
   const submit = (event: FormEvent) => {
@@ -371,6 +480,13 @@ function AddFriend() {
       {
         onSuccess: (answer) => {
           setTarget("");
+          // Sent: a reload must not fill the link's code in again.
+          if (code)
+            void navigate({
+              to: "/d/friends",
+              search: { tab: "add" },
+              replace: true,
+            });
           notify(
             answer.status === "friends"
               ? t("add.friends", { name: answer.peer.name })
@@ -418,6 +534,15 @@ function AddFriend() {
           </Button>
         </div>
       </FormField>
+      {code && desktop ? (
+        // The app sends only after its own click, like this page.
+        <a
+          href={desktopAppLink(location.host, friendLinkPath(code))}
+          className={buttonClass({ variant: "ghost", size: "sm" })}
+        >
+          {ta("invite.openInDesktopApp")}
+        </a>
+      ) : null}
     </form>
   );
 }

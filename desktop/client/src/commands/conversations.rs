@@ -1,5 +1,6 @@
 use crate::Client;
 use crate::api::HistoryQuery;
+use crate::models::Conversation;
 use crate::store::{PAGE_SIZE, View};
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ impl Client {
             s.channel(channel)
                 .and_then(|c| c.server_id)
                 .map(Some)
-                .or_else(|| s.dm(channel).map(|_| None))
+                .or_else(|| s.is_conversation(channel).then_some(None))
         });
         match server {
             Some(server) => self.open_conversation(server, channel),
@@ -31,7 +32,8 @@ impl Client {
 
     /// The DM page's own fetch of its conversation (`useDm`), also for one
     /// the list has: op key `dm_load:<id>`, whose failure the page shows.
-    /// A gone DM leaves the list.
+    /// A gone DM leaves the list; one the user closed is opened again with
+    /// its peer and comes back into it (GEL-282).
     pub fn load_dm(&self, channel: Uuid) {
         let this = self.clone();
         self.spawn(async move {
@@ -39,7 +41,17 @@ impl Client {
             let http = this.http().clone();
             let key = format!("dm_load:{channel}");
             match this.op(&key, http.dm(channel)).await {
-                Some(dm) if dm.request.is_some_and(|r| r.incoming) => {
+                Some(Conversation::Group(group)) => {
+                    let added = this.write_in(epoch, |s| {
+                        let known = s.group(group.id).is_some();
+                        s.put_dm(group);
+                        !known
+                    });
+                    if added == Some(true) {
+                        this.open_conversation(None, channel);
+                    }
+                }
+                Some(Conversation::Dm(dm)) if dm.request.is_some_and(|r| r.incoming) => {
                     // Someone's message request: kept with the requests.
                     this.write_in(epoch, |s| {
                         let list = s.dm_requests.get_or_insert_with(Vec::new);
@@ -50,18 +62,18 @@ impl Client {
                     });
                     this.open_conversation(None, channel);
                 }
-                Some(dm) => {
-                    let added =
-                        this.write_in(epoch, |s| match s.dms.iter_mut().find(|d| d.id == dm.id) {
-                            Some(known) => {
-                                *known = dm;
-                                false
-                            }
-                            None => {
-                                s.dms.insert(0, dm);
-                                true
-                            }
-                        });
+                Some(Conversation::Dm(mut dm)) => {
+                    if dm.closed_at.is_some() {
+                        match this.op(&key, http.open_dm(dm.peer.id)).await {
+                            Some(open) => dm = open,
+                            None => return,
+                        }
+                    }
+                    let added = this.write_in(epoch, |s| {
+                        let known = s.dms.iter().any(|d| d.id() == dm.id);
+                        s.put_dm(dm);
+                        !known
+                    });
                     if added == Some(true) {
                         this.open_conversation(None, channel);
                     }
@@ -71,7 +83,7 @@ impl Client {
                         matches!(s.op(&key), Some(crate::store::OpState::Failed(e)) if e.is_gone())
                     });
                     if gone {
-                        this.write_in(epoch, |s| s.dms.retain(|d| d.id != channel));
+                        this.write_in(epoch, |s| s.dms.retain(|d| d.id() != channel));
                     }
                 }
             }

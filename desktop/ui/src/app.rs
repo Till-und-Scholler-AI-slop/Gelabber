@@ -203,6 +203,12 @@ impl GelabberApp {
                 self.nav
                     .replace(&location.redirect().unwrap_or_else(|| "/".into()));
             }
+            // A friend code's link (GEL-285): "Hinzufügen" with the code
+            // in its field; signed out, the sign-in comes first.
+            Route::Friend(code) if signed_in => {
+                screens::shell::friends::open_code(&self.ctx, code);
+                self.nav.replace(&Route::Friends.path());
+            }
             Route::Invite(_) if !signed_in => {
                 self.nav
                     .replace(&with_query("/register", &[("redirect", &location.href())]));
@@ -489,8 +495,8 @@ impl GelabberApp {
     /// The toasts, with the notices queued on the context since the last
     /// pass: where a save went or why not, a link the system could not
     /// open. A toast's action opens its page ("Ansehen"), leaves the call
-    /// ("Verlassen"), turns the camera on without its background effect or undoes a notification change or a mark read
-    /// ("Rückgängig").
+    /// ("Verlassen"), turns the camera on without its background effect or undoes a notification change, a mark read
+    /// or a closed conversation ("Rückgängig").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
         match self.toasts.show(ui, !is_workspace(self.nav.route())) {
@@ -504,6 +510,9 @@ impl GelabberApp {
             }
             Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Read(positions))) => {
                 self.client.restore_read(&positions)
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::ClosedDm { peer })) => {
+                self.client.reopen_dm(peer)
             }
             None => {}
         }
@@ -699,6 +708,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Settings(_)
             | Route::Dms
             | Route::Friends
+            | Route::Friend(_)
             | Route::DmRequests
             | Route::OperatorMessages
             | Route::Dm(_)

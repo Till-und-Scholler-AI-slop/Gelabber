@@ -5,8 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { scopeGeneration } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import type { PublicProfile } from "../auth/types.ts";
+import { blockKeys } from "../blocks/queries.ts";
+import type { BlockedUser } from "../blocks/types.ts";
+import { friendKeys } from "../friends/queries.ts";
 import { profileKeys } from "../profile/queries.ts";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
+import { UserProfilePanel } from "./UserProfilePanel.tsx";
 import { withCard } from "./profileStyle.ts";
 
 // Server rendering reads a store's initial state, so the signed-in user
@@ -32,6 +36,8 @@ const card = (id: string, extra: Partial<PublicProfile>): PublicProfile => ({
   avatar_url: null,
   created_at: "2026-10-01T00:00:00Z",
   deactivated: false,
+  can_message: true,
+  can_friend: true,
   ...extra,
 });
 
@@ -59,7 +65,11 @@ describe("card merge (member rows and DM peers)", () => {
 });
 
 describe("DM peer profile dialog", () => {
-  function render(cached?: PublicProfile) {
+  function render(
+    cached?: PublicProfile,
+    blocked: BlockedUser[] = [],
+    column = false,
+  ) {
     const client = new QueryClient();
     // Server rendering reads the session store's initial state (nobody
     // signed in), so the card's query key carries an empty user id.
@@ -68,15 +78,30 @@ describe("DM peer profile dialog", () => {
         profileKeys.detail("", scopeGeneration(), PEER),
         cached,
       );
+    client.setQueryData(friendKeys.list("", scopeGeneration()), {
+      friends: [],
+      incoming: [],
+      outgoing: [],
+    });
+    client.setQueryData(blockKeys.list("", scopeGeneration()), blocked);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
-        <UserProfileDialog
-          userId={PEER}
-          known={{ name: "Bob", avatar_url: null }}
-          presence="i"
-          open
-          onClose={() => {}}
-        />
+        {column ? (
+          <UserProfilePanel
+            userId={PEER}
+            known={{ name: "Bob", avatar_url: null }}
+            presence="i"
+            active
+          />
+        ) : (
+          <UserProfileDialog
+            userId={PEER}
+            known={{ name: "Bob", avatar_url: null }}
+            presence="i"
+            open
+            onClose={() => {}}
+          />
+        )}
       </QueryClientProvider>,
     );
   }
@@ -115,6 +140,51 @@ describe("DM peer profile dialog", () => {
     const mine = actions(render());
     expect(mine).not.toContain("Melden");
     expect(mine).not.toContain("Blockieren");
+  });
+
+  // GEL-316: the block ended any friendship; lifting it offers one again.
+  it("offers no friendship while the peer is blocked", () => {
+    const actions = (html: string) =>
+      [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+    const blocked = actions(
+      render(undefined, [
+        { id: PEER, name: "Bob", avatar_url: null, created_at: "2026-12-01" },
+      ]),
+    );
+    expect(blocked).toContain("Blockierung aufheben");
+    expect(blocked).not.toContain("Freund hinzufügen");
+
+    const lifted = actions(render());
+    expect(lifted).toContain("Blockieren");
+    expect(lifted).toContain("Freund hinzufügen");
+  });
+
+  // GEL-320: no "Freund hinzufügen" that their settings would refuse.
+  it("offers a friend request only when the card allows one", () => {
+    const actions = (html: string) =>
+      [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+    expect(actions(render(card(PEER, { can_friend: false })))).not.toContain(
+      "Freund hinzufügen",
+    );
+    expect(actions(render(card(PEER, { can_friend: true })))).toContain(
+      "Freund hinzufügen",
+    );
+  });
+
+  // GEL-324: the profile column beside a direct message shows the same
+  // body; its header button closes it, not a "Schließen" of its own.
+  it("shares its body with the profile column, which has no Schließen", () => {
+    const actions = (html: string) =>
+      [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+    const dialog = render(card(PEER, { bio: "Baut Brücken." }));
+    const column = render(card(PEER, { bio: "Baut Brücken." }), [], true);
+    expect(actions(dialog).at(-1)).toBe("Schließen");
+    expect(actions(column)).toEqual(actions(dialog).slice(0, -1));
+    for (const html of [dialog, column]) {
+      expect(html).toContain("<h3>Bob</h3>");
+      expect(html).toContain("Abwesend");
+      expect(html).toContain("Baut Brücken.");
+    }
   });
 
   it("fills in the fetched card", () => {

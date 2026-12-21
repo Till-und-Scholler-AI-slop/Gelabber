@@ -256,8 +256,11 @@ pub fn occupants(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
     pub id: Uuid,
-    /// The member's name, the own account's, or "Mitglied".
+    /// The name shown: the viewer's nickname for them (GEL-313), else
+    /// [`Self::account`].
     pub name: String,
+    /// The member's name, the own account's, or "Mitglied".
+    pub account: String,
     pub avatar: Option<String>,
     pub me: bool,
     /// A member record exists: the profile and "…" are offered.
@@ -549,7 +552,10 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         );
         room.occupants.push(Person {
             id,
-            name: name.clone(),
+            // The viewer's nickname for them (GEL-313); the avatar's
+            // initials and the person menu keep the account's name.
+            name: s.display_name(id, &name).to_owned(),
+            account: name.clone(),
             avatar,
             me: own,
             member: member.is_some(),
@@ -686,6 +692,7 @@ mod tests {
         let mut p = Person {
             id: Uuid::nil(),
             name: "Mia".into(),
+            account: "Mia".into(),
             avatar: None,
             me: false,
             member: true,

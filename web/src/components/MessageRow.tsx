@@ -87,6 +87,7 @@ import {
   ReplyIcon,
   SmileIcon,
   TrashIcon,
+  UsersIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import {
@@ -131,6 +132,8 @@ import {
   JumpTo,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
+import { useDisplayName } from "../people/nicknames.ts";
+import { PersonButton } from "../people/PersonButton.tsx";
 import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
@@ -140,9 +143,11 @@ import { imageActions } from "./imageActions.ts";
 import { lightboxImage } from "./lightboxImage.ts";
 import { OpenViewer, type Viewed } from "./openViewer.ts";
 import { openReport } from "../reports/reportTarget.ts";
+import { useFoldedQuote } from "../blocks/quotes.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
+import { blocks } from "../i18n/catalogs/blocks.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 
@@ -310,7 +315,10 @@ function MessageRowContent({
   const id = useId();
   const whoId = `${id}who`;
   const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
+  // What goes out (a forward, a report) keeps the account's name; what
+  // the viewer reads shows their nickname for the author (GEL-313).
   const authorName = personName(message.author);
+  const shownAuthor = useDisplayName()(message.author);
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -666,7 +674,8 @@ function MessageRowContent({
         onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
           if (
             !ownTarget(event) ||
-            (event.target as Element).closest("textarea, input")
+            // A held finger on a person opens their menu (GEL-313).
+            (event.target as Element).closest("textarea, input, [data-person]")
           )
             return;
           const touch = {
@@ -812,7 +821,7 @@ function MessageRowContent({
       open={menu !== null}
       onClose={() => setMenu(null)}
       anchor={menu === "row" ? rowRef : moreButton}
-      author={authorName}
+      author={shownAuthor}
       actions={menuActions}
       link={menuOn.link}
       image={menuPicture && imageActions(lightboxImage(menuPicture))}
@@ -855,7 +864,11 @@ function MessageRowContent({
         {...menuHandlers}
       >
         <span className="lr-message-system-icon">
-          <PollIcon size={14} />
+          {message.system.kind.startsWith("group_") ? (
+            <UsersIcon size={14} />
+          ) : (
+            <PollIcon size={14} />
+          )}
         </span>
         <div className="min-w-0 flex-1">
           <SystemLine
@@ -920,7 +933,7 @@ function MessageRowContent({
         </span>
         <div className="min-w-0 flex-1">
           <span id={whoId} className="sr-only">
-            {authorName}, {when}
+            {shownAuthor}, {when}
           </span>
           {poll ??
             (message.content && !linkOnly ? (
@@ -978,13 +991,22 @@ function MessageRowContent({
       {...menuHandlers}
     >
       {savedMark}
-      <Avatar name={message.author.name} url={message.author.avatar_url} />
+      <PersonButton
+        person={message.author}
+        known={message.author}
+        picture
+        className="lr-message-avatar"
+      >
+        <Avatar name={message.author.name} url={message.author.avatar_url} />
+      </PersonButton>
       <div className="min-w-0 flex-1">
-        {reply ? <ReplyHeader reply={reply} /> : null}
+        {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}
         {forward ? <ForwardHeader forward={forward} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
-            <RoleName color={authorColor}>{authorName}</RoleName>
+            <PersonButton person={message.author} known={message.author}>
+              <RoleName color={authorColor}>{shownAuthor}</RoleName>
+            </PersonButton>
           </span>
           <span id={whenId} className="contents">
             {status ?? (
@@ -1301,12 +1323,15 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
   );
 }
 
-function ReplyHeader({ reply }: { reply: Reply }) {
+/** The quote of the message `reply` answers; `replyId` is the answer's. */
+function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
   const t = useT(chat);
+  const tb = useT(blocks);
   const jumpTo = useContext(JumpTo);
   const { members, roles } = useMentions();
   const serverEmoji = useServerEmoji();
   const channels = useKnownChannels(reply.excerpt?.includes("<#") ?? false);
+  const showQuote = useFoldedQuote(replyId, reply.author?.id);
   if (reply.deleted || !reply.author)
     return (
       <p className="lr-reply-header is-deleted">
@@ -1314,6 +1339,21 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         <span>
           {t(reply.unavailable ? "row.replyUnavailable" : "row.replyDeleted")}
         </span>
+      </p>
+    );
+  if (showQuote)
+    return (
+      <p className="lr-reply-header is-blocked">
+        <ReplyIcon size={13} />
+        <span>{tb("quote.folded")}</span>
+        {" · "}
+        <button
+          type="button"
+          className="lr-blocked-fold__show"
+          onClick={showQuote}
+        >
+          {tb("folded.show")}
+        </button>
       </p>
     );
   const summary = reply.has_poll

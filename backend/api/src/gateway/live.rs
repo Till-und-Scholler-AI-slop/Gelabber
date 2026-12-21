@@ -875,6 +875,21 @@ impl Gateway {
             .collect())
     }
 
+    /// How `user_id` is shown ([`Self::statuses_of`], offline when not at
+    /// all) and the servers and DMs it is announced on, where that shows.
+    /// For someone it blocks or unblocks (GEL-316), who reads it anew.
+    pub async fn shown_where(
+        &self,
+        user_id: Uuid,
+    ) -> Result<(PresenceStatus, HashSet<Uuid>), ApiError> {
+        let status = self
+            .statuses_of(&[user_id])
+            .await?
+            .remove(&user_id)
+            .unwrap_or(PresenceStatus::Offline);
+        Ok((status, self.load_user_servers(user_id).await?))
+    }
+
     /// Who is shown on a server and how, the manual modes (#590) applied:
     /// an invisible member is left out.
     pub async fn presence_snapshot(&self, server_id: Uuid) -> Result<Vec<PresenceEntry>, ApiError> {

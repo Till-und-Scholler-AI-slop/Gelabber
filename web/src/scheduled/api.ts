@@ -23,7 +23,11 @@ export type ScheduledTarget =
       channel_name: string;
     }
   /** `null`: the conversation is gone. */
-  | { kind: "dm"; peer: MessageAuthor | null };
+  | { kind: "dm"; peer: MessageAuthor | null }
+  /** A group (GEL-311). `name` is absent while it has none, and once the
+   *  author is no longer a member. A group that is gone reads as a `dm`
+   *  with no peer. */
+  | { kind: "group"; name?: string | null };
 
 export type Scheduled = {
   id: string;
@@ -45,7 +49,9 @@ const isTarget = (value: unknown): boolean =>
     ? textOrNull(value.server_id) &&
       text(value.server_name) &&
       text(value.channel_name)
-    : value.kind === "dm" &&
+    : value.kind === "group"
+      ? absentOr(value.name, textOrNull)
+      : value.kind === "dm" &&
       (value.peer === null ||
         (record(value.peer) &&
           text(value.peer.id) &&

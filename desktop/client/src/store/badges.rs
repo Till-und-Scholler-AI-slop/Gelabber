@@ -1,5 +1,5 @@
-use super::State;
-use crate::models::{Badge, DirectMessage, ReadState, ReadSync, Timestamp};
+use super::{State, dm_recency_order};
+use crate::models::{Badge, Conversation, ReadState, ReadSync, Timestamp};
 use uuid::Uuid;
 
 impl State {
@@ -51,26 +51,27 @@ impl State {
 
     /// The DMs the rail shows as avatars above the servers (GEL-65, the
     /// web's `railDms`): listed DMs whose badge has a number, the newest
-    /// message first, at most `max`. One set to "nothing", the one being
-    /// read and a muted one without a mention have none; an incoming
-    /// message request is not listed until accepted.
-    pub fn rail_dms(&self, now: Timestamp, max: usize) -> Vec<(&DirectMessage, i64)> {
-        let mut unread: Vec<(usize, &DirectMessage, i64, Option<i64>)> = self
+    /// message first, at most `max`, whatever is pinned (GEL-282). One set
+    /// to "nothing", the one being read and a muted one without a mention
+    /// have none; an incoming message request is not listed until
+    /// accepted.
+    pub fn rail_dms(&self, now: Timestamp, max: usize) -> Vec<(&Conversation, i64)> {
+        let mut unread: Vec<(&Conversation, i64, Option<i64>)> = self
             .dms
             .iter()
-            .enumerate()
-            .filter_map(|(index, dm)| {
-                let row = self.read.get(&dm.id).filter(|r| r.server_id.is_none())?;
+            .filter_map(|dm| {
+                let row = self.read.get(&dm.id()).filter(|r| r.server_id.is_none())?;
                 let count = row.badge(self.view.channel, now).count;
-                (count > 0).then_some((index, dm, count, row.latest_order))
+                (count > 0).then_some((dm, count, row.latest_order))
             })
             .collect();
-        // The newest message first; without one, the list's own order.
-        unread.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
+        // The newest message first; without one, the list's order without
+        // its pins.
+        unread.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| dm_recency_order(a.0, b.0)));
         unread
             .into_iter()
             .take(max)
-            .map(|(_, dm, count, _)| (dm, count))
+            .map(|(dm, count, _)| (dm, count))
             .collect()
     }
 

@@ -345,14 +345,18 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "Nachrichten",
                 "\x20 messages/servers/       deine Nachrichten in Serverkanälen, je Server und\n\
                  \x20                         Kanal, auch in Servern, die du verlassen hast\n\
-                 \x20 messages/dms/           deine Direktnachrichten, je Unterhaltung\n\
+                 \x20 messages/dms/           deine Direktnachrichten und Gruppen, je\n\
+                 \x20                         Unterhaltung, mit dem Namen der Gruppe und\n\
+                 \x20                         ihren Mitgliedern\n\
                  \x20 scheduled_messages.json deine geplanten Nachrichten, wenn du welche hast\n\
                  \x20 reactions.json          deine Reaktionen\n\
                  \x20 poll_votes.json         deine Stimmen in Umfragen\n\
                  \x20 bookmarks.json          welche Nachrichten du dir gespeichert hast\n\
                  \x20 pins.json               welche Nachrichten du angepinnt hast und wann du\n\
                  \x20                         die angepinnten Nachrichten eines Kanals zuletzt\n\
-                 \x20                         geöffnet hast\n",
+                 \x20                         geöffnet hast\n\
+                 \x20 dm_list.json            welche Unterhaltungen du angeheftet oder\n\
+                 \x20                         geschlossen hast, wenn du welche hast\n",
             ),
             (
                 "Gesendete Dateien",
@@ -380,13 +384,17 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "Messages",
                 "\x20 messages/servers/       your messages in server channels, per server and\n\
                  \x20                         channel, also in servers you have left\n\
-                 \x20 messages/dms/           your direct messages, per conversation\n\
+                 \x20 messages/dms/           your direct messages and groups, per\n\
+                 \x20                         conversation, with the group's name and\n\
+                 \x20                         members\n\
                  \x20 scheduled_messages.json your scheduled messages, if you have any\n\
                  \x20 reactions.json          your reactions\n\
                  \x20 poll_votes.json         your votes in polls\n\
                  \x20 bookmarks.json          which messages you saved\n\
                  \x20 pins.json               which messages you pinned, and when you last\n\
-                 \x20                         opened the pinned messages of a channel\n",
+                 \x20                         opened the pinned messages of a channel\n\
+                 \x20 dm_list.json            which conversations you pinned or closed, if\n\
+                 \x20                         you have any\n",
             ),
             (
                 "Files you sent",

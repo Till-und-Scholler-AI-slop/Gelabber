@@ -14,6 +14,7 @@ use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
 use super::attachments::{self, MediaAction};
+use super::dm_note::{DmAction, DmNote};
 use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
@@ -58,35 +59,42 @@ pub enum Start {
         voice: bool,
         note: StartNote,
     },
+    /// A DM, with how the user stands to the other person (GEL-289).
     Dm {
         name: String,
         avatar: Option<String>,
+        note: DmNote,
     },
+    /// A group of friends (GEL-311), by what it is called.
+    Group { name: String },
 }
 
-/// "Dieser Kanal ist für …" (GEL-103), wrapped to `width`.
-fn audience_block(ui: &Ui, audience: &Audience, width: f32) -> Block {
+/// A line under the start's first one, as "Dieser Kanal ist für …"
+/// (GEL-103), wrapped to `width`.
+fn note_block(ui: &Ui, line: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::wrapped(ui, &audience.line(), text::UI.weight(400.0), c.muted, width)
+    Block::wrapped(ui, line, text::UI.weight(400.0), c.muted, width)
 }
 
 /// Above the start's buttons: the column's gap and their row's margin.
 const START_ACTIONS_GAP: f32 = 4.0 + 8.0;
+/// Between rows of the start's buttons.
+const START_ROW_GAP: f32 = 8.0;
 
-/// The start's buttons in a row `width` wide, from its top left: 8 apart,
-/// on more rows where they do not fit beside each other (`flex-wrap`; a
-/// narrow window at a large text size, GEL-259).
-fn action_spots(ui: &Ui, actions: &[StartAction], width: f32) -> Vec<Rect> {
+/// The start's buttons, by their labels, in a row `width` wide, from its
+/// top left: 8 apart, on more rows where they do not fit beside each other
+/// (`flex-wrap`; a narrow window at a large text size, GEL-259).
+fn action_spots(ui: &Ui, labels: &[&str], width: f32) -> Vec<Rect> {
     let mut at = Vec2::ZERO;
-    actions
+    labels
         .iter()
-        .map(|action| {
+        .map(|label| {
             let size = vec2(
-                Button::new(action.label()).small().natural_width(ui),
+                Button::new(label).small().natural_width(ui),
                 crate::theme::control::SM,
             );
             if at.x > 0.0 && at.x + size.x > width {
-                at = vec2(0.0, at.y + size.y + 8.0);
+                at = vec2(0.0, at.y + size.y + START_ROW_GAP);
             }
             let spot = Rect::from_min_size(at.to_pos2(), size);
             at.x += size.x + 8.0;
@@ -95,24 +103,103 @@ fn action_spots(ui: &Ui, actions: &[StartAction], width: f32) -> Vec<Rect> {
         .collect()
 }
 
+/// What a start shows under its first line: lines, then a row of buttons,
+/// then a DM's "👋 Winken" on a row of its own. Each button with whether
+/// its request is on its way, which locks it.
+struct Below {
+    lines: Vec<String>,
+    actions: Vec<(Pressed, bool)>,
+    greet: Option<bool>,
+}
+
+/// A button of the start.
+#[derive(Clone, Copy)]
+enum Pressed {
+    Channel(StartAction),
+    Dm(DmAction),
+}
+
+impl Pressed {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Channel(action) => action.label(),
+            Self::Dm(action) => action.label(),
+        }
+    }
+
+    fn list_action(self) -> ListAction {
+        match self {
+            Self::Channel(action) => ListAction::Start(action),
+            Self::Dm(action) => ListAction::Dm(action),
+        }
+    }
+}
+
+impl Below {
+    fn labels(&self) -> Vec<&'static str> {
+        self.actions.iter().map(|(a, _)| a.label()).collect()
+    }
+
+    /// Its height under the first line, `width` wide.
+    fn height(&self, ui: &Ui, width: f32) -> f32 {
+        let lines: f32 = self
+            .lines
+            .iter()
+            .map(|line| 4.0 + note_block(ui, line, width).height())
+            .sum();
+        let spots = action_spots(ui, &self.labels(), width);
+        let actions = spots
+            .last()
+            .map_or(0.0, |last| START_ACTIONS_GAP + last.bottom());
+        let greet = if self.greet.is_none() {
+            0.0
+        } else if spots.is_empty() {
+            START_ACTIONS_GAP + crate::theme::control::SM
+        } else {
+            START_ROW_GAP + crate::theme::control::SM
+        };
+        lines + actions + greet
+    }
+}
+
 impl Start {
+    fn below(&self) -> Below {
+        match self {
+            Start::Channel { note, .. } => Below {
+                lines: note.audience.iter().map(Audience::line).collect(),
+                actions: note
+                    .actions
+                    .iter()
+                    .map(|a| (Pressed::Channel(*a), false))
+                    .collect(),
+                greet: None,
+            },
+            Start::Dm { name, note, .. } => Below {
+                lines: note.lines(name),
+                actions: note
+                    .actions()
+                    .into_iter()
+                    .map(|a| (Pressed::Dm(a), note.busy(a)))
+                    .collect(),
+                greet: note.greet.then(|| note.busy(DmAction::Wave)),
+            },
+            Start::Group { .. } => Below {
+                lines: Vec::new(),
+                actions: Vec::new(),
+                greet: None,
+            },
+        }
+    }
+
     /// Its height in a list whose rows are `width` wide inside their
     /// padding.
     fn height(&self, ui: &Ui, width: f32) -> f32 {
         let lines = 25.0 + 4.0 + 17.55;
-        match self {
-            Start::Channel { note, .. } => {
-                let audience = note
-                    .audience
-                    .as_ref()
-                    .map_or(0.0, |a| 4.0 + audience_block(ui, a, width).height());
-                let actions = action_spots(ui, &note.actions, width)
-                    .last()
-                    .map_or(0.0, |last| START_ACTIONS_GAP + last.bottom());
-                24.0 + lines + audience + actions + 8.0
-            }
-            Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0 + lines + 8.0,
-        }
+        let head = match self {
+            Start::Channel { .. } | Start::Group { .. } => 24.0,
+            Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0,
+        };
+        head + lines + self.below().height(ui, width) + 8.0
     }
 }
 
@@ -234,6 +321,9 @@ pub struct PaneState {
     /// Runs of blocked messages opened with "Anzeigen", by their first
     /// message (#565).
     unfolded: HashSet<Uuid>,
+    /// Reply quotes of blocked people opened with "Anzeigen", by the
+    /// message that replies (GEL-316).
+    pub quotes_shown: HashSet<Uuid>,
     /// The list's one Tab stop and its arrow keys (GEL-491).
     pub keys: Keys,
     /// The bar's quick reactions, taken once when the conversation opens
@@ -243,6 +333,9 @@ pub struct PaneState {
     /// "Als ungelesen markieren" keeps the list from marking the
     /// conversation read (GEL-225).
     pub hold: Option<UnreadHold>,
+    /// "👋 Winken" was pressed and its message is not in the history yet
+    /// (GEL-289): the button takes no second click.
+    pub waving: bool,
 }
 
 /// An edit on its way to the server.
@@ -318,7 +411,7 @@ pub struct ListInput<'a> {
     pub client: &'a gelabber_client::Client,
     pub invites: &'a super::invite_card::Invites,
     /// Fold runs of messages by people the user blocks (server channels,
-    /// #565).
+    /// #565, and groups, GEL-311).
     pub fold: bool,
     /// The bar's quick reactions (GEL-177).
     pub quick: &'a [String],
@@ -349,6 +442,8 @@ pub enum ListAction {
     Back,
     /// A button of the history start (GEL-103).
     Start(StartAction),
+    /// A button of a DM's history start (GEL-289).
+    Dm(DmAction),
 }
 
 /// A row of the list: a loaded message or my own pending send.
@@ -580,6 +675,8 @@ struct Snap {
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
+    /// [`PaneState::quotes_shown`].
+    quotes_shown: HashSet<Uuid>,
     empty: HashSet<usize>,
     now_t: f64,
 }
@@ -594,6 +691,12 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         continued: item.continued,
         mine,
         mentioned: !mine && (m.mention_everyone || m.mentions.contains(&input.me)),
+        reply_folded: input.fold
+            && !snap.quotes_shown.contains(&m.id)
+            && m.reply
+                .as_ref()
+                .and_then(|r| r.author.as_ref())
+                .is_some_and(|a| input.state.blocks_user(a.id)),
         send: item.send.clone(),
         can_send: input.can_send,
         can_react: input.can_react,
@@ -663,6 +766,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         },
         author_role: input.author_roles.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
+        author_name: Some(input.state.display_name(m.author.id, m.author.shown_name())),
     }
 }
 
@@ -869,6 +973,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             }),
         copied: pane.copied,
         highlight: pane.highlight,
+        quotes_shown: pane.quotes_shown.clone(),
         empty: HashSet::new(),
         now_t,
     };
@@ -1216,7 +1321,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         && let Some(action) =
             paint_start(&mut child, pos2(rect.left(), y0 + starts[0]), width, input)
     {
-        actions.push(ListAction::Start(action));
+        actions.push(action);
     }
     list_keys::start(ui.ctx(), &mut pane.keys, &keys);
     for (i, item) in items.iter().enumerate() {
@@ -1411,7 +1516,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         && !has_more
         && let Some(action) = paint_empty(&mut child, rect, start_h, input)
     {
-        actions.push(ListAction::Start(action));
+        actions.push(action);
     }
 
     // The unread bar over the top of the list.
@@ -1625,8 +1730,9 @@ fn paint_skeleton(ui: &Ui, rect: Rect) {
 
 /// The history's start, `pad_x` in (`.lr-history-start`, as the rows), in
 /// a list `width` wide; under the first line whom a limited channel is for
-/// and its buttons (GEL-103). The button pressed.
-fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Option<StartAction> {
+/// and its buttons (GEL-103), or how the user stands to a DM's other person
+/// and its buttons (GEL-289). The button pressed.
+fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Option<ListAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let x = at.x + input.pad_x;
@@ -1642,7 +1748,7 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             label
         }
-        Start::Dm { name, avatar } => {
+        Start::Dm { name, avatar, .. } => {
             row::paint_avatar(
                 ui,
                 input.images,
@@ -1655,36 +1761,55 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x, y));
             texts::list_start_of_dm()
         }
+        Start::Group { name } => {
+            icons::paint(ui.painter(), Icon::Users, pos2(x, y + 2.5), 20.0, c.muted);
+            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            gelabber_i18n::dms::group_start()
+        }
     };
     y += 25.0 + 4.0;
     let first = Block::single(ui, label, text::UI.weight(400.0), c.muted);
     first.paint(ui.painter(), pos2(x, y));
     y += first.height();
-    let Start::Channel { note, .. } = &input.start else {
-        return None;
-    };
-    if let Some(audience) = &note.audience {
+    let below = input.start.below();
+    let inner = width - 2.0 * input.pad_x;
+    for (i, line) in below.lines.iter().enumerate() {
         y += 4.0;
-        let block = audience_block(ui, audience, width - 2.0 * input.pad_x);
+        let block = note_block(ui, line, inner);
         block.paint(ui.painter(), pos2(x, y));
         let said = ui.interact(
             Rect::from_min_size(pos2(x, y), block.size()),
-            egui::Id::unique("gelabber-start-audience"),
+            egui::Id::unique(("gelabber-start-line", i)),
             Sense::hover(),
         );
-        crate::widgets::announce(&said, egui::Role::Label, &audience.line());
+        crate::widgets::announce(&said, egui::Role::Label, line);
         y += block.height();
     }
-    y += START_ACTIONS_GAP;
-    let mut pressed = None;
-    let spots = action_spots(ui, &note.actions, width - 2.0 * input.pad_x);
-    for (action, spot) in note.actions.iter().zip(spots) {
-        let button = Button::new(action.label()).small();
-        if ui.put(spot.translate(vec2(x, y)), button).clicked() {
-            pressed = Some(*action);
+    let mut clicked = None;
+    let spots = action_spots(ui, &below.labels(), inner);
+    let row_top = y + START_ACTIONS_GAP;
+    for ((action, busy), spot) in below.actions.iter().zip(&spots) {
+        let button = Button::new(action.label()).small().disabled(*busy);
+        if ui.put(spot.translate(vec2(x, row_top)), button).clicked() {
+            clicked = Some(*action);
         }
     }
-    pressed
+    if let Some(busy) = below.greet {
+        let top = match spots.last() {
+            Some(last) => row_top + last.bottom() + START_ROW_GAP,
+            None => row_top,
+        };
+        let wave = Pressed::Dm(DmAction::Wave);
+        let button = Button::new(wave.label()).small().disabled(busy);
+        let size = vec2(button.natural_width(ui), crate::theme::control::SM);
+        if ui
+            .put(Rect::from_min_size(pos2(x, top), size), button)
+            .clicked()
+        {
+            clicked = Some(wave);
+        }
+    }
+    clicked.map(Pressed::list_action)
 }
 
 fn paint_day(ui: &Ui, label: &str, at: egui::Pos2, width: f32) {
@@ -1729,7 +1854,7 @@ fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
 /// "Noch keine Nachrichten. Schreib die erste." at the bottom of `rect`,
 /// the history start (`start_h` tall) above it. The start's button
 /// pressed.
-fn paint_empty(ui: &mut Ui, rect: Rect, start_h: f32, input: &ListInput) -> Option<StartAction> {
+fn paint_empty(ui: &mut Ui, rect: Rect, start_h: f32, input: &ListInput) -> Option<ListAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let note = Block::single(
@@ -1981,9 +2106,11 @@ pub fn context_rows(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let now_t = ui.input(|i| i.time);
-    // Spoilers open as in the list; the rows are shown only (`RowCx::actions`).
+    // Spoilers open as in the list; the rows are shown only (`RowCx::actions`),
+    // and fold nothing, as their blocked messages do not.
     let make_cx = |item, input, snap| RowCx {
         actions: false,
+        reply_folded: false,
         ..make_cx(item, input, snap)
     };
     let snap = Snap {
@@ -1997,6 +2124,7 @@ pub fn context_rows(
         edit_suggestions: Suggestions::default(),
         copied: None,
         highlight: None,
+        quotes_shown: HashSet::new(),
         empty: HashSet::new(),
         now_t,
     };

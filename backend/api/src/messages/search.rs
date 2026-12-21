@@ -15,7 +15,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    Bound, Message, MessagePage, MessageRow, messaging_channel,
+    Bound, Message, MessagePage, MessageRow, forwards, messaging_channel,
     replies::{self, Reader},
     resolve_bound,
     search_words::Words,
@@ -25,6 +25,7 @@ use crate::{
     attachments,
     auth::session::CurrentUser,
     error::{ApiError, FieldErrors},
+    knows::Knows,
     path::Id,
     previews,
     servers::membership,
@@ -203,11 +204,13 @@ async fn in_channel(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let reader = access.reader(user.id);
-    across(&state.db, &[channel_id], params.checked()?, reader).await
+    let page = across(&state.db, &[channel_id], &[], params.checked()?, reader).await?;
+    Ok(told(page, knows))
 }
 
 /// Every channel of the server the caller sees, the chats of its voice
@@ -216,6 +219,7 @@ async fn in_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
@@ -230,28 +234,48 @@ async fn in_server(
         id: user.id,
         from: member.history_from(),
     };
-    across(&state.db, &channels, params.checked()?, reader).await
+    let page = across(&state.db, &channels, &[], params.checked()?, reader).await?;
+    Ok(told(page, knows))
 }
 
 /// The caller's DMs as their list shows them: a request someone sent them is
-/// not among them until they accept it.
+/// not among them until they accept it. Their groups too, each from when
+/// they joined it, for a client that knows groups (GEL-311; remove in
+/// v0.29).
 async fn in_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
-    let channels: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT c.id FROM channels c JOIN channel_members me ON me.channel_id=c.id
-         WHERE me.user_id=$1 AND c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1)",
+    let rows: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT c.id, CASE WHEN c.kind='group' THEN me.joined_at END
+         FROM channels c JOIN channel_members me ON me.channel_id=c.id
+         WHERE me.user_id=$1
+           AND ((c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1))
+                OR (c.kind='group' AND $2))",
     )
     .bind(user.id)
+    .bind(knows.groups)
     .fetch_all(&state.db)
     .await?;
+    let channels: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+    let joined: Vec<(Uuid, DateTime<Utc>)> = rows
+        .into_iter()
+        .filter_map(|(id, joined_at)| Some((id, joined_at?)))
+        .collect();
     let reader = Reader {
         id: user.id,
         from: None,
     };
-    across(&state.db, &channels, params.checked()?, reader).await
+    let page = across(&state.db, &channels, &joined, params.checked()?, reader).await?;
+    Ok(told(page, knows))
+}
+
+/// The hits as the caller's client is told them ([`forwards::tell`]).
+fn told(mut page: Json<SearchPage>, knows: Knows) -> Json<SearchPage> {
+    forwards::tell(&mut page.page.messages, knows);
+    page
 }
 
 /// The newest messages of `channel` before `before` with a link in the text
@@ -274,7 +298,7 @@ pub(super) async fn with_link(
         cursor: before,
         limit,
     };
-    Ok(across(db, &[channel], search, reader).await?.0.page)
+    Ok(across(db, &[channel], &[], search, reader).await?.0.page)
 }
 
 /// The condition that `reader` reads the words in message `m`: an author who
@@ -293,10 +317,15 @@ fn push_words(sql: &mut QueryBuilder<Postgres>, words: &Words, reader: Reader, o
     words.push(sql, column);
 }
 
+/// The groups among the searched channels, each with when the caller joined
+/// it (GEL-311): what was written there before is not theirs to find.
+type Joined = [(Uuid, DateTime<Utc>)];
+
 /// The other conditions that message `m` is a hit in `channels`.
 fn push_filters(
     sql: &mut QueryBuilder<Postgres>,
     channels: &[Uuid],
+    joined: &Joined,
     search: &Search,
     reader: Reader,
 ) {
@@ -305,6 +334,17 @@ fn push_filters(
     sql.push_bind(reader.id).push(")");
     if let Some(from) = reader.from {
         sql.push(" AND m.created_at >= ").push_bind(from);
+    }
+    if !joined.is_empty() {
+        let (groups, starts): (Vec<Uuid>, Vec<DateTime<Utc>>) = joined.iter().copied().unzip();
+        sql.push(" AND NOT EXISTS (SELECT 1 FROM unnest(")
+            .push_bind(groups)
+            .push("::uuid[], ")
+            .push_bind(starts)
+            .push(
+                "::timestamptz[]) AS j(channel_id, joined_at) \
+                 WHERE j.channel_id = m.channel_id AND m.created_at < j.joined_at)",
+            );
     }
     if let Some(author) = search.author {
         sql.push(" AND m.author_id = ").push_bind(author);
@@ -369,10 +409,12 @@ async fn hits(db: &PgPool, sql: &mut QueryBuilder<Postgres>) -> Result<Vec<At>, 
         .await?)
 }
 
-/// The hits in `channels`, all of which `reader` reads.
+/// The hits in `channels`, all of which `reader` reads, in a group of
+/// `joined` only since they joined it.
 async fn across(
     db: &PgPool,
     channels: &[Uuid],
+    joined: &Joined,
     search: Search,
     reader: Reader,
 ) -> Result<Json<SearchPage>, ApiError> {
@@ -389,6 +431,7 @@ async fn across(
     };
     let query = HitQuery {
         channels,
+        joined,
         search: &search,
         words: words.as_ref(),
         reader,
@@ -415,7 +458,7 @@ async fn across(
     let has_more = found.len() == take;
     found.truncate(search.limit as usize);
     let ids: Vec<Uuid> = found.into_iter().map(|(_, id)| id).collect();
-    let messages = read(db, &ids, reader).await?;
+    let messages = read(db, &ids, joined, reader).await?;
     let matched = match &words {
         Some(words) => {
             let texts = messages.iter().map(|m| m.content.as_str());
@@ -432,6 +475,7 @@ async fn across(
 
 struct HitQuery<'a> {
     channels: &'a [Uuid],
+    joined: &'a Joined,
     search: &'a Search,
     words: Option<&'a Words>,
     reader: Reader,
@@ -453,7 +497,7 @@ impl HitQuery<'_> {
                 sql.push(" UNION ALL ");
             }
             sql.push("SELECT m.created_at, m.id FROM messages m WHERE ");
-            push_filters(sql, self.channels, self.search, self.reader);
+            push_filters(sql, self.channels, self.joined, self.search, self.reader);
             push_bounds(sql, self.search, self.cursor);
             if let Some(words) = self.words {
                 sql.push(" AND ");
@@ -478,7 +522,13 @@ impl HitQuery<'_> {
         }
         push_bounds(&mut sql, self.search, self.cursor);
         sql.push(order).push_bind(WINDOW).push(") m WHERE ");
-        push_filters(&mut sql, self.channels, self.search, self.reader);
+        push_filters(
+            &mut sql,
+            self.channels,
+            self.joined,
+            self.search,
+            self.reader,
+        );
         if let Some(words) = self.words {
             sql.push(" AND ((");
             push_words(&mut sql, words, self.reader, false);
@@ -502,8 +552,14 @@ impl HitQuery<'_> {
     }
 }
 
-/// The messages `ids`, oldest first.
-async fn read(db: &PgPool, ids: &[Uuid], reader: Reader) -> Result<Vec<Message>, ApiError> {
+/// The messages `ids`, oldest first, quotes as `reader` reads them in each
+/// channel.
+async fn read(
+    db: &PgPool,
+    ids: &[Uuid],
+    joined: &Joined,
+    reader: Reader,
+) -> Result<Vec<Message>, ApiError> {
     let rows: Vec<MessageRow> = sqlx::query_as(concat!(
         "SELECT ",
         message_columns!("2"),
@@ -517,6 +573,16 @@ async fn read(db: &PgPool, ids: &[Uuid], reader: Reader) -> Result<Vec<Message>,
     let mut messages: Vec<Message> = rows.into_iter().map(Message::from).collect();
     attachments::for_messages(db, &mut messages).await?;
     replies::for_messages(db, &mut messages, Some(reader)).await?;
+    for message in &mut messages {
+        if let Some(reply) = &mut message.reply
+            && let Some((_, joined_at)) = joined.iter().find(|(id, _)| *id == message.channel_id)
+        {
+            reply.read_by(Reader {
+                id: reader.id,
+                from: Some(*joined_at),
+            });
+        }
+    }
     previews::for_messages(db, &mut messages).await?;
     Ok(messages)
 }

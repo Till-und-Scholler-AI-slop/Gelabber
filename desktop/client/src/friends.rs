@@ -35,12 +35,18 @@ impl FriendAction {
 }
 
 impl Client {
-    /// `GET /api/friends`. Op key `friends`.
+    /// `GET /api/friends`. Op key `friends`. The loaded profiles are read
+    /// again with it: whether one offers "Nachricht senden" and "Freund
+    /// hinzufügen" follows friendships and blocks (GEL-320).
     pub fn load_friends(&self) {
         let http = self.http().clone();
         self.run("friends", async move { http.friends().await }, |s, list| {
             s.friends = Some(list)
         });
+        let loaded: Vec<Uuid> = self.with_state(|s| s.profiles.keys().copied().collect());
+        for user in loaded {
+            self.load_profile(user);
+        }
     }
 
     /// `fr`: the friend list is read again; with `n` someone asked the
@@ -158,26 +164,27 @@ impl Client {
                 if let Some(list) = &mut s.dm_requests {
                     list.retain(|d| d.id != channel);
                 }
-                match s.dms.iter_mut().find(|d| d.id == dm.id) {
-                    Some(known) => *known = dm,
-                    None => s.dms.insert(0, dm),
-                }
+                s.put_dm(dm);
             },
         );
     }
 
     /// Declines quietly: the request leaves the list; the sender is not
-    /// told. Op key `dm_decline:{channel}`.
-    pub fn decline_dm_request(&self, channel: Uuid) {
+    /// told. `confirm`: "Anfrage abgelehnt." once it went through, for a
+    /// request declined in its conversation, which the user left (GEL-318).
+    /// Op key `dm_decline:{channel}`.
+    pub fn decline_dm_request(&self, channel: Uuid, confirm: bool) {
         let http = self.http().clone();
-        self.run(
+        self.run_then(
             format!("dm_decline:{channel}"),
             async move { http.decline_dm_request(channel).await },
             move |s, ()| {
                 if let Some(list) = &mut s.dm_requests {
                     list.retain(|d| d.id != channel);
                 }
-                s.dms.retain(|d| d.id != channel);
+                s.dms.retain(|d| d.id() != channel);
+                confirm
+                    .then(|| Notice::Info(gelabber_i18n::friends::requests_declined().to_owned()))
             },
         );
     }

@@ -1,6 +1,6 @@
 //! "Darstellung" (pages/AppearanceSettings.tsx): the account's language,
-//! light, dark or system, text size, compact voice rooms and reduced
-//! motion.
+//! light, dark or system, text size, compact voice rooms, reduced motion
+//! and the DM list's message preview.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::OpState;
@@ -468,6 +468,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.reduced_motion,
         false,
     );
+    controls::switch_row(
+        ui,
+        "dm-preview",
+        texts::appearance_dm_preview(),
+        Some(texts::appearance_dm_preview_hint()),
+        &mut p.dm_preview,
+        false,
+    );
     if p != before {
         prefs::update(ui.ctx(), |x| *x = p);
     }
@@ -898,7 +906,8 @@ mod tab_tests {
                 "Textgröße",
                 "Kompakte Sprachkanäle",
                 "Teilnehmernamen immer anzeigen",
-                "Bewegung reduzieren"
+                "Bewegung reduzieren",
+                "Nachrichtenvorschau in der DM-Liste"
             ]
         );
     }

@@ -34,6 +34,7 @@ import { DmIndexPage } from "./pages/DmIndexPage.tsx";
 import { FriendsPage } from "./friends/FriendsPage.tsx";
 import { RequestsPage } from "./friends/RequestsPage.tsx";
 import { OperatorConversationPage } from "./operatorMessages/OperatorConversation.tsx";
+import { parseFriendCode } from "./friends/code.ts";
 import { validateFriendsSearch } from "./friends/search.ts";
 import { AppPlaceholder, AuthLayout } from "./pages/AuthLayout.tsx";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
@@ -222,6 +223,22 @@ const approveDeviceRoute = createRoute({
   beforeLoad: ({ location }) => {
     const code = parseDeviceCode(location.hash.replace(/^#/, ""));
     throw redirect({ href: approvalTarget(code), replace: true });
+  },
+});
+
+// A friend link (GEL-285) opens "Hinzufügen" with its code in the field;
+// the workspace guard sends a signed-out visitor through the sign-in first,
+// and back. A code that cannot be one is left out.
+const friendLinkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/friend/$code",
+  beforeLoad: ({ params }) => {
+    const code = parseFriendCode(params.code);
+    throw redirect({
+      to: "/d/friends",
+      search: code ? { tab: "add", code } : { tab: "add" },
+      replace: true,
+    });
   },
 });
 
@@ -579,6 +596,7 @@ const discoverRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   profileRoute,
   approveDeviceRoute,
+  friendLinkRoute,
   authLayout.addChildren([
     loginRoute,
     registerRoute,

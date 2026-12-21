@@ -15,6 +15,8 @@ import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { personName } from "../components/personName.ts";
 import { NO_SERVER_EMOJI } from "../components/serverEmojiContext.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { useConversationName } from "../dms/group.ts";
+import { useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -94,6 +96,7 @@ function SavedRow({
 }) {
   const t = useT(chat);
   const client = useQueryClient();
+  const groupName = useSavedGroupName();
   const openMessage = useOpenMessage();
   const [busy, setBusy] = useState<BookmarkChange["do"] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +128,7 @@ function SavedRow({
     <article className="saved-row">
       <header className="saved-head">
         <span className="saved-place">
-          {saved ? placeName(saved) : t("bookmarks.gone")}
+          {saved ? placeName(saved, groupName) : t("bookmarks.gone")}
         </span>
         {remind_at ? (
           <time
@@ -200,7 +203,26 @@ function SavedRow({
   );
 }
 
-function placeName(saved: Saved): string {
+/** A saved group message's place: its name, else the names of its members
+ *  as the DM list has them, else "Gruppe". */
+function useSavedGroupName(): (saved: Saved) => string {
+  const t = useT(chat);
+  const { data: conversations } = useDms();
+  const name = useConversationName();
+  return (saved) => {
+    if (saved.channel_name) return saved.channel_name;
+    const group = conversations?.find(
+      (row) => row.id === saved.message.channel_id,
+    );
+    return group ? name(group) : t("schedule.group");
+  };
+}
+
+function placeName(
+  saved: Saved,
+  groupName: (saved: Saved) => string,
+): string {
+  if (saved.channel_kind === "group") return groupName(saved);
   if (saved.channel_kind === "dm")
     return saved.peer ? `@${personName(saved.peer)}` : "";
   return `#${saved.channel_name} · ${saved.server_name}`;

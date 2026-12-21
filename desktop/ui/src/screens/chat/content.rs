@@ -140,6 +140,9 @@ enum Span {
     Code,
     Mention {
         me: bool,
+        /// Someone known (GEL-313): a click opens their profile. `None`
+        /// for `@everyone`, `@here` and someone unknown.
+        user: Option<Uuid>,
     },
     /// A role mentioned with effect (GEL-107): a chip in its colour that
     /// opens the role's card.
@@ -313,6 +316,14 @@ pub enum ContentAction {
     RoleCard(Uuid, Rect),
     /// A channel's chip (GEL-338): its server and the channel.
     OpenChannel(Uuid, Uuid),
+    /// Someone mentioned (GEL-313): their profile, or with `menu` their
+    /// person menu under `anchor`. `name` is the account's.
+    Person {
+        user: Uuid,
+        name: String,
+        anchor: Rect,
+        menu: bool,
+    },
     RevealSpoiler(usize),
     CopyCode(usize, String),
 }
@@ -567,17 +578,15 @@ impl Builder<'_> {
                     let mentions_me = m.me.is_some_and(|me| m.mentions.contains(&me));
                     let own =
                         m.me.is_some_and(|me| me.to_string() == *id) && (m.everyone || mentions_me);
-                    let name = m
-                        .names
-                        .get(id)
-                        .map(String::as_str)
-                        .unwrap_or(texts::mention_unknown());
+                    let known = m.names.get(id).map(String::as_str);
+                    let name = known.unwrap_or(texts::mention_unknown());
+                    let user = known.and_then(|_| Uuid::parse_str(id).ok());
                     let color = if own { c.text } else { c.accent_text };
                     let format = self.style(marks).weight(600.0).format(color);
                     self.push(
                         &format!("@{name}"),
                         format,
-                        Span::Mention { me: own },
+                        Span::Mention { me: own, user },
                         marks,
                     );
                 }
@@ -671,7 +680,11 @@ impl Builder<'_> {
                         let own = m.everyone || m.me.is_some_and(|me| m.mentions.contains(&me));
                         let color = if own { c.text } else { c.accent_text };
                         let format = self.style(marks).weight(600.0).format(color);
-                        self.push(word, format, Span::Mention { me: own }, marks);
+                        let span = Span::Mention {
+                            me: own,
+                            user: None,
+                        };
+                        self.push(word, format, span, marks);
                     } else {
                         let format = self.style(marks).format(self.color);
                         self.push(word, format, Span::Plain, marks);
@@ -1316,9 +1329,8 @@ impl Laid {
                                 // (GEL-107), a role without one muted
                                 // (GEL-323).
                                 let (base, alpha) = match section.span {
-                                    Span::Mention { me: true } | Span::Role { me: true, .. } => {
-                                        (c.warning, 66)
-                                    }
+                                    Span::Mention { me: true, .. }
+                                    | Span::Role { me: true, .. } => (c.warning, 66),
                                     Span::UnknownChannel | Span::Time(_) => (c.muted, 41),
                                     Span::Role { color, .. } => {
                                         (crate::theme::role_color(color).unwrap_or(c.muted), 41)
@@ -1606,6 +1618,7 @@ impl Laid {
                         for (s, section) in t.sections.iter().enumerate() {
                             let (kind, full) = match section.span {
                                 Span::Role { .. } => (egui::Role::Button, None),
+                                Span::Mention { user: Some(_), .. } => (egui::Role::Link, None),
                                 Span::Channel { .. } => (egui::Role::Link, None),
                                 Span::Time(at) => {
                                     let full = super::time::format_moment_full(at);
@@ -1660,6 +1673,28 @@ impl Laid {
                                 }
                                 if response.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                // A person's mention: their profile, or a
+                                // right click, Umschalt+F10 or the menu key
+                                // their person menu (GEL-313); a click that
+                                // ends a selection opens nothing.
+                                if let Span::Mention {
+                                    user: Some(user), ..
+                                } = section.span
+                                {
+                                    let menu = response.secondary_clicked()
+                                        || crate::screens::shell::row_menu::menu_key(ui, &response);
+                                    let open = response.clicked()
+                                        && crate::selection::at_press(ui.ctx()).is_none();
+                                    if menu || open {
+                                        action = Some(ContentAction::Person {
+                                            user,
+                                            name: label.trim_start_matches('@').to_owned(),
+                                            anchor: rect,
+                                            menu,
+                                        });
+                                    }
+                                    continue;
                                 }
                                 if response.clicked() {
                                     action = match section.span {
@@ -1855,6 +1890,8 @@ mod tests {
 
     const PLANS: Uuid = Uuid::from_u128(0xc1);
     const LOUNGE: Uuid = Uuid::from_u128(0xc2);
+    /// Someone the reader knows.
+    const ADA: Uuid = Uuid::from_u128(0xad);
 
     /// [`harness`] for a server with `roles`, of which the message
     /// mentioned `mention_roles` with effect, and the channels `pläne` and
@@ -1880,7 +1917,7 @@ mod tests {
                 move |ui, state: &mut State| {
                     crate::fonts::install(ui.ctx());
                     crate::theme::ensure(ui.ctx());
-                    let names = HashMap::new();
+                    let names = HashMap::from([(ADA.to_string(), "Ada".to_owned())]);
                     let images = own_emoji::tests::pictures(ui.ctx());
                     let mentions = Mentions {
                         names: &names,
@@ -1914,6 +1951,9 @@ mod tests {
                         }
                         Some(ContentAction::OpenChannel(server, channel)) => {
                             state.asked.push(format!("channel:{server}/{channel}"));
+                        }
+                        Some(ContentAction::Person { user, menu, .. }) => {
+                            state.asked.push(format!("person:{user}:{menu}"));
                         }
                         None => {}
                     }
@@ -2589,7 +2629,11 @@ mod tests {
         let got = spans("@here", &HashMap::new(), &[], me, &[me], Some(me));
         assert_eq!(got, [("@here".to_owned(), Span::Plain)]);
         let got = spans("@here", &HashMap::new(), &[], me, &[me], None);
-        assert_eq!(got, [("@here".to_owned(), Span::Mention { me: true })]);
+        let here = Span::Mention {
+            me: true,
+            user: None,
+        };
+        assert_eq!(got, [("@here".to_owned(), here)]);
     }
 
     /// A click on a role's chip asks for its card.
@@ -2606,6 +2650,26 @@ mod tests {
         harness.get_by_label("@Moderation").click();
         harness.run();
         assert_eq!(harness.state().asked, [format!("role:{moderation}")]);
+    }
+
+    /// GEL-313: someone known who is mentioned is a link to their profile,
+    /// a right click asks for their person menu; someone unknown is none.
+    #[test]
+    fn a_mention_opens_the_person() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let unknown = Uuid::from_u128(0xee);
+        let mut harness = harness(format!("hallo <@{ADA}> und <@{unknown}>"));
+        harness.run();
+        harness.get_by_label("@Ada").click();
+        harness.run();
+        harness.get_by_label("@Ada").click_secondary();
+        harness.run();
+        assert_eq!(
+            harness.state().asked,
+            [format!("person:{ADA}:false"), format!("person:{ADA}:true")]
+        );
+        let links = harness.query_all_by_role(egui::accesskit::Role::Link);
+        assert_eq!(links.count(), 1);
     }
 
     /// GEL-338: a channel's chip has its name and opens it; one the reader

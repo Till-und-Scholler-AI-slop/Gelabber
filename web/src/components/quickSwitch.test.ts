@@ -71,6 +71,7 @@ describe("quick switcher entries", () => {
       badges: new Map([["allgemein", { count: 2, dot: true }]]),
       current: undefined,
       unread: false,
+      viewer: "me",
     });
     expect(entries.map((item) => item.id)).toEqual([
       "dm:d1",
@@ -95,6 +96,7 @@ describe("quick switcher entries", () => {
       badges: new Map(),
       current: undefined,
       unread: false,
+      viewer: "me",
     });
     expect(entries[0]).toMatchObject({ id: "dm:d1", peerId: "u2" });
     expect(entryPresence({ d1: { u2: "d" } }, entries[0]!)).toBe("d");
@@ -112,6 +114,7 @@ describe("quick switcher entries", () => {
       badges: new Map(),
       current: "allgemein",
       unread: false,
+      viewer: "me",
     });
     expect(entries.map((item) => item.id)).not.toContain("channel:allgemein");
   });
@@ -124,6 +127,7 @@ describe("quick switcher entries", () => {
       badges: new Map(),
       current: undefined,
       unread: false,
+      viewer: "me",
     });
     expect(entries.map((item) => item.id)).toEqual(["server:s1"]);
   });
@@ -138,6 +142,7 @@ describe("quick switcher entries", () => {
         badges: new Map([["wohnzimmer", { count: 2, dot: true }]]),
         current: undefined,
         unread,
+        viewer: "me",
       });
     expect(rankEntries(of(true), "").map((item) => item.label)).toEqual([
       "wohnzimmer",

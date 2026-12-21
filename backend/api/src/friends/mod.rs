@@ -7,12 +7,17 @@
 //! withdrawal keeps it as long: asking again within that time is quiet (no
 //! second push), so send and withdraw cannot ping someone over and over.
 //! A request to someone who already asked the sender accepts theirs.
+//! Each account chooses who may ask it (GEL-320, `crate::privacy`); a
+//! request its setting refuses is answered as if nobody had the id, code
+//! or username, and asking back always works. `Admission` is the one
+//! decision, which the profile's `can_friend` reads too.
 //! Friends may open an ordinary DM (`crate::dms`); becoming friends also
 //! accepts a pending message request between the two.
 //!
 //! Every change goes to both accounts' sockets (`op: "fr"`), which fetch
 //! the list again. The list shows a friend's online status when presence
-//! has one (`gateway::live`); it is read on fetch, not pushed.
+//! has one (`gateway::live`); it is read on fetch, not pushed. It shows a
+//! friend's status text too, whatever the presence, as member lists do.
 
 pub mod code;
 
@@ -32,12 +37,14 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{self, User};
 use crate::auth::validate;
+use crate::blocks::Block;
 use crate::dms;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::PresenceStatus;
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
 use crate::path::Id;
+use crate::privacy::{FriendRequestsFrom, Via};
 use crate::push::Invite;
 use crate::state::AppState;
 
@@ -75,6 +82,9 @@ pub struct Friend {
     /// `o` online, `i` idle; absent when offline or unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<PresenceStatus>,
+    /// The friend's own status text (`PATCH /api/me`); absent when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +105,9 @@ struct Row {
     #[sqlx(flatten)]
     user: Person,
     at: DateTime<Utc>,
+    /// Selected for friends only; requests leave it out.
+    #[sqlx(default)]
+    status_text: Option<String>,
 }
 
 impl From<&User> for Person {
@@ -114,7 +127,8 @@ async fn list(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<FriendList>, ApiError> {
     let friends = sqlx::query_as::<_, Row>(
-        "SELECT u.id, u.name, u.username, u.avatar_url, f.created_at AS at FROM friendships f \
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.status_text, f.created_at AS at \
+         FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
          ORDER BY lower(u.name), u.id",
@@ -162,6 +176,7 @@ async fn list(
                     .filter(|st| *st != PresenceStatus::Offline),
                 user: row.user,
                 since: row.at,
+                status_text: row.status_text,
             })
             .collect(),
         incoming: requests(incoming),
@@ -236,7 +251,7 @@ async fn send_request(
     // there: no account has it, or its account is gone or blocks the caller,
     // who cannot tell these apart. A field error, so the form says it at the
     // field (GEL-265).
-    let (target, looked_up) = match (
+    let (target, looked_up, via) = match (
         given(body.user_id.as_deref()),
         given(body.code.as_deref()),
         given(body.username.as_deref()),
@@ -252,7 +267,7 @@ async fn send_request(
             if !user::card_visible(&state.db, user.id, id).await? {
                 return Err(ApiError::NotFound);
             }
-            (id, None)
+            (id, None, Via::Profile)
         }
         (None, Some(raw), None) => {
             count_lookup(&state, user.id)?;
@@ -263,7 +278,11 @@ async fn send_request(
             .bind(&code)
             .fetch_optional(&state.db)
             .await?;
-            (id.ok_or_else(|| refused("code", "unknown"))?, Some("code"))
+            (
+                id.ok_or_else(|| refused("code", "unknown"))?,
+                Some("code"),
+                Via::Code,
+            )
         }
         (None, None, Some(raw)) => {
             count_lookup(&state, user.id)?;
@@ -273,22 +292,21 @@ async fn send_request(
             validate::finish(errors)?;
             let username = username.expect("validated");
             // A code wins: nobody can pick theirs, so nobody can choose one
-            // that reads like someone's username. A registration nobody
-            // confirmed is no one yet.
-            let id: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM users \
+            // that reads like someone's username. It counts as the code
+            // (GEL-320). A registration nobody confirmed is no one yet.
+            let found: Option<(Uuid, bool)> = sqlx::query_as(
+                "SELECT id, COALESCE(friend_code = $2, false) AS by_code FROM users \
                  WHERE (username = $1 OR friend_code = $2) AND deleted_at IS NULL \
                      AND NOT (registration_pending AND email_verified_at IS NULL) \
-                 ORDER BY friend_code IS NOT DISTINCT FROM $2 DESC LIMIT 1",
+                 ORDER BY by_code DESC LIMIT 1",
             )
             .bind(&username)
             .bind(code::normalize(raw))
             .fetch_optional(&state.db)
             .await?;
-            (
-                id.ok_or_else(|| refused("username", "unknown"))?,
-                Some("username"),
-            )
+            let (id, by_code) = found.ok_or_else(|| refused("username", "unknown"))?;
+            let via = if by_code { Via::Code } else { Via::Username };
+            (id, Some("username"), via)
         }
         (_, None, Some(_)) | (None, Some(_), Some(_)) => {
             return Err(refused("username", "exclusive"));
@@ -306,7 +324,7 @@ async fn send_request(
         created,
         push,
         dm,
-    } = request(&state.db, user.id, target)
+    } = request(&state.db, user.id, target, via)
         .await
         .map_err(|error| match (error, looked_up) {
             (ApiError::NotFound, Some(field)) => refused(field, "unknown"),
@@ -358,21 +376,67 @@ struct Requested {
     dm: bool,
 }
 
-/// The friend-request write, in one transaction under the pair's lock.
-async fn request(db: &PgPool, me: Uuid, them: Uuid) -> Result<Requested, ApiError> {
-    let mut tx = db.begin().await?;
-    lock_pair(&mut tx, me, them).await?;
-    if !crate::servers::account_alive(&mut tx, them).await? {
-        return Err(ApiError::NotFound);
+/// Where a friend request from one account to another stands before
+/// anything is written: the one decision of `POST /api/friends/requests`
+/// and of the profile's `can_friend`, in the order the route checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    /// No one the sender can ask: the account is gone, blocks the sender
+    /// (#565), or (GEL-320) takes no request from them. `404`, or
+    /// `unknown` at the field that named them.
+    Unknown,
+    /// The sender blocks them: `403 blocked`.
+    Blocked,
+    /// They deactivated the account (GEL-287): `409 user_deactivated`.
+    Deactivated,
+    AlreadyFriends,
+    /// They asked the sender first: asking back accepts, whatever their
+    /// setting.
+    AskBack,
+    /// The sender's request is pending already: it stays.
+    Pending,
+    /// They declined the sender's request less than [`COOLDOWN_SECS`] ago.
+    Declined {
+        retry_after: u64,
+    },
+    /// A new request. `push` is false for one withdrawn within the
+    /// cooldown.
+    New {
+        push: bool,
+    },
+}
+
+impl Admission {
+    /// Whether a profile offers "Freund hinzufügen": the request would not
+    /// be refused as unknown, blocked, deactivated or already friends.
+    fn offered(self) -> bool {
+        match self {
+            Self::AskBack | Self::Pending | Self::Declined { .. } | Self::New { .. } => true,
+            Self::Unknown | Self::Blocked | Self::Deactivated | Self::AlreadyFriends => false,
+        }
     }
-    // A block closes the way in both directions (#565); the one blocked
-    // hears what an unknown person gives.
-    crate::blocks::between(&mut *tx, me, them)
-        .await?
-        .refuse(ApiError::NotFound)?;
-    crate::servers::refuse_deactivated(&mut tx, them).await?;
-    if are_friends(&mut tx, me, them).await? {
-        return Err(ApiError::AlreadyFriends);
+}
+
+async fn admission(
+    conn: &mut PgConnection,
+    me: Uuid,
+    them: Uuid,
+    via: Via,
+) -> Result<Admission, ApiError> {
+    if !crate::servers::account_alive(conn, them).await? {
+        return Ok(Admission::Unknown);
+    }
+    match crate::blocks::between(&mut *conn, me, them).await? {
+        Block::Mine => return Ok(Admission::Blocked),
+        // The one blocked hears what an unknown person gives.
+        Block::Theirs => return Ok(Admission::Unknown),
+        Block::None => {}
+    }
+    if crate::servers::deactivated(conn, them).await? {
+        return Ok(Admission::Deactivated);
+    }
+    if are_friends(conn, me, them).await? {
+        return Ok(Admission::AlreadyFriends);
     }
     let theirs: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM friend_requests \
@@ -380,18 +444,10 @@ async fn request(db: &PgPool, me: Uuid, them: Uuid) -> Result<Requested, ApiErro
     )
     .bind(them)
     .bind(me)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
     if theirs {
-        let dm = befriend(&mut tx, me, them).await?;
-        tx.commit().await?;
-        info!(user_id = %me, with = %them, "friend request answered by asking back");
-        return Ok(Requested {
-            outcome: Outcome::Friends,
-            created: false,
-            push: false,
-            dm,
-        });
+        return Ok(Admission::AskBack);
     }
     let mine: Option<(String, i64)> = sqlx::query_as(
         "SELECT status, \
@@ -402,11 +458,73 @@ async fn request(db: &PgPool, me: Uuid, them: Uuid) -> Result<Requested, ApiErro
     .bind(me)
     .bind(them)
     .bind(COOLDOWN_SECS as f64)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
-    let mut push = true;
-    match mine.as_ref().map(|(status, left)| (status.as_str(), *left)) {
-        Some(("pending", _)) => {
+    let push = match mine.as_ref().map(|(status, left)| (status.as_str(), *left)) {
+        Some(("pending", _)) => return Ok(Admission::Pending),
+        Some(("declined", left)) if left > 0 => {
+            return Ok(Admission::Declined {
+                retry_after: left as u64,
+            });
+        }
+        Some(("withdrawn", left)) if left > 0 => false,
+        _ => true,
+    };
+    // Their setting (GEL-320); a server whose pause covers DMs is shared.
+    let (from, shares_server): (FriendRequestsFrom, bool) = sqlx::query_as(
+        "SELECT friend_requests_from, \
+                EXISTS (SELECT 1 FROM server_members a \
+                        JOIN server_members b ON b.server_id = a.server_id \
+                        WHERE a.user_id = $1 AND b.user_id = $2) \
+         FROM users WHERE id = $2",
+    )
+    .bind(me)
+    .bind(them)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !from.allows(via, shares_server) {
+        return Ok(Admission::Unknown);
+    }
+    Ok(Admission::New { push })
+}
+
+/// `can_friend` on `GET /api/users/{id}` (GEL-320): a friend request by
+/// profile from `viewer` to `target` would not be refused as unknown,
+/// blocked, deactivated or already friends.
+pub async fn can_friend(
+    conn: &mut PgConnection,
+    viewer: Uuid,
+    target: Uuid,
+) -> Result<bool, ApiError> {
+    if viewer == target {
+        return Ok(false);
+    }
+    Ok(admission(conn, viewer, target, Via::Profile)
+        .await?
+        .offered())
+}
+
+/// The friend-request write, in one transaction under the pair's lock.
+async fn request(db: &PgPool, me: Uuid, them: Uuid, via: Via) -> Result<Requested, ApiError> {
+    let mut tx = db.begin().await?;
+    lock_pair(&mut tx, me, them).await?;
+    let push = match admission(&mut tx, me, them, via).await? {
+        Admission::Unknown => return Err(ApiError::NotFound),
+        Admission::Blocked => return Err(ApiError::Blocked),
+        Admission::Deactivated => return Err(ApiError::UserDeactivated),
+        Admission::AlreadyFriends => return Err(ApiError::AlreadyFriends),
+        Admission::AskBack => {
+            let dm = befriend(&mut tx, me, them).await?;
+            tx.commit().await?;
+            info!(user_id = %me, with = %them, "friend request answered by asking back");
+            return Ok(Requested {
+                outcome: Outcome::Friends,
+                created: false,
+                push: false,
+                dm,
+            });
+        }
+        Admission::Pending => {
             tx.commit().await?;
             return Ok(Requested {
                 outcome: Outcome::Pending,
@@ -415,14 +533,11 @@ async fn request(db: &PgPool, me: Uuid, them: Uuid) -> Result<Requested, ApiErro
                 dm: false,
             });
         }
-        Some(("declined", left)) if left > 0 => {
-            return Err(ApiError::FriendRequestDeclined {
-                retry_after: left as u64,
-            });
+        Admission::Declined { retry_after } => {
+            return Err(ApiError::FriendRequestDeclined { retry_after });
         }
-        Some(("withdrawn", left)) if left > 0 => push = false,
-        _ => {}
-    }
+        Admission::New { push } => push,
+    };
     // Serialise this sender's requests so two at once cannot pass the cap.
     // `NO KEY UPDATE` does not conflict with the `KEY SHARE` that
     // `account_alive` takes on a recipient's row, so crossing requests

@@ -5,7 +5,7 @@
 import { matchScore } from "../components/quickSwitch.ts";
 import type { FriendPerson } from "../friends/types.ts";
 import type { ServerDetail } from "../servers/types.ts";
-import type { DirectMessage } from "./types.ts";
+import type { Conversation } from "./types.ts";
 import { compareNames } from "../i18n/format.ts";
 
 export type DmCandidate = {
@@ -22,7 +22,7 @@ export type DmCandidate = {
 
 export function dmCandidates(
   details: readonly ServerDetail[],
-  dms: readonly DirectMessage[],
+  dms: readonly Conversation[],
   me: string | undefined,
   friends: readonly FriendPerson[] = [],
 ): DmCandidate[] {
@@ -58,8 +58,9 @@ export function dmCandidates(
   }
   const recent: DmCandidate[] = [];
   for (const dm of dms) {
-    // A deleted account takes no new message (GEL-291).
-    if (dm.peer.deleted) continue;
+    // A group is no person to write to; a deleted account takes no new
+    // message (GEL-291).
+    if (dm.kind !== "dm" || dm.peer.deleted) continue;
     // An accepted DM stays open whatever the two share now.
     const person = add(dm.peer.id, dm.peer.name, dm.peer.avatar_url);
     person.dmId = dm.id;
@@ -74,15 +75,21 @@ export function dmCandidates(
   return [...recent, ...rest];
 }
 
-/** The candidates whose name matches, best match first. */
+/** The candidates whose name, or the viewer's nickname for them
+ * (GEL-313), matches, best match first. */
 export function filterCandidates(
   candidates: readonly DmCandidate[],
   query: string,
+  nicknames: ReadonlyMap<string, string> = new Map(),
 ): DmCandidate[] {
   return candidates
     .flatMap((person, index) => {
-      const score = matchScore(query, person.name);
-      return score === null ? [] : [{ person, score, index }];
+      const scores = [person.name, nicknames.get(person.id)].flatMap((name) => {
+        const score = name === undefined ? null : matchScore(query, name);
+        return score === null ? [] : [score];
+      });
+      if (scores.length === 0) return [];
+      return [{ person, score: Math.max(...scores), index }];
     })
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map(({ person }) => person);

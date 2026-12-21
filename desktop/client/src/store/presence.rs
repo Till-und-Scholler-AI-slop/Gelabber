@@ -171,6 +171,12 @@ impl State {
         {
             return Some(dm.peer.name.clone());
         }
+        if let Some(member) = self
+            .group(channel)
+            .and_then(|g| g.members.iter().find(|m| m.id == user))
+        {
+            return Some(member.name.clone());
+        }
         let server = self.channel(channel).and_then(|c| c.server_id);
         server
             .and_then(|s| self.server_details.get(&s))
@@ -183,9 +189,12 @@ impl State {
         let names: Vec<String> = self
             .typers(channel, now)
             .into_iter()
-            .map(|u| {
-                self.name_of(channel, u)
-                    .unwrap_or_else(|| shell::someone().into())
+            .map(|u| match self.nickname(u) {
+                // The viewer's nickname for them (GEL-313).
+                Some(nickname) => nickname.to_owned(),
+                None => self
+                    .name_of(channel, u)
+                    .unwrap_or_else(|| shell::someone().into()),
             })
             .collect();
         typing_text(&names)

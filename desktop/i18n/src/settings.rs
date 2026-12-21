@@ -40,7 +40,8 @@ crate::strings! {
     area_notifications_label = "Benachrichtigungen" | "Notifications";
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
-    area_privacy_description = "Vertrauenswürdige Domains" | "Trusted domains";
+    area_privacy_description = "Wer dir Anfragen schicken darf und welchen Domains du vertraust."
+        | "Who may send you requests and which domains you trust.";
     area_advanced_label = "Erweitert" | "Advanced";
     area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
@@ -67,6 +68,22 @@ crate::strings! {
     advanced_account_id_hint = "Gib sie an, wenn du dich an den Support wendest."
         | "Include it when you contact support.";
     advanced_account_id_copy = "Konto-ID kopieren" | "Copy account ID";
+
+    /// Who may send the account requests (GEL-320), kept in the account.
+    privacy_requests_title = "Nachrichten- und Freundschaftsanfragen" | "Message and friend requests";
+    privacy_requests_messages = "Nachrichtenanfragen von Mitgliedern gemeinsamer Server"
+        | "Message requests from members of shared servers";
+    privacy_requests_messages_hint = "Aus: Nur Freunde können dir eine neue Direktnachricht schreiben. Bestehende Unterhaltungen und Anfragen bleiben."
+        | "Off: only friends can start a new direct message with you. Existing conversations and requests stay.";
+    privacy_requests_friends = "Freundschaftsanfragen von" | "Friend requests from";
+    privacy_requests_friends_hint = "Wer dich bereits angefragt hat, kannst du immer zurück anfragen."
+        | "You can always ask back someone who has already asked you.";
+    privacy_requests_friends_everyone = "Allen" | "Everyone";
+    privacy_requests_friends_servers = "Mitgliedern gemeinsamer Server" | "Members of shared servers";
+    privacy_requests_friends_code = "Nur mit meinem Freundescode" | "Only with my friend code";
+    privacy_requests_friends_none = "Niemandem" | "Nobody";
+    privacy_requests_failed = "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
+        | "The setting could not be saved. Try again.";
 
     /// The domains whose links open without the question (GEL-161).
     privacy_trusted_title = "Vertrauenswürdige Domains" | "Trusted domains";
@@ -102,6 +119,9 @@ crate::strings! {
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
     appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
         | "Also follows your device’s setting.";
+    appearance_dm_preview = "Nachrichtenvorschau in der DM-Liste" | "Message preview in the DM list";
+    appearance_dm_preview_hint = "Ohne sie zeigt die Liste unter dem Namen den Status der Person."
+        | "Without it the list shows the person’s status under their name.";
 
     chat_writing = "Beim Schreiben" | "While writing";
     chat_emoticons = "Emoticons wie :) in Emojis umwandeln" | "Convert emoticons like :) to emoji";

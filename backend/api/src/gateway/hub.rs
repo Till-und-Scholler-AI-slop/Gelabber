@@ -131,8 +131,15 @@ pub(super) struct Socket {
     /// and `access` too, so its presence, signaling and rosters stop.
     scopes: HashMap<Topic, Uuid>,
     /// DM ids in `servers` (a DM topic is `s == c`). They keep presence and
-    /// signaling fan-out, but have no voice roster to refresh.
+    /// signaling fan-out, but have no voice roster to refresh. Groups too.
     pub(super) dms: HashSet<Uuid>,
+    /// The groups among `dms` (GEL-311), each with when the account last
+    /// joined it: it reads nothing written before
+    /// ([`Gateway::history_from`]). Refreshed by every access check.
+    groups: HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
+    /// What the client said it knows (`/ws?knows=…`, [`crate::knows`]).
+    /// remove in v0.29.
+    pub(super) knows: crate::knows::Knows,
     pub(super) voice_rosters: HashMap<Uuid, Roster>,
     /// Channels this socket started typing in (`server`, `channel`).
     typing: HashSet<(Uuid, Uuid)>,
@@ -255,6 +262,8 @@ impl ConnTable {
                 servers: HashSet::new(),
                 scopes: HashMap::new(),
                 dms: HashSet::new(),
+                groups: HashMap::new(),
+                knows: crate::knows::Knows::default(),
                 voice_rosters: HashMap::new(),
                 typing: HashSet::new(),
                 topics: HashSet::new(),
@@ -287,6 +296,27 @@ impl ConnTable {
     pub async fn mark_dm(&self, id: ConnId, dm_id: Uuid) {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.dms.insert(dm_id);
+        }
+    }
+
+    /// [`Self::mark_dm`] for a group, which the account joined at
+    /// `joined_at`.
+    pub async fn mark_group(
+        &self,
+        id: ConnId,
+        group_id: Uuid,
+        joined_at: chrono::DateTime<chrono::Utc>,
+    ) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.dms.insert(group_id);
+            socket.groups.insert(group_id, joined_at);
+        }
+    }
+
+    /// Records what the socket's client knows, before its first frame.
+    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.knows = knows;
         }
     }
 
@@ -379,6 +409,7 @@ impl ConnTable {
             {
                 socket.servers.remove(&server);
                 socket.dms.remove(&server);
+                socket.groups.remove(&server);
                 socket.access.remove(&server);
                 socket.voice_rosters.remove(&server);
             }
@@ -598,6 +629,7 @@ impl Gateway {
             socket.access.remove(&server_id);
             socket.servers.remove(&server_id);
             socket.dms.remove(&server_id);
+            socket.groups.remove(&server_id);
             socket.scopes.retain(|_, sid| *sid != server_id);
             socket.voice_rosters.remove(&server_id);
             socket.topics.remove(&Topic::Server(server_id));
@@ -815,15 +847,20 @@ impl Gateway {
     }
 
     /// Where this socket's user reads `server_id`'s history from, as of the
-    /// last access check: [`crate::servers::membership::revision_history_from`].
-    /// `None` for a DM or a server it holds no access to.
+    /// last access check: [`crate::servers::membership::revision_history_from`],
+    /// or for a group when they joined it. `None` for a DM or a server it
+    /// holds no access to.
     pub async fn history_from(
         &self,
         id: ConnId,
         server_id: Uuid,
     ) -> Option<chrono::DateTime<chrono::Utc>> {
         let sockets = self.connections.inner.sockets.read().await;
-        let revision = *sockets.get(&id)?.access.get(&server_id)?;
+        let socket = sockets.get(&id)?;
+        if let Some(joined_at) = socket.groups.get(&server_id) {
+            return Some(*joined_at);
+        }
+        let revision = *socket.access.get(&server_id)?;
         crate::servers::membership::revision_history_from(revision)
     }
 
@@ -834,6 +871,8 @@ impl Gateway {
         };
         match frame {
             ServerFrame::Resync | ServerFrame::Dm { .. } => true,
+            // remove in v0.29 (`crate::knows`).
+            ServerFrame::Group { .. } => socket.knows.groups,
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
@@ -878,7 +917,7 @@ impl Gateway {
         id: ConnId,
         db: &mut sqlx::PgConnection,
     ) -> Result<(), ApiError> {
-        let Some((user_id, access, topics, rooms)) = self
+        let Some((user_id, access, groups, topics, rooms)) = self
             .connections
             .inner
             .sockets
@@ -889,6 +928,7 @@ impl Gateway {
                 (
                     socket.user_id,
                     socket.access.clone(),
+                    socket.groups.keys().copied().collect::<Vec<Uuid>>(),
                     socket.topics.clone(),
                     socket
                         .rooms
@@ -994,6 +1034,25 @@ impl Gateway {
                 && !existing.contains(&cid)
             {
                 self.unsubscribe(id, topic).await;
+            }
+        }
+        // Someone who left a group and was added again reads from the new
+        // start: the topic stayed, so the start moves.
+        if !groups.is_empty() {
+            let joined: Vec<(Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+                "SELECT channel_id, joined_at FROM channel_members \
+                 WHERE user_id = $1 AND channel_id = ANY($2)",
+            )
+            .bind(user_id)
+            .bind(&groups)
+            .fetch_all(&mut *db)
+            .await?;
+            if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
+                for (group, joined_at) in joined {
+                    if let Some(held) = socket.groups.get_mut(&group) {
+                        *held = joined_at;
+                    }
+                }
             }
         }
         for (cid, sid, speaking, was_afk) in rooms {
@@ -1163,6 +1222,31 @@ impl Gateway {
 
     pub async fn mark_dm(&self, id: ConnId, dm_id: Uuid) {
         self.connections.mark_dm(id, dm_id).await
+    }
+
+    pub async fn mark_group(
+        &self,
+        id: ConnId,
+        group_id: Uuid,
+        joined_at: chrono::DateTime<chrono::Utc>,
+    ) {
+        self.connections.mark_group(id, group_id, joined_at).await
+    }
+
+    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
+        self.connections.set_knows(id, knows).await
+    }
+
+    /// What the socket's client said it knows ([`Self::set_knows`]).
+    pub async fn knows(&self, id: ConnId) -> crate::knows::Knows {
+        self.connections
+            .inner
+            .sockets
+            .read()
+            .await
+            .get(&id)
+            .map(|socket| socket.knows)
+            .unwrap_or_default()
     }
 
     pub async fn socket_meta(&self, id: ConnId) -> Option<(Uuid, HashSet<Uuid>)> {
@@ -1527,9 +1611,28 @@ impl Gateway {
         user: Uuid,
         frame: &super::protocol::UserFrame,
     ) -> Result<(), ApiError> {
-        self.connections.ensure_subscriber();
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        self.publish_user_raw(user, raw).await
+    }
+
+    /// [`Self::publish_user`] for a frame about a group (GEL-311): only the
+    /// sockets that know groups get it. remove in v0.29 (`crate::knows`).
+    pub async fn publish_group_user(
+        &self,
+        user: Uuid,
+        frame: &super::protocol::UserFrame,
+    ) -> Result<(), ApiError> {
+        let mut value = serde_json::to_value(frame)
+            .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("grp".to_owned(), serde_json::Value::Bool(true));
+        }
+        self.publish_user_raw(user, value.to_string()).await
+    }
+
+    async fn publish_user_raw(&self, user: Uuid, raw: String) -> Result<(), ApiError> {
+        self.connections.ensure_subscriber();
         let channel = format!("{USER_PREFIX}{user}");
         self.connections
             .with_conn(|mut conn| {
