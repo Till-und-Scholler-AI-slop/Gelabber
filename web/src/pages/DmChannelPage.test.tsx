@@ -35,6 +35,10 @@ vi.mock("../dms/queries.ts", async (importOriginal) => ({
   useReopenClosedDm: () => {},
 }));
 
+vi.mock("../discover/serverTag.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../discover/serverTag.ts")>()),
+  useOwnServerTag: () => undefined,
+}));
 vi.mock("../components/TypingBar.tsx", () => ({ TypingBar: () => null }));
 vi.mock("../components/UserProfileDialog.tsx", () => ({
   UserProfileDialog: () => null,
