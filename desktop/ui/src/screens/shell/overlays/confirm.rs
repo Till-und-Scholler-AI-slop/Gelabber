@@ -98,9 +98,10 @@ pub enum ConfirmAction {
     },
     /// A new friend code; the old one stops working.
     RegenerateFriendCode,
-    /// Blocks someone (#565).
+    /// Blocks someone (#565); `name` for the toast.
     Block {
         user: Uuid,
+        name: String,
     },
     /// Deletes a scheduled message (GEL-96).
     DeleteScheduled {
@@ -194,7 +195,10 @@ impl Question {
             gelabber_i18n::blocks::confirm_title(name),
             Some(gelabber_i18n::blocks::confirm_message()),
             gelabber_i18n::blocks::action_block(),
-            ConfirmAction::Block { user },
+            ConfirmAction::Block {
+                user,
+                name: name.to_owned(),
+            },
         )
     }
 
@@ -753,7 +757,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             .client
             .friend_action(gelabber_client::FriendAction::Remove, user),
         ConfirmAction::RegenerateFriendCode => app.client.regenerate_friend_code(),
-        ConfirmAction::Block { user } => app.client.block_user(user),
+        ConfirmAction::Block { user, ref name } => app.client.block_user(user, name),
         ConfirmAction::DeleteScheduled { id } => app
             .client
             .change_scheduled(id, gelabber_client::ScheduledChange::Delete),

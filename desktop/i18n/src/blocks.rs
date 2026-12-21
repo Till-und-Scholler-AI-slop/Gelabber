@@ -1,6 +1,6 @@
 //! Blocking people (#565, web/src/i18n/catalogs/blocks.ts): the button and
-//! its question, the "Blockiert" settings area, a blocked DM's composer and
-//! folded messages on servers.
+//! its question and its toast, the "Blockiert" settings area, a blocked
+//! DM's composer and folded messages on servers.
 
 use crate::{Locale, get, plural};
 
@@ -23,6 +23,14 @@ pub fn confirm_title(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} blockieren?"),
         Locale::En => format!("Block {name}?"),
+    }
+}
+
+/// "{name} blockiert." once a block went through.
+pub fn blocked(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} blockiert."),
+        Locale::En => format!("{name} blocked."),
     }
 }
 
