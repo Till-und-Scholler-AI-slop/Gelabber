@@ -435,13 +435,14 @@ export function themeVariables(theme: ThemeDefinition): Record<string, string> {
     ...Object.fromEntries(
       d.tiles.map((tile, i) => [`--lr-tile-${i + 1}`, tile]),
     ),
-    // A role-coloured name: `-name` is its colour, or `inherit` to keep
-    // the name's own (text, or muted when offline); `-dot` shows the dot
-    // beside it then (GEL-321).
+    // A coloured name (GEL-321, GEL-82): `-name` is the colour where it
+    // reads, `-dot` the dot's display where it does not. Each is `initial`
+    // (unset) otherwise, so a declaration holding both ends of a gradient
+    // drops unless both read, and the name keeps its own colour.
     ...Object.fromEntries(
       Object.entries(d.roleNames).flatMap(([color, hex]) => [
-        [`--lr-role-${color}-name`, hex ?? "inherit"],
-        [`--lr-role-${color}-dot`, hex ? "none" : "inline-block"],
+        [`--lr-role-${color}-name`, hex ?? "initial"],
+        [`--lr-role-${color}-dot`, hex ? "initial" : "inline-block"],
       ]),
     ),
     ...Object.fromEntries(

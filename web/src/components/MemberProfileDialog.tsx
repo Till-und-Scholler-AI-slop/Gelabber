@@ -3,6 +3,7 @@ import { useBlockedIds } from "../blocks/queries.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { NicknameActions } from "../people/NicknameActions.tsx";
+import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -135,6 +136,10 @@ export function MemberProfileDialog({
             id={member.user_id}
             person={person}
             shownName={shown !== person.name ? shown : undefined}
+            nameStyle={nameStyle(
+              { ...person, role_ids: member.role_ids },
+              server,
+            )}
             presence={presence}
           />
           <dl className="member-profile__details">

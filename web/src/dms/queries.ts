@@ -185,7 +185,13 @@ export function applyPeerProfile(
       : dm.members.some((member) => member.id === profile.user_id);
   const named = <T extends { id: string }>(person: T): T =>
     person.id === profile.user_id
-      ? { ...person, name: profile.name, avatar_url: profile.avatar_url }
+      ? {
+          ...person,
+          name: profile.name,
+          avatar_url: profile.avatar_url,
+          name_font: profile.name_font,
+          name_color: profile.name_color,
+        }
       : person;
   const patched = (dm: Conversation): Conversation =>
     dm.kind === "dm"

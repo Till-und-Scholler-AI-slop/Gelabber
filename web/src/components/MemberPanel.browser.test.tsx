@@ -179,8 +179,8 @@ describe("member list roles", () => {
         .element(page.getByRole("button", { name: "Profil von Bob" }))
         .toBeVisible();
       const name = nameOf("Bob");
-      const text = name.querySelector<HTMLElement>(".role-name")!;
-      const dot = name.querySelector<HTMLElement>(".role-name__dot")!;
+      const text = name.querySelector<HTMLElement>(".styled-name__text")!;
+      const dot = name.querySelector<HTMLElement>(".styled-name__dot")!;
       const hex = ROLE_HEX.violet;
       const c = theme.colors;
       const reads = [
@@ -197,7 +197,7 @@ describe("member list roles", () => {
       );
       expect(getComputedStyle(dot).backgroundColor).toBe(rgb(hex));
       // Without roles a name has no colour or dot of its own.
-      expect(nameOf("Ada").querySelector(".role-name")).toBeNull();
+      expect(nameOf("Ada").querySelector(".styled-name__dot")).toBeNull();
     },
   );
 });

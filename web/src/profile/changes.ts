@@ -3,12 +3,21 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 
-import { record, reportMalformed, text, textOrNull } from "../api/shapes.ts";
-import type { AvatarDecoration } from "../auth/types.ts";
+import {
+  absentOr,
+  record,
+  reportMalformed,
+  text,
+  textOrNull,
+} from "../api/shapes.ts";
+import type { AvatarDecoration, NameFont } from "../auth/types.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { applyPeerProfile } from "../dms/queries.ts";
 import { applyAuthorProfile } from "../messages/queries.ts";
+import { nameFont } from "../people/nameStyle.ts";
+import { paletteColor } from "../servers/roles.ts";
 import { applyMemberProfile, serverKeys } from "../servers/queries.ts";
+import type { PaletteColor } from "../servers/types.ts";
 import { profileKeys } from "./queries.ts";
 
 /** The parts of a profile that member rows, authors and DM peers show. */
@@ -20,10 +29,14 @@ export type ProfileChange = {
   status_text: string | null;
   accent_color: string | null;
   avatar_decoration: AvatarDecoration | null;
+  /** Absent from a v0.28 server: none (remove in v0.30). */
+  name_font: NameFont | null;
+  name_color: PaletteColor | null;
 };
 
 /** The profile a frame carries, or `null` (reported once) for a shape this
- * client cannot show. A decoration it does not know shows as none. */
+ * client cannot show. A decoration, font or colour it does not know shows
+ * as none. */
 export function parseProfileChange(raw: unknown): ProfileChange | null {
   if (
     !record(raw) ||
@@ -34,7 +47,9 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
     !textOrNull(raw.avatar_url) ||
     !textOrNull(raw.status_text) ||
     !textOrNull(raw.accent_color) ||
-    !textOrNull(raw.avatar_decoration)
+    !textOrNull(raw.avatar_decoration) ||
+    !absentOr(raw.name_font, textOrNull) ||
+    !absentOr(raw.name_color, textOrNull)
   ) {
     reportMalformed("profile", raw);
     return null;
@@ -49,6 +64,8 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
     avatar_decoration: isDecoration(raw.avatar_decoration)
       ? raw.avatar_decoration
       : null,
+    name_font: nameFont(raw.name_font as string | null | undefined),
+    name_color: paletteColor(raw.name_color as string | null | undefined),
   };
 }
 

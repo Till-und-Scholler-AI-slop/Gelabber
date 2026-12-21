@@ -54,7 +54,7 @@ describe("role colour tokens", () => {
         const dot = vars[`--lr-role-${color}-dot`];
         const reads = surfaces.every((bg) => contrast(hex, bg) >= 4.5);
         expect([name, dot]).toEqual(
-          reads ? [hex, "none"] : ["inherit", "inline-block"],
+          reads ? [hex, "initial"] : ["initial", "inline-block"],
         );
       }
     },
@@ -65,7 +65,7 @@ describe("role colour tokens", () => {
       BUILTIN_THEMES.find((theme) => theme.id === "light"),
     );
     for (const color of Object.keys(ROLE_HEX)) {
-      expect(light[`--lr-role-${color}-name`]).toBe("inherit");
+      expect(light[`--lr-role-${color}-name`]).toBe("initial");
       expect(light[`--lr-role-${color}-dot`]).toBe("inline-block");
     }
   });
@@ -76,7 +76,7 @@ describe("role colour tokens", () => {
     );
     for (const [color, hex] of Object.entries(ROLE_HEX)) {
       expect(dark[`--lr-role-${color}-name`]).toBe(hex);
-      expect(dark[`--lr-role-${color}-dot`]).toBe("none");
+      expect(dark[`--lr-role-${color}-dot`]).toBe("initial");
     }
   });
 
@@ -89,7 +89,7 @@ describe("role colour tokens", () => {
       colors: { ...dark.colors, panel: "#8a8a8a" },
     };
     const vars = themeVariables(custom);
-    expect(vars["--lr-role-blue-name"]).toBe("inherit");
+    expect(vars["--lr-role-blue-name"]).toBe("initial");
     expect(vars["--lr-role-blue-dot"]).toBe("inline-block");
   });
 });

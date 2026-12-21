@@ -32,6 +32,7 @@ import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { auth as authCatalog } from "../i18n/catalogs/auth.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
+import { nameStyle, PLAIN_NAME } from "../people/nameStyle.ts";
 import { can } from "../servers/permissions.ts";
 import { mayModerate } from "../servers/roles.ts";
 import { usePreview } from "../servers/preview.ts";
@@ -634,6 +635,11 @@ export function VoiceRoom({
     return {
       id,
       member,
+      // Colour and font; the role's icon is for messages, the member list
+      // and the card (GEL-82).
+      nameStyle: member
+        ? { ...nameStyle(member, server), icon: null }
+        : PLAIN_NAME,
       self: id === me,
       fallbackName: user?.name ?? t("names.you"),
       fallbackAvatar: id === me ? (user?.avatar_url ?? null) : null,

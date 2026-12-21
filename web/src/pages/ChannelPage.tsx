@@ -18,7 +18,7 @@ import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
 import {
-  AuthorColors,
+  AuthorStyles,
   BanAuthor,
   FlagsToModerators,
   OpenProfile,
@@ -53,6 +53,7 @@ import { useSearchRequest } from "../messages/searchRequest.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { ModeratesHere } from "../messages/spoilers.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
+import { nameStyle } from "../people/nameStyle.ts";
 import { channelTag, chatHash } from "../servers/overview.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
@@ -60,12 +61,7 @@ import { useLastChannel } from "../servers/lastChannel.ts";
 import { usePreview } from "../servers/preview.ts";
 import { can, mayPin } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
-import {
-  membersWhoSee,
-  nameColor,
-  onlyRolesNote,
-  talksIn,
-} from "../servers/roles.ts";
+import { membersWhoSee, onlyRolesNote, talksIn } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
@@ -368,19 +364,13 @@ function TextChat({
       }}
     />
   );
-  // Author names take their highest role's colour (GEL-321).
-  const authorColors = useMemo(
-    () =>
-      new Map(
-        server.members.flatMap((m) => {
-          const color = nameColor(m, server);
-          return color ? [[m.user_id, color] as const] : [];
-        }),
-      ),
+  // Author names take their style here (GEL-321, GEL-82).
+  const authorStyles = useMemo(
+    () => new Map(server.members.map((m) => [m.user_id, nameStyle(m, server)])),
     [server],
   );
   return (
-    <AuthorColors.Provider value={authorColors}>
+    <AuthorStyles.Provider value={authorStyles}>
       <FlagsToModerators.Provider value={true}>
         <BanAuthor.Provider
           value={can(server, "moderate_members") ? setBanning : null}
@@ -461,7 +451,7 @@ function TextChat({
           onClose={() => setProfile(null)}
         />
       ) : null}
-    </AuthorColors.Provider>
+    </AuthorStyles.Provider>
   );
 }
 

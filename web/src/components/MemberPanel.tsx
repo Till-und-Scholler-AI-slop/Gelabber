@@ -13,12 +13,7 @@ import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
-import {
-  accessOf,
-  membersWhoSee,
-  nameColor,
-  roleListSummary,
-} from "../servers/roles.ts";
+import { accessOf, membersWhoSee, roleListSummary } from "../servers/roles.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
@@ -47,7 +42,7 @@ import {
 import { toggleMemberPanel, useMemberPanelHidden } from "./memberPanelState.ts";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
-import { RoleName } from "./RoleDot.tsx";
+import { StyledName } from "./StyledName.tsx";
 import {
   LIST_ROW,
   listStop,
@@ -60,6 +55,7 @@ import { useFittedWidths } from "./sidebarWidths.ts";
 import { memberListShown } from "./sidebarLayout.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
+import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 
@@ -430,6 +426,8 @@ function MemberRow({
           status_text: meUser.status_text,
           accent_color: meUser.accent_color,
           avatar_decoration: meUser.avatar_decoration,
+          name_font: meUser.name_font,
+          name_color: meUser.name_color,
         }
       : listed;
   // As the viewer sees them here (GEL-313, GEL-91).
@@ -475,7 +473,11 @@ function MemberRow({
         />
         <span className="member-description">
           <strong>
-            <RoleName color={nameColor(member, server)}>{name}</RoleName>
+            <StyledName
+              style={nameStyle(member, server, { offline: presence === "x" })}
+            >
+              {name}
+            </StyledName>
             {owner && (
               <span className="member-owner" title={tr("owner")}>
                 <CrownIcon size={14} />

@@ -7,6 +7,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
+import { nameStyle, type NameStyle } from "../people/nameStyle.ts";
 import { copyText } from "../servers/clipboard.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -14,6 +15,7 @@ import { AvatarFrame } from "./AvatarFrame.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { accentStyle, bannerOf } from "./profileStyle.ts";
+import { StyledName } from "./StyledName.tsx";
 import { notify } from "./toasts.ts";
 import { CopyIconButton } from "./ui/CopyButton.tsx";
 import "./profileCard.css";
@@ -38,6 +40,7 @@ export function ProfileCardView({
   id,
   person,
   shownName,
+  nameStyle: style = nameStyle(person),
   presence,
   preview = false,
   children,
@@ -49,6 +52,9 @@ export function ProfileCardView({
    * viewer's nickname for them (GEL-313) or, in a server, theirs there
    * (GEL-91). The title, with the account's name beneath it. */
   shownName?: string | undefined;
+  /** How the name is drawn where it is not by their own style: in a
+   * server, by their roles there (GEL-82). */
+  nameStyle?: NameStyle;
   /** Of a form not saved yet: nothing to copy. */
   preview?: boolean;
   presence?: PresenceStatus | undefined;
@@ -133,7 +139,9 @@ export function ProfileCardView({
       ) : null}
       <div className="profile-card__body">
         <div className="profile-card__identity">
-          <h3>{shownName ?? person.name}</h3>
+          <h3>
+            <StyledName style={style}>{shownName ?? person.name}</StyledName>
+          </h3>
           {shownName !== undefined ? (
             <p className="profile-card__account-name">{person.name}</p>
           ) : null}

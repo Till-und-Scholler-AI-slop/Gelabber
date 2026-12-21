@@ -188,6 +188,7 @@ const server = {
     "create_invites",
   ],
   members: [],
+  roles: [],
   channels: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */
@@ -474,7 +475,9 @@ describe("active media UI", () => {
       <VoiceRoom server={server} channelId="stage" channelName="Wohnzimmer" />,
     );
     expect(
-      html.match(/Rafi<span class="voice-room-self"> \(du\)<\/span>/g),
+      html.match(
+        /Rafi<\/span><\/span><span class="voice-room-self"> \(du\)<\/span>/g,
+      ),
     ).toHaveLength(1);
     expect(html).toContain("Taub");
     expect(html).not.toContain("Du bist noch nicht verbunden");

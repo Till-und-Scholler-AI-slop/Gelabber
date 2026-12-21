@@ -109,7 +109,9 @@ describe("DM peer profile dialog", () => {
   it("opens with the peer's known name and presence", () => {
     const html = render();
     expect(html).toContain("Profil von Bob");
-    expect(html).toContain("<h3>Bob</h3>");
+    expect(html).toContain(
+      '<h3><span class="styled-name"><span class="styled-name__text">Bob</span></span></h3>',
+    );
     expect(html).toContain("Abwesend");
     expect(html).not.toContain("Über mich");
   });
@@ -181,7 +183,9 @@ describe("DM peer profile dialog", () => {
     expect(actions(dialog).at(-1)).toBe("Schließen");
     expect(actions(column)).toEqual(actions(dialog).slice(0, -1));
     for (const html of [dialog, column]) {
-      expect(html).toContain("<h3>Bob</h3>");
+      expect(html).toContain(
+        '<h3><span class="styled-name"><span class="styled-name__text">Bob</span></span></h3>',
+      );
       expect(html).toContain("Abwesend");
       expect(html).toContain("Baut Brücken.");
     }

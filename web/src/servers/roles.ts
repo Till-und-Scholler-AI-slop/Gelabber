@@ -22,6 +22,7 @@ import type {
   RoleColor,
   ServerDetail,
   ServerRole,
+  UpdateRoleInput,
 } from "./types.ts";
 
 /** The twelve palette colours, in the order "Neue Rolle" hands them out. */
@@ -50,10 +51,12 @@ function inPalette(color: string): color is PaletteColor {
   return PALETTE.has(color);
 }
 
-/** The colour a role shows, or `null` for "none" (and for a colour a newer
- * server knows and this client does not). */
-export function paletteColor(color: RoleColor): PaletteColor | null {
-  return inPalette(color) ? color : null;
+/** The colour a role or a name shows, or `null` for "none", for none at
+ * all, and for a colour a newer server knows and this client does not. */
+export function paletteColor(
+  color: string | null | undefined,
+): PaletteColor | null {
+  return color && inPalette(color) ? color : null;
 }
 
 /** Custom roles of a server and the role ids of a member. */
@@ -84,25 +87,11 @@ export function roleCounts(server: Pick<ServerDetail, "members" | "roles">): {
 
 /** The member's custom roles, in position order. Unknown ids are skipped. */
 export function rolesOf(
-  member: Pick<Member, "role_ids">,
+  member: { role_ids: readonly string[] },
   server: Roles,
 ): ServerRole[] {
   const held = new Set(member.role_ids);
   return server.roles.filter((role) => held.has(role.id)).sort(byPosition);
-}
-
-/** The colour the member's name takes (GEL-321): that of their highest
- * custom role with a colour, so a role without one ("none") is passed
- * over (GEL-323). `null`: the name keeps the text colour. */
-export function nameColor(
-  member: Pick<Member, "role_ids">,
-  server: Roles,
-): PaletteColor | null {
-  for (const role of rolesOf(member, server)) {
-    const color = paletteColor(role.color);
-    if (color) return color;
-  }
-  return null;
 }
 
 /** The role the member is listed under while online (GEL-321): their
@@ -440,6 +429,52 @@ export function roleColorVar(color: PaletteColor): string {
 
 /** The owner's row in the roles editor; "Alle Mitglieder" is `BASE_ROLE`. */
 export const OWNER_ROLE = "owner";
+
+/** A change of a role's look (GEL-82) as `PATCH /api/roles/{id}` takes it:
+ * `""` clears the second colour or the icon. */
+export type LookPatch = Pick<UpdateRoleInput, "color" | "color2" | "icon">;
+
+function lookOf(role: ServerRole): Required<LookPatch> {
+  return {
+    color: role.color,
+    color2: paletteColor(role.color2) ?? "",
+    icon: role.icon ?? "",
+  };
+}
+
+/** Whether `patch` would leave the role's look as it is. */
+export function sameLook(role: ServerRole, patch: LookPatch): boolean {
+  const now = lookOf(role);
+  return (Object.keys(patch) as (keyof LookPatch)[]).every(
+    (field) => patch[field] === now[field],
+  );
+}
+
+/** What undoes `patch`: the fields it changes, as `role` had them. */
+export function lookBefore(role: ServerRole, patch: LookPatch): LookPatch {
+  const before = lookOf(role);
+  return Object.fromEntries(
+    (Object.keys(patch) as (keyof LookPatch)[]).map((field) => [
+      field,
+      before[field],
+    ]),
+  );
+}
+
+/** A new first colour. A gradient it would break (no colour at all, or
+ * the same as the second) goes with it: the role turns "Einfarbig". */
+export function recolored(role: ServerRole, color: RoleColor): LookPatch {
+  const color2 = paletteColor(role.color2);
+  return color2 && (color === "none" || color === color2)
+    ? { color, color2: "" }
+    : { color };
+}
+
+/** The second colour "Verlauf" starts with: the palette's next one. */
+export function secondColor(color: PaletteColor): PaletteColor {
+  const next = (PALETTE_COLORS.indexOf(color) + 1) % PALETTE_COLORS.length;
+  return PALETTE_COLORS[next] ?? "amber";
+}
 
 /** The role the editor opens on: the first custom role, else "Alle
  * Mitglieder". */

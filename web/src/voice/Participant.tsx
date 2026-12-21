@@ -16,6 +16,8 @@ import {
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import type { Member } from "../servers/types.ts";
+import type { NameStyle } from "../people/nameStyle.ts";
+import { StyledName } from "../components/StyledName.tsx";
 import { VoiceStateIcons } from "../components/VoiceStateIcons.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { EyeIcon, LiveIcon, MoreIcon } from "../components/Icons.tsx";
@@ -59,6 +61,7 @@ export type CameraTile = {
 export function Participant({
   id,
   member,
+  nameStyle,
   self,
   fallbackName,
   fallbackAvatar,
@@ -86,6 +89,8 @@ export function Participant({
 }: {
   id: string;
   member: Member | undefined;
+  /** How their name is drawn here (GEL-82). */
+  nameStyle: NameStyle;
   self: boolean;
   fallbackName: string;
   fallbackAvatar: string | null;
@@ -253,7 +258,7 @@ export function Participant({
             disabled={!member}
             onClick={profile}
           >
-            {name}
+            <StyledName style={nameStyle}>{name}</StyledName>
             {self ? (
               <span className="voice-room-self"> {t("participant.self")}</span>
             ) : null}

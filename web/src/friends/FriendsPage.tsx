@@ -46,6 +46,8 @@ import {
 import { useVoice } from "../voice/session.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
 import { currentCall } from "../voice/watchLive.ts";
+import { StyledName } from "../components/StyledName.tsx";
+import { nameStyle } from "../people/nameStyle.ts";
 import { ActiveCalls } from "./ActiveCalls.tsx";
 import { friendLinkPath, type FriendCode } from "./code.ts";
 import { FriendCodeCard } from "./FriendCodeCard.tsx";
@@ -359,7 +361,7 @@ function PersonName({
 }) {
   return (
     <span className="friend-row__name">
-      <span>{user.name}</span>
+      <StyledName style={nameStyle(user)}>{user.name}</StyledName>
       <span className="friend-row__detail">
         @{user.username}
         {children}

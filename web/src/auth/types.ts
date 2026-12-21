@@ -1,6 +1,20 @@
 import type { Locale } from "../i18n/locale.ts";
+import type { PaletteColor } from "../servers/types.ts";
 
 export type AvatarDecoration = "ring" | "glow" | "rainbow" | "stars";
+
+/** How a person's name is set (GEL-82): Inter italic, weight 800 or 300.
+ * None keeps the place's own face. */
+export type NameFont = "italic" | "bold" | "light";
+
+/** A person's own name style (GEL-82). Absent from a v0.28 server: none
+ * (remove in v0.30). */
+export type PersonNameStyle = {
+  name_font?: NameFont | null;
+  /** Drawn where no role colours the name: outside servers, and on a
+   * server where none of their roles has a colour. */
+  name_color?: PaletteColor | null;
+};
 
 /**
  * Optional profile card fields (`ProfileCard` in `backend/api/src/auth/user.rs`).
@@ -17,7 +31,7 @@ export type ProfileCard = {
   /** An uploaded banner (`/api/banners/…`). */
   banner_url?: string | null;
   avatar_decoration?: AvatarDecoration | null;
-};
+} & PersonNameStyle;
 
 export type User = ProfileCard & {
   id: string;
@@ -100,6 +114,8 @@ export type ProfilePatch = {
   /** Only `""` (remove) or the current upload. */
   banner_url?: string;
   avatar_decoration?: AvatarDecoration | "";
+  name_font?: NameFont | "";
+  name_color?: PaletteColor | "";
 };
 
 /** A sign-in provider the instance offers (`GET /api/auth/providers`). */
