@@ -1,7 +1,7 @@
 use crate::api::READ_RESTORE_MAX;
 use crate::gateway::FocusClaim;
 use crate::models::{ClientFrame, PresenceMode, ReadPosition, ReadState, ReadTarget};
-use crate::store::{Notice, OpState, State, Undo};
+use crate::store::{Notice, OpState, State, Undo, profile_op};
 use crate::{Client, presence};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -207,12 +207,13 @@ impl Client {
         });
     }
 
-    /// `GET /api/users/{id}`. Op key `profile:{user}`; one read at a time.
+    /// `GET /api/users/{id}`, inside `server` with what they show there
+    /// (GEL-94). Op key [`profile_op`]; one read at a time.
     /// The held profile shows until the answer. An answer from before a
     /// change ([`Self::reread_profile`]) is read again instead of shown. A
     /// profile that cannot be read goes: its owner may have limited it.
-    pub fn load_profile(&self, user: Uuid) {
-        let op = format!("profile:{user}");
+    pub fn load_profile(&self, user: Uuid, server: Option<Uuid>) {
+        let (of, op) = ((user, server), profile_op(user, server));
         let epoch = self.write(|s| {
             if matches!(s.op(&op), Some(OpState::Pending)) {
                 return None;
@@ -225,18 +226,18 @@ impl Client {
         self.spawn(async move {
             loop {
                 if this
-                    .write_in(epoch, |s| s.profiles_outdated.remove(&user))
+                    .write_in(epoch, |s| s.profiles_outdated.remove(&of))
                     .is_none()
                 {
                     return;
                 }
-                match this.http().user_profile(user).await {
+                match this.http().user_profile(user, server).await {
                     Ok(profile) => {
                         let current = this.write_in(epoch, |s| {
-                            if s.profiles_outdated.contains(&user) {
+                            if s.profiles_outdated.contains(&of) {
                                 return false;
                             }
-                            s.profiles.insert(user, profile);
+                            s.profiles.insert(of, profile);
                             s.ops.insert(op.clone(), OpState::Done);
                             true
                         });
@@ -245,7 +246,7 @@ impl Client {
                         }
                     }
                     Err(error) => {
-                        if this.write_in(epoch, |s| s.profiles.remove(&user)).is_some() {
+                        if this.write_in(epoch, |s| s.profiles.remove(&of)).is_some() {
                             this.fail_op(&op, error);
                         }
                         return;
@@ -255,19 +256,23 @@ impl Client {
         });
     }
 
-    /// Reads a loaded or loading profile again after a change to it.
+    /// Reads `user`'s loaded or loading profiles again after a change to
+    /// them.
     pub(crate) fn reread_profile(&self, user: Uuid) {
-        let op = format!("profile:{user}");
-        let held = self.write(|s| {
-            let held =
-                s.profiles.contains_key(&user) || matches!(s.op(&op), Some(OpState::Pending));
-            if held {
-                s.profiles_outdated.insert(user);
-            }
+        let held: Vec<Option<Uuid>> = self.write(|s| {
+            let held: Vec<_> = std::iter::once(None)
+                .chain(s.server_details.keys().copied().map(Some))
+                .filter(|server| {
+                    s.profiles.contains_key(&(user, *server))
+                        || matches!(s.op(&profile_op(user, *server)), Some(OpState::Pending))
+                })
+                .collect();
+            s.profiles_outdated
+                .extend(held.iter().map(|server| (user, *server)));
             held
         });
-        if held {
-            self.load_profile(user);
+        for server in held {
+            self.load_profile(user, server);
         }
     }
 

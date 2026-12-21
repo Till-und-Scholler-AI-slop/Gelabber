@@ -1858,7 +1858,16 @@ pub fn show_lightbox(
     slot: &mut Option<Lightbox>,
 ) -> Option<Sender> {
     let view = slot.as_mut()?;
-    let action = lightbox(ctx, app.images, view)?;
+    // The sender's picture where they sent it (GEL-94).
+    let picture = view.from.as_ref().and_then(|from| {
+        app.client.with_state(|s| {
+            let server = s.channel(from.channel).and_then(|c| c.server_id);
+            s.shown(server, from.author, &from.name, from.avatar.as_deref())
+                .avatar_url
+                .map(str::to_owned)
+        })
+    });
+    let action = lightbox(ctx, app.images, view, picture.as_deref())?;
     let Some(shown) = view.current() else {
         *slot = None;
         return None;
@@ -1897,7 +1906,12 @@ pub fn show_lightbox(
 /// buttons at the sides) step through the message's pictures, the wheel zooms
 /// at the pointer, a click toggles the actual size and a drag moves a zoomed
 /// picture. The 800 thumbnail stands in until the original has loaded.
-fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option<ViewerAction> {
+fn lightbox(
+    ctx: &egui::Context,
+    images: &Images,
+    view: &mut Lightbox,
+    picture: Option<&str>,
+) -> Option<ViewerAction> {
     let screen = ctx.content_rect();
     let mut action = ctx
         .input(|i| i.key_pressed(egui::Key::Escape))
@@ -2134,8 +2148,8 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
         if let Some(from) = &view.from {
             let avatar =
                 Rect::from_center_size(pos2(left_edge + 18.0, bar.center().y), Vec2::splat(36.0));
-            let url = from.avatar.as_deref();
-            super::row::paint_avatar(ui, images, avatar, Some(from.author), &from.name, url, 14.0);
+            let author = Some(from.author);
+            super::row::paint_avatar(ui, images, avatar, author, &from.name, picture, 14.0);
             left_edge = avatar.right() + 8.0;
             let width = title_right - left_edge;
             let small = TextStyle::new(12.0, 400.0, 1.35);
@@ -3971,7 +3985,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                lightbox(ui.ctx(), &images, &mut view);
+                lightbox(ui.ctx(), &images, &mut view, None);
             });
             output.textures_delta.clear();
             let mut painted = output.shapes.into_iter().filter_map(|s| match s.shape {

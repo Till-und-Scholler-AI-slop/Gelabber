@@ -65,12 +65,12 @@ impl Member {
         }
     }
 
-    /// A member by the name everyone in the server sees (GEL-91), which a
-    /// draft and its mentions show.
+    /// A member by the name (GEL-91) and the picture (GEL-94) everyone in
+    /// the server sees; a draft and its mentions show the name.
     pub fn of_server(member: &gelabber_client::Member) -> Self {
         let face = Face {
             username: Some(member.username.clone()),
-            avatar: member.avatar_url.clone(),
+            avatar: member.server_avatar().map(str::to_owned),
             nickname: None,
             account: member.nickname.is_some().then(|| member.name.clone()),
         };

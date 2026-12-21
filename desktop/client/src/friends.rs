@@ -2,6 +2,8 @@
 //! queries.ts). Every change on any device arrives as an account frame:
 //! `fr` reloads the friend list, `mr` the incoming message requests.
 
+use std::collections::HashSet;
+
 use uuid::Uuid;
 
 use crate::Client;
@@ -43,7 +45,8 @@ impl Client {
         self.run("friends", async move { http.friends().await }, |s, list| {
             s.friends = Some(list)
         });
-        let loaded: Vec<Uuid> = self.with_state(|s| s.profiles.keys().copied().collect());
+        let loaded: HashSet<Uuid> =
+            self.with_state(|s| s.profiles.keys().map(|(user, _)| *user).collect());
         for user in loaded {
             self.reread_profile(user);
         }

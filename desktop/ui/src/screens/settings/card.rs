@@ -11,10 +11,11 @@ use gelabber_i18n::{auth, common, settings as texts};
 use uuid::Uuid;
 
 use super::badges;
+use super::bio::{BioField, BioState};
 use super::card_style;
 use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
-    avatar_field_after_removal, is_uploaded_avatar, uploaded, validate_avatar_url,
+    avatar_field_after_removal, is_uploaded_avatar, is_uploaded_banner, validate_avatar_url,
 };
 use super::recent_avatars::{self, Pick};
 use super::{adopt_user, op_pending, settled};
@@ -24,9 +25,6 @@ use crate::images::{ImageState, Images};
 use crate::rules::{Failure, FormErrors, field_message, validate_name};
 use crate::screens::auth::form_error;
 use crate::screens::chat::content::{self, ContentAction, Laid};
-use crate::screens::chat::emoji::{self, PickerEvent};
-use crate::screens::chat::emoji_usage;
-use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::shell::status_editor::{StatusDraft, StatusEditor};
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
@@ -97,6 +95,9 @@ pub struct CardPerson {
     /// for them (GEL-313), inside a server their nickname there (GEL-91).
     /// The card's title, with the account's name beneath it.
     pub nickname: Option<String>,
+    /// The card shows values they set for the server it is open in
+    /// (GEL-94), and says so.
+    pub server_profile: bool,
     /// How the title is drawn (GEL-82): inside a server with the member's
     /// roles, else the person's own style.
     pub name_style: gelabber_client::NameStyle,
@@ -322,7 +323,7 @@ impl LaidCard<'_> {
         let texture = person
             .banner_url
             .as_deref()
-            .filter(|u| uploaded(u.trim(), "/api/banners/"))
+            .filter(|u| is_uploaded_banner(u.trim()))
             .and_then(|u| match images.get(ui.ctx(), u.trim()) {
                 ImageState::Ready(t) => Some(t),
                 _ => None,
@@ -377,6 +378,17 @@ impl LaidCard<'_> {
             person.accent_color.as_deref(),
         );
         framed(ui, av, around, surface.background, || avatar.paint(ui, av));
+        if person.server_profile {
+            // Beside the picture, under the banner (`.profile-card__server`).
+            let label = gelabber_i18n::members::card_server_profile();
+            let right = pos2(rect.right() - 1.0 - 18.0, rect.top() + 1.0 + 108.0);
+            let area = Rect::from_min_max(pos2(disc.right(), right.y), right + vec2(0.0, 20.0));
+            let layout = egui::Layout::right_to_left(egui::Align::Min);
+            controls::place(ui, UiBuilder::new().max_rect(area).layout(layout), |ui| {
+                let badge = ui.add(crate::widgets::Badge::new(label));
+                crate::widgets::announce(&badge, egui::Role::Label, label);
+            });
+        }
         let x = rect.left() + 1.0 + 18.0;
         let mut y = rect.top() + 1.0 + 96.0 + 46.0;
         let username = username.map(|line| line.translate(vec2(x, y)));
@@ -562,28 +574,18 @@ impl Form {
 
     fn validate(&self, bio_max: usize) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
-        let text = |raw: &str, max: usize, multiline: bool| -> Option<&'static str> {
-            let v = raw.replace("\r\n", "\n");
-            let v = v.trim();
-            if v.is_empty() {
-                return None;
-            }
-            if v.chars().count() > max {
-                return Some("too_long");
-            }
-            v.chars()
-                .any(|c| !(multiline && c == '\n') && is_control(c))
-                .then_some("invalid")
-        };
         for (field, code) in [
             ("name", validate_name(&self.name)),
             ("username", username::validate(&self.username)),
             ("avatar_url", validate_avatar_url(&self.avatar_url)),
-            ("bio", text(&self.bio, bio_max, true)),
-            ("pronouns", text(&self.pronouns, PRONOUNS_MAX, false)),
+            ("bio", validate_text(&self.bio, bio_max, true)),
+            (
+                "pronouns",
+                validate_text(&self.pronouns, PRONOUNS_MAX, false),
+            ),
             (
                 "status_text",
-                text(&self.status.text, STATUS_TEXT_MAX, false),
+                validate_text(&self.status.text, STATUS_TEXT_MAX, false),
             ),
             ("accent_color", color_code(&self.accent_color)),
             ("banner_color", color_code(&self.banner_color)),
@@ -599,7 +601,7 @@ impl Form {
 /// What the server that named `version` takes in "Über mich": a v0.28
 /// server 190 characters (remove in v0.30), any other or one that named
 /// none [`BIO_MAX`].
-fn bio_max(version: Option<&str>) -> usize {
+pub(crate) fn bio_max(version: Option<&str>) -> usize {
     use gelabber_client::version::at_least;
     match version {
         Some(v) if at_least(v, 0, 28) && !at_least(v, 0, 29) => BIO_MAX_V028,
@@ -617,6 +619,22 @@ fn animated_avatars(version: Option<&str>) -> bool {
 fn color_code(raw: &str) -> Option<&'static str> {
     let v = raw.trim();
     (!v.is_empty() && safe_color(Some(v)).is_none()).then_some("invalid")
+}
+
+/// `validateText`: why the server would refuse a text of a profile; an
+/// empty one is none.
+pub(crate) fn validate_text(raw: &str, max: usize, multiline: bool) -> Option<&'static str> {
+    let v = raw.replace("\r\n", "\n");
+    let v = v.trim();
+    if v.is_empty() {
+        return None;
+    }
+    if v.chars().count() > max {
+        return Some("too_long");
+    }
+    v.chars()
+        .any(|c| !(multiline && c == '\n') && is_control(c))
+        .then_some("invalid")
 }
 
 fn is_control(c: char) -> bool {
@@ -694,10 +712,7 @@ pub struct CardState {
     /// The spoilers of the preview's "About me" clicked open; a change to
     /// the text hides them again.
     revealed: HashSet<usize>,
-    /// The emoji picker of "Über mich".
-    emoji: Option<emoji::PickerState>,
-    /// "Über mich" takes the keyboard back when it is drawn next.
-    focus_bio: bool,
+    bio: BioState,
     /// The link field as typed 400 ms ago, for the previews.
     settled_url: Option<String>,
     typed_at: f64,
@@ -849,7 +864,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .unwrap_or_default();
     // Whether an operator shows their badge only their profile says.
     if app.session.operator() && !std::mem::replace(&mut s.profile_requested, true) {
-        app.client.load_profile(user.id);
+        app.client.load_profile(user.id, None);
     }
     let saved_form = Form::of(&user);
     if let Some(loaded) = &s.loaded {
@@ -1292,69 +1307,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         }
         save_clicked |= status.submitted;
         ui.add_space(20.0);
-        controls::paint(ui, ui.cursor().min, texts::card_bio(), text::UI, c.text);
-        ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
-        let len = form.bio.replace("\r\n", "\n").trim().chars().count();
-        let invalid = s.errors.field("bio").is_some() || len > bio_max;
-        let field = crate::widgets::field::field_id("bio");
-        let mut changed =
-            controls::textarea(ui, "bio", texts::card_bio(), &mut form.bio, 100.0, invalid)
-                .changed();
-        // After the field: a click elsewhere just took its focus away.
-        if std::mem::take(&mut s.focus_bio) {
-            ui.memory_mut(|m| m.request_focus(field));
+        let changed = BioField {
+            id: "bio",
+            user: user.id,
+            placeholder: None,
+            max: bio_max,
+            error: s.errors.field("bio"),
         }
-        if let Some(e) = s.errors.field("bio") {
-            ui.add_space(6.0);
-            controls::paragraph(ui, e, text::META, c.danger, form_w);
-        }
-        ui.add_space(6.0);
-        // The count, and at the row's end the emoji button (GEL-87).
-        let row = Rect::from_min_size(ui.cursor().min, vec2(form_w, control::SM));
-        controls::paint(
-            ui,
-            pos2(row.left(), row.center().y - text::META.line_px() / 2.0),
-            &texts::card_bio_count(len, bio_max),
-            text::META,
-            if len > bio_max { c.danger } else { c.muted },
-        );
-        let label = gelabber_i18n::chat::composer_insert_emoji();
-        let button = IconButton::new(Icon::Smile, label)
-            .size(control::SM)
-            .icon_size(18.0)
-            .at(Rect::from_min_size(
-                pos2(row.right() - control::SM, row.top()),
-                vec2(control::SM, control::SM),
-            ));
-        if ui.add(button).clicked() {
-            s.emoji = Some(Default::default());
-        }
-        ui.advance_cursor_after_rect(row);
-        // Standard emoji only: a profile belongs to no server.
-        if let Some(picker) = &mut s.emoji {
-            let own = OwnEmoji {
-                list: &[],
-                images: app.images,
-            };
-            let ctx = ui.ctx().clone();
-            match emoji::show(&ctx, "bio", label, user.id, own, &[], picker) {
-                Some(PickerEvent::Picked { emoji, keep_open }) => {
-                    emoji_usage::record(&ctx, user.id, &emoji, emoji_usage::Use::Insert);
-                    insert_at_caret(&ctx, field, &mut form.bio, &emoji);
-                    changed = true;
-                    // With Shift the picker stays for the next one.
-                    if !keep_open {
-                        s.emoji = None;
-                        s.focus_bio = true;
-                    }
-                }
-                Some(PickerEvent::Closed) => {
-                    s.emoji = None;
-                    s.focus_bio = true;
-                }
-                None => {}
-            }
-        }
+        .show(ui, app.images, &mut s.bio, &mut form.bio);
         if changed {
             s.saved = false;
             s.errors.clear_field("bio");
@@ -1464,12 +1424,13 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         style: form.card.clone(),
         deactivated: false,
         nickname: None,
+        server_profile: false,
         name_style: gelabber_client::NameStyle::personal(&form.style),
         badges: BadgeFacts {
             created_at: Some(user.created_at),
             operator: app.client.with_state(|st| {
                 st.profiles
-                    .get(&user.id)
+                    .get(&(user.id, None))
                     .is_some_and(|p| p.operator == Some(true))
             }),
             ..BadgeFacts::default()
@@ -1645,26 +1606,6 @@ fn name_style_fields(ui: &mut Ui, style: &mut gelabber_client::PersonStyle, name
     let said = format!("{}: {name}", texts::card_name_preview());
     crate::widgets::announce(&response, egui::Role::Label, &said);
     changed
-}
-
-/// Puts `emoji` into `text`, the field `field`'s, in place of what the
-/// field last had selected, or at its caret (its end if it had none); the
-/// caret goes behind it.
-fn insert_at_caret(ctx: &egui::Context, field: Id, text: &mut String, emoji: &str) {
-    let mut state = egui::text_edit::TextEditState::load(ctx, field).unwrap_or_default();
-    let end = text.chars().count();
-    let (from, to) = state.cursor.char_range().map_or((end, end), |range| {
-        let [a, b] = [range.primary.index, range.secondary.index].map(usize::from);
-        (a.min(b).min(end), a.max(b).min(end))
-    });
-    let byte = |at: usize| text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
-    let range = byte(from)..byte(to);
-    text.replace_range(range, emoji);
-    let after = egui::text::CCursor::new(from + emoji.chars().count());
-    state
-        .cursor
-        .set_char_range(Some(egui::text::CCursorRange::one(after)));
-    state.store(ctx, field);
 }
 
 /// `ColorField`: label, a 48×36 swatch that opens a picker, the value or

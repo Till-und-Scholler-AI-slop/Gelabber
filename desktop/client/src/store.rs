@@ -47,6 +47,17 @@ use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
 
+/// Whose profile, and the server it was read for (GEL-94).
+pub type ProfileOf = (Uuid, Option<Uuid>);
+
+/// The op key of reading a profile.
+pub fn profile_op(user: Uuid, server: Option<Uuid>) -> String {
+    match server {
+        Some(server) => format!("profile:{user}:{server}"),
+        None => format!("profile:{user}"),
+    }
+}
+
 /// Someone typing in a conversation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typist {
@@ -505,9 +516,9 @@ pub struct State {
     /// The account's favourite GIFs; `None` until read, and from a server
     /// that keeps none.
     pub gif_favourites: Option<GifFavourites>,
-    pub profiles: HashMap<Uuid, PublicProfile>,
+    pub profiles: HashMap<ProfileOf, PublicProfile>,
     /// Whose profile changed after its last read began.
-    pub(crate) profiles_outdated: HashSet<Uuid>,
+    pub(crate) profiles_outdated: HashSet<ProfileOf>,
     /// server (or DM id) → user → status; absent = offline.
     pub presence: HashMap<Uuid, HashMap<Uuid, PresenceStatus>>,
     /// channel → user → their typing.
@@ -1186,12 +1197,14 @@ impl State {
                     detail.channels.retain(|c| c.id != channel);
                 }
             }
-            // A profile change, or a nickname set, cleared or reset in this
-            // server (GEL-91): the frame names the nickname it has now.
+            // A profile change, or the nickname (GEL-91) or the picture
+            // (GEL-94) changed in this server: the frame names both as they
+            // are now.
             (None, EventKind::E) if event.kind() == Some("m") => {
                 if let Some(profile) = event.profile() {
                     self.apply_profile(&profile);
-                    self.set_server_nickname(event.s, profile.user_id, event.member_nickname());
+                    let (nickname, avatar_url) = event.member_look();
+                    self.set_server_look(event.s, profile.user_id, nickname, avatar_url);
                 }
             }
             // Ownership moved: the list entry and the detail name the new
@@ -1316,7 +1329,8 @@ impl State {
                 }
             }
         }
-        if let Some(card) = self.profiles.get_mut(&user) {
+        let cards = self.profiles.iter_mut().filter(|((id, _), _)| *id == user);
+        for (_, card) in cards {
             card.name.clone_from(&profile.name);
             card.username.clone_from(&profile.username);
             card.avatar_url.clone_from(&profile.avatar_url);

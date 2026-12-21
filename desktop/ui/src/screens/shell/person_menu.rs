@@ -320,6 +320,7 @@ pub fn run(ctx: &Egui, app: &mut AppCtx, person: &Person, act: Act) {
             overlays::report::Target::Account {
                 id: user,
                 name: name.to_owned(),
+                server: person.server,
             },
         ),
         Act::Timeout | Act::Kick | Act::Ban => {

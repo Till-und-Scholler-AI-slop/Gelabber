@@ -223,7 +223,7 @@ pub fn show(
                 stays: owner || previewing,
                 // A v0.28 server keeps no nickname per server (remove in
                 // v0.30), and a preview changes nothing of the account.
-                profile: app.client.keeps_server_nicknames() && !previewing,
+                profile: app.client.keeps_server_profiles() && !previewing,
                 // Everyone but the owner (GEL-136).
                 reports: !owner && !previewing,
                 // `manage_server` or `moderate_members` (GEL-157).
@@ -1574,7 +1574,7 @@ fn server_menu(
                 PAUSE => {
                     super::overlays::ask(ui.ctx(), super::overlays::Question::pause_joins(server))
                 }
-                PROFILE => super::server_profile::open(ui.ctx(), app, server),
+                PROFILE => super::server_profile::open(ui.ctx(), server),
                 REPORT => super::overlays::open_report(
                     ui.ctx(),
                     super::overlays::report::Target::Server {

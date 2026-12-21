@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
 use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
-use gelabber_i18n::{auth, chat, polls, server_settings};
+use gelabber_i18n::{auth, chat, polls, server_settings, servers};
 
 use crate::screens::chat::time::format_clock;
 
@@ -210,6 +210,10 @@ pub fn field_message(field: &str, code: &str) -> String {
         // The code of a device waiting for approval (GEL-266).
         ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
         ("device_code", _) => return auth::field_error_device_code_invalid().into(),
+        // The nickname in a server (GEL-91).
+        ("nickname", "too_long") => return servers::server_profile_too_long().into(),
+        ("nickname", "reserved") => return servers::server_profile_reserved().into(),
+        ("nickname", _) => return servers::server_profile_invalid().into(),
         // When a scheduled message goes out (GEL-96).
         ("send_at", "too_soon") => return chat::schedule_too_soon().into(),
         ("send_at", "too_late") => return chat::schedule_too_late().into(),
@@ -324,6 +328,7 @@ pub fn error_message(code: &str) -> &'static str {
         "join_requests_full" => auth::error_join_requests_full(),
         "already_member" => auth::error_already_member(),
         "name_blocked" => auth::error_name_blocked(),
+        "timed_out" => auth::error_timed_out(),
         "too_many_mentions" => auth::error_too_many_mentions_plain(),
         "dm_not_allowed" => auth::error_dm_not_allowed(),
         "message_request_pending" => auth::error_message_request_pending(),

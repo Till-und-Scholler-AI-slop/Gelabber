@@ -2061,7 +2061,8 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(
         serde_json::to_value(ReportBody {
             reason: ReportReason::Spam,
-            details: None
+            details: None,
+            server_id: None,
         })
         .unwrap(),
         json!({"reason": "spam"})
@@ -2069,10 +2070,12 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(
         serde_json::to_value(ReportBody {
             reason: ReportReason::Other,
-            details: Some("Werbung für Fremdes".into())
+            details: Some("Werbung für Fremdes".into()),
+            server_id: Some(uuid::Uuid::from_u128(1)),
         })
         .unwrap(),
-        json!({"reason": "other", "details": "Werbung für Fremdes"})
+        json!({"reason": "other", "details": "Werbung für Fremdes",
+            "server_id": "00000000-0000-0000-0000-000000000001"})
     );
     for (reason, text) in [
         (ReportReason::Harassment, "harassment"),

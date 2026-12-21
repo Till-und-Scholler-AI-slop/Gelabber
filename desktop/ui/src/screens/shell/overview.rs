@@ -1542,13 +1542,11 @@ fn spoilers_shown(ui: &Ui, detail: &ServerDetail) -> bool {
 }
 
 /// The author of something in `channel` as the viewer sees them in its
-/// server (GEL-91); the avatar's initials keep the account's name.
-fn author_name(app: &AppCtx, channel: Uuid, author: &Author) -> String {
+/// server (GEL-91, GEL-94); the avatar's initials keep the account's name.
+fn author_shown(app: &AppCtx, channel: Uuid, author: &Author) -> (String, Option<String>) {
     app.client.with_state(|s| {
-        let server = s.channel(channel).and_then(|c| c.server_id);
-        s.shown(server, author.id, author.shown_name(), None)
-            .name
-            .to_owned()
+        let shown = s.shown_author(channel, author);
+        (shown.name.to_owned(), shown.avatar_url.map(str::to_owned))
     })
 }
 
@@ -1933,7 +1931,7 @@ fn missed_line(
         let text = poll::one_line(last, names, channels);
         let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
-        let author = format!("{}:", author_name(app, last.channel_id, &last.author));
+        let author = format!("{}:", author_shown(app, last.channel_id, &last.author).0);
         let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
         paint_mid(ui.painter(), &who, x, cy);
         let rest = preview_w - who.width() - 4.0;
@@ -1965,26 +1963,21 @@ fn message_row(
     let col_left = left + 32.0 + 12.0;
     let col_w = (width - 44.0).max(40.0);
     let mut y = top + 8.0;
+    let (author, picture) = author_shown(app, m.channel_id, &m.author);
     common::avatar(
         ui,
         app.images,
         Rect::from_min_size(pos2(left, y), Vec2::splat(32.0)),
         Some(m.author.id),
         m.author.shown_name(),
-        m.author.avatar_url.as_deref(),
+        picture.as_deref(),
         12.0,
         1.0,
         c.surface,
     );
     let when = time::format_when(m.created_at, Utc::now());
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
-    let name = line(
-        ui,
-        &author_name(app, m.channel_id, &m.author),
-        NAME,
-        c.text,
-        col_w - stamp.width() - 8.0,
-    );
+    let name = line(ui, &author, NAME, c.text, col_w - stamp.width() - 8.0);
     name.paint(ui.painter(), pos2(col_left, y));
     stamp.paint(
         ui.painter(),
@@ -2417,7 +2410,7 @@ fn shared_column(
                     .clone()
                     .filter(|_| !covered)
                     .unwrap_or_else(|| {
-                        servers::overview_picture_by(&author_name(app, f.channel_id, &f.author))
+                        servers::overview_picture_by(&author_shown(app, f.channel_id, &f.author).0)
                     }),
             );
             if covered {
@@ -2487,13 +2480,14 @@ fn shared_column(
         );
         // Under it: avatar 18, the name (600, text) and "· time" (muted).
         let cy = tile.bottom() + 7.0 + 9.0;
+        let (author, picture) = author_shown(app, f.channel_id, &f.author);
         common::avatar(
             ui,
             app.images,
             Rect::from_min_size(pos2(at.x, cy - 9.0), Vec2::splat(18.0)),
             Some(f.author.id),
             f.author.shown_name(),
-            f.author.avatar_url.as_deref(),
+            picture.as_deref(),
             8.0,
             1.0,
             c.bg,
@@ -2503,7 +2497,7 @@ fn shared_column(
         let stamp = Block::single(ui, &when, style, c.muted);
         let name = line(
             ui,
-            &author_name(app, f.channel_id, &f.author),
+            &author,
             style.weight(600.0),
             c.text,
             (TILE.x - 24.0 - 6.0 - stamp.width()).max(16.0),

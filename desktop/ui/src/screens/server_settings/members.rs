@@ -466,7 +466,7 @@ fn row(
     }
     let av = Rect::from_min_size(pos2(left, rect.top() + 11.5), vec2(32.0, 32.0));
     Avatar::new(Some(m.user_id), &m.name)
-        .image(m.avatar_url.as_deref(), app.images)
+        .image(m.server_avatar(), app.images)
         .presence(Some(presence(status)))
         .paint(ui, av);
     let owner = m.role == Role::Owner;
