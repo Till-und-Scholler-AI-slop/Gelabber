@@ -1145,6 +1145,61 @@ fn fail_closed_terminates_child_process_with_exit_one() {
     assert_eq!(status.code(), Some(1));
 }
 
+/// The process ends while threads still leave OpenSSL, as it does after a
+/// test or `fail_closed` while a worker thread finishes. OpenSSL's exit
+/// handler then must not free the state those threads free themselves
+/// (GEL-712: "double free or corruption", SIGABRT).
+#[test]
+fn exit_while_threads_leave_openssl_ends_the_process_cleanly() {
+    const CHILD: &str = "GELABBER_TEST_OPENSSL_EXIT_CHILD";
+    const THREADS: usize = 64;
+    unsafe extern "C" {
+        /// OpenSSL keeps the error queue per thread and frees it when the
+        /// thread ends.
+        fn ERR_clear_error();
+    }
+    if std::env::var_os(CHILD).is_some() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let bind = "127.0.0.1:0".parse().unwrap();
+        let engine = runtime
+            .block_on(Engine::start(
+                &WorkerManager::new(),
+                0,
+                listen_info(bind, None, 0),
+            ))
+            .unwrap();
+        let start = Arc::new(std::sync::Barrier::new(THREADS + 1));
+        for _ in 0..THREADS {
+            let start = start.clone();
+            std::thread::spawn(move || {
+                // SAFETY: takes no arguments; initialises this thread's state.
+                unsafe { ERR_clear_error() };
+                start.wait();
+            });
+        }
+        start.wait();
+        std::mem::forget(engine);
+        std::process::exit(0);
+    }
+    for _ in 0..20 {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("sfu::tests::exit_while_threads_leave_openssl_ends_the_process_cleanly")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{:?}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 /// Without a `q` frame or any tile size, a viewer gets the top simulcast layer
 /// and mediasoup's bandwidth estimate steps down from there.
 #[tokio::test]

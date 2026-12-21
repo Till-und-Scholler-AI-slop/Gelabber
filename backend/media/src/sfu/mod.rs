@@ -251,6 +251,7 @@ impl Engine {
         slot: usize,
         listen: ListenInfo,
     ) -> Result<Arc<Self>, SfuError> {
+        keep_openssl_state_at_exit();
         let commands = command_slots();
         let mut settings = WorkerSettings::default();
         settings.log_level = WorkerLogLevel::Error;
@@ -328,6 +329,23 @@ impl Engine {
         F: Future<Output = Result<T, E>> + Send + 'static,
     {
         native(&self.commands, resource, command).await
+    }
+}
+/// OpenSSL, built into the mediasoup worker, frees the state of every thread
+/// from an exit handler. A worker thread that is still ending frees its own
+/// at the same time, so a process exit then (after `main`, `fail_closed` or
+/// a test) can abort with a double free (GEL-712). Without the handler the
+/// kernel reclaims that memory. OpenSSL takes the option only before it first
+/// initialises, so before the first worker starts; later calls change nothing.
+fn keep_openssl_state_at_exit() {
+    const OPENSSL_INIT_NO_ATEXIT: u64 = 0x0008_0000;
+    unsafe extern "C" {
+        fn OPENSSL_init_crypto(opts: u64, settings: *const std::ffi::c_void) -> std::ffi::c_int;
+    }
+    // SAFETY: a null `settings` means OpenSSL's defaults; the call is
+    // thread-safe and only initialises OpenSSL's global state.
+    if unsafe { OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, std::ptr::null()) } != 1 {
+        warn!("OpenSSL keeps its exit handler; ending the process may abort");
     }
 }
 /// Worker `slot` binds the configured port + slot; test port 0 lets each
