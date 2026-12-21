@@ -549,6 +549,9 @@ struct AccountRow {
     accent_color: Option<String>,
     banner_color: Option<String>,
     avatar_decoration: Option<String>,
+    profile_effect: Option<String>,
+    card_frame: Option<String>,
+    card_tinted: bool,
     name_font: Option<String>,
     name_color: Option<String>,
     shown_tag_server_id: Option<Uuid>,
@@ -836,7 +839,8 @@ impl Archive {
                         age_confirmed_at, bio, pronouns, ",
                 crate::status_columns!(),
                 ", CASE WHEN status_until > now() THEN status_until END AS status_until, \
-                        accent_color, banner_color, avatar_decoration, name_font, name_color, shown_tag_server_id, \
+                        accent_color, banner_color, avatar_decoration, profile_effect, \
+                        card_frame, card_tinted, name_font, name_color, shown_tag_server_id, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
                         message_requests, friend_requests_from, card_friends_only, \
                         (SELECT profile_badge FROM operator_preferences p \
@@ -994,6 +998,9 @@ impl Archive {
                 "accent_color": row.accent_color,
                 "banner_color": row.banner_color,
                 "avatar_decoration": row.avatar_decoration,
+                "profile_effect": row.profile_effect,
+                "card_frame": row.card_frame,
+                "card_tinted": row.card_tinted,
                 "name_font": row.name_font,
                 "name_color": row.name_color,
                 // Whose tag the person wears (GEL-98).
