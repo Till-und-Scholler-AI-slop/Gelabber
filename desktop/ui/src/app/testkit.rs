@@ -748,6 +748,41 @@ pub fn member_workspace(method: &str, path: &str) -> Option<Reply> {
     Some(reply)
 }
 
+/// The presence dots the app draws at the bottom right of the avatars that
+/// `avatars` finds (in points), read on a screen of 4 device pixels per
+/// point, where each shape is many pixels wide. The dots' ring is the
+/// page's background.
+pub fn drawn_dots(
+    harness: &mut Harness<'_, Launcher>,
+    avatars: impl Fn(&Harness<'_, Launcher>) -> Vec<egui::Rect>,
+) -> Vec<Option<crate::widgets::Presence>> {
+    const PPP: f32 = 4.0;
+    // The screen's own density: the app keeps setting its zoom (text
+    // size) over `set_pixels_per_point`.
+    if let Some(viewport) = harness
+        .input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+    {
+        viewport.native_pixels_per_point = Some(PPP);
+    }
+    harness.run_steps(4);
+    assert_eq!(harness.ctx.pixels_per_point(), PPP, "the screen's density");
+    let rects = avatars(harness);
+    let image = harness.render().expect("render");
+    let theme = crate::theme::Theme::of(&harness.ctx);
+    rects
+        .into_iter()
+        .map(|avatar| {
+            let diameter = (avatar.width() * 0.23).max(10.0);
+            let center = avatar.max - egui::Vec2::splat(diameter / 2.0);
+            crate::widgets::avatar::drawn_presence(
+                &image, &theme, PPP, center, diameter, theme.c.bg,
+            )
+        })
+        .collect()
+}
+
 /// The label of the node that has focus, if any.
 pub fn focused_label(harness: &Harness<'_, Launcher>) -> Option<String> {
     harness

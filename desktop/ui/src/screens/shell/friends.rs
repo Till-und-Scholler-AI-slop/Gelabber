@@ -1172,6 +1172,50 @@ mod tests {
         h.get_by_label(JONAS_LINE);
     }
 
+    /// GEL-111: a friend's dot shows their presence by its shape: do not
+    /// disturb with its bar, away as a crescent, offline as a ring.
+    #[test]
+    fn a_friends_dot_shows_their_presence() {
+        use crate::app::testkit::drawn_dots;
+        use crate::widgets::Presence;
+        let _config = TempConfig::new("friends-dots");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [
+                    {"user": {"id": JONAS, "name": "Jonas", "username": "jonas",
+                              "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "d"},
+                    {"user": {"id": DM, "name": "Ada", "username": "ada", "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "i"},
+                    {"user": {"id": MIA, "name": "Mia", "username": "mia", "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z"}
+                ],
+                "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_for_label(&mut h, "@jonas · Nicht stören");
+        click_role(&mut h, Role::Button, "Alle");
+        wait_for_label(&mut h, "@mia");
+        wait_until_idle(&mut h);
+        let avatars = ["Profil von Jonas", "Profil von Ada", "Profil von Mia"];
+        let dots = drawn_dots(&mut h, |h| {
+            avatars
+                .iter()
+                .map(|label| h.get_by_role_and_label(Role::Button, label).rect())
+                .collect()
+        });
+        assert_eq!(
+            dots,
+            [
+                Some(Presence::Dnd),
+                Some(Presence::Away),
+                Some(Presence::Offline)
+            ]
+        );
+    }
+
     /// GEL-285: the search keeps who matches, says when nobody does, and
     /// is gone with the tab once the page was left (here for "Blockierte
     /// Personen").

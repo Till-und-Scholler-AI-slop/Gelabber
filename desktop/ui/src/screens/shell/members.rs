@@ -758,6 +758,76 @@ mod tests {
         }
     }
 
+    /// GEL-111: each row's dot shows the member's own presence, also where
+    /// the group says otherwise: do not disturb is listed under Online.
+    #[test]
+    fn a_rows_dot_shows_the_members_own_presence() {
+        use crate::app::testkit::{
+            EPOCH, FakeApi, HOME, LENA, drawn_dots, launcher, wait_for_label, wait_until, workspace,
+        };
+        use crate::widgets::Presence;
+        use egui_kittest::kittest::Queryable;
+        const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+        const MIA: &str = "00000000-0000-4000-8000-00000000007d";
+        const KAI: &str = "00000000-0000-4000-8000-00000000007e";
+        let _config = crate::platform::paths::testing::TempConfig::new("members-dots");
+        let api = FakeApi::with_gateway(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut()?;
+                for (user, name) in [(JONAS, "Jonas"), (MIA, "Mia"), (KAI, "Kai")] {
+                    members.push(serde_json::json!({
+                        "user_id": user, "name": name, "username": name.to_lowercase(),
+                        "deactivated": false, "avatar_url": null,
+                        "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "role_ids": []
+                    }));
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Kai");
+        api.gateway.push(serde_json::json!({
+            "op": "p", "s": HOME, "ep": EPOCH, "snap": [
+                {"u": LENA, "st": "o"}, {"u": JONAS, "st": "d"}, {"u": MIA, "st": "i"}
+            ]
+        }));
+        wait_until(&mut harness, "the presence", |h| {
+            let home = HOME.parse().expect("an id");
+            let app = h.state_mut().app().expect("the app");
+            app.client()
+                .with_state(|s| s.presence.get(&home).is_some_and(|m| m.len() == 3))
+        });
+        let rows = [
+            "Profil von Lena, Inhaber",
+            "Profil von Jonas",
+            "Profil von Mia",
+            "Profil von Kai",
+        ];
+        let dots = drawn_dots(&mut harness, |h| {
+            rows.iter()
+                .map(|label| {
+                    let row = h.get_by_label(label).rect();
+                    egui::Rect::from_min_size(
+                        egui::pos2(row.left() + 6.0, row.center().y - 16.0),
+                        egui::Vec2::splat(32.0),
+                    )
+                })
+                .collect()
+        });
+        assert_eq!(
+            dots,
+            [
+                Some(Presence::Online),
+                Some(Presence::Dnd),
+                Some(Presence::Away),
+                Some(Presence::Offline),
+            ]
+        );
+    }
+
     fn in_voice(live: bool) -> Entry {
         Entry {
             id: uuid::Uuid::nil(),

@@ -2366,7 +2366,11 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
             ),
             (
                 "Online".to_owned(),
-                vec![("Cy".to_owned(), online), ("Eve".to_owned(), online)]
+                vec![
+                    ("Cy".to_owned(), online),
+                    // Do not disturb is listed under Online, with its own dot.
+                    ("Eve".to_owned(), PresenceStatus::Dnd)
+                ]
             ),
             (
                 "Offline".to_owned(),
