@@ -21,6 +21,9 @@
 //!    message requests, with both sides' messages; the peer is told the way
 //!    a new DM is announced (`op: "dm"`), so its list reloads without it. A
 //!    DM with someone who stays is kept for them, with their messages;
+//!    then it leaves its groups (GEL-311), one per transaction and without
+//!    a line: the members are told (`op: "group"`), and the last member to
+//!    go deletes the group with its messages;
 //! 3. uploads not bound to a message;
 //! 4. last, the avatar and banner objects (queued in `storage_cleanup`), the
 //!    images of the person's feedback (unset, so the `feedback_image_cleanup`
@@ -573,6 +576,27 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         delivery::wake(state);
         info!(%user_id, %channel_id, "dm of a deleted account removed");
     }
+    loop {
+        let Some((mut tx, _)) = begin(state, user_id).await? else {
+            return Ok(false);
+        };
+        let group: Option<Uuid> = sqlx::query_scalar(
+            "SELECT me.channel_id FROM channel_members me \
+             JOIN channels c ON c.id = me.channel_id AND c.kind = 'group' \
+             WHERE me.user_id = $1 LIMIT 1",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(channel_id) = group else {
+            tx.commit().await?;
+            break;
+        };
+        let left = crate::dms::group::leave_in(&mut tx, channel_id, user_id, None).await?;
+        tx.commit().await?;
+        crate::dms::group::after_leaving(state, left).await;
+        info!(%user_id, %channel_id, "deleted account left a group");
+    }
 
     // 3. Uploads not bound to a message.
     let Some((mut tx, _)) = begin(state, user_id).await? else {
@@ -657,6 +681,7 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
     // The DMs that stay: their peers' lists reload and show a deleted user.
     let peers: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT p.user_id, me.channel_id FROM channel_members me \
+         JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
          JOIN channel_members p ON p.channel_id = me.channel_id AND p.user_id <> me.user_id \
          WHERE me.user_id = $1",
     )

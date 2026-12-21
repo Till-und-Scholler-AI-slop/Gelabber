@@ -26,7 +26,7 @@ use super::MessagingChannel;
 use crate::{
     error::ApiError,
     previews::urls::prose,
-    servers::{membership::Membership, permissions::Permission},
+    servers::{channel::ChannelKind, membership::Membership, permissions::Permission},
     state::AppState,
 };
 
@@ -239,8 +239,9 @@ pub(crate) async fn resolve(
         dropped.push(Dropped::Named);
     }
     match access {
-        // Two people: `@everyone` and `@here` both mean the other one.
-        MessagingChannel::Dm { channel } => {
+        // Only members are named. Two people: `@everyone` and `@here` both
+        // mean the other one. In a group (GEL-311) they mean nobody.
+        MessagingChannel::Dm { channel } | MessagingChannel::Group { channel, .. } => {
             let users: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id=ANY($2) \
                  AND user_id<>$3 ORDER BY user_id",
@@ -250,10 +251,11 @@ pub(crate) async fn resolve(
             .bind(author)
             .fetch_all(&state.db)
             .await?;
+            let everyone = channel.kind == ChannelKind::Dm && (parsed.everyone || parsed.here);
             Ok(Resolved {
                 users,
                 roles: Vec::new(),
-                everyone: parsed.everyone || parsed.here,
+                everyone,
                 here_users: None,
                 hidden: Vec::new(),
                 dropped,

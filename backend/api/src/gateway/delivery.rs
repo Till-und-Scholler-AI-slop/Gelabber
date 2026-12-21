@@ -1,8 +1,9 @@
 //! Transactional message/discovery outbox, serialized per channel.
 //!
 //! HTTP success means the database committed: a Redis failure keeps the
-//! outbox row for the next poll and never reverts the write. A DM discovery
-//! event carries no profile or message; the client fetches those over REST.
+//! outbox row for the next poll and never reverts the write. A DM or group
+//! discovery event carries no profile or message; the client fetches those
+//! over REST.
 use super::{EventDraft, EventKind, Gateway};
 use crate::{AppState, Worker, error::ApiError};
 use serde_json::Value;
@@ -35,9 +36,25 @@ pub async fn enqueue(db: &mut PgConnection, id: i64, draft: EventDraft) -> Resul
     Ok(())
 }
 pub async fn enqueue_dm(db: &mut PgConnection, user: Uuid, channel: Uuid) -> Result<(), ApiError> {
+    enqueue_discovery(db, user, channel, "dm").await
+}
+/// The `group` frame for `user` about group `channel` (GEL-311).
+pub async fn enqueue_group(
+    db: &mut PgConnection,
+    user: Uuid,
+    channel: Uuid,
+) -> Result<(), ApiError> {
+    enqueue_discovery(db, user, channel, "group").await
+}
+async fn enqueue_discovery(
+    db: &mut PgConnection,
+    user: Uuid,
+    channel: Uuid,
+    op: &'static str,
+) -> Result<(), ApiError> {
     let id = revision(db).await?;
-    sqlx::query("INSERT INTO gateway_outbox (id, channel_id, server_id, target_user, kind) VALUES ($1,$2,$2,$3,'dm')")
-        .bind(id).bind(channel).bind(user).execute(db).await?;
+    sqlx::query("INSERT INTO gateway_outbox (id, channel_id, server_id, target_user, kind) VALUES ($1,$2,$2,$3,$4)")
+        .bind(id).bind(channel).bind(user).bind(op).execute(db).await?;
     Ok(())
 }
 #[derive(FromRow)]
@@ -126,7 +143,7 @@ pub async fn deliver_pending(state: &AppState, limit: usize) -> Result<usize, Ap
             let result = if let Some(user) = pending.target_user {
                 state
                     .gateway
-                    .publish_discovery(user, pending.channel_id, pending.id)
+                    .publish_discovery(user, pending.channel_id, pending.id, &pending.kind)
                     .await
             } else {
                 let kind = match pending.kind.as_str() {
@@ -204,15 +221,21 @@ impl Gateway {
             }
         });
     }
+    /// `op` is the outbox row's kind: `dm` or `group`.
     async fn publish_discovery(
         &self,
         user: Uuid,
         channel: Uuid,
         revision: i64,
+        op: &str,
     ) -> Result<(), ApiError> {
-        self.with_conn(|mut conn| async move {
+        let payload = serde_json::json!({"op":op,"c":channel}).to_string();
+        self.with_conn(|mut conn| {
+            let payload = payload.clone();
+            async move {
             redis::Script::new("local last=tonumber(redis.call('GET',KEYS[2]) or '0'); if last >= tonumber(ARGV[1]) then return 0 end; redis.call('PUBLISH',KEYS[1],ARGV[2]); redis.call('SET',KEYS[2],ARGV[1]); return 1")
-                .key(format!("gb:dm:{user}")).key(format!("gb:dm:delivered:{user}:{channel}")).arg(revision).arg(serde_json::json!({"op":"dm","c":channel}).to_string()).invoke_async::<i32>(&mut conn).await
+                .key(format!("gb:dm:{user}")).key(format!("gb:dm:delivered:{user}:{channel}")).arg(revision).arg(payload).invoke_async::<i32>(&mut conn).await
+            }
         }).await.map_err(super::hub::redis_err)?;
         Ok(())
     }

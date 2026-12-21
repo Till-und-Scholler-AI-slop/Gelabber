@@ -31,6 +31,7 @@ use crate::{
     error::{ApiError, FieldErrors},
     gateway::protocol::UserFrame,
     json::Body,
+    knows::Knows,
     messages::messaging_channel,
     path::Id,
     servers::membership,
@@ -96,14 +97,21 @@ pub struct SettingBody {
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<Vec<Setting>>, ApiError> {
+    // A client that does not know groups hears of none (remove in v0.29).
     Ok(Json(
         sqlx::query_as(
             "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live, \
                     suppress_everyone \
-             FROM notification_settings WHERE user_id=$1 ORDER BY scope_kind, scope_id",
+             FROM notification_settings n WHERE user_id=$1 \
+               AND ($2 OR NOT EXISTS (SELECT 1 FROM channels c \
+                                      WHERE n.scope_kind = 'channel' AND c.id = n.scope_id \
+                                        AND c.kind = 'group')) \
+             ORDER BY scope_kind, scope_id",
         )
         .bind(user.id)
+        .bind(knows.groups)
         .fetch_all(&state.db)
         .await?,
     ))

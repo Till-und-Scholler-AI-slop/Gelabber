@@ -287,7 +287,7 @@ impl MessageSnapshot {
                 }),
                 Some(channel.name.clone()),
             ),
-            MessagingChannel::Dm { .. } => (None, None),
+            MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => (None, None),
         };
         Self {
             message_id: message.id,
@@ -371,10 +371,7 @@ pub(crate) async fn message_snapshot(
     access: &MessagingChannel,
     message: Message,
 ) -> Result<serde_json::Value, ApiError> {
-    let server = match access {
-        MessagingChannel::Server { member, .. } => Some(member.server.id),
-        MessagingChannel::Dm { .. } => None,
-    };
+    let server = access.server_id();
     let content = match &message.poll {
         // The question and what there was to choose from, plain text.
         Some(poll) => std::iter::once(message.content.clone())

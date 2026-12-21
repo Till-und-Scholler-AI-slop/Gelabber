@@ -20,7 +20,7 @@ use super::protocol::{
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::User;
 use crate::error::ApiError;
-use crate::servers::channel::{self, ChannelKind};
+use crate::servers::channel;
 use crate::servers::membership;
 use crate::state::AppState;
 use crate::typing_style;
@@ -167,13 +167,19 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
+pub async fn run(
+    socket: WebSocket,
+    state: AppState,
+    session: CurrentSession,
+    knows: crate::knows::Knows,
+) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
         .gateway
         .attach_session(user.id, session.key(), tx)
         .await;
+    state.gateway.set_knows(conn, knows).await;
     let Some(recheck) = state.gateway.recheck_signal(conn).await else {
         return;
     };
@@ -851,6 +857,8 @@ async fn subscribe(
             .gateway
             .bind_server(conn, &mut *db, server_id, user.id)
             .await?;
+    } else if let Some(joined_at) = group_joined_at(&mut *db, server_id, user.id).await? {
+        state.gateway.mark_group(conn, server_id, joined_at).await;
     } else {
         state.gateway.mark_dm(conn, server_id).await;
     }
@@ -1090,8 +1098,26 @@ async fn typing(
         .await
 }
 
+/// When `user_id` joined group `channel_id` (GEL-311), whose events they
+/// read from then on; `None` for a DM.
+async fn group_joined_at(
+    db: &mut sqlx::PgConnection,
+    channel_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT cm.joined_at FROM channel_members cm \
+         JOIN channels c ON c.id = cm.channel_id AND c.kind = 'group' \
+         WHERE cm.channel_id = $1 AND cm.user_id = $2",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Membership + (optional) channel belongs to that server and is visible to
-/// the caller — or the caller is a participant of a 1:1 DM. For DMs the
+/// the caller — or the caller is a member of a DM or a group. For those the
 /// protocol `s` is the channel id. Same 404 semantics as the REST API:
 /// unknown, foreign and hidden are indistinguishable.
 async fn authorize(
@@ -1107,7 +1133,7 @@ async fn authorize(
     let channel = channel::get(&mut *db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if channel.kind == ChannelKind::Dm {
+    if channel.kind.is_conversation() {
         if server_id != channel.id {
             return Err(ApiError::NotFound);
         }
@@ -1337,7 +1363,7 @@ fn server_runs(batch: Vec<(ServerFrame, String)>) -> Vec<Vec<(ServerFrame, Strin
 
 fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
     match frame {
-        ServerFrame::Dm { c } => Some((*c, Some(*c))),
+        ServerFrame::Dm { c } | ServerFrame::Group { c } => Some((*c, Some(*c))),
         ServerFrame::Event { s, c, .. }
         | ServerFrame::Gap { s, c, .. }
         | ServerFrame::Sig { s, c, .. } => Some((*s, *c)),
@@ -1352,11 +1378,12 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
 
 /// [`frame_scope`] for the dequeue check. Presence on a DM is published on
 /// the DM id, which is no server row: it is checked as the DM it is. A DM
-/// discovery notice carries only the channel id and is only ever queued for
-/// that DM's own participants; it passes unchecked, so the notice that a
-/// deleted account's DM is gone (`account::deletion`) reaches the peer.
+/// or group discovery notice carries only the channel id and is only ever
+/// queued for that conversation's own members; it passes unchecked, so the
+/// notice that a deleted account's DM is gone (`account::deletion`) reaches
+/// the peer, and the one that someone left a group reaches them.
 fn dequeue_scope(frame: &ServerFrame, dms: &HashSet<Uuid>) -> Option<Scope> {
-    if matches!(frame, ServerFrame::Dm { .. }) {
+    if matches!(frame, ServerFrame::Dm { .. } | ServerFrame::Group { .. }) {
         return None;
     }
     match frame_scope(frame) {

@@ -44,6 +44,7 @@ use crate::auth::user::{self, User};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::limits;
 use crate::path::Id;
 use crate::state::{AppState, Worker};
@@ -157,6 +158,9 @@ pub enum Target {
     },
     /// `peer` is `None` once the direct message is gone.
     Dm { peer: Option<Author> },
+    /// A group (GEL-311); `name` only while the author is a member and it
+    /// has one. A group that is gone reads as a direct message that is.
+    Group { name: Option<String> },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -185,6 +189,8 @@ struct Row {
     peer_name: Option<String>,
     peer_avatar_url: Option<String>,
     peer_deleted: Option<bool>,
+    in_group: bool,
+    group_name: Option<String>,
     content: String,
     reply_to: Option<Uuid>,
     send_at: DateTime<Utc>,
@@ -195,6 +201,9 @@ struct Row {
 impl Row {
     fn into_scheduled(self, attachments: Vec<Attachment>) -> Scheduled {
         let target = match (self.server_name, self.channel_name) {
+            _ if self.in_group => Target::Group {
+                name: self.group_name,
+            },
             (Some(server_name), Some(channel_name)) => Target::Channel {
                 server_id: self.server_id,
                 server_name,
@@ -224,10 +233,13 @@ impl Row {
 }
 
 /// The scheduled messages of `author_id`, or only `id`, by their time.
+/// Without `groups` (a client that does not know them, `crate::knows`;
+/// remove in v0.29) none for a group.
 pub(crate) async fn load(
     db: &PgPool,
     author_id: Uuid,
     id: Option<Uuid>,
+    groups: bool,
 ) -> Result<Vec<Scheduled>, ApiError> {
     let rows = sqlx::query_as::<_, Row>(
         "SELECT s.id, s.channel_id, seen.server_id, \
@@ -235,6 +247,10 @@ pub(crate) async fn load(
                 COALESCE(seen.channel_name, s.channel_name) AS channel_name, \
                 peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
                 peer.deleted_at IS NOT NULL AS peer_deleted, \
+                g.id IS NOT NULL AS in_group, \
+                CASE WHEN EXISTS (SELECT 1 FROM channel_members gm \
+                                  WHERE gm.channel_id = g.id AND gm.user_id = s.author_id) \
+                     THEN NULLIF(g.name, '') END AS group_name, \
                 s.content, s.reply_to, s.send_at, s.created_at, s.failure \
          FROM scheduled_messages s \
          LEFT JOIN LATERAL ( \
@@ -243,14 +259,18 @@ pub(crate) async fn load(
              JOIN server_members me ON me.server_id = v.id AND me.user_id = s.author_id \
              WHERE c.id = s.channel_id AND channel_visible_to(c.id, s.author_id) \
          ) seen ON true \
+         LEFT JOIN channels g ON g.id = s.channel_id AND g.kind = 'group' \
          LEFT JOIN channel_members m \
-             ON s.channel_name IS NULL AND m.channel_id = s.channel_id AND m.user_id <> s.author_id \
+             ON s.channel_name IS NULL AND g.id IS NULL \
+             AND m.channel_id = s.channel_id AND m.user_id <> s.author_id \
          LEFT JOIN users peer ON peer.id = m.user_id \
          WHERE s.author_id = $1 AND ($2::uuid IS NULL OR s.id = $2) \
+           AND ($3 OR g.id IS NULL) \
          ORDER BY s.send_at, s.created_at, s.id",
     )
     .bind(author_id)
     .bind(id)
+    .bind(groups)
     .fetch_all(db)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -265,7 +285,7 @@ pub(crate) async fn load(
 }
 
 async fn load_one(db: &PgPool, author_id: Uuid, id: Uuid) -> Result<Scheduled, ApiError> {
-    load(db, author_id, Some(id))
+    load(db, author_id, Some(id), true)
         .await?
         .pop()
         .ok_or(ApiError::NotFound)
@@ -280,9 +300,10 @@ struct ScheduledList {
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
 ) -> Result<Json<ScheduledList>, ApiError> {
     Ok(Json(ScheduledList {
-        messages: load(&state.db, user.id, None).await?,
+        messages: load(&state.db, user.id, None, knows.groups).await?,
         max: MAX,
     }))
 }
@@ -345,7 +366,7 @@ async fn create(
         MessagingChannel::Server { member, channel } => {
             (Some(&member.server.name), Some(&channel.name))
         }
-        MessagingChannel::Dm { .. } => (None, None),
+        MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => (None, None),
     };
 
     let mut tx = state.db.begin().await?;

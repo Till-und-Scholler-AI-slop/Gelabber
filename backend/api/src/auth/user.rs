@@ -118,7 +118,8 @@ pub struct PublicProfile {
 }
 
 /// Who may see `u`'s profile card (bound as `$1` = viewer): themselves,
-/// someone sharing a server, or the peer of a DM. A macro so the queries
+/// someone sharing a server, the peer of a DM or a member of a shared group
+/// (GEL-311), or a friend. A macro so the queries
 /// below stay `&'static str` (`concat!`).
 macro_rules! card_visible_to_viewer {
     () => {
@@ -129,7 +130,7 @@ macro_rules! card_visible_to_viewer {
                 WHERE a.user_id = $1 AND b.user_id = u.id) \
      OR EXISTS (SELECT 1 FROM channel_members a \
                 JOIN channel_members b ON b.channel_id = a.channel_id \
-                JOIN channels c ON c.id = a.channel_id AND c.kind = 'dm' \
+                JOIN channels c ON c.id = a.channel_id AND c.kind IN ('dm', 'group') \
                 WHERE a.user_id = $1 AND b.user_id = u.id) \
      OR EXISTS (SELECT 1 FROM friendships f \
                 WHERE f.user_low = LEAST($1, u.id) AND f.user_high = GREATEST($1, u.id)))"
