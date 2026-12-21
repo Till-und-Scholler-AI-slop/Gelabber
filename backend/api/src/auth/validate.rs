@@ -14,7 +14,7 @@ pub const USERNAME_MIN: usize = 2;
 pub const USERNAME_MAX: usize = 32;
 pub const EMAIL_MAX: usize = 254;
 pub const AVATAR_URL_MAX: usize = 2048;
-pub const BIO_MAX: usize = 190;
+pub const BIO_MAX: usize = 300;
 pub const PRONOUNS_MAX: usize = 40;
 pub const STATUS_TEXT_MAX: usize = 80;
 /// Drawn by the client in CSS; no images, nothing to upload. The database

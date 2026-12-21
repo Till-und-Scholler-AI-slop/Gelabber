@@ -14,8 +14,12 @@
 // server's own emoji (<:name:id>, GEL-349), @everyone / @here and
 // \-escapes. No tables or images.
 //
+// "About me" on a profile card reads the inline formatting and links only
+// (`parseProfileText`, GEL-87).
+//
 // The desktop app has the same parser (desktop/ui/src/screens/chat/
-// markdown.rs); both are held to the trees in markdown.cases.json.
+// markdown.rs); both are held to the trees in markdown.cases.json and
+// profileText.cases.json.
 
 export type Inline =
   | { type: "text"; text: string }
@@ -103,6 +107,20 @@ const MARKS: Mark[] = [
  * the message shows none of, a `token` or an `@everyone` / `@here`. */
 export type Style = Mark["type"] | "code" | "mark" | "token" | "keyword";
 type Paint = (from: number, to: number, style: Style) => void;
+
+/** A message reads everything; a profile's "About me" only the inline
+ * formatting and links, and keeps tokens, `@everyone` and ``` as typed. */
+type Reading = "message" | "profile";
+
+/** "About me" on a profile card (GEL-87): one paragraph of bold, italic,
+ * underline, strike, code, spoilers and links. Headings, lists, quotes,
+ * code blocks, mentions, channels, times and a server's own emoji stay as
+ * typed. */
+export function parseProfileText(src: string): Block[] {
+  if (!src) return [];
+  const children = parseInline(src, 0, undefined, "profile");
+  return [{ type: "paragraph", children }];
+}
 
 /** The message as blocks; an empty message has none. `paint` hears where in
  * `src` each style is, an outer one before those inside it. */
@@ -491,7 +509,12 @@ function escapes(src: string, i: number): boolean {
 }
 
 /** Inline formatting of one run of text, such as a paragraph. */
-export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
+export function parseInline(
+  src: string,
+  depth = 0,
+  paint?: Paint,
+  reading: Reading = "message",
+): Inline[] {
   const out: Inline[] = [];
   let text = "";
   const push = (node: Inline) => {
@@ -513,6 +536,12 @@ export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
     if (c === "`") {
       const run = runLength(src, i, "`");
       const end = codeSpanEnd(src, i, run);
+      if (reading === "profile" && run >= 3) {
+        const to = end === -1 ? i + run : end;
+        text += src.slice(i, to);
+        i = to;
+        continue;
+      }
       if (end === -1) {
         text += src.slice(i, i + run);
         i += run;
@@ -535,6 +564,11 @@ export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
     }
     if (c === "<") {
       const token = tokenAt(src, i);
+      if (token && reading === "profile") {
+        text += src.slice(i, i + token.length);
+        i += token.length;
+        continue;
+      }
       if (token) {
         push(token.node);
         paint?.(i, i + token.length, "token");
@@ -557,7 +591,11 @@ export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
       i += masked.length;
       continue;
     }
-    if (c === "@" && (i === 0 || !KEYWORD_BEFORE.test(src[i - 1]))) {
+    if (
+      reading === "message" &&
+      c === "@" &&
+      (i === 0 || !KEYWORD_BEFORE.test(src[i - 1]))
+    ) {
       const keyword = KEYWORD.exec(src.slice(i, i + 10));
       if (keyword) {
         push({ type: keyword[1] as "everyone" | "here" });
@@ -589,6 +627,7 @@ export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
             src.slice(from, close),
             depth + 1,
             paint && shifted(paint, from),
+            reading,
           ),
         });
         i = close + mark.length;

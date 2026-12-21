@@ -1,0 +1,67 @@
+[
+  {
+    "what": "nothing to show",
+    "source": "",
+    "tree": ""
+  },
+  {
+    "what": "the inline formatting of messages",
+    "source": "**fett** *schräg* _auch_ __unter__ ~~weg~~ `code` ``a`b`` ||geheim||",
+    "tree": "paragraph[strong[\"fett\"] \" \" em[\"schräg\"] \" \" em[\"auch\"] \" \" underline[\"unter\"] \" \" strike[\"weg\"] \" \" code(\"code\") \" \" code(\"a`b\") \" \" spoiler[\"geheim\"]]"
+  },
+  {
+    "what": "line breaks stay in the one paragraph",
+    "source": "Zeile eins\n**zwei**\n\ndrei",
+    "tree": "paragraph[\"Zeile eins\\n\" strong[\"zwei\"] \"\\n\\ndrei\"]"
+  },
+  {
+    "what": "bare, angle and masked links",
+    "source": "Mehr auf https://example.com/a. Oder [meine **Seite**](https://example.org/b), <https://c.example/> und [still](<https://d.example/>)",
+    "tree": "paragraph[\"Mehr auf \" link(https://example.com/a \"https://example.com/a\") \". Oder \" link(https://example.org/b \"meine Seite\") \", \" quietlink(https://c.example/ \"https://c.example/\") \" und \" quietlink(https://d.example/ \"still\")]"
+  },
+  {
+    "what": "a link inside a spoiler and formatting",
+    "source": "||psst https://example.com/||",
+    "tree": "paragraph[spoiler[\"psst \" link(https://example.com/ \"https://example.com/\")]]"
+  },
+  {
+    "what": "headings, subtext, lists and quotes stay as typed",
+    "source": "# Titel\n-# klein\n- Punkt\n1. Eins\n> Zitat\n>>> Rest",
+    "tree": "paragraph[\"# Titel\\n-# klein\\n- Punkt\\n1. Eins\\n> Zitat\\n>>> Rest\"]"
+  },
+  {
+    "what": "a code block stays as typed, its marks too",
+    "source": "```rs\nlet **a** = 1;\n``` und ```kurz```",
+    "tree": "paragraph[\"```rs\\nlet **a** = 1;\\n``` und ```kurz```\"]"
+  },
+  {
+    "what": "an unclosed run of three backticks stays as typed",
+    "source": "``` **fett**",
+    "tree": "paragraph[\"``` \" strong[\"fett\"]]"
+  },
+  {
+    "what": "mentions, channels, times and a server's own emoji stay as typed",
+    "source": "<@0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11> <@&0B9E4A9C-58E2-4F4E-9D65-9B3B0B8C7D11> <#0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11> <t:1700000000:R> <:wave_hi:0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11>",
+    "tree": "paragraph[\"<@0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11> <@&0B9E4A9C-58E2-4F4E-9D65-9B3B0B8C7D11> <#0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11> <t:1700000000:R> <:wave_hi:0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11>\"]"
+  },
+  {
+    "what": "a token inside formatting stays as typed",
+    "source": "**hi <@0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11>**",
+    "tree": "paragraph[strong[\"hi <@0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11>\"]]"
+  },
+  {
+    "what": "@everyone and @here stay as typed",
+    "source": "Hallo @everyone und @here",
+    "tree": "paragraph[\"Hallo @everyone und @here\"]"
+  },
+  {
+    "what": "escaped marks show the mark",
+    "source": "\\*nicht schräg\\* und 2 * 3",
+    "tree": "paragraph[\"*nicht schräg* und 2 * 3\"]"
+  },
+  {
+    "what": "only web and mail addresses become links",
+    "source": "[x](javascript:alert(1)) <ftp://a.example/> mailto:a@b.example [Mail](mailto:a@b.example)",
+    "tree": "paragraph[\"[x](javascript:alert(1)) <ftp://a.example/> mailto:a@b.example \" link(mailto:a@b.example \"Mail\")]"
+  }
+]

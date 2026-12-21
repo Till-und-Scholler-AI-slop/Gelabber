@@ -443,7 +443,7 @@ A sign-in stores the passkey's new signature counter and its `last_used_at`. A c
 | `username_chosen` | bool | v0.22: `false` for a generated username its owner has not answered for yet |
 | `avatar_url` | nullable string | `/api/avatars/{user}/{file}` (upload) **or** any `https://…` URL (legacy link). Web renders with `referrerPolicy="no-referrer"` (`components/Avatar.tsx:42-47`) |
 | `created_at` | ts | |
-| `bio` | nullable string | ≤ 190 chars, may contain `\n` |
+| `bio` | nullable string | ≤ 300 chars, may contain `\n`; inline Markdown (GEL-87) |
 | `pronouns` | nullable string | ≤ 40 |
 | `status_text` | nullable string | ≤ 80 |
 | `accent_color` | nullable string | `#rrggbb` lower-case |

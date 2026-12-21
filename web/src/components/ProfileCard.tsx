@@ -5,6 +5,7 @@ import type { ProfileCard as CardFields } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import { MessageContent } from "../messages/MessageContent.tsx";
 import { copyText } from "../servers/clipboard.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -119,7 +120,9 @@ export function ProfileCardView({
         {person.bio ? (
           <section className="profile-card__about">
             <h4>{t("card.about")}</h4>
-            <p>{person.bio}</p>
+            <p>
+              <MessageContent content={person.bio} reading="profile" />
+            </p>
           </section>
         ) : null}
         {children}

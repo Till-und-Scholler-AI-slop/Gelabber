@@ -31,6 +31,7 @@ import { loadEmojiTitles, noTitle, useEmojiTitles } from "./emojiTitles.ts";
 import { isMasked, realAddress } from "./linkText.ts";
 import {
   parseMessage,
+  parseProfileText,
   type Block,
   type Inline,
   type ListItem,
@@ -57,28 +58,37 @@ export type MentionRenderer = (
  * spoilers, code and links. Interactive content draws a message of only
  * emoji large and names each emoji in its text on hover (GEL-177). A
  * server's own emoji is a picture where the server around it has it
- * (`useServerEmoji`), else `:name:`.
+ * (`useServerEmoji`), else `:name:`. `reading="profile"` reads an "About
+ * me" (GEL-87): inline formatting and links only, never large emoji.
  */
 export function MessageContent({
   content,
   renderMention,
   interactive = true,
   highlight = NO_TERMS,
+  reading = "message",
 }: {
   content: string;
   renderMention?: MentionRenderer;
   interactive?: boolean;
   highlight?: readonly string[];
+  reading?: "message" | "profile";
 }) {
-  const blocks = useMemo(() => parseMessage(content), [content]);
+  const blocks = useMemo(
+    () => (reading === "profile" ? parseProfileText : parseMessage)(content),
+    [reading, content],
+  );
   const serverEmoji = useServerEmoji();
   const own = useMemo(
     () => new Map(serverEmoji.map((emoji) => [emoji.id, emoji])),
     [serverEmoji],
   );
   const jumbo = useMemo(
-    () => interactive && isJumbo(blocks, (id) => own.has(id)),
-    [interactive, blocks, own],
+    () =>
+      interactive &&
+      reading === "message" &&
+      isJumbo(blocks, (id) => own.has(id)),
+    [interactive, reading, blocks, own],
   );
   const locale = useCurrentLocale();
   const emojiTitle = useEmojiTitles();

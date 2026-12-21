@@ -1,6 +1,8 @@
 //! Message markdown, ported 1:1 from web/src/messages/markdown.ts: the
 //! Discord-flavoured subset parsed into a small tree. Both are held to the
-//! trees in web/src/messages/markdown.cases.json. Indices are chars
+//! trees in web/src/messages/markdown.cases.json, and a profile's "About
+//! me" ([`parse_profile_text`]) to web/src/messages/profileText.cases.json.
+//! Indices are chars
 //! (code points) where the web counts UTF-16 units; both agree outside
 //! astral characters, which no rule here looks at.
 
@@ -244,6 +246,27 @@ pub enum Piece {
 /// Told where in the source, in chars, the parser finds what (a draft's
 /// look is made of it, GEL-336).
 pub type Listener<'a> = &'a mut dyn FnMut(Range<usize>, Piece);
+
+/// A message reads everything; a profile's "About me" only the inline
+/// formatting and links, and keeps tokens, `@everyone` and ``` as typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    Message,
+    Profile,
+}
+
+/// "About me" on a profile card (GEL-87): one paragraph of bold, italic,
+/// underline, strike, code, spoilers and links. Headings, lists, quotes,
+/// code blocks, mentions, channels, times and a server's own emoji stay as
+/// typed.
+pub fn parse_profile_text(src: &str) -> Vec<Block> {
+    if src.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<char> = src.chars().collect();
+    let children = inline(&chars, 0, &mut |_, _| {}, Reading::Profile);
+    vec![Block::Paragraph(children)]
+}
 
 /// The message as blocks; an empty message has none.
 pub fn parse_message(src: &str) -> Vec<Block> {
@@ -498,9 +521,14 @@ fn push_text(blocks: &mut Vec<Block>, text: &str, tell: Listener) {
 /// The inline text of `text`, which starts at `from`.
 fn inline_at(text: &str, from: usize, tell: Listener) -> Vec<Inline> {
     let chars: Vec<char> = text.chars().collect();
-    inline(&chars, 0, &mut |at, piece| {
-        tell(from + at.start..from + at.end, piece);
-    })
+    inline(
+        &chars,
+        0,
+        &mut |at, piece| {
+            tell(from + at.start..from + at.end, piece);
+        },
+        Reading::Message,
+    )
 }
 
 /// The inline text of a quote that starts at `from`, its lines joined
@@ -524,9 +552,14 @@ fn quote_at(lines: &[QuoteLine], from: usize, tell: Listener) -> Vec<Inline> {
         let line = starts.partition_point(|(start, _)| *start <= i) - 1;
         starts[line].1 + i - starts[line].0
     };
-    inline(&joined, 0, &mut |at, piece| {
-        tell(source(at.start)..source(at.end - 1) + 1, piece);
-    })
+    inline(
+        &joined,
+        0,
+        &mut |at, piece| {
+            tell(source(at.start)..source(at.end - 1) + 1, piece);
+        },
+        Reading::Message,
+    )
 }
 
 /// Lines that inline formatting reads as one.
@@ -813,7 +846,7 @@ pub fn parse_inline(src: &str) -> Vec<Inline> {
     inline_at(src, 0, &mut |_, _| {})
 }
 
-fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
+fn inline(src: &[char], depth: usize, tell: Listener, reading: Reading) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut text = String::new();
     let push = |out: &mut Vec<Inline>, text: &mut String, node: Inline| {
@@ -833,6 +866,12 @@ fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
         }
         if c == '`' {
             let run = run_length(src, i, '`');
+            if reading == Reading::Profile && run >= 3 {
+                let to = code_span_end(src, i, run).unwrap_or(i + run);
+                text.extend(&src[i..to]);
+                i = to;
+                continue;
+            }
             match code_span_end(src, i, run) {
                 None => {
                     text.extend(&src[i..i + run]);
@@ -858,6 +897,11 @@ fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
         }
         if c == '<' {
             if let Some((node, len)) = token_at(src, i) {
+                if reading == Reading::Profile {
+                    text.extend(&src[i..i + len]);
+                    i += len;
+                    continue;
+                }
                 tell(i..i + len, Piece::Token);
                 push(&mut out, &mut text, node);
                 i += len;
@@ -881,7 +925,8 @@ fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
         }
         if let Some(masked) = masked_link_at(src, i) {
             let mut shown = String::new();
-            text_of(&inline(masked.label, depth + 1, &mut |_, _| {}), &mut shown);
+            let label = inline(masked.label, depth + 1, &mut |_, _| {}, Reading::Message);
+            text_of(&label, &mut shown);
             let link = Inline::Link {
                 href: masked.href,
                 text: shown,
@@ -891,7 +936,7 @@ fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
             i += masked.len;
             continue;
         }
-        if c == '@' && (i == 0 || !keyword_before(src[i - 1])) {
+        if reading == Reading::Message && c == '@' && (i == 0 || !keyword_before(src[i - 1])) {
             for (word, node) in [("everyone", Inline::Everyone), ("here", Inline::Here)] {
                 if starts_with(src, i + 1, word) {
                     let end = i + 1 + word.chars().count();
@@ -941,9 +986,14 @@ fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
                 tell(i..from, Piece::Mark);
                 tell(from..close, mark.piece());
                 tell(close..end, Piece::Mark);
-                let children = inline(&src[from..close], depth + 1, &mut |at, piece| {
-                    tell(from + at.start..from + at.end, piece);
-                });
+                let children = inline(
+                    &src[from..close],
+                    depth + 1,
+                    &mut |at, piece| {
+                        tell(from + at.start..from + at.end, piece);
+                    },
+                    reading,
+                );
                 push(&mut out, &mut text, mark.node(children));
                 i = end;
                 continue 'outer;
@@ -1489,6 +1539,26 @@ mod tests {
                 }),
             ),
         }))
+    }
+
+    /// "About me" reads as the web client's `parseProfileText` does
+    /// (GEL-87, web/src/messages/markdown.test.ts).
+    #[test]
+    fn reads_the_shared_profile_cases_as_the_web_client_does() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            what: String,
+            source: String,
+            tree: String,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../../../web/src/messages/profileText.cases.json"
+        ))
+        .expect("the shared cases");
+        for case in cases {
+            let what = &case.what;
+            assert_eq!(tree(&parse_profile_text(&case.source)), case.tree, "{what}");
+        }
     }
 
     /// The web client's parser is held to the same trees

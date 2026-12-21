@@ -86,6 +86,23 @@ async fn card_fields_are_saved_normalised_and_cleared(pool: PgPool) {
     assert_eq!(res.body["avatar_decoration"], Value::Null);
 }
 
+/// GEL-87: "Über mich" holds 300 characters, its formatting marks counted.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_bio_holds_300_characters(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+
+    let full = format!("**{}**", "ä".repeat(296));
+    let res = patch_me(&mut ada, json!({ "bio": full })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let me = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(me.body["bio"], full.as_str());
+
+    let res = patch_me(&mut ada, json!({ "bio": format!("{full}x") })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["bio"], "too_long");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     let state = common::state(pool);
@@ -94,7 +111,7 @@ async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     let res = patch_me(
         &mut ada,
         json!({
-            "bio": "x".repeat(191),
+            "bio": "x".repeat(301),
             "pronouns": "x".repeat(41),
             "status_text": "zwei\nZeilen",
             "accent_color": "orange",

@@ -132,7 +132,7 @@ pub(super) fn settle_reply(
 /// A link in a message: a page of this instance opens in the app
 /// (GEL-310), any other address in the system's browser, after a
 /// question when it leads to another site (GEL-161).
-pub(super) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
+pub(crate) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
     let base = app.client.http().base();
     match crate::links::in_app(base, href) {
         Some(path) => app.nav.navigate(&path),
