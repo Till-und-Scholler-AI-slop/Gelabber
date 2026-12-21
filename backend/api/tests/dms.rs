@@ -764,3 +764,117 @@ async fn pin_close_and_reopen_tell_the_own_sockets(pool: PgPool) {
     let leak = common::ws::within(&mut bob_ws, std::time::Duration::from_millis(150), is_dm).await;
     assert_eq!(leak, None, "the peer hears of no pin or close");
 }
+
+// ---- Message requests turned off (GEL-320) --------------------------------
+
+/// Ada owns a server that Bob and Cara joined; Ada and Bob are friends,
+/// Ada and Cara are not. Returns the server's id.
+async fn club(pool: PgPool) -> (Client, Client, Client, String) {
+    let (mut ada, mut bob) = two_users(pool.clone()).await;
+    let mut cara = third_user(pool).await;
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Club" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let server = res.body["id"].as_str().unwrap().to_owned();
+    for member in [&mut bob, &mut cara] {
+        let invite = ada
+            .send(
+                Method::POST,
+                &format!("/api/servers/{server}/invites"),
+                Some(json!({})),
+            )
+            .await;
+        let code = invite.body["code"].as_str().unwrap();
+        let res = member
+            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    (ada, bob, cara, server)
+}
+
+async fn take_message_requests(client: &mut Client, on: bool) {
+    let res = client
+        .send(
+            Method::PUT,
+            "/api/privacy",
+            Some(json!({ "message_requests": on })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn no_new_request_from_a_shared_server_while_requests_are_off(pool: PgPool) {
+    let (mut ada, mut bob, mut cara, _) = club(pool.clone()).await;
+    take_message_requests(&mut ada, false).await;
+
+    // Cara hears what a stranger hears.
+    let mut dan = Client::new(pool.clone());
+    dan.bootstrap().await;
+    let res = dan
+        .register("dan@example.com", "test-pass-123", "Dan")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let (status, stranger) = open_dm(&mut dan, ada.user_id()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{stranger}");
+    let (status, refused) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], "dm_not_allowed");
+    assert_eq!(refused, stranger);
+
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE kind = 'dm'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+
+    // A friend still opens an ordinary DM.
+    let (status, dm) = open_dm(&mut bob, ada.user_id()).await;
+    assert_eq!(status, StatusCode::CREATED, "{dm}");
+    assert!(dm.get("request").is_none(), "{dm}");
+
+    // Turned on again, Cara starts a request.
+    take_message_requests(&mut ada, true).await;
+    let (status, dm) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::CREATED, "{dm}");
+    assert_eq!(dm["request"]["incoming"], false, "{dm}");
+}
+
+#[sqlx::test]
+async fn a_request_stays_writable_when_requests_go_off(pool: PgPool) {
+    let (mut ada, _bob, mut cara, _) = club(pool).await;
+    let (status, dm) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::CREATED, "{dm}");
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    say(&mut cara, &channel, "Hallo Ada").await;
+
+    take_message_requests(&mut ada, false).await;
+    say(&mut cara, &channel, "Noch da?").await;
+    let (status, again) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], channel.as_str());
+    assert_eq!(again["request"]["remaining"], 1, "{again}");
+}
+
+#[sqlx::test]
+async fn a_paused_server_still_says_dms_paused_while_requests_are_off(pool: PgPool) {
+    let (mut ada, _bob, mut cara, server) = club(pool).await;
+    take_message_requests(&mut ada, false).await;
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/joins-pause"),
+            Some(json!({ "dms": true })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (status, refused) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], "dms_paused");
+}

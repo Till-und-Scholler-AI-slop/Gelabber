@@ -62,6 +62,7 @@ mod polls;
 mod presence_mode;
 mod presence_race;
 mod previews;
+mod privacy;
 mod profile_card;
 mod push;
 mod reactions;

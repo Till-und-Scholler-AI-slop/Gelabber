@@ -47,6 +47,11 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes
   it when either of the two accounts is deleted.
+- **Who may send requests:** a person chooses whether members of shared
+  servers may send them message requests and who may send them friend
+  requests. The server stores both choices with the account until it is
+  deleted. Others are not shown the choice; they only no longer get the
+  button to send such a request.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

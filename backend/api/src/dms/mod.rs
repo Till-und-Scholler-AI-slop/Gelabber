@@ -9,9 +9,14 @@
 //! gets `403 dm_not_allowed` and can only send a friend request by code
 //! (`crate::friends`). A server whose pause of joins covers DMs (GEL-157)
 //! does not count as shared: people who share only such servers get
-//! `403 dms_paused`, and the sender of a request cannot write into it. A
-//! DM that exists stays usable: every DM from before #563 counts as
-//! accepted, and removing a friend does not close one.
+//! `403 dms_paused`, and the sender of a request cannot write into it.
+//! Someone who turned message requests off (GEL-320, `crate::privacy`)
+//! gets none from a shared server: the sender hears `dm_not_allowed`, as
+//! a stranger would. A DM that exists stays usable: every DM from before
+//! #563 counts as accepted, removing a friend does not close one, and a
+//! request stays writable when its recipient turns requests off.
+//! [`Opening`] is the one decision of a new DM, which the profile's
+//! `can_message` reads too.
 //! Incoming requests are not in `GET /api/dms` but in
 //! `GET /api/dms/requests`, answered with `accept` or `decline`.
 //!
@@ -45,6 +50,7 @@ use uuid::Uuid;
 
 use crate::auth::session::{CurrentSession, CurrentUser};
 use crate::auth::user::{self, User};
+use crate::blocks::Block;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
@@ -871,6 +877,99 @@ pub async fn relation<'e, E: PgExecutor<'e>>(
     })
 }
 
+/// What `POST /api/dms` does for two people without a DM yet: the one
+/// decision of the route and of the profile's `can_message`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// Friends: an ordinary DM.
+    Dm,
+    /// A shared server, and the peer takes message requests (GEL-320).
+    Request,
+    /// The caller blocks the peer (#565): `403 blocked`.
+    Blocked,
+    /// The peer deactivated the account (GEL-287): `409 user_deactivated`.
+    Deactivated,
+    /// Each shared server's pause covers DMs (GEL-157): `403 dms_paused`.
+    Paused,
+    /// `403 dm_not_allowed`: strangers, a peer who blocks the caller (who
+    /// hears what a stranger would), or a shared server while the peer
+    /// takes no message requests (GEL-320).
+    NotAllowed,
+}
+
+impl Opening {
+    /// Whether the new DM is a message request, or why there is none.
+    fn request(self) -> Result<bool, ApiError> {
+        match self {
+            Self::Dm => Ok(false),
+            Self::Request => Ok(true),
+            Self::Blocked => Err(ApiError::Blocked),
+            Self::Deactivated => Err(ApiError::UserDeactivated),
+            Self::Paused => Err(ApiError::DmsPaused),
+            Self::NotAllowed => Err(ApiError::DmNotAllowed),
+        }
+    }
+
+    /// Whether a profile offers to write: a pause keeps the button and
+    /// answers with its own message.
+    fn offered(self) -> bool {
+        match self {
+            Self::Dm | Self::Request | Self::Paused => true,
+            Self::Blocked | Self::Deactivated | Self::NotAllowed => false,
+        }
+    }
+}
+
+/// How a new DM from `me` to `peer` would open, checked in this order:
+/// block, deactivation, relation, the peer's `message_requests`.
+async fn opening(conn: &mut PgConnection, me: Uuid, peer: Uuid) -> Result<Opening, ApiError> {
+    match crate::blocks::between(&mut *conn, me, peer).await? {
+        Block::Mine => return Ok(Opening::Blocked),
+        Block::Theirs => return Ok(Opening::NotAllowed),
+        Block::None => {}
+    }
+    if crate::servers::deactivated(conn, peer).await? {
+        return Ok(Opening::Deactivated);
+    }
+    Ok(match relation(&mut *conn, me, peer).await? {
+        Relation::Friends => Opening::Dm,
+        Relation::SharedServer => {
+            let takes: bool =
+                sqlx::query_scalar("SELECT message_requests FROM users WHERE id = $1")
+                    .bind(peer)
+                    .fetch_one(&mut *conn)
+                    .await?;
+            if takes {
+                Opening::Request
+            } else {
+                Opening::NotAllowed
+            }
+        }
+        Relation::PausedServer => Opening::Paused,
+        Relation::Strangers => Opening::NotAllowed,
+    })
+}
+
+/// `can_message` on `GET /api/users/{id}` (GEL-320): `POST /api/dms` with
+/// `target` would give `viewer` a DM, or a pause's `dms_paused`, rather
+/// than a refusal. A DM that exists always opens.
+pub async fn can_message(
+    conn: &mut PgConnection,
+    viewer: Uuid,
+    target: Uuid,
+) -> Result<bool, ApiError> {
+    if viewer == target {
+        return Ok(false);
+    }
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channels WHERE kind = 'dm' AND pair_key = $1)",
+    )
+    .bind(pair_key(viewer, target))
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(exists || opening(conn, viewer, target).await?.offered())
+}
+
 async fn open_or_create(
     db: &PgPool,
     user_id: Uuid,
@@ -894,18 +993,7 @@ async fn open_or_create(
         tx.commit().await?;
         return Ok((existing, false));
     }
-    // A block closes the way in both directions (#565); the one blocked
-    // hears what a stranger would.
-    crate::blocks::between(&mut *tx, user_id, peer.id)
-        .await?
-        .refuse(ApiError::DmNotAllowed)?;
-    crate::servers::refuse_deactivated(&mut tx, peer.id).await?;
-    let request = match relation(&mut *tx, user_id, peer.id).await? {
-        Relation::Friends => false,
-        Relation::SharedServer => true,
-        Relation::PausedServer => return Err(ApiError::DmsPaused),
-        Relation::Strangers => return Err(ApiError::DmNotAllowed),
-    };
+    let request = opening(&mut tx, user_id, peer.id).await?.request()?;
 
     let channel = insert_dm(&mut tx, &key, request.then_some(user_id)).await?;
     insert_member(&mut tx, channel.id, user_id).await?;
