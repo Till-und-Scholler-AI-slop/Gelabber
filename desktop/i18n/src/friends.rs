@@ -9,6 +9,7 @@ crate::strings! {
     nav_friends = "Freunde" | "Friends";
     nav_requests = "Anfragen" | "Requests";
     page_title = "Freunde" | "Friends";
+    tab_online = "Online" | "Online";
     tab_all = "Alle" | "All";
     tab_pending = "Ausstehend" | "Pending";
     tab_add = "Hinzufügen" | "Add";
@@ -23,6 +24,10 @@ crate::strings! {
     active_ended = "Beendet" | "Ended";
     status_online = "Online" | "Online";
     status_idle = "Abwesend" | "Away";
+    status_dnd = "Nicht stören" | "Do not disturb";
+    search_label = "Freunde suchen" | "Search friends";
+    online_empty = "Gerade ist niemand online." | "Nobody is online right now.";
+    blocked_link = "Blockierte Personen" | "Blocked people";
     pending_empty = "Keine offenen Anfragen." | "No open requests.";
     pending_incoming = "Eingegangen" | "Received";
     pending_outgoing = "Gesendet" | "Sent";
@@ -46,6 +51,13 @@ crate::strings! {
         | "Anyone with this code can send you a friend request.";
     code_copy = "Kopieren" | "Copy";
     code_copied = "Freundescode kopiert." | "Friend code copied.";
+    code_copy_link = "Link kopieren" | "Copy link";
+    code_link_copied = "Link kopiert." | "Link copied.";
+    code_qr = "QR-Code" | "QR code";
+    code_qr_label = "QR-Code mit dem Link zu deinem Freundescode"
+        | "QR code with the link to your friend code";
+    code_regenerate_note = "Ein neuer Code macht alte Links und QR-Codes ungültig."
+        | "A new code makes old links and QR codes stop working.";
     code_regenerate = "Neuen Code erstellen" | "Create a new code";
     code_regenerate_confirm = "Neuen Freundescode erstellen?" | "Create a new friend code?";
     code_regenerate_hint = "Der alte Code funktioniert danach nicht mehr. Schon gesendete Anfragen bleiben."
@@ -119,6 +131,14 @@ pub fn pending_label(count: u64) -> String {
             format!("{count} open request"),
             format!("{count} open requests"),
         ),
+    }
+}
+
+/// Where a search of the friend list finds nobody (GEL-285).
+pub fn search_empty(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Niemand passt zu „{query}“."),
+        Locale::En => format!("Nobody matches “{query}”."),
     }
 }
 
