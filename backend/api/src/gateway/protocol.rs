@@ -1998,6 +1998,7 @@ mod tests {
             username: "ada".into(),
             avatar_url: Some("/a.png".into()),
             status_text: Some("Im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: Some("rainbow".into()),
             name_style: crate::auth::user::NameStyle {
@@ -2008,7 +2009,8 @@ mod tests {
         let reduced = |user: Uuid| {
             serde_json::json!({
                 "user_id": user, "name": "Ada", "username": "ada", "avatar_url": "/a.png",
-                "status_text": null, "accent_color": null, "avatar_decoration": "rainbow",
+                "status_text": null, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": "rainbow",
                 "name_font": "italic", "name_color": "teal",
             })
         };
@@ -2059,6 +2061,7 @@ mod tests {
             read(changed(other))["d"]["profile"]["status_text"],
             "Im Urlaub"
         );
+        assert_eq!(read(changed(other))["d"]["profile"]["status_emoji"], "🌴");
         let joined = |u| {
             let mut member = serde_json::to_value(summary(u)).unwrap();
             member["nickname"] = "Adi".into();
@@ -2707,6 +2710,7 @@ mod tests {
             username: "ada".into(),
             avatar_url: None,
             status_text: Some("Im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: None,
             name_style: crate::auth::user::NameStyle {
@@ -2715,7 +2719,7 @@ mod tests {
             },
         };
         let frame = super::UserFrame::Profile { p };
-        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet"}}"##;
+        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","status_emoji":"🌴","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet"}}"##;
         let raw = serde_json::to_string(&frame).unwrap();
         assert_eq!(raw, wire);
         assert_eq!(

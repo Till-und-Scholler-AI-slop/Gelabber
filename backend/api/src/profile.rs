@@ -7,7 +7,8 @@ use axum::Router;
 use axum::extract::State;
 use axum::response::Json;
 use axum::routing::{get, put};
-use serde::{Deserialize, Serialize};
+use chrono::Utc;
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
@@ -29,7 +30,10 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Fields are optional; a missing field is left untouched. An empty string
-/// clears an optional field (`avatar_url: ""` clears the avatar).
+/// clears an optional field (`avatar_url: ""` clears the avatar). The
+/// status is one unit (GEL-111): a body with any of `status_text`,
+/// `status_emoji` and `status_until` replaces all three
+/// ([`validate::status`]).
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeBody {
     pub name: Option<String>,
@@ -40,6 +44,11 @@ pub struct UpdateMeBody {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// One standard Unicode emoji; `""` clears it.
+    pub status_emoji: Option<String>,
+    /// RFC 3339; `null` is "never". `Some(None)` is a `null` sent.
+    #[serde(default, deserialize_with = "present")]
+    pub status_until: Option<Option<String>>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     /// Only `""` (remove) or the current value: banners are set by
@@ -48,6 +57,11 @@ pub struct UpdateMeBody {
     pub avatar_decoration: Option<String>,
     pub name_font: Option<String>,
     pub name_color: Option<String>,
+}
+
+/// A field sent, `null` included: `Some(None)` for `null`.
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 async fn me(CurrentUser(user): CurrentUser) -> Json<User> {
@@ -60,6 +74,19 @@ async fn update_me(
     Body(body): Body<UpdateMeBody>,
 ) -> Result<Json<User>, ApiError> {
     let mut errors = FieldErrors::new();
+    let status_sent =
+        body.status_text.is_some() || body.status_emoji.is_some() || body.status_until.is_some();
+    let status = status_sent
+        .then(|| {
+            validate::status(
+                body.status_text.as_deref(),
+                body.status_emoji.as_deref(),
+                body.status_until.flatten().as_deref(),
+                Utc::now(),
+                &mut errors,
+            )
+        })
+        .flatten();
     let mut patch = ProfilePatch {
         name: body
             .name
@@ -75,9 +102,7 @@ async fn update_me(
         pronouns: body
             .pronouns
             .and_then(|raw| validate::pronouns(&raw, &mut errors)),
-        status_text: body
-            .status_text
-            .and_then(|raw| validate::status_text(&raw, &mut errors)),
+        status,
         accent_color: body
             .accent_color
             .and_then(|raw| validate::color("accent_color", &raw, &mut errors)),

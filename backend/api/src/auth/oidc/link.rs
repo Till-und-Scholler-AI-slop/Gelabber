@@ -191,15 +191,15 @@ pub async fn create(
         ),
         Some(id) => {
             username::claim(conn, username, Some(id)).await?;
-            let account = sqlx::query_as::<_, User>(
-                "UPDATE users SET name = $2, password_hash = NULL, registration_pending = false, \
+            let account = sqlx::query_as::<_, User>(concat!(
+                "UPDATE users u SET name = $2, password_hash = NULL, registration_pending = false, \
                      email_verified_at = now(), locale = $3, username = $4, \
                      username_chosen = true, updated_at = now() \
                  WHERE id = $1 AND registration_pending AND email_verified_at IS NULL \
                      AND disabled_at IS NULL \
-                 RETURNING id, email, name, username, username_chosen, avatar_url, created_at, \
-                     bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, locale",
-            )
+                 RETURNING ",
+                crate::user_columns!()
+            ))
             .bind(id)
             .bind(name)
             .bind(locale)

@@ -318,6 +318,7 @@ struct AccountSnapshot {
     bio: Option<String>,
     pronouns: Option<String>,
     status_text: Option<String>,
+    status_emoji: Option<String>,
 }
 
 impl From<PublicProfile> for AccountSnapshot {
@@ -329,6 +330,7 @@ impl From<PublicProfile> for AccountSnapshot {
             bio: profile.card.bio,
             pronouns: profile.card.pronouns,
             status_text: profile.card.status_text,
+            status_emoji: profile.card.status_emoji,
         }
     }
 }
