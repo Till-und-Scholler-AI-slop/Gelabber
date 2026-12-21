@@ -211,6 +211,37 @@ div.friends-empty {
   margin-bottom: 10px;
   color: var(--lr-muted);
 }
+/* The QR code of the friend link, with the link to select under it. */
+.friend-code__qr {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.friend-code__qr .qr-code {
+  width: 180px;
+  max-width: 100%;
+  border-radius: var(--lr-radius-md);
+}
+.friend-code__qr figcaption {
+  color: var(--lr-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+/* "Neuen Code erstellen" with what it does to links and QR codes. */
+.friend-code__renew {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 12px;
+}
+.friend-code__renew .friend-code__hint {
+  margin-bottom: 0;
+  font-size: 13px;
+}
 .friend-code__value {
   padding: 4px 10px;
   border-radius: var(--lr-radius);
