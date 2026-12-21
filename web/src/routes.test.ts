@@ -618,6 +618,40 @@ describe("the friends page", () => {
   });
 });
 
+// GEL-285: the link a friend code is shared as.
+describe("a friend link", () => {
+  it("opens Hinzufügen with the code in the field", () => {
+    expect(
+      router.matchRoutes("/friend/K7QX-M2PD", {}).map((m) => m.routeId),
+    ).toEqual(["__root__", "/friend/$code"]);
+    expect(redirectedTo(guard("/friend/$code", { code: "k7qx-m2pd" }))).toBe(
+      "/d/friends?tab=add&code=K7QX-M2PD",
+    );
+  });
+
+  it("opens Hinzufügen with an empty field for a code that cannot be one", () => {
+    expect(redirectedTo(guard("/friend/$code", { code: "<b>x</b>" }))).toBe(
+      "/d/friends?tab=add",
+    );
+  });
+
+  it("goes through the sign-in and back", async () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const target = redirectedTo(guard("/friend/$code", { code: "K7QX-M2PD" }));
+    const workspace = router.routesById["/workspace"].options.beforeLoad;
+    let thrown: unknown;
+    try {
+      await workspace?.({ location: { href: target } } as never);
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as { options: unknown }).options).toMatchObject({
+      to: "/login",
+      search: { redirect: "/d/friends?tab=add&code=K7QX-M2PD" },
+    });
+  });
+});
+
 describe("a link to a message", () => {
   const server = "5b1c3f0e-8a2d-4c7e-9f10-2b3c4d5e6f70";
   const channel = "0f8fad5b-d9cb-469f-a165-70867728950e";
