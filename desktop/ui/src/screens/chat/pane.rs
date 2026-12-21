@@ -314,6 +314,9 @@ pub struct PaneState {
     /// Runs of blocked messages opened with "Anzeigen", by their first
     /// message (#565).
     unfolded: HashSet<Uuid>,
+    /// Reply quotes of blocked people opened with "Anzeigen", by the
+    /// message that replies (GEL-316).
+    pub quotes_shown: HashSet<Uuid>,
     /// The list's one Tab stop and its arrow keys (GEL-491).
     pub keys: Keys,
     /// The bar's quick reactions, taken once when the conversation opens
@@ -665,6 +668,8 @@ struct Snap {
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
+    /// [`PaneState::quotes_shown`].
+    quotes_shown: HashSet<Uuid>,
     empty: HashSet<usize>,
     now_t: f64,
 }
@@ -679,6 +684,12 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         continued: item.continued,
         mine,
         mentioned: !mine && (m.mention_everyone || m.mentions.contains(&input.me)),
+        reply_folded: input.fold
+            && !snap.quotes_shown.contains(&m.id)
+            && m.reply
+                .as_ref()
+                .and_then(|r| r.author.as_ref())
+                .is_some_and(|a| input.state.blocks_user(a.id)),
         send: item.send.clone(),
         can_send: input.can_send,
         can_react: input.can_react,
@@ -954,6 +965,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             }),
         copied: pane.copied,
         highlight: pane.highlight,
+        quotes_shown: pane.quotes_shown.clone(),
         empty: HashSet::new(),
         now_t,
     };
@@ -2081,9 +2093,11 @@ pub fn context_rows(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let now_t = ui.input(|i| i.time);
-    // Spoilers open as in the list; the rows are shown only (`RowCx::actions`).
+    // Spoilers open as in the list; the rows are shown only (`RowCx::actions`),
+    // and fold nothing, as their blocked messages do not.
     let make_cx = |item, input, snap| RowCx {
         actions: false,
+        reply_folded: false,
         ..make_cx(item, input, snap)
     };
     let snap = Snap {
@@ -2097,6 +2111,7 @@ pub fn context_rows(
         edit_suggestions: Suggestions::default(),
         copied: None,
         highlight: None,
+        quotes_shown: HashSet::new(),
         empty: HashSet::new(),
         now_t,
     };

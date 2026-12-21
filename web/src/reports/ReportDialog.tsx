@@ -294,7 +294,7 @@ function ReportSent({
             disabled={block.isPending}
             onClick={() => {
               void confirmBlock(person.name).then((ok) => {
-                if (ok) block.mutate(person.id, { onSuccess: onClose });
+                if (ok) block.mutate(person, { onSuccess: onClose });
               });
             }}
           >

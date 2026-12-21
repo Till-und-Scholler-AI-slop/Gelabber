@@ -19,11 +19,26 @@
 //! messages and typing for A. Unblocking leaves an accepted DM usable and
 //! restores no friendship.
 //!
-//! Only A's sockets are told (`op: "bl"`, and `mr` when B's request to A
-//! was declined); B's friend list reloads (`fr`) when a friendship or
-//! request went. Reactions in a closed DM are refused like messages, typing
-//! there is dropped on the server, and a request stays out of both incoming
-//! lists and cannot be accepted while a block stands.
+//! Only A's sockets hear of the block itself (`op: "bl"`, and `mr` when
+//! B's request to A was declined); B's friend list reloads (`fr`) when a
+//! friendship or request went. Reactions in a closed DM are refused like
+//! messages, typing there is dropped on the server, and a request stays out
+//! of both incoming lists and cannot be accepted while a block stands.
+//!
+//! One thing lets B notice (GEL-316): to B, A is offline and has the
+//! reduced card ([`crate::auth::user::ProfileCard::reduced`]: name,
+//! username, picture, decoration). So read `GET /api/users/{id}` and the
+//! server member list, which still lists A, and the DM list (`GET
+//! /api/dms`); A's banner is `404` to B; and
+//! on B's sockets every presence frame and snapshot, `pf` and server event
+//! that carries A's profile or member row (`ServerFrame::for_user`). Each
+//! socket holds whom its account is blocked by ([`blockers_of`]), read when
+//! it opens. A block or unblock tells B's sockets with the internal user
+//! frame `bb` ([`BlockChange`]), which also sends A's presence and profile
+//! anew, so the change shows at once. Nothing is hidden from A, and voice
+//! is as it was.
+
+use std::collections::HashSet;
 
 use axum::Router;
 use axum::extract::State;
@@ -33,13 +48,14 @@ use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgExecutor};
-use tracing::info;
+use tracing::{debug, info};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::auth::user::{ProfileSummary, User};
 use crate::dms;
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::protocol::UserFrame;
+use crate::gateway::protocol::{BlockChange, PresenceStatus, UserFrame};
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -183,6 +199,41 @@ pub async fn blocked_by<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// Who blocks `user`.
+pub async fn blockers_of<'e, E: PgExecutor<'e>>(
+    db: E,
+    user: Uuid,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let blockers: Vec<Uuid> =
+        sqlx::query_scalar("SELECT blocker_id FROM user_blocks WHERE blocked_id = $1")
+            .bind(user)
+            .fetch_all(db)
+            .await?;
+    Ok(blockers.into_iter().collect())
+}
+
+/// Tells the sockets of `them` that `user` blocked them (`on`) or no longer
+/// does, with how `user` shows now, so they hide or show `user` at once.
+/// Best effort like the other user frames; a status that cannot be read
+/// goes as offline, and on no server.
+async fn tell_blocked(state: &AppState, user: &User, them: Uuid, on: bool) {
+    let (st, at) = match state.gateway.shown_where(user.id).await {
+        Ok((st, at)) => (st, at.into_iter().collect()),
+        Err(error) => {
+            debug!(error = error.code(), "presence for a block change not read");
+            (PresenceStatus::Offline, Vec::new())
+        }
+    };
+    let change = BlockChange {
+        u: user.id,
+        on,
+        p: ProfileSummary::from(user),
+        st,
+        at,
+    };
+    dms::publish(state, them, UserFrame::BlockedBy(change)).await;
+}
+
 /// `PUT /api/users/me/blocks/{id}`: idempotent, `204`.
 async fn block(
     State(state): State<AppState>,
@@ -231,6 +282,7 @@ async fn block(
     tx.commit().await?;
     info!(user_id = %user.id, blocked = %them, "user blocked");
     dms::publish(&state, user.id, UserFrame::Blocks).await;
+    tell_blocked(&state, &user, them, true).await;
     if cut.friends {
         for who in [user.id, them] {
             dms::publish(&state, who, UserFrame::Friends { n: None }).await;
@@ -304,6 +356,7 @@ async fn unblock(
     if gone > 0 {
         info!(user_id = %user.id, unblocked = %them, "user unblocked");
         dms::publish(&state, user.id, UserFrame::Blocks).await;
+        tell_blocked(&state, &user, them, false).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

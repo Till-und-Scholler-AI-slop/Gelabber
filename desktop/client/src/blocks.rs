@@ -32,15 +32,17 @@ impl Client {
         self.load_dm_requests();
     }
 
-    /// Blocks `user`. Op key `block:{user}`; the lists are read again
-    /// either way.
-    pub fn block_user(&self, user: Uuid) {
+    /// Blocks `user`, whom the toast calls `name` ("{name} blockiert.").
+    /// Op key `block:{user}`; the lists are read again either way.
+    pub fn block_user(&self, user: Uuid, name: &str) {
         let this = self.clone();
+        let done = gelabber_i18n::blocks::blocked(name);
         self.spawn(async move {
             let http = this.http().clone();
             let key = format!("block:{user}");
-            if this.op(&key, http.block_user(user)).await.is_none() {
-                this.failed(&key, gelabber_i18n::blocks::block_failed());
+            match this.op(&key, http.block_user(user)).await {
+                Some(()) => this.notify(Notice::Info(done)),
+                None => this.failed(&key, gelabber_i18n::blocks::block_failed()),
             }
             this.blocks_changed();
         });

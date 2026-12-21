@@ -140,9 +140,11 @@ import { imageActions } from "./imageActions.ts";
 import { lightboxImage } from "./lightboxImage.ts";
 import { OpenViewer, type Viewed } from "./openViewer.ts";
 import { openReport } from "../reports/reportTarget.ts";
+import { useFoldedQuote } from "../blocks/quotes.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
+import { blocks } from "../i18n/catalogs/blocks.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 
@@ -980,7 +982,7 @@ function MessageRowContent({
       {savedMark}
       <Avatar name={message.author.name} url={message.author.avatar_url} />
       <div className="min-w-0 flex-1">
-        {reply ? <ReplyHeader reply={reply} /> : null}
+        {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}
         {forward ? <ForwardHeader forward={forward} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
@@ -1301,12 +1303,15 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
   );
 }
 
-function ReplyHeader({ reply }: { reply: Reply }) {
+/** The quote of the message `reply` answers; `replyId` is the answer's. */
+function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
   const t = useT(chat);
+  const tb = useT(blocks);
   const jumpTo = useContext(JumpTo);
   const { members, roles } = useMentions();
   const serverEmoji = useServerEmoji();
   const channels = useKnownChannels(reply.excerpt?.includes("<#") ?? false);
+  const showQuote = useFoldedQuote(replyId, reply.author?.id);
   if (reply.deleted || !reply.author)
     return (
       <p className="lr-reply-header is-deleted">
@@ -1314,6 +1319,21 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         <span>
           {t(reply.unavailable ? "row.replyUnavailable" : "row.replyDeleted")}
         </span>
+      </p>
+    );
+  if (showQuote)
+    return (
+      <p className="lr-reply-header is-blocked">
+        <ReplyIcon size={13} />
+        <span>{tb("quote.folded")}</span>
+        {" · "}
+        <button
+          type="button"
+          className="lr-blocked-fold__show"
+          onClick={showQuote}
+        >
+          {tb("folded.show")}
+        </button>
       </p>
     );
   const summary = reply.has_poll

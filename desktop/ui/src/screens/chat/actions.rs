@@ -292,6 +292,9 @@ pub(super) fn row_action(
             }
             PollAction::End => pane.confirm_end_poll = Some(id),
         },
+        RowAction::ShowReply(id) => {
+            pane.quotes_shown.insert(id);
+        }
         RowAction::Original(path) => {
             let url = client.http().url(&path);
             open_message_link(ui.ctx(), app, &url);

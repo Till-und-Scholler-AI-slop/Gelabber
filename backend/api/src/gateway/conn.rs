@@ -177,6 +177,16 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let Some(recheck) = state.gateway.recheck_signal(conn).await else {
         return;
     };
+    // Whom the account is blocked by (GEL-316), read once the socket is
+    // attached: a later change waits in the queue as `BlockedBy`. Without
+    // it the socket would show them, so it ends and the client reconnects.
+    let mut blockers = match crate::blocks::blockers_of(&state.gateway_db, user.id).await {
+        Ok(blockers) => blockers,
+        Err(err) => {
+            warn!(error = err.code(), user_id = %user.id, "blockers not read");
+            return detach(&state, conn, user.id).await;
+        }
+    };
     // The upgrade itself just checked the session.
     let mut checked = Instant::now();
     // Fast path for the session's end; `lock_live` enforces it as well. The
@@ -331,7 +341,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 match incoming {
                     Inbound::Text(frame) => {
                         last_client = Instant::now();
-                        match handle_text(&state, &mut session_guard, user, conn, frame, &mut reply).await {
+                        match handle_text(&state, &mut session_guard, user, &blockers, conn, frame, &mut reply).await {
                             Ok(FrameEffect::Liveness) => {
                                 let _ = state.gateway.touch_presence(conn).await;
                             }
@@ -435,7 +445,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             }
             frame = rx.recv() => {
                 let Some(frame) = frame else { break };
-                let Ok(batch) = take_batch(frame, &mut rx, user.id) else { break };
+                let Ok(batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
                 // Redis lost its state (GEL-164): announce the socket on every
                 // server again before the client reads `resync`.
                 if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
@@ -724,6 +734,7 @@ async fn handle_text(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     user: &User,
+    blockers: &HashSet<Uuid>,
     conn: ConnId,
     frame: Option<ClientFrame>,
     reply: &mut Reply,
@@ -748,7 +759,9 @@ async fn handle_text(
         ClientFrame::Subscribe { s, c, n, ep } => {
             // The scope tells the client which subscribe to retry. A database
             // error also fails the frame's commit, which ends the socket.
-            if let Err(err) = subscribe(state, db, user, conn, (s, c), (n, ep), reply).await {
+            if let Err(err) =
+                subscribe(state, db, (user, blockers), conn, (s, c), (n, ep), reply).await
+            {
                 state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
                 warn!(error = err.code(), user_id = %user.id, "ws subscribe failed");
                 reply
@@ -801,7 +814,7 @@ async fn handle_text(
 async fn subscribe(
     state: &AppState,
     db: &mut sqlx::PgConnection,
-    user: &User,
+    (user, blockers): (&User, &HashSet<Uuid>),
     conn: ConnId,
     scope: (Uuid, Option<Uuid>),
     resume: (Option<u64>, Option<Uuid>),
@@ -857,7 +870,7 @@ async fn subscribe(
             let from = state.gateway.history_from(conn, server_id).await;
             let mut frames: Vec<ServerFrame> = events
                 .into_iter()
-                .filter_map(|event| ServerFrame::event(event).for_user(user.id))
+                .filter_map(|event| ServerFrame::event(event).for_user(user.id, blockers))
                 .collect();
             // A replayed poll carries the choice of whoever voted last; what
             // this account chose meanwhile on another device is read anew.
@@ -910,7 +923,7 @@ async fn subscribe(
         warn!(error = err.code(), "presence announce on subscribe failed");
     }
     let presence = match state.gateway.presence_snapshot(server_id).await {
-        Ok(snap) => Some(ServerFrame::presence_snap(server_id, snap)),
+        Ok(snap) => ServerFrame::presence_snap(server_id, snap).for_user(user.id, blockers),
         Err(err) => {
             warn!(error = err.code(), "presence snapshot on subscribe failed");
             None
@@ -1141,21 +1154,30 @@ type Scope = (Uuid, Option<Uuid>);
 /// something happened there.
 type Rosters = HashMap<Uuid, Roster>;
 
-/// Frames queued for the socket of `user`, each as they may read it,
-/// without those not for them ([`ServerFrame::for_user`]): possibly none.
+/// Frames queued for the socket of `user`, whom `blockers` block, each as
+/// they may read it, without those not for them ([`ServerFrame::for_user`]):
+/// possibly none. A block change updates `blockers` where it stands in the
+/// queue and adds the frames it brings.
 fn take_batch(
     first: ServerFrame,
     rx: &mut mpsc::Receiver<ServerFrame>,
     user: Uuid,
+    blockers: &mut HashSet<Uuid>,
 ) -> Result<Vec<(ServerFrame, String)>, ApiError> {
     let mut batch = Vec::new();
     let mut bytes = 0;
     let mut next = Some(first);
     while let Some(frame) = next {
-        if let Some(frame) = frame.for_user(user) {
-            let json = to_json(&frame)?;
-            bytes += json.len();
-            batch.push((frame, json));
+        let frames = match frame {
+            ServerFrame::BlockedBy(change) => change.apply(blockers),
+            frame => vec![frame],
+        };
+        for frame in frames {
+            if let Some(frame) = frame.for_user(user, blockers) {
+                let json = to_json(&frame)?;
+                bytes += json.len();
+                batch.push((frame, json));
+            }
         }
         if batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
             break;

@@ -1619,6 +1619,8 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
 }
 
 #[cfg(test)]
+mod tests_blocks;
+#[cfg(test)]
 mod tests_bookmarks;
 #[cfg(test)]
 mod tests_details;

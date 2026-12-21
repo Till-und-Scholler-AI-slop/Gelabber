@@ -214,13 +214,17 @@ fn actions(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// The profile card's friend button (`FriendButton`, #563): add, the
-/// request sent, accept theirs, or already friends.
+/// request sent, accept theirs, or already friends; none while the user
+/// blocks the person (GEL-316).
 fn friend_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, height: f32) {
     use gelabber_client::{FriendAction, FriendTarget, OpState, Relation};
     use gelabber_i18n::friends as t;
     let (relation, sending, accepting) = app.client.with_state(|s| {
         (
-            s.friends.as_ref().map(|f| f.relation(user)),
+            s.friends
+                .as_ref()
+                .filter(|_| !s.blocks_user(user))
+                .map(|f| f.relation(user)),
             matches!(s.op("friend_send"), Some(OpState::Pending)),
             matches!(s.op(&FriendAction::Accept.op(user)), Some(OpState::Pending)),
         )
@@ -1118,6 +1122,84 @@ mod tests {
                 deactivated
             );
         }
+    }
+
+    /// GEL-316: Lena blocks her friend Jonas from his profile. A toast says
+    /// so, and while the block stands the profile offers "Blockierung
+    /// aufheben" and no friendship. Lifting it brings back "Blockieren" and
+    /// "Freund hinzufügen", not the friendship, which the block ended.
+    #[test]
+    fn blocking_from_the_profile_says_so_and_offers_no_friendship() {
+        use crate::app::testkit::{click_last, click_role, wait_for_label};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _config = TempConfig::new("member-profile-block");
+        let blocked = Arc::new(AtomicBool::new(false));
+        let friends = Arc::new(AtomicBool::new(true));
+        let (b, f) = (blocked.clone(), friends.clone());
+        let base = jonas_route(false, Log::default());
+        let block = format!("/users/me/blocks/{JONAS}");
+        let api = FakeApi::start(true, move |method, path, body| {
+            let jonas =
+                json!({"id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null});
+            match (method, path) {
+                ("GET", "/friends") => {
+                    let list = if f.load(Ordering::SeqCst) {
+                        json!([{"user": jonas, "since": "2026-01-01T00:00:00Z"}])
+                    } else {
+                        json!([])
+                    };
+                    Some(Reply::json(
+                        json!({"friends": list, "incoming": [], "outgoing": []}),
+                    ))
+                }
+                ("GET", "/users/me/blocks") => Some(Reply::json(if b.load(Ordering::SeqCst) {
+                    json!([{"id": JONAS, "name": "Jonas", "avatar_url": null,
+                            "created_at": "2026-12-21T10:00:00Z"}])
+                } else {
+                    json!([])
+                })),
+                ("PUT", p) if p == block => {
+                    b.store(true, Ordering::SeqCst);
+                    f.store(false, Ordering::SeqCst);
+                    Some(Reply::status(204, serde_json::Value::Null))
+                }
+                ("DELETE", p) if p == block => {
+                    b.store(false, Ordering::SeqCst);
+                    Some(Reply::status(204, serde_json::Value::Null))
+                }
+                _ => base(method, path, body),
+            }
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        let button = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            h.query_by_role_and_label(Role::Button, label).is_some()
+        };
+        wait_for(&mut harness, "his profile", |h| {
+            button(h, "Befreundet") && button(h, "Blockieren")
+        });
+
+        click_role(&mut harness, Role::Button, "Blockieren");
+        wait_for_label(&mut harness, "Jonas blockieren?");
+        click_last(&mut harness, Role::Button, "Blockieren");
+        wait_for_label(&mut harness, "Jonas blockiert.");
+        wait_for(&mut harness, "the block", |h| {
+            button(h, "Blockierung aufheben")
+        });
+        wait_until_idle(&mut harness);
+        assert!(blocked.load(Ordering::SeqCst));
+        for friendship in ["Befreundet", "Freund hinzufügen"] {
+            assert!(!button(&harness, friendship), "{friendship}");
+        }
+
+        click_role(&mut harness, Role::Button, "Blockierung aufheben");
+        wait_for(&mut harness, "the block lifted", |h| {
+            button(h, "Blockieren") && button(h, "Freund hinzufügen")
+        });
+        assert!(!button(&harness, "Befreundet"));
     }
 
     /// A member without "Server verwalten" sees Jonas's roles but cannot
