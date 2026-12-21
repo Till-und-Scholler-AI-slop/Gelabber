@@ -581,3 +581,47 @@ fn the_media_cores_decoder_shows_a_video_and_its_poster() {
         ((128, 96), (128, 96))
     );
 }
+
+/// A phone's upright video is stored as a wide picture with a quarter turn
+/// in its MP4 header: its poster and its pictures while it plays carry the
+/// turn, so the row shows it upright.
+#[test]
+fn an_upright_phone_video_shows_turned() {
+    let turned =
+        crate::mp4_rotation::tests::turned(&std::fs::read(fixture("h264-aac.mp4")).unwrap(), 90);
+    let folder = std::env::temp_dir().join(format!("gelabber-turned-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("upright.mp4");
+    std::fs::write(&path, &turned).unwrap();
+
+    let posters = poster_bench();
+    let start = || -> FetchStart {
+        let turned = turned.clone();
+        Box::new(move |_| Ok((turned.clone(), turned.len() as u64)))
+    };
+    let poster_id = Uuid::new_v4();
+    let poster = loop {
+        match posters.posters.get(poster_id, start) {
+            Poster::Loading => {
+                posters.changed.recv_timeout(PATIENCE).expect("a poster");
+            }
+            poster => break poster,
+        }
+    };
+    let (first, _) = picture(poster).expect("a poster");
+    assert_eq!(first.rotation, 90);
+
+    let bench = bench();
+    let id = Uuid::new_v4();
+    let load = {
+        let path = path.clone();
+        Load::Video(Box::new(move |_, _| Ok(path)))
+    };
+    bench.player.play(id, "Headset".to_owned().into(), load);
+    bench.wait_playing(id, 1);
+    bench.until(|| bench.video(id).picture.is_some());
+    assert_eq!(bench.video(id).picture.unwrap().rotation, 90);
+    // The size stays the file's own; the turn is the picture's.
+    assert_eq!(bench.video(id).size, Some((128, 96)));
+    let _ = std::fs::remove_dir_all(folder);
+}

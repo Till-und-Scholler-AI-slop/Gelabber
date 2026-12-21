@@ -25,6 +25,7 @@ pub mod logic;
 #[cfg(feature = "media")]
 mod media;
 mod mic_clips;
+mod mp4_rotation;
 mod ogg_opus;
 mod pictures;
 mod playback;

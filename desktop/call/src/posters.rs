@@ -190,6 +190,7 @@ fn first_picture(start: Vec<u8>, length: u64, decoders: &dyn VideoDecoders) -> P
     match first {
         Some(mut frame) => {
             frame.serial = pictures::next_serial();
+            frame.rotation = (frame.rotation + track.rotation()) % 360;
             Poster::Picture {
                 picture: Arc::new(frame),
                 size: track.size(),

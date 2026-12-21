@@ -68,6 +68,8 @@ pub(crate) struct VideoTrack {
     base: TimeBase,
     bitstream: Bitstream,
     size: (u32, u32),
+    /// Clockwise degrees to turn its pictures for display (MP4 only).
+    rotation: u32,
     millis: u64,
     has_audio: bool,
     /// When the keyframes come, on the track's clock, in decode order.
@@ -79,7 +81,21 @@ pub(crate) struct VideoTrack {
 impl VideoTrack {
     /// Reads the file once to the end to learn where its keyframes are,
     /// then stands at its start.
-    pub(crate) fn open(source: Box<dyn MediaSource>) -> Result<Self, OpenError> {
+    pub(crate) fn open(mut source: Box<dyn MediaSource>) -> Result<Self, OpenError> {
+        let rotation = if source.is_seekable() {
+            // The source may panic over a damaged file, as with Symphonia.
+            let read = || Ok(crate::mp4_rotation::read(&mut *source));
+            let rotation = match guarded(read) {
+                Guarded::Done(rotation) => rotation,
+                Guarded::Failed | Guarded::Panicked => 0,
+            };
+            source
+                .seek(SeekFrom::Start(0))
+                .map_err(|_| OpenError::Damaged)?;
+            rotation
+        } else {
+            0
+        };
         let source = MediaSourceStream::new(source, Default::default());
         let mut reader = match guarded(|| probe(source)) {
             Guarded::Done(reader) => reader,
@@ -129,6 +145,7 @@ impl VideoTrack {
             base,
             bitstream,
             size,
+            rotation,
             millis,
             has_audio,
             keyframes,
@@ -143,6 +160,12 @@ impl VideoTrack {
     /// Width and height in pixels, as the container says.
     pub(crate) fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// Clockwise degrees to turn its pictures for display: 0, 90, 180 or
+    /// 270, as an MP4's track header says (an upright phone video).
+    pub(crate) fn rotation(&self) -> u32 {
+        self.rotation
     }
 
     /// How long the video plays: to the end of its last frame that could be

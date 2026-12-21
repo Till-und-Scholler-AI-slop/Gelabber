@@ -177,16 +177,19 @@ pub(crate) fn start(
         return Err(Unplayable::NoMediaCore);
     }
     let (made, maker) = mpsc::sync_channel(1);
+    let turn = track.rotation();
     let thread = std::thread::spawn(move || {
         let waiting = Arc::new(Mutex::new(Waiting::default()));
         let sink = {
             let (waiting, clock) = (waiting.clone(), clock.clone());
             Box::new(move |decoded: Decoded| {
+                let mut frame = decoded.frame;
+                frame.rotation = (frame.rotation + turn) % 360;
                 let mut waiting = waiting.lock();
                 let at = waiting.timeline.shown_at(decoded.micros);
                 // In order even where a decoder starting afresh is not.
                 let place = waiting.pictures.partition_point(|(t, _)| *t <= at);
-                waiting.pictures.insert(place, (at, decoded.frame));
+                waiting.pictures.insert(place, (at, frame));
                 drop(waiting);
                 clock.wake();
             })
