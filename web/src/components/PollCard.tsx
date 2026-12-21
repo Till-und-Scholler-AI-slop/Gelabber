@@ -269,7 +269,12 @@ function VoterList({ voters }: { voters: MessageAuthor[] }) {
     <ul className="lr-poll-voters">
       {voters.map((voter) => (
         <li key={voter.id}>
-          <Avatar name={voter.name} url={voter.avatar_url} decorative />
+          <Avatar
+            id={voter.id}
+            name={voter.name}
+            url={voter.avatar_url}
+            decorative
+          />
           <span>{personName(voter)}</span>
         </li>
       ))}

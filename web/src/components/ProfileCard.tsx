@@ -35,12 +35,15 @@ export type CardPerson = CardFields & {
  * stored size (GEL-332); initials and links to other sites do not.
  */
 export function ProfileCardView({
+  id,
   person,
   shownName,
   presence,
   preview = false,
   children,
 }: {
+  /** The account id, which picks the initials' tint. */
+  id: string;
   person: CardPerson;
   /** The name the viewer sees for them where it is not the account's: the
    * viewer's nickname for them (GEL-313) or, in a server, theirs there
@@ -74,6 +77,7 @@ export function ProfileCardView({
       : null;
   const avatar = presence ? (
     <PresenceAvatar
+      id={id}
       name={person.name}
       url={person.avatar_url}
       status={presence}
@@ -86,7 +90,7 @@ export function ProfileCardView({
       decoration={person.avatar_decoration}
       accent={person.accent_color}
     >
-      <Avatar name={person.name} url={person.avatar_url} size="lg" />
+      <Avatar id={id} name={person.name} url={person.avatar_url} size="lg" />
     </AvatarFrame>
   );
 

@@ -170,6 +170,7 @@ function announce<N extends MessageNotice>(
         ? `${titlePart(where)} · ${titlePart(server)}`
         : titlePart(where),
       author: kind.sentence(notice),
+      authorId: notice.from.id,
       authorAvatar: notice.from.avatar_url,
       preview: notice.excerpt,
       about: {

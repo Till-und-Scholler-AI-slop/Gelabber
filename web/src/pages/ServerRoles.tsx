@@ -1107,7 +1107,12 @@ function RoleMembers({
             const lock = removeLock(actor, role, member, server);
             return (
               <li key={member.user_id} className="role-members__row">
-                <Avatar name={member.name} url={member.avatar_url} decorative />
+                <Avatar
+                  id={member.user_id}
+                  name={member.name}
+                  url={member.avatar_url}
+                  decorative
+                />
                 <span className="role-members__name">{member.name}</span>
                 {lock === "ownManageServer" ? (
                   <span className="roles-permission__note">
@@ -1154,6 +1159,7 @@ function RoleMembers({
                   label={
                     <span className="role-members-add__person">
                       <Avatar
+                        id={member.user_id}
                         name={member.name}
                         url={member.avatar_url}
                         decorative

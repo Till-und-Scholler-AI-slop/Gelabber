@@ -202,7 +202,12 @@ function NewMessageBody({
               ? null
               : tf("newMessage.requestRule", { count: REQUEST_MESSAGE_LIMIT }),
           icon: (
-            <Avatar name={person.name} url={person.avatar_url} decorative />
+            <Avatar
+              id={person.id}
+              name={person.name}
+              url={person.avatar_url}
+              decorative
+            />
           ),
         }))}
         onPick={(option) => {

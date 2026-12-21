@@ -98,7 +98,12 @@ function ActiveCallRow({ row }: { row: ActiveRow }) {
         <ul className="active-call__people" aria-label={channel.name}>
           {row.people.slice(0, ACTIVE_AVATARS_MAX).map((person) => (
             <li key={person.user_id} title={person.name}>
-              <Avatar name={person.name} url={person.avatar_url} decorative />
+              <Avatar
+                id={person.user_id}
+                name={person.name}
+                url={person.avatar_url}
+                decorative
+              />
               <span className="sr-only">{person.name}</span>
             </li>
           ))}

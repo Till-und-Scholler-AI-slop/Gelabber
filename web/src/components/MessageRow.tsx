@@ -1000,7 +1000,11 @@ function MessageRowContent({
         picture
         className="lr-message-avatar"
       >
-        <Avatar name={message.author.name} url={author.avatarUrl} />
+        <Avatar
+          id={message.author.id}
+          name={message.author.name}
+          url={author.avatarUrl}
+        />
       </PersonButton>
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}

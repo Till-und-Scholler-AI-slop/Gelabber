@@ -18,6 +18,8 @@ export type MessageToast = {
   dm: boolean;
   channelLabel: string;
   author: string;
+  /** The author's account id, which picks the initials' tint. */
+  authorId?: string | null;
   /** The author's picture, if they have one. */
   authorAvatar?: string | null;
   /** The message mentions the user. */

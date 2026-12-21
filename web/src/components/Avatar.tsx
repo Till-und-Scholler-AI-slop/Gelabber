@@ -7,6 +7,9 @@ import { shell } from "../i18n/catalogs/shell.ts";
 export type AvatarSize = "sm" | "md" | "lg" | "hero" | "room";
 
 type AvatarProps = {
+  /** The account id, which picks the initials' tint; `null` only where just
+   * a name is known. */
+  id: string | null;
   name: string;
   url: string | null;
   size?: AvatarSize;
@@ -17,10 +20,11 @@ type AvatarProps = {
 };
 
 /** Image when there is a working URL, initials otherwise — never a broken image icon.
- *  Initials sit on one of the theme's tile tints, picked by the name, so a
- *  person keeps one colour on every screen, also where only the name is
- *  known. */
+ *  Initials sit on one of the theme's tile tints, picked by the account id,
+ *  so a person keeps one colour on every screen and through renames; where
+ *  only a name is known, the name picks it. */
 export function Avatar({
+  id,
   name,
   url,
   size = "sm",
@@ -37,7 +41,7 @@ export function Avatar({
       style={
         showImage
           ? undefined
-          : ({ "--avatar-tint": personTint(name) } as CSSProperties)
+          : ({ "--avatar-tint": personTint(id ?? name) } as CSSProperties)
       }
       aria-hidden={showImage && !decorative ? undefined : true}
     >

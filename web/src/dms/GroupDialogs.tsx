@@ -167,7 +167,12 @@ function MemberList({
               : shown(member).name;
           const face = (
             <>
-              <Avatar name={member.name} url={member.avatar_url} decorative />
+              <Avatar
+                id={member.id}
+                name={member.name}
+                url={member.avatar_url}
+                decorative
+              />
               <span>{name}</span>
             </>
           );
@@ -272,7 +277,12 @@ function AddFriendsBody({
               value: person,
               label: nicknames.get(person.id) ?? person.name,
               icon: (
-                <Avatar name={person.name} url={person.avatar_url} decorative />
+                <Avatar
+                  id={person.id}
+                  name={person.name}
+                  url={person.avatar_url}
+                  decorative
+                />
               ),
               checked,
               disabled: !checked && !pickable(picked, person, room),

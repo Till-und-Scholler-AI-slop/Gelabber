@@ -371,7 +371,11 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
         <ul className="server-settings-list" aria-labelledby={headingId}>
           {requests.map((request) => (
             <li key={request.user_id} className="server-settings-row">
-              <Avatar name={request.name} url={request.avatar_url} />
+              <Avatar
+                id={request.user_id}
+                name={request.name}
+                url={request.avatar_url}
+              />
               <div className="server-settings-row__main">
                 <span className="server-settings-row__name">
                   <span id={`${headingId}-${request.user_id}`}>

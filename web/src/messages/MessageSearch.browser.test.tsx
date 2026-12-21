@@ -168,7 +168,9 @@ function renderPane(scope: WideSearch["scope"] | null) {
           canSend
           canReact
           peer={
-            scope?.in === "dms" ? { name: "Bea", avatar_url: null } : undefined
+            scope?.in === "dms"
+              ? { id: "u2", name: "Bea", avatar_url: null }
+              : undefined
           }
           wideSearch={
             scope

@@ -18,6 +18,7 @@ import { ProfileCardView } from "./ProfileCard.tsx";
 it("shows @lena, copies lena and says so", async () => {
   await render(
     <ProfileCardView
+      id="u1"
       person={{ name: "Lena", username: "lena", avatar_url: null }}
     />,
   );
@@ -30,6 +31,7 @@ it("shows @lena, copies lena and says so", async () => {
 it("has nothing to copy in the preview of a form", async () => {
   await render(
     <ProfileCardView
+      id="u1"
       preview
       person={{ name: "Lena", username: "lena", avatar_url: null }}
     />,
@@ -49,6 +51,7 @@ it("asks before a link in Über mich opens another site", async () => {
   await render(
     <>
       <ProfileCardView
+        id="u1"
         person={{
           name: "Lena",
           avatar_url: null,
@@ -94,6 +97,7 @@ describe("the picture on a profile card", () => {
   it("opens an uploaded picture at its stored size; Esc goes back to it", async () => {
     await render(
       <ProfileCardView
+        id="u1"
         person={{ name: "Lena", avatar_url: UPLOADED }}
         presence="o"
       />,
@@ -114,7 +118,10 @@ describe("the picture on a profile card", () => {
     const onClose = vi.fn();
     await render(
       <Modal open title="Lena" onClose={onClose}>
-        <ProfileCardView person={{ name: "Lena", avatar_url: UPLOADED }} />
+        <ProfileCardView
+          id="u1"
+          person={{ name: "Lena", avatar_url: UPLOADED }}
+        />
       </Modal>,
     );
     await enlarge.click();
@@ -132,13 +139,14 @@ describe("the picture on a profile card", () => {
 
   it("does not open initials, a link to another site or the form's preview", async () => {
     const screen = await render(
-      <ProfileCardView person={{ name: "Lena", avatar_url: null }} />,
+      <ProfileCardView id="u1" person={{ name: "Lena", avatar_url: null }} />,
     );
     await expect.element(page.getByText("Lena")).toBeVisible();
     expect(page.getByRole("button").query()).toBeNull();
 
     await screen.rerender(
       <ProfileCardView
+        id="u1"
         person={{ name: "Lena", avatar_url: "https://cdn.example/lena.png" }}
       />,
     );
@@ -146,6 +154,7 @@ describe("the picture on a profile card", () => {
 
     await screen.rerender(
       <ProfileCardView
+        id="u1"
         preview
         person={{ name: "Lena", avatar_url: UPLOADED }}
       />,

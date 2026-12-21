@@ -541,6 +541,7 @@ export function ImageLightbox({
       <div className="lr-lightbox-bar">
         {from ? (
           <Avatar
+            id={from.author.id}
             name={personName(from.author)}
             url={from.author.avatar_url}
             size="md"

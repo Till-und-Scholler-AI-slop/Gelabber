@@ -464,6 +464,7 @@ function MemberRow({
         {...menu.trigger}
       >
         <PresenceAvatar
+          id={member.user_id}
           name={member.name}
           url={member.avatar_url}
           status={presence}

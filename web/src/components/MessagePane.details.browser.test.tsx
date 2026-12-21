@@ -156,7 +156,9 @@ function show({ dm = false } = {}) {
           path="/servers/s1/c1"
           canSend
           canReact
-          peer={dm ? { name: "blocked", avatar_url: null } : undefined}
+          peer={
+            dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined
+          }
         />
       </div>
     </QueryClientProvider>,

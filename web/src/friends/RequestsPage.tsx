@@ -87,7 +87,12 @@ function RequestRow({ request }: { request: MessageRequest }) {
       : null;
   return (
     <li className="friend-row request-row">
-      <Avatar name={name} url={request.peer.avatar_url} decorative />
+      <Avatar
+        id={request.peer.id}
+        name={name}
+        url={request.peer.avatar_url}
+        decorative
+      />
       <span className="friend-row__name">
         <span className="request-row__heading">
           <span>{name}</span>

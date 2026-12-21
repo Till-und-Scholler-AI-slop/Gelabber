@@ -336,7 +336,12 @@ function CallRow({
       <ul className="overview-call__people" aria-label={room.channel.name}>
         {shown.map((person) => (
           <li key={person.id} className="overview-call__person">
-            <Avatar name={person.initials} url={person.avatar} decorative />
+            <Avatar
+              id={person.id}
+              name={person.initials}
+              url={person.avatar}
+              decorative
+            />
             <span>{person.id === me ? t("overview.you") : person.name}</span>
           </li>
         ))}
@@ -474,6 +479,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
         ) : (
           <span className="overview-stream__stand-in">
             <Avatar
+              id={live.userId}
               name={member?.name ?? ""}
               url={member?.avatar_url ?? null}
               size="lg"
@@ -500,6 +506,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
       <span className="overview-stream__info">
         <span className="overview-stream__by">
           <Avatar
+            id={live.userId}
             name={member?.name ?? ""}
             url={member?.avatar_url ?? null}
             decorative
@@ -914,7 +921,11 @@ function OverviewMessage({
       className="overview-message"
       data-mentioned={mentionsMe(message, me) ? "" : undefined}
     >
-      <Avatar name={message.author.name} url={message.author.avatar_url} />
+      <Avatar
+        id={message.author.id}
+        name={message.author.name}
+        url={message.author.avatar_url}
+      />
       <div className="overview-message__body">
         <div className="overview-message__top">
           <span className="overview-message__author">
@@ -1150,6 +1161,7 @@ function SharedItem({
       )}
       <span className="overview-shared__by">
         <Avatar
+          id={file.author.id}
           name={file.author.name}
           url={file.author.avatar_url}
           decorative

@@ -48,6 +48,7 @@ export function UserProfilePanel({
   return (
     <div className="member-profile">
       <ProfileCardView
+        id={userId}
         person={person}
         shownName={nickname}
         presence={presence}

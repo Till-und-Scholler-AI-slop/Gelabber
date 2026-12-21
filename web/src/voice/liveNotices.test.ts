@@ -516,6 +516,7 @@ describe("live notices from voice frames", () => {
       dm: false,
       channelLabel: "Runde",
       author: "Ada",
+      authorId: "ada",
       authorAvatar: "/avatars/ada.png",
       mentioned: false,
       preview: "Ada ist live in Lounge.",

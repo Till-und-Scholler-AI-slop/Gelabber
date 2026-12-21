@@ -36,13 +36,16 @@ export function tileTint(id: string): string {
 }
 
 /**
- * The tile tint for a person's initials, picked by the name. A mixing hash
- * (FNV-1a with a final scramble): the server hash above leaves short names
- * bunched on a few tints. Servers keep theirs so their colours stay put.
+ * The tile tint for a person's initials, picked by `key`: the account id, or
+ * the name where no id is known. The id keeps one colour for the life of the
+ * account, whatever the person is called. A mixing hash (FNV-1a with a final
+ * scramble): the server hash above leaves short keys bunched on a few tints.
+ * Servers keep theirs so their colours stay put. The desktop client computes
+ * the same tints.
  */
-export function personTint(name: string): string {
+export function personTint(key: string): string {
   let hash = 0x811c9dc5;
-  for (const char of name) {
+  for (const char of key) {
     hash ^= char.codePointAt(0) ?? 0;
     hash = Math.imul(hash, 0x01000193);
   }

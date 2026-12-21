@@ -133,6 +133,7 @@ function Reactors({
                   <span className="lr-reactors-gone" aria-hidden="true" />
                 ) : (
                   <Avatar
+                    id={userId}
                     name={name}
                     url={own ? me.avatar_url : (member?.avatar_url ?? null)}
                     decorative

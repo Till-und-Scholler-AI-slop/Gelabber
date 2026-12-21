@@ -1198,6 +1198,7 @@ export function ParticipantRowView({
       {...ROW_ITEM}
     >
       <Avatar
+        id={member.user_id}
         name={member.name}
         url={member.avatar_url}
         className={speaking ? "is-speaking" : ""}

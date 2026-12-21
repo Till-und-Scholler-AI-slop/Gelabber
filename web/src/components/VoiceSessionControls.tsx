@@ -592,6 +592,7 @@ function CallPeople({
         {shown.map((person) => (
           <Avatar
             key={person.id}
+            id={person.id}
             name={person.initials}
             url={person.url}
             decorative
@@ -618,6 +619,7 @@ function CallPeople({
             <li key={person.id}>
               <div className="voice-call-person">
                 <Avatar
+                  id={person.id}
                   name={person.initials}
                   url={person.url}
                   decorative

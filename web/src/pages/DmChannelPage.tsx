@@ -198,6 +198,7 @@ function DmChat({
   const wideSearch = useDmsWideSearch(dms, mentionable);
   const avatar = (
     <PresenceAvatar
+      id={dm.peer.id}
       name={dm.peer.name}
       url={dm.peer.avatar_url}
       status={status}

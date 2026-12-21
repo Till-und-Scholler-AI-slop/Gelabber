@@ -146,6 +146,7 @@ export function announceRequest(
         notice.kind === "friend" ? "notice.friend" : "notice.message",
       ),
       author: notice.user.name,
+      authorId: notice.user.id,
       authorAvatar: notice.user.avatar_url,
       preview: text,
       request: notice,

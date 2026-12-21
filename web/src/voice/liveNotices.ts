@@ -345,6 +345,7 @@ export function createLiveNotices(
         dm: false,
         channelLabel: server.name,
         author,
+        authorId: start.userId,
         authorAvatar: member?.avatar_url ?? null,
         mentioned: false,
         preview: text,

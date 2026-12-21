@@ -415,6 +415,7 @@ export function ProfileForm({ user }: { user: User }) {
         aria-label={t("card.previewLabel")}
       >
         <ProfileCardView
+          id={user.id}
           preview
           person={{
             ...form,
@@ -463,7 +464,12 @@ export function ProfileForm({ user }: { user: User }) {
         <div className="ui-form-field">
           <span className="ui-label">{t("profile.picture")}</span>
           <div className="settings-avatar-row">
-            <Avatar name={previewName} url={previewAvatar} size="lg" />
+            <Avatar
+              id={user.id}
+              name={previewName}
+              url={previewAvatar}
+              size="lg"
+            />
             <div className="settings-actions">
               <Button
                 size="sm"
@@ -524,6 +530,7 @@ export function ProfileForm({ user }: { user: User }) {
                     onClick={() => onChooseRecent(item.file)}
                   >
                     <Avatar
+                      id={user.id}
                       name={previewName}
                       url={item.url}
                       size="lg"
@@ -665,6 +672,7 @@ export function ProfileForm({ user }: { user: User }) {
                   accent={form.accent_color || null}
                 >
                   <Avatar
+                    id={user.id}
                     name={previewName}
                     url={previewAvatar}
                     size="md"

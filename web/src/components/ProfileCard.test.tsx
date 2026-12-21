@@ -13,6 +13,7 @@ describe("profile card", () => {
   it("shows every part someone filled in", () => {
     const html = renderToStaticMarkup(
       <ProfileCardView
+        id="u1"
         person={{
           name: "Ada",
           username: "ada",
@@ -42,6 +43,7 @@ describe("profile card", () => {
     const card = (deactivated: boolean) =>
       renderToStaticMarkup(
         <ProfileCardView
+          id="u1"
           person={{ name: "Ada", avatar_url: null, deactivated }}
           presence="x"
         />,
@@ -58,6 +60,7 @@ describe("profile card", () => {
   it("leaves unset parts out and falls back to the banner color", () => {
     const html = renderToStaticMarkup(
       <ProfileCardView
+        id="u1"
         person={{ name: "Bob", avatar_url: null, banner_color: "#123456" }}
       />,
     );
@@ -73,6 +76,7 @@ describe("profile card", () => {
   it("never puts an arbitrary stored color into a style", () => {
     const html = renderToStaticMarkup(
       <ProfileCardView
+        id="u1"
         person={{
           name: "Eve",
           avatar_url: null,
@@ -88,7 +92,10 @@ describe("profile card", () => {
   describe("about me", () => {
     const about = (bio: string) =>
       renderToStaticMarkup(
-        <ProfileCardView person={{ name: "Ada", avatar_url: null, bio }} />,
+        <ProfileCardView
+          id="u1"
+          person={{ name: "Ada", avatar_url: null, bio }}
+        />,
       ).match(/<section class="profile-card__about">.*<\/section>/s)?.[0];
 
     it("draws inline formatting and links as a message does", () => {
@@ -139,6 +146,7 @@ describe("profile card in English", () => {
     setLocale("en", { persist: false });
     const html = renderToStaticMarkup(
       <ProfileCardView
+        id="u1"
         person={{
           name: "Ada",
           avatar_url: null,

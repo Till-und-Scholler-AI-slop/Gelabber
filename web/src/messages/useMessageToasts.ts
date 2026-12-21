@@ -467,6 +467,7 @@ export function createMessageNotices(
         // else, in a server, the author's there (GEL-91).
         author: shownPerson(message.author, nicknamesOf(userId), nicknames)
           .name,
+        authorId: message.author.id,
         authorAvatar: message.author.avatar_url ?? null,
         mentioned,
         preview,

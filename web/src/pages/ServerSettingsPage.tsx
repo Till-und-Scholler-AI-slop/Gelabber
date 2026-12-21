@@ -862,6 +862,7 @@ function InviteRow({
   return (
     <li className="server-settings-row">
       <Avatar
+        id={invite.created_by}
         name={invite.creator_name}
         url={invite.creator_avatar_url}
         decorative
@@ -1290,6 +1291,7 @@ function MembersSection({
                 </span>
               ) : null}
               <PresenceAvatar
+                id={member.user_id}
                 name={member.name}
                 url={member.avatar_url}
                 status={presenceOf(byServer, server.id, member.user_id)}
@@ -1419,7 +1421,12 @@ function BansSection({ server }: { server: ServerDetail }) {
         <ul className="server-settings-list">
           {bans.map((ban) => (
             <li key={ban.user_id} className="server-settings-row">
-              <PresenceAvatar name={ban.name} url={ban.avatar_url} status="x" />
+              <PresenceAvatar
+                id={ban.user_id}
+                name={ban.name}
+                url={ban.avatar_url}
+                status="x"
+              />
               <div className="server-settings-row__main">
                 <span className="server-settings-row__name">{ban.name}</span>
                 <span className="settings-hint">

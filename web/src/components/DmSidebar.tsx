@@ -259,6 +259,7 @@ function PeerAvatar({ dm }: { dm: DirectMessage }) {
   );
   return (
     <PresenceAvatar
+      id={dm.peer.id}
       name={dm.peer.name}
       url={dm.peer.avatar_url}
       status={status}
