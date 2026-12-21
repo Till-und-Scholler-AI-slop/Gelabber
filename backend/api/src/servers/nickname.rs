@@ -1,6 +1,7 @@
 //! A member's nickname in a server (GEL-91): inside the server it replaces
 //! their account name. Every member sets their own
-//! (`PATCH /api/servers/{id}/members/me`), except during a timeout; a
+//! (`PATCH /api/servers/{id}/members/me`), except during a timeout or with
+//! one of the server's blocked name words (GEL-154); a
 //! moderator clears someone else's under the timeout's rank rules
 //! (`DELETE /api/servers/{id}/members/{user_id}/nickname`), which the audit
 //! log keeps with the old nickname. The nickname is part of the membership
@@ -30,6 +31,7 @@ use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership;
 use crate::servers::moderation::{self, NICKNAME};
 use crate::servers::permissions::Permission;
+use crate::servers::safety::Safety;
 use crate::servers::validate;
 use crate::state::AppState;
 
@@ -74,6 +76,13 @@ async fn set_own(
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     if let Some(until) = member.timeout_until {
         return Err(ApiError::TimedOut { until });
+    }
+    // The server's blocked name words (GEL-154) hold for the name it
+    // shows, as for the account name at the join; clearing is always fine.
+    if let Some(nickname) = nickname.as_deref() {
+        Safety::load(&mut *tx, server_id)
+            .await?
+            .allow_name(nickname)?;
     }
     let changed = sqlx::query(
         "UPDATE server_members SET nickname = $3 \

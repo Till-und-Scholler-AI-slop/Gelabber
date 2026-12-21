@@ -1,5 +1,6 @@
 //! A member's nickname in a server (GEL-91): every member sets their own,
-//! under the account name's rules, not during a timeout; the member list
+//! under the account name's rules and the server's blocked name words,
+//! not during a timeout; the member list
 //! shows it; it ends with the membership; a moderator ranked above the
 //! member resets it, and the audit log keeps the old one. The live event is
 //! checked in `member_list_events`, the push in `push`, the export in
@@ -155,6 +156,46 @@ async fn a_member_in_a_timeout_keeps_their_nickname(pool: PgPool) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "timed_out", "{}", res.body);
     assert_eq!(listed(&mut ada, &server_id, &bob_id).await, Value::Null);
+}
+
+/// GEL-154: the server's blocked name words hold for the nickname as for
+/// the account name at the join, and the moderators' list flags a member
+/// whose nickname holds one.
+#[sqlx::test]
+async fn a_nickname_cannot_carry_a_blocked_name_word(pool: PgPool) {
+    let mut ada = user(&pool, "ada@example.com", "Ada").await;
+    let mut bob = user(&pool, "bob@example.com", "Bob").await;
+    let server_id = server_with(&mut ada, &mut bob).await;
+    let bob_id = bob.user_id().to_owned();
+    let res = set(&mut bob, &server_id, json!("Bobby")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let safety = |words: Value| json!({ "mention_limit": null, "blocked_name_words": words });
+    let path = format!("/api/servers/{server_id}/safety");
+    let res = ada
+        .send(Method::PUT, &path, Some(safety(json!(["spam"]))))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["flagged_members"], json!([]), "{}", res.body);
+
+    for raw in ["SPAMbot", "the spammer"] {
+        let res = set(&mut bob, &server_id, json!(raw)).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{raw}: {}", res.body);
+        assert_eq!(res.body["error"], "name_blocked", "{raw}");
+    }
+    assert_eq!(listed(&mut ada, &server_id, &bob_id).await, "Bobby");
+    // Clearing is always allowed.
+    let res = set(&mut bob, &server_id, Value::Null).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Set before the word was blocked: the moderators see it flagged.
+    let res = set(&mut bob, &server_id, json!("Bob the Bobcat")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = ada
+        .send(Method::PUT, &path, Some(safety(json!(["bobcat"]))))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["flagged_members"], json!([bob_id]), "{}", res.body);
 }
 
 #[sqlx::test]
