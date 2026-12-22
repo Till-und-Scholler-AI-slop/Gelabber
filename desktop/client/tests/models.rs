@@ -395,6 +395,22 @@ fn a_server_names_its_default_notification_level() {
     );
 }
 
+/// GEL-130: a server says what its banner and description are, "" for no
+/// description; a v0.29 server (the recorded one) names neither.
+#[test]
+fn a_server_names_its_banner_and_description() {
+    let mut server = fixture("servers")[0].clone();
+    let old: Server = serde_json::from_value(server.clone()).unwrap();
+    assert_eq!((&old.banner_url, &old.description), (&None, &None));
+    server["banner_url"] = Value::Null;
+    server["description"] = "".into();
+    let new: Server = serde_json::from_value(server).unwrap();
+    assert_eq!(
+        (new.banner_url, new.description),
+        (None, Some(String::new()))
+    );
+}
+
 /// GEL-157: what holds a member back ends at its end, and a timeout wins
 /// over the waiting period while both run.
 #[test]

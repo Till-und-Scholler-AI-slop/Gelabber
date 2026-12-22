@@ -919,6 +919,14 @@ pub struct Server {
     pub name: String,
     pub owner_id: Uuid,
     pub icon_url: Option<String>,
+    /// The banner behind the name above the channels, 3:1 (GEL-130).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_url: Option<String>,
+    /// One line about the server, which the directory shows too, empty for
+    /// none. `None` from a v0.29 server, which has neither this nor a
+    /// banner (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub created_at: Timestamp,
     pub role: Role,
     /// The caller's effective permissions.
@@ -2028,6 +2036,9 @@ pub struct InviteServer {
 pub struct ServerPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `Some("")` for none, which a listed server cannot have (GEL-130).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member_permissions: Option<Vec<Permission>>,
     /// Needs `manage_server` (GEL-203).

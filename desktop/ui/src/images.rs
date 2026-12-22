@@ -1037,6 +1037,18 @@ pub fn cover_uv(image: egui::Vec2, target: egui::Vec2) -> egui::Rect {
     egui::Rect::from_min_size(min.to_pos2(), shown)
 }
 
+/// Paints an image over `rect`, covering it like [`cover_uv`].
+pub fn paint_cover(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    round: egui::CornerRadius,
+    texture: &TextureHandle,
+) {
+    let uv = cover_uv(texture.resolution_vec2(), rect.size());
+    let face = egui::epaint::RectShape::filled(rect, round, egui::Color32::WHITE);
+    painter.add(face.with_texture(texture.id(), uv));
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

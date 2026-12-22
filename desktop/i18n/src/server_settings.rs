@@ -20,9 +20,15 @@ crate::strings! {
     section_bans = "Sperren" | "Bans";
     section_danger = "Gefahrenzone" | "Danger zone";
 
-    general_hint = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
+    general_hint = "Bild und Banner gelten sofort, Namen und Beschreibung übernimmst du mit Speichern."
+        | "The picture and banner apply at once; the name and description apply when you save.";
+    /// Of a v0.29 server, which has no banner or description of its own
+    /// (remove in v0.31).
+    general_hint_v029 = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
         | "A new picture applies at once; the name applies when you save.";
     general_name_label = "Servername" | "Server name";
+    general_description_hint = "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto."
+        | "Anyone with an invite link sees the description, even without an account.";
     general_saving = "Speichert…" | "Saving…";
     general_unchanged = "Keine Änderungen." | "No changes.";
     general_reset = "Zurücksetzen" | "Reset";
@@ -50,6 +56,11 @@ crate::strings! {
     icon_uploading = "Lädt hoch…" | "Uploading…";
     icon_removing = "Entfernt…" | "Removing…";
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
+    banner_label = "Banner" | "Banner";
+    banner_upload = "Banner hochladen" | "Upload banner";
+    banner_pick_label = "Banner auswählen" | "Choose banner";
+    banner_hint = "Wird auf 3 : 1 zugeschnitten. Wer einen Einladungslink hat, sieht das Banner auch ohne Konto."
+        | "Cropped to 3 : 1. Anyone with an invite link sees the banner, even without an account.";
 
     /// The server's own emoji (GEL-349).
     emoji_hint_manage = "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server. PNG, JPEG, WebP oder ein nicht animiertes GIF, höchstens 256 KiB."
@@ -82,8 +93,8 @@ crate::strings! {
     permission_view_channels_hint = "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals."
         | "Without it, a member sees no channel. With it, each channel's access applies.";
     permission_manage_server_label = "Server verwalten" | "Manage server";
-    permission_manage_server_hint = "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
-        | "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
+    permission_manage_server_hint = "Server umbenennen, sein Bild, sein Banner und seine Beschreibung ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
+        | "Rename the server, change its picture, banner and description, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
     permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken."
         | "Create, rename, move and delete categories and channels, and limit channels to roles.";
@@ -363,6 +374,7 @@ crate::strings! {
         | "The operator has removed this server from the directory.";
     directory_listed = "Im Verzeichnis zeigen" | "Show in the directory";
     directory_description = "Beschreibung" | "Description";
+    directory_description_hint = "Dieselbe wie unter Allgemein." | "The same as under General.";
     directory_description_required = "Im Verzeichnis braucht der Server eine Beschreibung."
         | "A server in the directory needs a description.";
     directory_description_invalid = "Die Beschreibung enthält Zeichen, die nicht erlaubt sind."
@@ -551,6 +563,8 @@ crate::strings! {
         | "{actor} changed the server picture";
     audit_server_icon_remove = "{actor} hat das Serverbild entfernt"
         | "{actor} removed the server picture";
+    audit_server_banner = "{actor} hat das Banner geändert" | "{actor} changed the banner";
+    audit_server_banner_remove = "{actor} hat das Banner entfernt" | "{actor} removed the banner";
     audit_server_emoji_add = "{actor} hat das Emoji {target} hinzugefügt"
         | "{actor} added the emoji {target}";
     audit_server_emoji_update = "{actor} hat das Emoji {target} umbenannt"

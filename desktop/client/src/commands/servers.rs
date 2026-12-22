@@ -172,6 +172,25 @@ impl Client {
         }
     }
 
+    /// What a write of its own answered about the server.
+    pub fn server_saved(&self, server: Server) {
+        self.write(|s| apply_server(s, server.id, server));
+    }
+
+    /// The listing form saved the server's description (GEL-130). A v0.29
+    /// server keeps it with the listing (remove in v0.31).
+    pub fn server_described(&self, id: Uuid, description: &str) {
+        self.write(|s| {
+            let listed = s.servers.iter_mut().find(|v| v.id == id);
+            let detail = s.server_details.get_mut(&id).map(|d| &mut d.server);
+            for server in listed.into_iter().chain(detail) {
+                if let Some(text) = &mut server.description {
+                    *text = description.to_owned();
+                }
+            }
+        });
+    }
+
     fn server_update(&self, op: String, id: Uuid, patch: ServerPatch) {
         let http = self.http().clone();
         self.run(

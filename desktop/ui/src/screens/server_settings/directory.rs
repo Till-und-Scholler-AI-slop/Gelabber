@@ -4,14 +4,14 @@
 
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
-    ApiError, DirectoryLanguage, JoinMode, Listing, ListingSettings, ListingSettingsBody,
+    ApiError, DirectoryLanguage, JoinMode, Listing, ListingSettings, ListingSettingsBody, Server,
     ServerDetail,
 };
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
-use super::Load;
 use super::join_requests::JoinRequests;
+use super::{Load, description};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors};
 use crate::screens::auth::form_error;
@@ -24,8 +24,6 @@ use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::field::layout_unit;
 use crate::widgets::{Switch, TextField, snap};
 
-/// `DESCRIPTION_MAX` of web/src/discover/rules.ts.
-pub(super) const DESCRIPTION_MAX: usize = 300;
 /// `TAG_MIN` and `TAG_MAX`.
 const TAG_CHARS: std::ops::RangeInclusive<usize> = 2..=4;
 /// `.settings-form`: max-width 560.
@@ -54,11 +52,14 @@ pub(super) struct Form {
 }
 
 impl Form {
-    /// `formOf`.
-    pub fn of(settings: &ListingSettings) -> Self {
+    /// `formOf`. The description is the server's own, which Allgemein edits
+    /// too (GEL-130); a v0.29 server keeps it with the listing (remove in
+    /// v0.31).
+    pub fn of(settings: &ListingSettings, server: &Server) -> Self {
+        let description = server.description.as_ref();
         Self {
             listed: settings.listed,
-            description: settings.description.clone(),
+            description: description.unwrap_or(&settings.description).clone(),
             language: settings.language.clone().unwrap_or_default(),
             join_mode: settings.join_mode,
             tag: settings.tag.clone().flatten().unwrap_or_default(),
@@ -75,22 +76,6 @@ impl Form {
             || self.join_mode != saved.join_mode
             || (self.listed && (self.tag.trim() != saved.tag || self.tag_emoji != saved.tag_emoji))
     }
-}
-
-/// `validateDescription`: required once listed, one line of at most
-/// [`DESCRIPTION_MAX`] characters.
-pub(super) fn validate_description(raw: &str, listed: bool) -> Option<&'static str> {
-    let value = raw.trim();
-    if listed && value.is_empty() {
-        return Some("required");
-    }
-    if value.chars().count() > DESCRIPTION_MAX {
-        return Some("too_long");
-    }
-    if value.chars().any(char::is_control) {
-        return Some("invalid");
-    }
-    None
 }
 
 /// `validateTag`: 2 to 4 letters or digits, or empty for none; an emoji
@@ -118,24 +103,6 @@ pub(super) fn validate_language(
     }
 }
 
-/// `oneLine`: pasted line breaks become spaces.
-fn one_line(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut breaking = false;
-    for ch in value.chars() {
-        if ch == '\r' || ch == '\n' {
-            if !breaking {
-                out.push(' ');
-            }
-            breaking = true;
-        } else {
-            out.push(ch);
-            breaking = false;
-        }
-    }
-    out
-}
-
 /// The section's state, afresh on every visit.
 #[derive(Default)]
 pub(super) struct Directory {
@@ -143,6 +110,8 @@ pub(super) struct Directory {
     settings_load: Load<ListingSettings>,
     /// The draft; `None` follows what the server holds.
     form: Option<Form>,
+    /// The saved description last shown.
+    described: String,
     errors: FormErrors,
     save: Load<ListingSettings>,
     status: Status,
@@ -151,9 +120,9 @@ pub(super) struct Directory {
 
 impl Directory {
     /// Whether the listing form holds something unsaved.
-    pub(super) fn unsaved(&self) -> bool {
+    pub(super) fn unsaved(&self, server: &Server) -> bool {
         match (&self.form, &self.settings) {
-            (Some(form), Some(Ok(settings))) => form.differs(&Form::of(settings)),
+            (Some(form), Some(Ok(settings))) => form.differs(&Form::of(settings, server)),
             _ => false,
         }
     }
@@ -195,12 +164,13 @@ pub(super) fn poll_loads(
     if let Some(result) = poll(&mut d.save) {
         match result {
             Ok(settings) => {
+                app.client.server_described(server, &settings.description);
                 d.settings = Some(Ok(settings));
                 d.form = None;
                 d.status.success(ui, common::saved());
                 crate::screens::discover::listing_saved(ui.ctx());
             }
-            Err(e) => d.errors.from_failure(&Failure::from_api(&e), &FIELDS),
+            Err(e) => description::refused(&mut d.errors, &Failure::from_api(&e), &FIELDS),
         }
     }
     if d.settings_load.is_some() || d.save.is_some() {
@@ -258,7 +228,14 @@ fn listing(
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let saved = Form::of(&settings);
+    let saved = Form::of(&settings, &detail.server);
+    // Allgemein saved another one: a draft that left it alone follows.
+    if let Some(form) = &mut d.form
+        && form.description == d.described
+    {
+        form.description.clone_from(&saved.description);
+    }
+    d.described.clone_from(&saved.description);
     let mut form = d.form.clone().unwrap_or_else(|| saved.clone());
     let saving = d.save.is_some();
     let mut edited = false;
@@ -314,43 +291,17 @@ fn listing(
     }
     ui.add_space(space::S5);
 
-    // Beschreibung: label, the 88px field, the count, the error.
-    label(ui, texts::directory_description());
-    let length = form.description.trim().chars().count();
-    let description_error = d.errors.field("description").map(str::to_owned);
-    let invalid = description_error.is_some() || length > DESCRIPTION_MAX;
-    let field = controls::textarea(
+    // A v0.29 server's is the listing's alone (remove in v0.31).
+    let same = detail.server.description.is_some();
+    if description::field(
         ui,
         "directory-description",
-        texts::directory_description(),
         &mut form.description,
-        88.0,
-        invalid,
-    );
-    if field.changed() {
-        form.description = one_line(&form.description);
+        same.then(texts::directory_description_hint),
+        d.errors.field("description"),
+    ) {
         edited = true;
         d.errors.clear_field("description");
-    }
-    let count = texts::directory_description_count(length, DESCRIPTION_MAX);
-    ui.ctx().accesskit_node_builder(field.id, |node| {
-        node.set_description(match &description_error {
-            Some(error) => format!("{error} {count}"),
-            None => count.clone(),
-        });
-    });
-    ui.add_space(space::S1_5);
-    let over = length > DESCRIPTION_MAX;
-    controls::paragraph(
-        ui,
-        &count,
-        text::META,
-        if over { c.danger } else { c.muted },
-        width,
-    );
-    if let Some(error) = &description_error {
-        ui.add_space(space::S1_5);
-        controls::paragraph(ui, error, text::META, c.danger, width);
     }
     ui.add_space(space::S5);
 
@@ -464,19 +415,8 @@ fn listing(
     }
     if pressed.save && dirty && !saving {
         let mut fields: Vec<(&str, String)> = Vec::new();
-        match validate_description(&form.description, form.listed) {
-            Some("required") => fields.push((
-                "description",
-                texts::directory_description_required().into(),
-            )),
-            Some("invalid") => {
-                fields.push(("description", texts::directory_description_invalid().into()))
-            }
-            Some(_) => fields.push((
-                "description",
-                texts::directory_description_too_long().into(),
-            )),
-            None => {}
+        if let Some(code) = description::validate(&form.description, form.listed) {
+            fields.push(("description", description::message(code).into()));
         }
         if validate_language(&form.language, languages).is_some() {
             fields.push(("language", texts::directory_language_required().into()));
@@ -559,7 +499,7 @@ fn tag_field(ui: &mut Ui, app: &AppCtx, d: &mut Directory, form: &mut Form) -> b
 }
 
 /// `.ui-label` over a field, and the field's 6px gap under it.
-fn label(ui: &mut Ui, s: &str) {
+pub(super) fn label(ui: &mut Ui, s: &str) {
     let theme = Theme::of(ui.ctx());
     controls::paint(ui, ui.cursor().min, s, text::UI, theme.c.text);
     ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
@@ -616,18 +556,9 @@ mod tests {
     /// The cases of discover/rules.test.ts.
     #[test]
     fn the_listing_rules() {
-        assert_eq!(validate_description("  ", true), Some("required"));
-        assert_eq!(validate_description("", false), None);
-        assert_eq!(validate_description(&"a".repeat(300), true), None);
-        assert_eq!(
-            validate_description(&"a".repeat(301), false),
-            Some("too_long")
-        );
-        assert_eq!(validate_description("a\u{7}b", true), Some("invalid"));
         assert_eq!(validate_language("", &languages()), Some("required"));
         assert_eq!(validate_language("en", &languages()), None);
         assert_eq!(validate_language("xx", &languages()), Some("invalid"));
-        assert_eq!(one_line("a\r\n\nb\nc"), "a b c");
         for (tag, emoji, code) in [
             ("", "", None),
             (" ", "🎬", Some("required")),
@@ -854,6 +785,108 @@ mod tests {
         wait_for(&mut harness, "the saved form", |h| {
             save_button(h).accesskit_node().is_disabled()
         });
+    }
+
+    /// GEL-130: the form edits the server's own description: it starts from
+    /// that, not from the listing's answer, follows a save under Allgemein
+    /// while its other fields stay unsaved, and Allgemein shows its save.
+    #[test]
+    fn the_listing_and_allgemein_share_the_description() {
+        let _config = TempConfig::new("directory-description");
+        let sent = Sent::default();
+        let inner = Mutex::new(json!("Filme."));
+        let log = Arc::clone(&sent);
+        let api = FakeApi::start(true, move |method, path, body| {
+            let base = format!("/servers/{HOME}");
+            let mut text = inner.lock();
+            let write = |body: &str| log.lock().push((format!("{method} {path}"), body.into()));
+            if (method, path) == ("GET", "/directory") {
+                let languages = json!([{"code": "de", "name": "Deutsch", "listings": 1}]);
+                return Some(Reply::json(
+                    json!({"enabled": true, "languages": languages}),
+                ));
+            }
+            if path == format!("{base}/join-requests") {
+                return Some(Reply::json(json!([])));
+            }
+            if path == format!("{base}/listing") {
+                let mut answer = settings(true, "veraltet", json!("de"), false);
+                if method == "PUT" {
+                    write(body);
+                    answer = serde_json::from_str(body).ok()?;
+                    answer["delisted"] = json!(false);
+                    *text = answer["description"].clone();
+                }
+                return Some(Reply::json(answer));
+            }
+            if method == "PATCH" {
+                write(body);
+                *text = serde_json::from_str::<Value>(body).ok()?["description"].clone();
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                server["description"] = text.clone();
+                return Some(Reply::json(server));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == "/servers" {
+                reply.body[0]["description"] = text.clone();
+            } else if path == base {
+                reply.body["description"] = text.clone();
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 5000.0));
+        fn fields(h: &egui_kittest::Harness<'_, crate::Launcher>) -> Vec<String> {
+            h.query_all_by_role_and_label(Role::MultilineTextInput, "Beschreibung")
+                .map(|n| n.accesskit_node().value().unwrap_or_default())
+                .collect()
+        }
+        let both = |text: &str| vec![text.to_owned(), text.to_owned()];
+        wait_for(&mut harness, "both fields", |h| fields(h) == both("Filme."));
+        wait_until_idle(&mut harness);
+        let write = |h: &mut Harness, last: bool, text: &str| {
+            let field = |h: &Harness, act: &dyn Fn(egui_kittest::Node<'_>)| {
+                let mut all =
+                    h.query_all_by_role_and_label(Role::MultilineTextInput, "Beschreibung");
+                act(if last { all.last() } else { all.next() }.expect("the field"));
+            };
+            field(h, &|n| n.focus());
+            h.step();
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.step();
+            field(h, &|n| n.type_text(text));
+            wait_until_idle(h);
+        };
+
+        // The join mode changed, unsaved; then Allgemein saves its text.
+        // The listing's, before the queue's "Offen".
+        let open = harness.query_all_by_role_and_label(Role::RadioButton, "Offen");
+        open.into_iter().next().expect("Offen").click();
+        write(&mut harness, false, "Spiele.");
+        let first = harness
+            .query_all_by_role_and_label(Role::Button, "Speichern")
+            .next()
+            .expect("Allgemein's Speichern")
+            .rect()
+            .center();
+        harness.hover_at(first);
+        harness.step();
+        harness.drag_at(first);
+        harness.step();
+        harness.drop_at(first);
+        wait_for(&mut harness, "the text in both", |h| {
+            fields(h) == both("Spiele.")
+        });
+
+        write(&mut harness, true, "Musik.");
+        save(&mut harness);
+        wait_for(&mut harness, "the text in both", |h| {
+            fields(h) == both("Musik.")
+        });
+        let put = sent_to(&sent, &format!("PUT /servers/{HOME}/listing")).expect("the listing");
+        let put: Value = serde_json::from_str(&put).unwrap();
+        assert_eq!(put["description"], "Musik.");
+        assert_eq!(put["join_mode"], "open");
     }
 
     /// GEL-134: "Zurücksetzen" shows once something is changed and brings
