@@ -8,6 +8,7 @@ import { render } from "vitest-browser-react";
 import "../index.css";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
+import { ChannelListToggle } from "../components/SidebarEdge.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import { JoinStepHost } from "./JoinStepHost.tsx";
 import { serverKeys, useRawServer } from "./queries.ts";
@@ -251,4 +252,18 @@ it("offers nothing on a v0.29 server, which knows no rules", async () => {
     .not.toBeInTheDocument();
   await expect.element(banner).not.toBeInTheDocument();
   await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("starts the strip's sentence after the channel list's button", async () => {
+  await page.viewport(1280, 800);
+  await render(
+    <div className="workspace-main">
+      <ChannelListToggle controls="nav" />
+      <RulesBanner server={SERVER} />
+    </div>,
+  );
+  const button = page.getByRole("button", { name: "Kanalliste" });
+  await expect.element(button).toBeVisible();
+  const { right } = button.element().getBoundingClientRect();
+  expect(banner.element().getBoundingClientRect().left).toBeGreaterThan(right);
 });
