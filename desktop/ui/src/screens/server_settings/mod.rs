@@ -21,6 +21,7 @@ mod safety;
 mod template;
 pub(crate) mod transfer;
 pub(crate) mod typed_name;
+mod welcome_text;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -261,6 +262,7 @@ struct State {
     name_errors: FormErrors,
     name_status: Status,
     saving_name: bool,
+    welcome_text: welcome_text::Form,
     /// The default notification level picked, shown while its save runs.
     notify_pick: Option<NotificationLevel>,
     /// The AFK channel and time picked, until the server answered.
@@ -346,7 +348,7 @@ impl State {
             let saved = detail.server.description.as_deref();
             saved.is_some_and(|saved| text.trim() != saved)
         });
-        (shows("allgemein") && (name || described))
+        (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
             || (shows("sicherheit") && self.safety.unsaved())
             || (shows("verzeichnis") && self.directory.unsaved(&detail.server))
     }
@@ -1301,6 +1303,7 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         // The web form has no form ref, so focus stays where it was.
         s.name_errors.focus = None;
+        s.welcome_text.show(ui, app, detail);
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);

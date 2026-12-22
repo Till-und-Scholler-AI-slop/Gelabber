@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use gelabber_call::logic::CallIntent;
 use gelabber_client::StoredSend;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ pub struct Account {
     pub dm: Option<Uuid>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub first_steps: HashMap<Uuid, Kept>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub drafts: HashMap<Uuid, Draft>,
     /// The messages not sent yet, without their files' bytes; they come
@@ -245,6 +248,7 @@ impl From<&Memory> for Account {
             channels: m.channels.clone(),
             dm: m.dm,
             first_steps: m.first_steps.clone(),
+            collapsed_welcome: m.collapsed_welcome.clone(),
             drafts: HashMap::new(),
             outbox: Vec::new(),
             call: None,
@@ -262,6 +266,7 @@ impl Account {
             channels: self.channels.clone(),
             dm: self.dm,
             first_steps: self.first_steps.clone(),
+            collapsed_welcome: self.collapsed_welcome.clone(),
         }
     }
 
@@ -272,6 +277,7 @@ impl Account {
         self.channels = places.channels;
         self.dm = places.dm;
         self.first_steps = places.first_steps;
+        self.collapsed_welcome = places.collapsed_welcome;
     }
 
     /// The drafts that are not older than a week at `now`.
@@ -323,6 +329,7 @@ mod tests {
                     opened_settings: false,
                 },
             )]),
+            collapsed_welcome: HashMap::from([(s, DateTime::UNIX_EPOCH)]),
         };
         let account = Account::from(&memory);
         let json = serde_json::to_value(&account).unwrap();
@@ -334,6 +341,7 @@ mod tests {
         assert_eq!(again.channels.get(&s), Some(&c));
         assert_eq!(again.dm, Some(d));
         assert_eq!(again.first_steps, memory.first_steps);
+        assert_eq!(again.collapsed_welcome, memory.collapsed_welcome);
     }
 
     #[test]

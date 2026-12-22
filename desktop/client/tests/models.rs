@@ -133,6 +133,21 @@ fn servers_channels_members_invites() {
     let created: ServerDetail = round_trip("server_create");
     assert_eq!(created.categories.len(), 2);
     let _: ServerDetail = round_trip("server_detail");
+    // The text on the overview (GEL-156): none, one, and a v0.29 server's
+    // detail without the key (remove in v0.31).
+    let mut detail = fixture("server_detail");
+    detail.as_object_mut().unwrap().remove("welcome");
+    let welcome = |detail: &serde_json::Value| -> Option<Option<Welcome>> {
+        let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+        read.welcome
+    };
+    assert_eq!(welcome(&detail), None);
+    detail["welcome"] = serde_json::Value::Null;
+    assert_eq!(welcome(&detail), Some(None));
+    detail["welcome"] = serde_json::json!({
+        "text": "Hallo", "updated_at": "2026-12-22T10:00:00Z"
+    });
+    assert_eq!(welcome(&detail).flatten().unwrap().text, "Hallo");
     let _: Invite = round_trip("invite");
     let _: Vec<Invite> = round_trip("invites");
     let preview: InvitePreview = round_trip("invite_preview");

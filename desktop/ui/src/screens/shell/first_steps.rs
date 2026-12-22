@@ -36,6 +36,7 @@ pub struct Kept {
 enum Step {
     Invite,
     Picture,
+    Welcome,
     Channel,
     Settings,
 }
@@ -45,6 +46,7 @@ impl Step {
         match self {
             Self::Invite => servers::first_steps_invite(),
             Self::Picture => servers::first_steps_picture(),
+            Self::Welcome => servers::welcome_text_add(),
             Self::Channel => servers::first_steps_channel(),
             Self::Settings => servers::first_steps_settings(),
         }
@@ -59,6 +61,7 @@ impl Step {
             Self::Picture => app
                 .nav
                 .navigate(&format!("/s/{server}/settings#server-settings-allgemein")),
+            Self::Welcome => super::welcome::open_settings(app, detail),
             Self::Channel => super::dialogs::open_channel(ui.ctx(), server, None, None),
             Self::Settings => app.nav.navigate(&format!("/s/{server}/settings")),
         }
@@ -74,7 +77,7 @@ fn offered(detail: &ServerDetail, now: DateTime<Utc>) -> bool {
 /// The steps and whether each is done; `None` for anyone but the owner,
 /// once the server is 30 days old, and when the owner hid the list or has
 /// done everything on it.
-fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<[(Step, bool); 4]> {
+fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<Vec<(Step, bool)>> {
     if kept.hidden || !offered(detail, now) {
         return None;
     }
@@ -83,18 +86,22 @@ fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<[(Step
         .channels
         .iter()
         .any(|c| c.created_at - server.created_at > FIRST_CHANNELS);
-    let steps = [
+    let mut steps = vec![
         (Step::Invite, detail.members.len() > 1),
         (Step::Picture, server.icon_url.is_some()),
         (Step::Channel, created),
         (Step::Settings, kept.opened_settings),
     ];
+    // A v0.29 server has no such text (remove in v0.31).
+    if let Some(welcome) = &detail.welcome {
+        steps.insert(2, (Step::Welcome, welcome.is_some()));
+    }
     steps.iter().any(|(_, done)| !done).then_some(steps)
 }
 
 /// The list for whoever reads the overview.
 pub struct FirstSteps {
-    steps: Option<[(Step, bool); 4]>,
+    steps: Option<Vec<(Step, bool)>>,
     hidden: bool,
 }
 
@@ -110,6 +117,11 @@ impl FirstSteps {
             steps: steps(detail, kept, Utc::now()),
             hidden: kept.hidden,
         }
+    }
+
+    /// Whether the list shows.
+    pub fn shown(&self) -> bool {
+        self.steps.is_some()
     }
 
     /// Whether the overview still says "Noch keine weiteren Mitglieder.".
@@ -290,7 +302,16 @@ mod tests {
         assert_eq!(done(&d, kept, now), Some(vec![Step::Channel]));
         d.server.icon_url = Some("/api/server-icons/1".into());
         d.members.push(d.members[0].clone());
-        let all_but_settings = vec![Step::Invite, Step::Picture, Step::Channel];
+        // A v0.29 server has no welcome text (remove in v0.31).
+        assert_eq!(steps(&d, kept, now).unwrap().len(), 4);
+        d.welcome = Some(None);
+        let without_text = vec![Step::Invite, Step::Picture, Step::Channel];
+        assert_eq!(done(&d, kept, now), Some(without_text));
+        d.welcome = Some(Some(gelabber_client::Welcome {
+            text: "Hallo".into(),
+            updated_at: now,
+        }));
+        let all_but_settings = vec![Step::Invite, Step::Picture, Step::Welcome, Step::Channel];
         assert_eq!(done(&d, kept, now), Some(all_but_settings));
         let opened = Kept {
             opened_settings: true,

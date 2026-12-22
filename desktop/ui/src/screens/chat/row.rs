@@ -1090,6 +1090,16 @@ pub struct Editing<'a> {
     /// The editor takes the keyboard this frame.
     pub autofocus: bool,
     pub ui: &'a mut EditUi,
+    pub enter: Enter,
+}
+
+/// What Enter does in an editor's field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enter {
+    /// It saves, and Esc cancels.
+    Saves,
+    /// It breaks the line: a form around the field saves.
+    Breaks,
 }
 
 /// The open editor's state beside its draft.
@@ -1740,6 +1750,7 @@ pub fn edit_field(
         draft,
         autofocus,
         ui: state,
+        enter,
     } = edit;
     let mut asked = None;
     // The list's keys before the editor's own.
@@ -1773,11 +1784,13 @@ pub fn edit_field(
     // `.ui-field` (#561), the danger frame while the edit is not valid.
     crate::widgets::field_box(ui.painter(), rect, &theme, focused, invalid);
     // Enter saves only what may be saved; it never breaks the line.
-    if focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
+    let saves = enter == Enter::Saves;
+    if saves && focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
         asked = Some(EditKey::Save);
     }
     // Esc drops egui's focus before the frame runs; it was the editor's.
-    if (focused || ui.memory(|m| m.had_focus_last_frame(edit_id)))
+    if saves
+        && (focused || ui.memory(|m| m.had_focus_last_frame(edit_id)))
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         asked = Some(EditKey::Cancel);
@@ -2549,6 +2562,7 @@ mod tests {
                         draft: &mut draft,
                         autofocus: std::mem::take(&mut state.autofocus),
                         ui: &mut state.ui,
+                        enter: Enter::Saves,
                     };
                     let painted = paint(ui, &cx, &laid, rect, Look::default(), Some(editing));
                     state.height = laid.height;

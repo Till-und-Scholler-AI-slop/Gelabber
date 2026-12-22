@@ -422,11 +422,13 @@ enum Shape {
     AudioQuality,
     /// Seconds read as minutes: the time until AFK (GEL-198).
     Seconds,
+    /// Only that it changed, without its values (GEL-156).
+    Changed,
 }
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 34] = [
+const FIELDS: [(&str, Text, Shape); 35] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -505,6 +507,7 @@ const FIELDS: [(&str, Text, Shape); 34] = [
     ("afk_channel", texts::afk_channel_label, Shape::Value),
     ("afk_timeout_s", texts::afk_time_label, Shape::Seconds),
     ("system_channel", texts::welcome_label, Shape::Value),
+    ("welcome_text", texts::welcome_text_label, Shape::Changed),
 ];
 
 /// The changed field that holds a timeout's end.
@@ -619,6 +622,9 @@ fn change_lines(
 /// "Farbe: #ff0000 → #00ff00", "Berechtigungen: +Kanäle verwalten,
 /// −Mitglieder moderieren".
 fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
+    if let Shape::Changed = shape {
+        return texts::audit_changed(label);
+    }
     let set = |name: fn(&str) -> String| -> Option<String> {
         let (Some(AuditValue::List(old)), Some(AuditValue::List(new))) = (&change.old, &change.new)
         else {
@@ -644,6 +650,7 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         | Shape::Minutes
         | Shape::Days
         | Shape::Seconds
+        | Shape::Changed
         | Shape::AudioQuality => None,
     };
     let amount = |v: &Option<AuditValue>| match v {
@@ -925,6 +932,19 @@ mod tests {
                 "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
             ]
         );
+    }
+
+    /// GEL-156: that the text changed, not what it said.
+    #[test]
+    fn the_welcome_text_reads_as_changed() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"welcome_text": {"old": null, "new": null}}
+        }));
+        assert_eq!(describe(&e).changes, ["Willkommenstext geändert"]);
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(describe(&e).changes, ["Welcome text changed"]);
     }
 
     /// GEL-138: the channel of the welcome messages by its name.

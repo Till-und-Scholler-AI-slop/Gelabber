@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use chrono::{DateTime, Utc};
 use gelabber_client::{
     ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
     version,
@@ -33,6 +34,9 @@ pub struct Memory {
     pub dm: Option<Uuid>,
     /// What "Erste Schritte" keeps, by server (GEL-115).
     pub first_steps: HashMap<Uuid, super::first_steps::Kept>,
+    /// server → the `updated_at` of the welcome text collapsed there
+    /// (GEL-156).
+    pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
 }
 
 /// The step of the "Server hinzufügen" dialog.
@@ -384,6 +388,8 @@ pub struct ShellState {
     pub missed: HashMap<Uuid, Missed>,
     /// server → the overview's shared files.
     pub shared: HashMap<Uuid, SharedFiles>,
+    /// server → how its welcome text shows.
+    pub welcome: HashMap<Uuid, super::welcome::View>,
     /// channel → the text in the overview's reply field.
     pub replies: HashMap<Uuid, String>,
     /// A picture of the overview's cards shown large.
