@@ -1608,7 +1608,7 @@ async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
 /// join a server, without who decided; without any there is no file.
 #[sqlx::test]
 async fn the_archive_holds_the_decided_join_requests(pool: PgPool) {
-    let state = common::state(pool.clone());
+    let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
     let server = ada
