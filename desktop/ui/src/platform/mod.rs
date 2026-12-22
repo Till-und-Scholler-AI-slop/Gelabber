@@ -726,6 +726,7 @@ impl Platform {
                     crate::route::Route::ServerSettings(server) => Some(*server),
                     _ => None,
                 },
+                own_requests: *app.nav().route() == crate::route::Route::OwnRequests,
             },
         );
         if outcome.focus {

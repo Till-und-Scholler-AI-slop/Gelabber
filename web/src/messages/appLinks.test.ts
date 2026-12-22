@@ -47,7 +47,12 @@ describe("links into the app", () => {
     expect(parseAppLink(`${ORIGIN}/settings/audio#x`, ORIGIN)?.path).toBe(
       "/settings/audio#x",
     );
-    for (const path of ["/d/friends", "/discover?q=rust", "/profile"])
+    for (const path of [
+      "/d/friends",
+      "/discover?q=rust",
+      "/join-requests",
+      "/profile",
+    ])
       expect(parseAppLink(`${ORIGIN}${path}`, ORIGIN)?.path).toBe(path);
   });
 

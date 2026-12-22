@@ -7,15 +7,24 @@
 //! "nothing", not in Do not disturb, and not to someone who has a page of
 //! the app in front. Its tag is the server's own id, so a later notice
 //! replaces the earlier one and no message counts with it.
+//!
+//! And the push of a declined request to who asked ([`declined`], GEL-150), of
+//! the kind for requests.
 
 use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
 use super::{
-    Extras, Kind, MAX_RECIPIENTS, Payload, Push, TTL_SECS, Target, navigate, send, settle,
+    Extras, Kind, MAX_RECIPIENTS, Payload, Push, TTL_SECS, Target, navigate, own_targets, send,
+    settle,
 };
-use crate::{error::ApiError, gateway::protocol::JoinRequestNotice, i18n, state::AppState};
+use crate::{
+    error::ApiError,
+    gateway::protocol::{JoinDecline, JoinRequestNotice},
+    i18n,
+    state::AppState,
+};
 
 /// Pushes `news` of `server` to `to`, who answer its requests, in the
 /// background.
@@ -127,5 +136,64 @@ async fn deliver(
     .await;
     let sent = settle(state, push, results).await.len();
     debug!(server_id = %server, sent, "join request push delivered");
+    Ok(())
+}
+
+/// The page of the account's own requests, `OWN_REQUESTS_PATH` in
+/// web/src/messages/notify.ts.
+const OWN_REQUESTS: &str = "/join-requests";
+
+/// Pushes each decline to who asked, in the background.
+pub fn declined(state: &AppState, notices: Vec<(Uuid, JoinDecline)>) {
+    let Some(push) = state.push.clone().filter(|_| !notices.is_empty()) else {
+        return;
+    };
+    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
+        return;
+    };
+    let state = state.clone();
+    tokio::spawn(async move {
+        for (user, notice) in &notices {
+            if let Err(err) = deliver_decline(&state, &push, *user, notice).await {
+                debug!(error = err.code(), "decline push not sent");
+            }
+        }
+        drop(slot);
+    });
+}
+
+async fn deliver_decline(
+    state: &AppState,
+    push: &Push,
+    to: Uuid,
+    notice: &JoinDecline,
+) -> Result<(), ApiError> {
+    let link = navigate(state, OWN_REQUESTS);
+    let message = Uuid::new_v4();
+    let at = chrono::Utc::now();
+    let mut results = Vec::new();
+    for target in own_targets(state, to, Some(Kind::Request)).await? {
+        let body = if target.hide_content {
+            String::new()
+        } else {
+            i18n::join_request_retry(target.locale, &notice.n, notice.u)
+        };
+        let payload = Payload {
+            title: i18n::join_request_declined(target.locale),
+            body: &body,
+            path: OWN_REQUESTS,
+            user: target.user_id,
+            channel: notice.s,
+            message,
+            at,
+            recall: None,
+        };
+        if let Ok(raw) = payload.encode(&link, target.locale) {
+            let sent = send(push, &target, &raw, "normal", message, TTL_SECS).await;
+            results.push((sent, target.endpoint));
+        }
+    }
+    settle(state, push, results).await;
     Ok(())
 }

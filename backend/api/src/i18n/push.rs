@@ -94,6 +94,32 @@ pub fn new_join_requests(locale: Locale, count: i64) -> String {
     }
 }
 
+/// The reader's request to join a server was declined (GEL-150). The text is
+/// [`join_request_retry`]. The pages say `declineNotice.title`
+/// (web/src/i18n/catalogs/discovery.ts).
+pub fn join_request_declined(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Deine Beitrittsanfrage wurde nicht angenommen",
+        Locale::En => "Your request to join was not accepted",
+    }
+}
+
+/// Which server declined, and the day (UTC, as in the mails) from which the
+/// reader may ask it again; left out with the content of notifications hidden
+/// (#268). The pages say `declineNotice.body`, in the device's time zone.
+pub fn join_request_retry(locale: Locale, server: &str, retry_at: DateTime<Utc>) -> String {
+    match locale {
+        Locale::De => format!(
+            "{server}: Du kannst ab dem {} wieder anfragen.",
+            retry_at.format("%d.%m.%Y")
+        ),
+        Locale::En => format!(
+            "{server}: You can ask again from {}.",
+            retry_at.format("%d/%m/%Y")
+        ),
+    }
+}
+
 /// Title of an official operator message (GEL-191), and the name of its
 /// conversation in both clients: "{instance} (Operator)" in every language.
 pub fn operator_title(instance: &str) -> String {

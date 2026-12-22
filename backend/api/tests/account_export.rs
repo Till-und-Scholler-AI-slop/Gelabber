@@ -1606,10 +1606,11 @@ async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
     assert!(!download(&mut cara).await.contains_key("dm_list.json"));
 }
 
-/// GEL-146: `join_requests.json` has the person's own decided requests to
-/// join a server, without who decided; without any there is no file.
+/// GEL-146, GEL-150: `join_requests.json` has the person's own requests to
+/// join a server: those that wait with their text, the decided ones without
+/// who decided; without any there is no file.
 #[sqlx::test]
-async fn the_archive_holds_the_decided_join_requests(pool: PgPool) {
+async fn the_archive_holds_the_join_requests(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
@@ -1631,6 +1632,16 @@ async fn the_archive_holds_the_decided_join_requests(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    // Declined back then, asked again since.
+    sqlx::query(
+        "INSERT INTO server_join_requests (server_id, user_id, message) \
+         VALUES ($1, $2, 'Ich baue Schiffe.')",
+    )
+    .bind(uuid(&server))
+    .bind(uuid(lena.user_id()))
+    .execute(&pool)
+    .await
+    .unwrap();
 
     for (person, any) in [(&mut lena, true), (&mut ada, false)] {
         request_parts(person, json!({ "account": true })).await;
@@ -1644,8 +1655,13 @@ async fn the_archive_holds_the_decided_join_requests(pool: PgPool) {
                 json!([{
                     "server_id": server,
                     "server_name": "Modellbau-Keller",
+                    "message": "Ich baue Schiffe.",
+                    "created_at": rows[0]["created_at"],
+                }, {
+                    "server_id": server,
+                    "server_name": "Modellbau-Keller",
                     "decision": "declined",
-                    "decided_at": rows[0]["decided_at"],
+                    "decided_at": rows[1]["decided_at"],
                 }])
             );
         }

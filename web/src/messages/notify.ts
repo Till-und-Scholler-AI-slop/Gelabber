@@ -186,6 +186,10 @@ export const VOICE_CHAT_FRAGMENT = "chat";
  */
 export const RING_FRAGMENT = "ring";
 
+/** The account's own requests to join (GEL-150); the server's pushes of a
+ * decline name it, too (backend/api/src/push/join_requests.rs). */
+export const OWN_REQUESTS_PATH = "/join-requests";
+
 /**
  * The fragment of a server's settings that opens its join requests
  * (GEL-146), a part of the section Verzeichnis, as the server's push spells

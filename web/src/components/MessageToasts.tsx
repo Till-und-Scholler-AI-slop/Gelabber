@@ -7,7 +7,10 @@ import {
   type RequestNotice,
 } from "../friends/notices.ts";
 import { useAcceptDmRequest, useAcceptFriend } from "../friends/queries.ts";
-import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
+import {
+  JOIN_REQUESTS_FRAGMENT,
+  OWN_REQUESTS_PATH,
+} from "../messages/notify.ts";
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
 import { useVoice } from "../voice/session.ts";
@@ -103,6 +106,10 @@ export function MessageToasts() {
                 text={toast.preview}
                 onOpen={() => {
                   dismiss(toast.id);
+                  if (toast.joinRequests === "own") {
+                    void navigate({ to: OWN_REQUESTS_PATH });
+                    return;
+                  }
                   void navigate({
                     to: "/s/$serverId/settings",
                     params: { serverId: toast.serverId },

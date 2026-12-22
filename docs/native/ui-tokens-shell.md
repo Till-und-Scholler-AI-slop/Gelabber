@@ -493,6 +493,20 @@ Only while `GET /api/directory` answers `enabled: true` (a failed read hides it,
 | Example | 2 servers at 1280×800: add button y 193..237, tile y 249..293 |
 | Native | `screens/shell/rail.rs` `discover_tile`; the status lives in `screens/discover` (`enabled`) |
 
+#### Own requests (`/join-requests`, v0.30, GEL-150; `pages/OwnRequestsPage.tsx`, native `screens/discover/own.rs`)
+
+One's requests to join that wait, and those declined while the 7 days last. The page stands while
+the directory is off, too; the directory's sidebar is beside it only while it is on.
+
+| Part | Spec |
+|---|---|
+| Ways there | secondary md **"Deine Anfragen"** 12px after Entdecken's search; in "Server hinzufügen", under the two choices, the link **"Deine Beitrittsanfragen"** while there is a request; the notice of a decline |
+| Head | as Entdecken: h1 "Deine Anfragen", "Server, denen du beitreten möchtest. Eine abgelehnte Anfrage steht hier, bis du wieder anfragen kannst." |
+| Rows | as Entdecken's: tile 56, name, "Angefragt am 20. Dezember 2026" (meta); declined also "Nicht angenommen. Du kannst ab dem 29. Dezember 2026 wieder anfragen."; waiting: secondary md **"Zurückziehen"** |
+| Empty, failed | "Du hast keine Beitrittsanfragen." / LoadError "Deine Anfragen konnten nicht geladen werden." |
+| Request dialog | the message field's label is the server's question, over as many lines as it takes; without one "Nachricht (optional)", or "Nachricht" where the server requires a message. Under a question that needs no answer the hint is "Optional, bis zu 300 Zeichen." |
+| Native | only with a server from v0.30 on (`version::own_join_requests`, remove in v0.31) |
+
 ---------------------------------------------------------------------------------
 
 ## 5. ChannelSidebar (`components/ChannelSidebar.tsx`, CSS `index.css:633-973, 1953-1975, 2124-2171`, `components/shell.css:4-50`)

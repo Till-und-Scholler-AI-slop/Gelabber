@@ -1,5 +1,6 @@
 // Server settings › Verzeichnis: the server tag (GEL-98) belongs to a
-// listed server only.
+// listed server only, the question and the required message (GEL-150) to
+// one that takes requests.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -30,6 +31,8 @@ beforeEach(() => {
     description: "Jeden Freitag ein Film.",
     language: "de",
     join_mode: "open",
+    request_prompt: null,
+    message_required: false,
     delisted: false,
     delisting: null,
     listed_at: "2026-12-01T00:00:00Z",
@@ -182,4 +185,31 @@ it("resets the listing to what is saved, without a question (GEL-134)", async ()
   await expect.element(reset).not.toBeInTheDocument();
   await expect.element(save()).toBeDisabled();
   expect(sent()).toEqual([]);
+});
+
+it("saves the question and the required message of a server that takes requests (GEL-150)", async () => {
+  await show();
+  const question = page.getByRole("textbox", { name: "Frage an Anfragende" });
+  await expect.element(save()).toBeVisible();
+  await expect.element(question).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("radio", { name: /Auf Anfrage/ }));
+  await userEvent.fill(question, "x".repeat(201));
+  await userEvent.click(save());
+  await expect
+    .element(question)
+    .toHaveAccessibleDescription(/Die Frage ist zu lang/);
+  expect(sent()).toEqual([]);
+
+  await userEvent.fill(question, " Was baust du? ");
+  await userEvent.click(
+    page.getByRole("switch", { name: "Nachricht erforderlich" }),
+  );
+  await userEvent.click(save());
+  await expect.poll(sent).toEqual([
+    expect.objectContaining({
+      join_mode: "request",
+      request_prompt: "Was baust du?",
+      message_required: true,
+    }),
+  ]);
 });

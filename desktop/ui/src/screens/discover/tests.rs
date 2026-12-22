@@ -103,7 +103,7 @@ fn answer(enabled: bool, sent: &Sent, method: &str, path: &str, body: &str) -> O
                 .push((format!("{method} {path}"), body.to_owned()));
             Some(Reply::status(201, json!({"request": "pending"})))
         }
-        ("DELETE", p) if p.ends_with("/request") => {
+        ("DELETE", p) if p.starts_with("/users/me/join-requests/") => {
             sent.lock()
                 .push((format!("{method} {path}"), body.to_owned()));
             Some(Reply::status(204, Value::Null))
@@ -312,7 +312,7 @@ fn a_request_is_sent_and_can_be_withdrawn() {
             .is_some()
     });
     click_role(&mut harness, Role::MenuItem, "Anfrage zurückziehen");
-    let line = format!("DELETE /directory/listings/{KELLER}/request");
+    let line = format!("DELETE /users/me/join-requests/{KELLER}");
     wait_for(&mut harness, "the withdrawal", |_| {
         sent_to(&sent, &line).is_some()
     });

@@ -253,6 +253,8 @@ export type ServerReportSnapshot = {
   /** The server tag (GEL-98); reports from before it have none. */
   tag?: string | null;
   tag_emoji?: string | null;
+  /** The question to who wants to join (GEL-150); as the tag. */
+  request_prompt?: string | null;
 };
 
 /** A message as it was when reported, kept after an edit or deletion. */

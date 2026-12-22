@@ -36,6 +36,7 @@ describe("where settings close to", () => {
       "/d/abc",
       "/d/friends",
       "/discover",
+      "/join-requests",
       "/operator",
       "/operator/servers",
     ])

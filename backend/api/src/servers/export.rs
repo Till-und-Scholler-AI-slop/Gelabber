@@ -42,6 +42,8 @@ struct Settings {
     blocked_name_words: Vec<String>,
     wait_minutes: Option<i32>,
     min_account_age_days: Option<i32>,
+    join_request_prompt: Option<String>,
+    join_message_required: bool,
     /// The entry in the directory; `null` when the form was never saved.
     directory: Option<Directory>,
 }
@@ -127,6 +129,13 @@ pub async fn load(
     .bind(server_id)
     .fetch_optional(db)
     .await?;
+    let (join_request_prompt, join_message_required) = sqlx::query_as(
+        "SELECT join_request_prompt, join_message_required FROM servers WHERE id = $1",
+    )
+    .bind(server_id)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or_default();
     let safety = Safety::load(db, server_id).await?;
     let channels = channel::list_channels(db, server_id).await?;
     Ok(Some(OwnedServer {
@@ -146,6 +155,8 @@ pub async fn load(
             blocked_name_words: safety.blocked_name_words,
             wait_minutes: safety.wait_minutes,
             min_account_age_days: safety.min_account_age_days,
+            join_request_prompt,
+            join_message_required,
             directory,
         },
         roles: roles::list(db, server_id).await?,

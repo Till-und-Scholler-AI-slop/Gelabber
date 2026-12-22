@@ -418,6 +418,7 @@ impl Nav {
                         | Route::OperatorMessages
                         | Route::Dm(_)
                         | Route::Discover(_)
+                        | Route::OwnRequests
                         | Route::Operator(_)
                 )
             })

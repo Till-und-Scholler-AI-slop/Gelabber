@@ -2,6 +2,7 @@
 // over "Zurück", and the picture goes up once the server exists.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -16,15 +17,23 @@ const fixture = vi.hoisted(() => ({
   createServer: vi.fn(),
   uploadServerIcon: vi.fn(),
   navigate: vi.fn(),
+  listOwnRequests: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
-  Link: () => null,
+  Link: ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   useNavigate: () => fixture.navigate,
 }));
 vi.mock("../servers/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/api.ts")>()),
   createServer: fixture.createServer,
   uploadServerIcon: fixture.uploadServerIcon,
+}));
+
+vi.mock("../discover/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../discover/api.ts")>()),
+  listOwnRequests: fixture.listOwnRequests,
 }));
 
 import { AddServerDialog } from "./ServerDialogs.tsx";
@@ -66,6 +75,7 @@ beforeEach(() => {
     user: { id: "u1", name: "Mira", email: "mira@example.test" } as never,
   });
   fixture.createServer.mockResolvedValue(CREATED);
+  fixture.listOwnRequests.mockResolvedValue([]);
 });
 
 const crop = page.getByRole("dialog", { name: "Bild zuschneiden" });
@@ -180,4 +190,21 @@ it("opens the server when its picture fails, and says so once", async () => {
     to: "/s/$serverId",
     params: { serverId: "s1" },
   });
+});
+
+it("leads to one's own requests to join while there are any (GEL-150)", async () => {
+  const dialog = () =>
+    render(
+      <QueryClientProvider client={client}>
+        <AddServerDialog open onClose={onClose} />
+      </QueryClientProvider>,
+    );
+  const link = page.getByRole("link", { name: "Deine Beitrittsanfragen" });
+  const none = await dialog();
+  await expect.poll(() => client.isFetching()).toBe(0);
+  await expect.element(link).not.toBeInTheDocument();
+  await none.unmount();
+  fixture.listOwnRequests.mockResolvedValue([{ server_id: "s2" }]);
+  await dialog();
+  await expect.element(link).toHaveAttribute("href", "/join-requests");
 });

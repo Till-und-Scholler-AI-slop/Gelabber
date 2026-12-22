@@ -740,6 +740,12 @@ export function ServerSnapshot({
             <dd>{t(`reports.snapshot.join.${snapshot.join_mode}`)}</dd>
           </div>
         ) : null}
+        {snapshot.request_prompt ? (
+          <div>
+            <dt>{t("reports.snapshot.requestPrompt")}</dt>
+            <dd>{snapshot.request_prompt}</dd>
+          </div>
+        ) : null}
         {snapshot.tag ? (
           <div>
             <dt>{t("reports.snapshot.tag")}</dt>

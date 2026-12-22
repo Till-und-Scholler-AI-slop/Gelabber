@@ -41,7 +41,12 @@ import { useMessageToasts } from "../messages/toasts.ts";
 import { usePresenceMode } from "../presence/mode.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { useMediaSettings } from "../voice/settings.ts";
-import { announceJoinRequests, type JoinNotice } from "./joinNotices.ts";
+import {
+  announceDecline,
+  announceJoinRequests,
+  type DeclineNotice,
+  type JoinNotice,
+} from "./joinNotices.ts";
 
 const stamp = { userId: "ada", generation: 0 };
 const lena: JoinNotice = {
@@ -71,16 +76,18 @@ afterEach(() => {
   usePresenceMode.setState({ mode: "auto", until: null });
 });
 
+const context = () => ({
+  client,
+  stamp,
+  pathname: "/",
+  serverNow: Date.now(),
+  open: () => {},
+});
 const announce = (notice: JoinNotice) =>
-  announceJoinRequests(notice, {
-    client,
-    stamp,
-    pathname: "/",
-    serverNow: Date.now(),
-    open: () => {},
-  });
+  announceJoinRequests(notice, context());
 
-it("pops up with its cue and leads to the queue", async () => {
+/** The popups over a page, and the router they lead through. */
+async function showToasts() {
   const root = createRootRoute({
     component: () => (
       <>
@@ -91,7 +98,7 @@ it("pops up with its cue and leads to the queue", async () => {
   });
   const router = createRouter({
     routeTree: root.addChildren(
-      ["/", "/s/$serverId/settings"].map((path) =>
+      ["/", "/s/$serverId/settings", "/join-requests"].map((path) =>
         createRoute({ getParentRoute: () => root, path }),
       ),
     ),
@@ -102,6 +109,11 @@ it("pops up with its cue and leads to the queue", async () => {
       <RouterProvider router={router as never} />
     </QueryClientProvider>,
   );
+  return router;
+}
+
+it("pops up with its cue and leads to the queue", async () => {
+  const router = await showToasts();
   announce(lena);
   await expect.element(page.getByText("Lena möchte beitreten")).toBeVisible();
   await expect.element(page.getByText("Modellbau-Keller")).toBeVisible();
@@ -156,4 +168,50 @@ it("raises nothing where the server is silent, nor in do not disturb", () => {
   usePresenceMode.setState({ mode: "auto", until: null });
   announce(lena);
   expect(useMessageToasts.getState().toasts).toHaveLength(1);
+});
+
+// GEL-150: the server is none of the account's, so it has no level or mute.
+const declined: DeclineNotice = {
+  serverId: "verein",
+  server: "Ruderverein",
+  icon: null,
+  retryAt: "2026-12-29T10:00:00Z",
+};
+
+it("says that a request was declined and leads to one's own requests", async () => {
+  const router = await showToasts();
+  announceDecline(declined, context());
+  await expect
+    .element(
+      page.getByText(
+        "Deine Beitrittsanfrage wurde nicht angenommen. Du kannst ab dem 29. Dezember 2026 wieder anfragen.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(page.getByText("Ruderverein")).toBeVisible();
+  expect(heard.cues).toBe(1);
+  await page.getByRole("button", { name: "Ansehen" }).click();
+  await expect.poll(() => router.state.location.href).toBe("/join-requests");
+});
+
+it("keeps the server of a decline to itself with content hidden, and all of it in do not disturb", () => {
+  focused = false;
+  for (const hide_content of [false, true]) {
+    client.setQueryData(privacyKey(stamp), { hide_content });
+    announceDecline(declined, context());
+  }
+  usePresenceMode.setState({ mode: "dnd", until: null });
+  announceDecline(declined, context());
+  const title = "Deine Beitrittsanfrage wurde nicht angenommen";
+  const path = "/join-requests";
+  expect(
+    heard.shown.map(({ title, body, path }) => ({ title, body, path })),
+  ).toEqual([
+    {
+      title,
+      body: "Ruderverein: Du kannst ab dem 29. Dezember 2026 wieder anfragen.",
+      path,
+    },
+    { title, body: "", path },
+  ]);
 });

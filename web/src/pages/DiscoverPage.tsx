@@ -1,7 +1,12 @@
 // "Entdecken": the servers their owners put in the directory, with a search
 // and a language filter (reference docs/design/v0.10/directory.png).
 
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  Link,
+  useNavigate,
+  useRouterState,
+  useSearch,
+} from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 
 import { RequestJoinDialog } from "../components/DirectoryDialogs.tsx";
@@ -38,6 +43,7 @@ import type { DirectoryLanguage, Listing } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { formatDate } from "../i18n/format.ts";
+import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { NotFoundCard } from "./NotFoundPage.tsx";
 import "./settings.css";
@@ -49,6 +55,10 @@ export function DiscoverSidebar() {
   const headingId = useId();
   const navigate = useNavigate();
   const { lang } = useSearch({ strict: false }) as DiscoverSearch;
+  // Beside one's own requests none is chosen; each leads to the list.
+  const listing = useRouterState({
+    select: (state) => state.location.pathname === "/discover",
+  });
   const { data: status } = useDirectoryStatus();
   const languages = (status?.languages ?? []).filter(
     (language) => language.listings > 0,
@@ -75,7 +85,7 @@ export function DiscoverSidebar() {
               <li>
                 <LanguageButton
                   label={t("sidebar.all")}
-                  pressed={lang === undefined}
+                  pressed={listing && lang === undefined}
                   onClick={() => pick(undefined)}
                 />
               </li>
@@ -84,7 +94,7 @@ export function DiscoverSidebar() {
                   <LanguageButton
                     label={language.name}
                     lang={language.code}
-                    pressed={lang === language.code}
+                    pressed={listing && lang === language.code}
                     onClick={() => pick(language.code)}
                   />
                 </li>
@@ -172,16 +182,21 @@ export function DiscoverPage({ q, lang }: DiscoverSearch) {
             <h1 id="discover-title">{t("page.title")}</h1>
             <p>{t("page.lead")}</p>
           </header>
-          <div className="discover-search">
-            <SearchIcon size={16} aria-hidden="true" />
-            <Input
-              type="search"
-              aria-label={t("page.search")}
-              placeholder={t("page.search")}
-              maxLength={QUERY_MAX}
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-            />
+          <div className="discover-tools">
+            <div className="discover-search">
+              <SearchIcon size={16} aria-hidden="true" />
+              <Input
+                type="search"
+                aria-label={t("page.search")}
+                placeholder={t("page.search")}
+                maxLength={QUERY_MAX}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+              />
+            </div>
+            <Link to={OWN_REQUESTS_PATH} className={buttonClass()}>
+              {t("own.title")}
+            </Link>
           </div>
           {listings.isError && !rows ? (
             <LoadError

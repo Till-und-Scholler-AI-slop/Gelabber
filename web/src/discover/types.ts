@@ -32,10 +32,26 @@ export type Listing = {
   language: string;
   member_count: number;
   join_mode: JoinMode;
+  /** What the server asks who wants to join (GEL-150), `null` for nothing. */
+  request_prompt: string | null;
+  /** A request needs a message. */
+  message_required: boolean;
   /** The caller is a member already. */
   member: boolean;
   request: RequestState | null;
   /** While `request` is `declined`: when the caller may ask again. */
+  retry_at: string | null;
+};
+
+/** `GET /api/users/me/join-requests` (GEL-150): one of the caller's own
+ * requests, the newest first, whether or not the server is still listed. */
+export type OwnJoinRequest = {
+  server_id: string;
+  name: string;
+  icon_url: string | null;
+  state: RequestState;
+  created_at: string;
+  /** While `state` is `declined`: when the caller may ask again. */
   retry_at: string | null;
 };
 
@@ -68,6 +84,9 @@ export type ListingSettings = {
    * which has none to set (remove in v0.30). */
   tag?: string | null;
   tag_emoji?: string | null;
+  /** The question to who wants to join (GEL-150), `null` for none. */
+  request_prompt: string | null;
+  message_required: boolean;
 };
 
 export type ListingSettingsInput = {
@@ -78,6 +97,9 @@ export type ListingSettingsInput = {
   /** Left out, the tag stays as it is; "" takes it away. */
   tag?: string;
   tag_emoji?: string;
+  /** Left out, both stay as they are; "" takes the question away. */
+  request_prompt?: string;
+  message_required?: boolean;
 };
 
 /** A pending request in a server's queue. */

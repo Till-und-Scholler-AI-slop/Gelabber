@@ -186,6 +186,8 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "join_mode": "request",
             "tag": null,
             "tag_emoji": null,
+            "request_prompt": null,
+            "message_required": false,
             "delisted": false,
             "listed_at": null,
             "delisting": null,
@@ -241,6 +243,8 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "language",
             "listed",
             "listed_at",
+            "message_required",
+            "request_prompt",
             "tag",
             "tag_emoji"
         ]
@@ -688,6 +692,8 @@ async fn the_search_shows_only_visible_listings_and_nothing_more(pool: PgPool) {
             "language": "de",
             "member_count": 2,
             "join_mode": "open",
+            "request_prompt": null,
+            "message_required": false,
             "member": false,
             "request": null,
             "retry_at": null,
@@ -1055,6 +1061,172 @@ async fn a_declined_request_waits_seven_days(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(row, ("pending".to_owned(), "Zweites Mal".to_owned(), None));
+}
+
+async fn own_requests(client: &mut Client) -> Vec<Value> {
+    let res = client
+        .send(Method::GET, "/api/users/me/join-requests", None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body.as_array().unwrap().clone()
+}
+
+async fn withdraw_own(client: &mut Client, server: Uuid) -> common::Response {
+    client
+        .send(
+            Method::DELETE,
+            &format!("/api/users/me/join-requests/{server}"),
+            None,
+        )
+        .await
+}
+
+/// GEL-150: what waits and what was declined within the waiting time, also
+/// after the server left the directory or the directory was turned off.
+#[sqlx::test]
+async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut servers = Vec::new();
+    for name in ["Modellbau-Keller", "Filmclub", "Garten"] {
+        let server = create_server(&mut ada, name).await;
+        list_with(&mut ada, server, "de", "request").await;
+        let res = ask(&mut lena, server, "Hallo").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        servers.push(server);
+    }
+    let [keller, filmclub, garten] = servers[..] else {
+        unreachable!()
+    };
+    let res = answer(&mut ada, filmclub, id_of(&lena), "decline").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    sqlx::query("UPDATE servers SET delisted_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut off = state.clone();
+    off.directory = false;
+    lena.app = gelabber_api::app(off);
+
+    let mine = own_requests(&mut lena).await;
+    let shown: Vec<(&str, &str)> = mine
+        .iter()
+        .map(|r| (r["name"].as_str().unwrap(), r["state"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Garten", "pending"),
+            ("Filmclub", "declined"),
+            ("Modellbau-Keller", "pending")
+        ]
+    );
+    assert_eq!(
+        mine[0],
+        json!({
+            "server_id": garten,
+            "name": "Garten",
+            "icon_url": null,
+            "state": "pending",
+            "created_at": mine[0]["created_at"],
+            "retry_at": null,
+        })
+    );
+    let retry_at: chrono::DateTime<chrono::Utc> =
+        mine[1]["retry_at"].as_str().unwrap().parse().unwrap();
+    let left = (retry_at - chrono::Utc::now()).num_seconds();
+    assert!((7 * 86_400 - 60..=7 * 86_400).contains(&left), "{left}");
+    // Only one's own.
+    assert!(own_requests(&mut ada).await.is_empty());
+
+    // A pending one goes, a declined one keeps its waiting time.
+    let res = withdraw_own(&mut lena, keller).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    for server in [keller, filmclub] {
+        let res = withdraw_own(&mut lena, server).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    }
+    assert!(request_rows(&pool, keller).await.is_empty());
+
+    // Over with the waiting time, and out of sight with a blocked server.
+    sqlx::query("UPDATE server_join_requests SET decided_at = now() - interval '7 days 1 second' WHERE status = 'declined'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(own_requests(&mut lena).await.len(), 1);
+    sqlx::query("UPDATE servers SET blocked_at = now(), blocked_reason = 'x' WHERE id = $1")
+        .bind(garten)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(own_requests(&mut lena).await.is_empty());
+}
+
+/// GEL-150: the question and the required message are the server's, whatever
+/// an older client saves or sends.
+#[sqlx::test]
+async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    let form = |extra: Value| {
+        let mut form = json!({
+            "listed": true, "description": "Schiffe.", "language": "de", "join_mode": "request",
+        });
+        form.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        form
+    };
+    for (prompt, code) in [
+        ("x".repeat(201), "too_long"),
+        ("a\nb".to_owned(), "invalid"),
+    ] {
+        let res = put_listing(&mut ada, keller, form(json!({ "request_prompt": prompt }))).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["request_prompt"], code);
+    }
+    let asked = json!({ "request_prompt": " Was baust du? ", "message_required": true });
+    let res = put_listing(&mut ada, keller, form(asked)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // A v0.29 client saves neither field.
+    let res = put_listing(&mut ada, keller, form(json!({}))).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    for shown in [
+        res.body,
+        get_listing(&mut ada, keller).await.body,
+        listing_of(&mut lena, keller).await.unwrap(),
+    ] {
+        assert_eq!(shown["request_prompt"], "Was baust du?", "{shown}");
+        assert_eq!(shown["message_required"], true, "{shown}");
+    }
+
+    for empty in ["", "   "] {
+        let res = ask(&mut lena, keller, empty).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "message": "required" }));
+    }
+    assert!(request_rows(&pool, keller).await.is_empty());
+    let res = ask(&mut lena, keller, "Schiffe").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let freed = json!({ "request_prompt": "", "message_required": false });
+    let res = put_listing(&mut ada, keller, form(freed)).await;
+    assert_eq!(res.body["request_prompt"], Value::Null, "{}", res.body);
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let res = ask(&mut tom, keller, "").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut ada, &keller.to_string(), "server").await;
+    assert_eq!(
+        log[0]["changes"],
+        json!({
+            "request_prompt": { "old": "Was baust du?", "new": null },
+            "message_required": { "old": true, "new": false },
+        })
+    );
 }
 
 #[sqlx::test]
@@ -1628,6 +1800,66 @@ async fn the_queue_handlers_hear_the_count_and_the_accepted_hear_jn(pool: PgPool
     // A plain member hears none of it, nobody else hears jn.
     hears_no(&mut member_ws, "jq").await;
     hears_no(&mut owner_ws, "jn").await;
+}
+
+/// GEL-150: whoever was declined hears which server it was and from when they
+/// may ask again, one by one or with all others; not who decided. Someone who
+/// is banned hears nothing.
+#[sqlx::test]
+async fn the_declined_hear_jd(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut kai = registered(&state, "kai@example.test", "Kai").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    list_with(&mut ada, keller, "de", "request").await;
+    let mut owner_ws = connect(addr, &ada).await;
+    let mut lena_ws = connect(addr, &lena).await;
+    let mut tom_ws = connect(addr, &tom).await;
+    let mut kai_ws = connect(addr, &kai).await;
+    for person in [&mut lena, &mut tom, &mut kai] {
+        let res = ask(person, keller, "Hallo").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/ban"),
+            Some(json!({ "user_id": kai.user_id() })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = answer(&mut ada, keller, id_of(&lena), "decline").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/join-requests/decline-all"),
+            Some(json!({ "user_ids": [tom.user_id(), kai.user_id(), lena.user_id()] })),
+        )
+        .await;
+    assert_eq!(res.body, json!({ "declined": 1 }));
+
+    for (ws, person) in [(&mut lena_ws, &mut lena), (&mut tom_ws, &mut tom)] {
+        let heard = until(ws, |f| f["op"] == "jd").await;
+        assert_eq!(
+            heard,
+            json!({
+                "op": "jd",
+                "s": keller,
+                "n": "Modellbau-Keller",
+                "u": own_requests(person).await[0]["retry_at"],
+            })
+        );
+        // Once: the later call found nothing of Lena's to decline.
+        hears_no(ws, "jd").await;
+    }
+    hears_no(&mut kai_ws, "jd").await;
+    hears_no(&mut owner_ws, "jd").await;
 }
 
 /// Every notice's window over, as after five minutes.
@@ -2262,6 +2494,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     let tagged = json!({
         "listed": true, "description": "Jeden Freitag ein Film.", "language": "de",
         "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+        "request_prompt": "Welcher Film?",
     });
     let res = put_listing(&mut ada, filmclub, tagged).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -2269,6 +2502,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
         "name": "Filmclub", "icon_url": null, "banner_url": null,
         "description": "Jeden Freitag ein Film.",
         "language": "de", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+        "request_prompt": "Welcher Film?",
     });
 
     // A signed-in non-member who sees the listing reports it.
@@ -2290,7 +2524,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     // is the same report.
     let edited = json!({
         "listed": true, "description": "Etwas ganz anderes.", "language": "de",
-        "join_mode": "open", "tag": "",
+        "join_mode": "open", "tag": "", "request_prompt": "",
     });
     let res = put_listing(&mut ada, filmclub, edited).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -2309,6 +2543,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
             "name": "Filmclub", "icon_url": null, "banner_url": null,
             "description": "Etwas ganz anderes.",
             "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
+            "request_prompt": null,
         }))
     );
     // A member's report of an unlisted server keeps what members see of it.
@@ -2403,6 +2638,7 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
         "name": "Filmclub", "icon_url": null, "banner_url": null,
         "description": "Jeden Freitag ein Film.",
         "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
+        "request_prompt": null,
     });
     let res = op.send(Method::GET, "/api/operator/reports", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

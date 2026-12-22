@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, Utc};
 use gelabber_client::store::RequestKind;
 use gelabber_client::{
-    Attachment, JoinRequestNotice, Message, NotificationLevel, NotificationSetting, ReadState,
-    RequestEvent, SettingScope, State,
+    Attachment, JoinDecline, JoinRequestNotice, Message, NotificationLevel, NotificationSetting,
+    ReadState, RequestEvent, SettingScope, State,
 };
 use uuid::Uuid;
 
@@ -771,6 +771,12 @@ pub fn join_notice_text(notice: &JoinRequestNotice) -> String {
         Some(user) => texts::join_notice_one(&user.name),
         None => texts::join_notice_many(u64::from(notice.n)),
     }
+}
+
+/// When the account may ask to join again, for the notice of a declined
+/// request (GEL-150).
+pub fn decline_retry(decline: &JoinDecline) -> String {
+    gelabber_i18n::discovery::actions_declined_until(&crate::rules::format_day(decline.retry_at))
 }
 
 /// `joinRequestsPath`: where the requests to join `server` are answered.

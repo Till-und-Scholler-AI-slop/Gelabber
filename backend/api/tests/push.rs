@@ -2240,6 +2240,109 @@ async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
     assert!(pushed_to(&state, &mut hits).await.is_empty());
 }
 
+/// GEL-150: a declined request to join pushes to who asked, with the server
+/// and the day a new request is possible; with the content hidden, neither.
+/// It is a push of the kind for requests, and do not disturb holds it back.
+#[sqlx::test]
+async fn a_declined_join_request_pushes_to_who_asked(pool: PgPool) {
+    let World {
+        mut state,
+        mut a,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    state.directory = true;
+    sqlx::query(
+        "INSERT INTO server_listings (server_id, listed, language, listed_at) \
+         VALUES ($1, true, 'de', now())",
+    )
+    .bind(server.parse::<Uuid>().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let browser = Browser::new(&service, "sub/cara");
+    subscribe(&mut cara, &browser).await;
+    let mut asked_and_declined = async |cara: &mut Client| {
+        sqlx::query("DELETE FROM server_join_requests")
+            .execute(&pool)
+            .await
+            .unwrap();
+        asks_to_join(cara, &server, "Hallo").await;
+        let path = format!(
+            "/api/servers/{server}/join-requests/{}/decline",
+            cara.user_id()
+        );
+        let r = a.send(Method::POST, &path, None).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    };
+
+    asked_and_declined(&mut cara).await;
+    let told = browser.open(&next(&mut hits).await);
+    let retry_at: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT decided_at + interval '7 days' FROM server_join_requests")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        told["title"],
+        "Deine Beitrittsanfrage wurde nicht angenommen"
+    );
+    assert_eq!(
+        told["body"],
+        format!(
+            "Chat: Du kannst ab dem {} wieder anfragen.",
+            retry_at.format("%d.%m.%Y")
+        )
+    );
+    assert_eq!(told["path"], "/join-requests");
+    assert!(!told.to_string().contains("Ada"), "{told}");
+
+    let hide = cara
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({ "hide_content": true })),
+        )
+        .await;
+    assert_eq!(hide.status, StatusCode::OK, "{}", hide.body);
+    asked_and_declined(&mut cara).await;
+    let hidden = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        hidden["title"],
+        "Deine Beitrittsanfrage wurde nicht angenommen"
+    );
+    assert_eq!(hidden["body"], "");
+
+    let mut others = browser.json();
+    others["kinds"] = json!(["server", "dm", "voice"]);
+    let r = cara
+        .send(Method::POST, "/api/push/subscriptions", Some(others))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    asked_and_declined(&mut cara).await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+
+    let mut requests = browser.json();
+    requests["kinds"] = json!(["request"]);
+    let r = cara
+        .send(Method::POST, "/api/push/subscriptions", Some(requests))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let r = cara
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({"mode": "dnd", "duration": "8h"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    asked_and_declined(&mut cara).await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+}
+
 /// An official operator message (GEL-191) pushes like a DM, to anyone and
 /// with its text, where a DM from a stranger would be a message request:
 /// titled by the instance, opening the operators' conversation. An account

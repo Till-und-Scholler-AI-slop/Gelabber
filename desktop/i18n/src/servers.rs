@@ -24,6 +24,7 @@ crate::strings! {
     join_hint = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
     join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
+    add_own_requests = "Deine Beitrittsanfragen" | "Your requests to join";
     join_discover = "Keine Einladung? Server entdecken" | "No invite? Browse Discover";
     join_error_empty = "Bitte einen Einladungslink oder Code eingeben."
         | "Enter an invite link or code.";

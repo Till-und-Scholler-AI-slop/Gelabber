@@ -36,8 +36,8 @@
 //!   in `profile/servers/`, GEL-94), their feedback with the
 //!   diagnostics sent along and the replies to it in `feedback.json`,
 //!   the official messages the operators sent them in
-//!   `operator_messages.json` (GEL-191), and their decided requests to join
-//!   a server in `join_requests.json` (GEL-146);
+//!   `operator_messages.json` (GEL-191), and their requests to join a
+//!   server in `join_requests.json` (GEL-146, GEL-150);
 //! - **messages:** their own messages per channel under `messages/`, with
 //!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
@@ -1450,17 +1450,23 @@ impl Archive {
     }
 
     /// `join_requests.json`, only if there is any: the person's requests to
-    /// join a server that were decided in the last
-    /// [`HISTORY_DAYS`](crate::directory::requests::HISTORY_DAYS), newest
-    /// first, without who decided.
+    /// join a server that wait, with their text, then those decided in the
+    /// last [`HISTORY_DAYS`](crate::directory::requests::HISTORY_DAYS),
+    /// without who decided; each newest first.
     fn join_requests(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
         let rows: Vec<JoinRequestRow> = self.wait(
             sqlx::query_as(
-                "SELECT d.server_id, s.name AS server_name, d.decision, d.decided_at \
-                 FROM server_join_decisions d JOIN servers s ON s.id = d.server_id \
-                 WHERE d.user_id = $1 AND d.decided_at > now() - make_interval(days => $2) \
-                 ORDER BY d.id DESC",
+                "(SELECT r.server_id, s.name AS server_name, r.message, r.created_at, \
+                         NULL AS decision, NULL::timestamptz AS decided_at \
+                  FROM server_join_requests r JOIN servers s ON s.id = r.server_id \
+                  WHERE r.user_id = $1 AND r.status = 'pending' \
+                  ORDER BY r.created_at DESC) \
+                 UNION ALL \
+                 (SELECT d.server_id, s.name, NULL, NULL, d.decision, d.decided_at \
+                  FROM server_join_decisions d JOIN servers s ON s.id = d.server_id \
+                  WHERE d.user_id = $1 AND d.decided_at > now() - make_interval(days => $2) \
+                  ORDER BY d.id DESC)",
             )
             .bind(self.user_id)
             .bind(crate::directory::requests::HISTORY_DAYS)
@@ -1514,13 +1520,21 @@ struct OperatorMessageRow {
     read_at: Option<DateTime<Utc>>,
 }
 
-/// One entry of `join_requests.json`.
+/// One entry of `join_requests.json`: one that waits has `message` and
+/// `created_at`, a decided one the other two. The text goes with the
+/// decision.
 #[derive(Serialize, FromRow)]
 struct JoinRequestRow {
     server_id: Uuid,
     server_name: String,
-    decision: crate::directory::requests::Decision,
-    decided_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision: Option<crate::directory::requests::Decision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decided_at: Option<DateTime<Utc>>,
 }
 
 /// Where a feedback image goes in the archive.

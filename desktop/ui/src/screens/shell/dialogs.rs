@@ -364,6 +364,16 @@ fn add_server(
                         {
                             *step = AddStep::Join;
                         }
+                        // The way to them while the directory is off
+                        // (GEL-150).
+                        if crate::screens::discover::own::any(ui.ctx(), app)
+                            && ui
+                                .add(Link::new(servers::add_own_requests()).style(text::UI))
+                                .clicked()
+                        {
+                            app.nav.navigate(&crate::route::Route::OwnRequests.path());
+                            close = true;
+                        }
                     }
                     AddStep::Create => {
                         let field = TextField::new("server-name", name)

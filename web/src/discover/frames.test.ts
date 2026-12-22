@@ -24,7 +24,7 @@ vi.mock("../auth/scope.ts", async (importOriginal) => ({
 }));
 
 import { serverKeys } from "../servers/queries.ts";
-import { joinNotice, joinNoticeText } from "./joinNotices.ts";
+import { declineNotice, joinNotice, joinNoticeText } from "./joinNotices.ts";
 import {
   applyDirectoryFrame,
   directoryKeys,
@@ -163,6 +163,38 @@ describe("jq: new requests are announced", () => {
     expect(joinNotice({ op: "jq", s: "home", n: 3 })).toBeNull();
     for (const w of [null, "new", {}, { n: 0 }, { n: "3" }])
       expect(joinNotice({ op: "jq", s: "home", n: 3, w })).toBeNull();
+  });
+});
+
+describe("jd: the own request was declined (GEL-150)", () => {
+  const frame = {
+    op: "jd" as const,
+    s: "keller",
+    n: "Modellbau-Keller",
+    u: "2026-12-29T10:00:00Z",
+  };
+
+  it("reads the directory and the own requests again", async () => {
+    const queryClient = client();
+    const { userId, generation } = stamp;
+    const search = directoryKeys.search(userId, generation, {});
+    const own = directoryKeys.ownRequests(userId, generation);
+    queryClient.setQueryData(search, { pages: [], pageParams: [] });
+    queryClient.setQueryData(own, []);
+    await applyDirectoryFrame(queryClient, stamp, frame);
+    expect(queryClient.getQueryState(search)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(own)?.isInvalidated).toBe(true);
+  });
+
+  it("names the server and when to ask again, or is no notice", () => {
+    expect(declineNotice(frame)).toEqual({
+      serverId: "keller",
+      server: "Modellbau-Keller",
+      icon: null,
+      retryAt: frame.u,
+    });
+    for (const broken of [{ n: 3 }, { u: "bald" }, { u: null }])
+      expect(declineNotice({ ...frame, ...broken })).toBeNull();
   });
 });
 

@@ -390,6 +390,14 @@ crate::strings! {
     directory_join_request = "Auf Anfrage" | "On request";
     directory_join_request_hint = "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an."
         | "You or anyone who may moderate members accepts requests.";
+    /// What a request to join has to say (GEL-150).
+    directory_prompt = "Frage an Anfragende" | "Question for requesters";
+    directory_prompt_hint = "Steht in der Anfrage über dem Textfeld, höchstens 200 Zeichen."
+        | "Shown above the text field of the request, up to 200 characters.";
+    directory_prompt_invalid = "Die Frage enthält ungültige Zeichen."
+        | "The question contains invalid characters.";
+    directory_prompt_too_long = "Die Frage ist zu lang." | "The question is too long.";
+    directory_message_required = "Nachricht erforderlich" | "Message required";
     directory_tag = "Server-Tag" | "Server tag";
     directory_tag_hint = "2 bis 4 Buchstaben oder Ziffern. Mitglieder können das Tag hinter ihrem Namen zeigen. Leer: kein Tag."
         | "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.";
@@ -620,6 +628,8 @@ crate::strings! {
     audit_field_description = "Beschreibung" | "Description";
     audit_field_language = "Sprache" | "Language";
     audit_field_join_mode = "Beitritt" | "Joining";
+    audit_field_request_prompt = "Frage an Anfragende" | "Question for requesters";
+    audit_field_message_required = "Nachricht erforderlich" | "Message required";
     audit_field_tag = "Server-Tag" | "Server tag";
     audit_field_tag_emoji = "Emoji des Server-Tags" | "Server tag emoji";
     audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";

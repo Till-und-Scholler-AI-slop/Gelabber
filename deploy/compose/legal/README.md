@@ -89,8 +89,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   30 days with who decided and when, without the text. The server's
   moderators see this list. It goes earlier when the person's account or the
   server is deleted; deleting the account of whoever decided removes only
-  their name. A withdrawn request leaves nothing. The data export contains
-  the person's own decided requests.
+  their name. A withdrawn request leaves nothing. The person sees their own
+  requests on a page of their own, a declined one for 7 days. The data export
+  contains their open requests with the text and the decided ones.
 - **What a profile shows:** a person's profile shows when the account was
   created. To people who may see the whole profile it also shows which
   servers and which friends the two of them share, and since when they are

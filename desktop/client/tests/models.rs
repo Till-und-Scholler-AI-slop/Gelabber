@@ -2034,6 +2034,19 @@ fn directory_listings_settings_requests_and_reports() {
     // A v0.28 server says nothing of a server tag (GEL-98), a newer one
     // that there is none.
     assert_eq!(read.tag, None);
+    // Nor a v0.29 server of what a request has to say (GEL-150).
+    assert_eq!(read.message_required, None);
+    let mut asking = saved.clone();
+    asking["request_prompt"] = Value::Null;
+    asking["message_required"] = json!(false);
+    let read: ListingSettings = serde_json::from_value(asking.clone()).unwrap();
+    assert_eq!(
+        (read.request_prompt, read.message_required),
+        (None, Some(false))
+    );
+    asking["request_prompt"] = json!("Was baust du?");
+    let read: ListingSettings = serde_json::from_value(asking).unwrap();
+    assert_eq!(read.request_prompt.as_deref(), Some("Was baust du?"));
     let mut tagged = saved.clone();
     tagged["tag"] = Value::Null;
     tagged["tag_emoji"] = Value::Null;
@@ -2065,6 +2078,8 @@ fn directory_listings_settings_requests_and_reports() {
         join_mode: JoinMode::Request,
         tag: None,
         tag_emoji: None,
+        request_prompt: None,
+        message_required: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),

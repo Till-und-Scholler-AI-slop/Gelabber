@@ -1,5 +1,5 @@
-//! The directory's dialog "Beitritt anfragen" with an optional message
-//! (components/DirectoryDialogs.tsx). "Server melden" is the shell's
+//! The directory's dialog "Beitritt anfragen" with a message, under the
+//! server's question if it asks one (GEL-150; components/DirectoryDialogs.tsx). "Server melden" is the shell's
 //! report dialog (`overlays::report`).
 
 use gelabber_client::{Listing, RequestAnswer};
@@ -17,10 +17,12 @@ use crate::widgets::{Modal, TextField};
 /// `MESSAGE_MAX`.
 const MESSAGE_MAX: usize = 300;
 
-/// `validateMessage`: one line of at most 300 characters; empty is fine.
-pub fn validate_message(raw: &str) -> Option<&'static str> {
+/// `validateMessage`: one line of at most 300 characters.
+pub fn validate_message(raw: &str, required: bool) -> Option<&'static str> {
     let value = raw.trim();
-    if value.chars().count() > MESSAGE_MAX {
+    if required && value.is_empty() {
+        Some("required")
+    } else if value.chars().count() > MESSAGE_MAX {
         Some("too_long")
     } else if value.chars().any(char::is_control) {
         Some("invalid")
@@ -32,6 +34,9 @@ pub fn validate_message(raw: &str) -> Option<&'static str> {
 pub struct RequestForm {
     server: Uuid,
     name: String,
+    /// The server's question, and whether it wants a message.
+    prompt: Option<String>,
+    required: bool,
     message: String,
     errors: FormErrors,
     pending: Option<Answer<RequestAnswer>>,
@@ -41,6 +46,8 @@ pub(super) fn open_request(s: &mut State, listing: &Listing) {
     s.request = Some(RequestForm {
         server: listing.server_id,
         name: listing.name.clone(),
+        prompt: listing.request_prompt.clone(),
+        required: listing.message_required,
         message: String::new(),
         errors: FormErrors::default(),
         pending: None,
@@ -117,9 +124,18 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
             if gelabber_client::version::join_request_history(version.as_deref()) {
                 lead(ui, texts::request_moderators());
             }
+            let (label, hint) = match (form.prompt.as_deref(), form.required) {
+                (Some(prompt), false) => (prompt, texts::request_answer_hint()),
+                (Some(prompt), true) => (prompt, texts::request_message_hint()),
+                (None, true) => (
+                    texts::request_message_required(),
+                    texts::request_message_hint(),
+                ),
+                (None, false) => (texts::request_message(), texts::request_message_hint()),
+            };
             let field = TextField::new("discover-request-message", &mut form.message)
-                .label(texts::request_message())
-                .hint(Some(texts::request_message_hint()))
+                .label(label)
+                .hint(Some(hint))
                 .autofocus(true)
                 .char_limit(MESSAGE_MAX)
                 .error(form.errors.field("message"))
@@ -138,7 +154,7 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
             );
             done = cancel;
             if (sent || field.submitted) && !pending && cooldown == 0 {
-                match validate_message(&form.message) {
+                match validate_message(&form.message, form.required) {
                     Some(code) => form
                         .errors
                         .set_fields(vec![("message", field_message("message", code))]),
@@ -163,9 +179,10 @@ mod tests {
 
     #[test]
     fn checks_like_the_web() {
-        assert_eq!(validate_message(""), None);
-        assert_eq!(validate_message("  Hallo!  "), None);
-        assert_eq!(validate_message(&"a".repeat(301)), Some("too_long"));
-        assert_eq!(validate_message(" a\u{7}b "), Some("invalid"));
+        assert_eq!(validate_message("", false), None);
+        assert_eq!(validate_message("  Hallo!  ", true), None);
+        assert_eq!(validate_message("  ", true), Some("required"));
+        assert_eq!(validate_message(&"a".repeat(301), false), Some("too_long"));
+        assert_eq!(validate_message(" a\u{7}b ", false), Some("invalid"));
     }
 }

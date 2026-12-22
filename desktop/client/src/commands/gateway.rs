@@ -313,6 +313,14 @@ impl Client {
                 let this = self.clone();
                 self.spawn(async move { this.joined(s).await });
             }
+            ServerFrame::JoinDeclined { s, n, i, u } => self.write(|st| {
+                st.joins_declined.push(crate::JoinDecline {
+                    server: s,
+                    name: n,
+                    icon_url: i,
+                    retry_at: u,
+                });
+            }),
             ServerFrame::JoinRequests { s, n, w } => self.write(|st| {
                 st.set_join_requests(s, n);
                 if let Some(notice) = w {

@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
     isPlaceholderData?: boolean;
   },
   search: {} as { q?: string; lang?: string },
+  pathname: "/discover",
   queries: [] as [string, string | undefined][],
   enabled: [] as boolean[],
 }));
@@ -43,6 +44,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
     ),
     useNavigate: () => vi.fn(),
     useSearch: () => fixture.search,
+    useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
+      select({ location: { pathname: fixture.pathname } }),
   };
 });
 vi.mock("../components/UserPanel.tsx", () => ({
@@ -77,6 +80,8 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
   language: "de",
   member_count: 48,
   join_mode: "open",
+  request_prompt: null,
+  message_required: false,
   member: false,
   request: null,
   retry_at: null,
@@ -90,6 +95,7 @@ beforeEach(() => {
   fixture.status = { enabled: true, languages: LANGUAGES };
   fixture.listings = {};
   fixture.search = {};
+  fixture.pathname = "/discover";
   fixture.queries = [];
   fixture.enabled = [];
 });
@@ -129,6 +135,13 @@ describe("Entdecken", () => {
       'value="rust"',
     );
     expect(fixture.queries.at(-1)).toEqual(["rust", undefined]);
+  });
+
+  it("links to one's own requests (GEL-150)", () => {
+    const html = renderToStaticMarkup(<DiscoverPage />);
+    expect(html).toMatch(
+      /<a data-to="\/join-requests"[^>]*>Deine Anfragen<\/a>/,
+    );
   });
 
   it("says when nothing was found", () => {
@@ -314,6 +327,15 @@ describe("the language filter", () => {
       ["Deutsch", false],
       ["English", true],
     ]);
+  });
+
+  it("marks none beside one's own requests (GEL-150)", () => {
+    fixture.pathname = "/join-requests";
+    expect(
+      buttons(renderToStaticMarkup(<DiscoverSidebar />)).some(
+        ([, pressed]) => pressed,
+      ),
+    ).toBe(false);
   });
 });
 

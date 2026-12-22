@@ -5,6 +5,7 @@ import type { DirectoryLanguage, JoinMode, Listing } from "./types.ts";
 
 export const DESCRIPTION_MAX = 300;
 export const MESSAGE_MAX = 300;
+export const PROMPT_MAX = 200;
 export const QUERY_MAX = 100;
 export const TAG_MIN = 2;
 export const TAG_MAX = 4;
@@ -35,8 +36,17 @@ export function validateDescription(
   return line(raw, DESCRIPTION_MAX);
 }
 
-/** The optional message of a request to join. */
-export function validateMessage(raw: string): FieldCode | null {
+/** The question to who wants to join, or empty for none. */
+export function validatePrompt(raw: string): FieldCode | null {
+  return line(raw, PROMPT_MAX);
+}
+
+/** The message of a request to join. */
+export function validateMessage(
+  raw: string,
+  required: boolean,
+): FieldCode | null {
+  if (required && raw.trim().length === 0) return "required";
   return line(raw, MESSAGE_MAX);
 }
 

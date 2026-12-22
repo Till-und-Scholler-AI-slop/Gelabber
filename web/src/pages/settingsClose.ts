@@ -4,7 +4,7 @@
 
 const SETTINGS = /^(?:\/settings(?:\/[^/]+)?|\/s\/[^/]+\/settings)\/?$/;
 const WORKSPACE =
-  /^\/(?:s\/[^/]+(?:\/c\/[^/]+)?|d(?:\/[^/]+)?|discover|operator(?:\/[^/]+)?)?\/?$/;
+  /^\/(?:s\/[^/]+(?:\/c\/[^/]+)?|d(?:\/[^/]+)?|discover|join-requests|operator(?:\/[^/]+)?)?\/?$/;
 
 /** `/settings`, `/settings/<area>` and `/s/<id>/settings`. */
 export function isSettingsPath(pathname: string): boolean {

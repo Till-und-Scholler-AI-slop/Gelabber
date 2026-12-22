@@ -12,11 +12,15 @@
 //! once, or ask to join one in request mode. A request stays `pending`
 //! until the queue answers it or the caller withdraws it; a declined one
 //! blocks a new request for [`DECLINE_COOLDOWN_DAYS`]. The owner and the
-//! members holding `moderate_members` answer requests ([`requests`]).
+//! members holding `moderate_members` answer requests ([`requests`]); the
+//! requester looks theirs up and withdraws them ([`own`]). The server may ask
+//! them a question and require a message (`servers.join_request_prompt`,
+//! `servers.join_message_required`, GEL-150).
 //!
 //! A listed server may have a tag its members wear ([`tags`]).
 
 pub mod languages;
+pub mod own;
 pub mod requests;
 pub mod settings;
 pub mod tags;
@@ -68,6 +72,7 @@ pub fn router() -> Router<AppState> {
             "/api/directory/listings/{id}/request",
             post(request).delete(withdraw),
         )
+        .merge(own::router())
         .merge(requests::router())
 }
 
@@ -188,6 +193,10 @@ pub struct Listing {
     pub language: String,
     pub member_count: i64,
     pub join_mode: String,
+    /// What the server asks who wants to join, above the message.
+    pub request_prompt: Option<String>,
+    /// A request needs a message.
+    pub message_required: bool,
     /// The caller is a member already.
     pub member: bool,
     /// The caller's request: `pending`, `declined` while its cooldown
@@ -219,7 +228,8 @@ macro_rules! visible_listings {
         concat!(
             "SELECT s.id AS server_id, s.name, s.icon_url, s.description, l.language, \
                 (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, \
-                l.join_mode, \
+                l.join_mode, s.join_request_prompt AS request_prompt, \
+                s.join_message_required AS message_required, \
                 EXISTS (SELECT 1 FROM server_members m \
                          WHERE m.server_id = s.id AND m.user_id = $1) AS member, \
                 (SELECT r.status FROM server_join_requests r \
@@ -328,6 +338,8 @@ pub struct VisibleListing {
     pub join_mode: String,
     pub tag: Option<String>,
     pub tag_emoji: Option<String>,
+    pub request_prompt: Option<String>,
+    pub message_required: bool,
 }
 
 impl VisibleListing {
@@ -359,7 +371,8 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
 ) -> Result<Option<VisibleListing>, ApiError> {
     Ok(sqlx::query_as(concat!(
         "SELECT s.name, s.icon_url, s.banner_url, s.description, l.language, l.join_mode, \
-                l.tag, l.tag_emoji \
+                l.tag, l.tag_emoji, s.join_request_prompt AS request_prompt, \
+                s.join_message_required AS message_required \
          FROM server_listings l JOIN servers s ON s.id = l.server_id \
          WHERE l.server_id = $2 AND ",
         visible_listing_where!()
@@ -372,7 +385,7 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
 
 /// What a report of server `server_id` keeps of its listing, when
 /// `user_id` can see one: name, icon, banner, description, language, join
-/// mode and tag as they are now, so later edits cannot hide what was
+/// mode, tag and question as they are now, so later edits cannot hide what was
 /// reported. `None` while the directory is off or the listing is not
 /// visible to the caller.
 pub async fn report_snapshot(
@@ -394,6 +407,7 @@ pub async fn report_snapshot(
             "join_mode": listing.join_mode,
             "tag": listing.tag,
             "tag_emoji": listing.tag_emoji,
+            "request_prompt": listing.request_prompt,
         })
     }))
 }
@@ -484,7 +498,9 @@ pub struct RequestAnswer {
 }
 
 /// `POST /api/directory/listings/{id}/request`: asks to join a listed
-/// server. A pending request answers `200` unchanged, a new one `201`.
+/// server. A pending request answers `200` unchanged, a new one `201`. One
+/// without a message, where the server requires it, is the field error
+/// `required`.
 async fn request(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -505,7 +521,7 @@ async fn request(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
-    visible_listing(&mut *tx, server_id, user.id)
+    let listing = visible_listing(&mut *tx, server_id, user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     // Waits for a deletion of the account in progress, then refuses.
@@ -549,6 +565,11 @@ async fn request(
         }
         _ => {}
     }
+    if listing.message_required && message.is_empty() {
+        let mut errors = FieldErrors::new();
+        errors.insert("message", "required");
+        finish(errors)?;
+    }
 
     let (mine, theirs): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM server_join_requests \
@@ -588,28 +609,13 @@ async fn request(
         .into_response())
 }
 
-/// `DELETE /api/directory/listings/{id}/request`: withdraws the caller's
-/// pending request. No visibility check, so it still works after the
-/// listing went away.
+/// `DELETE /api/directory/listings/{id}/request`: [`own::withdraw`] for a
+/// v0.29 client. remove in v0.31
 async fn withdraw(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
 ) -> Result<StatusCode, ApiError> {
     require_enabled(&state)?;
-    let deleted = sqlx::query(
-        "DELETE FROM server_join_requests \
-         WHERE server_id = $1 AND user_id = $2 AND status = 'pending'",
-    )
-    .bind(server_id)
-    .bind(user.id)
-    .execute(&state.db)
-    .await?
-    .rows_affected();
-    if deleted == 0 {
-        return Err(ApiError::NotFound);
-    }
-    info!(server_id = %server_id, user_id = %user.id, "join request withdrawn");
-    requests::publish_queue(&state, server_id).await;
-    Ok(StatusCode::NO_CONTENT)
+    own::withdraw(&state, server_id, user.id).await
 }

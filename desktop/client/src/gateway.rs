@@ -1092,6 +1092,18 @@ mod tests {
         let f: ServerFrame = serde_json::from_str(jn).unwrap();
         assert_eq!(f, ServerFrame::Joined { s: id(1) });
         assert_eq!(serde_json::to_string(&f).unwrap(), jn);
+        for picture in ["", r#""i":"/uploads/a.png","#] {
+            let jd = format!(
+                r#"{{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Keller",{picture}"u":"2026-12-29T10:00:00Z"}}"#
+            );
+            let f: ServerFrame = serde_json::from_str(&jd).unwrap();
+            let ServerFrame::JoinDeclined { s, n, i, .. } = &f else {
+                panic!("not a decline: {f:?}");
+            };
+            assert_eq!((*s, n.as_str()), (id(1), "Keller"));
+            assert_eq!(i.is_some(), !picture.is_empty());
+            assert_eq!(serde_json::to_string(&f).unwrap(), jd);
+        }
         let jq = r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000001","n":3}"#;
         let f: ServerFrame = serde_json::from_str(jq).unwrap();
         assert_eq!(
