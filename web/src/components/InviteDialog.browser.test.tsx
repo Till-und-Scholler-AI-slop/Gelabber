@@ -79,12 +79,14 @@ const { ROLES } = vi.hoisted(() => ({
     ["r-reg", "Stammgäste", []],
     ["r-bots", "Automaten", ["administrator"]],
     ["r-guest", "Gäste", []],
+    ["r-pick", "Spielrunde", []],
   ].map(([id, name, permissions], position) => ({
     id,
     name,
     permissions,
     position,
     color: null,
+    self_assignable: id === "r-pick",
   })),
 }));
 
@@ -207,7 +209,8 @@ describe("roles on an invite link (GEL-127)", () => {
     await options();
     await expect.element(role("Stammgäste")).toBeInTheDocument();
     await expect.element(role("Gäste")).toBeInTheDocument();
-    expect(roles().getByRole("checkbox").elements()).toHaveLength(2);
+    await expect.element(role("Spielrunde")).toBeInTheDocument();
+    expect(roles().getByRole("checkbox").elements()).toHaveLength(3);
   });
 
   it("offers no roles to someone who may not manage them", async () => {
@@ -258,6 +261,24 @@ describe("roles on an invite link (GEL-127)", () => {
         page.getByText("Mitglieder mit einer Rolle haben keine Wartezeit."),
       )
       .toBeInTheDocument();
+  });
+
+  // Such a role does not count for the waiting period (GEL-163).
+  it("says nothing of the wait for a role that members pick themselves", async () => {
+    fixture.permissions = ["manage_server"];
+    fixture.safety.wait_minutes = 10;
+    await openDialog();
+    await options();
+    await userEvent.click(role("Spielrunde"));
+    await expect
+      .element(page.getByText("Wer diesen Link hat, bekommt diese Rollen."))
+      .toBeInTheDocument();
+    const noWait = page.getByText(
+      "Mitglieder mit einer Rolle haben keine Wartezeit.",
+    );
+    expect(noWait.query()).toBe(null);
+    await userEvent.click(role("Gäste"));
+    await expect.element(noWait).toBeInTheDocument();
   });
 
   it("opens with a link without roles and finds the role link when asked", async () => {

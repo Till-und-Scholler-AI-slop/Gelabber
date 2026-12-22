@@ -367,6 +367,10 @@ function InviteRoles({
   const waits =
     safety !== undefined &&
     (safety.wait_minutes !== null || safety.min_account_age_days !== null);
+  // A role members pick does not spare them the wait (GEL-163).
+  const counts = offered.some(
+    (role) => value.includes(role.id) && !role.self_assignable,
+  );
   return (
     <>
       <span id={labelId} className="invite-panel__caps">
@@ -393,7 +397,7 @@ function InviteRoles({
       </div>
       <div role="status" className="invite-panel__roles-note">
         {given ? <p>{t("invite.rolesWarning")}</p> : null}
-        {given && waits ? <p>{t("invite.rolesNoWait")}</p> : null}
+        {counts && waits ? <p>{t("invite.rolesNoWait")}</p> : null}
       </div>
     </>
   );
