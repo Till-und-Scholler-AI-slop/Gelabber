@@ -12,8 +12,12 @@ import {
 
 import type { SettingsSection } from "./settingsAreas.ts";
 
-/** The section the address names, from UserSettingsPage. */
-export const WantedSection = createContext("");
+/** The section the address names, from UserSettingsPage. `asked` is another
+ * value when the address already open is asked for again. */
+export const WantedSection = createContext<{
+  section: string;
+  asked?: number;
+}>({ section: "" });
 
 /** What means the reader took over: the page no longer moves by itself. */
 const TAKES_OVER = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
@@ -31,7 +35,8 @@ export function useSettingsSection<T extends HTMLElement>(
 } {
   const ref = useRef<T>(null);
   const unfold = useRef(reveal);
-  const wanted = useContext(WantedSection) === id;
+  const { section, asked } = useContext(WantedSection);
+  const wanted = section === id;
 
   useEffect(() => {
     if (!wanted) return;
@@ -64,7 +69,7 @@ export function useSettingsSection<T extends HTMLElement>(
       cancelAnimationFrame(frame);
       stop.abort();
     };
-  }, [wanted]);
+  }, [wanted, asked]);
 
   return { id, ref, tabIndex: -1, "data-settings-section": true };
 }

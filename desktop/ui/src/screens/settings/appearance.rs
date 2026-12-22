@@ -6,6 +6,7 @@ use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::OpState;
 use gelabber_i18n::{Locale, Text, common, language, settings as texts};
 
+use super::Section;
 use super::controls::{self, Scope, Status};
 use super::prefs::{self, UiScale};
 use super::themes::{self, preset};
@@ -161,7 +162,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let unavailable = !sync.ready && !sync.saving;
     let cards = Cards::new(ui.available_width().min(640.0));
     language_section(ui, app, s, cards);
-    controls::group_legend(ui, texts::appearance_color_scheme(), Some(Scope::Account));
+    controls::section_legend(
+        ui,
+        Section::ColorScheme,
+        texts::appearance_color_scheme(),
+        Scope::Account,
+    );
     ui.add_space(4.0);
     let top = ui.cursor().min;
     let card_h = 126.3;
@@ -382,7 +388,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
 
     let mut p = prefs::get(ui.ctx());
     let before = p.clone();
-    controls::group_legend(ui, texts::appearance_view(), Some(Scope::Device));
+    controls::section_legend(ui, Section::View, texts::appearance_view(), Scope::Device);
     // Stacked row: label, hint, the select and, in a narrow window, which
     // size it draws meanwhile.
     let row_top = ui.cursor().min;
@@ -559,16 +565,12 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
     }
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let legend = ui.cursor().min;
-    controls::group_legend(ui, language::section_title(), Some(Scope::Account));
-    // The fieldset's legend names the group for screen readers.
-    let title = Rect::from_min_size(legend, vec2(cards.w, 20.8));
-    ui.interact(
-        title,
-        Id::unique("gelabber-language-legend"),
-        Sense::hover(),
-    )
-    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, language::section_title()));
+    controls::section_legend(
+        ui,
+        Section::Language,
+        language::section_title(),
+        Scope::Account,
+    );
     ui.add_space(4.0);
     let top = ui.cursor().min;
     // RadioCard: 1px border and 12px padding around the taller option, a

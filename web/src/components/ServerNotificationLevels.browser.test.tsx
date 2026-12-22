@@ -22,6 +22,7 @@ vi.mock("../servers/queries.ts", () => ({
   }),
 }));
 
+import { WantedSection } from "../pages/settingsSection.ts";
 import { useNotificationTarget } from "./notificationTarget.ts";
 import { ServerNotificationLevels } from "./ServerNotificationLevels.tsx";
 
@@ -73,4 +74,16 @@ it("says so when no server has a setting", async () => {
   await expect
     .element(page.getByText(/Noch kein Server hat eine eigene Einstellung/))
     .toBeVisible();
+});
+
+it("takes the focus when its address is opened (GEL-200)", async () => {
+  cache.settings = [];
+  await render(
+    <WantedSection.Provider value={{ section: "servers" }}>
+      <ServerNotificationLevels />
+    </WantedSection.Provider>,
+  );
+  await expect
+    .poll(() => document.activeElement?.closest("fieldset"))
+    .toBe(page.getByRole("group").element());
 });

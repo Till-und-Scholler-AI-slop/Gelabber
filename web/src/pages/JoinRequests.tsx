@@ -100,7 +100,7 @@ function OpenRequests({ server }: { server: ServerDetail }) {
   const answer = useAnswerJoinRequest(server.id);
   const declineAll = useDeclineJoinRequests(server.id);
   const dropRequest = useDropJoinRequest(server.id);
-  const ask = useMessagePerson();
+  const { message: ask } = useMessagePerson();
   const [banning, setBanning] = useState<JoinRequest | null>(null);
   // Kept while the profile closes, so it does not empty on the way out.
   const [profile, setProfile] = useState<JoinRequest | null>(null);

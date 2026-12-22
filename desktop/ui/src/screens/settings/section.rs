@@ -20,10 +20,22 @@ pub enum Section {
     TwoFactor,
     Devices,
     DeleteAccount,
+    Language,
+    ColorScheme,
+    View,
+    Camera,
+    Live,
+    Messages,
+    Reactions,
+    LiveNotices,
+    Servers,
+    LockScreen,
+    Requests,
+    TrustedDomains,
 }
 
 impl Section {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 21] = [
         Self::Input,
         Self::Output,
         Self::VoiceProcessing,
@@ -33,10 +45,22 @@ impl Section {
         Self::TwoFactor,
         Self::Devices,
         Self::DeleteAccount,
+        Self::Language,
+        Self::ColorScheme,
+        Self::View,
+        Self::Camera,
+        Self::Live,
+        Self::Messages,
+        Self::Reactions,
+        Self::LiveNotices,
+        Self::Servers,
+        Self::LockScreen,
+        Self::Requests,
+        Self::TrustedDomains,
     ];
 
     /// The area and the fragment of its address.
-    const fn address(self) -> (&'static str, &'static str) {
+    pub(super) const fn address(self) -> (&'static str, &'static str) {
         match self {
             Self::Input => ("audio", "input"),
             Self::Output => ("audio", "output"),
@@ -47,6 +71,18 @@ impl Section {
             Self::TwoFactor => ("security", "two-factor"),
             Self::Devices => ("security", "devices"),
             Self::DeleteAccount => ("security", "delete-account"),
+            Self::Language => ("appearance", "language"),
+            Self::ColorScheme => ("appearance", "color-scheme"),
+            Self::View => ("appearance", "view"),
+            Self::Camera => ("video", "camera"),
+            Self::Live => ("video", "live"),
+            Self::Messages => ("notifications", "messages"),
+            Self::Reactions => ("notifications", "reactions"),
+            Self::LiveNotices => ("notifications", "live"),
+            Self::Servers => ("notifications", "servers"),
+            Self::LockScreen => ("notifications", "lock-screen"),
+            Self::Requests => ("privacy", "requests"),
+            Self::TrustedDomains => ("privacy", "trusted-domains"),
         }
     }
 

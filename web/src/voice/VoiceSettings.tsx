@@ -371,6 +371,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
 
       {showVideo && (
         <SettingsGroup
+          section="camera"
           title={t("camera.title")}
           badge={profileSummary(t, settings.cameraProfile)}
         >
@@ -465,6 +466,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
       )}
       {showVideo && (
         <SettingsGroup
+          section="live"
           title={t("live.title")}
           badge={profileSummary(t, settings.screenProfile)}
         >

@@ -394,7 +394,9 @@ fn conversations(
 ) -> (Vec<Entry>, Vec<Uuid>) {
     let me = s.me().map(|me| me.id).unwrap_or_default();
     let writes = |entry: &Entry| match entry.target {
-        Target::Server(_) | Target::MarkEverythingRead => false,
+        Target::Server(_) | Target::Person(_) | Target::Setting(_) | Target::MarkEverythingRead => {
+            false
+        }
         Target::Dm(id) => {
             s.group(id).is_some()
                 || s.dm(id).is_some_and(|dm| {

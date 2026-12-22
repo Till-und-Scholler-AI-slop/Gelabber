@@ -16,6 +16,7 @@ import { render } from "vitest-browser-react";
 import { useSession } from "../auth/store.ts";
 import { useLastSettingsArea } from "./lastSettingsArea.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
+import { settingsFound } from "./settingsSearch.ts";
 import { WantedSection } from "./settingsSection.ts";
 import { SignInRows } from "./SecurityArea.tsx";
 import { UserSettingsPage } from "./UserSettingsPage.tsx";
@@ -54,6 +55,13 @@ async function open(address: string) {
   return router;
 }
 
+const LATE: ReadonlySet<string> = new Set([
+  "password",
+  "passkeys",
+  "two-factor",
+  "servers",
+]);
+
 /** Whether the element's top is inside the scroller's view. */
 function inView(element: Element): boolean {
   const scroller = element.closest(".settings-scroll")!.getBoundingClientRect();
@@ -80,6 +88,36 @@ describe("a settings section by its address", () => {
   ])("%s gives its heading the focus, in view", async (address, name) => {
     await open(address);
     const heading = page.getByRole("heading", { name, exact: true });
+    await expect.element(heading).toHaveFocus();
+    expect(inView(heading.element())).toBe(true);
+  });
+
+  // GEL-200: what the quick switcher lists is on its page.
+  it.each(
+    settingsFound(true).flatMap(({ place: { area, section } }) =>
+      // Those that wait for the server have tests of their own.
+      section && !LATE.has(section) ? [[area, section]] : [],
+    ),
+  )("%s#%s is on its page and takes the focus", async (area, section) => {
+    await open(`/settings/${area}#${section}`);
+    await expect.poll(() => document.activeElement?.id).toBe(section);
+    expect(inView(document.activeElement!)).toBe(true);
+  });
+
+  it("opens there again when it is asked for again", async () => {
+    const router = await open("/settings/audio#output");
+    const heading = page.getByRole("heading", { name: "Ausgabe" });
+    await expect.element(heading).toHaveFocus();
+    window.dispatchEvent(new WheelEvent("wheel"));
+    document.querySelector(".settings-scroll")!.scrollTo({ top: 0 });
+    (document.activeElement as HTMLElement).blur();
+    expect(inView(heading.element())).toBe(false);
+    await router.navigate({
+      to: "/settings/$area",
+      params: { area: "audio" },
+      hash: "output",
+      state: { sectionAsked: 1 },
+    } as never);
     await expect.element(heading).toHaveFocus();
     expect(inView(heading.element())).toBe(true);
   });
@@ -150,7 +188,7 @@ describe("a settings section by its address", () => {
     ]) {
       const screen = await render(
         <QueryClientProvider client={client()}>
-          <WantedSection.Provider value={section!}>
+          <WantedSection.Provider value={{ section: section! }}>
             <SignInRows userId="u1" methods={methods as never} />
           </WantedSection.Provider>
         </QueryClientProvider>,

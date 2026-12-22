@@ -138,11 +138,12 @@ crate::strings! {
     /// Every control that opens the quick switcher (GEL-196).
     switcher_open = "Springen zu …" | "Jump to …";
     switcher_title = "Wechseln zu" | "Switch to";
-    switcher_label = "Server, Kanal oder Unterhaltung" | "Server, channel or conversation";
-    switcher_placeholder = "Server, Kanal oder Unterhaltung suchen"
-        | "Search servers, channels or conversations";
-    switcher_prefixes = "Beginne mit # für Textkanäle, ! für Sprachkanäle, * für Server oder @ für Direktnachrichten."
-        | "Start with # for text channels, ! for voice channels, * for servers or @ for direct messages.";
+    switcher_label = "Server, Kanal, Person oder Einstellung"
+        | "Server, channel, person or setting";
+    switcher_placeholder = "Server, Kanal, Person oder Einstellung suchen"
+        | "Search servers, channels, people or settings";
+    switcher_prefixes = "Beginne mit # für Textkanäle, ! für Sprachkanäle, * für Server oder @ für Personen."
+        | "Start with # for text channels, ! for voice channels, * for servers or @ for people.";
     switcher_open_invite = "Einladung öffnen" | "Open invite";
     switcher_open_template = "Vorlage öffnen" | "Open template";
     switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"

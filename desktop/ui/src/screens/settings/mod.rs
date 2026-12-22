@@ -24,6 +24,7 @@ pub mod prefs;
 pub mod privacy;
 pub mod profile;
 mod recent_avatars;
+pub(crate) mod search;
 mod section;
 pub mod security;
 mod server_tag;
@@ -39,7 +40,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{OpState, User};
-use gelabber_i18n::{Text, settings as texts};
+use gelabber_i18n::{Text, settings as texts, settings_search as keywords};
 use parking_lot::Mutex;
 
 use crate::app::AppCtx;
@@ -52,11 +53,13 @@ use controls::Scope;
 pub use section::Section;
 pub use themes::apply_theme;
 
-/// `SETTINGS_AREAS`: id, group, label, description, scope tag.
+/// `SETTINGS_AREAS`: id, group, label, keywords, description, scope tag.
 pub struct Area {
     pub id: &'static str,
     pub group: &'static str,
     pub label: Text,
+    /// What else finds it in the quick switcher.
+    keywords: Text,
     pub description: Text,
     pub scope: Option<Scope>,
 }
@@ -66,6 +69,7 @@ pub const AREAS: [Area; 15] = [
         id: "profile",
         group: "account",
         label: texts::area_profile_label,
+        keywords: keywords::profile,
         description: texts::area_profile_description,
         scope: Some(Scope::Account),
     },
@@ -73,6 +77,7 @@ pub const AREAS: [Area; 15] = [
         id: "security",
         group: "account",
         label: texts::area_security_label,
+        keywords: keywords::security,
         description: texts::area_security_description,
         scope: Some(Scope::Account),
     },
@@ -81,6 +86,7 @@ pub const AREAS: [Area; 15] = [
         id: "feedback",
         group: "account",
         label: texts::area_feedback_label,
+        keywords: keywords::feedback,
         description: texts::area_feedback_description,
         scope: Some(Scope::Account),
     },
@@ -88,6 +94,7 @@ pub const AREAS: [Area; 15] = [
         id: "blocked",
         group: "account",
         label: texts::area_blocked_label,
+        keywords: keywords::blocked,
         description: texts::area_blocked_description,
         scope: Some(Scope::Account),
     },
@@ -95,6 +102,7 @@ pub const AREAS: [Area; 15] = [
         id: "appearance",
         group: "app",
         label: texts::area_appearance_label,
+        keywords: keywords::appearance,
         description: texts::area_appearance_description,
         scope: None,
     },
@@ -102,6 +110,7 @@ pub const AREAS: [Area; 15] = [
         id: "chat",
         group: "app",
         label: texts::area_chat_label,
+        keywords: keywords::chat,
         description: texts::area_chat_description,
         scope: None,
     },
@@ -109,6 +118,7 @@ pub const AREAS: [Area; 15] = [
         id: "themes",
         group: "app",
         label: texts::area_themes_label,
+        keywords: keywords::themes,
         description: texts::area_themes_description,
         scope: Some(Scope::Account),
     },
@@ -116,6 +126,7 @@ pub const AREAS: [Area; 15] = [
         id: "audio",
         group: "app",
         label: texts::area_audio_label,
+        keywords: keywords::audio,
         description: texts::area_audio_description,
         scope: Some(Scope::Device),
     },
@@ -123,6 +134,7 @@ pub const AREAS: [Area; 15] = [
         id: "video",
         group: "app",
         label: texts::area_video_label,
+        keywords: keywords::video,
         description: texts::area_video_description,
         scope: Some(Scope::Device),
     },
@@ -131,6 +143,7 @@ pub const AREAS: [Area; 15] = [
         id: "shortcuts",
         group: "app",
         label: texts::area_shortcuts_label,
+        keywords: keywords::shortcuts,
         description: texts::area_shortcuts_description,
         scope: Some(Scope::Device),
     },
@@ -138,6 +151,7 @@ pub const AREAS: [Area; 15] = [
         id: "notifications",
         group: "app",
         label: texts::area_notifications_label,
+        keywords: keywords::notifications,
         description: texts::area_notifications_description,
         scope: None,
     },
@@ -145,6 +159,7 @@ pub const AREAS: [Area; 15] = [
         id: "privacy",
         group: "app",
         label: texts::area_privacy_label,
+        keywords: keywords::privacy,
         description: texts::area_privacy_description,
         // Requests in the account (GEL-320), trusted domains on the device.
         scope: None,
@@ -153,6 +168,7 @@ pub const AREAS: [Area; 15] = [
         id: "advanced",
         group: "app",
         label: texts::area_advanced_label,
+        keywords: keywords::advanced,
         description: texts::area_advanced_description,
         scope: Some(Scope::Account),
     },
@@ -160,6 +176,7 @@ pub const AREAS: [Area; 15] = [
         id: "app",
         group: "app",
         label: texts::area_app_label,
+        keywords: keywords::app,
         // The web's "Gelabber als App installieren." is for the browser.
         description: texts::area_app_description_desktop,
         scope: None,
@@ -168,6 +185,7 @@ pub const AREAS: [Area; 15] = [
         id: "about",
         group: "app",
         label: texts::area_about_label,
+        keywords: keywords::about,
         description: texts::area_about_description,
         scope: None,
     },

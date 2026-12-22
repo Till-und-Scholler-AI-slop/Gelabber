@@ -11,7 +11,7 @@ import {
   useParams,
   useRouter,
 } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { ChevronIcon } from "../components/Icons.tsx";
@@ -162,6 +162,8 @@ export function UserSettingsPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const section = useLocation({ select: (l) => l.hash });
+  const asked = useLocation({ select: (l) => l.state.sectionAsked });
+  const wanted = useMemo(() => ({ section, asked }), [section, asked]);
   const userId = useUserId();
   useEffect(() => {
     if (userId) rememberSettingsArea(userId, current);
@@ -196,7 +198,7 @@ export function UserSettingsPage() {
             </div>
             <p>{t(`area.${current}.description`)}</p>
           </header>
-          <WantedSection.Provider value={section}>
+          <WantedSection.Provider value={wanted}>
             <SettingsAreaPart.Component
               area={current}
               fallback={<SkeletonRows count={4} />}

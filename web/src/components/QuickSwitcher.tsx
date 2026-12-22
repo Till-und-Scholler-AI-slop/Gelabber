@@ -1,4 +1,4 @@
-// Strg/⌘+K: jump to any server, channel or direct message by typing part
+// Strg/⌘+K: jump to any server, channel, person or setting by typing part
 // of its name. With nothing typed it lists what is unread first, then the
 // places opened last.
 
@@ -6,7 +6,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { useId, useMemo, useState, type CSSProperties } from "react";
 
 import { useUserId } from "../auth/scope.ts";
+import { useBlockedIds } from "../blocks/queries.ts";
+import { dmCandidates } from "../dms/people.ts";
 import { useDms } from "../dms/queries.ts";
+import { useMessagePerson } from "../dms/useMessagePerson.ts";
+import { useFeedbackStatus } from "../feedback/queries.ts";
+import { useFriends } from "../friends/queries.ts";
+import type { Friend } from "../friends/types.ts";
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useBadges } from "../messages/useBadge.ts";
 import {
@@ -25,6 +31,7 @@ import type { PresenceStatus } from "../ws/protocol.ts";
 import {
   CheckCheckIcon,
   ExternalIcon,
+  GearIcon,
   HashIcon,
   LinkIcon,
   SpeakerIcon,
@@ -34,6 +41,8 @@ import { Picker, type PickerOption } from "./Picker.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import {
   entryPresence,
+  personEntries,
+  settingEntries,
   switchEntries,
   switcherResults,
   type SwitchEntry,
@@ -68,6 +77,8 @@ export function QuickSwitcher({
   );
 }
 
+const NO_FRIENDS: readonly Friend[] = [];
+
 function SwitcherBody({
   onClose,
   current,
@@ -87,7 +98,22 @@ function SwitcherBody({
   const byUser = useLastChannel((s) => s.byUser);
   const recent = useRecentPlaces((s) => s.byUser[userId] ?? NO_RECENT_PLACES);
   const nicknames = useNicknames();
-  const entries = useMemo(
+  const { data: friendList } = useFriends();
+  const blocked = useBlockedIds();
+  const feedback = useFeedbackStatus().data?.enabled === true;
+  const writeTo = useMessagePerson(onClose);
+  const friends = friendList?.friends ?? NO_FRIENDS;
+  const people = useMemo(
+    () =>
+      dmCandidates(
+        details,
+        dms ?? [],
+        userId,
+        friends.map((friend) => friend.user),
+      ),
+    [details, dms, userId, friends],
+  );
+  const places = useMemo(
     () =>
       switchEntries({
         servers: servers ?? [],
@@ -98,6 +124,7 @@ function SwitcherBody({
         unread: everything.unread,
         viewer: userId,
         nicknames,
+        people,
       }),
     [
       servers,
@@ -108,10 +135,15 @@ function SwitcherBody({
       everything.unread,
       userId,
       nicknames,
+      people,
     ],
   );
+  const persons = useMemo(
+    () => personEntries({ people, friends, blocked, nicknames }),
+    [people, friends, blocked, nicknames],
+  );
   const options = switcherResults(
-    entries,
+    [...places, ...persons, ...settingEntries(feedback)],
     query,
     recent,
     window.location.origin,
@@ -125,7 +157,26 @@ function SwitcherBody({
   }));
 
   const go = (target: SwitchTarget) => {
+    // Stays open until the conversation is there, or the reason why not.
+    if (target.kind === "person") {
+      writeTo.message(target.userId);
+      return;
+    }
     onClose();
+    if (target.kind === "setting") {
+      const { area, section } = target;
+      void navigate({
+        to: "/settings/$area",
+        params: { area },
+        hash: section,
+        state: section ? { sectionAsked: Date.now() } : undefined,
+        // The place open now is no second step of the history.
+        replace:
+          location.pathname === `/settings/${area}` &&
+          location.hash === (section ? `#${section}` : ""),
+      });
+      return;
+    }
     if (target.kind === "markEverythingRead") {
       void everything
         .markRead()
@@ -180,6 +231,7 @@ function SwitcherBody({
         query={query}
         onQuery={setQuery}
         options={options}
+        busy={writeTo.pending}
         onPick={(option) => go(option.value)}
         empty={t("switcher.empty", { query: query.trim() })}
       />
@@ -208,7 +260,8 @@ export function SwitchIcon({
   if (entry.kind === "action") return <CheckCheckIcon size={18} />;
   if (entry.kind === "invite") return <LinkIcon size={18} />;
   if (entry.kind === "external") return <ExternalIcon size={18} />;
-  if (entry.kind === "dm")
+  if (entry.kind === "setting") return <GearIcon size={18} />;
+  if (entry.kind === "dm" || entry.kind === "person")
     return (
       <PresenceAvatar
         id={entry.peerId ?? null}

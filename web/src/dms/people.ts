@@ -11,6 +11,8 @@ import { compareNames } from "../i18n/format.ts";
 export type DmCandidate = {
   id: string;
   name: string;
+  /** Their username and their nicknames in the shared servers (GEL-91). */
+  otherNames: string[];
   avatar_url: string | null;
   /** The shared servers, by name. */
   servers: string[];
@@ -37,6 +39,7 @@ export function dmCandidates(
     const person: DmCandidate = {
       id,
       name,
+      otherNames: [],
       avatar_url,
       servers: [],
       dmId: null,
@@ -48,13 +51,16 @@ export function dmCandidates(
   for (const server of details)
     for (const member of server.members) {
       if (member.user_id === me) continue;
-      add(member.user_id, member.name, member.avatar_url).servers.push(
-        server.name,
-      );
+      const person = add(member.user_id, member.name, member.avatar_url);
+      person.servers.push(server.name);
+      person.otherNames.push(member.username);
+      if (member.nickname) person.otherNames.push(member.nickname);
     }
   for (const friend of friends) {
     if (friend.id === me) continue;
-    add(friend.id, friend.name, friend.avatar_url).friend = true;
+    const person = add(friend.id, friend.name, friend.avatar_url);
+    person.friend = true;
+    person.otherNames.push(friend.username);
   }
   const recent: DmCandidate[] = [];
   for (const dm of dms) {

@@ -118,7 +118,11 @@ export function entrySettingsArea(
  * takes the same addresses, so the ids stay.
  */
 export const SETTINGS_SECTIONS = {
+  appearance: ["language", "color-scheme", "view"],
   audio: ["input", "output", "voice-processing", "diagnostics"],
+  video: ["camera", "live"],
+  notifications: ["messages", "reactions", "live", "servers", "lock-screen"],
+  privacy: ["requests", "trusted-domains"],
   security: ["password", "passkeys", "two-factor", "devices", "delete-account"],
 } as const satisfies Partial<Record<SettingsArea, readonly string[]>>;
 
@@ -178,5 +182,8 @@ declare module "@tanstack/history" {
     /** Set by the phone list of settings areas, so its back button can
      * return to the list instead of stacking it again. */
     settingsList?: boolean;
+    /** When the quick switcher led to a section: the router does not move
+     * for the address already open, and the section opens again. */
+    sectionAsked?: number;
   }
 }

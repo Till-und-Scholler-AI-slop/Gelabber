@@ -157,7 +157,11 @@ fn switching(api: &FakeApi, text: impl FnOnce(&mut Harness) -> String) -> Harnes
     super::overlays::open_switcher(&h.ctx.clone());
     wait_until_idle(&mut h);
     let text = text(&mut h);
-    type_into(&mut h, "Server, Kanal oder Unterhaltung suchen", &text);
+    type_into(
+        &mut h,
+        "Server, Kanal, Person oder Einstellung suchen",
+        &text,
+    );
     h
 }
 

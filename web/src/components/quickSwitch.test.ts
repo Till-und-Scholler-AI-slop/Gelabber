@@ -1,12 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { dmCandidates } from "../dms/people.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import type { Friend } from "../friends/types.ts";
+import { setLocale } from "../i18n/locale.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
-import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   entryPresence,
   matchScore,
+  personEntries,
   rankEntries,
+  settingEntries,
   switchEntries,
   switcherResults,
   type SwitchEntry,
@@ -385,5 +390,226 @@ describe("an invite in the quick switcher", () => {
       "allgemein",
     ]);
     expect(results("", "allgemein")).toHaveLength(1);
+  });
+});
+
+// GEL-200.
+describe("people in the quick switcher", () => {
+  const member = (id: string, name: string, more: Partial<Member> = {}) =>
+    ({
+      user_id: id,
+      name,
+      username: name.toLowerCase(),
+      nickname: null,
+      avatar_url: null,
+      ...more,
+    }) as Member;
+  const friend = (id: string, name: string, status?: Friend["status"]) =>
+    ({
+      user: { id, name, username: name.toLowerCase(), avatar_url: null },
+      since: created_at,
+      status,
+    }) as Friend;
+  const on = (id: string, name: string, members: Member[]): ServerDetail => ({
+    ...server,
+    id,
+    name,
+    channels: [],
+    members,
+  });
+
+  const list = (
+    query: string,
+    {
+      details = [],
+      dms = [],
+      friends = [],
+      blocked = [],
+      nicknames = [],
+      current,
+    }: {
+      details?: ServerDetail[];
+      dms?: DirectMessage[];
+      friends?: Friend[];
+      blocked?: string[];
+      nicknames?: [string, string][];
+      current?: string;
+    },
+  ) => {
+    const named = new Map(nicknames);
+    const people = dmCandidates(
+      details,
+      dms,
+      "me",
+      friends.map(({ user }) => user),
+    );
+    return switcherResults(
+      [
+        ...switchEntries({
+          servers: details,
+          details,
+          dms,
+          badges: new Map(),
+          current,
+          unread: false,
+          viewer: "me",
+          nicknames: named,
+          people,
+        }),
+        ...personEntries({
+          people,
+          friends,
+          blocked: new Set(blocked),
+          nicknames: named,
+        }),
+      ],
+      query,
+      [],
+      "https://gelabber.example",
+    );
+  };
+  const labels = (...args: Parameters<typeof list>) =>
+    list(...args).map(({ label, detail }) => [label, detail]);
+
+  it("are the members of shared servers and friends, each once", () => {
+    const details = [
+      on("s1", "Spieleabend", [
+        member("me", "Mika"),
+        member("u-mia", "Mia"),
+        member("u-milan", "Milan"),
+      ]),
+      on("s2", "Kochclub", [member("u-mia", "Mia"), member("u-mo", "Mio")]),
+    ];
+    const friends = [friend("u-mo", "Mio"), friend("u-mina", "Mina")];
+    expect(labels("mi", { details, friends })).toEqual([
+      ["Mina", "Freund"],
+      ["Mio", "Freund"],
+      ["Mia", "Spieleabend"],
+      ["Milan", "Spieleabend"],
+    ]);
+  });
+
+  it("leave out whom the viewer blocks", () => {
+    const details = [on("s1", "Spieleabend", [member("u-mia", "Mia")])];
+    expect(labels("mia", { details })).toHaveLength(1);
+    expect(labels("mia", { details, blocked: ["u-mia"] })).toEqual([]);
+  });
+
+  it("are listed by their direct message once there is one", () => {
+    const details = [
+      on("s1", "Spieleabend", [
+        member("u2", "Mia", { username: "waldfee", nickname: "Chefin" }),
+      ]),
+    ];
+    for (const query of ["mia", "waldfee", "chefin"])
+      expect(list(query, { details, dms: [dm] })).toMatchObject([
+        { kind: "dm", label: "Mia", target: { kind: "dm", channelId: "d1" } },
+      ]);
+    // Not even while it is the page open now.
+    expect(list("mia", { details, dms: [dm], current: "d1" })).toEqual([]);
+  });
+
+  it("show the viewer's nickname and are found by every name", () => {
+    const details = [
+      on("s1", "Spieleabend", [
+        member("u-mia", "Mia", { username: "waldfee", nickname: "Chefin" }),
+      ]),
+    ];
+    const nicknames: [string, string][] = [["u-mia", "Schwester"]];
+    for (const query of ["schwester", "mia", "waldfee", "chefin", "@wald"])
+      expect(labels(query, { details, nicknames })).toEqual([
+        ["Schwester", "Spieleabend"],
+      ]);
+  });
+
+  it("are at most ten without a prefix, come with @, and not unasked", () => {
+    const details = [
+      on(
+        "s1",
+        "Spieleabend",
+        Array.from({ length: 60 }, (_, n) => member(`u-${n}`, `Gast ${n}`)),
+      ),
+    ];
+    expect(list("gast", { details })).toHaveLength(10);
+    expect(list("@gast", { details })).toHaveLength(50);
+    expect(list("@", { details })).toHaveLength(50);
+    expect(list("", { details }).map(({ kind }) => kind)).toEqual(["server"]);
+  });
+
+  it("show their presence on a shared server, a friend's without one", () => {
+    const details = [on("s1", "Spieleabend", [member("u-mia", "Mia")])];
+    const friends = [friend("u-mia", "Mia", "o"), friend("u-ida", "Ida", "d")];
+    const [mia] = list("mia", { details, friends });
+    const [ida] = list("ida", { details, friends });
+    expect(entryPresence({ s0: {}, s1: { "u-mia": "i" } }, mia!)).toBe("i");
+    // The server says offline; the friend list may be a minute old.
+    expect(entryPresence({ s1: {} }, mia!)).toBe("x");
+    expect(entryPresence({ s1: {} }, ida!)).toBe("d");
+  });
+});
+
+describe("settings in the quick switcher", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+  const find = (query: string, feedback = false) =>
+    switcherResults(
+      settingEntries(feedback),
+      query,
+      [],
+      "https://gelabber.example",
+    ).map(({ label, detail, target }) => [label, detail, target]);
+  const microphone = { kind: "setting", area: "audio", section: "input" };
+
+  it("are found by the words of both languages, named in the shown one", () => {
+    for (const query of ["Mikrofon", "microphone", "Rauschunterdrückung"])
+      expect(find(query)).toContainEqual([
+        "Mikrofon",
+        "Einstellungen › Audio",
+        microphone,
+      ]);
+    expect(find("audio")[0]).toEqual([
+      "Audio",
+      "Einstellungen",
+      { kind: "setting", area: "audio" },
+    ]);
+    setLocale("en", { persist: false });
+    for (const query of ["Mikrofon", "microphone"])
+      expect(find(query)).toContainEqual([
+        "Microphone",
+        "Settings › Audio",
+        microphone,
+      ]);
+  });
+
+  it.each([
+    ["push-to-talk", "Push-to-Talk"],
+    ["push to talk", "Push-to-Talk"],
+    ["theme", "Themes"],
+    ["dunkel", "Farbschema"],
+    ["dark mode", "Farbschema"],
+    ["sprache", "Sprache"],
+    ["language", "Sprache"],
+    ["benachrichtigungen", "Benachrichtigungen"],
+    ["notifications", "Benachrichtigungen"],
+    ["2fa", "Authenticator-App"],
+  ])("lists for %s: %s", (query, label) => {
+    expect(find(query).map(([name]) => name)).toContain(label);
+  });
+
+  it("match by the start of a word, not by letters with gaps", () => {
+    expect(find("tom")).toEqual([]);
+    expect(find("nterdr")).toEqual([]);
+  });
+
+  it("have Feedback only while the instance takes it", () => {
+    expect(find("feedback")).toEqual([]);
+    expect(find("feedback", true).map(([label]) => label)).toEqual([
+      "Feedback",
+    ]);
+  });
+
+  it("come with a word only, and never with a prefix", () => {
+    expect(find("")).toEqual([]);
+    expect(find("#audio")).toEqual([]);
+    expect(find("@audio")).toEqual([]);
   });
 });
