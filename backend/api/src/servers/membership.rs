@@ -609,6 +609,7 @@ mod tests {
             send_role_ids: Vec::new(),
             user_limit: None,
             audio_quality: Default::default(),
+            topic: None,
         }
     }
 

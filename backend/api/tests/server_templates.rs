@@ -113,7 +113,8 @@ async fn furnished(ada: &mut Client, bob: &mut Client) -> Value {
     let inner = json!({ "name": "Intern", "role_ids": [roles[0]], "send_role_ids": [roles[0]] });
     let category = write(Method::POST, at("categories"), inner).await;
     for channel in [
-        json!({ "name": "plan", "kind": "text", "category_id": category }),
+        json!({ "name": "plan", "kind": "text", "category_id": category,
+                "topic": "Was **ansteht**\nund wann" }),
         json!({ "name": "ansagen", "kind": "text", "send_role_ids": [roles[0], roles[1]] }),
         json!({ "name": "nur-bob", "kind": "text", "member_ids": [bob.user_id()] }),
     ] {
@@ -232,7 +233,8 @@ async fn a_link_shows_the_structure_to_whoever_is_signed_in(pool: PgPool) {
     assert_eq!(
         layout["channels"][2],
         json!({ "name": "plan", "kind": "text", "category": 2, "user_limit": null,
-                "audio_quality": "standard", "seen_by": [0], "talk_by": [0] })
+                "audio_quality": "standard", "topic": "Was **ansteht**\nund wann",
+                "seen_by": [0], "talk_by": [0] })
     );
     assert_eq!(layout["channels"][4]["name"], "nur-bob");
     assert_eq!(layout["channels"][4]["seen_by"], json!([]));

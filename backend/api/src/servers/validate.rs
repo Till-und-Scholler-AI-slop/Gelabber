@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
+use crate::messages;
 
 use super::channel::{AudioQuality, ChannelKind};
 use super::permissions::Permissions;
@@ -24,6 +25,8 @@ pub const MEMBERS_MAX: usize = 50;
 pub const ACCESS_MEMBERS_MAX: usize = 200;
 /// The highest user limit of a voice channel (GEL-158).
 pub const USER_LIMIT_MAX: i64 = 99;
+/// The longest topic of a channel, in characters (GEL-186).
+pub const TOPIC_MAX: usize = 1024;
 /// The longest status of a voice channel, in characters (GEL-162).
 pub const VOICE_STATUS_MAX: usize = 100;
 /// The longest description of a role, in characters (GEL-163).
@@ -228,6 +231,14 @@ pub fn voice_status(raw: &str) -> Option<Option<String>> {
         return None;
     }
     Some((!value.is_empty()).then(|| value.to_owned()))
+}
+
+/// A channel's topic (GEL-186), by a message's rules with at most
+/// [`TOPIC_MAX`] characters: `None` = field absent, `Some(None)` for a blank
+/// one, i.e. no topic.
+pub fn topic(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<String>> {
+    let value = messages::validate::text("topic", raw?, TOPIC_MAX, errors)?;
+    Some((!value.is_empty()).then_some(value))
 }
 
 fn breaks_line(c: char) -> bool {
