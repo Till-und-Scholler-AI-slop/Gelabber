@@ -31,19 +31,20 @@ import { Input } from "./ui/Input.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import "./memberRoles.css";
 
-/** A member's custom roles as chips (dot and name), for every viewer. */
-export function MemberRoleChips({
+/** Custom roles as chips (dot and name), for every viewer: a member's, or
+ * those an invite link gives (GEL-127). */
+export function RoleChips({
   server,
-  member,
+  roleIds,
 }: {
   server: ServerDetail;
-  member: Member;
+  roleIds: readonly string[];
 }) {
-  const held = rolesOf(member, server);
-  if (held.length === 0) return null;
+  const shown = rolesOf({ role_ids: roleIds }, server);
+  if (shown.length === 0) return null;
   return (
     <ul className="role-chips">
-      {held.map((role) => (
+      {shown.map((role) => (
         <li key={role.id} className="role-chip">
           <RoleDot color={role.color} />
           {role.name}

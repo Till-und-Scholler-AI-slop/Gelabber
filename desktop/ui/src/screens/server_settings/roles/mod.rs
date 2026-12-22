@@ -29,7 +29,10 @@ pub(crate) use members::removable_row;
 pub(crate) use panel::swatches;
 use panel::{base_panel, custom_panel, owner_panel};
 pub(super) use picker::picker;
-pub(crate) use picker::{Picked, chip, chip_width, matches, picker_popover};
+pub(crate) use picker::{
+    Picked, RoleRow, chip, chip_line, chip_lines, chip_lines_height, chip_width, matches,
+    picker_popover,
+};
 pub(super) use writes::confirm_answers;
 pub(crate) use writes::poll;
 use writes::undo;

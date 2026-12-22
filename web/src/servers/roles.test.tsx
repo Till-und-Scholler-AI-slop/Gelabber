@@ -30,6 +30,7 @@ import {
   pickerRoles,
   addLock,
   duplicateLock,
+  linkRoles,
   removeLock,
   roleHolders,
   roleCandidates,
@@ -1040,6 +1041,29 @@ describe("rank (GEL-317)", () => {
     expect(deleteLock(who("max"), mods, ranked)).toBe("lockedRank");
     expect(deleteLock(who("kai"), helpers, ranked)).toBe("ownManageServer");
     expect(deleteLock(who("lena"), admins, ranked)).toBeNull();
+  });
+
+  it("offers for an invite link only roles the actor may give, never an administrator role (GEL-127)", () => {
+    const names = (actor: string, on = ranked) =>
+      linkRoles(actorIn(on, actor), on).map((r) => r.name);
+    // Max lacks send_files (Gäste) and is not above Admins or Moderation.
+    expect(names("max")).toEqual(["Stammgäste", "Helfer"]);
+    // Mira ranks above Helfer, but may not manage roles.
+    expect(names("mira")).toEqual([]);
+    const crowned = {
+      ...ranked,
+      roles: ranked.roles.map((r) =>
+        r.id === "r-reg"
+          ? { ...r, permissions: ["administrator" as const] }
+          : r,
+      ),
+    };
+    expect(names("lena", crowned)).toEqual([
+      "Admins",
+      "Moderation",
+      "Gäste",
+      "Helfer",
+    ]);
   });
 
   it("offers in the picker only roles the actor may assign, plus held ones", () => {

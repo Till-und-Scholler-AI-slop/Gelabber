@@ -573,7 +573,8 @@ account.json                                { id, email, name, username (v0.22),
                                               sessions: [ {client, os, created_at, last_used_at} ],   live sessions only
                                               servers: [ {id, name, owner: bool, joined_at, nickname, bio, pronouns} ],
                                                                  nickname (GEL-91), bio and pronouns (GEL-94) v0.29: as set for that server, else null
-                                              invites: [ {code, server_id, created_at, expires_at, max_uses, uses} ],
+                                              invites: [ {code, server_id, created_at, expires_at, max_uses, uses,
+                                                          roles: [ {id, name} ]} ],                 roles v0.30 (GEL-127)
                                               friend_code: string | null,                               v0.11
                                               friends: [ {id, name, at} ],                               at = since
                                               friend_requests: { incoming: [ {id, name, at} ],
@@ -852,20 +853,22 @@ Member list itself comes only inside `ServerDetail.members`; live changes arrive
 
 Code: 12 chars from `abcdefghjkmnpqrstuvwxyz23456789` (`backend/shared/src/ticket.rs:8-9`); input is trimmed and lower-cased before lookup; anything else → `404`. Shareable link the web shows: `${window.location.origin}/invite/${code}` (`servers/api.ts:113-115`); a native client should build `<instance origin>/invite/<code>` and accept such links (path segment after `/invite/`).
 
-`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int, creator_name: string, creator_avatar_url: nullable string}`. The two creator fields are sent from v0.16 (GEL-193); the creator's name comes from the account, so one who left the server is still named.
+`Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int, creator_name: string, creator_avatar_url: nullable string, role_ids: uuid[]}`. The two creator fields are sent from v0.16 (GEL-193); the creator's name comes from the account, so one who left the server is still named. `role_ids` (v0.30, GEL-127): the custom roles on the link, by position; absent from a v0.29 server, which has none (remove in v0.31).
 `InvitePreview`: `{code, server: {id, name, icon_url: nullable, member_count: int}, expires_at: nullable ts, member: bool}`.
 `PublicInvitePreview` (v0.30, GEL-123): `{code, server: {name, icon_url: nullable, member_count: int}, expires_at: nullable ts}`, all that someone without a session learns: no server id, no inviter, no members. `icon_url` is `/api/invites/{code}/public/picture`; the server's own `/api/server-icons/…` still needs a session.
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/servers/{id}/invites` | `listInvites` (79) | — | `200 Invite[]` — only usable ones (not expired, uses < max), newest first | `manage_server` |
-| `GET /api/servers/{id}/invites/mine` | `listOwnInvites` | — | `200 Invite[]` — the caller's own usable ones in this server, newest first (from v0.16; the invite dialog shows one again instead of making another) | any member; `404` for others |
-| `POST /api/servers/{id}/invites` | `createInvite` (82) | `{max_uses?: 1..=10000, expires_in_hours?: 1..=8760}`; absent = unlimited / never | `201 Invite` | any member; `422 max_uses: invalid`, `expires_in_hours: invalid` |
+| `GET /api/servers/{id}/invites/mine` | `listOwnInvites` | — | `200 Invite[]` — the caller's own usable ones in this server, newest first (from v0.16; the invite dialog shows one again instead of making another). v0.30 (GEL-127): links with roles only with `?roles=true`, as a v0.29 client would offer one as an ordinary link (remove in v0.31) | any member; `404` for others |
+| `POST /api/servers/{id}/invites` | `createInvite` (82) | `{max_uses?: 1..=10000, expires_in_hours?: 1..=8760, role_ids?: uuid[]}`; absent = unlimited / never / no roles | `201 Invite` | any member; `422 max_uses: invalid`, `expires_in_hours: invalid`. v0.30 (GEL-127), with `role_ids`: `manage_server`; `422 role_ids: invalid` (not a role of the server) or `administrator` (a role with that flag, for the owner too); then as for `PUT …/members/{user_id}/roles` `403 role_hierarchy`, `403 permission_not_held`. A v0.29 server ignores `role_ids` without an error: the desktop app hides the option there (remove in v0.31). Audit `invite.create`, with roles the change `roles` (their names) |
 | `DELETE /api/invites/{code}` | `revokeInvite` (85) | — | `204` | creator, else `manage_server` |
 | `GET /api/invites/{code}` | `previewInvite` (88) | — (needs session) | `200 InvitePreview` | `401` (without a session: the public preview below), `403 banned`, `410 invite_invalid` (only for non-members), v0.20: `403 joins_paused` (only for non-members, §4.3), `404` |
 | `GET /api/invites/{code}/public` | `previewPublicInvite` | — (no session) | `200 PublicInvitePreview` | v0.30: `410 invite_invalid` alike for an unknown, expired, used up and blocked server's invite; `403 joins_paused` (§4.3); `429 rate_limited` (`invite_preview`). A v0.29 server answers `404`: the desktop app then leads to registration (remove in v0.31) |
 | `GET /api/invites/{code}/public/picture` | — | — (no session) | `200` the server's picture, `Cache-Control: no-store` | v0.30: as the public preview while the link does not work; `404` without a picture; `429 rate_limited` (`invite_picture`) |
-| `POST /api/invites/{code}/join` | `joinInvite` (91) | none | `200 ServerView` (also when already a member; then `uses` is not incremented) | `403 banned`, `410 invite_invalid`, v0.20: `403 joins_paused` (not for a member, §4.3), `404` |
+| `POST /api/invites/{code}/join` | `joinInvite` (91) | none | `200 ServerView` (also when already a member; then `uses` is not incremented and no role given) | `403 banned`, `410 invite_invalid`, v0.20: `403 joins_paused` (not for a member, §4.3), `404` |
+
+Roles on a link (v0.30, GEL-127): whoever joins through it gets them in the same transaction as the membership, so they are in the join event, and like every holder of a custom role they do not wait as a new member (§4.3). Each join checks again what the link's creator may give at that moment: a role they no longer outrank, one with a flag they do not hold, one that got `administrator`, and every role once the creator lost `manage_server` or left, is skipped without an error. `role_ids` still lists it. Deleting a role takes it off every link. The previews do not name the roles.
 
 From v0.10 both invite routes answer `410 invite_invalid` for an invite of a blocked server (§4.5), to members as well; the preview checks this before `banned`.
 

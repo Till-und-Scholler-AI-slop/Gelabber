@@ -254,6 +254,9 @@ export type Invite = {
   /** Who made the link; read from the account, so it stays after they left. */
   creator_name: string;
   creator_avatar_url: string | null;
+  /** The custom roles on the link (GEL-127), by position. Absent from a
+   * v0.29 server: none (remove in v0.31). */
+  role_ids?: string[];
 };
 
 export type InvitePreview = {
@@ -348,6 +351,9 @@ export type UpdateServerInput = {
 export type CreateInviteInput = {
   max_uses?: number;
   expires_in_hours?: number;
+  /** The custom roles whoever joins gets (GEL-127); needs
+   * `manage_server`. */
+  role_ids?: string[];
 };
 
 export type Ban = {

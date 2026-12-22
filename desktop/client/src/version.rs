@@ -42,6 +42,13 @@ pub fn name_styles(version: Option<&str>) -> bool {
     version.is_none_or(|v| at_least(v, 0, 29))
 }
 
+/// Whether the server that named `version` puts roles on invite links
+/// (GEL-127): v0.30 on, or one that named none yet. An older one leaves them
+/// out without an error. Remove in v0.31.
+pub fn invite_roles(version: Option<&str>) -> bool {
+    version.is_none_or(|v| at_least(v, 0, 30))
+}
+
 /// Whether `app` and `server` are more than one minor version apart, and
 /// which is behind. `None` when either version cannot be read.
 pub fn gap(app: &str, server: &str) -> Option<VersionGap> {
@@ -78,6 +85,13 @@ mod tests {
         assert!(!name_styles(Some("0.28.3")));
         assert!(name_styles(Some("0.29.0")));
         assert!(name_styles(None));
+    }
+
+    #[test]
+    fn invite_roles_from_v030_on() {
+        assert!(!invite_roles(Some("0.29.4")));
+        assert!(invite_roles(Some("0.30.0")));
+        assert!(invite_roles(None));
     }
 
     #[test]

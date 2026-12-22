@@ -510,33 +510,14 @@ fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
     let width = ui.available_width();
     let left = Block::single(ui, members::profile_roles(), DT, c.muted);
     let room = (width - left.width() - 20.0).max(0.0);
-    // Lines of (chip, width), filled from the left, each set flush right.
-    let mut lines: Vec<Vec<(&(String, RoleColor), f32)>> = vec![Vec::new()];
-    let mut used = 0.0;
-    for chip in chips {
-        let w = roles::chip_width(ui, &chip.0, chip.1).min(room);
-        let line = lines.last_mut().expect("one line");
-        if !line.is_empty() && used + 8.0 + w > room {
-            lines.push(vec![(chip, w)]);
-            used = w;
-        } else {
-            used += if line.is_empty() { w } else { 8.0 + w };
-            lines.last_mut().expect("one line").push((chip, w));
-        }
-    }
-    let h = lines.len() as f32 * 24.0 + (lines.len() - 1) as f32 * 8.0;
+    let lines = roles::chip_lines(ui, chips, room);
+    let h = roles::chip_lines_height(lines.len());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    let id = ui.scope_id();
     for (i, line) in lines.iter().enumerate() {
         let total: f32 = line.iter().map(|(_, w)| w).sum::<f32>() + 8.0 * (line.len() - 1) as f32;
-        let mut x = rect.right() - total;
-        let y = rect.top() + i as f32 * 32.0;
-        for ((name, color), w) in line {
-            let at = Rect::from_min_size(pos2(x, y), Vec2::new(*w, 24.0));
-            roles::chip(ui, at, name, *color);
-            ui.interact(at, ui.scope_id().with(("role-chip", name)), Sense::hover())
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
-            x += w + 8.0;
-        }
+        let min = pos2(rect.right() - total, rect.top() + i as f32 * 32.0);
+        roles::chip_line(ui, id, min, line);
     }
     // The dt sits on the first line's middle.
     let dt = pos2(rect.left(), rect.top() + 12.0 - left.height() / 2.0);

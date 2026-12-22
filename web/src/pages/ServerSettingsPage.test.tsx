@@ -1205,6 +1205,16 @@ describe("invites section", () => {
     expect(html.match(/class="gel-avatar /g)).toHaveLength(1);
   });
 
+  it("shows the roles a link gives (GEL-127)", () => {
+    const [first] = withRoles.roles;
+    fixture.invites = [{ ...jonasLink, role_ids: [first!.id, "deleted"] }];
+    const html = row(page(["manage_server"], withRoles));
+    expect(html.match(/class="role-chip"/g)).toHaveLength(1);
+    expect(html).toContain(first!.name);
+    fixture.invites = [jonasLink];
+    expect(row(page(["manage_server"], withRoles))).not.toContain("role-chip");
+  });
+
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.invites = [jonasLink];

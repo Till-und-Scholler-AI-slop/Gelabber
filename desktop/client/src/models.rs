@@ -1955,6 +1955,10 @@ pub struct Invite {
     /// Who made the link.
     pub creator_name: String,
     pub creator_avatar_url: Option<String>,
+    /// The roles on the link, for whoever joins through it (GEL-127). A
+    /// v0.29 server sends none (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub role_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

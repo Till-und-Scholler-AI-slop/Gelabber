@@ -104,9 +104,13 @@ export const servers = defineCatalog(
     "invite.fresh": "Neuer Link",
     "invite.replaceFailed":
       "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter.",
-    "invite.termsEditor": "Ablauf & Limit ändern",
+    "invite.termsEditor": "Link-Optionen ändern",
     "invite.expiresAfter": "Läuft ab nach",
     "invite.usesLabel": "Wie oft nutzbar",
+    // The roles whoever joins through the link gets (GEL-127).
+    "invite.roles": "Rollen vergeben",
+    "invite.rolesWarning": "Wer diesen Link hat, bekommt diese Rollen.",
+    "invite.rolesNoWait": "Mitglieder mit einer Rolle haben keine Wartezeit.",
     // The friends under the link (GEL-123): the link goes into the direct
     // message with one of them.
     "invite.friends": "An Freunde senden",
@@ -128,6 +132,10 @@ export const servers = defineCatalog(
     "terms.usesLimited": {
       one: "{count}-mal nutzbar",
       other: "{count}-mal nutzbar",
+    },
+    "terms.roles": {
+      one: "vergibt {count} Rolle",
+      other: "vergibt {count} Rollen",
     },
 
     // An invite in a list: "3/∞ benutzt · läuft in 6 Tagen ab".
@@ -348,9 +356,12 @@ export const servers = defineCatalog(
     "invite.fresh": "New link",
     "invite.replaceFailed":
       "The new link couldn’t be created. The previous one still works.",
-    "invite.termsEditor": "Change expiry & limit",
+    "invite.termsEditor": "Change link options",
     "invite.expiresAfter": "Expires after",
     "invite.usesLabel": "How many uses",
+    "invite.roles": "Give roles",
+    "invite.rolesWarning": "Anyone with this link gets these roles.",
+    "invite.rolesNoWait": "Members with a role have no waiting period.",
     "invite.friends": "Send to friends",
     "invite.send": "Send",
     "invite.sendTo": "Send to {name}",
@@ -367,6 +378,7 @@ export const servers = defineCatalog(
     "terms.validForever": "never expires",
     "terms.usesUnlimited": "unlimited uses",
     "terms.usesLimited": { one: "{count} use", other: "{count} uses" },
+    "terms.roles": { one: "gives {count} role", other: "gives {count} roles" },
 
     "expiry.uses": "{uses}/{max} used",
     "expiry.in": "expires {when}",

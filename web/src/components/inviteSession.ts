@@ -6,7 +6,11 @@
 // dialog closes, so no unseen working invite is left behind; a link from
 // before may be in someone's chat already and is never revoked here.
 
-import { ownLink, type InviteTerms } from "../servers/inviteTerms.ts";
+import {
+  ownLink,
+  sameTerms,
+  type InviteTerms,
+} from "../servers/inviteTerms.ts";
 import type { Invite } from "../servers/types.ts";
 
 /** How long the terms rest before a link is made for them: arrowing through
@@ -140,11 +144,7 @@ export function inviteSession({
       clearTimeout(timer);
       // Back to the link on screen: it serves, and one still on its way for
       // other terms is revoked when it arrives.
-      if (
-        current &&
-        current.terms.expiry === terms.expiry &&
-        current.terms.uses === terms.uses
-      ) {
+      if (current && sameTerms(current.terms, terms)) {
         latest++;
         return;
       }

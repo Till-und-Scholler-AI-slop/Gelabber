@@ -1028,7 +1028,7 @@
           "wait": 500
         },
         {
-          "clicktext": "Ablauf & Limit ändern"
+          "clicktext": "Link-Optionen ändern"
         }
       ],
       "after": "revoke-unused lena home"

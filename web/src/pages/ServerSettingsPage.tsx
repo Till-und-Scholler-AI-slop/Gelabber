@@ -47,10 +47,7 @@ import { LoadError } from "../components/LoadError.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberActionsMenu } from "../components/MemberActions.tsx";
-import {
-  MemberRoleChips,
-  MemberRolePicker,
-} from "../components/MemberRoles.tsx";
+import { MemberRolePicker, RoleChips } from "../components/MemberRoles.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { SearchIcon } from "../components/Icons.tsx";
 import { formatFull } from "../components/messageTime.ts";
@@ -867,6 +864,7 @@ function InvitesSection({ server }: { server: ServerDetail }) {
           {invites.map((invite) => (
             <InviteRow
               key={invite.code}
+              server={server}
               invite={invite}
               now={now}
               onCopy={() => copy(invite)}
@@ -895,11 +893,13 @@ function InvitesSection({ server }: { server: ServerDetail }) {
 }
 
 function InviteRow({
+  server,
   invite,
   now,
   onCopy,
   onRevoke,
 }: {
+  server: ServerDetail;
   invite: Invite;
   now: number;
   onCopy: () => Promise<boolean>;
@@ -924,6 +924,7 @@ function InviteRow({
           })}{" "}
           · {inviteLine(invite, now)}
         </span>
+        <RoleChips server={server} roleIds={invite.role_ids ?? []} />
       </div>
       <div className="server-settings-row__actions">
         <CopyButton size="sm" onCopy={onCopy}>
@@ -1361,7 +1362,7 @@ function MembersSection({
                 <Badge tone="accent">{t("members.owner")}</Badge>
               ) : (
                 <>
-                  <MemberRoleChips server={server} member={member} />
+                  <RoleChips server={server} roleIds={member.role_ids} />
                   {manage ? (
                     <MemberRolePicker
                       server={server}

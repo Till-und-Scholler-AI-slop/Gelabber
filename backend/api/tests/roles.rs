@@ -14,7 +14,7 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, Ws, connect, send, until};
 
-async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
+pub async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     let res = client.register(email, "test-pass-123", name).await;
@@ -388,7 +388,7 @@ async fn create_role(client: &mut Client, server: Uuid, body: Value) -> common::
         .await
 }
 
-async fn set_roles(
+pub async fn set_roles(
     client: &mut Client,
     server: Uuid,
     user: Uuid,
@@ -403,7 +403,7 @@ async fn set_roles(
         .await
 }
 
-fn field(res: &common::Response, name: &str) -> Value {
+pub fn field(res: &common::Response, name: &str) -> Value {
     assert_eq!(
         res.status,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -1067,7 +1067,12 @@ async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
 }
 
 /// A role the owner creates through the API; its id.
-async fn owner_role(owner: &mut Client, server: Uuid, name: &str, permissions: Value) -> String {
+pub async fn owner_role(
+    owner: &mut Client,
+    server: Uuid,
+    name: &str,
+    permissions: Value,
+) -> String {
     let res = create_role(
         owner,
         server,
@@ -1078,7 +1083,7 @@ async fn owner_role(owner: &mut Client, server: Uuid, name: &str, permissions: V
     res.body["id"].as_str().unwrap().to_owned()
 }
 
-fn refused(res: &common::Response, code: &str) {
+pub fn refused(res: &common::Response, code: &str) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{code}: {}", res.body);
     assert_eq!(res.body["error"], code, "{}", res.body);
 }
@@ -1096,7 +1101,7 @@ async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
+pub async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
     let detail = client
         .send(Method::GET, &format!("/api/servers/{server}"), None)
         .await;
@@ -1111,17 +1116,17 @@ async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
 
 /// Ada owns the server; Bob manages it through "Verwaltung", ranked second
 /// of three; Cara holds no role.
-struct Ranked {
-    owner: Client,
-    bob: Client,
-    cara: Client,
-    sid: Uuid,
-    lead: String,
-    admin: String,
-    regulars: String,
+pub struct Ranked {
+    pub owner: Client,
+    pub bob: Client,
+    pub cara: Client,
+    pub sid: Uuid,
+    pub lead: String,
+    pub admin: String,
+    pub regulars: String,
 }
 
-async fn ranked(pool: &PgPool) -> Ranked {
+pub async fn ranked(pool: &PgPool) -> Ranked {
     let (mut owner, bob, server) = owner_and_member(pool).await;
     let sid = uuid(&server["id"]);
     let mut cara = user(pool, "cara@example.com", "Cara").await;
