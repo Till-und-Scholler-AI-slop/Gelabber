@@ -2691,9 +2691,13 @@ mod tests {
     }
 
     fn hold(h: &mut Harness<'_>, pos: egui::Pos2, pressed: bool) {
+        hold_by(h, egui::PointerButton::Primary, pos, pressed);
+    }
+
+    fn hold_by(h: &mut Harness<'_>, button: egui::PointerButton, pos: egui::Pos2, pressed: bool) {
         h.event(egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         });
@@ -2702,10 +2706,19 @@ mod tests {
 
     /// Presses on `name`'s tile and carries it to the height `y`.
     fn carry(h: &mut Harness<'_>, name: &str, y: f32) -> egui::Pos2 {
+        carry_by(h, egui::PointerButton::Primary, name, y)
+    }
+
+    fn carry_by(
+        h: &mut Harness<'_>,
+        button: egui::PointerButton,
+        name: &str,
+        y: f32,
+    ) -> egui::Pos2 {
         let from = tile_rect(h, name).expect("tile").center();
         h.hover_at(from);
         h.step();
-        hold(h, from, true);
+        hold_by(h, button, from, true);
         let to = egui::pos2(from.x, y);
         for at in [from.lerp(to, 0.5), to, to] {
             h.hover_at(at);
@@ -2762,6 +2775,25 @@ mod tests {
         hold(&mut h, at, false);
         wait_until_idle(&mut h);
         assert_eq!(numbers(&h), [0, 1, 2, 3]);
+        assert!(!api.saw("PUT /users/me/server-order"));
+    }
+
+    /// Only the left button moves a tile: the right one opens its menu.
+    #[test]
+    fn the_other_buttons_move_no_tile() {
+        use crate::app::testkit::wait_until_idle;
+        let _config = TempConfig::new("rail-drag-buttons");
+        let (api, _) = ordered_servers(4);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
+        wait_until_idle(&mut h);
+        let last = tile_rect(&h, "Server 03").expect("tile").bottom();
+        for button in [egui::PointerButton::Secondary, egui::PointerButton::Middle] {
+            let at = carry_by(&mut h, button, "Server 00", last);
+            hold_by(&mut h, button, at, false);
+            wait_until_idle(&mut h);
+            assert_eq!(numbers(&h), [0, 1, 2, 3], "{button:?}");
+        }
         assert!(!api.saw("PUT /users/me/server-order"));
     }
 

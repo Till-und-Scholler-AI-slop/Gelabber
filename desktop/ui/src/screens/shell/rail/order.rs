@@ -106,7 +106,7 @@ pub(super) fn drag(
         return None;
     }
     // After Esc the button is still down.
-    let dropped = response.drag_stopped() && ui.input(|i| i.pointer.any_released());
+    let dropped = response.drag_stopped_by(egui::PointerButton::Primary);
     pointer
         .filter(|_| dropped)
         .and_then(gap)
