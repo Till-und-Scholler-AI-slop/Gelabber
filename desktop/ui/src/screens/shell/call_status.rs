@@ -247,6 +247,26 @@ mod tests {
         wait_for_label(h, "Kanal öffnen");
     }
 
+    /// GEL-725: the pencil after the duration keeps its place while the
+    /// seconds count, whatever the digits' widths.
+    #[test]
+    fn the_pencil_stays_put_while_the_duration_counts() {
+        let _config = TempConfig::new("call-duration-width");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut h = in_call(&api);
+        // Narrow digits, then wide ones.
+        let pencils = [11, 44].map(|minutes| {
+            let since = Utc::now().timestamp_millis() - (60 + minutes) * 60_000;
+            seated(&api, json!([{"c": LOUNGE, "since": since}]));
+            wait_for(&mut h, "the duration", |h| {
+                h.query_by_label_contains(&format!("Anrufdauer 1:{minutes}:"))
+                    .is_some()
+            });
+            h.get_by_role_and_label(Role::Button, SET).rect()
+        });
+        assert_eq!(pencils[0], pencils[1]);
+    }
+
     /// GEL-162: the header counts from the start the server names and sets
     /// the status; everyone reads it under the channel's name, and the row's
     /// menu clears it.
