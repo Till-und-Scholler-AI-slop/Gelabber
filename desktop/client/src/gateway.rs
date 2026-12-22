@@ -1698,7 +1698,8 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        // The app knows groups (GEL-311; remove in v0.29).
+        // The app knows groups, which a v0.28 server asks for (GEL-311;
+        // remove in v0.30).
         assert!(uri.ends_with("/ws?knows=groups"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.

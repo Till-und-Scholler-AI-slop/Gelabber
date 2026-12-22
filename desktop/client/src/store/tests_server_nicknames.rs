@@ -45,7 +45,7 @@ fn a_person_shows_by_the_viewers_nickname_then_theirs_there_then_the_account() {
     let row = &s.server_details[&id(1)].members[0];
     assert_eq!(s.shown_member(row).name, "Jo");
 
-    s.nicknames = Some(HashMap::from([(jonas, "Jonny".to_owned())]));
+    s.nicknames = HashMap::from([(jonas, "Jonny".to_owned())]);
     assert_eq!(shown(&s, server, jonas, "Jonas"), "Jonny");
     assert_eq!(shown(&s, None, jonas, "Jonas"), "Jonny");
     let row = &s.server_details[&id(1)].members[0];
@@ -121,7 +121,7 @@ fn the_member_list_is_sorted_by_the_shown_name() {
     assert_eq!(names(&s), ["Jonas", "Kai", "Lena"]);
     s.set_server_nickname(id(1), id(3), Some("Anton".into()));
     assert_eq!(names(&s), ["Anton", "Jonas", "Lena"]);
-    s.nicknames = Some(HashMap::from([(id(5), "Zora".to_owned())]));
+    s.nicknames = HashMap::from([(id(5), "Zora".to_owned())]);
     assert_eq!(names(&s), ["Anton", "Jonas", "Zora"]);
 }
 

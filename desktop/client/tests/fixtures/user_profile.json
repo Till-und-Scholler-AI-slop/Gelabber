@@ -11,5 +11,7 @@
   "banner_color": null,
   "banner_url": null,
   "avatar_decoration": null,
-  "deactivated": false
+  "deactivated": false,
+  "can_message": true,
+  "can_friend": true
 }

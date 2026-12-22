@@ -4086,33 +4086,23 @@ async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: Pg
     ] {
         subscribe(client, &Browser::new(&service, path)).await;
     }
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let users = json!({ "user_ids": [b.user_id(), c.user_id()] });
-    let created = a
-        .send_with(Method::POST, "/api/dms/groups", Some(users), knows)
-        .await;
+    let created = a.send(Method::POST, "/api/dms/groups", Some(users)).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let group = created.body["id"].as_str().unwrap().to_owned();
     let renamed = a
-        .send_with(
+        .send(
             Method::PATCH,
             &format!("/api/dms/{group}"),
             Some(json!({ "name": "Kino" })),
-            knows,
         )
         .await;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
     let added = a
-        .send_with(
+        .send(
             Method::POST,
             &format!("/api/dms/{group}/members"),
             Some(json!({ "user_ids": [d.user_id()] })),
-            knows,
         )
         .await;
     assert_eq!(added.status, StatusCode::OK, "{}", added.body);

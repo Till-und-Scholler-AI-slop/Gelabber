@@ -73,8 +73,8 @@ function RequestRow({ request }: { request: MessageRequest }) {
   const first = request.first_message;
   const text = first ? previewLine(request, first, viewer) : "";
   // "über Atelier, Club und 2 weitere": the servers both are on.
-  const servers = (request.shared_servers ?? []).map((server) => server.name);
-  const more = (request.shared_server_count ?? servers.length) - servers.length;
+  const servers = request.shared_servers.map((server) => server.name);
+  const more = request.shared_server_count - servers.length;
   const via =
     servers.length > 0
       ? t("requests.via", {

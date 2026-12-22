@@ -73,11 +73,6 @@ async fn wear(client: &mut Client, server: Option<&str>) -> common::Response {
         .await
 }
 
-fn knows_groups(request: &mut axum::http::request::Builder) {
-    let headers = request.headers_mut().unwrap();
-    headers.insert(gelabber_api::knows::HEADER, "groups".parse().unwrap());
-}
-
 async fn choices(client: &mut Client) -> Value {
     let res = client.send(Method::GET, "/api/me/server-tag", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -327,9 +322,7 @@ async fn whoever_reads_the_reduced_card_gets_no_tag(pool: PgPool) {
 
     let dm = json!({ "user_id": bob_id });
     let group = json!({ "user_ids": [ada.user_id(), cara.user_id()] });
-    let res = bob
-        .send_with(Method::POST, "/api/dms/groups", Some(group), knows_groups)
-        .await;
+    let res = bob.send(Method::POST, "/api/dms/groups", Some(group)).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let group = res.body["id"].as_str().unwrap().to_owned();
     for client in [&mut ada, &mut cara] {
@@ -344,7 +337,7 @@ async fn whoever_reads_the_reduced_card_gets_no_tag(pool: PgPool) {
         bob["tag"].clone()
     };
     let path = format!("/api/dms/{group}");
-    let res = cara.send_with(Method::GET, &path, None, knows_groups).await;
+    let res = cara.send(Method::GET, &path, None).await;
     assert_eq!(in_group(&res.body)["text"], "Film", "{}", res.body);
 
     let block = format!("/api/users/me/blocks/{}", cara.user_id());
@@ -353,7 +346,7 @@ async fn whoever_reads_the_reduced_card_gets_no_tag(pool: PgPool) {
     let none = [Value::Null, Value::Null];
     assert_eq!(seen(&mut cara, &film, &bob_id).await, none);
     assert_ne!(seen(&mut ada, &film, &bob_id).await, none);
-    let res = cara.send_with(Method::GET, &path, None, knows_groups).await;
+    let res = cara.send(Method::GET, &path, None).await;
     assert_eq!(in_group(&res.body), Value::Null, "{}", res.body);
     let res = cara.send(Method::GET, "/api/dms", None).await;
     assert_eq!(res.body[0]["peer"]["tag"], Value::Null, "{}", res.body);

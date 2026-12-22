@@ -343,9 +343,9 @@ fn friend_button(
     use gelabber_client::{FriendAction, FriendTarget, OpState, Relation};
     use gelabber_i18n::friends as t;
     let (relation, sending, accepting, withdrawing, nickname) = app.client.with_state(|s| {
-        // A v0.27 server does not say: offered (remove in v0.29).
+        // Offered until the profile is read.
         let card = s.profiles.get(&(user, server));
-        let can_add = card.and_then(|p| p.can_friend) != Some(false);
+        let can_add = card.is_none_or(|p| p.can_friend);
         (
             s.friends
                 .as_ref()
@@ -358,7 +358,7 @@ fn friend_button(
                 s.op(&FriendAction::Withdraw.op(user)),
                 Some(OpState::Pending)
             ),
-            s.nicknames_supported().then(|| s.nickname(user).is_some()),
+            s.nickname(user).is_some(),
         )
     });
     let Some(relation) = relation else {
@@ -391,8 +391,8 @@ fn friend_button(
     let picks: Vec<Act> = match relation {
         Relation::Outgoing => vec![Act::Withdraw],
         _ => [
-            nickname.map(|_| Act::SetNickname),
-            nickname.filter(|has| *has).map(|_| Act::RemoveNickname),
+            Some(Act::SetNickname),
+            nickname.then_some(Act::RemoveNickname),
             Some(Act::Unfriend),
         ]
         .into_iter()
@@ -791,8 +791,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     )
                 }),
             dm: s.dm_with(m.user_id).map(|x| x.id),
-            // A v0.27 server does not say: offered (remove in v0.29).
-            can_message: card.and_then(|p| p.can_message) != Some(false),
+            // Offered until the profile is read.
+            can_message: card.is_none_or(|p| p.can_message),
         })
     });
     // Gone from the detail (kicked, left): the dialog closes.
@@ -1464,7 +1464,8 @@ mod tests {
                     "avatar_url": null,
                     "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
                     "status_text": null, "accent_color": null, "banner_color": null,
-                    "banner_url": null, "avatar_decoration": null
+                    "banner_url": null, "avatar_decoration": null,
+                    "can_message": true, "can_friend": true
                 }))),
                 ("PUT", p) if p == format!("/servers/{HOME}/members/{JONAS}/roles") => {
                     log.lock().push((path.into(), body.into()));
@@ -1879,27 +1880,17 @@ mod tests {
     }
 
     /// GEL-320: Jonas's profile offers "Nachricht senden" and "Freund
-    /// hinzufügen" unless the server says it would refuse them; a v0.27
-    /// server says nothing, and both are offered (remove in v0.29).
+    /// hinzufügen" unless the server says it would refuse them.
     #[test]
     fn the_profile_offers_only_what_the_server_allows() {
-        for (can_message, can_friend) in [
-            (None, None),
-            (Some(true), Some(true)),
-            (Some(false), Some(true)),
-            (Some(true), Some(false)),
-        ] {
+        for (can_message, can_friend) in [(true, true), (false, true), (true, false)] {
             let _config = TempConfig::new("member-profile-can");
             let base = jonas_route(false, Log::default());
             let api = FakeApi::start(true, move |method, path, body| {
                 let mut reply = base(method, path, body)?;
                 if path == format!("/users/{JONAS}") {
-                    if let Some(can) = can_message {
-                        reply.body["can_message"] = can.into();
-                    }
-                    if let Some(can) = can_friend {
-                        reply.body["can_friend"] = can.into();
-                    }
+                    reply.body["can_message"] = can_message.into();
+                    reply.body["can_friend"] = can_friend.into();
                 }
                 Some(reply)
             });
@@ -1915,16 +1906,8 @@ mod tests {
             });
             wait_until_idle(&mut harness);
             let case = format!("{can_message:?} {can_friend:?}");
-            assert_eq!(
-                button(&harness, "Nachricht senden"),
-                can_message != Some(false),
-                "{case}"
-            );
-            assert_eq!(
-                button(&harness, "Freund hinzufügen"),
-                can_friend != Some(false),
-                "{case}"
-            );
+            assert_eq!(button(&harness, "Nachricht senden"), can_message, "{case}");
+            assert_eq!(button(&harness, "Freund hinzufügen"), can_friend, "{case}");
         }
     }
 

@@ -28,8 +28,8 @@ pub mod protocol;
 mod signal;
 
 use axum::Router;
+use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use axum::http::header::{HOST, ORIGIN};
 use axum::response::{IntoResponse, Response};
@@ -58,14 +58,11 @@ pub fn router() -> Router<AppState> {
 
 /// `GET /ws`. An upgrade over [`MAX_SOCKETS_PER_ACCOUNT`] is accepted and
 /// closed at once with [`conn::TOO_MANY_CONNECTIONS`] (GEL-541): a browser
-/// cannot read the status of a refused upgrade. Clients still send
-/// `caps=limit` for v0.17 servers, which close only such a socket. Of the
-/// query only `knows` is read ([`crate::knows`], remove in v0.29).
+/// cannot read the status of a refused upgrade.
 async fn upgrade(
     State(state): State<AppState>,
     session: CurrentSession,
     headers: HeaderMap,
-    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     if !origin_allowed(&headers, state.cookie_secure) {
@@ -104,9 +101,8 @@ async fn upgrade(
         tracing::warn!(user_id = %session.user.id, "refused WebSocket upgrade: socket limit");
         return Ok(ws.on_upgrade(conn::refuse_over_limit));
     };
-    let knows = crate::knows::Knows::from_query(query.as_deref());
     Ok(ws.on_upgrade(move |socket| async move {
-        conn::run(socket, state, session, knows).await;
+        conn::run(socket, state, session).await;
         drop(slot);
     }))
 }

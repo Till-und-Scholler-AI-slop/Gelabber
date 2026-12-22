@@ -792,7 +792,8 @@ describe("gateway client", () => {
     };
 
     it("opens the gateway on the page's host, saying it knows groups", () => {
-      // Without `knows=groups` no group frame reaches the socket (GEL-311).
+      // Without `knows=groups` a v0.28 server sends no group frame
+      // (GEL-311, remove in v0.30).
       expect(gatewayUrl()).toBe("/ws?knows=groups");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
