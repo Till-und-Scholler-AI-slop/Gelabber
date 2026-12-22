@@ -135,6 +135,7 @@ crate::strings! {
     switcher_label = "Server, Kanal oder Unterhaltung" | "Server, channel or conversation";
     switcher_placeholder = "Server, Kanal oder Unterhaltung suchen"
         | "Search servers, channels or conversations";
+    switcher_open_invite = "Einladung öffnen" | "Open invite";
     switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"
         | "↑ ↓ select · Enter open · Esc close";
 

@@ -3,15 +3,21 @@
 // are optimistic (see `servers/queries.ts`), so those dialogs close the
 // moment the form is valid.
 
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { useDirectoryStatus } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
-import { inviteInputMessage, parseInvite } from "../servers/inviteCode.ts";
+import {
+  inviteInputMessage,
+  openForeignInvite,
+  parseInvite,
+  type InviteInputError,
+} from "../servers/inviteCode.ts";
 import { useNewServer } from "../servers/newServer.ts";
 import {
   isPendingId,
@@ -44,6 +50,7 @@ import type {
   ChannelKind,
   ServerDetail,
 } from "../servers/types.ts";
+import { ownOrigin } from "../messages/appLinks.ts";
 import { serverSettingsSections } from "../pages/serverSettingsSections.ts";
 import {
   ChannelAccessField,
@@ -53,7 +60,13 @@ import {
 import { CreateServerForm } from "./CreateServerForm.tsx";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
-import { HashIcon, LinkIcon, PlusIcon, SpeakerIcon } from "./Icons.tsx";
+import {
+  ExternalIcon,
+  HashIcon,
+  LinkIcon,
+  PlusIcon,
+  SpeakerIcon,
+} from "./Icons.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { requestClose } from "./modalClose.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
@@ -108,7 +121,7 @@ export function AddServerDialog({
       ) : step === "join" ? (
         <JoinServerForm
           autoFocus
-          onJoin={close}
+          onLeave={close}
           onBack={back}
           onDirty={setDirty}
         />
@@ -179,20 +192,25 @@ function useReportDirty(
   useEffect(() => () => onDirty?.(false), [onDirty]);
 }
 
+/** The code in the example under the join field. */
+const EXAMPLE_CODE = "abcd2345efgh";
+
 /**
  * "Einladungslink oder Code": takes whatever was pasted and opens the
  * invite page, which shows the server before anyone joins. The desktop app
- * and an installed PWA have no address bar, so this is their way in.
+ * and an installed PWA have no address bar, so this is their way in. An
+ * invite of another instance opens in the browser, on a click of its own.
  */
 export function JoinServerForm({
   autoFocus,
-  onJoin,
+  onLeave,
   onBack,
   onDirty,
   inline = false,
 }: {
   autoFocus?: boolean;
-  onJoin?: () => void;
+  /** The form leads to another page. */
+  onLeave?: () => void;
   onBack?: () => void;
   onDirty?: (dirty: boolean) => void;
   /** Field and button side by side, without a dialog's button row. */
@@ -203,17 +221,19 @@ export function JoinServerForm({
   const navigate = useNavigate();
   const [value, setValue] = useState("");
   useReportDirty(onDirty, value !== "");
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<InviteInputError | null>(null);
+  const { data: directory } = useDirectoryStatus();
+  const origin = ownOrigin() ?? "";
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const parsed = parseInvite(value, window.location.origin);
+    const parsed = parseInvite(value, origin);
     if ("error" in parsed) {
-      setError(inviteInputMessage(parsed.error));
+      setError(parsed);
       event.currentTarget.querySelector<HTMLInputElement>("input")?.focus();
       return;
     }
-    onJoin?.();
+    onLeave?.();
     void navigate({ to: "/invite/$code", params: { code: parsed.code } });
   };
 
@@ -230,23 +250,54 @@ export function JoinServerForm({
       value={value}
       onChange={(event) => {
         setValue(event.target.value);
-        setError(undefined);
+        setError(null);
       }}
-      error={error}
+      hint={t("join.example", {
+        link: `${origin}/invite/${EXAMPLE_CODE}`,
+        code: EXAMPLE_CODE,
+      })}
+      error={error ? inviteInputMessage(error) : undefined}
     />
+  );
+  const foreign = error?.error === "foreign" ? error.invite : null;
+  const elsewhere = (
+    <>
+      {foreign ? (
+        <Button
+          className="join-server__foreign"
+          onClick={() => openForeignInvite(foreign)}
+        >
+          {t("join.openForeign", { host: foreign.host })}
+          <ExternalIcon size={14} aria-hidden="true" />
+        </Button>
+      ) : null}
+      {directory?.enabled ? (
+        <Link
+          to="/discover"
+          onClick={onLeave}
+          className="join-server__discover"
+        >
+          {t("join.discover")}
+        </Link>
+      ) : null}
+    </>
   );
 
   if (inline) {
     return (
-      <form onSubmit={onSubmit} noValidate className="join-server-inline">
-        {field}
-        <Button type="submit">{t("join.submit")}</Button>
+      <form onSubmit={onSubmit} noValidate className="join-server">
+        <div className="join-server__inline">
+          {field}
+          <Button type="submit">{t("join.submit")}</Button>
+        </div>
+        {elsewhere}
       </form>
     );
   }
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+    <form onSubmit={onSubmit} noValidate className="join-server">
       {field}
+      {elsewhere}
       <div className="flex justify-end gap-2">
         {onBack ? (
           <GhostButton onClick={onBack}>{tc("back")}</GhostButton>

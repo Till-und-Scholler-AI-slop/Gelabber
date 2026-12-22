@@ -19,14 +19,57 @@ describe("invite input", () => {
     expect(parseInvite(`  ${code.toUpperCase()} `, origin)).toEqual({ code });
   });
 
-  it("refuses a link to another Gelabber server", () => {
+  it("refuses a link to another Gelabber server and says where it leads", () => {
     const parsed = parseInvite(`https://other.example/invite/${code}`, origin);
-    expect(parsed).toEqual({ error: "foreign" });
-    expect(inviteInputMessage("foreign")).toBe(
+    expect(parsed).toEqual({
+      error: "foreign",
+      invite: {
+        host: "other.example",
+        url: `https://other.example/invite/${code}`,
+      },
+    });
+    expect(inviteInputMessage({ error: "foreign", invite: null })).toBe(
       "Dieser Link gehört zu einem anderen Gelabber-Server.",
     );
-    expect(parseInvite(`other.example/invite/${code}`, origin)).toEqual({
+  });
+
+  it("keeps only scheme, host and code of a link to another server", () => {
+    const invite = (input: string) => {
+      const parsed = parseInvite(input, origin);
+      return "error" in parsed && parsed.error === "foreign"
+        ? parsed.invite
+        : undefined;
+    };
+    expect(
+      invite(
+        `http://gelabber.example@other.example:8080/invite/${code.toUpperCase()}/?next=x#y`,
+      ),
+    ).toEqual({
+      host: "other.example:8080",
+      url: `http://other.example:8080/invite/${code}`,
+    });
+    // A Cyrillic "е": the name that looks alike shows as what it is.
+    expect(invite(`https://gelabb\u0435r.example/invite/${code}`)?.host).toBe(
+      "xn--gelabbr-dhg.example",
+    );
+    // Cut at the end, it would pass for this instance.
+    const long = `gelabber.example.${"a".repeat(30)}.other.example`;
+    expect(invite(`https://${long}/invite/${code}`)).toEqual({
+      host: `…${"a".repeat(17)}.other.example`,
+      url: `https://${long}/invite/${code}`,
+    });
+  });
+
+  it.each([
+    `other.example/invite/${code}`,
+    "https://other.example/invite/kurz",
+    `https://other.example/s/${code}`,
+    `https://other.example/app/invite/${code}`,
+    "https://other.example/",
+  ])("does not offer to open %s", (input) => {
+    expect(parseInvite(input, origin)).toEqual({
       error: "foreign",
+      invite: null,
     });
   });
 
@@ -36,6 +79,8 @@ describe("invite input", () => {
     expect(parseInvite(`https://gelabber.example/s/${code}`, origin)).toEqual({
       error: "invalid",
     });
+    // Half an escape, as typed on the way to something else.
+    expect(parseInvite("/invite/%", origin)).toEqual({ error: "invalid" });
     // 0, o, 1, l and i never occur in a code.
     expect(parseInvite("k7xm2pqrstu0", origin)).toEqual({ error: "invalid" });
   });
@@ -66,7 +111,7 @@ describe("invite input and expiry in English", () => {
 
   it("says what is wrong and when a link runs out", () => {
     setLocale("en", { persist: false });
-    expect(inviteInputMessage("foreign")).toBe(
+    expect(inviteInputMessage({ error: "foreign", invite: null })).toBe(
       "This link belongs to another Gelabber server.",
     );
     expect(inviteExpiry(at(86_400_000), now)).toBe("expires tomorrow");
