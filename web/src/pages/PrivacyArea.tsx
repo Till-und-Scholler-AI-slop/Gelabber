@@ -1,7 +1,7 @@
 // Einstellungen → Datenschutz: who may send the account message and friend
 // requests (GEL-320) and who sees its whole profile card (GEL-102), kept in
-// the account, and the domains whose links open without asking, on this
-// device (GEL-161).
+// the account; and on this device, whether it keeps conversations (GEL-339)
+// and the domains whose links open without asking (GEL-161).
 
 import { useId } from "react";
 
@@ -18,12 +18,14 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { forgetDomain, useTrustedDomains } from "../messages/externalLinks.tsx";
+import { chooseSaving, useSavesConversations } from "../saved/preference.ts";
 import { useSettingsSection } from "./settingsSection.ts";
 
 export function PrivacyArea() {
   return (
     <>
       <RequestPrivacy />
+      <SavedConversations />
       <TrustedDomains />
     </>
   );
@@ -89,6 +91,25 @@ function RequestPrivacy() {
           {t("privacy.requests.failed")}
         </p>
       )}
+    </SettingsGroup>
+  );
+}
+
+function SavedConversations() {
+  const t = useT(settings);
+  return (
+    <SettingsGroup
+      section="saved-conversations"
+      title={t("privacy.saved.title")}
+      scope="device"
+    >
+      <Switch
+        className="settings-row"
+        label={t("privacy.saved.switch")}
+        description={t("privacy.saved.hint")}
+        checked={useSavesConversations()}
+        onChange={(event) => chooseSaving(event.target.checked)}
+      />
     </SettingsGroup>
   );
 }

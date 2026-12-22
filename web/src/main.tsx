@@ -14,6 +14,7 @@ import { ThemeController } from "./theme/ThemeController.tsx";
 import { InterfacePreferences } from "./interface/InterfacePreferences.tsx";
 import { trackInstallation } from "./pwa/install.ts";
 import { startPwa } from "./pwa/start.ts";
+import { followSavedConversations } from "./saved/sync.ts";
 import { watchLiveDucking } from "./voice/liveDucking.ts";
 import { watchSpeaking } from "./voice/speaking.ts";
 
@@ -32,6 +33,8 @@ const stopLocale = followAccountLocale();
 if (import.meta.hot) import.meta.hot.dispose(stopLocale);
 const stopStarterNames = followStarterNames(queryClient);
 if (import.meta.hot) import.meta.hot.dispose(stopStarterNames);
+const stopSaved = followSavedConversations(queryClient);
+if (import.meta.hot) import.meta.hot.dispose(stopSaved);
 
 // Kick off the session bootstrap in parallel with the first render; the
 // route guards await the same promise instead of starting a second request.

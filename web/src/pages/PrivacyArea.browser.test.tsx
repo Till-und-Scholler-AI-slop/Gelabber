@@ -1,5 +1,6 @@
 // Einstellungen → Datenschutz: who may send the account requests (GEL-320)
-// and see its whole card (GEL-102), and the trusted domains (GEL-161).
+// and see its whole card (GEL-102), whether the device saves conversations
+// (GEL-339), and the trusted domains (GEL-161).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -8,6 +9,7 @@ import { render } from "vitest-browser-react";
 import { usePrivacyBridge } from "../account/privacy.ts";
 import { useSession } from "../auth/store.ts";
 import { trustDomain, useTrustedDomains } from "../messages/externalLinks.tsx";
+import { savesConversations, useSavingChoice } from "../saved/preference.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { PrivacyArea } from "./PrivacyArea.tsx";
 
@@ -70,6 +72,22 @@ it("lists a domain as soon as it is trusted, and removes it", async () => {
   expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual([
     "zeitung.example",
   ]);
+});
+
+it("keeps the choice to save conversations on this device (GEL-339)", async () => {
+  useSavingChoice.setState({ choice: null });
+  await renderArea();
+  const saving = page.getByRole("switch", {
+    name: /^Letzte Unterhaltungen auf diesem Gerät speichern/,
+  });
+  // A browser tab saves nothing until someone asks for it.
+  await expect.element(saving).not.toBeChecked();
+  await userEvent.click(saving);
+  await expect.element(saving).toBeChecked();
+  expect(savesConversations()).toBe(true);
+  await userEvent.click(saving);
+  await expect.element(saving).not.toBeChecked();
+  expect(savesConversations()).toBe(false);
 });
 
 describe("who may send requests (GEL-320)", () => {
@@ -140,6 +158,7 @@ describe("who may send requests (GEL-320)", () => {
       .map((group) => group.firstElementChild?.textContent);
     expect(tags).toEqual([
       "Anfragen und ProfilFür dein Konto",
+      "Gespeicherte UnterhaltungenNur dieses Gerät",
       "Vertrauenswürdige DomainsNur dieses Gerät",
     ]);
   });

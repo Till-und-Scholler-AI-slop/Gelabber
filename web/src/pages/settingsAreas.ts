@@ -122,7 +122,7 @@ export const SETTINGS_SECTIONS = {
   audio: ["input", "output", "voice-processing", "diagnostics"],
   video: ["camera", "live"],
   notifications: ["messages", "reactions", "live", "servers", "lock-screen"],
-  privacy: ["requests", "trusted-domains"],
+  privacy: ["requests", "saved-conversations", "trusted-domains"],
   security: ["password", "passkeys", "two-factor", "devices", "delete-account"],
 } as const satisfies Partial<Record<SettingsArea, readonly string[]>>;
 

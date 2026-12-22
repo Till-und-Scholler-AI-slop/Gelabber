@@ -164,6 +164,12 @@ const SECTIONS: readonly Section[] = [
   },
   {
     area: "privacy",
+    section: "saved-conversations",
+    name: named(settings, "privacy.saved.title"),
+    keywords: "privacy.savedConversations",
+  },
+  {
+    area: "privacy",
     section: "trusted-domains",
     name: named(settings, "privacy.trusted.title"),
     keywords: "privacy.trustedDomains",

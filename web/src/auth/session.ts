@@ -22,7 +22,11 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { currentLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
 import type { ConsentBody } from "./consent.ts";
-import { forgetAccountHere, rememberAccountHere } from "./accountsHere.ts";
+import {
+  forgetAccountHere,
+  noteAccountInUse,
+  rememberAccountHere,
+} from "./accountsHere.ts";
 import { releaseUserScope } from "./release.ts";
 import {
   invalidateSessionRequests,
@@ -640,7 +644,15 @@ export type AccountConfirmation = ({ password: string } | { email: string }) & {
  * drafts and unsent messages here (accountsHere.ts). */
 function waitsHere(): void {
   const id = useSession.getState().user?.id;
-  if (id) rememberAccountHere(id);
+  if (!id) return;
+  rememberAccountHere(id);
+  noteAccountInUse(null);
+}
+
+/** After a switch or "Add account", refused or not: whoever the tab has now
+ * is the account in use. */
+function noteWhoIsInUse(): void {
+  noteAccountInUse(useSession.getState().user?.id ?? null);
 }
 
 /**
@@ -660,6 +672,7 @@ export async function addAccount(): Promise<void> {
     });
     loggedOutHere = true;
   } finally {
+    noteWhoIsInUse();
     finishAuthIntent(intent);
   }
 }
@@ -672,11 +685,15 @@ export async function addAccount(): Promise<void> {
  */
 export async function switchAccount(userId: string): Promise<User> {
   waitsHere();
-  const session = await signInSession<SessionResponse & { user: User }>(
-    "/auth/accounts/switch",
-    { user_id: userId },
-  );
-  return session.user;
+  try {
+    const session = await signInSession<SessionResponse & { user: User }>(
+      "/auth/accounts/switch",
+      { user_id: userId },
+    );
+    return session.user;
+  } finally {
+    noteWhoIsInUse();
+  }
 }
 
 /**
