@@ -967,10 +967,38 @@ fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
     )));
 }
 
+/// Holds all of the client's workers until it drops, so no task runs
+/// meanwhile; a failing test lets them go as well.
+struct HeldWorkers(Arc<std::sync::Barrier>);
+
+impl HeldWorkers {
+    fn hold(client: &Client) -> Self {
+        let workers = client.runtime().metrics().num_workers();
+        let (started, held) = std::sync::mpsc::channel();
+        let release = Arc::new(std::sync::Barrier::new(workers + 1));
+        for _ in 0..workers {
+            let (started, release) = (started.clone(), release.clone());
+            client.runtime().spawn(async move {
+                started.send(()).unwrap();
+                release.wait();
+            });
+        }
+        for _ in 0..workers {
+            held.recv().unwrap();
+        }
+        Self(release)
+    }
+}
+
+impl Drop for HeldWorkers {
+    fn drop(&mut self) {
+        self.0.wait();
+    }
+}
+
 /// A role write reuses its op key (`delete_role:<id>`): it is pending
 /// before its task runs, so a failure left from an earlier write is
-/// never read as its answer (GEL-452). All of the client's workers are
-/// held meanwhile, so the task cannot run before the check.
+/// never read as its answer (GEL-452).
 #[test]
 fn a_role_write_is_pending_before_its_task_runs() {
     let client = Client::new("http://127.0.0.1:9").unwrap();
@@ -980,31 +1008,21 @@ fn a_role_write_is_pending_before_its_task_runs() {
         &key,
         ApiError::network(crate::NetworkFault::Interrupted, "earlier"),
     );
-    // Lets the workers go however the test ends, so a failure fails
-    // instead of waiting for them.
-    struct Release(Arc<std::sync::Barrier>);
-    impl Drop for Release {
-        fn drop(&mut self) {
-            self.0.wait();
-        }
-    }
-    let workers = client.runtime().metrics().num_workers();
-    let (started, held) = std::sync::mpsc::channel();
-    let release = Arc::new(std::sync::Barrier::new(workers + 1));
-    for _ in 0..workers {
-        let (started, release) = (started.clone(), release.clone());
-        client.runtime().spawn(async move {
-            started.send(()).unwrap();
-            release.wait();
-        });
-    }
-    for _ in 0..workers {
-        held.recv().unwrap();
-    }
-    let release = Release(release);
+    let _held = HeldWorkers::hold(&client);
     client.delete_role(server, role);
     let state = client.with_state(|s| s.op(&key).cloned());
-    drop(release);
+    assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
+}
+
+/// A friend request is pending before its task runs: the form takes a
+/// request that is not pending for answered, and would never show the
+/// refusal that comes later (GEL-650).
+#[test]
+fn a_friend_request_is_pending_before_its_task_runs() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let _held = HeldWorkers::hold(&client);
+    client.send_friend_request(crate::api::FriendTarget::Username("jonas".into()));
+    let state = client.with_state(|s| s.op("friend_send").cloned());
     assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
 }
 
