@@ -1,6 +1,7 @@
-//! `/api/users/me/join-requests` (GEL-150): the caller's own requests to
-//! join a server, to look up and to withdraw. Independent of the directory
-//! and of the listing: a request outlives both.
+//! The caller's own requests to join a server. They are filed through the
+//! directory or an invite link ([`file`]), and looked up and withdrawn at
+//! `/api/users/me/join-requests` (GEL-150). Independent of the directory and
+//! of the listing: a request outlives both, and the link, too.
 //!
 //! A decline tells the requester ([`declined`]): the server and from when
 //! they may ask again, never who decided. A ban deletes the request instead
@@ -8,17 +9,26 @@
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::Json;
+use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sqlx::{PgConnection, Postgres, Transaction};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use super::{DECLINE_COOLDOWN_DAYS, requests};
+use super::{
+    DECLINE_COOLDOWN_DAYS, PENDING_PER_SERVER, PENDING_PER_USER, RequestState, hit_join_limit,
+    is_member, requests, validate,
+};
 use crate::auth::session::CurrentUser;
-use crate::error::ApiError;
+use crate::auth::user::User;
+use crate::auth::validate::finish;
+use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{JoinDecline, UserFrame};
 use crate::path::Id;
+use crate::servers::invite::Invite;
+use crate::servers::safety::Safety;
+use crate::servers::{self, membership};
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -29,6 +39,185 @@ pub fn router() -> axum::Router<AppState> {
             "/api/users/me/join-requests/{server_id}",
             delete(withdraw_own),
         )
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct RequestBody {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RequestAnswer {
+    pub request: RequestState,
+}
+
+/// A request to join on its way in: [`begin`] checked the message and holds
+/// the server's row, the caller's route decides whether `user` may ask there
+/// at all, and [`file`] does the rest.
+pub(crate) struct Filing<'a> {
+    pub tx: Transaction<'a, Postgres>,
+    pub user: User,
+    server_id: Uuid,
+    message: String,
+}
+
+/// Validates the message, counts the request against the `dir_join` limit
+/// and locks the server.
+pub(crate) async fn begin(
+    state: &AppState,
+    server_id: Uuid,
+    user: User,
+    body: RequestBody,
+) -> Result<Filing<'_>, ApiError> {
+    let mut errors = FieldErrors::new();
+    let message = validate::message(body.message.as_deref(), &mut errors);
+    finish(errors)?;
+    let message = message.expect("validated");
+    hit_join_limit(state, user.id)?;
+
+    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
+    // Serialises one person's requests, so concurrent ones to different
+    // servers cannot pass the per-person cap together.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('dir_join:' || $1::text, 0))")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(Filing {
+        tx,
+        user,
+        server_id,
+        message,
+    })
+}
+
+/// Files the request, through `invite` or from the directory. A pending one
+/// answers `200` unchanged, a new one `201`. One without a message, where the
+/// server requires it, is the field error `required`.
+pub(crate) async fn file(
+    state: &AppState,
+    filing: Filing<'_>,
+    invite: Option<&Invite>,
+) -> Result<Response, ApiError> {
+    let Filing {
+        mut tx,
+        user,
+        server_id,
+        message,
+    } = filing;
+    // Waits for a deletion of the account in progress, then refuses.
+    if !servers::account_alive(&mut tx, user.id).await? {
+        return Err(ApiError::NotFound);
+    }
+    if is_member(&mut tx, server_id, user.id).await? {
+        return Err(ApiError::AlreadyMember);
+    }
+    // A moderator may still accept a request filed before the word was
+    // blocked: that is their decision.
+    let safety = Safety::load(&mut *tx, server_id).await?;
+    safety.allow_join()?;
+    safety.allow_name(&user.name)?;
+
+    match state_in(&mut tx, server_id, user.id).await? {
+        Some(OwnState::Declined { retry_at }) => {
+            let left = (retry_at - Utc::now()).num_milliseconds().max(0) as u64;
+            return Err(ApiError::JoinRequestDeclined {
+                retry_after: left.div_ceil(1000),
+            });
+        }
+        Some(OwnState::Pending) => {
+            tx.commit().await?;
+            return Ok(Json(RequestAnswer {
+                request: RequestState::Pending,
+            })
+            .into_response());
+        }
+        None => {}
+    }
+
+    let (message_required, mine, theirs): (bool, i64, i64) = sqlx::query_as(
+        "SELECT s.join_message_required, \
+                (SELECT count(*) FROM server_join_requests \
+                  WHERE user_id = $2 AND status = 'pending'), \
+                (SELECT count(*) FROM server_join_requests \
+                  WHERE server_id = $1 AND status = 'pending') \
+         FROM servers s WHERE s.id = $1",
+    )
+    .bind(server_id)
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if message_required && message.is_empty() {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "message", "required",
+        )])));
+    }
+    if mine >= PENDING_PER_USER || theirs >= PENDING_PER_SERVER {
+        return Err(ApiError::JoinRequestsFull);
+    }
+
+    // Replaces a declined row whose cooldown is over.
+    sqlx::query(
+        "INSERT INTO server_join_requests \
+             (server_id, user_id, message, invite_code, invited_by) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (server_id, user_id) DO UPDATE SET \
+             message = EXCLUDED.message, invite_code = EXCLUDED.invite_code, \
+             invited_by = EXCLUDED.invited_by, status = 'pending', created_at = now(), \
+             decided_at = NULL, decided_by = NULL, announced = false",
+    )
+    .bind(server_id)
+    .bind(user.id)
+    .bind(&message)
+    .bind(invite.map(|invite| invite.code.as_str()))
+    .bind(invite.map(|invite| invite.created_by))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    info!(%server_id, user_id = %user.id, invited = invite.is_some(), "join requested");
+    requests::arrived(state, server_id).await;
+    Ok((
+        StatusCode::CREATED,
+        Json(RequestAnswer {
+            request: RequestState::Pending,
+        }),
+    )
+        .into_response())
+}
+
+/// A person's request to join one server, as it stands in their way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnState {
+    Pending,
+    /// Only while the cooldown lasts.
+    Declined {
+        retry_at: DateTime<Utc>,
+    },
+}
+
+/// `user_id`'s request to join the server; `None` when they may ask.
+pub(crate) async fn state_in(
+    conn: &mut PgConnection,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<OwnState>, ApiError> {
+    // `Some(None)`: pending.
+    let retry_at: Option<Option<DateTime<Utc>>> = sqlx::query_scalar(
+        "SELECT CASE WHEN status = 'declined' \
+                     THEN decided_at + make_interval(days => $3) END \
+         FROM server_join_requests \
+         WHERE server_id = $1 AND user_id = $2 \
+           AND (status = 'pending' OR decided_at > now() - make_interval(days => $3))",
+    )
+    .bind(server_id)
+    .bind(user_id)
+    .bind(DECLINE_COOLDOWN_DAYS)
+    .fetch_optional(conn)
+    .await?;
+    Ok(retry_at.map(|retry_at| match retry_at {
+        Some(retry_at) => OwnState::Declined { retry_at },
+        None => OwnState::Pending,
+    }))
 }
 
 /// One of the caller's requests.

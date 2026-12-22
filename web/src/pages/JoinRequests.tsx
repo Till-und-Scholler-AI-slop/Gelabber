@@ -74,6 +74,19 @@ function Ago({ at, now }: { at: string; now: number }) {
   );
 }
 
+/** The link a request came through (GEL-153). */
+function ViaInvite({ invite }: Pick<JoinRequest, "invite">) {
+  const t = useT(serverSettings);
+  if (!invite) return null;
+  return (
+    <span className="server-directory-requests__via">
+      {invite.by
+        ? t("joinRequests.viaInviteFrom", { name: invite.by.name })
+        : t("joinRequests.viaInvite")}
+    </span>
+  );
+}
+
 function OpenRequests({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const tc = useT(common);
@@ -171,6 +184,7 @@ function OpenRequests({ server }: { server: ServerDetail }) {
                         <Ago at={request.created_at} now={now} />
                       </span>
                     </span>
+                    <ViaInvite invite={request.invite} />
                     {request.message ? (
                       <span className="server-directory-requests__message">
                         {request.message}

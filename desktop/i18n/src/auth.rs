@@ -274,6 +274,13 @@ crate::strings! {
     invite_load_failed = "Einladung konnte nicht geladen werden" | "The invite couldn’t be loaded";
     /// Without a session (GEL-123).
     invite_create_account = "Konto anlegen und beitreten" | "Create account to join";
+    invite_create_account_to_request = "Konto anlegen und Beitritt anfragen"
+        | "Create account to request to join";
+    /// Where a link leads to a request to join (GEL-153).
+    invite_needs_approval = "Neue Mitglieder brauchen eine Freigabe. Frag deshalb an, ob du beitreten darfst."
+        | "New members need approval, so ask whether you may join.";
+    invite_requested = "Deine Anfrage wartet auf eine Antwort."
+        | "Your request is waiting for an answer.";
     invite_sign_in = "Anmelden" | "Sign in";
     invite_dead_signed_out = "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht."
         | "This invite link is wrong, expired or used up.";

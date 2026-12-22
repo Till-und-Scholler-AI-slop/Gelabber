@@ -2,7 +2,7 @@
 
 import type { ProfileCard } from "../auth/types.ts";
 import type { Measure } from "../components/measure.ts";
-import type { JoinMode } from "../discover/types.ts";
+import type { JoinMode, Listing } from "../discover/types.ts";
 
 export type Permission =
   | "administrator"
@@ -86,6 +86,14 @@ export type Server = {
   /** The caller joined and has not closed "Rollen wählen" yet (GEL-163).
    * Absent from a v0.29 server: nothing to choose (remove in v0.31). */
   role_choice?: boolean;
+  /** New members need approval (GEL-153), except through a link that admits
+   * directly. Absent from a v0.29 server, which has no such setting
+   * (remove in v0.31). */
+  join_approval?: boolean;
+  /** What a request to join is asked (GEL-150), `null` for nothing, and
+   * whether it needs a message. Absent likewise (remove in v0.31). */
+  join_request_prompt?: string | null;
+  join_message_required?: boolean;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -295,6 +303,10 @@ export type Invite = {
   /** The custom roles on the link (GEL-127), by position. Absent from a
    * v0.29 server: none (remove in v0.31). */
   role_ids?: string[];
+  /** Its creator may let people in (GEL-153): the link does so even while
+   * the server asks for approval. Absent from a v0.29 server (remove in
+   * v0.31). */
+  admits_directly?: boolean;
 };
 
 export type InvitePreview = {
@@ -310,7 +322,17 @@ export type InvitePreview = {
   expires_at: string | null;
   /** The caller is already in this server. */
   member: boolean;
+  /** The link leads to a request to join (GEL-153); `null` where it lets
+   * the caller in. Absent from a v0.29 server (remove in v0.31). */
+  approval?: InviteApproval | null;
 };
+
+/** What a request to join has to say, and the caller's own request while it
+ * stands in the way of a new one. */
+export type InviteApproval = Pick<
+  Listing,
+  "request_prompt" | "message_required" | "request" | "retry_at"
+>;
 
 /** What an invite tells without a session (GEL-123). */
 export type PublicInvitePreview = {
@@ -323,6 +345,9 @@ export type PublicInvitePreview = {
     member_count: number;
   };
   expires_at: string | null;
+  /** The link leads to a request to join (GEL-153). Absent from a v0.29
+   * server (remove in v0.31). */
+  needs_approval?: boolean;
 };
 
 export type CreateChannelInput = {
@@ -396,6 +421,11 @@ export type UpdateServerInput = {
   system_channel_id?: string;
   /** The text of `welcome`; empty for none. */
   welcome_text?: string;
+  /** These three are the owner's alone (GEL-153). */
+  join_approval?: boolean;
+  /** Empty for none. */
+  join_request_prompt?: string;
+  join_message_required?: boolean;
 };
 
 export type CreateInviteInput = {

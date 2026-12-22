@@ -2136,6 +2136,16 @@ fn directory_listings_settings_requests_and_reports() {
     let read: Vec<JoinRequest> = serde_json::from_value(queue.clone()).unwrap();
     assert_eq!(read[0].name, "Kai");
     assert_eq!(serde_json::to_value(&read).unwrap(), queue);
+    // Through an invite link (GEL-153), also one whose maker is gone.
+    for by in [
+        json!({"id": "00000000-0000-0000-0000-000000000004", "name": "Mia"}),
+        json!(null),
+    ] {
+        let mut queue = queue.clone();
+        queue[0]["invite"] = json!({"code": "abc", "by": by});
+        let read: Vec<JoinRequest> = serde_json::from_value(queue.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), queue);
+    }
 
     // Reports: `details` only when given.
     assert_eq!(

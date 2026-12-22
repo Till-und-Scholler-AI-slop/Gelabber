@@ -513,13 +513,27 @@ fn request_row(
         beside
     };
     // A request that came in since the section opened is clamped to it.
+    let via = request.invite.as_ref().map(|invite| match &invite.by {
+        Some(by) => texts::join_requests_via_invite_from(&by.name),
+        None => texts::join_requests_via_invite().to_owned(),
+    });
     let when = format_from_now(request.created_at.min(now), now);
+    let muted = text::UI.weight(400.0);
     let name = Block::single(ui, &request.name, text::UI, c.text);
-    let when = Block::single(ui, &format!(" · {when}"), text::UI.weight(400.0), c.muted);
+    let when = Block::single(ui, &format!(" · {when}"), muted, c.muted);
+    let source = via
+        .as_ref()
+        .map(|via| Block::wrapped(ui, via, muted, c.muted, text_w));
     let message = (!request.message.is_empty())
         .then(|| Block::wrapped(ui, &request.message, text::BODY, c.muted, text_w));
     let name_h = layout_unit(name.height());
-    let text_h = name_h + message.as_ref().map_or(0.0, |m| 2.0 + m.height());
+    let below_name = [&source, &message];
+    let text_h = name_h
+        + below_name
+            .iter()
+            .filter_map(|block| block.as_ref())
+            .map(|block| 2.0 + block.height())
+            .sum::<f32>();
     let person_h = (8.0 + text_h.max(AVATAR) + 8.0).max(56.0);
     let person = Rect::from_min_size(top, vec2(AVATAR + GAP + text_w, person_h));
     let mid = person.center().y;
@@ -547,8 +561,9 @@ fn request_row(
         let id = Id::unique(("join-request-person", user));
         let response = ui.interact(person, id, Sense::click());
         response.widget_info(|| {
-            let label = format!("{} {}", request.name, request.message);
-            egui::WidgetInfo::labeled(egui::Role::Button, true, label.trim_end())
+            let parts = [Some(&request.name), via.as_ref(), Some(&request.message)];
+            let label: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
+            egui::WidgetInfo::labeled(egui::Role::Button, true, label.join(" ").trim_end())
         });
         let shown = person.shrink2(vec2(0.0, 4.0)).expand2(vec2(4.0, 0.0));
         if response.hovered() {
@@ -574,8 +589,10 @@ fn request_row(
         .with_clip_rect(person.intersect(ui.clip_rect()));
     name.paint(&line, pos2(x, y));
     when.paint(&line, pos2(x + name.width(), y));
-    if let Some(message) = &message {
-        message.paint(ui.painter(), pos2(x, y + name_h + 2.0));
+    let mut line_top = y + name_h + 2.0;
+    for block in below_name.into_iter().flatten() {
+        block.paint(ui.painter(), pos2(x, line_top));
+        line_top += block.height() + 2.0;
     }
     for ((button, action), place) in buttons.into_iter().zip(places) {
         let response = ui.put(place, button.width(place.width()));

@@ -98,6 +98,8 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "audit", id] as const,
   template: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "template", id] as const,
+  invitePreviews: (userId: string, generation: number) =>
+    ["user", userId, generation, "invite"] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -862,6 +864,12 @@ export function useUpdateServer(serverId: string) {
           next.afk_timeout_s = patch.afk_timeout_s;
         if (patch.system_channel_id !== undefined)
           next.system_channel_id = patch.system_channel_id || null;
+        if (patch.join_approval !== undefined)
+          next.join_approval = patch.join_approval;
+        if (patch.join_request_prompt !== undefined)
+          next.join_request_prompt = patch.join_request_prompt.trim() || null;
+        if (patch.join_message_required !== undefined)
+          next.join_message_required = patch.join_message_required;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")
@@ -2182,11 +2190,18 @@ export function useJoinInvite() {
         (current) => (current ? { ...current, member: true } : current),
       );
     },
-    // Joined although the answer was rejected: the list shows it.
-    onError: (error, _code, stamp) => {
-      if (stampHolds(stamp) && isMalformedAnswer(error))
+    onError: (error, code, stamp) => {
+      if (!stampHolds(stamp)) return;
+      // Joined although the answer was rejected: the list shows it.
+      if (isMalformedAnswer(error))
         void client.invalidateQueries({
           queryKey: serverKeys.list(stamp.userId, stamp.generation),
+        });
+      // The link leads to a request by now (GEL-153): the preview says what
+      // to ask.
+      if (error instanceof ApiError && error.code === "join_request_required")
+        void client.invalidateQueries({
+          queryKey: serverKeys.invite(stamp.userId, stamp.generation, code),
         });
     },
   });

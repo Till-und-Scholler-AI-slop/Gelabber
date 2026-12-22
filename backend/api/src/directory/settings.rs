@@ -44,6 +44,8 @@ pub struct ListingSettings {
     pub language: Option<String>,
     /// One of [`topics::TOPICS`] (GEL-168), `null` until one was picked.
     pub topic: Option<String>,
+    /// The listing's own choice, which counts only while the server asks for
+    /// no approval (`servers.join_approval`, GEL-153).
     pub join_mode: String,
     /// The server's tag (GEL-98). It stays stored while the server is not
     /// listed or delisted; only the owner reads it then.
@@ -66,7 +68,7 @@ pub struct ListingSettings {
 impl ListingSettings {
     /// How strangers get in through the directory, `None` while the listing
     /// does not show; [`super::shown_join_mode`] of a server that is not
-    /// blocked.
+    /// blocked and asks for no approval.
     fn shown_join_mode(&self) -> Option<&str> {
         (self.listed && !self.delisted).then_some(self.join_mode.as_str())
     }
@@ -201,7 +203,7 @@ async fn save(
     let prompt = body
         .request_prompt
         .as_deref()
-        .map(|raw| validate::request_prompt(raw, &mut errors));
+        .map(|raw| validate::request_prompt("request_prompt", raw, &mut errors));
     finish(errors)?;
     let (tag, tag_emoji) = tag.flatten().unzip();
     let (description, language, join_mode) = (
@@ -292,8 +294,11 @@ async fn save(
     )
     .await?;
     tx.commit().await?;
-    // What of it the server detail carries.
+    // The server's own fields and what of the listing the server detail
+    // carries; the rest is the directory's.
     if settings.description != old.description
+        || settings.request_prompt != old.request_prompt
+        || settings.message_required != old.message_required
         || settings.shown_join_mode() != old.shown_join_mode()
     {
         access::publish_changed(&state, server_id).await;

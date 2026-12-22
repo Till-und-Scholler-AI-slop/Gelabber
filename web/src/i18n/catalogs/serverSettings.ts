@@ -267,6 +267,12 @@ export const serverSettings = defineCatalog(
     "invites.revoke": "Widerrufen",
     "invites.revoked": "Link widerrufen.",
     "invites.createdBy": "{name} · erstellt am {date}",
+    // New members need approval (GEL-153): the setting, and the links that
+    // let people in all the same.
+    "approval.label": "Neue Mitglieder brauchen eine Freigabe",
+    "approval.hint":
+      "Wer einen Link öffnet, fragt den Beitritt erst an. Nur Links von dir und von Mitgliedern, die Mitglieder moderieren dürfen, lassen direkt beitreten.",
+    "approval.admitsDirectly": "Direkter Beitritt",
 
     // Vorlagen: the server's structure as a link (GEL-142).
     "section.template": "Vorlagen",
@@ -541,6 +547,7 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Beschreibung",
     "audit.field.language": "Sprache",
     "audit.field.topic": "Thema",
+    "audit.field.joinApproval": "Neue Mitglieder brauchen eine Freigabe",
     "audit.field.joinMode": "Beitritt",
     "audit.field.requestPrompt": "Frage an Anfragende",
     "audit.field.messageRequired": "Nachricht erforderlich",
@@ -596,6 +603,8 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "Auf Anfrage",
     "directory.joinRequestHint":
       "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an.",
+    "directory.joinApproval":
+      "Auf Anfrage, weil neue Mitglieder eine Freigabe brauchen. Das stellst du unter Einladungen ein.",
     "directory.prompt": "Frage an Anfragende",
     "directory.promptHint":
       "Steht in der Anfrage über dem Textfeld, höchstens 200 Zeichen.",
@@ -616,6 +625,8 @@ export const serverSettings = defineCatalog(
     "joinRequests.loading": "Lade Anfragen…",
     "joinRequests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
     "joinRequests.empty": "Keine offenen Anfragen.",
+    "joinRequests.viaInviteFrom": "über Einladung von {name}",
+    "joinRequests.viaInvite": "über eine Einladung",
     "joinRequests.accept": "Annehmen",
     "joinRequests.decline": "Ablehnen",
     "joinRequests.ban": "Sperren",
@@ -940,6 +951,10 @@ export const serverSettings = defineCatalog(
     "invites.revoke": "Revoke",
     "invites.revoked": "Link revoked.",
     "invites.createdBy": "{name} · created on {date}",
+    "approval.label": "New members need approval",
+    "approval.hint":
+      "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.",
+    "approval.admitsDirectly": "Joins directly",
 
     "section.template": "Templates",
     "template.hint":
@@ -1181,6 +1196,7 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Description",
     "audit.field.language": "Language",
     "audit.field.topic": "Topic",
+    "audit.field.joinApproval": "New members need approval",
     "audit.field.joinMode": "Joining",
     "audit.field.requestPrompt": "Question for requesters",
     "audit.field.messageRequired": "Message required",
@@ -1234,6 +1250,8 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "On request",
     "directory.joinRequestHint":
       "You or anyone who may moderate members accepts requests.",
+    "directory.joinApproval":
+      "On request, because new members need approval. You set that under Invites.",
     "directory.prompt": "Question for requesters",
     "directory.promptHint":
       "Shown above the text field of the request, up to 200 characters.",
@@ -1253,6 +1271,8 @@ export const serverSettings = defineCatalog(
     "joinRequests.loading": "Loading requests…",
     "joinRequests.loadFailed": "The requests couldn’t be loaded.",
     "joinRequests.empty": "No open requests.",
+    "joinRequests.viaInviteFrom": "via invite from {name}",
+    "joinRequests.viaInvite": "via an invite",
     "joinRequests.accept": "Accept",
     "joinRequests.decline": "Decline",
     "joinRequests.ban": "Ban",

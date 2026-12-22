@@ -161,12 +161,6 @@
   justify-content: center;
   margin-top: var(--lr-space-5);
 }
-.discover-request-lead,
-.discover-request-note {
-  font-size: 14px;
-  color: var(--lr-muted);
-  overflow-wrap: anywhere;
-}
 
 /* Phones have the top bar with the drawer button instead. */
 @container app (max-width: 800px) {

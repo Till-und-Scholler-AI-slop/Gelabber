@@ -1,0 +1,10 @@
+.request-join-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.request-join-form > p {
+  font-size: 14px;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}

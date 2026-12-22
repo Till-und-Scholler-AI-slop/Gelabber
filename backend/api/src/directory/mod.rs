@@ -15,7 +15,10 @@
 //! members holding `moderate_members` answer requests ([`requests`]); the
 //! requester looks theirs up and withdraws them ([`own`]). The server may ask
 //! them a question and require a message (`servers.join_request_prompt`,
-//! `servers.join_message_required`, GEL-150).
+//! `servers.join_message_required`, GEL-150). A server that asks for approval
+//! of new members (`servers.join_approval`, GEL-153) takes only requests here,
+//! whatever its listing says; invite links lead to the same queue then, also
+//! while the directory is off ([`own::file`]).
 //!
 //! A listed server may have a tag its members wear ([`tags`]).
 //!
@@ -35,7 +38,7 @@ use std::collections::HashMap;
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::{Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -55,6 +58,7 @@ use crate::servers::{self, membership};
 use crate::state::AppState;
 
 use self::languages::LANGUAGES;
+use self::own::RequestBody;
 use self::topics::TOPICS;
 use self::validate::{JoinMode, OFFSET_MAX, PAGE};
 
@@ -99,6 +103,14 @@ macro_rules! visible_listing_where {
             " AND NOT EXISTS (SELECT 1 FROM server_bans b \
                                WHERE b.server_id = s.id AND b.user_id = $1)"
         )
+    };
+}
+
+/// SQL: how one joins the listed server `s` with listing `l`: by request
+/// while the server asks for approval, else as the listing says.
+macro_rules! join_mode {
+    () => {
+        "CASE WHEN s.join_approval THEN 'request' ELSE l.join_mode END AS join_mode"
     };
 }
 
@@ -257,8 +269,9 @@ macro_rules! visible_listings {
     () => {
         concat!(
             "SELECT s.id AS server_id, s.name, s.icon_url, s.description, l.language, l.topic, \
-                (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, \
-                l.join_mode, s.join_request_prompt AS request_prompt, \
+                (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, ",
+            join_mode!(),
+            ", s.join_request_prompt AS request_prompt, \
                 s.join_message_required AS message_required, \
                 EXISTS (SELECT 1 FROM server_members m \
                          WHERE m.server_id = s.id AND m.user_id = $1) AS member, \
@@ -373,7 +386,6 @@ pub struct VisibleListing {
     pub tag: Option<String>,
     pub tag_emoji: Option<String>,
     pub request_prompt: Option<String>,
-    pub message_required: bool,
 }
 
 impl VisibleListing {
@@ -407,7 +419,9 @@ pub(crate) async fn shown_join_mode(
         return Ok(None);
     }
     let mode: Option<String> = sqlx::query_scalar(concat!(
-        "SELECT l.join_mode FROM server_listings l JOIN servers s ON s.id = l.server_id \
+        "SELECT ",
+        join_mode!(),
+        " FROM server_listings l JOIN servers s ON s.id = l.server_id \
          WHERE l.server_id = $1 AND ",
         crate::listing_shown!()
     ))
@@ -425,9 +439,9 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
     user_id: Uuid,
 ) -> Result<Option<VisibleListing>, ApiError> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.name, s.icon_url, s.banner_url, s.description, l.language, l.topic, \
-                l.join_mode, l.tag, l.tag_emoji, s.join_request_prompt AS request_prompt, \
-                s.join_message_required AS message_required \
+        "SELECT s.name, s.icon_url, s.banner_url, s.description, l.language, l.topic, ",
+        join_mode!(),
+        ", l.tag, l.tag_emoji, s.join_request_prompt AS request_prompt \
          FROM server_listings l JOIN servers s ON s.id = l.server_id \
          WHERE l.server_id = $2 AND ",
         visible_listing_where!()
@@ -469,7 +483,7 @@ pub async fn report_snapshot(
 }
 
 /// The `dir_join` bucket: joins and requests to join per account and hour.
-fn hit_join_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+pub(crate) fn hit_join_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
     const BUCKET: &str = "dir_join";
     state
         .limiter
@@ -480,7 +494,7 @@ fn hit_join_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
         })
 }
 
-async fn is_member(
+pub(crate) async fn is_member(
     conn: &mut sqlx::PgConnection,
     server_id: Uuid,
     user_id: Uuid,
@@ -542,21 +556,8 @@ async fn join(
     Ok(Json(member.into()))
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct RequestBody {
-    #[serde(default)]
-    message: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RequestAnswer {
-    pub request: RequestState,
-}
-
 /// `POST /api/directory/listings/{id}/request`: asks to join a listed
-/// server. A pending request answers `200` unchanged, a new one `201`. One
-/// without a message, where the server requires it, is the field error
-/// `required`.
+/// server ([`own::file`]).
 async fn request(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -564,105 +565,11 @@ async fn request(
     Body(body): Body<RequestBody>,
 ) -> Result<Response, ApiError> {
     require_enabled(&state)?;
-    let mut errors = FieldErrors::new();
-    let message = validate::message(body.message.as_deref(), &mut errors);
-    finish(errors)?;
-    let message = message.expect("validated");
-    hit_join_limit(&state, user.id)?;
-
-    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
-    // Serialises one person's requests, so concurrent ones to different
-    // servers cannot pass the per-person cap together.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('dir_join:' || $1::text, 0))")
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
-    let listing = visible_listing(&mut *tx, server_id, user.id)
+    let mut filing = own::begin(&state, server_id, user, body).await?;
+    visible_listing(&mut *filing.tx, server_id, filing.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    // Waits for a deletion of the account in progress, then refuses.
-    if !servers::account_alive(&mut tx, user.id).await? {
-        return Err(ApiError::NotFound);
-    }
-    if is_member(&mut tx, server_id, user.id).await? {
-        return Err(ApiError::AlreadyMember);
-    }
-    // A moderator may still accept a request filed before the word was
-    // blocked: that is their decision.
-    let safety = Safety::load(&mut *tx, server_id).await?;
-    safety.allow_join()?;
-    safety.allow_name(&user.name)?;
-
-    // The existing row: whether it is pending, and for a declined one the
-    // seconds left of its cooldown (0 once it is over).
-    let existing: Option<(bool, i64)> = sqlx::query_as(
-        "SELECT status = 'pending', \
-                GREATEST(0, CEIL(EXTRACT(EPOCH FROM \
-                    COALESCE(decided_at, now()) + make_interval(days => $3) - now())))::bigint \
-         FROM server_join_requests WHERE server_id = $1 AND user_id = $2",
-    )
-    .bind(server_id)
-    .bind(user.id)
-    .bind(DECLINE_COOLDOWN_DAYS)
-    .fetch_optional(&mut *tx)
-    .await?;
-    match existing {
-        Some((false, left)) if left > 0 => {
-            return Err(ApiError::JoinRequestDeclined {
-                retry_after: left as u64,
-            });
-        }
-        Some((true, _)) => {
-            tx.commit().await?;
-            return Ok(Json(RequestAnswer {
-                request: RequestState::Pending,
-            })
-            .into_response());
-        }
-        _ => {}
-    }
-    if listing.message_required && message.is_empty() {
-        let mut errors = FieldErrors::new();
-        errors.insert("message", "required");
-        finish(errors)?;
-    }
-
-    let (mine, theirs): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM server_join_requests \
-                  WHERE user_id = $2 AND status = 'pending'), \
-                (SELECT count(*) FROM server_join_requests \
-                  WHERE server_id = $1 AND status = 'pending')",
-    )
-    .bind(server_id)
-    .bind(user.id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if mine >= PENDING_PER_USER || theirs >= PENDING_PER_SERVER {
-        return Err(ApiError::JoinRequestsFull);
-    }
-
-    // Replaces a declined row whose cooldown is over.
-    sqlx::query(
-        "INSERT INTO server_join_requests (server_id, user_id, message) VALUES ($1, $2, $3) \
-         ON CONFLICT (server_id, user_id) DO UPDATE SET \
-             message = EXCLUDED.message, status = 'pending', created_at = now(), \
-             decided_at = NULL, decided_by = NULL, announced = false",
-    )
-    .bind(server_id)
-    .bind(user.id)
-    .bind(&message)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    info!(server_id = %server_id, user_id = %user.id, "join requested");
-    requests::arrived(&state, server_id).await;
-    Ok((
-        StatusCode::CREATED,
-        Json(RequestAnswer {
-            request: RequestState::Pending,
-        }),
-    )
-        .into_response())
+    own::file(&state, filing, None).await
 }
 
 /// `DELETE /api/directory/listings/{id}/request`: [`own::withdraw`] for a

@@ -71,7 +71,7 @@ afterEach(() => {
   remote.api.mockReset();
 });
 
-const show = () =>
+const show = (server: Partial<ServerDetail> = {}) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ListingSettingsPanel
@@ -82,6 +82,7 @@ const show = () =>
             icon_url: null,
             role: "owner",
             members: [],
+            ...server,
           } as unknown as ServerDetail
         }
         languages={[{ code: "de", name: "Deutsch", listings: 1 }]}
@@ -234,4 +235,23 @@ it("saves the question and the required message of a server that takes requests 
       message_required: true,
     }),
   ]);
+});
+
+it("takes requests only while new members need approval, and keeps its own choice (GEL-153)", async () => {
+  await show({ join_approval: true, join_request_prompt: "Wer bist du?" });
+  await expect
+    .element(page.getByText(/Das stellst du unter Einladungen ein/))
+    .toBeVisible();
+  expect(page.getByRole("radio").elements()).toEqual([]);
+  expect(
+    page.getByRole("textbox", { name: "Frage an Anfragende" }).query(),
+  ).toBeNull();
+  await userEvent.fill(
+    page.getByRole("textbox", { name: "Beschreibung" }),
+    "Jeden Samstag.",
+  );
+  await userEvent.click(save());
+  await expect.poll(() => sent().length).toBe(1);
+  expect(sent()[0]).toMatchObject({ join_mode: "open" });
+  expect(sent()[0]).not.toHaveProperty("request_prompt");
 });
