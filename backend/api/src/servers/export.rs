@@ -17,6 +17,7 @@ use super::template::{self, Template};
 use super::welcome::{self, Welcome};
 use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
+use crate::messages::tokens::{self, Token};
 
 /// One `servers/{id}.json` of the archive.
 #[derive(Debug, Serialize)]
@@ -81,6 +82,14 @@ struct OwnedChannel {
     send_role_ids: Vec<Uuid>,
     user_limit: Option<i16>,
     audio_quality: AudioQuality,
+    /// Whom it mentions stands as "@…".
+    topic: Option<String>,
+}
+
+fn without_members(topic: &str) -> String {
+    tokens::replace(topic, |token| {
+        matches!(token, Token::User(_)).then(|| "@…".to_owned())
+    })
 }
 
 impl From<Channel> for OwnedChannel {
@@ -98,6 +107,7 @@ impl From<Channel> for OwnedChannel {
             send_role_ids: channel.send_role_ids,
             user_limit: channel.user_limit,
             audio_quality: channel.audio_quality,
+            topic: channel.topic.as_deref().map(without_members),
         }
     }
 }

@@ -203,6 +203,7 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       name: input.name,
       kind: input.kind,
       category_id: input.category_id ?? "",
+      ...(input.topic ? { topic: input.topic } : {}),
       ...accessFields(input),
     },
   }).then(wholeChannel);
@@ -224,6 +225,7 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.audio_quality !== undefined
         ? { audio_quality: patch.audio_quality }
         : {}),
+      ...(patch.topic !== undefined ? { topic: patch.topic } : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);

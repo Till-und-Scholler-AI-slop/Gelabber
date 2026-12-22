@@ -16,6 +16,7 @@ use super::content::ContentAction;
 use super::pane;
 use super::pins::{self, PinsAction, PinsInput, PinsState};
 use super::row::RowAction;
+use super::topic::{self, Topic};
 use super::{header, search, time};
 use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle, UI, line as one_line};
@@ -105,10 +106,18 @@ pub fn show(
     state: &mut DetailsState,
     input: &PinsInput,
     call: &Call,
+    topic: Option<&Topic>,
 ) -> Option<DetailsAction> {
     let c = Theme::of(ui.ctx()).c;
     ui.painter().rect_filled(rect, 0.0, c.bg);
-    let (bottom, closed) = bar(ui, rect, state, input.channel);
+    let (mut bottom, closed) = bar(ui, rect, state, input.channel);
+    let mut asked = closed.map(DetailsAction::Pins);
+    if let Some(topic) = topic {
+        let under = rect.with_min_y(bottom + 1.0);
+        let (end, action) = topic::details(ui, under, topic);
+        let action = action.map(|a| DetailsAction::Row(RowAction::Content(topic.channel, a)));
+        (bottom, asked) = (end, asked.or(action));
+    }
     let body = Rect::from_min_max(
         pos2(rect.left() + 12.0, bottom + 6.0),
         pos2(rect.right() - 12.0, rect.bottom()),
@@ -119,11 +128,11 @@ pub fn show(
         Tab::Links => SharedKind::Links,
         Tab::Pins => {
             let action = pins::list(ui, body, &mut state.pins, input);
-            return closed.or(action).map(DetailsAction::Pins);
+            return asked.or(action.map(DetailsAction::Pins));
         }
     };
     let action = list(ui, body, state, kind, input, call);
-    closed.map(DetailsAction::Pins).or(action)
+    asked.or(action)
 }
 
 /// The tabs, and "Zurück zum Chat" at their right, or under them where it

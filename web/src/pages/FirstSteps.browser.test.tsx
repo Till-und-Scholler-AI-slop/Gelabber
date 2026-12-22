@@ -49,7 +49,7 @@ const NEW: ServerDetail = {
   joins_pause: null,
   categories: [],
   channels: [channel("allgemein", moment(3)), channel("Wohnzimmer", moment(5))],
-  members: [{ user_id: "u1" } as Member],
+  members: [{ user_id: "u1", name: "Ada" } as Member],
   roles: [],
   emoji: [],
 };
@@ -58,7 +58,7 @@ const DONE: ServerDetail = {
   icon_url: "/api/server-icons/1",
   welcome: { text: "Hallo", updated_at: created_at },
   channels: [...NEW.channels, channel("spiele", moment(5000))],
-  members: [...NEW.members, { user_id: "u2" } as Member],
+  members: [...NEW.members, { user_id: "u2", name: "Bea" } as Member],
 };
 
 beforeEach(() => {

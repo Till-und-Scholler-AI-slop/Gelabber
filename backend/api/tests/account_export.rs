@@ -1044,6 +1044,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             "limited": true,
             "role_ids": [role],
             "member_ids": [bob.user_id()],
+            "topic": format!("Nur **intern**, <@&{role}> fragt <@{}>", bob.user_id()),
         }),
     )
     .await;
@@ -1161,6 +1162,11 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(leitung["limited"], true);
     assert_eq!(leitung["role_ids"], json!([role]));
     assert_eq!(leitung["single_members"], 1);
+    // Whom a topic mentions is about another member (GEL-186).
+    assert_eq!(
+        leitung["topic"],
+        format!("Nur **intern**, <@&{role}> fragt @…")
+    );
 
     let text = server.to_string();
     for private in ["bob@example.com", "Bobby", bob.user_id()] {

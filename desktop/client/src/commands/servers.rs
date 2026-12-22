@@ -355,11 +355,12 @@ impl Client {
         kind: ChannelKind,
         category: Option<Uuid>,
         lists: ChannelLists,
+        topic: Option<String>,
     ) {
         let http = self.http().clone();
         let name = name.to_owned();
         self.server_change("create_channel", server, async move {
-            http.create_channel(server, &name, kind, category, &lists)
+            http.create_channel(server, &name, kind, category, &lists, topic.as_deref())
                 .await
         });
     }

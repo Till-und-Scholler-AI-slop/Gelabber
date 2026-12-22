@@ -1277,6 +1277,12 @@ pub fn same_reaction(a: &str, b: &str) -> bool {
 }
 
 impl ServerDetail {
+    /// Whether the server keeps channel topics (GEL-186); a v0.30 one would
+    /// drop what a dialog sends (remove in v0.32).
+    pub fn knows_topics(&self) -> bool {
+        self.channels.iter().all(|c| c.topic.is_some())
+    }
+
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
@@ -1799,6 +1805,15 @@ pub struct Channel {
     /// Standard in a text channel.
     #[serde(default)]
     pub audio_quality: AudioQuality,
+    /// What it is for, written like a message (GEL-186); `Some(None)` for
+    /// none. `None` from a v0.30 server, which keeps no topics (remove in
+    /// v0.32).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub topic: Option<Option<String>>,
 }
 
 impl Channel {
@@ -2300,6 +2315,9 @@ pub struct ChannelPatch {
     pub user_limit: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_quality: Option<AudioQuality>,
+    /// `Some("")` for none (GEL-186).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
 }
 
 /// A channel's two lists as create and update take them: who sees it

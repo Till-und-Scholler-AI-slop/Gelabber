@@ -158,6 +158,7 @@ impl StarterLayout {
                             category: Some(category),
                             user_limit: None,
                             audio_quality: AudioQuality::default(),
+                            topic: None,
                             access: Access::default(),
                         }
                     })

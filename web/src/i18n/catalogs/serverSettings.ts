@@ -301,9 +301,9 @@ export const serverSettings = defineCatalog(
     "template.sync": "Abgleichen",
     "template.syncTitle": "Vorlagenlink abgleichen",
     "template.contents":
-      "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier.",
+      "Im Link stehen Kategorien, Kanäle mit ihren Themen und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier.",
     "template.limited":
-      "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:",
+      "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:",
     "template.saving": "Speichern…",
     "template.created": "Vorlagenlink erstellt.",
     "template.synced": "Vorlagenlink abgeglichen.",
@@ -997,9 +997,9 @@ export const serverSettings = defineCatalog(
     "template.sync": "Sync",
     "template.syncTitle": "Sync template link",
     "template.contents":
-      "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.",
+      "The link holds categories, channels with their topics and roles with their permissions. Messages, members, invites, emoji and pictures stay here.",
     "template.limited":
-      "Whoever has the link also sees the names of these limited channels and categories:",
+      "Whoever has the link also sees the names and topics of these limited channels and categories:",
     "template.saving": "Saving…",
     "template.created": "Template link created.",
     "template.synced": "Template link synced.",

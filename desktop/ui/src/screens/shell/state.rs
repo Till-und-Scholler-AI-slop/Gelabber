@@ -267,6 +267,7 @@ pub enum Dialog {
         access: Box<ChannelAccess>,
         /// An edited voice channel's settings (GEL-158).
         voice_edit: Option<Box<VoiceEdit>>,
+        topic: Box<TopicEdit>,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,
@@ -374,6 +375,14 @@ pub struct VoiceEdit {
     pub value: VoiceSettings,
     pub initial: VoiceSettings,
     pub error: bool,
+}
+
+/// The topic field of the channel dialog (GEL-186).
+#[derive(Default)]
+pub struct TopicEdit {
+    pub text: crate::screens::chat::message_text::MessageText,
+    /// The topic it opened with, "" for none.
+    pub saved: String,
 }
 
 /// A channel's newest messages for the overview's "Verpasst" card.

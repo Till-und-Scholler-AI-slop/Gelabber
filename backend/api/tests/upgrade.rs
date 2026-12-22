@@ -979,6 +979,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // has what a voice channel starts with.
     assert_eq!(voice["user_limit"], 8, "{voice}");
     assert_eq!(voice["audio_quality"], "music", "{voice}");
+    assert!(voice["topic"].is_null(), "{voice}");
     // Nobody renamed it: each reader sees its name in their own language.
     assert_eq!(voice["starter_key"], "living_room", "{voice}");
     let afk = find(channels, "id", AFK);

@@ -835,6 +835,119 @@ async fn invites_name_their_creator_even_after_they_left(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
+/// The topic (GEL-186): written with `manage_channels` by a message's rules
+/// when a channel is made or changed, read by every member with the detail,
+/// announced to open clients, and logged without its content.
+#[sqlx::test]
+async fn a_channel_topic_reaches_every_member(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    let res = owner
+        .register("owner@example.com", "test-pass-123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = Client::with_state(state.clone());
+    member.bootstrap().await;
+    let res = member
+        .register("member@example.com", "test-pass-123", "Bob")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let channels = format!("/api/servers/{id}/channels");
+    let topic = |text: &str| Some(json!({ "topic": text }));
+
+    // The first channels have none, and neither has one made without it.
+    assert_eq!(server["channels"][0]["topic"], Value::Null, "{server}");
+    for body in [
+        json!({ "name": "ohne" }),
+        json!({ "name": "leer", "topic": " \n" }),
+    ] {
+        let res = owner.send(Method::POST, &channels, Some(body)).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        assert_eq!(res.body["topic"], Value::Null, "{}", res.body);
+    }
+    for kind in ["text", "voice"] {
+        let body = json!({ "name": "Plan", "kind": kind, "topic": " Was *ansteht*\r\nund wann\n" });
+        let res = owner.send(Method::POST, &channels, Some(body)).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        assert_eq!(res.body["topic"], "Was *ansteht*\nund wann");
+    }
+    // Also where the channel is made with its category's lists.
+    let res = owner
+        .send(
+            Method::POST,
+            &channels,
+            Some(json!({
+                "name": "Technik",
+                "category_id": server["categories"][0]["id"],
+                "topic": "Alt",
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["topic"], "Alt");
+    let path = format!("/api/channels/{}", res.body["id"].as_str().unwrap());
+
+    let res = member.send(Method::PATCH, &path, topic("Neu")).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    for (text, code) in [
+        ("ä".repeat(1025), "too_long"),
+        ("a\u{0}b".into(), "invalid"),
+    ] {
+        let with_name = Some(json!({ "name": "x", "topic": text }));
+        for (method, path, body) in [
+            (Method::PATCH, &path, topic(&text)),
+            (Method::POST, &channels, with_name),
+        ] {
+            let res = owner.send(method, path, body).await;
+            assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+            assert_eq!(res.body["fields"]["topic"], code, "{}", res.body);
+        }
+    }
+    let longest = "ä".repeat(1024);
+    let res = owner.send(Method::PATCH, &path, topic(&longest)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["topic"], json!(longest));
+
+    let mut ws = ws::connect(addr, &member).await;
+    ws::send(&mut ws, json!({ "op": "s", "s": id })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    let res = owner.send(Method::PATCH, &path, topic("Neu")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    until(&mut ws, |f| f["d"]["k"] == "a").await;
+    let detail = member
+        .send(Method::GET, &format!("/api/servers/{id}"), None)
+        .await;
+    let seen = detail.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| path.ends_with(channel["id"].as_str().unwrap()))
+        .unwrap();
+    assert_eq!(seen["topic"], "Neu", "{seen}");
+
+    // A change without it, as an older client sends, keeps it.
+    let res = owner
+        .send(Method::PATCH, &path, Some(json!({ "name": "werkzeug" })))
+        .await;
+    assert_eq!(res.body["topic"], "Neu", "{}", res.body);
+    let res = owner.send(Method::PATCH, &path, topic("  ")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["topic"], Value::Null);
+
+    let log = crate::server_audit::entries(&mut owner, &id, "channel").await;
+    let changes: Vec<&Value> = log
+        .iter()
+        .filter(|entry| entry["action"] == "channel.update")
+        .map(|entry| &entry["changes"])
+        .collect();
+    let topic = json!({ "channel_topic": { "old": null, "new": null } });
+    let name = json!({ "name": { "old": "technik", "new": "werkzeug" } });
+    assert_eq!(changes, [&topic, &name, &topic, &topic], "{log:?}");
+}
+
 /// GEL-158: the user limit and audio quality of a voice channel.
 #[sqlx::test]
 async fn a_voice_channel_takes_a_user_limit_and_an_audio_quality(pool: PgPool) {

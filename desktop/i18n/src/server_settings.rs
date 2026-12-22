@@ -477,10 +477,10 @@ crate::strings! {
     template_copy = "Link kopieren" | "Copy link";
     template_sync = "Abgleichen" | "Sync";
     template_sync_title = "Vorlagenlink abgleichen" | "Sync template link";
-    template_contents = "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier."
-        | "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.";
-    template_limited = "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:"
-        | "Whoever has the link also sees the names of these limited channels and categories:";
+    template_contents = "Im Link stehen Kategorien, Kanäle mit ihren Themen und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier."
+        | "The link holds categories, channels with their topics and roles with their permissions. Messages, members, invites, emoji and pictures stay here.";
+    template_limited = "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:"
+        | "Whoever has the link also sees the names and topics of these limited channels and categories:";
     template_saving = "Speichern…" | "Saving…";
     template_created = "Vorlagenlink erstellt." | "Template link created.";
     template_synced = "Vorlagenlink abgeglichen." | "Template link synced.";

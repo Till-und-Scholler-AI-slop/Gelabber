@@ -33,6 +33,17 @@
       "user": "lena"
     },
     {
+      "name": "channel-topic",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena"
+    },
+    {
+      "name": "channel-topic-open",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "actions": [{ "click": "/^Was gerade läuft/" }, { "wait": 300 }]
+    },
+    {
       "name": "message-hover-bar",
       "path": "/s/{home}/c/{spiele}",
       "user": "lena",

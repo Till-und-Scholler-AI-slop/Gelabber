@@ -179,7 +179,8 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   absentOr(value.send_limited, flag) &&
   absentOr(value.send_role_ids, texts) &&
   (value.user_limit === null || count(value.user_limit)) &&
-  text(value.audio_quality);
+  text(value.audio_quality) &&
+  absentOr(value.topic, textOrNull);
 
 export const isMember: Check<Member> = (value): value is Member =>
   record(value) &&

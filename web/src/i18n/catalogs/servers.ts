@@ -75,6 +75,11 @@ export const servers = defineCatalog(
     "channel.kindVoice": "Sprache",
     "channel.kindVoiceHint": "Reden, Kamera, Live",
     "channel.savedAs": "Wird gespeichert als #{name}",
+    // GEL-186: what a channel is for.
+    "channel.topicLabel": "Thema",
+    "channel.topicHint":
+      "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand.",
+    "channel.topicOpen": "Ganzes Thema anzeigen",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
     // GEL-158: what a voice channel allows.
@@ -391,6 +396,10 @@ export const servers = defineCatalog(
     "channel.kindVoice": "Voice",
     "channel.kindVoiceHint": "Talk, camera, Live",
     "channel.savedAs": "Will be saved as #{name}",
+    "channel.topicLabel": "Topic",
+    "channel.topicHint":
+      "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.",
+    "channel.topicOpen": "Show the whole topic",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
     "channel.userLimitLabel": "User limit",

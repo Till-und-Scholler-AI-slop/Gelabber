@@ -253,6 +253,17 @@ await lena.call("PATCH", `/channels/${games.id}`, {
   role_ids: [moderators.id, regulars.id],
 });
 
+// The topic of musik (v0.31): a first line too long for the header, and more
+// under it.
+await lena.call("PATCH", `/channels/${music.id}`, {
+  topic: [
+    `Was gerade läuft, **Konzerte** und Fundstücke aus alten Plattenkisten, Wünsche an <@${mira.user.id}>`,
+    "",
+    `- Gemeinsam hören wir in <#${sofa.id}>`,
+    "- Die Liste steht unter https://example.org/musik",
+  ].join("\n"),
+});
+
 // Betrieb (v0.10), for the operator scenes: two beta invitations by Lena,
 // one bound to an address and one for anyone with the link, and an open
 // report by Tom on Spieleabend. Only when the stack names Lena an operator.

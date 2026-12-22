@@ -1,0 +1,71 @@
+/* A channel's topic (ChannelTopic.tsx, GEL-186). */
+.channel-topic-slot {
+  /* What the name and the rest of the header leave free, and no more. */
+  container: topic / inline-size;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.channel-topic-line {
+  display: block;
+  max-width: 100%;
+  padding: 2px 0 2px 10px;
+  overflow: hidden;
+  border-left: 1px solid var(--lr-border);
+  color: var(--lr-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channel-topic-line:hover,
+.channel-topic-line[aria-expanded="true"] {
+  color: var(--lr-text);
+}
+.channel-topic-line:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: -2px;
+  border-radius: var(--lr-radius-sm);
+}
+.channel-topic-card.ui-popover {
+  max-width: min(440px, calc(var(--lr-100vw) - 16px));
+  max-height: min(60vh, 480px);
+  padding: var(--lr-space-3) var(--lr-space-4);
+}
+.channel-topic-details {
+  display: grid;
+  flex-shrink: 0;
+  gap: 4px;
+  max-height: 40%;
+  padding: 12px 20px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--lr-border);
+}
+.channel-topic-details:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: -2px;
+}
+/* A phone: the name opens the details, which start with the topic. */
+@container app (max-width: 800px) {
+  .channel-topic-slot {
+    display: none;
+  }
+}
+/* No room for a word, as beside a voice stage and the member list. */
+@container topic (max-width: 50px) {
+  .channel-topic-line {
+    display: none;
+  }
+}
+/* In the channel dialog, over what follows the field: there is no room over
+   it, and in the form the list would move "Speichern" away under the click
+   that closes it. */
+.channel-topic-field :is(.lr-mention-list, .lr-mention-note) {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-elevated);
+  box-shadow: var(--lr-shadow-1);
+}
