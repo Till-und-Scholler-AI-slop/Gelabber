@@ -87,4 +87,26 @@ describe("a row's menu", () => {
     await userEvent.keyboard(typed("entryEnds", 0));
     await expect.element(entry("Als gelesen markieren")).toHaveFocus();
   });
+
+  it("keeps a submenu the mouse opened by resting on it open when it is clicked, and closes it with the next click", async () => {
+    const screen = await render(
+      <Menu
+        more={[
+          {
+            kind: "submenu",
+            label: "Benachrichtigungen",
+            entries: [{ kind: "item", label: "Alle", onSelect: () => {} }],
+          },
+        ]}
+      />,
+    );
+    const opener = screen.getByRole("menuitem", { name: "Benachrichtigungen" });
+    const inside = screen.getByRole("menuitem", { name: "Alle" });
+    await userEvent.hover(opener);
+    await expect.element(inside).toBeVisible();
+    await userEvent.click(opener);
+    expect(inside.query()).not.toBeNull();
+    await userEvent.click(opener);
+    expect(inside.query()).toBeNull();
+  });
 });

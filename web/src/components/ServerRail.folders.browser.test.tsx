@@ -290,9 +290,7 @@ it("moves with the keyboard as one tile, and its servers inside it", async () =>
 
 it("gets a new folder from a server's menu, with a name and servers", async () => {
   await mountRail(three);
-  await choose(tile("Spieleabend")!, "Zu Ordner hinzufügen…");
-  const create = menuEntry("Neuer Ordner");
-  await userEvent.click(create);
+  await choose(tile("Spieleabend")!, "Zu Ordner hinzufügen…", "Neuer Ordner");
   const dialog = () =>
     document.querySelector<HTMLDialogElement>("dialog[open]")!;
   await expect.poll(dialog).not.toBeNull();
@@ -315,8 +313,7 @@ it("puts a server into a closed folder from its menu and keeps the focus on the 
   useClosedFolders.setState({ byUser: { me: ["f-1"] } });
   await mountRail(foldered);
   tile("Wohnzimmer")!.focus();
-  await choose(tile("Wohnzimmer")!, "Zu Ordner hinzufügen…");
-  await userEvent.click(menuEntry("Spiele"));
+  await choose(tile("Wohnzimmer")!, "Zu Ordner hinzufügen…", "Spiele");
   await expect.poll(names).toEqual(["Spiele"]);
   await expect.poll(() => document.activeElement).toBe(folderTile());
 });
