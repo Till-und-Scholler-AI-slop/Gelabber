@@ -40,6 +40,7 @@ const HANDED_OVER: Server = {
   permissions: [],
   member_permissions: [],
   default_notify_level: "all",
+  system_channel_id: null,
   afk_channel_id: null,
   afk_timeout_s: 900,
   blocked: false,
