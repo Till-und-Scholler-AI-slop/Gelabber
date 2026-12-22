@@ -34,6 +34,7 @@ import type { Message } from "../messages/types.ts";
 import { anchoredScrollTop } from "./scrollAnchor.ts";
 import { inList, scrollsList } from "./listInput.ts";
 import { movesBetweenRows } from "./messageListKeys.ts";
+import { goesSideways } from "./swipeGesture.ts";
 
 export function useMessageScroll({
   active,
@@ -85,7 +86,13 @@ export function useMessageScroll({
   const stickToBottom = useRef(true);
   const contentRef = useRef<HTMLDivElement>(null);
   const lastPosition = useRef<ScrollPosition | null>(null);
-  const touchY = useRef<number | null>(null);
+  /** The finger on the list: where it landed, its height now, and whether
+   * it swipes a message sideways, which scrolls nothing (GEL-341). */
+  const touch = useRef<{
+    start: { x: number; y: number };
+    y: number;
+    swipes: boolean | null;
+  } | null>(null);
   // A press on the list itself, not a row: its scrollbar (track or thumb).
   // Scrolls while it lasts, and until they come to rest after the release,
   // are the reader's moves, whatever the layout did at the same time; a
@@ -577,7 +584,19 @@ export function useMessageScroll({
           event.target.closest("dialog:modal")
         )
           return;
-        touchY.current = event.touches[0]?.clientY ?? null;
+        const finger = event.touches[0];
+        touch.current = finger
+          ? {
+              start: { x: finger.clientX, y: finger.clientY },
+              y: finger.clientY,
+              // Any other touch may scroll the list from its first pixel.
+              swipes:
+                event.target instanceof Element &&
+                event.target.closest("[data-swipe]")
+                  ? null
+                  : false,
+            }
+          : null;
       },
       onTouchMoveCapture: (event: TouchEvent<HTMLDivElement>) => {
         if (
@@ -585,24 +604,31 @@ export function useMessageScroll({
           event.target.closest("dialog:modal")
         )
           return;
-        const current = event.touches[0]?.clientY;
-        if (current === undefined || touchY.current === null) return;
+        const finger = event.touches[0];
+        const held = touch.current;
+        if (!finger || !held) return;
+        const current = finger.clientY;
+        held.swipes ??= goesSideways(held.start, {
+          x: finger.clientX,
+          y: current,
+        });
+        if (held.swipes !== false) return;
         release();
         const intent =
-          current > touchY.current &&
+          current > held.y &&
           event.currentTarget.scrollHeight >
             event.currentTarget.clientHeight + 16
             ? false
-            : current < touchY.current &&
+            : current < held.y &&
                 lastPosition.current &&
                 endDistance(lastPosition.current) < 96
               ? true
               : undefined;
-        touchY.current = current;
+        held.y = current;
         updateLatest(false, intent);
       },
       onTouchEndCapture: () => {
-        touchY.current = null;
+        touch.current = null;
       },
       onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => {
         // The main button on the list itself, not a row: its scrollbar. A

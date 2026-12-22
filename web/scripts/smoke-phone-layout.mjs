@@ -503,6 +503,8 @@ async function gestures() {
   assert.equal((await at(row))[0], rest - 70, "the row is not at the finger");
   await lift();
   await bar.waitFor();
+  // The finger also drifted down a little: that scrolled nothing.
+  await atEnd(page, "after swiping a message");
   assert.ok(
     await page.evaluate(() =>
       document.activeElement.matches(".lr-composer textarea"),

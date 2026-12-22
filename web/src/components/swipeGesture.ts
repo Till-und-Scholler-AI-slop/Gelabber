@@ -16,6 +16,17 @@ export type SwipePoint = { x: number; y: number; at: number };
  * the start), and how fast it still was (px/ms). */
 export type Release = { travel: number; speed: number };
 
+type Way = { x: number; y: number };
+
+/** Whether a finger on its way `from` where it landed moves clearly sideways, or null
+ * while it went too little to tell. */
+export function goesSideways(from: Way, to: Way): boolean | null {
+  const dx = Math.abs(to.x - from.x);
+  const dy = Math.abs(to.y - from.y);
+  if (Math.hypot(dx, dy) <= LONG_PRESS_SLOP) return null;
+  return dx >= DOMINANCE * dy;
+}
+
 /**
  * Follows one finger. The first `LONG_PRESS_SLOP` px decide: a drag clearly
  * `towards` its side is a swipe, any other is not until the finger lands
