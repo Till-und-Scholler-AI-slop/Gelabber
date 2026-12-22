@@ -81,7 +81,7 @@ impl State {
             Some(OpenRing {
                 ring: ring.clone(),
                 server_name: detail.server.name.clone(),
-                channel_name: channel.name.clone(),
+                channel_name: channel.name().to_owned(),
                 avatar_url: self
                     .shown(
                         Some(ring.server),

@@ -9,14 +9,17 @@ use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
 
 impl Client {
-    /// Op key `create_server`; the new server joins the list.
-    pub fn create_server(&self, name: &str) {
+    /// Op key `create_server`; the new server joins the list. Its picture,
+    /// with its content type, goes up once the server exists, under
+    /// `server_picture:<id>` (GEL-115): the server stays when that fails.
+    pub fn create_server(&self, name: &str, picture: Option<(Vec<u8>, &'static str)>) {
         let name = name.to_owned();
         let this = self.clone();
         self.spawn(async move {
             let epoch = this.epoch();
             let http = this.http().clone();
             if let Some(detail) = this.op("create_server", http.create_server(&name)).await {
+                let id = detail.server.id;
                 this.write_in(epoch, |s| {
                     if s.server(detail.server.id).is_none() {
                         s.servers.push(detail.server.clone());
@@ -25,6 +28,15 @@ impl Client {
                 });
                 // Now that the state has it.
                 this.sync_topics();
+                if let Some((data, kind)) = picture {
+                    let work = http.upload_server_icon(id, kind, data);
+                    if let Some(server) = this
+                        .op_in(epoch, &format!("server_picture:{id}"), work)
+                        .await
+                    {
+                        this.write_in(epoch, |s| apply_server(s, id, server));
+                    }
+                }
             }
         });
     }

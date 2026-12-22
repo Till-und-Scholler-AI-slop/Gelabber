@@ -439,6 +439,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         }
         return;
     };
+    crate::screens::shell::first_steps::settings_opened(&ctx, app, &detail);
     controls::header(ui, rect, title(&detail.server), Some(&detail.server.name));
     let closing = close::button(ui, rect);
     let shared = state(&ctx);
@@ -1314,7 +1315,7 @@ fn welcome_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Serve
         if chosen.is_none() {
             options.push((id.to_string(), texts::afk_hidden().to_owned()));
         }
-        options.extend(channels().map(|c| (c.id.to_string(), c.name.clone())));
+        options.extend(channels().map(|c| (c.id.to_string(), c.name().to_owned())));
         let note = chosen
             .filter(|c| c.limited)
             .map(|_| texts::welcome_limited());
@@ -1353,7 +1354,7 @@ fn afk_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDet
     if let Some(hidden) = channel.filter(|id| !voice.clone().any(|c| c.id == *id)) {
         channels.push((hidden.to_string(), texts::afk_hidden().to_owned()));
     }
-    channels.extend(voice.map(|c| (c.id.to_string(), c.name.clone())));
+    channels.extend(voice.map(|c| (c.id.to_string(), c.name().to_owned())));
     let editable = !saving && server.can(Permission::ManageServer);
     ui.add_space(crate::theme::space::S5);
     let mut picked = channel.map(|id| id.to_string()).unwrap_or_default();

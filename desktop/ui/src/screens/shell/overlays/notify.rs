@@ -502,8 +502,8 @@ pub(crate) fn own_channels(s: &gelabber_client::State, server: Uuid) -> Vec<OwnC
                 .find(|r| r.scope == SettingScope::Channel && r.id == id)?;
             let channel = detail.channels.iter().find(|c| c.id == id)?;
             let name = match channel.kind {
-                ChannelKind::Voice => channel.name.clone(),
-                _ => format!("#{}", channel.name),
+                ChannelKind::Voice => channel.name().to_owned(),
+                _ => format!("#{}", channel.name()),
             };
             Some(OwnChannel {
                 id,

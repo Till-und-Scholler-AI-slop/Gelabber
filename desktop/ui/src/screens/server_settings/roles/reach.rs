@@ -68,8 +68,8 @@ fn names(channels: &[Channel]) -> String {
     channels
         .iter()
         .map(|c| match c.kind {
-            ChannelKind::Voice => c.name.clone(),
-            _ => format!("#{}", c.name),
+            ChannelKind::Voice => c.name().to_owned(),
+            _ => format!("#{}", c.name()),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -172,7 +172,7 @@ mod tests {
     }
 
     fn named(list: &[Channel]) -> Vec<&str> {
-        list.iter().map(|c| c.name.as_str()).collect()
+        list.iter().map(|c| c.name()).collect()
     }
 
     /// A custom role unlocks the channel limited to it, and writes and

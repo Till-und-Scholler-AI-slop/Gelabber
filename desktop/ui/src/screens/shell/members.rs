@@ -125,7 +125,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 .channels
                 .iter()
                 .find(|c| c.id == channel)
-                .map(|c| c.name.clone())
+                .map(|c| c.name().to_owned())
         };
         // On a channel only who sees it (GEL-103: not who lacks
         // `view_channels`), and a limited one says what it is limited to.

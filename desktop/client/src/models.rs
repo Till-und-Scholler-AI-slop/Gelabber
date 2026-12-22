@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
+use gelabber_i18n::servers::starter_name;
+
 use crate::Voice;
 
 pub type Timestamp = DateTime<Utc>;
@@ -1481,7 +1483,12 @@ pub struct ServerRole {
 pub struct Category {
     pub id: Uuid,
     pub server_id: Uuid,
-    pub name: String,
+    /// As stored; [`Category::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    /// Which category of a new server this is, until it is renamed (GEL-115).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     pub created_at: Timestamp,
     /// Who sees it, as a channel's `limited` and `role_ids` (GEL-95). New
     /// channels in it start with its lists; channels already in it keep
@@ -1496,6 +1503,14 @@ pub struct Category {
     pub send_limited: bool,
     #[serde(default)]
     pub send_role_ids: Vec<Uuid>,
+}
+
+impl Category {
+    /// Its name in the interface's language while it is one a new server
+    /// starts with, else the stored one.
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1530,7 +1545,12 @@ pub struct Channel {
     /// `None` only for DM channels.
     pub server_id: Option<Uuid>,
     pub category_id: Option<Uuid>,
-    pub name: String,
+    /// As stored; [`Channel::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    /// Which channel of a new server this is, until it is renamed (GEL-115).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     pub kind: ChannelKind,
     pub created_at: Timestamp,
     /// Seen only by the owner, administrators, holders of one of
@@ -1560,6 +1580,14 @@ pub struct Channel {
     /// Standard in a text channel.
     #[serde(default)]
     pub audio_quality: AudioQuality,
+}
+
+impl Channel {
+    /// Its name in the interface's language while it is one a new server
+    /// starts with, else the stored one.
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2002,6 +2030,10 @@ pub struct ServerPatch {
 pub struct ChannelPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `""` with a new name for what a new server started with: it is none
+    /// of those any more, also when the new name is the stored one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
     #[serde(flatten)]
@@ -2043,6 +2075,10 @@ pub struct ChannelLists {
 pub struct CategoryPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `""` with a new name for what a new server started with: it is none
+    /// of those any more, also when the new name is the stored one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2685,8 +2721,22 @@ pub struct ForwardOrigin {
     pub server_id: Option<Uuid>,
     pub channel_id: Uuid,
     #[serde(default)]
-    pub channel_name: Option<String>,
+    #[serde(rename = "channel_name")]
+    pub stored_channel_name: Option<String>,
+    /// As [`Channel::starter_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<String>,
     pub message_id: Uuid,
+}
+
+impl ForwardOrigin {
+    /// The channel's name as [`Channel::name`]; empty without one.
+    pub fn channel_name(&self) -> &str {
+        starter_name(
+            self.stored_channel_name.as_deref().unwrap_or_default(),
+            self.channel_starter_key.as_deref(),
+        )
+    }
 }
 
 impl Message {
@@ -3209,9 +3259,23 @@ pub struct SavedMessage {
     pub message: Message,
     pub server_id: Option<Uuid>,
     pub server_name: Option<String>,
-    pub channel_name: Option<String>,
+    #[serde(rename = "channel_name")]
+    pub stored_channel_name: Option<String>,
+    /// As [`Channel::starter_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
     pub peer: Option<Author>,
+}
+
+impl SavedMessage {
+    /// The channel's name as [`Channel::name`]; empty without one.
+    pub fn channel_name(&self) -> &str {
+        starter_name(
+            self.stored_channel_name.as_deref().unwrap_or_default(),
+            self.channel_starter_key.as_deref(),
+        )
+    }
 }
 
 /// The lists of what a conversation shares (GEL-148).
@@ -3300,8 +3364,22 @@ pub struct InboxMention {
     pub message: Message,
     pub server_id: Option<Uuid>,
     pub server_name: Option<String>,
-    pub channel_name: Option<String>,
+    #[serde(rename = "channel_name")]
+    pub stored_channel_name: Option<String>,
+    /// As [`Channel::starter_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
+}
+
+impl InboxMention {
+    /// The channel's name as [`Channel::name`]; empty without one.
+    pub fn channel_name(&self) -> &str {
+        starter_name(
+            self.stored_channel_name.as_deref().unwrap_or_default(),
+            self.channel_starter_key.as_deref(),
+        )
+    }
 }
 
 /// `GET /api/me/mentions`: newest first; the next page is asked for
@@ -3414,6 +3492,9 @@ pub enum ScheduledTarget {
         server_id: Option<Uuid>,
         server_name: String,
         channel_name: String,
+        /// As [`Channel::starter_key`], beside the stored name.
+        #[serde(default)]
+        channel_starter_key: Option<String>,
     },
     Dm {
         /// `None` once the DM is gone.
@@ -5801,9 +5882,9 @@ mod tests {
             "server_id": id, "channel_id": id, "channel_name": "allgemein", "message_id": id,
         }));
         assert_eq!(channel.server_id, Some(id));
-        assert_eq!(channel.channel_name.as_deref(), Some("allgemein"));
+        assert_eq!(channel.stored_channel_name.as_deref(), Some("allgemein"));
         let dm = origin(serde_json::json!({"channel_id": id, "message_id": id}));
-        assert_eq!((dm.server_id, dm.channel_name), (None, None));
+        assert_eq!((dm.server_id, dm.stored_channel_name), (None, None));
     }
 
     /// GEL-111: a v0.29 server always sends `status_until` in

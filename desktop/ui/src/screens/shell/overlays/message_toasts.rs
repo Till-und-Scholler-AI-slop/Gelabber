@@ -620,7 +620,7 @@ fn place(app: &AppCtx, server: Option<Uuid>, channel: Uuid) -> (String, bool) {
             let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
             let place = found.map_or_else(
                 || chat::toast_channel().to_owned(),
-                |c| channel_label(&c.name, voice_chat),
+                |c| channel_label(c.name(), voice_chat),
             );
             (
                 with_server(&place, detail.map(|d| d.server.name.as_str())),
@@ -809,14 +809,14 @@ fn live_toasts(
                 dm: false,
                 voice_chat: false,
                 label: detail.server.name.clone(),
-                preview: crate::platform::notify::rules::live_text(&author, &voice.name),
+                preview: crate::platform::notify::rules::live_text(&author, voice.name()),
                 author,
                 avatar: shown.and_then(|p| p.avatar_url).map(str::to_owned),
                 person: Some(start.user),
                 mentioned: false,
                 source: Source::Live(LiveToast {
                     user: start.user,
-                    voice: voice.name.clone(),
+                    voice: voice.name().to_owned(),
                     account: member.map_or_else(|| shell::someone().to_owned(), |m| m.name.clone()),
                 }),
             })
@@ -900,7 +900,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                 voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
                 let place = found.map_or_else(
                     || chat::toast_channel().to_owned(),
-                    |c| channel_label(&c.name, voice_chat),
+                    |c| channel_label(c.name(), voice_chat),
                 );
                 let label = with_server(&place, detail.map(|d| d.server.name.as_str()));
                 let names = detail.map(mentions::server_names).unwrap_or_default();

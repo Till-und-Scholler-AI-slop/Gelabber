@@ -278,12 +278,12 @@ pub fn server_channels(detail: &ServerDetail) -> Vec<Member> {
         .filter_map(|id| detail.channels.iter().find(|c| c.id == id))
         .map(|channel| Member {
             id: channel.id,
-            name: channel.name.clone(),
+            name: channel.name().to_owned(),
             kind: Kind::Channel {
                 voice: channel.kind == ChannelKind::Voice,
                 category: channel.category_id.and_then(|id| {
                     let category = detail.categories.iter().find(|c| c.id == id)?;
-                    Some(category.name.clone())
+                    Some(category.name().to_owned())
                 }),
             },
         })
@@ -312,7 +312,7 @@ pub fn known_channels(state: &State) -> Channels {
             detail.channels.iter().map(move |channel| {
                 let tag = ChannelTag {
                     server,
-                    name: channel.name.clone(),
+                    name: channel.name().to_owned(),
                     voice: channel.kind == ChannelKind::Voice,
                 };
                 (channel.id, tag)

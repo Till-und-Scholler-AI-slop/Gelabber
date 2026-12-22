@@ -83,10 +83,10 @@ fn server_conversation(
             Conversation {
                 channel,
                 server: Some(server),
-                title: ch.name.clone(),
+                title: ch.name().to_owned(),
                 mention: '#',
                 start: Start::Channel {
-                    name: ch.name.clone(),
+                    name: ch.name().to_owned(),
                     voice: voice_chat.is_some(),
                     note: StartNote::of(detail, ch, empty),
                 },

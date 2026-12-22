@@ -172,11 +172,11 @@ mod tests {
     }
 
     fn channels(d: &ServerDetail) -> Vec<String> {
-        d.channels.iter().map(|c| c.name.clone()).collect()
+        d.channels.iter().map(|c| c.name().to_owned()).collect()
     }
 
     fn categories(d: &ServerDetail) -> Vec<String> {
-        d.categories.iter().map(|c| c.name.clone()).collect()
+        d.categories.iter().map(|c| c.name().to_owned()).collect()
     }
 
     /// "Alle Mitglieder" alone sees the open channels only: not the one
@@ -314,7 +314,7 @@ mod tests {
         // A new channel for Mods shows once the state is written.
         let mut added: crate::models::Channel =
             serde_json::from_value(channel(6, 0, &[MODS], &[])).unwrap();
-        added.name = "c6".into();
+        added.stored_name = "c6".into();
         s.server_details
             .get_mut(&id(100))
             .unwrap()

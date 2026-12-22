@@ -719,7 +719,7 @@ impl Notifier {
                     || gelabber_i18n::app::notify_someone().to_owned(),
                     |m| m.server_name().to_owned(),
                 );
-            let text = rules::live_text(&author, &voice.name);
+            let text = rules::live_text(&author, voice.name());
             let (title, body) = rules::live_notification_text(
                 hides_content(state),
                 &author,
@@ -1232,9 +1232,9 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
         |channel| {
             if channel.kind == gelabber_client::ChannelKind::Voice {
                 // A voice channel's chat (GEL-211).
-                gelabber_i18n::chat::toast_voice_chat(&channel.name)
+                gelabber_i18n::chat::toast_voice_chat(channel.name())
             } else {
-                format!("#{}", channel.name)
+                format!("#{}", channel.name())
             }
         },
     );
@@ -2759,7 +2759,7 @@ mod tests {
         });
         let mut long = detail(server, channel);
         long.server.name = "Die Wohnzimmer-Runde am Sonntag".into();
-        long.channels[0].name = "ankündigungen-und-termine".into();
+        long.channels[0].stored_name = "ankündigungen-und-termine".into();
         st.server_details.insert(server, long);
         // Read meanwhile: the next is one message again.
         st.view.channel = Some(channel);

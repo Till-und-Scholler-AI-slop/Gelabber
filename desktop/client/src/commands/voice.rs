@@ -141,7 +141,7 @@ impl Client {
                 };
                 let name = s
                     .channel(to.unwrap_or(channel))
-                    .map(|c| c.name.clone())
+                    .map(|c| c.name().to_owned())
                     .unwrap_or_else(|| gelabber_i18n::voice::call_voice_channel().to_owned());
                 Some(name)
             });

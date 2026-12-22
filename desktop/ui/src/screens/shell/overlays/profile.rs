@@ -704,7 +704,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 server: d.server,
                 server_name: detail.server.name.clone(),
                 channel: c.id,
-                channel_name: c.name.clone(),
+                channel_name: c.name().to_owned(),
                 live: s.is_live(d.server, c.id, m.user_id),
             });
         // Your own account from the session, anyone else's from their

@@ -128,6 +128,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         | "default_notify_level"
         | "afk"
         | "system_channel" => servers::error_server_not_saved(),
+        "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
