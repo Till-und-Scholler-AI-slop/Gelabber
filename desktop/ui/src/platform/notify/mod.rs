@@ -245,6 +245,8 @@ pub struct Context {
     pub operator_open: bool,
     /// The server whose settings the page shows, with its requests to join.
     pub server_settings: Option<Uuid>,
+    /// The page shows the account's own requests to join (GEL-150).
+    pub own_requests: bool,
 }
 
 impl Context {
@@ -336,6 +338,9 @@ pub struct Notifier {
     /// The last notice of new requests to join
     /// (`State::join_requests_arrived`) handled.
     join_request_seen: u64,
+    /// The last decline of an own request (`State::joins_declined`)
+    /// handled.
+    decline_seen: u64,
     /// The open rings (`State::open_rings`) already announced.
     rings: Vec<Uuid>,
     /// The instance's host, which names the official messages'
@@ -382,6 +387,7 @@ impl Notifier {
             reaction_seen: 0,
             reminder_seen: 0,
             join_request_seen: 0,
+            decline_seen: 0,
             rings: Vec::new(),
             host: String::new(),
         }
@@ -533,6 +539,7 @@ impl Notifier {
             self.reaction_seen = state.reactions_arrived.newest();
             self.reminder_seen = state.reminders_arrived.newest();
             self.join_request_seen = state.join_requests_arrived.newest();
+            self.decline_seen = state.joins_declined.newest();
             self.waiting.clear();
             return out;
         }
@@ -610,6 +617,7 @@ impl Notifier {
         self.reactions(state, me, cx, &mut out);
         self.reminders(state, me, cx, &mut out);
         self.join_requests(state, me, cx, &mut out);
+        self.declines(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
         // comes without a cue, as the banner would.
         if (out.sound || out.live_sound) && self.backend.as_ref().is_some_and(|b| b.quiet()) {
@@ -995,6 +1003,42 @@ impl Notifier {
             notice.no_count = true;
             let shown = Shown {
                 path: rules::join_requests_path(server),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
+        }
+    }
+
+    /// The declines of the account's own requests to join (GEL-150), of the
+    /// kind for requests: out of front a system notification, which a click
+    /// opens at the own requests, in front the cue with the popup.
+    fn declines(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        for decline in state.joins_declined.since(&mut self.decline_seen) {
+            if cx.in_front {
+                let wanted =
+                    rules::sound_in_front(cx.own_requests, cx.open_sound, cx.toasts, true, false);
+                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
+            if !rules::wants_desktop(cx.desktop(Kind::Request), cx.in_front, false) {
+                continue;
+            }
+            let title = gelabber_i18n::discovery::decline_notice_title().to_owned();
+            let body = if hides_content(state) {
+                String::new()
+            } else {
+                format!("{}: {}", decline.name, rules::decline_retry(&decline))
+            };
+            let tag = format!("{}declined:{}", rules::tag_of(me, None), decline.server);
+            let Some(mut notice) = Notice::new(tag, title, body) else {
+                continue;
+            };
+            notice.no_count = true;
+            let shown = Shown {
+                path: crate::route::Route::OwnRequests.path(),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -1491,6 +1535,7 @@ mod tests {
             deafened: false,
             operator_open: false,
             server_settings: None,
+            own_requests: false,
         }
     }
 
@@ -1966,6 +2011,70 @@ mod tests {
         let there = Context {
             server_settings: Some(server),
             ..without(Kind::Dm, true, 7)
+        };
+        assert!(!notifier.pass(&st, there).sound);
+        assert_eq!(fake.shown.lock().len(), 2);
+    }
+
+    /// GEL-150: the decline of the own request to join names the server and
+    /// when to ask again, and leads to the own requests; with the content
+    /// hidden it names neither. With the kind for requests off, or under do
+    /// not disturb, it says nothing; in front the cue with the popup, none
+    /// on that page.
+    #[test]
+    fn a_declined_request_to_join_notifies_and_opens_the_own_requests() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let (mut notifier, fake) = notifier();
+        let (me, server) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let decline = |st: &mut State| {
+            st.joins_declined.push(gelabber_client::JoinDecline {
+                server,
+                name: "Ruderverein".into(),
+                icon_url: None,
+                retry_at: "2026-12-29T10:00:00Z".parse().unwrap(),
+            });
+        };
+        let title = "Deine Beitrittsanfrage wurde nicht angenommen";
+        decline(&mut st);
+        assert!(notifier.pass(&st, without(Kind::Server, false, 0)).sound);
+        decline(&mut st);
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
+        assert!(notifier.pass(&st, without(Kind::Server, false, 1)).sound);
+        let body = "Ruderverein: Du kannst ab dem 29. Dezember 2026 wieder anfragen.";
+        let said: Vec<_> = {
+            let shown = fake.shown.lock();
+            shown
+                .iter()
+                .map(|n| (n.title.clone(), n.body.clone()))
+                .collect()
+        };
+        assert_eq!(
+            said,
+            [
+                (title.to_owned(), body.to_owned()),
+                (title.to_owned(), String::new())
+            ]
+        );
+        let tag = format!("gelabber:{me}:declined:{server}");
+        let path = notifier.targets.get(&tag).map(|(_, path)| path.as_str());
+        assert_eq!(path, Some("/join-requests"));
+
+        decline(&mut st);
+        assert!(!notifier.pass(&st, without(Kind::Request, false, 2)).sound);
+        st.presence_mode.mode = gelabber_client::PresenceMode::Dnd;
+        decline(&mut st);
+        assert!(!notifier.pass(&st, without(Kind::Server, false, 3)).sound);
+        st.presence_mode = gelabber_client::ModeState::default();
+        decline(&mut st);
+        assert!(notifier.pass(&st, without(Kind::Server, true, 4)).sound);
+        decline(&mut st);
+        let there = Context {
+            own_requests: true,
+            ..without(Kind::Server, true, 5)
         };
         assert!(!notifier.pass(&st, there).sound);
         assert_eq!(fake.shown.lock().len(), 2);

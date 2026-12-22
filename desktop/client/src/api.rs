@@ -2195,12 +2195,23 @@ impl Http {
             .await
     }
 
+    /// The account's requests to join that wait, and those declined until
+    /// it may ask again, newest first (GEL-150).
+    pub async fn own_join_requests(&self) -> Result<Vec<OwnJoinRequest>> {
+        self.get("/users/me/join-requests")
+            .await
+            .map(|Lenient(v)| v)
+    }
+
+    /// Withdraws the account's request to join `server`.
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
-        self.send_empty(
-            Method::DELETE,
-            &format!("/directory/listings/{server}/request"),
-        )
-        .await
+        // Remove in v0.31: an older server withdraws only from a listed one.
+        let path = if crate::version::own_join_requests(self.server_version().as_deref()) {
+            format!("/users/me/join-requests/{server}")
+        } else {
+            format!("/directory/listings/{server}/request")
+        };
+        self.send_empty(Method::DELETE, &path).await
     }
 
     /// Operator's report route, open to members and to whoever sees the
@@ -2774,6 +2785,11 @@ mod tests {
                 ["POST", path] if path.ends_with("/decline-all") => {
                     ("200 OK", r#"{"declined":1}"#.to_owned())
                 }
+                ["GET", "/api/users/me/join-requests"] => (
+                    "200 OK",
+                    r#"[{"server_id":"00000000-0000-0000-0000-000000000001","name":"Keller","icon_url":null,"state":"declined","created_at":"2026-12-20T10:00:00Z","retry_at":"2026-12-28T10:00:00Z"},{"server_id":"00000000-0000-0000-0000-000000000002","state":"paused"}]"#
+                        .to_owned(),
+                ),
                 ["GET", path] if path.ends_with("/join-requests") => (
                     "200 OK",
                     r#"[{"user_id":"00000000-0000-0000-0000-000000000003","name":"Kai","avatar_url":null,"message":"","created_at":"2026-11-10T10:00:00Z"}]"#
@@ -2794,6 +2810,14 @@ mod tests {
             let answer = http.request_join(server, "Hallo!").await.unwrap();
             assert_eq!(answer.request, RequestState::Pending);
             http.withdraw_request(server).await.unwrap();
+            // Remove in v0.31.
+            http.note_server_version("0.29.4");
+            http.withdraw_request(server).await.unwrap();
+            http.note_server_version("0.30.0");
+            // One this client cannot read is left out.
+            let own = http.own_join_requests().await.unwrap();
+            assert_eq!(own.len(), 1);
+            assert_eq!(own[0].state, RequestState::Declined);
             let report = ReportBody {
                 reason: ReportReason::Other,
                 details: Some("Werbung".into()),
@@ -2836,6 +2860,8 @@ mod tests {
                 join_mode: JoinMode::Open,
                 tag: Some("FILM".into()),
                 tag_emoji: Some(String::new()),
+                request_prompt: Some("Was baust du?".into()),
+                message_required: Some(true),
             };
             let saved = http.put_listing_settings(server, &form).await.unwrap();
             assert_eq!(saved.join_mode, JoinMode::Open);
@@ -2874,7 +2900,9 @@ mod tests {
                 format!("POST /api/directory/listings/{s}/request"),
                 r#"{"message":"Hallo!"}"#,
             ),
+            (format!("DELETE /api/users/me/join-requests/{s}"), ""),
             (format!("DELETE /api/directory/listings/{s}/request"), ""),
+            ("GET /api/users/me/join-requests".to_owned(), ""),
             (
                 format!("POST /api/servers/{s}/reports"),
                 r#"{"reason":"other","details":"Werbung"}"#,
@@ -2904,7 +2932,7 @@ mod tests {
             (format!("GET /api/servers/{s}/listing"), ""),
             (
                 format!("PUT /api/servers/{s}/listing"),
-                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":""}"#,
+                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":"","request_prompt":"Was baust du?","message_required":true}"#,
             ),
             (format!("GET /api/servers/{s}/join-requests"), ""),
             (

@@ -4035,6 +4035,12 @@ pub struct Listing {
     pub language: String,
     pub member_count: i64,
     pub join_mode: JoinMode,
+    /// The server's question to who asks to join, and whether it wants a
+    /// message (GEL-150).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub message_required: bool,
     /// The caller is a member already.
     pub member: bool,
     pub request: Option<RequestState>,
@@ -4079,10 +4085,17 @@ pub struct ListingSettings {
     pub tag: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_emoji: Option<String>,
+    /// The question to who asks to join (GEL-150).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_prompt: Option<String>,
+    /// Whether a request needs a message. `None` from a v0.29 server, which
+    /// has neither this nor the question (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_required: Option<bool>,
 }
 
 /// `PUT /api/servers/{id}/listing`: the first four fields are required.
-/// Without `tag` and `tag_emoji` the server tag stays; empty ones clear it.
+/// What else is left out stays; an empty tag or question clears it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListingSettingsBody {
     pub listed: bool,
@@ -4093,6 +4106,10 @@ pub struct ListingSettingsBody {
     pub tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_emoji: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_required: Option<bool>,
 }
 
 /// `POST /api/directory/listings/{id}/request`: `201` new, `200` when it
@@ -4100,6 +4117,30 @@ pub struct ListingSettingsBody {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestAnswer {
     pub request: RequestState,
+}
+
+/// One of the account's own requests to join
+/// (`GET /api/users/me/join-requests`, GEL-150), also while the server is
+/// not listed.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct OwnJoinRequest {
+    pub server_id: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub state: RequestState,
+    pub created_at: Timestamp,
+    /// While `state` is `declined`: when the account may ask again.
+    pub retry_at: Option<Timestamp>,
+}
+
+/// The account's request to join a server was declined (`jd`, GEL-150).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinDecline {
+    pub server: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
+    /// When the account may ask again.
+    pub retry_at: Timestamp,
 }
 
 /// A pending request in a server's queue (`GET …/join-requests`).
@@ -5389,6 +5430,16 @@ pub enum ServerFrame {
     /// A request to join `s` was accepted: the account is a member now.
     #[serde(rename = "jn")]
     Joined { s: Uuid },
+    /// The account's request to join `s`, named `n` with the picture `i`,
+    /// was declined; it may ask again from `u` on (GEL-150).
+    #[serde(rename = "jd")]
+    JoinDeclined {
+        s: Uuid,
+        n: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        i: Option<String>,
+        u: Timestamp,
+    },
     /// The pending requests of `s` changed; `n` is their number now, and
     /// `w` announces new ones (GEL-146). Only the owner and holders of
     /// `moderate_members` get it, with each server's number once the socket

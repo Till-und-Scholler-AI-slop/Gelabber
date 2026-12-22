@@ -52,6 +52,7 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             .as_ref()
             .map(|m| gelabber_i18n::dms::operator_title(&m.instance)),
         Route::Settings(_) => Some(gelabber_i18n::settings::title().to_owned()),
+        Route::OwnRequests => Some(gelabber_i18n::discovery::own_title().to_owned()),
         _ => None,
     }
 }

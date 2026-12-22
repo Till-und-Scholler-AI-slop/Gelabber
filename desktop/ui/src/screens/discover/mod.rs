@@ -7,8 +7,11 @@
 //! instance runs a directory (`GET /api/directory`).
 
 mod dialogs;
+pub mod own;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_own;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -100,6 +103,7 @@ struct State {
     /// A request whose dialog closed while it was being sent.
     request_sent: Option<(Uuid, Answer<gelabber_client::RequestAnswer>)>,
     card: Option<Card>,
+    own: own::Own,
 }
 
 /// The one listing a server tag opened (GEL-98).
@@ -113,9 +117,11 @@ struct Card {
 }
 
 impl State {
-    /// What is shown is out of date: the rows and the card read again.
+    /// What is shown is out of date: the rows, the card and the account's
+    /// own requests read again.
     fn outdated(&mut self) {
         self.list.stale = true;
+        self.own.stale = true;
         if let Some(card) = &mut self.card {
             card.stale = true;
         }
@@ -240,8 +246,8 @@ pub fn guard(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
     enabled(ctx, app)
 }
 
-/// `jn`: a request was accepted, so the rows read again.
-pub fn joined(ctx: &egui::Context) {
+/// A request of the account's was accepted (`jn`) or declined (`jd`).
+pub fn request_answered(ctx: &egui::Context) {
     with(ctx, State::outdated);
     ctx.request_repaint();
 }
@@ -262,8 +268,9 @@ pub fn listing_saved(ctx: &egui::Context) {
 const BRAND: TextStyle = TextStyle::new(16.0, 700.0, 1.5).tracking(-0.3 / 16.0);
 
 /// `DiscoverSidebar`: the brand line and "SPRACHE" with "Alle" and every
-/// language that has listings, in the settings sidebar's rows.
-pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
+/// language that has listings, in the settings sidebar's rows. Beside the
+/// own requests (no `search`) none is chosen; each leads to the listings.
+pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, search: Option<&DiscoverSearch>) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let column = ui.max_rect();
@@ -329,18 +336,19 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
     );
     for (code, label) in rows {
         let rect = Rect::from_min_size(pos2(x, y), vec2(width, 34.0));
-        let on = search.lang == code;
+        let on = search.is_some_and(|search| search.lang == code);
         if language_row(ui, rect, code.as_deref(), &label, on) && !on {
             picked = Some(code);
         }
         y += 34.0;
     }
     if let Some(lang) = picked {
-        let route = Route::Discover(DiscoverSearch {
-            q: search.q.clone(),
-            lang,
-        });
-        app.nav.replace(&route.path());
+        let q = search.and_then(|search| search.q.clone());
+        let path = Route::Discover(DiscoverSearch { q, lang }).path();
+        match search {
+            Some(_) => app.nav.replace(&path),
+            None => app.nav.navigate(&path),
+        }
     }
 }
 
@@ -534,17 +542,25 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
         read(app, s, search, 0);
     }
 
-    let rect = ui.max_rect();
-    // The shell's header line, empty as in the reference.
-    controls::header(ui, rect, "", None);
-    let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
     let languages = s
         .status
         .value
         .as_ref()
         .map(|v| v.languages.clone())
         .unwrap_or_default();
-    controls::scroll(ui, body, "discover", None, |ui| {
+    column(ui, "discover", |ui| {
+        content(ui, app, s, &languages, search);
+    });
+    dialogs::show(&ctx, app, s);
+}
+
+/// The page's column (`.discover-page`) under the shell's header line,
+/// which is empty as in the reference.
+fn column(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    let rect = ui.max_rect();
+    controls::header(ui, rect, "", None);
+    let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
+    controls::scroll(ui, body, id, None, |ui| {
         let left = ui.cursor().min.x;
         let width = (ui.available_width().min(940.0) - 80.0).max(0.0);
         let mut child = ui.new_child(
@@ -556,14 +572,34 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        content(&mut child, app, s, &languages, search);
+        add(&mut child);
         let used = child.min_rect();
         ui.advance_cursor_after_rect(Rect::from_min_max(
             pos2(left, body.top()),
             pos2(left + width + 80.0, used.bottom() + 40.0),
         ));
     });
-    dialogs::show(&ctx, app, s);
+}
+
+/// `.discover-page-head`: the title and what the page shows.
+fn head(ui: &mut Ui, title: &str, lead: &str) {
+    let c = &Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    let block = Block::single(ui, title, TITLE, c.text);
+    let (at, response) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
+    block.paint(ui.painter(), at.min);
+    crate::widgets::announce(&response, egui::Role::Heading, title);
+    ui.add_space(4.0);
+    controls::paragraph(ui, lead, text::BODY, c.muted, width);
+}
+
+/// `.discover-empty`.
+fn nothing(ui: &mut Ui, text: &str) {
+    let c = &Theme::of(ui.ctx()).c;
+    let block = Block::wrapped(ui, text, text::BODY, c.muted, ui.available_width());
+    let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
+    block.paint(ui.painter(), rect.min);
+    crate::widgets::announce(&response, egui::Role::Label, text);
 }
 
 /// The rows, once they are read.
@@ -642,10 +678,13 @@ fn take_answers(app: &mut AppCtx, s: &mut State) {
     if let Some((server, result)) = withdrawn {
         s.withdrawing = None;
         match result {
-            Ok(()) => patch(s, server, |l| {
-                l.request = None;
-                l.retry_at = None;
-            }),
+            Ok(()) => {
+                patch(s, server, |l| {
+                    l.request = None;
+                    l.retry_at = None;
+                });
+                s.own.withdrawn(server);
+            }
             Err(error) => {
                 app.toasts.api_error(&error);
                 s.outdated();
@@ -763,14 +802,9 @@ fn content(
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let title = Block::single(ui, texts::page_title(), TITLE, c.text);
-    let (at, response) = ui.allocate_exact_size(vec2(width, title.height()), Sense::hover());
-    title.paint(ui.painter(), at.min);
-    crate::widgets::announce(&response, egui::Role::Heading, texts::page_title());
-    ui.add_space(4.0);
-    controls::paragraph(ui, texts::page_lead(), text::BODY, c.muted, width);
+    head(ui, texts::page_title(), texts::page_lead());
     ui.add_space(20.0);
-    search_field(ui, s, width.min(420.0));
+    tools(ui, app, s, width);
     ui.add_space(18.0);
 
     let loading = s.list.request.as_ref().is_some_and(|(_, o, _)| *o == 0);
@@ -781,12 +815,7 @@ fn content(
             }
         }
         (None, None) => crate::widgets::skeleton::rows(ui, 4),
-        (Some(rows), _) if rows.is_empty() => {
-            let block = Block::wrapped(ui, texts::page_empty(), text::BODY, c.muted, width);
-            let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
-            block.paint(ui.painter(), rect.min);
-            crate::widgets::announce(&response, egui::Role::Label, texts::page_empty());
-        }
+        (Some(rows), _) if rows.is_empty() => nothing(ui, texts::page_empty()),
         (Some(rows), _) => {
             let rows = rows.clone();
             let top = ui.cursor().min.y;
@@ -845,6 +874,25 @@ fn content(
             }
         }
     }
+}
+
+/// `.discover-tools`: the search and the way to the account's own requests
+/// (GEL-150).
+fn tools(ui: &mut Ui, app: &mut AppCtx, s: &mut State, width: f32) {
+    if !own::offered(app) {
+        search_field(ui, s, width.min(420.0));
+        return;
+    }
+    let button = Button::new(texts::own_title());
+    let button_w = button.natural_width(ui);
+    let at = ui.cursor().min;
+    let search_w = (width - 12.0 - button_w).clamp(40.0, 420.0);
+    search_field(ui, s, search_w);
+    let rect = Rect::from_min_size(at + vec2(search_w + 12.0, 2.0), vec2(button_w, 36.0));
+    if ui.put(rect, button).clicked() {
+        app.nav.navigate(&Route::OwnRequests.path());
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(at, vec2(width, 40.0)));
 }
 
 /// `.discover-search`: 40px, the magnifier 12px in, the text after 38px.
@@ -994,6 +1042,41 @@ struct Parts {
     ruled: bool,
 }
 
+/// A server's tile as in the rail, but square (`.discover-tile`).
+fn tile(ui: &Ui, app: &AppCtx, at: egui::Pos2, server: Uuid, name: &str, icon: Option<&str>) {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let painter = ui.painter();
+    let tile = Rect::from_min_size(at, vec2(56.0, 56.0));
+    let texture = icon.and_then(|url| match app.images.get(ui.ctx(), url) {
+        ImageState::Ready(texture) => Some(texture),
+        _ => None,
+    });
+    match texture {
+        Some(texture) => {
+            painter.add(
+                egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
+                    .with_texture(
+                        texture.id(),
+                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
+                    ),
+            );
+        }
+        None => {
+            let id = server.to_string();
+            painter.rect_filled(tile, corner(theme.radius.lg), theme.tile(tile_tone(&id)));
+            let letters = Block::single(ui, &tile_initials(name), LETTERS, c.text);
+            letters.paint(
+                painter,
+                pos2(
+                    tile.center().x - letters.width() / 2.0,
+                    tile.center().y - letters.height() / 2.0,
+                ),
+            );
+        }
+    }
+}
+
 /// Paints a row and places its button and the "…": the button's response,
 /// and where the "…" sits with its response.
 fn draw_row(
@@ -1053,38 +1136,9 @@ fn draw_row(
         crate::widgets::rule_h(&painter, c.border, left..=left + width, rect.bottom() - 1.0);
     }
 
-    // A server tile as in the rail, but square.
-    let tile = Rect::from_min_size(pos2(left, mid - 28.0), vec2(56.0, 56.0));
-    let texture = listing
-        .icon_url
-        .as_deref()
-        .and_then(|url| match app.images.get(ui.ctx(), url) {
-            ImageState::Ready(texture) => Some(texture),
-            _ => None,
-        });
-    match texture {
-        Some(texture) => {
-            painter.add(
-                egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
-                    ),
-            );
-        }
-        None => {
-            let id = listing.server_id.to_string();
-            painter.rect_filled(tile, corner(theme.radius.lg), theme.tile(tile_tone(&id)));
-            let letters = Block::single(ui, &tile_initials(&listing.name), LETTERS, c.text);
-            letters.paint(
-                &painter,
-                pos2(
-                    tile.center().x - letters.width() / 2.0,
-                    tile.center().y - letters.height() / 2.0,
-                ),
-            );
-        }
-    }
+    let at = pos2(left, mid - 28.0);
+    let icon = listing.icon_url.as_deref();
+    tile(ui, app, at, listing.server_id, &listing.name, icon);
 
     let x = left + 56.0 + 16.0;
     let mut y = mid - text_h / 2.0;
@@ -1133,18 +1187,20 @@ fn draw_row(
     (response, more)
 }
 
-/// The row menu's "Anfrage zurückziehen"; one at a time, as the web's
-/// entry is disabled while one runs.
+/// The row menu's "Anfrage zurückziehen".
 pub fn withdraw(ctx: &egui::Context, app: &AppCtx, server: Uuid) {
-    with(ctx, |s| {
-        if s.withdrawing.is_some() {
-            return;
-        }
-        let http = app.client.http().clone();
-        let pending = Pending::spawn(
-            app.client,
-            async move { http.withdraw_request(server).await },
-        );
-        s.withdrawing = Some((server, pending));
-    });
+    with(ctx, |s| start_withdrawal(app, s, server));
+}
+
+/// One at a time, as the web's entry is disabled while one runs.
+fn start_withdrawal(app: &AppCtx, s: &mut State, server: Uuid) {
+    if s.withdrawing.is_some() {
+        return;
+    }
+    let http = app.client.http().clone();
+    let pending = Pending::spawn(
+        app.client,
+        async move { http.withdraw_request(server).await },
+    );
+    s.withdrawing = Some((server, pending));
 }

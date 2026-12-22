@@ -35,6 +35,9 @@ pub enum Route {
     NotFound(String),
     /// `/discover?q=&lang=`: the directory, its search and language filter.
     Discover(DiscoverSearch),
+    /// `/join-requests` (GEL-150): the account's own requests to join a
+    /// server, also while the directory is off.
+    OwnRequests,
     /// `/sign-in/name#token=`: a first sign-in through a provider names
     /// its new account, signed in or not.
     SignInName,
@@ -163,6 +166,7 @@ impl Route {
                 _ => Self::NotFound(path.to_owned()),
             },
             ["discover"] => Self::Discover(DiscoverSearch::parse(query)),
+            ["join-requests"] => Self::OwnRequests,
             ["sign-in", "name"] => Self::SignInName,
             ["sign-in", "code"] => Self::SignInCode,
             ["operator"] | ["betrieb"] => Self::Operator(None),
@@ -201,6 +205,7 @@ impl Route {
             Self::Profile => "/profile".into(),
             Self::NotFound(p) => p.clone(),
             Self::Discover(search) => format!("/discover{}", search.query()),
+            Self::OwnRequests => "/join-requests".into(),
             Self::SignInName => "/sign-in/name".into(),
             Self::SignInCode => "/sign-in/code".into(),
             Self::Operator(None) => "/operator".into(),

@@ -100,11 +100,15 @@ pub(super) async fn withdraw(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Who to tell of a decline: the account, the server's name and icon, and
+/// when the account may ask again.
+type Told = (Uuid, String, Option<String>, DateTime<Utc>);
+
 /// After the decline: tells each of `requesters` in the app (`jd`) and as a
 /// push. Nobody who was banned, or whose request is no longer declined, since
 /// then. Best effort: their list shows it anyway.
 pub(super) async fn declined(state: &AppState, server_id: Uuid, requesters: &[Uuid]) {
-    let told: Result<Vec<(Uuid, String, Option<String>, DateTime<Utc>)>, _> = sqlx::query_as(
+    let told: Result<Vec<Told>, _> = sqlx::query_as(
         "SELECT r.user_id, s.name, s.icon_url, r.decided_at + make_interval(days => $3) \
          FROM server_join_requests r JOIN servers s ON s.id = r.server_id \
          WHERE r.server_id = $1 AND r.user_id = ANY($2) AND r.status = 'declined' \

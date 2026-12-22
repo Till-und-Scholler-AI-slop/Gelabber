@@ -418,11 +418,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Route::Discover(search) => {
             if open {
                 let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
-                discover::sidebar(&mut side, app, &search);
+                discover::sidebar(&mut side, app, Some(&search));
             }
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
             discover::page(&mut main, app, &search);
+        }
+        // Beside the directory while there is one.
+        Route::OwnRequests => {
+            if open && discover::enabled(ui.ctx(), app) == Some(true) {
+                let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+                discover::sidebar(&mut side, app, None);
+            } else if open {
+                channel_sidebar::brand(ui, sidebar);
+            }
+            panel(ui, app);
+            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
+            discover::own::page(&mut main, app);
         }
         Route::Operator(page) => {
             if open {

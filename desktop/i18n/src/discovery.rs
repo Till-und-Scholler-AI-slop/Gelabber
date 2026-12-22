@@ -36,7 +36,11 @@ crate::strings! {
     request_moderators = "Bis zur Entscheidung können die Moderatoren des Servers dein Profil sehen und dir schreiben."
         | "Until they decide, the server’s moderators can see your profile and message you.";
     request_message = "Nachricht (optional)" | "Message (optional)";
+    request_message_required = "Nachricht" | "Message";
     request_message_hint = "Bis zu 300 Zeichen." | "Up to 300 characters.";
+    /// Under the server's own question, which does not say that an answer
+    /// is optional (GEL-150).
+    request_answer_hint = "Optional, bis zu 300 Zeichen." | "Optional, up to 300 characters.";
     request_submit = "Anfrage senden" | "Send request";
     request_sending = "Wird gesendet…" | "Sending…";
     actions_report = "Melden" | "Report";
@@ -68,6 +72,18 @@ crate::strings! {
         | "Thanks, the moderators will look at it.";
     notices_title = "Hinweise" | "Notices";
     notices_dismiss = "Ausblenden" | "Dismiss";
+    /// The account's own request to join was declined (GEL-150).
+    decline_notice_title = "Deine Beitrittsanfrage wurde nicht angenommen"
+        | "Your request to join was not accepted";
+    /// The page of the account's own requests (GEL-150).
+    own_title = "Deine Anfragen" | "Your requests";
+    own_lead = "Server, denen du beitreten möchtest. Eine abgelehnte Anfrage steht hier, bis du wieder anfragen kannst."
+        | "Servers you want to join. A declined request stays here until you can ask again.";
+    own_list_label = "Deine Beitrittsanfragen" | "Your requests to join";
+    own_load_failed = "Deine Anfragen konnten nicht geladen werden."
+        | "Your requests couldn’t be loaded.";
+    own_empty = "Du hast keine Beitrittsanfragen." | "You have no requests to join.";
+    own_withdraw = "Zurückziehen" | "Withdraw";
 }
 
 /// `row.meta`: "Deutsch · 48 Mitglieder"; `members` is [`row_members`].
@@ -90,6 +106,14 @@ pub fn actions_declined_until(date: &str) -> String {
     match get() {
         Locale::De => format!("Du kannst ab dem {date} wieder anfragen."),
         Locale::En => format!("You can ask again from {date}."),
+    }
+}
+
+/// `own.requestedOn`; `date` is formatted already.
+pub fn own_requested_on(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Angefragt am {date}"),
+        Locale::En => format!("Requested on {date}"),
     }
 }
 

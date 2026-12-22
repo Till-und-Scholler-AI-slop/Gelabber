@@ -714,6 +714,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Dm(_)
             | Route::Profile
             | Route::Discover(_)
+            | Route::OwnRequests
             | Route::Operator(_)
     )
 }

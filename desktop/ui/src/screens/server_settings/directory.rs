@@ -24,16 +24,19 @@ use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::field::layout_unit;
 use crate::widgets::{Switch, TextField, snap};
 
+/// `PROMPT_MAX` of web/src/discover/rules.ts.
+const PROMPT_MAX: usize = 200;
 /// `TAG_MIN` and `TAG_MAX`.
 const TAG_CHARS: std::ops::RangeInclusive<usize> = 2..=4;
 /// `.settings-form`: max-width 560.
 const FORM_WIDTH: f32 = 560.0;
 /// The form's fields in focus order, for a refused save.
-const FIELDS: [&str; 6] = [
+const FIELDS: [&str; 7] = [
     "listed",
     "description",
     "language",
     "join_mode",
+    "request_prompt",
     "tag",
     "tag_emoji",
 ];
@@ -49,6 +52,9 @@ pub(super) struct Form {
     /// The server tag (GEL-98), empty for none.
     pub tag: String,
     pub tag_emoji: String,
+    /// The question to who asks to join (GEL-150), empty for none.
+    pub prompt: String,
+    pub message_required: bool,
 }
 
 impl Form {
@@ -64,18 +70,30 @@ impl Form {
             join_mode: settings.join_mode,
             tag: settings.tag.clone().flatten().unwrap_or_default(),
             tag_emoji: settings.tag_emoji.clone().unwrap_or_default(),
+            prompt: settings.request_prompt.clone().unwrap_or_default(),
+            message_required: settings.message_required.unwrap_or_default(),
         }
     }
 
     /// Whether it says something else than what the server holds; the
-    /// description and the tag count trimmed, the tag only while `listed`.
+    /// texts count trimmed, the tag only while `listed`, what a request has
+    /// to say only while there are requests.
     pub fn differs(&self, saved: &Self) -> bool {
         self.listed != saved.listed
             || self.description.trim() != saved.description
             || self.language != saved.language
             || self.join_mode != saved.join_mode
             || (self.listed && (self.tag.trim() != saved.tag || self.tag_emoji != saved.tag_emoji))
+            || (self.join_mode == JoinMode::Request
+                && (self.prompt.trim() != saved.prompt
+                    || self.message_required != saved.message_required))
     }
+}
+
+/// `validatePrompt`: one line of at most [`PROMPT_MAX`] characters, empty
+/// for no question.
+fn validate_prompt(raw: &str) -> Option<&'static str> {
+    description::line(raw.trim(), PROMPT_MAX)
 }
 
 /// `validateTag`: 2 to 4 letters or digits, or empty for none; an emoji
@@ -284,7 +302,12 @@ fn listing(
         ui.add_space(space::S5);
     }
 
-    if listed_switch(ui, &mut form.listed) {
+    if switch(
+        ui,
+        "directory-listed",
+        texts::directory_listed(),
+        &mut form.listed,
+    ) {
         edited = true;
         d.errors.clear_field("listed");
         d.errors.clear_field("description");
@@ -365,6 +388,29 @@ fn listing(
     }
     ui.add_space(space::S5);
 
+    // What a request has to say (GEL-150): only where there are requests,
+    // and a v0.29 server knows none of it (remove in v0.31).
+    let offers_prompt = form.join_mode == JoinMode::Request && settings.message_required.is_some();
+    if offers_prompt {
+        let field = TextField::new("directory-prompt", &mut form.prompt)
+            .label(texts::directory_prompt())
+            .hint(Some(texts::directory_prompt_hint()))
+            .error(d.errors.field("request_prompt"))
+            .show(ui);
+        if field.response.changed() {
+            edited = true;
+            d.errors.clear_field("request_prompt");
+        }
+        ui.add_space(space::S5);
+        edited |= switch(
+            ui,
+            "directory-message-required",
+            texts::directory_message_required(),
+            &mut form.message_required,
+        );
+        ui.add_space(space::S5);
+    }
+
     // Only a listed server has a tag (GEL-98), and a v0.28 server has none
     // to set (remove in v0.30).
     let offers_tag = form.listed && settings.tag.is_some();
@@ -392,6 +438,8 @@ fn listing(
         language: form.language.clone(),
         member_count: detail.members.len() as i64,
         join_mode: form.join_mode,
+        request_prompt: None,
+        message_required: false,
         member: false,
         request: None,
         retry_at: None,
@@ -421,6 +469,15 @@ fn listing(
         if validate_language(&form.language, languages).is_some() {
             fields.push(("language", texts::directory_language_required().into()));
         }
+        match offers_prompt.then(|| validate_prompt(&form.prompt)) {
+            Some(Some("too_long")) => {
+                fields.push(("request_prompt", texts::directory_prompt_too_long().into()));
+            }
+            Some(Some(_)) => {
+                fields.push(("request_prompt", texts::directory_prompt_invalid().into()));
+            }
+            _ => {}
+        }
         match offers_tag.then(|| validate_tag(&form.tag, &form.tag_emoji)) {
             Some(Some("required")) => {
                 fields.push(("tag", texts::directory_tag_required().into()));
@@ -437,6 +494,8 @@ fn listing(
                 join_mode: form.join_mode,
                 tag: offers_tag.then(|| form.tag.trim().to_owned()),
                 tag_emoji: offers_tag.then(|| form.tag_emoji.clone()),
+                request_prompt: offers_prompt.then(|| form.prompt.trim().to_owned()),
+                message_required: offers_prompt.then_some(form.message_required),
             };
             let http = app.client.http().clone();
             d.save = Some(Pending::spawn(app.client, async move {
@@ -508,9 +567,8 @@ pub(super) fn label(ui: &mut Ui, s: &str) {
 /// `Switch` with its label (`.ui-choice-row--between`): 36px (the 4px
 /// padding inside the min-height), the label left, the switch right; the
 /// whole row toggles it.
-fn listed_switch(ui: &mut Ui, on: &mut bool) -> bool {
+fn switch(ui: &mut Ui, id: &str, label: &str, on: &mut bool) -> bool {
     let theme = Theme::of(ui.ctx());
-    let label = texts::directory_listed();
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, label));
@@ -524,11 +582,9 @@ fn listed_switch(ui: &mut Ui, on: &mut bool) -> bool {
         vec2(38.0, 22.0),
     );
     let mut value = *on;
-    let mut changed = controls::place(
-        ui,
-        UiBuilder::new().max_rect(at).id_salt("directory-listed"),
-        |ui| ui.add(Switch::new(&mut value)).changed(),
-    );
+    let mut changed = controls::place(ui, UiBuilder::new().max_rect(at).id_salt(id), |ui| {
+        ui.add(Switch::new(&mut value)).changed()
+    });
     if response.clicked() && !changed {
         value = !value;
         changed = true;
@@ -583,6 +639,8 @@ mod tests {
             join_mode: JoinMode::Request,
             tag: "FILM".into(),
             tag_emoji: String::new(),
+            prompt: "Was baust du?".into(),
+            message_required: false,
         };
         let mut draft = saved.clone();
         draft.description = "  Gemütlich. ".into();
@@ -594,6 +652,18 @@ mod tests {
         assert!(!draft.differs(&saved));
         draft.tag_emoji = "🎬".into();
         assert!(draft.differs(&saved));
+        // The question counts while requests are taken (GEL-150).
+        let mut draft = saved.clone();
+        draft.prompt = " Was baust du? ".into();
+        assert!(!draft.differs(&saved));
+        draft.message_required = true;
+        assert!(draft.differs(&saved));
+        let open = Form {
+            join_mode: JoinMode::Open,
+            ..saved.clone()
+        };
+        draft.join_mode = JoinMode::Open;
+        assert!(!draft.differs(&open));
     }
 
     // ------------------------------------------------- drawn, kittest
@@ -922,6 +992,71 @@ mod tests {
         assert_eq!(shown(&harness), saved);
         assert!(!unsaved(&mut harness));
         assert!(!api.saw(&format!("PUT /servers/{HOME}/listing")));
+    }
+
+    /// GEL-150: a server that takes requests asks a question and requires a
+    /// message; one that is open keeps both unsent, and a v0.29 server,
+    /// which sends no `message_required`, has neither (remove in v0.31).
+    #[test]
+    fn a_server_that_takes_requests_asks_a_question() {
+        const PROMPT: &str = "Frage an Anfragende";
+        const REQUIRED: &str = "Nachricht erforderlich";
+        let field = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_by_role_and_label(Role::TextInput, PROMPT)
+                .map(|n| n.accesskit_node().description().unwrap_or_default())
+        };
+        let _config = TempConfig::new("directory-prompt");
+        let mut listed = settings(true, "Gemütlich.", json!("de"), false);
+        let old = api(owner(listed.clone()), Sent::default());
+        let mut harness = launcher(&old, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        harness.get_by_role_and_label(Role::Switch, "Im Verzeichnis zeigen");
+        assert_eq!(field(&harness), None);
+        assert!(harness.query_by_label(REQUIRED).is_none());
+
+        listed["request_prompt"] = Value::Null;
+        listed["message_required"] = json!(false);
+        let sent = Sent::default();
+        let api = api(owner(listed), Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        let mode = |h: &mut Harness, label: &str| {
+            let mode = h.query_all_by_role_and_label(Role::RadioButton, label);
+            mode.into_iter().next().expect("the mode").click();
+            wait_until_idle(h);
+        };
+        mode(&mut harness, "Offen");
+        assert_eq!(field(&harness), None);
+        mode(&mut harness, "Auf Anfrage");
+
+        let write = |h: &mut Harness, text: &str| {
+            h.get_by_role_and_label(Role::TextInput, PROMPT).focus();
+            h.step();
+            h.get_by_role_and_label(Role::TextInput, PROMPT)
+                .type_text(text);
+            wait_until_idle(h);
+        };
+        let put = format!("PUT /servers/{HOME}/listing");
+        write(&mut harness, "Was baust du?");
+        click_role(&mut harness, Role::Switch, REQUIRED);
+        save(&mut harness);
+        wait_for(&mut harness, "the save", |_| api.saw(&put));
+        let body: Value = serde_json::from_str(&sent_to(&sent, &put).unwrap()).unwrap();
+        assert_eq!(
+            (&body["request_prompt"], &body["message_required"]),
+            (&json!("Was baust du?"), &json!(true))
+        );
+        wait_for(&mut harness, "the saved form", |h| {
+            save_button(h).accesskit_node().is_disabled()
+        });
+
+        write(&mut harness, &"x".repeat(200));
+        save(&mut harness);
+        wait_until_idle(&mut harness);
+        assert!(field(&harness).unwrap().contains("Die Frage ist zu lang."));
+        assert_eq!(sent.lock().len(), 1);
     }
 
     /// GEL-98: a listed server's owner sets its tag; unlisted there is

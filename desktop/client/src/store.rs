@@ -667,6 +667,9 @@ pub struct State {
     /// The new requests to join a server (`jq` with `w`, GEL-146), as
     /// `reactions_arrived`: the server, and what came in.
     pub join_requests_arrived: Arrivals<(Uuid, JoinRequestNotice)>,
+    /// The account's own requests to join that were declined (`jd`,
+    /// GEL-150), as `reactions_arrived`.
+    pub joins_declined: Arrivals<JoinDecline>,
     /// The rings into voice channels (`rg`, GEL-202), as
     /// [`State::open_rings`] reads them.
     pub(crate) rings: Vec<Ring>,

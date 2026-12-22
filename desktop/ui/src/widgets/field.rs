@@ -137,7 +137,8 @@ impl<'a> TextField<'a> {
         let mut y = top.y;
 
         if let Some(label) = self.label {
-            let block = Block::single(ui, label, text::UI, c.text);
+            // A label can be a server's question (GEL-150), over many lines.
+            let block = Block::wrapped(ui, label, text::UI, c.text, width);
             let rect =
                 Rect::from_min_size(pos2(top.x, y), Vec2::new(block.width(), block.height()));
             block.paint(ui.painter(), rect.min);

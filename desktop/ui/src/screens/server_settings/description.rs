@@ -20,13 +20,18 @@ pub(super) fn validate(raw: &str, listed: bool) -> Option<&'static str> {
     if listed && value.is_empty() {
         return Some("required");
     }
-    if value.chars().count() > MAX {
-        return Some("too_long");
+    line(value, MAX)
+}
+
+/// One line of at most `max` characters.
+pub(super) fn line(value: &str, max: usize) -> Option<&'static str> {
+    if value.chars().count() > max {
+        Some("too_long")
+    } else if value.chars().any(char::is_control) {
+        Some("invalid")
+    } else {
+        None
     }
-    if value.chars().any(char::is_control) {
-        return Some("invalid");
-    }
-    None
 }
 
 /// `oneLine`: pasted line breaks become spaces.

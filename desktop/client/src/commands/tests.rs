@@ -696,6 +696,27 @@ fn a_queue_frame_announces_new_requests() {
     assert_eq!(client.with_state(|s| s.open_join_requests(home)), 0);
 }
 
+/// `jd` announces the decline of the account's own request to join, once to
+/// each who asks (GEL-150).
+#[test]
+fn a_decline_frame_announces_the_own_request() {
+    let (url, _seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let frame = r#"{"op":"jd","s":"00000000-0000-0000-0000-000000000007","n":"Keller","u":"2026-12-29T10:00:00Z"}"#;
+    client.on_gateway(GatewayEvent::Frame(serde_json::from_str(frame).unwrap()));
+    let mut seen = 0;
+    let arrived = client.with_state(|s| s.joins_declined.since(&mut seen));
+    assert_eq!(arrived.len(), 1);
+    assert_eq!(arrived[0].server, Uuid::from_u128(7));
+    assert_eq!(arrived[0].name, "Keller");
+    assert!(
+        client
+            .with_state(|s| s.joins_declined.since(&mut seen))
+            .is_empty()
+    );
+}
+
 /// `fl` sets a server's open-flag count, as `jq` does, without a toast;
 /// `rh` adds its notice first in the list and toasts it once, even when
 /// the frame comes twice (GEL-136).
