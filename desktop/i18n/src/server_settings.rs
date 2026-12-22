@@ -20,11 +20,18 @@ crate::strings! {
     section_bans = "Sperren" | "Bans";
     section_danger = "Gefahrenzone" | "Danger zone";
 
-    general_hint = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
+    general_hint = "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern."
+        | "The picture and banner apply at once; the name, description and welcome text apply when you save.";
+    /// Of a v0.29 server, which has no banner, description or welcome text of its own
+    /// (remove in v0.31).
+    general_hint_v029 = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
         | "A new picture applies at once; the name applies when you save.";
     general_name_label = "Servername" | "Server name";
+    general_description_hint = "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto."
+        | "Anyone with an invite link sees the description, even without an account.";
     general_saving = "Speichert…" | "Saving…";
     general_unchanged = "Keine Änderungen." | "No changes.";
+    general_reset = "Zurücksetzen" | "Reset";
     /// The server's default notification level (GEL-203); its two choices
     /// are the notification dialog's level names.
     general_notify_label = "Standard-Benachrichtigungen" | "Default notifications";
@@ -36,10 +43,44 @@ crate::strings! {
     afk_none = "Keiner" | "None";
     afk_hidden = "Ein Kanal, den du nicht siehst" | "A channel you can’t see";
     afk_time_label = "Zeit bis AFK" | "Time until AFK";
+    /// The text on top of the overview (GEL-156).
+    welcome_text_label = "Willkommenstext" | "Welcome text";
+    welcome_text_hint = "Steht für alle Mitglieder oben in der Übersicht. Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten."
+        | "Shown to every member at the top of the overview. Formatting, links, #channels and emoji work as in messages.";
+    /// Of the welcome text and the rules.
+    server_text_preview = "Vorschau" | "Preview";
+    /// "Regeln" (GEL-160): the text, whether members have to accept it, and
+    /// for the owner "Alle erneut fragen".
+    rules_hint = "Alle Mitglieder finden sie in der Übersicht und im Servermenü."
+        | "Every member finds them on the overview and in the server menu.";
+    rules_text_hint = "Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten. Leer hat der Server keine Regeln."
+        | "Formatting, links, #channels and emoji work as in messages. Left empty, the server has no rules.";
+    rules_required_label = "Mitglieder müssen die Regeln akzeptieren" | "Members must accept the rules";
+    rules_required_hint = "Neue Mitglieder können erst danach schreiben, reagieren und Sprachkanälen beitreten. Wer schon Mitglied ist, wird nicht gefragt."
+        | "Only then can new members write, react and join voice channels. Whoever is a member already is not asked.";
+    rules_ask_again = "Alle erneut fragen" | "Ask everyone again";
+    rules_ask_again_title = "Alle erneut fragen?" | "Ask everyone again?";
+    rules_ask_again_message = "Jedes Mitglied außer dir muss die Regeln akzeptieren, bevor es wieder schreibt, reagiert oder einem Sprachkanal beitritt. Laufende Anrufe gehen weiter."
+        | "Every member but you has to accept the rules before they write, react or join a voice channel again. Running calls go on.";
+    rules_asked_again = "Alle werden gefragt." | "Everyone will be asked.";
+    /// The lines that say who joined (GEL-138).
+    welcome_label = "Willkommensnachrichten" | "Welcome messages";
+    welcome_hint = "Tritt jemand bei, steht das als Zeile im gewählten Textkanal. Benachrichtigt wird niemand."
+        | "When someone joins, a line in the chosen text channel says so. Nobody is notified.";
+    welcome_no_channel = "Dafür braucht der Server einen Textkanal."
+        | "The server needs a text channel for this.";
+    welcome_channel_label = "Kanal für Willkommensnachrichten" | "Channel for welcome messages";
+    welcome_limited = "Dieser Kanal ist auf Rollen beschränkt: Neue Mitglieder sehen die Zeile nicht."
+        | "This channel is limited to roles: new members can’t see the line.";
     icon_upload = "Bild hochladen" | "Upload picture";
     icon_uploading = "Lädt hoch…" | "Uploading…";
     icon_removing = "Entfernt…" | "Removing…";
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
+    banner_label = "Banner" | "Banner";
+    banner_upload = "Banner hochladen" | "Upload banner";
+    banner_pick_label = "Banner auswählen" | "Choose banner";
+    banner_hint = "Wird auf 3 : 1 zugeschnitten. Wer einen Einladungslink hat, sieht das Banner auch ohne Konto."
+        | "Cropped to 3 : 1. Anyone with an invite link sees the banner, even without an account.";
 
     /// The server's own emoji (GEL-349).
     emoji_hint_manage = "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server. PNG, JPEG, WebP oder ein nicht animiertes GIF, höchstens 256 KiB."
@@ -72,8 +113,8 @@ crate::strings! {
     permission_view_channels_hint = "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals."
         | "Without it, a member sees no channel. With it, each channel's access applies.";
     permission_manage_server_label = "Server verwalten" | "Manage server";
-    permission_manage_server_hint = "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
-        | "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
+    permission_manage_server_hint = "Server umbenennen, sein Bild, sein Banner und seine Beschreibung ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
+        | "Rename the server, change its picture, banner and description, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
     permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken."
         | "Create, rename, move and delete categories and channels, and limit channels to roles.";
@@ -135,6 +176,20 @@ crate::strings! {
         | "Online members with this role are listed under it in the member list.";
     roles_mentionable_label = "Jeder darf diese Rolle erwähnen"
         | "Anyone can mention this role";
+    /// The option that lets members give themselves the role (GEL-163).
+    roles_self_assignable_label = "Mitglieder können diese Rolle selbst wählen"
+        | "Members can pick this role";
+    roles_self_assignable_hint = "Sie steht für alle unter „Rollen wählen“ und zählt nicht für den Rang. Wer sie hat, behält sie, wenn du das ausschaltest."
+        | "Everyone finds it under “Choose roles”, and it does not count for rank. Whoever has it keeps it when you switch this off.";
+    roles_self_assignable_note = "Nur für Rollen ohne Rechte" | "Only for roles without permissions";
+    /// Why such a role's permission switches are off.
+    roles_self_assignable_lock = "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben."
+        | "Members can pick this role. Switch that off first to give it permissions.";
+    roles_self_assignable_refused = "Nur Rollen ohne Rechte können Mitglieder selbst wählen."
+        | "Members can only pick roles without permissions.";
+    roles_description_label = "Beschreibung" | "Description";
+    roles_description_hint = "Steht unter „Rollen wählen“ bei der Rolle. Höchstens 100 Zeichen."
+        | "Shown with the role under “Choose roles”. Up to 100 characters.";
     roles_permissions_label = "Rechte" | "Permissions";
     roles_owner_text = "Der Inhaber hat immer alle Rechte und sieht jeden Kanal."
         | "The owner always has every permission and sees every channel.";
@@ -209,6 +264,10 @@ crate::strings! {
     invites_hint = "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat."
         | "All active links. Anyone with the “Create invites” permission can create links.";
     invites_create = "Neuen Link erstellen" | "Create new link";
+    approval_label = "Neue Mitglieder brauchen eine Freigabe" | "New members need approval";
+    approval_hint = "Wer einen Link öffnet, fragt den Beitritt erst an. Nur Links von dir und von Mitgliedern, die Mitglieder moderieren dürfen, lassen direkt beitreten."
+        | "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.";
+    approval_admits_directly = "Direkter Beitritt" | "Joins directly";
     invites_loading = "Lade Einladungen…" | "Loading invites…";
     invites_load_failed = "Die Einladungen konnten nicht geladen werden." | "The invites couldn’t be loaded.";
     invites_empty = "Keine aktiven Einladungen." | "No active invites.";
@@ -304,8 +363,12 @@ crate::strings! {
     transfer_member = "Neuer Inhaber" | "New owner";
     transfer_submit = "Übergeben" | "Transfer";
     transfer_pending = "Wird übergeben…" | "Transferring…";
-    transfer_confirm_message = "Du kannst das nicht selbst rückgängig machen."
-        | "You can’t undo this yourself.";
+    transfer_message = "Du bleibst Mitglied und behältst deine Rollen. Löschen und übergeben kann den Server dann nur noch der neue Inhaber. Du kannst das nicht selbst rückgängig machen."
+        | "You stay a member and keep your roles. Only the new owner can then delete the server or transfer it. You can’t undo this yourself.";
+    transfer_search = "Neuen Inhaber suchen" | "Search for the new owner";
+    transfer_change = "Ändern" | "Change";
+    /// Typed before a server is deleted or handed on (GEL-134).
+    confirm_name_label = "Name des Servers zur Bestätigung" | "Server name to confirm";
 
     // Inaktive Mitglieder entfernen (web serverSettings prune.*, GEL-126).
     prune_open = "Inaktive Mitglieder entfernen…" | "Remove inactive members…";
@@ -335,6 +398,7 @@ crate::strings! {
         | "The operator has removed this server from the directory.";
     directory_listed = "Im Verzeichnis zeigen" | "Show in the directory";
     directory_description = "Beschreibung" | "Description";
+    directory_description_hint = "Dieselbe wie unter Allgemein." | "The same as under General.";
     directory_description_required = "Im Verzeichnis braucht der Server eine Beschreibung."
         | "A server in the directory needs a description.";
     directory_description_invalid = "Die Beschreibung enthält Zeichen, die nicht erlaubt sind."
@@ -344,12 +408,25 @@ crate::strings! {
     directory_language = "Sprache" | "Language";
     directory_language_pick = "Sprache wählen" | "Choose a language";
     directory_language_required = "Bitte eine Sprache wählen." | "Please choose a language.";
+    directory_topic = "Thema" | "Topic";
+    directory_topic_pick = "Thema wählen" | "Choose a topic";
+    directory_topic_required = "Bitte ein Thema wählen." | "Please choose a topic.";
     directory_join_mode = "Beitritt" | "Joining";
     directory_join_open = "Offen" | "Open";
     directory_join_open_hint = "Jeder kann direkt beitreten." | "Anyone can join straight away.";
     directory_join_request = "Auf Anfrage" | "On request";
     directory_join_request_hint = "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an."
         | "You or anyone who may moderate members accepts requests.";
+    /// What a request to join has to say (GEL-150).
+    directory_join_approval = "Auf Anfrage, weil neue Mitglieder eine Freigabe brauchen. Das stellst du unter Einladungen ein."
+        | "On request, because new members need approval. You set that under Invites.";
+    directory_prompt = "Frage an Anfragende" | "Question for requesters";
+    directory_prompt_hint = "Steht in der Anfrage über dem Textfeld, höchstens 200 Zeichen."
+        | "Shown above the text field of the request, up to 200 characters.";
+    directory_prompt_invalid = "Die Frage enthält ungültige Zeichen."
+        | "The question contains invalid characters.";
+    directory_prompt_too_long = "Die Frage ist zu lang." | "The question is too long.";
+    directory_message_required = "Nachricht erforderlich" | "Message required";
     directory_tag = "Server-Tag" | "Server tag";
     directory_tag_hint = "2 bis 4 Buchstaben oder Ziffern. Mitglieder können das Tag hinter ihrem Namen zeigen. Leer: kein Tag."
         | "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.";
@@ -359,8 +436,6 @@ crate::strings! {
     directory_tag_invalid = "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen."
         | "Please use 2 to 4 letters or digits, without spaces or special characters.";
     directory_preview = "Vorschau" | "Preview";
-    directory_saving = "Speichert…" | "Saving…";
-    directory_unchanged = "Keine Änderungen." | "No changes.";
     join_requests_title = "Beitrittsanfragen" | "Join requests";
     join_requests_loading = "Lade Anfragen…" | "Loading requests…";
     join_requests_load_failed = "Die Anfragen konnten nicht geladen werden."
@@ -368,9 +443,55 @@ crate::strings! {
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
+    join_requests_ask = "Rückfrage stellen" | "Ask a question";
+    join_requests_via_invite = "über eine Einladung" | "via an invite";
+    join_requests_open = "Offen" | "Open";
+    join_requests_history = "Verlauf" | "History";
+    join_requests_decline_all = "Alle ablehnen" | "Decline all";
+    join_requests_decline_all_message = "Wer abgelehnt wird, kann erst nach 7 Tagen wieder anfragen. Anfragen, die inzwischen dazugekommen sind, bleiben offen."
+        | "Anyone declined can ask again only after 7 days. Requests that came in meanwhile stay open.";
+    join_requests_history_hint = "Entschiedene Anfragen bleiben 30 Tage im Verlauf."
+        | "Decided requests stay in the history for 30 days.";
+    join_requests_history_loading = "Lade den Verlauf…" | "Loading the history…";
+    join_requests_history_failed = "Der Verlauf konnte nicht geladen werden."
+        | "The history couldn’t be loaded.";
+    join_requests_history_empty = "In den letzten 30 Tagen wurde keine Anfrage entschieden."
+        | "No request was decided in the last 30 days.";
+    join_requests_history_more_failed = "Weitere Einträge konnten nicht geladen werden."
+        | "More entries couldn’t be loaded.";
+    join_requests_more = "Mehr laden" | "Load more";
+    join_requests_loading_more = "Lädt…" | "Loading…";
+    join_requests_accepted = "Angenommen" | "Accepted";
+    join_requests_declined = "Abgelehnt" | "Declined";
 
     // Sicherheit (web serverSettings safety.*, GEL-154).
     section_safety = "Sicherheit" | "Safety";
+    // Vorlagen (GEL-142).
+    section_template = "Vorlagen" | "Templates";
+    template_hint = "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen."
+        | "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.";
+    template_load_failed = "Die Vorlage konnte nicht geladen werden."
+        | "The template couldn’t be loaded.";
+    template_create = "Vorlagenlink erstellen" | "Create template link";
+    template_link_label = "Vorlagenlink" | "Template link";
+    template_copy = "Link kopieren" | "Copy link";
+    template_sync = "Abgleichen" | "Sync";
+    template_sync_title = "Vorlagenlink abgleichen" | "Sync template link";
+    template_contents = "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier."
+        | "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.";
+    template_limited = "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:"
+        | "Whoever has the link also sees the names of these limited channels and categories:";
+    template_saving = "Speichern…" | "Saving…";
+    template_created = "Vorlagenlink erstellt." | "Template link created.";
+    template_synced = "Vorlagenlink abgeglichen." | "Template link synced.";
+    template_delete = "Löschen" | "Delete";
+    template_delete_title = "Vorlagenlink löschen?" | "Delete template link?";
+    template_delete_message = "Der Link funktioniert dann nicht mehr. Server, die daraus erstellt wurden, bleiben."
+        | "The link stops working. Servers created from it stay.";
+    template_deleted = "Vorlagenlink gelöscht." | "Template link deleted.";
+    template_delete_failed = "Vorlagenlink nicht gelöscht." | "Template link not deleted.";
+    template_copy_failed = "Kopieren fehlgeschlagen. Kopiere den Link manuell."
+        | "Copying failed. Copy the link manually.";
     section_flags = "Gemeldete Nachrichten" | "Flagged messages";
     flags_loading = "Meldungen werden geladen…" | "Loading flags…";
     flags_load_failed = "Die Meldungen konnten nicht geladen werden."
@@ -506,6 +627,8 @@ crate::strings! {
         | "{actor} changed the server picture";
     audit_server_icon_remove = "{actor} hat das Serverbild entfernt"
         | "{actor} removed the server picture";
+    audit_server_banner = "{actor} hat das Banner geändert" | "{actor} changed the banner";
+    audit_server_banner_remove = "{actor} hat das Banner entfernt" | "{actor} removed the banner";
     audit_server_emoji_add = "{actor} hat das Emoji {target} hinzugefügt"
         | "{actor} added the emoji {target}";
     audit_server_emoji_update = "{actor} hat das Emoji {target} umbenannt"
@@ -516,6 +639,12 @@ crate::strings! {
         | "{actor} deleted the emoji {target}";
     audit_server_transfer = "{actor} hat den Server an {user} übergeben"
         | "{actor} transferred the server to {user}";
+    audit_server_template_create = "{actor} hat einen Vorlagenlink erstellt"
+        | "{actor} created a template link";
+    audit_server_template_sync = "{actor} hat den Vorlagenlink abgeglichen"
+        | "{actor} synced the template link";
+    audit_server_template_delete = "{actor} hat den Vorlagenlink gelöscht"
+        | "{actor} deleted the template link";
     audit_server_listing = "{actor} hat den Verzeichniseintrag geändert"
         | "{actor} changed the directory listing";
     audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
@@ -535,6 +664,9 @@ crate::strings! {
         | "{actor} paused joins until they are resumed";
     audit_server_joins_pause_open_dms = "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden"
         | "{actor} paused joins and new direct messages until they are resumed";
+    /// The owner asked everyone to accept the rules again (GEL-160).
+    audit_server_rules_ask_again = "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen"
+        | "{actor} asked every member to accept the rules again";
     audit_server_joins_resume = "{actor} hat Beitritte fortgesetzt" | "{actor} resumed joins";
     /// An action this app does not know yet (a newer server).
     audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
@@ -547,6 +679,7 @@ crate::strings! {
     audit_field_permissions = "Berechtigungen" | "Permissions";
     audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
     audit_field_mentionable = "Erwähnbar" | "Mentionable";
+    audit_field_self_assignable = "Selbst wählbar" | "Members can pick it";
     audit_field_order = "Reihenfolge" | "Order";
     audit_field_limited = "Nur für bestimmte Rollen" | "Limited to certain roles";
     audit_field_send_limited = "Schreiben eingeschränkt" | "Writing limited";
@@ -559,7 +692,10 @@ crate::strings! {
     audit_field_listed = "Im Verzeichnis" | "In the directory";
     audit_field_description = "Beschreibung" | "Description";
     audit_field_language = "Sprache" | "Language";
+    audit_field_topic = "Thema" | "Topic";
     audit_field_join_mode = "Beitritt" | "Joining";
+    audit_field_request_prompt = "Frage an Anfragende" | "Question for requesters";
+    audit_field_message_required = "Nachricht erforderlich" | "Message required";
     audit_field_tag = "Server-Tag" | "Server tag";
     audit_field_tag_emoji = "Emoji des Server-Tags" | "Server tag emoji";
     audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";
@@ -776,6 +912,18 @@ pub fn danger_leave_title(name: &str) -> String {
     }
 }
 
+/// When the template link was last saved, and what brings it up to date.
+pub fn template_updated(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Stand vom {date}. Spätere Änderungen am Server kommen erst mit „Abgleichen“ in den Link."
+        ),
+        Locale::En => {
+            format!("As of {date}. Later changes to the server reach the link only with “Sync”.")
+        }
+    }
+}
+
 /// "Kopieren ging nicht. Der Code ist {code}."
 pub fn invites_copy_failed(code: &str) -> String {
     match get() {
@@ -805,6 +953,14 @@ pub fn moderation_ban_title(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} sperren?"),
         Locale::En => format!("Ban {name}?"),
+    }
+}
+
+/// `joinRequests.viaInviteFrom`: who made the link of a request (GEL-153).
+pub fn join_requests_via_invite_from(name: &str) -> String {
+    match get() {
+        Locale::De => format!("über Einladung von {name}"),
+        Locale::En => format!("via invite from {name}"),
     }
 }
 
@@ -1032,12 +1188,26 @@ pub fn prune_confirm_title(count: u64) -> String {
     }
 }
 
-/// "„{server}“ an {name} übergeben?"
-pub fn transfer_confirm_title(server: &str, name: &str) -> String {
+/// The hint under `confirm_name_label`: the name as it has to be typed.
+pub fn confirm_name_hint(name: &str) -> String {
     match get() {
-        Locale::De => format!("„{server}“ an {name} übergeben?"),
-        Locale::En => format!("Transfer “{server}” to {name}?"),
+        Locale::De => format!("Gib „{name}“ ein, um zu bestätigen."),
+        Locale::En => format!("Type “{name}” to confirm."),
     }
+}
+
+/// "Willkommenstext geändert": a change the audit log keeps no values of.
+pub fn audit_changed(label: &str) -> String {
+    match get() {
+        Locale::De => format!("{label} geändert"),
+        Locale::En => format!("{label} changed"),
+    }
+}
+
+/// The length of the welcome text (GEL-156) or the rules (GEL-160),
+/// unformatted, as on the profile.
+pub fn server_text_count(length: usize, max: usize) -> String {
+    directory_description_count(length, max)
 }
 
 /// `directory.descriptionCount`: "31 / 300 Zeichen"; counts stay
@@ -1066,6 +1236,38 @@ pub fn flags_count(count: u64) -> String {
             plural(count, "offene Meldung", "offene Meldungen")
         ),
         Locale::En => format!("{count} {}", plural(count, "open flag", "open flags")),
+    }
+}
+
+/// `joinRequests.declineAllTitle`.
+pub fn join_requests_decline_all_title(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Anfrage ablehnen?"),
+            format!("{count} Anfragen ablehnen?"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("Decline {count} request?"),
+            format!("Decline {count} requests?"),
+        ),
+    }
+}
+
+/// `joinRequests.acceptedBy`: who answered a request (GEL-146).
+pub fn join_requests_accepted_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Angenommen von {name}"),
+        Locale::En => format!("Accepted by {name}"),
+    }
+}
+
+/// `joinRequests.declinedBy`.
+pub fn join_requests_declined_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Abgelehnt von {name}"),
+        Locale::En => format!("Declined by {name}"),
     }
 }
 

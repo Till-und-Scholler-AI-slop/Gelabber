@@ -10,19 +10,51 @@ crate::strings! {
     /// either language takes the rooms instead ([`voice_headings`]).
     voice_heading = "Sprachkanäle" | "Voice channels";
 
+    /// What a new server starts with, beside [`voice_heading`]
+    /// ([`starter_name`]). The API stores the creator's language of these
+    /// (backend i18n/servers.rs): keep both alike.
+    starter_text_channels = "Textkanäle" | "Text channels";
+    starter_general = "allgemein" | "general";
+    starter_living_room = "Wohnzimmer" | "Living room";
+
     add_title = "Server hinzufügen" | "Add a server";
     create_title = "Server erstellen" | "Create a server";
     create_hint = "Mit #allgemein und einem Sprachkanal." | "With #general and a voice channel.";
     join_title = "Server beitreten" | "Join a server";
-    join_hint = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
+    join_hint = "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch."
+        | "With an invite link or code. Template links work too.";
+    /// [`join_hint`] on a server without template links. Remove in v0.31.
+    join_hint_invites = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
     join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
+    add_own_requests = "Deine Beitrittsanfragen" | "Your requests to join";
+    join_discover = "Keine Einladung? Server entdecken" | "No invite? Browse Discover";
     join_error_empty = "Bitte einen Einladungslink oder Code eingeben."
         | "Enter an invite link or code.";
     join_error_foreign = "Dieser Link gehört zu einem anderen Gelabber-Server."
         | "This link belongs to another Gelabber server.";
     join_error_invalid = "Das sieht nicht wie ein Einladungslink aus."
         | "That doesn’t look like an invite link.";
+
+    /// The starter layouts, and what one or a template link holds
+    /// (GEL-142).
+    create_layout = "Vorlage" | "Template";
+    layout_channels = "Kanäle" | "Channels";
+    layout_roles = "Rollen" | "Roles";
+    template_title = "Servervorlage" | "Server template";
+    template_lead = "Ein Server aus dieser Vorlage bekommt diese Kanäle und Rollen."
+        | "A server from this template gets these channels and roles.";
+    template_create = "Server aus dieser Vorlage erstellen" | "Create server from this template";
+    template_loading = "Lade die Vorlage…" | "Loading the template…";
+    template_load_failed = "Vorlage konnte nicht geladen werden"
+        | "The template couldn’t be loaded";
+    template_dead_title = "Vorlage nicht nutzbar" | "Template can’t be used";
+
+    create_picture = "Serverbild (optional)" | "Server picture (optional)";
+    create_pick_picture = "Bild auswählen" | "Choose picture";
+    /// The toast when the server exists and its picture does not.
+    error_picture_not_saved = "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen."
+        | "Server created, but the picture wasn’t saved. You can set it in the server settings.";
 
     form_name_label = "Name" | "Name";
     form_create = "Erstellen" | "Create";
@@ -70,6 +102,10 @@ crate::strings! {
     /// settings > Rollen for whom that section shows (GEL-99).
     channel_access_make_roles = "Rollen legst du in den Servereinstellungen an."
         | "You create roles in the server settings.";
+    /// Beside a role in the checklist that members pick for themselves
+    /// (GEL-163): limiting the channel to it keeps nobody out.
+    channel_access_self_assignable = "Jedes Mitglied kann diese Rolle selbst wählen."
+        | "Every member can pick this role.";
     /// The single members a limited channel is opened to (GEL-99).
     channel_members_label = "Einzelne Mitglieder" | "Individual members";
     channel_members_hint = "Sehen den Kanal auch ohne eine der Rollen."
@@ -95,9 +131,24 @@ crate::strings! {
     invite_fresh = "Neuer Link" | "New link";
     invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
         | "The new link couldn’t be created. The previous one still works.";
-    invite_terms_editor = "Ablauf & Limit ändern" | "Change expiry & limit";
+    invite_leads_to_request = "Wer diesen Link öffnet, fragt den Beitritt erst an."
+        | "Anyone who opens this link requests to join first.";
+    invite_terms_editor = "Link-Optionen ändern" | "Change link options";
     invite_expires_after = "Läuft ab nach" | "Expires after";
     invite_uses_label = "Wie oft nutzbar" | "How many uses";
+    /// The roles whoever joins through the link gets (GEL-127).
+    invite_roles = "Rollen vergeben" | "Give roles";
+    invite_roles_warning = "Wer diesen Link hat, bekommt diese Rollen."
+        | "Anyone with this link gets these roles.";
+    /// Only where new members wait (GEL-157).
+    invite_roles_no_wait = "Mitglieder mit einer Rolle haben keine Wartezeit."
+        | "Members with a role have no waiting period.";
+    /// The friends in the invite dialog (GEL-123).
+    invite_friends = "An Freunde senden" | "Send to friends";
+    invite_send = "Senden" | "Send";
+    invite_sent = "Gesendet" | "Sent";
+    /// A friend who is in the server already.
+    invite_member = "Mitglied" | "Member";
 
     terms_expiry_hour = "1 Stunde" | "1 hour";
     terms_expiry_day = "24 Stunden" | "24 hours";
@@ -109,6 +160,19 @@ crate::strings! {
 
     overview_label = "Übersicht" | "Overview";
     overview_invite = "Einladen" | "Invite";
+    first_steps_title = "Erste Schritte" | "First steps";
+    first_steps_invite = "Leute einladen" | "Invite people";
+    first_steps_picture = "Serverbild festlegen" | "Set a server picture";
+    first_steps_channel = "Kanal erstellen" | "Create a channel";
+    first_steps_settings = "Einstellungen öffnen" | "Open the settings";
+    first_steps_done = "Erledigt" | "Done";
+    first_steps_hide = "Ausblenden" | "Hide";
+    /// The server's welcome text (GEL-156), also as one of the first steps.
+    welcome_text_add = "Willkommenstext hinzufügen" | "Add a welcome text";
+    welcome_text_collapse = "Einklappen" | "Collapse";
+    welcome_text_expand = "Willkommenstext anzeigen" | "Show the welcome text";
+    welcome_text_more = "Mehr anzeigen" | "Show more";
+    welcome_text_less = "Weniger anzeigen" | "Show less";
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
     /// The "@" on a "Verpasst" card.
     overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";
@@ -125,6 +189,10 @@ crate::strings! {
     overview_watch_short = "Zuschauen" | "Watch";
     /// The own stream's name and the own messages' author.
     overview_you = "Du" | "You";
+    /// The requests to join that wait for an answer, and the way to them
+    /// (GEL-146).
+    overview_join_requests = "Beitrittsanfragen" | "Join requests";
+    overview_join_requests_open = "Ansehen" | "View";
     /// "Im Anruf": who sits in which voice channel.
     overview_calls = "Im Anruf" | "In a call";
     /// A voice channel's row in "Im Anruf": into that call.
@@ -155,6 +223,23 @@ crate::strings! {
     error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
     /// A moderator's reset of someone's nickname in the server (GEL-91).
     error_nickname_not_reset = "Spitzname nicht zurückgesetzt." | "Nickname not reset.";
+    /// The rules (GEL-160): the dialog after joining, also on the overview
+    /// and in the server menu, and the notice until they are accepted.
+    rules_label = "Regeln" | "Rules";
+    rules_own = "Akzeptiere die Regeln, um mitzumachen." | "Accept the rules to take part.";
+    rules_show = "Regeln ansehen" | "View rules";
+    rules_accept = "Akzeptieren" | "Accept";
+    rules_later = "Später" | "Later";
+    error_rules_not_accepted = "Regeln nicht akzeptiert." | "Rules not accepted.";
+    error_rules_not_asked_again = "Mitglieder nicht erneut gefragt." | "Members not asked again.";
+    /// The roles members pick for themselves (GEL-163), from the server menu
+    /// and once after joining.
+    role_choice_title = "Rollen wählen" | "Choose roles";
+    role_choice_text = "Du kannst deine Auswahl jederzeit im Servermenü ändern."
+        | "You can change your choice in the server menu at any time.";
+    role_choice_none = "Dieser Server hat keine Rollen zum Auswählen."
+        | "This server has no roles to choose.";
+    role_choice_skip = "Überspringen" | "Skip";
     /// "Serverprofil bearbeiten" (GEL-91, GEL-94): what the user shows in
     /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
@@ -229,6 +314,20 @@ pub fn members_pruned(count: u64) -> String {
     }
 }
 
+/// The name to show for a channel or category with this `starter_key`
+/// (GEL-115): the reader's language for the ones a new server starts with,
+/// the stored name for every other, also with a key only a newer server
+/// knows.
+pub fn starter_name<'a>(stored: &'a str, key: Option<&str>) -> &'a str {
+    match key {
+        Some("text_channels") => starter_text_channels(),
+        Some("general") => starter_general(),
+        Some("voice_channels") => voice_heading(),
+        Some("living_room") => starter_living_room(),
+        _ => stored,
+    }
+}
+
 /// [`voice_heading`] in both languages, lower case: a server keeps the
 /// names its creator's language gave it, and every viewer merges them.
 pub fn voice_headings() -> [String; 2] {
@@ -238,6 +337,22 @@ pub fn voice_headings() -> [String; 2] {
         .copied()
         .unwrap_or(("", "", ""));
     [de.to_lowercase(), en.to_lowercase()]
+}
+
+/// The roles of a starter layout: "Rollen: Moderation, Stammgäste".
+pub fn layout_role_names(names: &str) -> String {
+    match get() {
+        Locale::De => format!("Rollen: {names}"),
+        Locale::En => format!("Roles: {names}"),
+    }
+}
+
+/// When a template link was last saved: "Stand vom 22.12.2026".
+pub fn template_updated(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Stand vom {date}"),
+        Locale::En => format!("As of {date}"),
+    }
 }
 
 /// "Wird gespeichert als #{name}".
@@ -272,6 +387,23 @@ pub fn invite_create_failed(reason: &str) -> String {
     }
 }
 
+/// "Senden an {name}": the button in a friend's row, read out.
+pub fn invite_send_to(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Senden an {name}"),
+        Locale::En => format!("Send to {name}"),
+    }
+}
+
+/// "Einladung an {name} nicht gesendet. {reason}": once the dialog that
+/// sent it is closed.
+pub fn invite_not_sent_to(name: &str, reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Einladung an {name} nicht gesendet. {reason}"),
+        Locale::En => format!("Invite to {name} not sent. {reason}"),
+    }
+}
+
 /// "gültig {duration}".
 pub fn terms_valid_for(duration: &str) -> String {
     match get() {
@@ -285,6 +417,22 @@ pub fn terms_uses_limited(count: u64) -> String {
     match get() {
         Locale::De => format!("{count}-mal nutzbar"),
         Locale::En => plural(count, format!("{count} use"), format!("{count} uses")),
+    }
+}
+
+/// "vergibt {count} Rollen": the roles a link gives (GEL-127).
+pub fn terms_roles(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("vergibt {count} Rolle"),
+            format!("vergibt {count} Rollen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("gives {count} role"),
+            format!("gives {count} roles"),
+        ),
     }
 }
 
@@ -480,6 +628,14 @@ pub fn waiting_until(when: &str) -> String {
     }
 }
 
+/// The title of the rules' dialog (GEL-160).
+pub fn rules_title(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Regeln von {server}"),
+        Locale::En => format!("Rules of {server}"),
+    }
+}
+
 /// "Kontowert verwenden" of one field of the server profile, for screen
 /// readers: every field has the button (GEL-94).
 pub fn server_profile_use_account_for(field: &str) -> String {
@@ -503,6 +659,38 @@ pub fn joins_paused_until_dms(time: &str) -> String {
     match get() {
         Locale::De => format!("Beitritte und neue Direktnachrichten pausiert bis {time}"),
         Locale::En => format!("Joins and new direct messages paused until {time}"),
+    }
+}
+
+/// The example under the join field.
+pub fn join_example(link: &str, code: &str) -> String {
+    match get() {
+        Locale::De => format!("Zum Beispiel: {link} oder {code}"),
+        Locale::En => format!("For example: {link} or {code}"),
+    }
+}
+
+/// The button for an invite of another instance.
+pub fn join_open_foreign(host: &str) -> String {
+    match get() {
+        Locale::De => format!("{host} im Browser öffnen"),
+        Locale::En => format!("Open {host} in browser"),
+    }
+}
+
+/// `overview.joinRequestsWaiting`.
+pub fn overview_join_requests_waiting(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Person möchte beitreten"),
+            format!("{count} Personen möchten beitreten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} person wants to join"),
+            format!("{count} people want to join"),
+        ),
     }
 }
 

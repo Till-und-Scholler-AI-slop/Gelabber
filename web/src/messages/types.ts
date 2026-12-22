@@ -128,6 +128,7 @@ export type Forward = {
     server_id?: string;
     channel_id: string;
     channel_name?: string;
+    channel_starter_key?: string;
     message_id: string;
   };
 };
@@ -149,6 +150,7 @@ export function asForward(value: unknown): Forward | null {
           server_id: text(origin.server_id),
           channel_id: origin.channel_id,
           channel_name: text(origin.channel_name),
+          channel_starter_key: text(origin.channel_starter_key),
           message_id: origin.message_id,
         },
       }
@@ -172,6 +174,8 @@ export type Reply = {
   has_gif?: boolean;
   /** `excerpt` is a poll's question, plain text (GEL-90). */
   has_poll?: boolean;
+  /** The original says that its author joined the server (GEL-138). */
+  joined?: boolean;
 };
 
 /** Characters of the original the server puts in `excerpt`. */
@@ -225,6 +229,7 @@ export function replyTo(original: Message): AnsweredMessage {
     voice_ms: original.attachments[0]?.voice?.duration_ms,
     has_gif: Boolean(original.gif),
     ...(original.poll ? { has_poll: true } : {}),
+    ...(original.system?.kind === "member_joined" ? { joined: true } : {}),
   };
 }
 
@@ -255,6 +260,7 @@ export function asReply(value: unknown): Reply | null {
     voice_ms: typeof reply.voice_ms === "number" ? reply.voice_ms : undefined,
     has_gif: reply.has_gif === true,
     ...(reply.has_poll === true ? { has_poll: true } : {}),
+    ...(reply.joined === true ? { joined: true } : {}),
   };
 }
 
@@ -425,6 +431,8 @@ export type Mention = {
   server_id: string | null;
   server_name: string | null;
   channel_name: string | null;
+  /** As `Channel.starter_key`, beside the stored name. */
+  channel_starter_key?: string | null;
   channel_kind: "text" | "voice" | "dm" | "group";
 };
 

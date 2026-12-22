@@ -1,6 +1,6 @@
 //! The server's front door, `/s/{id}` (pages/CommunityOverview.tsx,
 //! overview.css, GEL-69, GEL-75): the "Übersicht" bar with "Springen zu …",
-//! a greeting, who is in which call with the way in, who is live, what was
+//! a greeting, the server's welcome text (GEL-156), who is in which call with the way in, who is live, what was
 //! missed per text channel and voice channel chat (GEL-512) and what was
 //! shared, under the notices of the user's handled reports (GEL-136). Who
 //! is online stays the member panel's.
@@ -14,14 +14,16 @@ use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec
 use gelabber_call::VideoKey;
 use gelabber_client::store::collation_key;
 use gelabber_client::{
-    Attachment, Author, ChannelKind, Client, HistoryQuery, Message, Permission, ServerDetail,
-    SharedFile,
+    Attachment, Author, ChannelKind, Client, HistoryQuery, JoinMode, Message, Permission,
+    ServerDetail, SharedFile,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
+use super::first_steps::FirstSteps;
 use super::state::{self, Missed, SharedFiles};
+use super::welcome;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
@@ -257,7 +259,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             // "Verpasst" box (GEL-75).
             let all_read = read_loaded && cards.is_empty();
             let top = notices(ui, app, &theme, (left, top, left_w));
-            let mut y = greet(ui, app, &theme, &detail, (left, top, left_w), all_read);
+            let top = join_requests(ui, app, &theme, server, (left, top, left_w));
+            let steps = FirstSteps::of(ui, app, &detail);
+            let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
+            if let Some(mode) = detail.directory_join_mode {
+                y = listed(ui, &theme, mode, (left, y + 10.0, left_w));
+            }
+            if all_read
+                && steps.leave_the_hint()
+                && detail.members.len() == 1
+                && detail.server.may_invite()
+            {
+                y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
+            }
+            y = welcome::show(ui, app, &detail, steps.shown(), (left, y, left_w), GAP);
+            y = super::rules::link(ui, &detail, (left, y), GAP);
+            y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
                 y = calls_block(ui, app, &theme, server, (left, y + GAP, left_w), &rooms);
             }
@@ -429,13 +446,11 @@ fn kbd(ui: &Ui, painter: &egui::Painter, keys: &str, right: f32, cy: f32, theme:
 
 /// "Guten Abend, Rafi": 600 20px/1.25, -0.01em, and beside it, when
 /// nothing was missed, the green "Alles gelesen" (`.overview-all-read`).
-/// Alone in the server, "Noch keine weiteren Mitglieder." with "Einladen"
-/// below. Returns the bottom.
+/// Returns the bottom.
 fn greet(
     ui: &mut Ui,
     app: &AppCtx,
     theme: &Theme,
-    detail: &ServerDetail,
     (left, top, width): (f32, f32, f32),
     all_read: bool,
 ) -> f32 {
@@ -482,10 +497,19 @@ fn greet(
     let mark = ui.interact(tag, Id::unique("overview-all-read"), egui::Sense::hover());
     crate::widgets::announce(&mark, egui::Role::Label, label);
     bottom = bottom.max(tag.bottom());
-    if detail.members.len() == 1 && detail.server.may_invite() {
-        bottom = alone(ui, theme, detail, left, bottom + 10.0, width);
-    }
     bottom
+}
+
+/// "In Entdecken gelistet · Beitritt offen" (`.overview-listed`, GEL-168).
+/// Returns the bottom.
+fn listed(ui: &mut Ui, theme: &Theme, mode: JoinMode, (left, top, width): (f32, f32, f32)) -> f32 {
+    let words = crate::screens::discover::listed_notice(mode);
+    let block = Block::wrapped(ui, words, text::META, theme.c.muted, width);
+    let at = Rect::from_min_size(pos2(left, top), block.size());
+    block.paint(ui.painter(), at.min);
+    let line = ui.interact(at, Id::unique("overview-listed"), egui::Sense::hover());
+    crate::widgets::announce(&line, egui::Role::Label, words);
+    at.bottom()
 }
 
 /// "Hinweise" (GEL-136): one row per handled report, newest first, each
@@ -561,6 +585,77 @@ fn notices(ui: &mut Ui, app: &AppCtx, theme: &Theme, (left, top, width): (f32, f
         y += h;
     }
     rect.bottom() + GAP
+}
+
+/// `JoinRequestsCard`: the requests to join that wait for the account's
+/// answer, with the way to their queue (GEL-146); in the calls' card.
+/// Returns where the greeting starts.
+fn join_requests(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    theme: &Theme,
+    server: Uuid,
+    (left, top, width): (f32, f32, f32),
+) -> f32 {
+    let open = app.client.with_state(|s| s.open_join_requests(server));
+    if open == 0 {
+        return top;
+    }
+    let c = theme.c;
+    let title = servers::overview_join_requests();
+    let heading = Block::single(ui, title, H2, c.text);
+    heading.paint(ui.painter(), pos2(left, top));
+    let head = ui.interact(
+        Rect::from_min_size(pos2(left, top), heading.size()),
+        Id::unique("overview-join-requests"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&head, egui::Role::Heading, title);
+    let card = Rect::from_min_size(
+        pos2(left, top + heading.height() + 10.0),
+        vec2(width, CALL_ROW_H),
+    );
+    ui.painter().rect(
+        card,
+        corner(theme.radius.lg),
+        c.surface,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    let middle = card.center().y;
+    icons::paint(
+        ui.painter(),
+        Icon::UserPlus,
+        pos2(card.left() + 16.0, middle - 8.0),
+        16.0,
+        c.muted,
+    );
+    let button = Button::new(servers::overview_join_requests_open()).small();
+    let button_w = button.natural_width(ui);
+    let at = Rect::from_min_size(
+        pos2(card.right() - 12.0 - button_w, middle - 16.0),
+        vec2(button_w, 32.0),
+    );
+    let words = servers::overview_join_requests_waiting(open);
+    let text_left = card.left() + 16.0 + 16.0 + 8.0;
+    let room = (at.left() - 16.0 - text_left).max(0.0);
+    let block = line(ui, &words, text::UI, c.text, room);
+    let text_at = pos2(text_left, middle - block.height() / 2.0);
+    block.paint(ui.painter(), text_at);
+    let read = ui.interact(
+        Rect::from_min_size(text_at, block.size()),
+        Id::unique("overview-join-requests-waiting"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&read, egui::Role::Label, &words);
+    let response = ui.put(at, button);
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(words));
+    if response.clicked() {
+        app.nav
+            .navigate(&crate::platform::notify::rules::join_requests_path(server));
+    }
+    card.bottom() + GAP
 }
 
 /// `.overview-alone`: "Noch keine weiteren Mitglieder." (muted 13px) and
@@ -1058,7 +1153,7 @@ fn streams(app: &AppCtx, detail: &ServerDetail) -> Vec<Stream> {
                 .channels
                 .iter()
                 .find(|c| c.id == channel)
-                .map(|c| c.name.clone())
+                .map(|c| c.name().to_owned())
                 .unwrap_or_default();
             for p in room.occupants.iter().filter(|p| p.live) {
                 let share = room.shares.iter().find(|pic| pic.id.user == p.id);
@@ -1351,7 +1446,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                 let read = s.read.get(&ch.id)?;
                 Some(Unread {
                     channel: ch.id,
-                    name: ch.name.clone(),
+                    name: ch.name().to_owned(),
                     voice: ch.kind == ChannelKind::Voice,
                     place: order
                         .iter()
@@ -2375,7 +2470,7 @@ fn shared_column(
         .channels
         .iter()
         .filter(|ch| has_chat(ch.kind))
-        .map(|ch| (ch.id, channel_tag(&ch.name, ch.kind == ChannelKind::Voice)))
+        .map(|ch| (ch.id, channel_tag(ch.name(), ch.kind == ChannelKind::Voice)))
         .collect();
     let several = tags_channels(files);
     let channel_name = |id: Uuid| {

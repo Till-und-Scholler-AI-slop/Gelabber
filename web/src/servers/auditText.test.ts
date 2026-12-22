@@ -38,6 +38,34 @@ describe("an audit entry's text", () => {
     expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
   });
 
+  it("says that the welcome text changed, not to what (GEL-156)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: { welcome_text: { old: null, new: null } },
+    });
+    expect(auditText(changed).changes).toEqual(["Willkommenstext geändert"]);
+    setLocale("en", { persist: false });
+    expect(auditText(changed).changes).toEqual(["Welcome text changed"]);
+  });
+
+  it("says what changed about the rules, without their text (GEL-160)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: {
+        rules_text: { old: null, new: null },
+        rules_required: { old: true, new: false },
+      },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Regeln geändert",
+      "Mitglieder müssen die Regeln akzeptieren: an → aus",
+    ]);
+    const asked = entry({ action: "server.rules_ask_again", changes: {} });
+    expect(auditText(asked).sentence).toBe(
+      "Ada hat alle Mitglieder die Regeln erneut akzeptieren lassen",
+    );
+  });
+
   it("says a voice channel's user limit and audio quality in words (GEL-158)", () => {
     const changed = entry({
       target: { id: "c1", name: "Sofa" },
@@ -59,6 +87,18 @@ describe("an audit entry's text", () => {
         "Audio quality: Standard → Music",
       ]
     `);
+  });
+
+  it("names a new banner, its removal and the description (GEL-130)", () => {
+    const of = (action: string, changes: AuditEntry["changes"] = null) =>
+      auditText(entry({ action, changes }));
+    expect(of("server.banner").sentence).toBe("Ada hat das Banner geändert");
+    expect(of("server.banner_remove").sentence).toBe(
+      "Ada hat das Banner entfernt",
+    );
+    expect(
+      of("server.update", { description: { old: "", new: "Filme." } }).changes,
+    ).toEqual(["Beschreibung: keine → Filme."]);
   });
 
   it("names the emoji added, renamed and deleted (GEL-349)", () => {
@@ -96,6 +136,8 @@ describe("an audit entry's text", () => {
             new: ["send_messages", "manage_channels"],
           },
           hoist: { old: false, new: true },
+          self_assignable: { old: false, new: true },
+          description: { old: "", new: "Für Spieleabende" },
         },
       }),
     );
@@ -106,6 +148,8 @@ describe("an audit entry's text", () => {
         "Farbe: Blau → Rot",
         "Berechtigungen: +Kanäle verwalten, −Mitglieder moderieren",
         "Getrennt angezeigt: aus → an",
+        "Selbst wählbar: aus → an",
+        "Beschreibung: keine → Für Spieleabende",
       ],
     });
   });
@@ -137,6 +181,18 @@ describe("an audit entry's text", () => {
     expect(changed).toEqual({
       sentence: "Ada hat den Server geändert",
       changes: ["Berechtigungen von „Alle Mitglieder“: +Sprechen"],
+    });
+  });
+
+  it("names the roles a new invite gives (GEL-127)", () => {
+    const made = entry({
+      action: "invite.create",
+      target: { id: null, name: "abcdefghjkmn" },
+      changes: { roles: { old: [], new: ["Stammgäste", "Gäste"] } },
+    });
+    expect(auditText(made)).toEqual({
+      sentence: "Ada hat die Einladung abcdefghjkmn erstellt",
+      changes: ["Rollen: +Stammgäste, +Gäste"],
     });
   });
 
@@ -300,6 +356,16 @@ describe("an audit entry's text", () => {
     ]);
   });
 
+  it("names the channel of the welcome messages (GEL-138)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: { system_channel: { old: "allgemein", new: null } },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Willkommensnachrichten: allgemein → keine",
+    ]);
+  });
+
   it("says what a moderator did in voice, and where (GEL-145)", () => {
     const lounge = { id: "v1", name: "Lounge" };
     const said = (action: string) =>
@@ -374,7 +440,7 @@ describe("an audit entry's text", () => {
     });
   });
 
-  it("names the join mode and the new role order in words", () => {
+  it("names the join mode, the topic and the new role order in words", () => {
     expect(
       auditText(
         entry({
@@ -383,6 +449,14 @@ describe("an audit entry's text", () => {
         }),
       ).changes,
     ).toEqual(["Beitritt: Offen → Auf Anfrage"]);
+    expect(
+      auditText(
+        entry({
+          action: "server.listing",
+          changes: { topic: { old: "other", new: "music" } },
+        }),
+      ).changes,
+    ).toEqual(["Thema: Sonstiges → Musik"]);
     expect(
       auditText(
         entry({

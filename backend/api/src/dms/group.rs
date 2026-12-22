@@ -241,7 +241,7 @@ pub(super) async fn rename(
             by: named(&user),
             name,
         };
-        crate::messages::write_group_line(&mut tx, channel_id, user.id, &line).await?;
+        crate::messages::write_line(&mut tx, channel_id, channel_id, user.id, &line).await?;
         for &member in &members {
             delivery::enqueue_group(&mut tx, member, channel_id).await?;
         }
@@ -289,7 +289,7 @@ pub(super) async fn add(
         by: named(&user),
         users,
     };
-    crate::messages::write_group_line(&mut tx, channel_id, user.id, &line).await?;
+    crate::messages::write_line(&mut tx, channel_id, channel_id, user.id, &line).await?;
     for &member in members.iter().chain(&added) {
         delivery::enqueue_group(&mut tx, member, channel_id).await?;
     }
@@ -372,7 +372,7 @@ pub(crate) async fn leave_in(
             .await?;
     } else if let Some(user) = line {
         let line = SystemMessage::GroupLeft { user };
-        crate::messages::write_group_line(&mut *tx, channel_id, user_id, &line).await?;
+        crate::messages::write_line(&mut *tx, channel_id, channel_id, user_id, &line).await?;
     }
     for member in rest.into_iter().chain([user_id]) {
         delivery::enqueue_group(&mut *tx, member, channel_id).await?;

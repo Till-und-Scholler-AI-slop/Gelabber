@@ -30,11 +30,13 @@ import {
   pickerRoles,
   addLock,
   duplicateLock,
+  linkRoles,
   removeLock,
   roleHolders,
   roleCandidates,
   matchesQuery,
   rankOf,
+  selfAssignableRoles,
   switchLock,
   effectivePermissions,
   inheritedFromBase,
@@ -52,6 +54,7 @@ import {
   syncRoleName,
   roleListSummary,
   rolesInOrder,
+  roleDescriptionEdit,
   rolesOf,
   sameAccess,
   seesChannel,
@@ -84,6 +87,8 @@ function role(
     server_id: "s1",
     name,
     color,
+    color2: null,
+    icon: null,
     permissions,
     position,
     hoist: false,
@@ -102,6 +107,8 @@ function member(
     name: user_id,
     username: user_id.toLowerCase(),
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
     role: memberRole,
@@ -138,6 +145,7 @@ const server: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -986,6 +994,46 @@ describe("rank (GEL-317)", () => {
     ).toBeNull();
   });
 
+  it("gives no rank for a role members choose themselves (GEL-163)", () => {
+    const open: ServerDetail = {
+      ...ranked,
+      roles: ranked.roles.map((r) =>
+        r.id === "r-reg" ? { ...r, self_assignable: true } : r,
+      ),
+    };
+    const as = (id: string) => actorIn(open, id);
+    expect(rankOf(as("mira"), open)).toEqual({ kind: "base" });
+    expect(rankOf(as("kai"), open)).toEqual({ kind: "role", position: 4 });
+    expect(outranksMember(as("mira"), as("ada"), open)).toBe(false);
+  });
+
+  it("locks every flag of a role members choose themselves, for the owner too (GEL-163)", () => {
+    const open: ServerDetail = {
+      ...ranked,
+      roles: ranked.roles.map((r) =>
+        r.id === "r-reg" ? { ...r, self_assignable: true } : r,
+      ),
+    };
+    for (const flag of ["send_files", "administrator"] as const)
+      expect(switchLock(actorIn(open, "lena"), open, "r-reg", flag)).toBe(
+        "selfAssignableLock",
+      );
+    expect(selfAssignableRoles(open).map((r) => r.id)).toEqual(["r-reg"]);
+  });
+
+  it("saves a changed description of at most 100 characters (GEL-163)", () => {
+    const games = { description: "Für Spieleabende" };
+    expect(roleDescriptionEdit(games, " Für Spieleabende ")).toBeNull();
+    expect(roleDescriptionEdit({}, "")).toBeNull();
+    expect(roleDescriptionEdit(games, " ")).toEqual({ description: "" });
+    expect(roleDescriptionEdit(games, "ä".repeat(100))).toEqual({
+      description: "ä".repeat(100),
+    });
+    expect(roleDescriptionEdit(games, "ä".repeat(101))).toEqual({
+      code: "too_long",
+    });
+  });
+
   it("lets only the owner switch administrator, on or off (GEL-319)", () => {
     const top = role("r-top", "Leitung", 0, "coral", ["administrator"]);
     const withAdmin: ServerDetail = {
@@ -1039,6 +1087,29 @@ describe("rank (GEL-317)", () => {
     expect(deleteLock(who("max"), mods, ranked)).toBe("lockedRank");
     expect(deleteLock(who("kai"), helpers, ranked)).toBe("ownManageServer");
     expect(deleteLock(who("lena"), admins, ranked)).toBeNull();
+  });
+
+  it("offers for an invite link only roles the actor may give, never an administrator role (GEL-127)", () => {
+    const names = (actor: string, on = ranked) =>
+      linkRoles(actorIn(on, actor), on).map((r) => r.name);
+    // Max lacks send_files (Gäste) and is not above Admins or Moderation.
+    expect(names("max")).toEqual(["Stammgäste", "Helfer"]);
+    // Mira ranks above Helfer, but may not manage roles.
+    expect(names("mira")).toEqual([]);
+    const crowned = {
+      ...ranked,
+      roles: ranked.roles.map((r) =>
+        r.id === "r-reg"
+          ? { ...r, permissions: ["administrator" as const] }
+          : r,
+      ),
+    };
+    expect(names("lena", crowned)).toEqual([
+      "Admins",
+      "Moderation",
+      "Gäste",
+      "Helfer",
+    ]);
   });
 
   it("offers in the picker only roles the actor may assign, plus held ones", () => {

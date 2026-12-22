@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::super::draft_look;
 use super::super::emoji_codes::draft_to_wire;
 use super::super::mentions::{self, Member};
-use super::super::row::{self, EditKey, EditUi, Editing};
+use super::super::row::{self, EditKey, EditUi, Editing, Enter};
 use super::super::{composer, suggest, time_dialog, time_dialog::TimeOutcome};
 use crate::images::Images;
 use crate::screens::shell::overlays;
@@ -128,6 +128,7 @@ impl Edit {
                 draft: &mut self.draft,
                 autofocus: std::mem::take(&mut self.focus),
                 ui: &mut self.ui,
+                enter: Enter::Saves,
             },
             drawn,
         );

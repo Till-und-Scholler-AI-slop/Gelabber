@@ -391,7 +391,14 @@ async fn nobody_new_reaches_a_deactivated_account(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
+    let friends = cara.send(Method::GET, "/api/friends", None).await;
+    assert_eq!(friends.body["friends"][0].get("deactivated"), None);
     deactivated(&mut ada).await;
+
+    // A friend stays on the list, told apart from those one can invite
+    // (GEL-123).
+    let friends = cara.send(Method::GET, "/api/friends", None).await;
+    assert_eq!(friends.body["friends"][0]["deactivated"], true);
 
     peer_deactivated(&post(&mut bob, "/api/dms", json!({ "user_id": ada_id })).await);
     peer_deactivated(

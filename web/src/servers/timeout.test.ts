@@ -9,7 +9,8 @@ const now = Date.parse("2026-12-16T18:00:00Z");
 const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 
 // GEL-157: one rule says whether the caller may write, react and join
-// voice: a timeout (GEL-113) first, else a new member's waiting period.
+// voice: a timeout (GEL-113) first, then rules not accepted yet (GEL-160),
+// then a new member's waiting period.
 describe("what holds a member back", () => {
   it("is the timeout while one runs, even when the member also waits", () => {
     expect(
@@ -18,6 +19,21 @@ describe("what holds a member back", () => {
     expect(
       activeHold({ timeout_until: at(-1), waiting_until: at(60) }, now),
     ).toEqual({ kind: "waiting", until: at(60) });
+  });
+
+  it("is the rules before the waiting period, after a timeout (GEL-160)", () => {
+    const waits = { needs_rules: true, waiting_until: at(60) };
+    const hold = activeHold({ timeout_until: at(-1), ...waits }, now);
+    expect(hold).toEqual({ kind: "rules" });
+    expect(holdSentence(hold!, now)).toBe(
+      "Akzeptiere die Regeln, um mitzumachen.",
+    );
+    expect(activeHold({ timeout_until: at(30), ...waits }, now)?.kind).toBe(
+      "timeout",
+    );
+    expect(activeHold({ ...waits, needs_rules: false }, now)?.kind).toBe(
+      "waiting",
+    );
   });
 
   it("is nothing once both ended, or without either", () => {

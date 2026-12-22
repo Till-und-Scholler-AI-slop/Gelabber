@@ -6,6 +6,7 @@ pub mod chat;
 pub mod discover;
 pub mod feedback;
 pub mod layout;
+pub mod layout_preview;
 pub mod measure;
 pub mod server_settings;
 pub mod settings;
@@ -26,6 +27,7 @@ pub enum ScreenState {
     ResetPassword(auth::reset_password::State),
     VerifyEmail(auth::verify_email::State),
     Invite(auth::invite::State),
+    Template(auth::template::State),
     SignInName(auth::sign_in_name::State),
     SignInCode(auth::sign_in_code::State),
 }
@@ -47,6 +49,7 @@ impl ScreenState {
                 Self::VerifyEmail(auth::verify_email::State::new(&location.fragment))
             }
             Route::Invite(code) => Self::Invite(auth::invite::State::new(code)),
+            Route::Template(code) => Self::Template(auth::template::State::new(code)),
             Route::SignInName => {
                 Self::SignInName(auth::sign_in_name::State::new(&location.fragment))
             }
@@ -87,6 +90,7 @@ fn page(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) -> bool {
         ScreenState::ResetPassword(s) => auth::reset_password::show(ui, app, s),
         ScreenState::VerifyEmail(s) => auth::verify_email::show(ui, app, s),
         ScreenState::Invite(s) => auth::invite::show(ui, app, s),
+        ScreenState::Template(s) => auth::template::show(ui, app, s),
         ScreenState::SignInName(s) => auth::sign_in_name::show(ui, app, s),
         ScreenState::SignInCode(s) => auth::sign_in_code::show(ui, app, s),
         ScreenState::None => match app.nav.route() {
@@ -102,6 +106,7 @@ fn page(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) -> bool {
             Route::Discover(_) if discover::guard(ui.ctx(), app) == Some(false) => {
                 auth::not_found::show(ui, app)
             }
+            Route::OwnRequests if !discover::own::offered(app) => auth::not_found::show(ui, app),
             _ => {
                 shell::show(ui, app);
                 return false;

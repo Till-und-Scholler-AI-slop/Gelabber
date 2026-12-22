@@ -72,6 +72,54 @@ pub fn message_request_accepted(locale: Locale, recipient: &str) -> String {
     }
 }
 
+/// Someone asked to join a server the reader answers for (GEL-146): who,
+/// never what they wrote. The server is the text, left out with the content
+/// of notifications hidden (#268). The pages say `joinNotice.one`
+/// (web/src/i18n/catalogs/discovery.ts).
+pub fn wants_to_join(locale: Locale, who: &str) -> String {
+    match locale {
+        Locale::De => format!("{who} möchte beitreten"),
+        Locale::En => format!("{who} wants to join"),
+    }
+}
+
+/// The same for several new requests: how many. The pages say
+/// `joinNotice.many`.
+pub fn new_join_requests(locale: Locale, count: i64) -> String {
+    match (locale, count) {
+        (Locale::De, 1) => "1 neue Beitrittsanfrage".to_owned(),
+        (Locale::De, n) => format!("{n} neue Beitrittsanfragen"),
+        (Locale::En, 1) => "1 new request to join".to_owned(),
+        (Locale::En, n) => format!("{n} new requests to join"),
+    }
+}
+
+/// The reader's request to join a server was declined (GEL-150). The text is
+/// [`join_request_retry`]. The pages say `declineNotice.title`
+/// (web/src/i18n/catalogs/discovery.ts).
+pub fn join_request_declined(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Deine Beitrittsanfrage wurde nicht angenommen",
+        Locale::En => "Your request to join was not accepted",
+    }
+}
+
+/// Which server declined, and the day (UTC, as in the mails) from which the
+/// reader may ask it again; left out with the content of notifications hidden
+/// (#268). The pages say `declineNotice.body`, in the device's time zone.
+pub fn join_request_retry(locale: Locale, server: &str, retry_at: DateTime<Utc>) -> String {
+    match locale {
+        Locale::De => format!(
+            "{server}: Du kannst ab dem {} wieder anfragen.",
+            retry_at.format("%d.%m.%Y")
+        ),
+        Locale::En => format!(
+            "{server}: You can ask again from {}.",
+            retry_at.format("%d/%m/%Y")
+        ),
+    }
+}
+
 /// Title of an official operator message (GEL-191), and the name of its
 /// conversation in both clients: "{instance} (Operator)" in every language.
 pub fn operator_title(instance: &str) -> String {

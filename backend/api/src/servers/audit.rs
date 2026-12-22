@@ -87,13 +87,18 @@ pub enum Action {
     ChannelCreate,
     ChannelUpdate,
     ChannelDelete,
+    /// An invite made; the changes name the `roles` it gives (GEL-127).
     InviteCreate,
     InviteRevoke,
-    /// The name or the base role's permissions.
+    /// The name, the description, the base role's permissions and the other
+    /// fields of `PATCH /api/servers/{id}`.
     ServerUpdate,
     /// An icon set or replaced.
     ServerIcon,
     ServerIconRemove,
+    /// A banner set or replaced (GEL-130).
+    ServerBanner,
+    ServerBannerRemove,
     /// One of the server's own emoji (GEL-349): the target, by its name. A
     /// new name is among the changes.
     ServerEmojiAdd,
@@ -115,10 +120,17 @@ pub enum Action {
     ServerJoinsPause,
     /// An active pause of joins resumed.
     ServerJoinsResume,
+    /// The template link (GEL-142) made, synced or deleted. The entry has no
+    /// code: it opens the names of limited channels.
+    ServerTemplateCreate,
+    ServerTemplateSync,
+    ServerTemplateDelete,
+    /// "Ask everyone again" for the rules (GEL-160).
+    ServerRulesAskAgain,
 }
 
 impl Action {
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 47] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -150,6 +162,8 @@ impl Action {
         Self::ServerUpdate,
         Self::ServerIcon,
         Self::ServerIconRemove,
+        Self::ServerBanner,
+        Self::ServerBannerRemove,
         Self::ServerEmojiAdd,
         Self::ServerEmojiRename,
         Self::ServerEmojiDelete,
@@ -160,6 +174,10 @@ impl Action {
         Self::MessageReactionClear,
         Self::ServerJoinsPause,
         Self::ServerJoinsResume,
+        Self::ServerTemplateCreate,
+        Self::ServerTemplateSync,
+        Self::ServerTemplateDelete,
+        Self::ServerRulesAskAgain,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -195,6 +213,8 @@ impl Action {
             Self::ServerUpdate => "server.update",
             Self::ServerIcon => "server.icon",
             Self::ServerIconRemove => "server.icon_remove",
+            Self::ServerBanner => "server.banner",
+            Self::ServerBannerRemove => "server.banner_remove",
             Self::ServerEmojiAdd => "server.emoji_add",
             Self::ServerEmojiRename => "server.emoji_rename",
             Self::ServerEmojiDelete => "server.emoji_delete",
@@ -205,6 +225,10 @@ impl Action {
             Self::MessageReactionClear => "message.reaction_clear",
             Self::ServerJoinsPause => "server.joins_pause",
             Self::ServerJoinsResume => "server.joins_resume",
+            Self::ServerTemplateCreate => "server.template_create",
+            Self::ServerTemplateSync => "server.template_sync",
+            Self::ServerTemplateDelete => "server.template_delete",
+            Self::ServerRulesAskAgain => "server.rules_ask_again",
         }
     }
 }
@@ -264,6 +288,20 @@ impl Changes {
             );
         }
         self
+    }
+
+    /// A field whose content the log leaves out: it only says that it
+    /// `changed`.
+    pub fn unnamed(self, field: &str, changed: bool) -> Self {
+        if !changed {
+            return self;
+        }
+        let mut changes = self.0;
+        changes.insert(
+            field.to_owned(),
+            serde_json::json!({ "old": null, "new": null }),
+        );
+        Self(changes)
     }
 
     pub fn is_empty(&self) -> bool {

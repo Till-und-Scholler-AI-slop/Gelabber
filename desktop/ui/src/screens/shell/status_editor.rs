@@ -1,8 +1,7 @@
 //! The status editor (GEL-111), one part for the account menu's status
 //! card and Settings › Profil: the emoji button left of the text, "Löschen
 //! nach" under them. The emoji comes from the reactions' picker without a
-//! server's own; picking the chosen one again removes it. A v0.28 server
-//! knows neither emoji nor end: then only the text shows (remove in v0.30).
+//! server's own; picking the chosen one again removes it.
 
 use std::sync::Arc;
 
@@ -92,14 +91,14 @@ impl ClearAfter {
 
     /// The saved status's end as a choice: "Heute" when it is the coming
     /// midnight, "Nicht löschen" without one, else that end kept. `None`
-    /// for no status, or a server that knows no end.
+    /// for no status.
     fn of_saved(user: &User, now: DateTime<Local>) -> Option<Self> {
         let has_status = user.status_text.as_deref().is_some_and(|t| !t.is_empty())
             || user.status_emoji.as_deref().is_some_and(|e| !e.is_empty());
         if !has_status {
             return None;
         }
-        match user.status_until? {
+        match user.status_until {
             None => Some(Self::Never),
             Some(until) if Self::Today.until(now) == Some(until) => Some(Self::Today),
             Some(until) => Some(Self::Kept(until)),
@@ -131,7 +130,6 @@ impl StatusDraft {
     pub(crate) fn of_at(user: &User, now: DateTime<Local>) -> Self {
         if user
             .status_until
-            .flatten()
             .is_some_and(|until| until <= now.with_timezone(&Utc))
         {
             return Self::default();
@@ -179,33 +177,28 @@ impl StatusDraft {
         self.text.replace("\r\n", "\n").trim().to_owned()
     }
 
-    /// Something differs from `saved`'s status at `now`: the text, or on a
-    /// server that takes them the emoji or the end.
+    /// Something differs from `saved`'s status at `now`: the text, the
+    /// emoji or the end.
     pub(crate) fn changed(&self, saved: &User, now: DateTime<Local>) -> bool {
         let before = Self::of_at(saved, now);
-        let text = self.text_now() != before.text;
-        let extras =
-            saved.status_extras() && (self.emoji != before.emoji || self.clear != before.clear);
-        text || extras
+        self.text_now() != before.text || self.emoji != before.emoji || self.clear != before.clear
     }
 
-    /// Puts the status into `patch` when it [`changed`](Self::changed):
-    /// on a server that takes them as one unit with its emoji and end,
-    /// counted from `now` (none without text and emoji).
+    /// Puts the status into `patch` when it [`changed`](Self::changed): as
+    /// one unit with its emoji and end, counted from `now` (none without
+    /// text and emoji).
     pub(crate) fn apply(&self, saved: &User, now: DateTime<Local>, patch: &mut ProfilePatch) {
         if !self.changed(saved, now) {
             return;
         }
         let text = self.text_now();
-        if saved.status_extras() {
-            let until = if text.is_empty() && self.emoji.is_empty() {
-                None
-            } else {
-                self.clear.unwrap_or_default().until(now)
-            };
-            patch.status_emoji = Some(self.emoji.clone());
-            patch.status_until = Some(until);
-        }
+        let until = if text.is_empty() && self.emoji.is_empty() {
+            None
+        } else {
+            self.clear.unwrap_or_default().until(now)
+        };
+        patch.status_emoji = Some(self.emoji.clone());
+        patch.status_until = Some(until);
         patch.status_text = Some(text);
     }
 }
@@ -226,20 +219,16 @@ pub(crate) struct StatusEditor<'a> {
     label: &'a str,
     hint: Option<&'a str>,
     error: Option<&'a str>,
-    extras: bool,
     reserve: f32,
 }
 
 impl<'a> StatusEditor<'a> {
-    /// `extras`: the server takes an emoji and an end
-    /// ([`User::status_extras`]).
-    pub(crate) fn new(field: &'static str, label: &'a str, extras: bool) -> Self {
+    pub(crate) fn new(field: &'static str, label: &'a str) -> Self {
         Self {
             field,
             label,
             hint: None,
             error: None,
-            extras,
             reserve: 0.0,
         }
     }
@@ -261,9 +250,9 @@ impl<'a> StatusEditor<'a> {
     }
 
     /// Its height without hint or error.
-    pub(crate) fn height(extras: bool) -> f32 {
+    pub(crate) fn height() -> f32 {
         let label = layout_unit(text::UI.line_px()) + 6.0;
-        label + 37.0 + if extras { 12.0 + label + 37.0 } else { 0.0 }
+        label + 37.0 + 12.0 + label + 37.0
     }
 
     /// Draws it from the cursor down, as wide as `ui`; `me` and `images`
@@ -284,13 +273,8 @@ impl<'a> StatusEditor<'a> {
         ui.add_space(label_h);
 
         let row_top = ui.cursor().min;
-        let field_left = if self.extras {
-            row_top.x + 37.0 + 8.0
-        } else {
-            row_top.x
-        };
         let field_rect = Rect::from_min_max(
-            pos2(field_left, row_top.y),
+            pos2(row_top.x + 37.0 + 8.0, row_top.y),
             pos2(row_top.x + width - self.reserve, ui.max_rect().bottom()),
         );
         let mut field_ui = ui.new_child(UiBuilder::new().max_rect(field_rect));
@@ -302,35 +286,29 @@ impl<'a> StatusEditor<'a> {
             .show(&mut field_ui);
         let mut changed = field.response.changed();
         let row = Rect::from_min_size(row_top, vec2(width, 37.0));
-        if self.extras {
-            let button = Rect::from_min_size(row_top, vec2(37.0, 37.0));
-            let title = shell::status_emoji_pick();
-            changed |= emoji_field(ui, self.field, title, button, me, images, &mut draft.emoji);
-        }
+        let button = Rect::from_min_size(row_top, vec2(37.0, 37.0));
+        let title = shell::status_emoji_pick();
+        changed |= emoji_field(ui, self.field, title, button, me, images, &mut draft.emoji);
         let field_h = field_ui.min_rect().height().max(37.0);
         ui.advance_cursor_after_rect(Rect::from_min_size(row_top, vec2(width, field_h)));
 
-        if self.extras {
-            ui.add_space(12.0);
-            let at = ui.cursor().min;
-            Block::single(ui, shell::status_clear_after(), text::UI, c.text)
-                .paint(ui.painter(), at);
-            ui.add_space(label_h);
-            let choices = draft.choices();
-            let options: Vec<(String, String)> =
-                choices.iter().map(|c| (c.key(), c.label())).collect();
-            let mut value = draft.clear.unwrap_or_default().key();
-            let id = select_id(self.field);
-            if controls::select_named(
-                ui,
-                id.as_str(),
-                Some(shell::status_clear_after()),
-                &options,
-                &mut value,
-            ) {
-                draft.clear = choices.into_iter().find(|c| c.key() == value);
-                changed = true;
-            }
+        ui.add_space(12.0);
+        let at = ui.cursor().min;
+        Block::single(ui, shell::status_clear_after(), text::UI, c.text).paint(ui.painter(), at);
+        ui.add_space(label_h);
+        let choices = draft.choices();
+        let options: Vec<(String, String)> = choices.iter().map(|c| (c.key(), c.label())).collect();
+        let mut value = draft.clear.unwrap_or_default().key();
+        let id = select_id(self.field);
+        if controls::select_named(
+            ui,
+            id.as_str(),
+            Some(shell::status_clear_after()),
+            &options,
+            &mut value,
+        ) {
+            draft.clear = choices.into_iter().find(|c| c.key() == value);
+            changed = true;
         }
         Edited {
             changed,
@@ -563,7 +541,7 @@ mod tests {
             let mut taken_away = user.clone();
             taken_away.status_text = None;
             taken_away.status_emoji = None;
-            taken_away.status_until = Some(None);
+            taken_away.status_until = None;
             let later = (until + chrono::Duration::seconds(1)).with_timezone(&Local);
             let loaded = StatusDraft::of_at(&user, morning);
             for account in [&user, &taken_away] {

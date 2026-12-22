@@ -90,6 +90,18 @@
       "user": "lena"
     },
     {
+      "name": "server-overview-welcome",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "click": "Mehr anzeigen" }, { "wait": 300 }]
+    },
+    {
+      "name": "server-rules",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "click": "Regeln" }, { "wait": 300 }]
+    },
+    {
       "name": "channel-polls",
       "path": "/s/{evening}",
       "user": "lena",
@@ -1028,7 +1040,7 @@
           "wait": 500
         },
         {
-          "clicktext": "Ablauf & Limit ändern"
+          "clicktext": "Link-Optionen ändern"
         }
       ],
       "after": "revoke-unused lena home"
@@ -3217,7 +3229,7 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Nach Name oder Thema suchen"
+          "placeholder": "Nach Name oder Beschreibung suchen"
         },
         {
           "type": "rust"

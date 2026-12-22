@@ -412,6 +412,12 @@ count keeps the lower one.
 | Touch (web) | no tooltip: the call lines (as in the tooltip, `--lr-type-meta`, wrapping anywhere), or the marker's label while they are not known yet, head the tile's menu, over a 1px `--lr-border` rule, padding 4px 10px 8px (`RowMenu` `intro`, `.shell-row-menu-intro`) (GEL-508) |
 | Ink contrast over the built-in themes | muted vs rail ≥ 4.5:1, online vs rail ≥ 3.7:1, on-live vs live ≥ 4.7:1 |
 
+Join requests that wait (v0.30, GEL-146; `.server-tile-requests`, native `requests_badge`), for
+whoever answers them: left −5px, top −5px of the tile, height 18, padding 0 4px, gap 2px, radius
+`--lr-radius-small`, bg `--lr-text`, ink `--lr-rail`, the ring of the count; an 11px `UserPlusIcon`
+and the number in `700 11px / 1`, above nine "9+". It is never added to the count of mentions. The
+tile's tooltip and description say "2 Beitrittsanfragen". On a muted server it fades with the tile.
+
 The keyboard focus ring is drawn under the marker and the count: their rail-coloured rings
 cut it, not the other way round.
 
@@ -483,9 +489,27 @@ Only while `GET /api/directory` answers `enabled: true` (a failed read hides it,
 | Icon | `CompassIcon` size 22, colour `--lr-muted` |
 | Hover | bg `--lr-hover`, icon `--lr-text` |
 | Active (`/discover`) | bg `--lr-selected`, icon `--lr-accent-text`; `aria-current="page"` |
-| Tooltip and name | the rail's tooltip (§4.7, GEL-508) and `aria-label` "Entdecken" ("Discover"); a link to `/discover` without search or language |
+| Tooltip and name | the rail's tooltip (§4.7, GEL-508) and `aria-label` "Entdecken" ("Discover"); a link to `/discover` without search, language or topic |
 | Example | 2 servers at 1280×800: add button y 193..237, tile y 249..293 |
 | Native | `screens/shell/rail.rs` `discover_tile`; the status lives in `screens/discover` (`enabled`) |
+
+The page's sidebar filters by language and, from v0.30 on (GEL-168), by topic: under "SPRACHE" and, 8px lower, "THEMA", each "Alle" and what has listings, one at a time; both and the search live in the address (`?q=&lang=&topic=`), and a topic the client does not know shows all. The column scrolls. A row's meta line reads "Deutsch · Musik · 48 Mitglieder". Against a v0.29 server the native app leaves the topics out (remove in v0.31).
+
+While strangers can find a server there, each of its members reads one quiet line, "In Entdecken gelistet · Beitritt offen" or "… · Beitritt auf Anfrage" (`ServerDetail.directory_join_mode`), in `--lr-type-meta`, `--lr-muted`: on the overview 10px under the greeting (`.overview-listed`) and above the entries of the server menu with a rule under it (`.shell-row-menu-intro`). It cannot be dismissed and goes with the listing.
+
+#### Own requests (`/join-requests`, v0.30, GEL-150; `pages/OwnRequestsPage.tsx`, native `screens/discover/own.rs`)
+
+One's requests to join that wait, and those declined while the 7 days last. The page stands while
+the directory is off, too; the directory's sidebar is beside it only while it is on.
+
+| Part | Spec |
+|---|---|
+| Ways there | secondary md **"Deine Anfragen"** 12px after Entdecken's search; in "Server hinzufügen", under the two choices, the link **"Deine Beitrittsanfragen"** while there is a request; the notice of a decline |
+| Head | as Entdecken: h1 "Deine Anfragen", "Server, denen du beitreten möchtest. Eine abgelehnte Anfrage steht hier, bis du wieder anfragen kannst." |
+| Rows | as Entdecken's: tile 56, name, "Angefragt am 20. Dezember 2026" (meta); declined also "Nicht angenommen. Du kannst ab dem 29. Dezember 2026 wieder anfragen."; waiting: secondary md **"Zurückziehen"** |
+| Empty, failed | "Du hast keine Beitrittsanfragen." / LoadError "Deine Anfragen konnten nicht geladen werden." |
+| Request dialog | the message field's label is the server's question, over as many lines as it takes; without one "Nachricht (optional)", or "Nachricht" where the server requires a message. Under a question that needs no answer the hint is "Optional, bis zu 300 Zeichen." |
+| Native | only with a server from v0.30 on (`version::own_join_requests`, remove in v0.31) |
 
 ---------------------------------------------------------------------------------
 
@@ -508,6 +532,7 @@ header 52 → "Übersicht" link → channel list (flex 1, min-height 156) → us
 | Muted mark | only when the server is muted: `BellOffIcon` 15px, `--lr-muted`, title "Stummgeschaltet" |
 | Chevron | `ChevronIcon` 16px, `--lr-muted`, pushed right (`margin-left:auto`); rotates 180° while the menu is open (120ms) |
 | Invite button | `.shell-icon-button` 30×34, radius 7, `--lr-muted`; hover bg `--lr-hover` + `--lr-text`; icon `LinkIcon` 16px; title "Einladen" |
+| Banner | v0.30 (GEL-130), only when the server has one: the picture covers the header under black 60 %, name and icons are `#fff` in every theme (at least 4.5:1 on a white picture); hover bg black 35 % |
 
 Geometry at 1280×800 (header content is 51 tall above the 1px border): menu button x 72..249, y 6.5..44.5; invite button x 251..281, y 8.5..42.5.
 
@@ -518,7 +543,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | Position | absolute, top = button bottom + 6px, left = button left; width max(button width, 208px) |
 | Box | flex column gap 2px, padding 8px, border 1px `--lr-border`, radius `--lr-radius-lg` 10px, bg `--lr-elevated`, shadow `--lr-shadow-1`, z 35 |
 | Item | min-height 36, padding 0 10px, gap 10px, radius 5px, `--lr-type-ui` (500 13px/1.35), `--lr-text`; icon 16px `--lr-muted`; hover bg `--lr-hover` |
-| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; last: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder" |
+| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; `CheckIcon` "Rollen wählen" (v0.30, GEL-163: not for the owner, while the server has roles that members pick; ui-auth-settings-dialogs §8.5); `FileIcon` "Regeln" (v0.30, GEL-160: while the server has rules; ui-auth-settings-dialogs §8.6); then: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder"; under it, while requests wait for the viewer (v0.30, GEL-146): `UserPlusIcon` "Beitrittsanfragen (2)" |
 | Open / close | opacity 0→1 + scale .96→1 from top-left, 180ms ease-enter; close 130ms ease-exit |
 | Geometry at 1280×800 | the `details` wrapper is 72..249 × 38 (y 6.5..44.5), so width = max(177, 208) = 208 → popup x 72..280, top y 50.5; height = 2·8 padding + 2 border + n·36 + (n−1)·2 (5 items → 196, so y 50.5..246.5) |
 
@@ -884,7 +909,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Rail marker and bands (a11y) | Im Sprachkanal, Du bist hier im Sprachkanal, Live im Sprachkanal, `<n> Erwähnung(en) weiter oben / unten`, Mehr als 99 Erwähnungen weiter oben / unten, Live weiter oben / unten |
 | Unread a11y | `<n> Benachrichtigungen`, Mehr als 99 Benachrichtigungen, Ungelesene Nachrichten |
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
-| Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder |
+| Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder, `Beitrittsanfragen (<n>)` |
 | Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
 | Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |

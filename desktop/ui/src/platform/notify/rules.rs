@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, Utc};
 use gelabber_client::store::RequestKind;
 use gelabber_client::{
-    Attachment, Message, NotificationLevel, NotificationSetting, ReadState, RequestEvent,
-    SettingScope, State,
+    Attachment, JoinDecline, JoinRequestNotice, Message, NotificationLevel, NotificationSetting,
+    ReadState, RequestEvent, SettingScope, State,
 };
 use uuid::Uuid;
 
@@ -746,6 +746,42 @@ pub fn request_path(event: RequestEvent, kind: RequestKind) -> String {
         }
         (RequestEvent::Accepted, RequestKind::Message { channel }) => format!("/d/{channel}"),
     }
+}
+
+/// Whether new requests to join `server` are announced (GEL-146): not
+/// while it is muted or at "nothing", its own level or its default.
+pub fn join_notice_wanted(state: &State, server: Uuid, now: DateTime<Utc>) -> bool {
+    let Some(entry) = state.server(server) else {
+        return false;
+    };
+    let setting = conversation_setting(
+        &state.notification_settings,
+        server,
+        Some((server, entry.default_notify_level)),
+        now,
+    );
+    !setting.is_muted(now) && setting.level != NotificationLevel::None
+}
+
+/// `joinNoticeText`: "{name} möchte beitreten", or how many requests are
+/// new.
+pub fn join_notice_text(notice: &JoinRequestNotice) -> String {
+    use gelabber_i18n::discovery as texts;
+    match &notice.u {
+        Some(user) => texts::join_notice_one(&user.name),
+        None => texts::join_notice_many(u64::from(notice.n)),
+    }
+}
+
+/// When the account may ask to join again, for the notice of a declined
+/// request (GEL-150).
+pub fn decline_retry(decline: &JoinDecline) -> String {
+    gelabber_i18n::discovery::actions_declined_until(&crate::rules::format_day(decline.retry_at))
+}
+
+/// `joinRequestsPath`: where the requests to join `server` are answered.
+pub fn join_requests_path(server: Uuid) -> String {
+    format!("/s/{server}/settings#server-settings-beitrittsanfragen")
 }
 
 /// `liveText`: "Ada ist live in Lounge.".

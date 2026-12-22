@@ -75,6 +75,8 @@ crate::strings! {
     moderation_timeout_lift = "Auszeit aufheben" | "Lift timeout";
     /// Takes the member's nickname in the server away (GEL-91).
     moderation_nickname_reset = "Spitznamen zurücksetzen" | "Reset nickname";
+    /// The owner hands the server to the member (GEL-134).
+    moderation_transfer = "Besitz übertragen" | "Transfer ownership";
     moderation_timeout_give = "Auszeit geben" | "Give timeout";
     moderation_timeout_duration = "Dauer" | "Duration";
     moderation_timeout_60s = "60 Sekunden" | "60 seconds";

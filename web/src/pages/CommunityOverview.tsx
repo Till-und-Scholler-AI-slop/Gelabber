@@ -23,8 +23,10 @@ import {
   HashIcon,
   SearchIcon,
   SpeakerIcon,
+  UserPlusIcon,
 } from "../components/Icons.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
+import { ListedNotice } from "../components/ListedNotice.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import {
   mentionRenderer,
@@ -41,8 +43,10 @@ import {
   useWhenReady,
 } from "../components/useEmojiConversion.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
+import { useOpenJoinRequests } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -60,7 +64,7 @@ import {
   type MentionMember,
   type MentionRole,
 } from "../messages/mentions.ts";
-import { messagePreview } from "../messages/notify.ts";
+import { JOIN_REQUESTS_FRAGMENT, messagePreview } from "../messages/notify.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
@@ -94,6 +98,7 @@ import {
 import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
+import { RulesLink } from "../servers/Rules.tsx";
 import { useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail, ServerEmoji } from "../servers/types.ts";
 import {
@@ -112,14 +117,18 @@ import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
+import { useFirstSteps } from "../servers/firstSteps.ts";
+import { FirstSteps } from "./FirstSteps.tsx";
+import { Welcome } from "./Welcome.tsx";
 import "./overview.css";
 import { memberPicture } from "../people/displayName.ts";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
  * the member list who is online, the call bar the call; here are the
- * account's handled reports (GEL-136), who is in which call with the way
- * in, the Lives, what was missed and what was shared.
+ * account's handled reports (GEL-136), the server's welcome text (GEL-156) and rules,
+ * who is in which call with the way in, the Lives, what was missed and what
+ * was shared.
  */
 export function CommunityOverview({ server }: { server: ServerDetail }) {
   const t = useT(servers);
@@ -143,7 +152,11 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
           <div className="community-overview__body">
             <div className="overview-main">
               <ReportNotices />
+              <JoinRequestsCard server={server} />
               <Greeting server={server} missed={missed} />
+              <Welcome server={server} />
+              <RulesLink server={server} />
+              <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />
               {missed.cards.length > 0 ? (
@@ -183,7 +196,7 @@ function JumpField() {
 
 /** One line: the greeting, and "Alles gelesen" beside it once the read
  * state says nothing was missed (GEL-75): no empty "Verpasst" box. */
-function Greeting({
+export function Greeting({
   server,
   missed,
 }: {
@@ -195,6 +208,7 @@ function Greeting({
   // The hour as the page was drawn; a new visit greets anew.
   const [hour] = useState(() => new Date().getHours());
   const allRead = missed.loaded && missed.cards.length === 0;
+  const { steps, hidden } = useFirstSteps(server);
   return (
     <div className="overview-hello">
       <div className="overview-hello__line">
@@ -206,7 +220,10 @@ function Greeting({
           </span>
         ) : null}
       </div>
+      <ListedNotice server={server} className="overview-listed" />
       {allRead &&
+      !steps &&
+      !hidden &&
       server.members.length === 1 &&
       can(server, "create_invites") ? (
         <Alone server={server} />
@@ -215,7 +232,8 @@ function Greeting({
   );
 }
 
-/** Alone in the server: a hint and the way to invite someone. */
+/** Alone in the server: a hint and the way to invite someone, where the
+ * first steps do not offer it. */
 function Alone({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const [inviting, setInviting] = useState(false);
@@ -231,6 +249,38 @@ function Alone({ server }: { server: ServerDetail }) {
         onClose={() => setInviting(false)}
       />
     </div>
+  );
+}
+
+/** Requests to join that wait for the viewer's answer, with the way to
+ * their queue (GEL-146). */
+export function JoinRequestsCard({ server }: { server: ServerDetail }) {
+  const t = useT(servers);
+  const heading = useId();
+  const open = useOpenJoinRequests(server);
+  if (open === 0) return null;
+  return (
+    <section className="overview-calls" aria-labelledby={heading}>
+      <h2 id={heading} className="overview-heading">
+        {t("overview.joinRequests")}
+      </h2>
+      <div className="overview-calls__list">
+        <div className="overview-call">
+          <UserPlusIcon size={16} className="overview-requests__icon" />
+          <span className="overview-requests__text">
+            {t("overview.joinRequestsWaiting", { count: open })}
+          </span>
+          <Link
+            to="/s/$serverId/settings"
+            params={{ serverId: server.id }}
+            hash={JOIN_REQUESTS_FRAGMENT}
+            className={buttonClass({ size: "sm" })}
+          >
+            {t("overview.joinRequestsOpen")}
+          </Link>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -745,7 +795,8 @@ export function MissedChannel({
   const shown = useShownPerson();
   const heading = useId();
   // No reply field during a timeout (GEL-113) or a waiting period
-  // (GEL-157); the chat says until when.
+  // (GEL-157), or before the rules (GEL-160) are accepted; the chat says
+  // which.
   const hold = useActiveHold(server);
   const { channel } = card;
   const voice = channel.kind === "voice";

@@ -88,6 +88,15 @@ pub const DIRECTORY_JOIN_PER_HOUR: u32 = 10;
 /// Directory searches per account and minute (handler bucket `dir_search`,
 /// also on GET): far above the debounced search box and its paging.
 pub const DIRECTORY_SEARCH_PER_MIN: u32 = 60;
+/// Previews of a server invite without an account per client address and
+/// minute (handler bucket `invite_preview`, GEL-123).
+pub const INVITE_PREVIEW_PER_MIN: u32 = 30;
+/// Server pictures those previews show, per client address and minute
+/// (handler buckets `invite_picture` and `invite_banner`).
+pub const INVITE_PICTURE_PER_MIN: u32 = 30;
+/// Template links an account looks up a minute, by opening one or making a
+/// server from it (handler bucket `template`, GEL-142).
+pub const TEMPLATE_PER_MIN: u32 = 30;
 /// Pages of a conversation's shared files and links per account and minute
 /// (handler bucket `shared`, also on GET): far above scrolling through them.
 pub const SHARED_PER_MIN: u32 = 120;
@@ -642,7 +651,7 @@ fn is_upload(method: &Method, path: &str) -> bool {
         || (*method == Method::PUT
             && (matches!(path, "/api/me/avatar" | "/api/me/banner")
                 || (path.starts_with("/api/servers/")
-                    && ["/icon", "/members/me/avatar", "/members/me/banner"]
+                    && ["/icon", "/banner", "/members/me/avatar"]
                         .iter()
                         .any(|end| path.ends_with(end)))))
         || (*method == Method::POST && path == "/api/feedback/images")
@@ -676,15 +685,20 @@ pub fn anonymous_hit(
     headers: &HeaderMap,
     peer: Option<IpAddr>,
 ) -> Result<(), ApiError> {
+    address_hit(state, "auth", state.limits.auth_per_min, headers, peer)
+}
+
+/// Counts one anonymous request that [`gate`] does not see against the
+/// caller's address in `bucket`, `per_min` a minute.
+pub fn address_hit(
+    state: &AppState,
+    bucket: &'static str,
+    per_min: u32,
+    headers: &HeaderMap,
+    peer: Option<IpAddr>,
+) -> Result<(), ApiError> {
     let ip = client_ip(headers, peer);
-    check(
-        &state.limiter,
-        "auth",
-        &ip,
-        state.limits.auth_per_min,
-        MINUTE,
-    )
-    .map_err(|(bucket, retry_after)| {
+    check(&state.limiter, bucket, &ip, per_min, MINUTE).map_err(|(bucket, retry_after)| {
         state.metrics.rate_limited(bucket);
         ApiError::RateLimited { retry_after }
     })
@@ -1163,6 +1177,7 @@ mod tests {
             (Method::PUT, "/api/me/avatar"),
             (Method::PUT, "/api/me/banner"),
             (Method::PUT, "/api/servers/x/icon"),
+            (Method::PUT, "/api/servers/x/banner"),
             (Method::PUT, "/api/servers/x/members/me/avatar"),
             (Method::PUT, "/api/servers/x/members/me/banner"),
             (Method::POST, "/api/feedback/images"),

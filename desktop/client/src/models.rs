@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
+use gelabber_i18n::servers::starter_name;
+
 use crate::Voice;
 
 pub type Timestamp = DateTime<Utc>;
@@ -139,15 +141,9 @@ pub struct User {
     /// The emoji in front of the status text (GEL-111).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
-    /// When the status ends (GEL-111): `Some(None)` never. `None`: the
-    /// server does not send the key, a v0.28 server, which knows neither
-    /// the emoji nor the end (remove in v0.30).
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub status_until: Option<Option<Timestamp>>,
+    /// When the status ends (GEL-111); `None` never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_until: Option<Timestamp>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
@@ -161,16 +157,10 @@ pub struct User {
 }
 
 impl User {
-    /// The server takes a status emoji and an end (GEL-111); a v0.28 one
-    /// does not (remove in v0.30).
-    pub fn status_extras(&self) -> bool {
-        self.status_until.is_some()
-    }
-
     /// The status line as others see it at `now` ([`status_line`]): none
     /// once its end passed, before the server's sweep says so.
     pub fn status_at(&self, now: Timestamp) -> Option<String> {
-        if self.status_until.flatten().is_some_and(|end| end <= now) {
+        if self.status_until.is_some_and(|end| end <= now) {
             return None;
         }
         status_line(self.status_emoji.as_deref(), self.status_text.as_deref())
@@ -221,7 +211,7 @@ pub struct PublicProfile {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
-    /// As [`User::status_emoji`]; none from a v0.28 server.
+    /// As [`User::status_emoji`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
@@ -234,10 +224,8 @@ pub struct PublicProfile {
     pub card: CardStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
-    /// An instance operator who shows it (GEL-106). `None` from a v0.28
-    /// server (remove in v0.30).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operator: Option<bool>,
+    /// An instance operator who shows it (GEL-106).
+    pub operator: bool,
     /// The viewer may start a direct message with them (GEL-320).
     pub can_message: bool,
     /// The viewer may send them a friend request from the profile
@@ -246,15 +234,11 @@ pub struct PublicProfile {
     /// Since when the viewer and they are friends (GEL-102).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friends_since: Option<Timestamp>,
-    /// The servers and friends both have (GEL-102). `None` from a v0.28
-    /// server (remove in v0.30).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mutual_servers: Option<SharedList<MutualServer>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mutual_friends: Option<SharedList<FriendPerson>>,
+    /// The servers and friends both have (GEL-102).
+    pub mutual_servers: SharedList<MutualServer>,
+    pub mutual_friends: SharedList<FriendPerson>,
     /// What they show in the server the profile was asked for (GEL-94):
-    /// only there, and only while both are members. A v0.28 server sends
-    /// none (remove in v0.30).
+    /// only there, and only while both are members.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_profile: Option<ServerProfile>,
 }
@@ -370,7 +354,7 @@ pub struct ProfilePatch {
     pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
-    /// With `status_text` and `status_until`: a v0.29 server replaces all
+    /// With `status_text` and `status_until`: the server replaces all
     /// three when the body has one of them (GEL-111), so they go together.
     /// `""` clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -917,6 +901,14 @@ pub struct Server {
     pub name: String,
     pub owner_id: Uuid,
     pub icon_url: Option<String>,
+    /// The banner behind the name above the channels, 3:1 (GEL-130).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_url: Option<String>,
+    /// One line about the server, which the directory shows too, empty for
+    /// none. `None` from a v0.29 server, which has neither this nor a
+    /// banner (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub created_at: Timestamp,
     pub role: Role,
     /// The caller's effective permissions.
@@ -932,6 +924,15 @@ pub struct Server {
     pub afk_channel_id: Option<Uuid>,
     /// After how many seconds without input or speech ([`AFK_TIMES`]).
     pub afk_timeout_s: u32,
+    /// The text channel where a line says who joined (GEL-138), also for
+    /// who cannot see it; `Some(None)` for none. `None` from a v0.29
+    /// server, which writes no such lines (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub system_channel_id: Option<Option<Uuid>>,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -951,6 +952,26 @@ pub struct Server {
     /// through [`JoinsPause::running`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins_pause: Option<JoinsPause>,
+    /// The caller has the "Choose roles" step of their join still open
+    /// (GEL-163). Never from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub role_choice: bool,
+    /// New members need approval (GEL-153): most invite links lead to a
+    /// request. `None` from a v0.29 server, which has no such setting
+    /// (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_approval: Option<bool>,
+    /// The question and the required message of a request to join, also
+    /// from the directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_request_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join_message_required: bool,
+    /// The caller has to accept [`ServerDetail::rules`] before they write,
+    /// react or join voice (GEL-160); read it through [`Server::hold`].
+    /// Never from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_rules: bool,
 }
 
 /// The times after which a server may move idle members, in seconds
@@ -978,21 +999,15 @@ pub struct Measure {
     pub contact: Option<String>,
 }
 
-/// Why the caller may not write, react or join voice in a server for now,
-/// and until when: a timeout (GEL-113) or the waiting period of a new
-/// member (GEL-157).
+/// Why the caller may not write, react or join voice in a server for now:
+/// until the end of a timeout (GEL-113), until they accept the rules
+/// (GEL-160), or until the end of their waiting period as a new member
+/// (GEL-157).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
     Timeout(Timestamp),
+    Rules,
     Waiting(Timestamp),
-}
-
-impl Hold {
-    pub fn end(self) -> Timestamp {
-        match self {
-            Self::Timeout(end) | Self::Waiting(end) => end,
-        }
-    }
 }
 
 /// A pause of every way into a server (GEL-157): invites, the directory
@@ -1030,15 +1045,22 @@ impl PauseJoins {
 
 impl Server {
     /// What holds the caller back here at `now`; a timeout wins over the
-    /// waiting period. `None` from the end on.
+    /// rules, and they over the waiting period.
     pub fn hold(&self, now: Timestamp) -> Option<Hold> {
         timeout_end(self.timeout_until, now)
             .map(Hold::Timeout)
+            .or_else(|| self.needs_rules.then_some(Hold::Rules))
             .or_else(|| timeout_end(self.waiting_until, now).map(Hold::Waiting))
     }
 
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
+    }
+
+    /// Whether the caller answers the requests to join: the owner and
+    /// `moderate_members`.
+    pub fn answers_join_requests(&self) -> bool {
+        self.role == Role::Owner || self.can(Permission::ModerateMembers)
     }
 
     /// Whether the caller sees and answers the flags of messages here
@@ -1137,6 +1159,62 @@ pub struct ServerDetail {
     /// The server's own emoji (GEL-349), by name.
     #[serde(deserialize_with = "lenient_list")]
     pub emoji: Vec<ServerEmoji>,
+    /// The text on top of the overview (GEL-156); `Some(None)` for none.
+    /// `None` from a v0.29 server, which has no such text (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub welcome: Option<Option<Welcome>>,
+    /// How strangers join while they find the server in the directory
+    /// (GEL-168), `None` while they do not, and from a v0.29 server.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub directory_join_mode: Option<JoinMode>,
+    /// The rules (GEL-160); `Some(None)` for none. `None` from a v0.29
+    /// server, which has no such thing (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rules: Option<Option<Rules>>,
+}
+
+/// The rules of a server (GEL-160), in the formatting of messages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    pub text: String,
+    /// New members accept them before they take part.
+    pub required: bool,
+    /// What a member accepts; asking everyone again raises it.
+    pub version: i32,
+}
+
+/// The answer to a [`ServerPatch`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct UpdatedServer {
+    #[serde(flatten)]
+    pub server: Server,
+    /// As [`ServerDetail::welcome`].
+    #[serde(default, deserialize_with = "present")]
+    pub welcome: Option<Option<Welcome>>,
+    /// As [`ServerDetail::rules`].
+    #[serde(default, deserialize_with = "present")]
+    pub rules: Option<Option<Rules>>,
+}
+
+/// What a server's owner wrote for its overview (GEL-156), in the
+/// formatting of messages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub text: String,
+    /// When the text last changed: who collapsed it sees the new one.
+    pub updated_at: Timestamp,
 }
 
 /// A server's own emoji (GEL-349).
@@ -1376,8 +1454,8 @@ pub struct ServerTag {
 
 /// What a person chose to show with their name: font and colour (GEL-82)
 /// and a server's tag (GEL-98), on every payload that carries their name
-/// where it is drawn styled. An older server sends none of the fields, and
-/// a value this client does not know reads as none.
+/// where it is drawn styled. A value this client does not know reads as
+/// none.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonStyle {
     #[serde(
@@ -1401,8 +1479,7 @@ pub struct PersonStyle {
     pub tag: Option<ServerTag>,
 }
 
-/// What someone's avatar frame is drawn from (GEL-335). A v0.28 server
-/// sends neither to friends and in DMs (remove in v0.30).
+/// What someone's avatar frame is drawn from (GEL-335).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1422,8 +1499,7 @@ impl FrameStyle {
 
 /// How someone's profile card is drawn (GEL-335). The names are kept as the
 /// server sent them: one this client does not know shows as none, and stays
-/// when the rest of the profile is saved. A v0.28 server sends none of the
-/// three (remove in v0.30).
+/// when the rest of the profile is saved.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardStyle {
     /// `shimmer`, `stars` or `confetti`.
@@ -1465,6 +1541,14 @@ pub struct ServerRole {
     /// holders whoever writes it, not only who holds `mention_everyone`.
     #[serde(default)]
     pub mentionable: bool,
+    /// Every member may give it to themselves and hand it back (GEL-163);
+    /// such a role has no permissions. Never from a v0.29 server, nor the
+    /// description (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub self_assignable: bool,
+    /// One line about the role, shown where members pick it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub created_at: Timestamp,
 }
 
@@ -1472,7 +1556,12 @@ pub struct ServerRole {
 pub struct Category {
     pub id: Uuid,
     pub server_id: Uuid,
-    pub name: String,
+    /// As stored; [`Category::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    /// Which category of a new server this is, until it is renamed (GEL-115).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     pub created_at: Timestamp,
     /// Who sees it, as a channel's `limited` and `role_ids` (GEL-95). New
     /// channels in it start with its lists; channels already in it keep
@@ -1489,6 +1578,148 @@ pub struct Category {
     pub send_role_ids: Vec<Uuid>,
 }
 
+impl Category {
+    /// Its name in the interface's language while it is one a new server
+    /// starts with, else the stored one.
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
+}
+
+/// A server's structure on its own (GEL-142, backend servers/layout.rs):
+/// what a starter layout or a template link gives a new server.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Layout {
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub roles: Vec<LayoutRole>,
+    pub categories: Vec<LayoutCategory>,
+    pub channels: Vec<LayoutChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LayoutRole {
+    pub name: String,
+    pub color: RoleColor,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Without the ones this client does not know.
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub permissions: Vec<Permission>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LayoutCategory {
+    /// As stored; [`LayoutCategory::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    #[serde(default)]
+    pub starter_key: Option<String>,
+    /// The places of the roles that see it; `None`: every member does.
+    #[serde(default)]
+    pub seen_by: Option<Vec<usize>>,
+}
+
+impl LayoutCategory {
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LayoutChannel {
+    /// As stored; [`LayoutChannel::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    #[serde(default)]
+    pub starter_key: Option<String>,
+    pub kind: ChannelKind,
+    /// Its category's place in [`Layout::categories`].
+    #[serde(default)]
+    pub category: Option<usize>,
+    /// As a category's.
+    #[serde(default)]
+    pub seen_by: Option<Vec<usize>>,
+}
+
+impl LayoutChannel {
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
+}
+
+impl Layout {
+    /// The channels under their categories, in the order of the sidebar:
+    /// those without a category come first.
+    pub fn groups(&self) -> Vec<(Option<&LayoutCategory>, Vec<&LayoutChannel>)> {
+        let inside = |place: Option<usize>| -> Vec<&LayoutChannel> {
+            self.channels
+                .iter()
+                .filter(|c| c.category == place)
+                .collect()
+        };
+        let loose = inside(None);
+        let mut groups = Vec::new();
+        if !loose.is_empty() {
+            groups.push((None, loose));
+        }
+        for (place, category) in self.categories.iter().enumerate() {
+            groups.push((Some(category), inside(Some(place))));
+        }
+        groups
+    }
+
+    /// The names of what not every member sees, in the order of the
+    /// sidebar: a template link shows them to whoever has it.
+    pub fn limited_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for (category, channels) in self.groups() {
+            names.extend(
+                category
+                    .filter(|c| c.seen_by.is_some())
+                    .map(LayoutCategory::name),
+            );
+            names.extend(
+                channels
+                    .into_iter()
+                    .filter(|c| c.seen_by.is_some())
+                    .map(LayoutChannel::name),
+            );
+        }
+        names
+    }
+}
+
+/// A layout "Server erstellen" offers, named in the account's language.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct StarterLayout {
+    /// What a new server's `template` says to use it.
+    pub id: String,
+    pub name: String,
+    pub layout: Layout,
+}
+
+/// What a template link shows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct TemplatePreview {
+    pub updated_at: Timestamp,
+    pub layout: Layout,
+}
+
+/// A server's template link.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ServerTemplate {
+    pub code: String,
+    pub updated_at: Timestamp,
+}
+
+/// `GET /api/servers/{id}/template`, for the owner.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct OwnTemplate {
+    pub template: Option<ServerTemplate>,
+    /// The server as it is now, which creating or syncing the link saves.
+    pub layout: Layout,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
@@ -1502,6 +1733,9 @@ pub enum ChannelKind {
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
 /// in an API error, `r` in the gateway's `err` frame.
 pub const CHANNEL_FULL: &str = "channel_full";
+/// Likewise, when the rules are not accepted yet (GEL-160); an API error's
+/// code outside voice.
+pub const RULES_NOT_ACCEPTED: &str = "rules_not_accepted";
 
 /// The microphone bitrate people in a voice channel send with (GEL-158).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1521,7 +1755,12 @@ pub struct Channel {
     /// `None` only for DM channels.
     pub server_id: Option<Uuid>,
     pub category_id: Option<Uuid>,
-    pub name: String,
+    /// As stored; [`Channel::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    /// Which channel of a new server this is, until it is renamed (GEL-115).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     pub kind: ChannelKind,
     pub created_at: Timestamp,
     /// Seen only by the owner, administrators, holders of one of
@@ -1553,6 +1792,14 @@ pub struct Channel {
     pub audio_quality: AudioQuality,
 }
 
+impl Channel {
+    /// Its name in the interface's language while it is one a new server
+    /// starts with, else the stored one.
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Member {
     pub user_id: Uuid,
@@ -1562,7 +1809,7 @@ pub struct Member {
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
-    /// As [`User::status_emoji`]; none from a v0.28 server.
+    /// As [`User::status_emoji`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
@@ -1580,11 +1827,11 @@ pub struct Member {
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
     /// The member's nickname in this server (GEL-91), which everyone there
-    /// sees in place of [`Self::name`]. A v0.28 server sends none.
+    /// sees in place of [`Self::name`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
     /// The member's picture in this server (GEL-94), shown there in place
-    /// of [`Self::avatar_url`]. A v0.28 server sends none.
+    /// of [`Self::avatar_url`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_avatar_url: Option<String>,
 }
@@ -1946,6 +2193,14 @@ pub struct Invite {
     /// Who made the link.
     pub creator_name: String,
     pub creator_avatar_url: Option<String>,
+    /// The roles on the link, for whoever joins through it (GEL-127). A
+    /// v0.29 server sends none (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub role_ids: Vec<Uuid>,
+    /// Lets people join straight away where new members need approval
+    /// (GEL-153). Never from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admits_directly: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1954,6 +2209,21 @@ pub struct InvitePreview {
     pub server: InviteServer,
     pub expires_at: Option<Timestamp>,
     pub member: bool,
+    /// The link leads to a request (GEL-153); `None` when it lets the
+    /// account join, and from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<InviteApproval>,
+}
+
+/// What a request through an invite link asks, and the account's own
+/// request to that server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteApproval {
+    pub request_prompt: Option<String>,
+    pub message_required: bool,
+    pub request: Option<RequestState>,
+    /// While `request` is `declined`: when the account may ask again.
+    pub retry_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1969,6 +2239,9 @@ pub struct InviteServer {
 pub struct ServerPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `Some("")` for none, which a listed server cannot have (GEL-130).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member_permissions: Option<Vec<Permission>>,
     /// Needs `manage_server` (GEL-203).
@@ -1979,6 +2252,25 @@ pub struct ServerPatch {
     pub afk_channel_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub afk_timeout_s: Option<u32>,
+    /// `Some("")` for none (GEL-138).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_channel_id: Option<String>,
+    /// `Some("")` for none (GEL-156).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub welcome_text: Option<String>,
+    /// These three are the owner's (GEL-153).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_approval: Option<bool>,
+    /// `Some("")` for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_request_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_message_required: Option<bool>,
+    /// `Some("")` for none (GEL-160).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules_required: Option<bool>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -1986,6 +2278,10 @@ pub struct ServerPatch {
 pub struct ChannelPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `""` with a new name for what a new server started with: it is none
+    /// of those any more, also when the new name is the stored one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
     #[serde(flatten)]
@@ -2027,6 +2323,10 @@ pub struct ChannelLists {
 pub struct CategoryPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// `""` with a new name for what a new server started with: it is none
+    /// of those any more, also when the new name is the stored one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2051,7 +2351,7 @@ pub struct NewRole {
 }
 
 /// `PATCH /api/roles/{id}`: absent = unchanged; `permissions` replaces the
-/// whole set; `""` clears `color2` and `icon`.
+/// whole set; `""` clears `color2`, `icon` and `description`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RolePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2069,6 +2369,10 @@ pub struct RolePatch {
     pub hoist: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mentionable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub self_assignable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// `PUT /api/servers/{id}/members/{user}/roles`, both ways.
@@ -2439,9 +2743,13 @@ pub struct Friend {
     /// absent when they set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
-    /// As [`User::status_emoji`]; none from a v0.28 server.
+    /// As [`User::status_emoji`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
+    /// The friend deactivated their account (GEL-123); a v0.29 server
+    /// does not say so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
     #[serde(flatten)]
     pub frame: FrameStyle,
 }
@@ -2548,7 +2856,7 @@ pub struct ProfileUpdate {
     pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
-    /// As [`User::status_emoji`]; none from a v0.28 server.
+    /// As [`User::status_emoji`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
@@ -2665,8 +2973,22 @@ pub struct ForwardOrigin {
     pub server_id: Option<Uuid>,
     pub channel_id: Uuid,
     #[serde(default)]
-    pub channel_name: Option<String>,
+    #[serde(rename = "channel_name")]
+    pub stored_channel_name: Option<String>,
+    /// As [`Channel::starter_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<String>,
     pub message_id: Uuid,
+}
+
+impl ForwardOrigin {
+    /// The channel's name as [`Channel::name`]; empty without one.
+    pub fn channel_name(&self) -> &str {
+        starter_name(
+            self.stored_channel_name.as_deref().unwrap_or_default(),
+            self.channel_starter_key.as_deref(),
+        )
+    }
 }
 
 impl Message {
@@ -2867,6 +3189,11 @@ impl SystemMessage {
         Some((question, winners.collect()))
     }
 
+    /// The message's author joined the server (GEL-138).
+    pub fn member_joined(&self) -> bool {
+        self.kind == "member_joined"
+    }
+
     /// The lines of a group (GEL-311): renamed, people added, someone
     /// left. `None` for another kind, or one whose `params` do not read.
     pub fn group_line(&self) -> Option<GroupLine> {
@@ -3011,6 +3338,10 @@ pub struct Reply {
     /// The original is a poll, its question the excerpt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_poll: bool,
+    /// The original is the line that its author joined the server
+    /// (GEL-138).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -3180,9 +3511,23 @@ pub struct SavedMessage {
     pub message: Message,
     pub server_id: Option<Uuid>,
     pub server_name: Option<String>,
-    pub channel_name: Option<String>,
+    #[serde(rename = "channel_name")]
+    pub stored_channel_name: Option<String>,
+    /// As [`Channel::starter_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
     pub peer: Option<Author>,
+}
+
+impl SavedMessage {
+    /// The channel's name as [`Channel::name`]; empty without one.
+    pub fn channel_name(&self) -> &str {
+        starter_name(
+            self.stored_channel_name.as_deref().unwrap_or_default(),
+            self.channel_starter_key.as_deref(),
+        )
+    }
 }
 
 /// The lists of what a conversation shares (GEL-148).
@@ -3271,8 +3616,22 @@ pub struct InboxMention {
     pub message: Message,
     pub server_id: Option<Uuid>,
     pub server_name: Option<String>,
-    pub channel_name: Option<String>,
+    #[serde(rename = "channel_name")]
+    pub stored_channel_name: Option<String>,
+    /// As [`Channel::starter_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<String>,
     pub channel_kind: ChannelKind,
+}
+
+impl InboxMention {
+    /// The channel's name as [`Channel::name`]; empty without one.
+    pub fn channel_name(&self) -> &str {
+        starter_name(
+            self.stored_channel_name.as_deref().unwrap_or_default(),
+            self.channel_starter_key.as_deref(),
+        )
+    }
 }
 
 /// `GET /api/me/mentions`: newest first; the next page is asked for
@@ -3385,6 +3744,9 @@ pub enum ScheduledTarget {
         server_id: Option<Uuid>,
         server_name: String,
         channel_name: String,
+        /// As [`Channel::starter_key`], beside the stored name.
+        #[serde(default)]
+        channel_starter_key: Option<String>,
     },
     Dm {
         /// `None` once the DM is gone.
@@ -3855,12 +4217,28 @@ pub struct DirectoryLanguage {
     pub listings: i64,
 }
 
-/// `GET /api/directory`. Off, `languages` is empty.
+/// One of the backend's fixed topics (GEL-168); its name is ours
+/// (`gelabber_i18n::discovery::topic`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryTopic {
+    pub key: String,
+    /// Listings the caller can see on this topic.
+    pub listings: i64,
+}
+
+/// `GET /api/directory`. Off, `languages` and `topics` are empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryStatus {
     pub enabled: bool,
     #[serde(deserialize_with = "lenient_list")]
     pub languages: Vec<DirectoryLanguage>,
+    /// Empty from a v0.29 server, which has no topics (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "lenient_list",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub topics: Vec<DirectoryTopic>,
 }
 
 /// How a listed server is joined from the directory. Invites work either
@@ -3890,8 +4268,17 @@ pub struct Listing {
     pub icon_url: Option<String>,
     pub description: String,
     pub language: String,
+    /// `None` from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     pub member_count: i64,
     pub join_mode: JoinMode,
+    /// The server's question to who asks to join, and whether it wants a
+    /// message (GEL-150).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub message_required: bool,
     /// The caller is a member already.
     pub member: bool,
     pub request: Option<RequestState>,
@@ -3917,6 +4304,14 @@ pub struct ListingSettings {
     pub description: String,
     /// `None` until the owner first saved the form.
     pub language: Option<String>,
+    /// `Some(None)` until a server that was never listed picks one. `None`
+    /// from a v0.29 server, which has no topics (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub topic: Option<Option<String>>,
     pub join_mode: JoinMode,
     /// The operator took the server out of the directory.
     pub delisted: bool,
@@ -3926,30 +4321,39 @@ pub struct ListingSettings {
     /// `manage_server` only (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delisting: Option<Measure>,
-    /// The server tag (GEL-98), `Some(None)` for none. `None` from a v0.28
-    /// server, which has no tags (remove in v0.30).
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub tag: Option<Option<String>>,
+    /// The server tag (GEL-98).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_emoji: Option<String>,
+    /// The question to who asks to join (GEL-150).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_prompt: Option<String>,
+    /// Whether a request needs a message. `None` from a v0.29 server, which
+    /// has neither this nor the question (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_required: Option<bool>,
 }
 
-/// `PUT /api/servers/{id}/listing`: the first four fields are required.
-/// Without `tag` and `tag_emoji` the server tag stays; empty ones clear it.
+/// `PUT /api/servers/{id}/listing`: `listed`, `description`, `language` and
+/// `join_mode` are required, and `topic` while `listed`. What else is left out stays; an empty tag or question clears it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListingSettingsBody {
     pub listed: bool,
     pub description: String,
     pub language: String,
+    /// Empty for none; left out only to a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     pub join_mode: JoinMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_emoji: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_required: Option<bool>,
 }
 
 /// `POST /api/directory/listings/{id}/request`: `201` new, `200` when it
@@ -3957,6 +4361,30 @@ pub struct ListingSettingsBody {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestAnswer {
     pub request: RequestState,
+}
+
+/// One of the account's own requests to join
+/// (`GET /api/users/me/join-requests`, GEL-150), also while the server is
+/// not listed.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct OwnJoinRequest {
+    pub server_id: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub state: RequestState,
+    pub created_at: Timestamp,
+    /// While `state` is `declined`: when the account may ask again.
+    pub retry_at: Option<Timestamp>,
+}
+
+/// The account's request to join a server was declined (`jd`, GEL-150).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinDecline {
+    pub server: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
+    /// When the account may ask again.
+    pub retry_at: Timestamp,
 }
 
 /// A pending request in a server's queue (`GET …/join-requests`).
@@ -3967,6 +4395,63 @@ pub struct JoinRequest {
     pub avatar_url: Option<String>,
     pub message: String,
     pub created_at: Timestamp,
+    /// The invite link the request came through (GEL-153).
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub invite: Option<RequestInvite>,
+}
+
+/// The link of a request, and who made it: `None` once their account is
+/// gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestInvite {
+    pub code: String,
+    pub by: Option<Inviter>,
+}
+
+/// New requests to join a server (`jq` with `w`, GEL-146), at most one
+/// notice per server in a few minutes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinRequestNotice {
+    /// How many are new.
+    pub n: u32,
+    /// Who asked, when it is one person.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub u: Option<FriendPerson>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinDecision {
+    Accepted,
+    Declined,
+}
+
+/// A request to join that was answered in the last 30 days (GEL-146).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DecidedJoinRequest {
+    pub id: i64,
+    pub user: AuditPerson,
+    pub decision: JoinDecision,
+    /// Who answered; `None` once their account is gone.
+    pub by: Option<AuditPerson>,
+    pub decided_at: Timestamp,
+}
+
+/// `GET …/join-requests/history`: a page, newest first; `next` is the
+/// `before` of the following one.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct JoinHistoryPage {
+    #[serde(deserialize_with = "lenient_list")]
+    pub entries: Vec<DecidedJoinRequest>,
+    pub next: Option<i64>,
 }
 
 /// The reasons of a report: operator's `POST /api/servers/{id}/reports`,
@@ -5128,6 +5613,7 @@ pub enum ServerFrame {
     Err {
         e: String,
         /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
+        /// [`RULES_NOT_ACCEPTED`],
         /// [`VOICE_STATUS`], [`VOICE_SEAT`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<String>,
@@ -5204,10 +5690,34 @@ pub enum ServerFrame {
     /// A request to join `s` was accepted: the account is a member now.
     #[serde(rename = "jn")]
     Joined { s: Uuid },
-    /// The pending requests of `s` changed; `n` is their number now. Only
-    /// the owner and holders of `moderate_members` get it.
+    /// The account accepted the rules of `s` on some device (GEL-160).
+    #[serde(rename = "ra")]
+    RulesAccepted { s: Uuid },
+    /// The account's request to join `s`, named `n` with the picture `i`,
+    /// was declined; it may ask again from `u` on (GEL-150).
+    #[serde(rename = "jd")]
+    JoinDeclined {
+        s: Uuid,
+        n: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        i: Option<String>,
+        u: Timestamp,
+    },
+    /// The pending requests of `s` changed; `n` is their number now, and
+    /// `w` announces new ones (GEL-146). Only the owner and holders of
+    /// `moderate_members` get it, with each server's number once the socket
+    /// opens.
     #[serde(rename = "jq")]
-    JoinRequests { s: Uuid, n: i64 },
+    JoinRequests {
+        s: Uuid,
+        n: i64,
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        w: Option<JoinRequestNotice>,
+    },
     /// The open flags of `s` changed (GEL-136); `n` is their number now.
     /// Only the server's flag moderators get it.
     #[serde(rename = "fl")]
@@ -5279,8 +5789,7 @@ pub enum ServerFrame {
     /// Someone the account shares a DM with changed their profile
     /// (GEL-278); applied as the member event `k: "m"` is. When the
     /// account itself changed on some device, `u` says when its status ends
-    /// (`Some(None)` never, GEL-111); a v0.28 server sends none (remove in
-    /// v0.30).
+    /// (`Some(None)` never, GEL-111).
     #[serde(rename = "pf")]
     Profile {
         p: ProfileUpdate,
@@ -5450,9 +5959,8 @@ impl EventFrame {
     }
 
     /// The nickname (GEL-91) and the picture (GEL-94) a member event says
-    /// the member has in the event's server: from v0.29 every one says the
-    /// current ones, `null` for none. Absent, as from a v0.28 server, it is
-    /// none.
+    /// the member has in the event's server: every one says the current
+    /// ones, `null` for none.
     pub fn member_look(&self) -> (Option<String>, Option<String>) {
         let text = |field| Some(self.d.as_ref()?.get(field)?.as_str()?.to_owned());
         (text("nickname"), text("server_avatar_url"))
@@ -5772,16 +6280,15 @@ mod tests {
             "server_id": id, "channel_id": id, "channel_name": "allgemein", "message_id": id,
         }));
         assert_eq!(channel.server_id, Some(id));
-        assert_eq!(channel.channel_name.as_deref(), Some("allgemein"));
+        assert_eq!(channel.stored_channel_name.as_deref(), Some("allgemein"));
         let dm = origin(serde_json::json!({"channel_id": id, "message_id": id}));
-        assert_eq!((dm.server_id, dm.channel_name), (None, None));
+        assert_eq!((dm.server_id, dm.stored_channel_name), (None, None));
     }
 
-    /// GEL-111: a v0.29 server always sends `status_until` in
-    /// `GET /api/me` (null without an end); a v0.28 one does not, and the
-    /// app then offers neither the emoji nor the end.
+    /// GEL-111: the account's status shows with its emoji until its end,
+    /// and always without one.
     #[test]
-    fn status_until_tells_a_server_that_knows_the_status_extras() {
+    fn my_status_shows_until_its_end() {
         let me = |extra: serde_json::Value| -> User {
             let mut user: serde_json::Value =
                 serde_json::from_str(include_str!("../tests/fixtures/me.json")).unwrap();
@@ -5790,17 +6297,9 @@ mod tests {
                 .extend(extra.as_object().unwrap().clone());
             serde_json::from_value(user).unwrap()
         };
-        let old = me(serde_json::json!({"status_text": "Bin im Urlaub"}));
-        assert!(!old.status_extras());
-        assert_eq!(
-            (old.status_emoji.as_deref(), old.status_until),
-            (None, None)
-        );
-
         let endless = me(serde_json::json!({"status_text": "x", "status_emoji": "🌴",
                                             "status_until": null}));
-        assert!(endless.status_extras());
-        assert_eq!(endless.status_until, Some(None));
+        assert_eq!(endless.status_until, None);
         // Kept as it came, so a stored account reads the same again.
         let again: User = serde_json::from_value(serde_json::to_value(&endless).unwrap()).unwrap();
         assert_eq!(again, endless);
@@ -5810,7 +6309,7 @@ mod tests {
             serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
                                            "status_until": "2026-12-21T23:00:00Z"}),
         );
-        assert_eq!(ending.status_until, Some(Some(end)));
+        assert_eq!(ending.status_until, Some(end));
         let before = end - chrono::Duration::seconds(1);
         assert_eq!(
             ending.status_at(before).as_deref(),
@@ -5864,7 +6363,7 @@ mod tests {
     }
 
     /// GEL-111: a friend and a DM peer carry the emoji beside the text,
-    /// none from a v0.28 server.
+    /// or none.
     #[test]
     fn friends_and_peers_carry_the_status_emoji() {
         let friend: Friend = serde_json::from_value(serde_json::json!({
@@ -5881,7 +6380,7 @@ mod tests {
     }
 
     /// GEL-335: a friend and a DM peer carry what their avatar frame is
-    /// drawn from beside their person, none from a v0.28 server.
+    /// drawn from beside their person, or neither.
     #[test]
     fn friends_and_peers_carry_their_avatar_frame() {
         let frame = FrameStyle {

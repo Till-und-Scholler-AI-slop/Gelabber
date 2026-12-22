@@ -225,10 +225,29 @@ export type AccountFrame =
       s: string;
     }
   | {
-      /** The pending join requests of server `s` changed; `n` are open. */
+      /** The account accepted the rules of server `s` on some device
+       * (GEL-160). */
+      op: "ra";
+      s: string;
+    }
+  | {
+      /** The account's request to join server `s`, named `n`, was declined;
+       * `u` is when it may ask again (GEL-150, discover/joinNotices.ts). */
+      op: "jd";
+      s: string;
+      n: unknown;
+      i?: unknown;
+      u: unknown;
+    }
+  | {
+      /** The pending join requests of server `s` changed; `n` are open.
+       * On connecting it comes for every server whose requests the account
+       * answers. `w` announces new ones (GEL-146,
+       * discover/joinNotices.ts). */
       op: "jq";
       s: string;
       n: number;
+      w?: unknown;
     }
   | {
       /** The open flags of server `s` changed (GEL-136); `n` are open.
@@ -295,8 +314,8 @@ export type AccountFrame =
   | {
       /** Someone the account shares a DM with changed their profile
        * (GEL-278), or the account itself did on some device: then `u` is
-       * the end of its status, `null` for none (GEL-111; a v0.28 server
-       * sends no `u`, remove in v0.30). Checked where it is applied. */
+       * the end of its status, `null` for none (GEL-111). Checked where it is
+       * applied. */
       op: "pf";
       p: unknown;
       u?: unknown;
@@ -434,6 +453,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "lc" ||
     op === "pm" ||
     op === "jn" ||
+    op === "jd" ||
+    op === "ra" ||
     op === "jq" ||
     op === "fl" ||
     op === "rh" ||

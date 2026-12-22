@@ -24,6 +24,7 @@ vi.mock("../auth/scope.ts", async (importOriginal) => ({
 }));
 
 import { serverKeys } from "../servers/queries.ts";
+import { declineNotice, joinNotice, joinNoticeText } from "./joinNotices.ts";
 import {
   applyDirectoryFrame,
   directoryKeys,
@@ -36,6 +37,7 @@ const server = (id: string, name: string): Server => ({
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id,
   name,
   owner_id: "owner",
@@ -142,6 +144,73 @@ describe("jq: a queue changed", () => {
     const queryClient = client();
     await applyDirectoryFrame(queryClient, stamp, { op: "ns" });
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+});
+
+// GEL-160: accepted in the browser, the desktop app writes too.
+it("ra: the rules accepted on another device ask nothing here", async () => {
+  const queryClient = client();
+  const { userId, generation } = stamp;
+  const list = serverKeys.list(userId, generation);
+  const detail = serverKeys.detail(userId, generation, "home");
+  const asks = { ...server("home", "Wohnzimmer"), needs_rules: true };
+  queryClient.setQueryData(list, [asks, { ...asks, id: "keller" }]);
+  queryClient.setQueryData(detail, asks);
+  await applyDirectoryFrame(queryClient, stamp, { op: "ra", s: "home" });
+  expect(
+    queryClient.getQueryData<Server[]>(list)?.map((s) => s.needs_rules),
+  ).toEqual([false, true]);
+  expect(queryClient.getQueryData<Server>(detail)?.needs_rules).toBe(false);
+});
+
+describe("jq: new requests are announced", () => {
+  const lena = { id: "lena", name: "Lena", username: "lena", avatar_url: null };
+
+  it("reads who asked, or how many did", () => {
+    const one = joinNotice({ op: "jq", s: "home", n: 1, w: { n: 1, u: lena } });
+    expect(one).toEqual({ serverId: "home", count: 1, user: lena });
+    expect(joinNoticeText(one!)).toBe("Lena möchte beitreten");
+    const more = joinNotice({ op: "jq", s: "home", n: 5, w: { n: 3 } });
+    expect(more).toEqual({ serverId: "home", count: 3, user: null });
+    expect(joinNoticeText(more!)).toBe("3 neue Beitrittsanfragen");
+  });
+
+  it("is none for a count alone, nor for a malformed notice", () => {
+    expect(joinNotice({ op: "jq", s: "home", n: 3 })).toBeNull();
+    for (const w of [null, "new", {}, { n: 0 }, { n: "3" }])
+      expect(joinNotice({ op: "jq", s: "home", n: 3, w })).toBeNull();
+  });
+});
+
+describe("jd: the own request was declined (GEL-150)", () => {
+  const frame = {
+    op: "jd" as const,
+    s: "keller",
+    n: "Modellbau-Keller",
+    u: "2026-12-29T10:00:00Z",
+  };
+
+  it("reads the directory and the own requests again", async () => {
+    const queryClient = client();
+    const { userId, generation } = stamp;
+    const search = directoryKeys.search(userId, generation, {});
+    const own = directoryKeys.ownRequests(userId, generation);
+    queryClient.setQueryData(search, { pages: [], pageParams: [] });
+    queryClient.setQueryData(own, []);
+    await applyDirectoryFrame(queryClient, stamp, frame);
+    expect(queryClient.getQueryState(search)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(own)?.isInvalidated).toBe(true);
+  });
+
+  it("names the server and when to ask again, or is no notice", () => {
+    expect(declineNotice(frame)).toEqual({
+      serverId: "keller",
+      server: "Modellbau-Keller",
+      icon: null,
+      retryAt: frame.u,
+    });
+    for (const broken of [{ n: 3 }, { u: "bald" }, { u: null }])
+      expect(declineNotice({ ...frame, ...broken })).toBeNull();
   });
 });
 

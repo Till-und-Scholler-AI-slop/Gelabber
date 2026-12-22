@@ -1,5 +1,7 @@
 // What someone pastes into "Einladungslink oder Code": a full link, a link
-// without "https://", a bare `/invite/<code>` path or just the code.
+// without "https://", a bare `/invite/<code>` path or just the code. A
+// template link (GEL-142) goes in the same field, but not its bare code,
+// which looks like an invite's.
 
 import { ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -9,17 +11,38 @@ import { formatRelative } from "../i18n/format.ts";
 /** Same shape as the API's codes: 12 characters, nothing confusable. */
 const CODE = /^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/;
 
-export type InviteInputError = "empty" | "foreign" | "invalid";
+/** An invite or a template of another instance, to open in the browser. */
+export type ForeignInvite = {
+  /** To show, as the browser resolves it: punycode for letters outside
+   * ASCII, so a look-alike name shows. A long one loses its start, as its
+   * end says whose it is. */
+  host: string;
+  /** Only scheme, host and code of what was entered. */
+  url: string;
+};
 
-export type ParsedInvite = { code: string } | { error: InviteInputError };
+export type InviteInputError =
+  | { error: "empty" | "invalid" }
+  /** `invite` only for `http(s)://<host>/invite/<code>` and
+   * `…/template/<code>`. */
+  | { error: "foreign"; invite: ForeignInvite | null };
 
-function codeFromPath(path: string): ParsedInvite {
-  const match = /^\/invite\/([^/?#]+)\/?$/.exec(path);
+type Linked = { code: string } | { template: string };
+
+export type ParsedInvite = Linked | InviteInputError;
+
+const HOST_SHOWN = 32;
+
+function fromPath(path: string): Linked | { error: "invalid" } {
+  const match = /^\/(invite|template)\/([^/?#]+)\/?$/.exec(path);
   if (!match) return { error: "invalid" };
-  return bareCode(decodeURIComponent(match[1]));
+  const parsed = bareCode(match[2]);
+  return match[1] === "template" && "code" in parsed
+    ? { template: parsed.code }
+    : parsed;
 }
 
-function bareCode(value: string): ParsedInvite {
+function bareCode(value: string): { code: string } | { error: "invalid" } {
   const code = value.toLowerCase();
   return CODE.test(code) ? { code } : { error: "invalid" };
 }
@@ -29,23 +52,44 @@ export function parseInvite(input: string, origin: string): ParsedInvite {
   const value = input.trim();
   if (!value) return { error: "empty" };
   const own = new URL(origin);
-  if (value.startsWith("/")) return codeFromPath(value);
+  if (value.startsWith("/")) return fromPath(value);
+  const withScheme = /^https?:\/\//i.test(value);
   let url: URL | null = null;
   try {
-    if (/^https?:\/\//i.test(value)) url = new URL(value);
-    else if (/^[^\s/]+\.[^\s/]+\/invite\//i.test(value))
+    if (withScheme) url = new URL(value);
+    else if (/^[^\s/]+\.[^\s/]+\/(?:invite|template)\//i.test(value))
       url = new URL(`${own.protocol}//${value}`);
   } catch {
     return { error: "invalid" };
   }
   if (url) {
-    if (url.host !== own.host) return { error: "foreign" };
-    return codeFromPath(url.pathname);
+    const linked = fromPath(url.pathname);
+    if (url.host === own.host) return linked;
+    const path =
+      "error" in linked ? null : url.pathname.toLowerCase().replace(/\/$/, "");
+    return {
+      error: "foreign",
+      invite:
+        withScheme && path
+          ? {
+              host:
+                url.host.length > HOST_SHOWN
+                  ? `…${url.host.slice(1 - HOST_SHOWN)}`
+                  : url.host,
+              url: `${url.protocol}//${url.host}${path}`,
+            }
+          : null,
+    };
   }
   return bareCode(value);
 }
 
-export function inviteInputMessage(error: InviteInputError): string {
+/** Opens an invite of another instance in a new tab. */
+export function openForeignInvite(invite: ForeignInvite) {
+  window.open(invite.url, "_blank", "noopener,noreferrer");
+}
+
+export function inviteInputMessage({ error }: InviteInputError): string {
   switch (error) {
     case "empty":
       return translate(servers, "join.error.empty");

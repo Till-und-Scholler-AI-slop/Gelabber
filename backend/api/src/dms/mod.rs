@@ -8,7 +8,9 @@
 //! Who may open one is the relation (#563): friends open an ordinary DM,
 //! people who share a server a message request ([`request`]), anyone else
 //! gets `403 dm_not_allowed` and can only send a friend request by code
-//! (`crate::friends`). A server whose pause of joins covers DMs (GEL-157)
+//! (`crate::friends`). A pending request to join a server (GEL-146) counts
+//! as a shared server for whoever answers it, who can ask the requester
+//! back; not the other way round. A server whose pause of joins covers DMs (GEL-157)
 //! does not count as shared: people who share only such servers get
 //! `403 dms_paused`, and the sender of a request cannot write into it.
 //! Someone who turned message requests off (GEL-320, `crate::privacy`)
@@ -988,6 +990,9 @@ pub enum Relation {
     Strangers,
 }
 
+/// How `a` may start a conversation with `b`. Not symmetric: `b`'s pending
+/// request to join a server (GEL-146) is a shared server only for those who
+/// answer it.
 pub async fn relation<'e, E: PgExecutor<'e>>(
     db: E,
     a: Uuid,
@@ -996,7 +1001,8 @@ pub async fn relation<'e, E: PgExecutor<'e>>(
     let (friends, shared, open): (bool, bool, bool) = sqlx::query_as(
         "WITH shared AS (SELECT x.server_id FROM server_members x \
                          JOIN server_members y ON y.server_id = x.server_id \
-                         WHERE x.user_id = $1 AND y.user_id = $2) \
+                         WHERE x.user_id = $1 AND y.user_id = $2 \
+                         UNION SELECT join_requests_answered_by($2, $1)) \
          SELECT EXISTS (SELECT 1 FROM friendships \
                         WHERE user_low = LEAST($1, $2) AND user_high = GREATEST($1, $2)), \
                 EXISTS (SELECT 1 FROM shared), \
@@ -1156,6 +1162,8 @@ async fn open_or_create(
 /// A request opened but not written into yet (the web's "Neue Nachricht"
 /// opens the DM before the first message): when the other person opens the
 /// DM, they start the request instead, so neither waits on an empty one.
+/// Strangers cannot: someone asked back about their request to join
+/// (GEL-146) does not get to write to the moderator that way.
 async fn take_over_empty(
     state: &AppState,
     existing: DirectMessage,
@@ -1174,6 +1182,9 @@ async fn take_over_empty(
     .await?
     .rows_affected();
     if taken > 0 {
+        if relation(&mut *tx, user_id, existing.peer.id).await? == Relation::Strangers {
+            return Err(ApiError::DmNotAllowed);
+        }
         // The first opener's list drops it until it is written into.
         crate::gateway::delivery::enqueue_dm(&mut tx, existing.peer.id, existing.id).await?;
     }

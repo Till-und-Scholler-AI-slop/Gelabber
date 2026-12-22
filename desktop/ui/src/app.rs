@@ -9,7 +9,7 @@ mod session;
 
 pub use accounts::{AccountChange, change_account, origin};
 
-pub use navigation::{Location, Nav, is_invite_redirect, safe_redirect, with_query};
+pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
 pub use session::{Session, SessionStatus, account_locale};
 
@@ -164,6 +164,10 @@ impl GelabberApp {
         &self.nav
     }
 
+    pub(crate) fn nav_mut(&mut self) -> &mut Nav {
+        &mut self.nav
+    }
+
     /// For the desktop platform (notifications, sign-in, tray).
     pub fn client(&self) -> &Client {
         &self.client
@@ -209,11 +213,8 @@ impl GelabberApp {
                 screens::shell::friends::open_code(&self.ctx, code);
                 self.nav.replace(&Route::Friends.path());
             }
-            Route::Invite(_) if !signed_in => {
-                self.nav
-                    .replace(&with_query("/register", &[("redirect", &location.href())]));
-            }
-            route if is_workspace(route) && !signed_in => {
+            // A template link is for accounts only (GEL-142).
+            route if (is_workspace(route) || matches!(route, Route::Template(_))) && !signed_in => {
                 let href = location.href();
                 let redirect = if href == "/" { String::new() } else { href };
                 let reason = self.ended.take().map_or("", |end| end.as_str());
@@ -714,6 +715,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Dm(_)
             | Route::Profile
             | Route::Discover(_)
+            | Route::OwnRequests
             | Route::Operator(_)
     )
 }
@@ -731,6 +733,10 @@ impl eframe::App for GelabberApp {
             screens::voice::video::sweep_gpu(render_state);
         }
         self.frame(ui);
+        // After every kind of frame, also one with a notice in place of the
+        // pages: what no page holds must not hold the window.
+        self.nav.settle_unsaved();
+        screens::server_settings::settle_leave_question(ui.ctx(), &self.nav);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

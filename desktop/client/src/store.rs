@@ -123,9 +123,17 @@ pub struct View {
 pub fn failure_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     Some(match kind {
-        "server_update" | "member_permissions" | "default_notify_level" | "afk" => {
-            servers::error_server_not_saved()
-        }
+        "server_update"
+        | "member_permissions"
+        | "default_notify_level"
+        | "afk"
+        | "system_channel"
+        | "welcome_text"
+        | "rules_text"
+        | "rules_required" => servers::error_server_not_saved(),
+        "accept_rules" => servers::error_rules_not_accepted(),
+        "ask_rules_again" => servers::error_rules_not_asked_again(),
+        "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -143,6 +151,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "nickname_reset" => servers::error_nickname_not_reset(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
+        "choose_role" => servers::error_member_roles_not_saved(),
         "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
         "voice_move" => gelabber_i18n::voice::error_not_moved(),
         "voice_mute" => gelabber_i18n::voice::error_mute_not_changed(),
@@ -189,6 +198,8 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
     match kind {
         // Only "Freund hinzufügen" sends a code or a username.
         "friend_send" => &["code", "username"],
+        "welcome_text" => &["welcome_text"],
+        "rules_text" => &["rules_text"],
         _ => &[],
     }
 }
@@ -466,7 +477,7 @@ pub struct State {
     /// `None` until read.
     pub privacy: Option<crate::Privacy>,
     /// The server tags the account may wear and the one it wears (GEL-98);
-    /// `None` until read, and from a server without them.
+    /// `None` until read, and while the server's directory is off.
     pub server_tags: Option<crate::ServerTagChoices>,
     /// The account's scheduled messages (GEL-96); `None` until read, and
     /// from a server that has none: nothing of them shows then.
@@ -546,6 +557,9 @@ pub struct State {
     pub gateway_refused: Option<String>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
+    /// Roles the user just picked (`true`) or handed back, by role, until
+    /// the server answers (GEL-163).
+    pub role_choices: HashMap<Uuid, bool>,
     /// How often each op failed: a view that waits for an answer compares
     /// counts, which an op failing between two frames still changes.
     pub failures: HashMap<String, u64>,
@@ -657,6 +671,12 @@ pub struct State {
     /// The due reminders of saved messages (`bm` with `n`, GEL-120), as
     /// `reactions_arrived`.
     pub reminders_arrived: Arrivals<ReminderNotice>,
+    /// The new requests to join a server (`jq` with `w`, GEL-146), as
+    /// `reactions_arrived`: the server, and what came in.
+    pub join_requests_arrived: Arrivals<(Uuid, JoinRequestNotice)>,
+    /// The account's own requests to join that were declined (`jd`,
+    /// GEL-150), as `reactions_arrived`.
+    pub joins_declined: Arrivals<JoinDecline>,
     /// The rings into voice channels (`rg`, GEL-202), as
     /// [`State::open_rings`] reads them.
     pub(crate) rings: Vec<Ring>,
@@ -1238,7 +1258,7 @@ impl State {
         {
             me.status_text.clone_from(&profile.status_text);
             me.status_emoji.clone_from(&profile.status_emoji);
-            me.status_until = Some(until);
+            me.status_until = until;
         }
     }
 
@@ -1461,6 +1481,18 @@ impl State {
         let count = self.join_requests.entry(server).or_default();
         count.pending = pending;
         count.changes += 1;
+    }
+
+    /// The requests to join `server` that wait for the account's answer: 0
+    /// for who may not answer them.
+    pub fn open_join_requests(&self, server: Uuid) -> u64 {
+        let answers = self
+            .detail(server)
+            .map(|d| &d.server)
+            .or_else(|| self.server(server))
+            .is_some_and(Server::answers_join_requests);
+        let count = self.join_requests.get(&server).filter(|_| answers);
+        count.map_or(0, |c| u64::try_from(c.pending).unwrap_or(0))
     }
 
     /// `fl`: the number of a server's open flags changed.

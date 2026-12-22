@@ -5,16 +5,18 @@ use gelabber_client::{Permission, RoleColor, RolePatch, ServerDetail, ServerRole
 use gelabber_i18n::{common, roles as role_texts, server_settings as texts};
 use uuid::Uuid;
 
-use super::super::hierarchy::{delete_lock, duplicate_lock, role_lock, switch_lock};
+use super::super::hierarchy::{Lock, delete_lock, duplicate_lock, role_lock, switch_lock};
 use super::members::{members_tab, shown_holders};
 use super::switches::{permission_row, switches};
 use super::writes::{request, write_look, write_toggle};
 use super::{
-    Choice, Flip, Look, NameField, Roles, Tab, Toggle, Write, color_name, duplicate_name,
+    Choice, Flip, Look, Roles, Tab, Toggle, TypedField, Write, color_name, duplicate_name,
     may_create,
 };
 use crate::app::AppCtx;
-use crate::rules::{FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
+use crate::rules::{
+    FormErrors, ROLE_DESCRIPTION_MAX, ROLE_NAME_MAX, field_message, validate_role_name,
+};
 use crate::screens::settings::controls::{self, Confirm};
 use crate::text::{self, Block};
 use crate::theme::{Theme, role_color};
@@ -133,15 +135,7 @@ pub(super) fn custom_panel(
     // whose deletion would take the actor's own `manage_server`.
     if let Some(lock) = delete_locked {
         ui.add_space(16.0);
-        let theme = Theme::of(ui.ctx());
-        let w = ui.available_width();
-        let at = controls::paragraph(ui, lock.note(), text::META, theme.c.muted, w);
-        ui.interact(
-            at,
-            Id::unique(("gelabber-role-lock", role.id)),
-            Sense::hover(),
-        )
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, lock.note()));
+        lock_note(ui, role.id, lock);
     }
     if delete && delete_locked.is_none() {
         controls::ask(
@@ -183,6 +177,80 @@ pub(super) fn custom_panel(
     }
 }
 
+/// Why something on `role`'s panel is off, as a line of its own.
+fn lock_note(ui: &mut Ui, role: Uuid, lock: Lock) {
+    let theme = Theme::of(ui.ctx());
+    let w = ui.available_width();
+    let at = controls::paragraph(ui, lock.note(), text::META, theme.c.muted, w);
+    let id = Id::unique(("gelabber-role-lock", role, lock));
+    crate::widgets::announce(
+        &ui.interact(at, id, Sense::hover()),
+        egui::Role::Label,
+        lock.note(),
+    );
+}
+
+/// GEL-163: "Mitglieder können diese Rolle selbst wählen", open to a role
+/// without permissions, and the description shown where they pick it.
+fn picked_by_members(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    r: &mut Roles,
+    server: Uuid,
+    role: &ServerRole,
+    locked: bool,
+) {
+    // `role` shows its permissions and the option ahead of the server.
+    let on = role.self_assignable;
+    let powerful = !on && !role.permissions.is_empty();
+    if permission_row(
+        ui,
+        (role.id, "self-assignable"),
+        texts::roles_self_assignable_label(),
+        texts::roles_self_assignable_hint(),
+        on,
+        locked || powerful,
+        powerful.then(texts::roles_self_assignable_note),
+    ) {
+        let toggle = (role.id, Toggle::SelfAssignable);
+        write_toggle(app, r, server, toggle, !on, Some(on));
+    }
+    ui.add_space(16.0);
+
+    // Saved like the name: on Enter or when the field is left, if changed.
+    let saved = role.description.as_deref().unwrap_or_default();
+    if r.description.as_ref().is_none_or(|f| f.role != role.id) {
+        r.description = Some(TypedField::new(role.id, saved));
+        r.description_errors = FormErrors::default();
+    }
+    let refused = r.description_errors.field("description").is_some();
+    let field = r.description.as_mut().expect("set above");
+    field.sync(saved, refused);
+    let out = controls::column(ui, ui.available_width(), |ui| {
+        TextField::new(("role-description", role.id), &mut field.text)
+            .label(texts::roles_description_label())
+            .hint(Some(texts::roles_description_hint()))
+            .char_limit(ROLE_DESCRIPTION_MAX)
+            .error(r.description_errors.field("description"))
+            .disabled(locked)
+            .show(ui)
+    });
+    let typed = field.text.trim().to_owned();
+    if out.response.changed() {
+        r.description_errors.clear_field("description");
+    }
+    if !locked && (out.submitted || out.response.lost_focus()) && typed != saved {
+        r.reset_line();
+        let seq = r.next();
+        r.track(app, server, Write::Describe(role.id, seq));
+        let patch = RolePatch {
+            description: Some(typed),
+            ..RolePatch::default()
+        };
+        app.client.update_role(server, role.id, patch, seq);
+    }
+}
+
 /// The custom role's "Einstellungen": name, colour and switches.
 fn settings_tab(
     ui: &mut Ui,
@@ -196,23 +264,12 @@ fn settings_tab(
     let locked = role_lock(actor, role, detail).is_some();
     // The name: saved on Enter or when the field is left, if changed.
     if r.name.as_ref().is_none_or(|f| f.role != role.id) {
-        r.name = Some(NameField {
-            role: role.id,
-            text: role.name.clone(),
-            synced: role.name.clone(),
-        });
+        r.name = Some(TypedField::new(role.id, &role.name));
         r.name_errors = FormErrors::default();
     }
     let refused = r.name_errors.field("name").is_some();
     let field = r.name.as_mut().expect("set above");
-    // A rename elsewhere (or our own coming back) reaches an untouched
-    // field; a refused name stays for its error (`syncRoleName`).
-    if field.synced != role.name && !refused {
-        if field.text == field.synced || field.text.trim() == role.name {
-            field.text = role.name.clone();
-        }
-        field.synced = role.name.clone();
-    }
+    field.sync(&role.name, refused);
     let mut text = field.text.clone();
     let focus = r.focus_name == Some(role.id);
     let id = ("role-name", role.id);
@@ -297,10 +354,7 @@ fn settings_tab(
             Some(before),
         );
     }
-    // A server before v0.29 has neither (remove in v0.30).
-    if super::name_styles(app) {
-        gradient_and_icon(ui, app, r, (actor, server), role, locked);
-    }
+    gradient_and_icon(ui, app, r, (actor, server), role, locked);
     ui.add_space(16.0);
 
     // "In der Mitgliederliste getrennt anzeigen" (GEL-321): `.roles-hoist`,
@@ -340,7 +394,15 @@ fn settings_tab(
         let toggle = (role.id, Toggle::Mentionable);
         write_toggle(app, r, server, toggle, !mentionable, Some(mentionable));
     }
+    // A v0.29 server has neither (remove in v0.31).
+    if super::self_assignable_roles(app) {
+        picked_by_members(ui, app, r, server, role, locked);
+    }
     ui.add_space(16.0);
+    if role.self_assignable && !locked {
+        lock_note(ui, role.id, Lock::SelfAssignable);
+        ui.add_space(16.0);
+    }
 
     // `role` holds the flags ahead of the server already.
     let flags = role.permissions.clone();

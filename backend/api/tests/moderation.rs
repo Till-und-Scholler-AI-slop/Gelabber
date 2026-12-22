@@ -732,7 +732,7 @@ async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
 }
 
 /// Set back when `user` was last active in the server.
-async fn idle_for(pool: &PgPool, server_id: &str, user_id: &str, days: i32) {
+pub async fn idle_for(pool: &PgPool, server_id: &str, user_id: &str, days: i32) {
     sqlx::query(
         "UPDATE server_members SET last_active_at = now() - make_interval(days => $3) \
          WHERE server_id = $1::uuid AND user_id = $2::uuid",
@@ -745,7 +745,7 @@ async fn idle_for(pool: &PgPool, server_id: &str, user_id: &str, days: i32) {
     .unwrap();
 }
 
-async fn prunable(
+pub async fn prunable(
     client: &mut Client,
     server_id: &str,
     days: i32,
@@ -1192,7 +1192,7 @@ fn voice_channel_id(server: &Value) -> String {
         .to_owned()
 }
 
-async fn time_out(
+pub async fn time_out(
     client: &mut Client,
     server_id: &str,
     target: &str,
@@ -1207,7 +1207,7 @@ async fn time_out(
         .await
 }
 
-async fn lift(client: &mut Client, server_id: &str, target: &str) -> common::Response {
+pub async fn lift(client: &mut Client, server_id: &str, target: &str) -> common::Response {
     client
         .send(
             Method::DELETE,

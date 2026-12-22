@@ -186,6 +186,21 @@ export const VOICE_CHAT_FRAGMENT = "chat";
  */
 export const RING_FRAGMENT = "ring";
 
+/** The account's own requests to join (GEL-150); the server's pushes of a
+ * decline name it, too (backend/api/src/push/join_requests.rs). */
+export const OWN_REQUESTS_PATH = "/join-requests";
+
+/**
+ * The fragment of a server's settings that opens its join requests
+ * (GEL-146), a part of the section Verzeichnis, as the server's push spells
+ * it (`deliver` in backend/api/src/push/join_requests.rs).
+ */
+export const JOIN_REQUESTS_FRAGMENT = "server-settings-beitrittsanfragen";
+
+/** The queue of a server's join requests. */
+export const joinRequestsPath = (serverId: string) =>
+  `/s/${encodeURIComponent(serverId)}/settings#${JOIN_REQUESTS_FRAGMENT}`;
+
 /**
  * Where a tap on a message notification leads, as the router spells it. A
  * message of a voice channel's chat leads to the channel's page with the
@@ -206,13 +221,13 @@ export function conversationPath(
 
 /**
  * A notification tap comes back through the service worker as a message.
- * Only an address `conversationPath` could have produced, or a ring's, is
- * navigated to.
+ * Only an address `conversationPath` or `joinRequestsPath` could have
+ * produced, or a ring's, is navigated to.
  */
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?)$/.test(
+    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
       value,
     )
   );

@@ -8,6 +8,7 @@ import { ApiError } from "../api/client.ts";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { discovery } from "../i18n/catalogs/discovery.ts";
 import { inviteCodesIn, ownOrigin } from "../messages/appLinks.ts";
 import { bannedReason } from "../servers/inviteCode.ts";
 import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
@@ -47,6 +48,7 @@ function deadInvite(error: unknown): "banned" | "invalid" | null {
 function InviteCard({ code }: { code: string }) {
   const t = useT(chat);
   const ta = useT(auth);
+  const td = useT(discovery);
   const navigate = useNavigate();
   const preview = useInvitePreview(code);
   const join = useJoinInvite();
@@ -77,7 +79,7 @@ function InviteCard({ code }: { code: string }) {
       </p>
     );
 
-  const { server, member } = preview.data;
+  const { server, member, approval } = preview.data;
   return (
     <div className="lr-invite-card">
       <span
@@ -101,6 +103,23 @@ function InviteCard({ code }: { code: string }) {
       {member ? (
         <Button size="sm" variant="secondary" onClick={() => open(server.id)}>
           {t("inviteCard.open")}
+        </Button>
+      ) : approval ? (
+        // The link's page has the form, or how the request stands (GEL-153).
+        <Button
+          size="sm"
+          variant={approval.request ? "secondary" : "primary"}
+          onClick={() =>
+            void navigate({ to: "/invite/$code", params: { code } })
+          }
+        >
+          {td(
+            approval.request === "pending"
+              ? "actions.requested"
+              : approval.request === "declined"
+                ? "actions.declined"
+                : "actions.request",
+          )}
         </Button>
       ) : (
         <Button

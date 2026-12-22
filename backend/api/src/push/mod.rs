@@ -51,6 +51,7 @@
 //! The words of a push come from `crate::i18n`, in each recipient's locale
 //! (#314).
 
+pub mod join_requests;
 pub mod last_call;
 pub mod reaction;
 pub mod reminder;
@@ -68,6 +69,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -75,7 +77,7 @@ use crate::{
     auth::session::{CurrentSession, CurrentUser},
     config::PushConfig,
     error::{ApiError, FieldErrors},
-    i18n::{self, Locale},
+    i18n::{self, ChannelName, Locale, Starter},
     json::Body,
     messages::{
         Message,
@@ -98,11 +100,13 @@ use webpush::{Receiver, Vapid};
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Kind {
-    /// A message in a server channel, mention or not.
+    /// A message in a server channel, mention or not, and new requests to
+    /// join a server.
     Server,
     /// A direct message, and an operator message.
     Dm,
-    /// A friend or message request, and its acceptance.
+    /// A friend or message request, and its acceptance, and the decline of a
+    /// request to join a server.
     Request,
     /// A Live, a call that began, and a ring into a voice channel.
     Voice,
@@ -814,7 +818,7 @@ async fn deliver(
     let link = navigate(state, &path);
     let link = link.as_str();
     let named = if targets.iter().all(|t| t.hide_content) {
-        String::new()
+        Named::default()
     } else {
         with_names(state, message, server).await?
     };
@@ -1804,7 +1808,7 @@ async fn send(
 enum Place {
     Dm,
     Channel {
-        channel: Option<String>,
+        channel: Option<ChannelName>,
         /// The chat of a voice channel (GEL-211), named "Chat in Lounge" as
         /// the pages and the desktop app do (GEL-511).
         voice: bool,
@@ -1863,8 +1867,15 @@ async fn heading(
     let Some(server) = server else {
         return Ok((Place::Dm, format!("/d/{channel_id}")));
     };
-    let names: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
-        "SELECT c.name, c.kind, s.name FROM servers s
+    #[derive(FromRow)]
+    struct Names {
+        name: Option<String>,
+        starter_key: Option<Starter>,
+        kind: Option<String>,
+        server: String,
+    }
+    let names: Option<Names> = sqlx::query_as(
+        "SELECT c.name, c.starter_key, c.kind, s.name AS server FROM servers s
          LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
          WHERE s.id=$2",
     )
@@ -1873,7 +1884,11 @@ async fn heading(
     .fetch_optional(&state.db)
     .await?;
     let (channel, kind, server_name) = match names {
-        Some((channel, kind, server)) => (channel, kind, Some(server)),
+        Some(row) => {
+            let starter_key = row.starter_key;
+            let channel = row.name.map(|name| ChannelName { name, starter_key });
+            (channel, row.kind, Some(row.server))
+        }
         None => (None, None, None),
     };
     let voice = kind.as_deref() == Some("voice");
@@ -2011,9 +2026,10 @@ fn label(locale: Locale, place: &Place) -> Option<String> {
     else {
         return None;
     };
-    let channel = channel
-        .as_deref()
-        .unwrap_or_else(|| i18n::unnamed_channel(locale));
+    let channel = match channel {
+        Some(channel) => channel.shown(locale),
+        None => i18n::unnamed_channel(locale),
+    };
     let channel = if *voice {
         title_part(&i18n::voice_chat(locale, channel))
     } else {
@@ -2040,17 +2056,49 @@ fn title_part(text: &str) -> String {
     }
 }
 
+/// A message's text as [`with_names`] read it. Only the names of the
+/// channels it links depend on the reader (GEL-115), so those are put in
+/// last.
+#[derive(Default)]
+pub(crate) struct Named {
+    text: String,
+    channels: HashMap<Uuid, ChannelName>,
+}
+
+impl Named {
+    /// As a reader in `locale` sees it.
+    fn shown(&self, locale: Locale) -> String {
+        self.linked(|channel| channel.shown(locale))
+    }
+
+    /// With the channels' names as they are stored, as reports keep it
+    /// (`operator::reports`).
+    pub(crate) fn stored(&self) -> String {
+        self.linked(|channel| &channel.name)
+    }
+
+    fn linked(&self, name: impl Fn(&ChannelName) -> &str) -> String {
+        tokens::replace(&self.text, |token| match token {
+            Token::Channel(id) => self
+                .channels
+                .get(&id)
+                .map(|channel| format!("#{}", name(channel))),
+            _ => None,
+        })
+    }
+}
+
 /// The text with the mentions of people still around, of the server's roles
 /// (GEL-107) and of its channels that every member sees (GEL-338) as names,
-/// and a server's own emoji as `:name:` (GEL-349);
-/// the same for every recipient, so it is read once. Reports keep it too
-/// (`operator::reports`).
+/// and a server's own emoji as `:name:` (GEL-349); read once for every
+/// recipient.
 pub(crate) async fn with_names(
     state: &AppState,
     message: &Message,
     server: Option<Uuid>,
-) -> Result<String, ApiError> {
+) -> Result<Named, ApiError> {
     let mut text = message.content.clone();
+    let mut channels = HashMap::new();
     if let Some(server) = server
         && text.contains("<@&")
     {
@@ -2079,8 +2127,8 @@ pub(crate) async fn with_names(
     if let Some(server) = server
         && text.contains("<#")
     {
-        let channels: HashMap<Uuid, String> = sqlx::query_as(
-            "SELECT c.id, c.name FROM channels c JOIN servers s ON s.id=c.server_id \
+        let rows: Vec<(Uuid, String, Option<Starter>)> = sqlx::query_as(
+            "SELECT c.id, c.name, c.starter_key FROM channels c JOIN servers s ON s.id=c.server_id \
              WHERE s.id=$1 AND NOT c.limited AND s.member_permissions & $2 <> 0 \
                AND strpos(lower($3), '<#' || c.id::text || '>') > 0",
         )
@@ -2088,13 +2136,11 @@ pub(crate) async fn with_names(
         .bind(Permissions::NONE.with(Permission::ViewChannels).bits())
         .bind(&text)
         .fetch_all(&state.db)
-        .await?
-        .into_iter()
-        .collect();
-        text = tokens::replace(&text, |token| match token {
-            Token::Channel(id) => channels.get(&id).map(|name| format!("#{name}")),
-            _ => None,
-        });
+        .await?;
+        channels.extend(
+            rows.into_iter()
+                .map(|(id, name, starter_key)| (id, ChannelName { name, starter_key })),
+        );
     }
     if text.contains("<:") {
         text = tokens::replace(&text, |token| match token {
@@ -2102,16 +2148,16 @@ pub(crate) async fn with_names(
             _ => None,
         });
     }
-    Ok(text)
+    Ok(Named { text, channels })
 }
 
 /// The text ([`with_names`]) cut short; a file, GIF or poll named as such in
 /// the recipient's language.
-fn preview(locale: Locale, message: &Message, named: &str) -> String {
+fn preview(locale: Locale, message: &Message, named: &Named) -> String {
     if message.poll.is_some() {
         return cut(&i18n::poll(locale, &message.content));
     }
-    let text = readable(named, locale);
+    let text = readable(&named.shown(locale), locale);
     if !text.is_empty() {
         cut(&text)
     } else if message.gif.is_some() {
@@ -2285,9 +2331,16 @@ mod tests {
         Texts::of(locale, author, place, false, Some(String::new())).title
     }
 
+    fn channel(name: &str) -> Option<ChannelName> {
+        Some(ChannelName {
+            name: name.into(),
+            starter_key: None,
+        })
+    }
+
     fn runde() -> Place {
         Place::Channel {
-            channel: Some("allgemein".into()),
+            channel: channel("allgemein"),
             voice: false,
             server: Some("Runde".into()),
         }
@@ -2298,7 +2351,7 @@ mod tests {
     #[test]
     fn each_part_of_a_title_is_cut_on_its_own() {
         let place = Place::Channel {
-            channel: Some("ankündigungen-und-termine".into()),
+            channel: channel("ankündigungen-und-termine"),
             voice: false,
             server: Some("Die Wohnzimmer-Runde am Sonntag".into()),
         };
@@ -2319,7 +2372,7 @@ mod tests {
     #[test]
     fn a_voice_chats_message_names_the_chat() {
         let lounge = |server: Option<&str>| Place::Channel {
-            channel: Some("Lounge".into()),
+            channel: channel("Lounge"),
             voice: true,
             server: server.map(Into::into),
         };
@@ -2331,7 +2384,7 @@ mod tests {
             assert_eq!(title(locale, "Ada", &lounge(None)), "Ada · Chat in Lounge");
         }
         let long = Place::Channel {
-            channel: Some("Wohnzimmer-Sofa".into()),
+            channel: channel("Wohnzimmer-Sofa"),
             voice: true,
             server: Some("Runde".into()),
         };

@@ -25,6 +25,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
+use crate::screens::server_settings::transfer;
 use crate::screens::settings::badges;
 use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_stored_avatar;
@@ -50,6 +51,9 @@ pub struct MemberDialog {
     roles: Box<Roles>,
     /// The spoilers of the card's "About me" clicked open.
     revealed: HashSet<usize>,
+    /// "Server übergeben" to the member (GEL-134), in place of the profile
+    /// until it closes.
+    transfer: Option<transfer::Dialog>,
 }
 
 impl MemberDialog {
@@ -62,6 +66,7 @@ impl MemberDialog {
             requested: false,
             roles: Box::default(),
             revealed: HashSet::new(),
+            transfer: None,
         }
     }
 
@@ -103,7 +108,7 @@ fn card_of(
     let profile = s.profiles.get(&(user, server));
     let badges = BadgeFacts {
         created_at: me.map(|m| m.created_at).or(profile.map(|p| p.created_at)),
-        operator: profile.is_some_and(|p| p.operator == Some(true)),
+        operator: profile.is_some_and(|p| p.operator),
         owner,
         deactivated: profile.map_or(known.deactivated, |p| p.deactivated),
     }
@@ -510,33 +515,14 @@ fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
     let width = ui.available_width();
     let left = Block::single(ui, members::profile_roles(), DT, c.muted);
     let room = (width - left.width() - 20.0).max(0.0);
-    // Lines of (chip, width), filled from the left, each set flush right.
-    let mut lines: Vec<Vec<(&(String, RoleColor), f32)>> = vec![Vec::new()];
-    let mut used = 0.0;
-    for chip in chips {
-        let w = roles::chip_width(ui, &chip.0, chip.1).min(room);
-        let line = lines.last_mut().expect("one line");
-        if !line.is_empty() && used + 8.0 + w > room {
-            lines.push(vec![(chip, w)]);
-            used = w;
-        } else {
-            used += if line.is_empty() { w } else { 8.0 + w };
-            lines.last_mut().expect("one line").push((chip, w));
-        }
-    }
-    let h = lines.len() as f32 * 24.0 + (lines.len() - 1) as f32 * 8.0;
+    let lines = roles::chip_lines(ui, chips, room);
+    let h = roles::chip_lines_height(lines.len());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    let id = ui.scope_id();
     for (i, line) in lines.iter().enumerate() {
         let total: f32 = line.iter().map(|(_, w)| w).sum::<f32>() + 8.0 * (line.len() - 1) as f32;
-        let mut x = rect.right() - total;
-        let y = rect.top() + i as f32 * 32.0;
-        for ((name, color), w) in line {
-            let at = Rect::from_min_size(pos2(x, y), Vec2::new(*w, 24.0));
-            roles::chip(ui, at, name, *color);
-            ui.interact(at, ui.scope_id().with(("role-chip", name)), Sense::hover())
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
-            x += w + 8.0;
-        }
+        let min = pos2(rect.right() - total, rect.top() + i as f32 * 32.0);
+        roles::chip_line(ui, id, min, line);
     }
     // The dt sits on the first line's middle.
     let dt = pos2(rect.left(), rect.top() + 12.0 - left.height() / 2.0);
@@ -670,6 +656,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         return false;
     };
     roles::poll(ui, app, &mut d.roles, &detail);
+    if let Some(dialog) = &mut d.transfer {
+        if dialog.show(&ctx, app, &detail) {
+            return true;
+        }
+        d.transfer = None;
+    }
     struct Data {
         server_name: String,
         role: Role,
@@ -678,7 +670,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         roles: Vec<(String, RoleColor)>,
         created: Option<String>,
         friends_since: Option<String>,
-        shared: Shared,
+        shared: Option<Shared>,
         /// "Rollen bearbeiten": `manage_server`, and never for the owner.
         edit_roles: bool,
         person: CardPerson,
@@ -695,6 +687,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         /// The member has a nickname in the server (GEL-91): "Spitznamen
         /// zurücksetzen".
         nickname: bool,
+        /// The owner may hand the server to the member (GEL-134).
+        transfer: bool,
         busy: bool,
         dm: Option<Uuid>,
         /// "Nachricht senden": not where the server would refuse the DM
@@ -723,7 +717,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 server: d.server,
                 server_name: detail.server.name.clone(),
                 channel: c.id,
-                channel_name: c.name.clone(),
+                channel_name: c.name().to_owned(),
                 live: s.is_live(d.server, c.id, m.user_id),
             });
         // Your own account from the session, anyone else's from their
@@ -766,7 +760,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             roles: roles::held(&d.roles, &detail, m),
             created: created.as_ref().map(medium_date),
             friends_since: friends_since(profile),
-            shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
+            shared: profile.map(|p| Shared::of(s, p)),
             edit_roles: m.role != Role::Owner && detail.server.can(Permission::ManageServer),
             person,
             presence: common::presence(s.presence_of(d.server, m.user_id)),
@@ -782,6 +776,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }),
             timed_out: crate::timeout::active(&ctx, m.timeout_until, now).is_some(),
             nickname: m.nickname.is_some(),
+            transfer: detail.server.role == Role::Owner && transfer::can_receive(&detail, m),
             busy: ["kick", "ban", "timeout", "lift_timeout", "nickname_reset"]
                 .iter()
                 .any(|kind| {
@@ -889,7 +884,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     volume::control(ui, app.call, d.member);
                 });
             }
-            picked = data.shared.show(ui, app.images);
+            picked = data
+                .shared
+                .as_ref()
+                .and_then(|shared| shared.show(ui, app.images));
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {
                     Some(lr_primary(ui, None, members::profile_edit(), false))
@@ -952,6 +950,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     busy: data.busy,
                     timed_out: data.timed_out,
                     nickname: data.nickname,
+                    transfer: data.transfer,
                 };
                 direct = moderation(ui, d, &data.name, offers, &mut ask);
             }
@@ -964,6 +963,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     match direct {
         Some(Direct::LiftTimeout) => app.client.lift_timeout(d.server, d.member),
         Some(Direct::ResetNickname) => app.client.reset_server_nickname(d.server, d.member),
+        Some(Direct::Transfer) => d.transfer = Some(transfer::Dialog::to(d.member)),
         None => {}
     }
     if let Some((channel, member)) = search_in.zip(member)
@@ -996,19 +996,24 @@ struct Offers {
     /// They have a nickname in the server (GEL-91): "Spitznamen
     /// zurücksetzen".
     nickname: bool,
+    /// The server can go to them (GEL-134): "Besitz übertragen".
+    transfer: bool,
 }
 
-/// A moderation done at once, without a question.
+/// What the moderation leaves to [`member_dialog`]: done at once, or with
+/// a dialog of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Direct {
     LiftTimeout,
     ResetNickname,
+    Transfer,
 }
 
 /// `.member-moderation`: a hairline, the caps summary with its chevron,
 /// then the small buttons when open: "Auszeit …" (GEL-113), while one runs
 /// "Auszeit aufheben", "Spitznamen zurücksetzen" for a nickname (GEL-91),
-/// kick and ban. What was done at once.
+/// "Besitz übertragen" for the owner (GEL-134), kick and ban. The one
+/// clicked that asks nothing here.
 fn moderation(
     ui: &mut Ui,
     d: &mut MemberDialog,
@@ -1020,6 +1025,7 @@ fn moderation(
         busy,
         timed_out,
         nickname,
+        transfer,
     } = offers;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1069,6 +1075,7 @@ fn moderation(
         let give = ui.add(small(members::moderation_timeout()));
         let lift = timed_out.then(|| ui.add(small(members::moderation_timeout_lift())));
         let reset = nickname.then(|| ui.add(small(members::moderation_nickname_reset())));
+        let hand_on = transfer.then(|| ui.add(small(members::moderation_transfer())));
         let kick = ui.add(
             Button::new(members::moderation_kick())
                 .variant(ButtonVariant::DangerOutline)
@@ -1094,6 +1101,8 @@ fn moderation(
             Some(Direct::LiftTimeout)
         } else if reset.is_some_and(|b| b.clicked()) {
             Some(Direct::ResetNickname)
+        } else if hand_on.is_some_and(|b| b.clicked()) {
+            Some(Direct::Transfer)
         } else {
             None
         }
@@ -1140,7 +1149,7 @@ struct UserBody {
     place: Option<PersonCall>,
     created: Option<String>,
     friends_since: Option<String>,
-    shared: Shared,
+    shared: Option<Shared>,
     own: bool,
     /// The profile did not load: the card has what is known.
     failed: bool,
@@ -1200,7 +1209,7 @@ impl UserBody {
             person: card_of(s, user, None, known, false, now),
             created: profile.map(|p| medium_date(&p.created_at)),
             friends_since: friends_since(profile),
-            shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
+            shared: profile.map(|p| Shared::of(s, p)),
             presence: common::presence(status),
             place: s.person_call(user),
             own: s.me().is_some_and(|me| me.id == user),
@@ -1263,7 +1272,10 @@ fn user_body(
     if let Some(place) = &body.place {
         pressed.taken = place_row(ui, app, user, place, true, first);
     }
-    pressed.picked = body.shared.show(ui, app.images);
+    pressed.picked = body
+        .shared
+        .as_ref()
+        .and_then(|shared| shared.show(ui, app.images));
     actions(ui, 36.0, |ui| {
         // My own card has nothing to do to myself.
         if !body.own {
@@ -1465,7 +1477,9 @@ mod tests {
                     "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
                     "status_text": null, "accent_color": null, "banner_color": null,
                     "banner_url": null, "avatar_decoration": null,
-                    "can_message": true, "can_friend": true
+                    "can_message": true, "can_friend": true, "operator": false,
+                    "mutual_servers": {"items": [], "more": 0},
+                    "mutual_friends": {"items": [], "more": 0}
                 }))),
                 ("PUT", p) if p == format!("/servers/{HOME}/members/{JONAS}/roles") => {
                     log.lock().push((path.into(), body.into()));
@@ -1563,6 +1577,43 @@ mod tests {
         );
     }
 
+    /// GEL-134: the owner hands the server on from the member's profile:
+    /// the dialog names them, and closed it gives way to the profile again.
+    #[test]
+    fn the_owner_starts_a_transfer_from_a_members_profile() {
+        use crate::app::testkit::{click_role, wait_for_label};
+        let _config = TempConfig::new("member-profile-transfer");
+        let base = jonas_route(false, Log::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            let mut reply = base(method, path, body)?;
+            if path == format!("/servers/{HOME}") {
+                reply.body["role"] = json!("owner");
+                reply.body["permissions"]
+                    .as_array_mut()?
+                    .push(json!("moderate_members"));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        // The moderation lies at the end of the card: all of it in the window.
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        click_role(&mut harness, Role::Button, "Moderation");
+        click_role(&mut harness, Role::Button, "Besitz übertragen");
+        wait_for_label(&mut harness, "Jonas @jonas");
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Button, "Übergeben")
+                .accesskit_node()
+                .is_disabled()
+        );
+        click_role(&mut harness, Role::Button, "Abbrechen");
+        wait_for_label(&mut harness, "Besitz übertragen");
+        assert!(!api.saw(&format!("POST /servers/{HOME}/transfer")));
+    }
+
     thread_local! {
         static COPIED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     }
@@ -1634,19 +1685,16 @@ mod tests {
 
     /// GEL-106: the operator, the server's owner and the account's age, in
     /// this order; the owner only in the profile opened from the server.
-    /// A v0.28 server does not name operators (remove in v0.30).
     #[test]
     fn the_card_shows_the_badges_of_its_person() {
-        for operator in [Some(true), Some(false), None] {
+        for operator in [true, false] {
             let _config = TempConfig::new("member-profile-badges");
             let base = jonas_route(false, Log::default());
             let api = FakeApi::start(true, move |method, path, body| {
                 let mut reply = base(method, path, body)?;
                 if path == format!("/users/{JONAS}") {
                     reply.body["created_at"] = "2020-03-04T12:00:00Z".into();
-                    if let Some(operator) = operator {
-                        reply.body["operator"] = operator.into();
-                    }
+                    reply.body["operator"] = operator.into();
                 }
                 if path == format!("/servers/{HOME}") {
                     for member in reply.body["members"].as_array_mut()? {
@@ -1661,7 +1709,7 @@ mod tests {
             wait_until_idle(&mut harness);
             super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
             let shown = |rest: &[&str]| -> Vec<String> {
-                let operator = (operator == Some(true)).then_some("Betreiber");
+                let operator = operator.then_some("Betreiber");
                 let all = operator.into_iter().chain(rest.iter().copied());
                 all.map(str::to_owned).collect()
             };
@@ -1911,15 +1959,16 @@ mod tests {
         }
     }
 
-    /// A v0.28 server sends none of it (remove in v0.30).
+    /// GEL-102: since when they are friends, and the servers and friends
+    /// both have; nothing of it without any.
     #[test]
     fn a_members_profile_shows_what_both_share() {
-        for sent in [true, false] {
+        for shares in [true, false] {
             let _config = TempConfig::new("member-profile-shared");
             let base = jonas_route(false, Log::default());
             let api = FakeApi::start(true, move |method, path, body| {
                 let mut reply = base(method, path, body)?;
-                if sent && path == format!("/users/{JONAS}") {
+                if shares && path == format!("/users/{JONAS}") {
                     reply.body["friends_since"] = "2026-11-05T12:00:00Z".into();
                     reply.body["mutual_servers"] = json!({"items": [{"id": HOME, "name": "Unsere WG", "icon_url": null}], "more": 0});
                     reply.body["mutual_friends"] = json!({"items": [
@@ -1939,7 +1988,7 @@ mod tests {
             wait_until_idle(&mut harness);
             assert_eq!(
                 dd_of(&harness, "Befreundet seit"),
-                sent.then(|| date("2026-11-05T12:00:00Z"))
+                shares.then(|| date("2026-11-05T12:00:00Z"))
             );
             for (role, label) in [
                 (Role::Heading, "Gemeinsame Server"),
@@ -1949,7 +1998,7 @@ mod tests {
                 (Role::Label, "und 3 weitere"),
             ] {
                 let shown = harness.query_by_role_and_label(role, label).is_some();
-                assert_eq!(shown, sent, "{label}");
+                assert_eq!(shown, shares, "{label}");
             }
         }
     }

@@ -68,7 +68,7 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
   });
 
   // GEL-330: the server marks an animated upload by a version-8 UUID as its
-  // file name, so its address keeps the shape v0.28 clients accept.
+  // file name, so its address keeps the shape of every upload.
   it("an animated upload is an upload whose animation has its own address", () => {
     const animated = `/api/avatars/${ID}/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d`;
     expect(isUploadedAvatar(animated)).toBe(true);
@@ -130,7 +130,7 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
     ).toEqual({ card_frame: "" });
   });
 
-  it("sends the card's tint only when it is switched, also from a v0.28 server", () => {
+  it("sends the card's tint only when it is switched", () => {
     expect(
       profileCardPatch({ ...cardFormOf({}), card_tinted: true }, {}),
     ).toEqual({ card_tinted: true });

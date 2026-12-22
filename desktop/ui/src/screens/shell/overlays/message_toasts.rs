@@ -131,7 +131,8 @@ impl Toast {
     /// A request's card has a row of buttons under its text.
     fn height(&self) -> f32 {
         match self.source {
-            Source::Request(_) | Source::Ring(_) => HEIGHT + ACTIONS,
+            Source::Request(_) | Source::JoinRequests | Source::Ring(_) => HEIGHT + ACTIONS,
+            Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
             _ => HEIGHT,
         }
     }
@@ -139,7 +140,10 @@ impl Toast {
     /// Its text is a sentence that names the person itself, over a row of
     /// buttons.
     fn asks(&self) -> bool {
-        matches!(self.source, Source::Request(_) | Source::Ring(_))
+        matches!(
+            self.source,
+            Source::Request(_) | Source::JoinRequests | Source::JoinDeclined | Source::Ring(_)
+        )
     }
 
     /// What a burst stacks on: [`Source::key`].
@@ -164,6 +168,12 @@ pub struct MessageToasts {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last notice of new requests to join
+    /// (`State::join_requests_arrived`) handled.
+    join_request_seen: u64,
+    /// The last decline of an own request (`State::joins_declined`)
+    /// handled.
+    decline_seen: u64,
 }
 
 /// What a toast announces.
@@ -177,6 +187,11 @@ enum Source {
     Operator,
     Live(LiveToast),
     Request(RequestToast),
+    /// New requests to join the server (GEL-146): a click opens their queue.
+    JoinRequests,
+    /// The account's own request to join was declined (GEL-150): a click
+    /// opens its requests.
+    JoinDeclined,
     AtMessage(AtMessage),
     /// Someone rings the account into a voice channel (GEL-202): the card
     /// stays until the ring is answered or over.
@@ -471,7 +486,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 }
             }
             Notice::Joined { text, .. } => {
-                crate::screens::discover::joined(ctx);
+                crate::screens::discover::requests_changed(ctx);
                 app.toasts.notify(text)
             }
         }
@@ -500,10 +515,12 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Taken while quiet too, so they do not all come once it ends.
-    let (reactions, reminders) = app.client.with_state(|s| {
+    let (reactions, reminders, join_requests, declines) = app.client.with_state(|s| {
         (
             s.reactions_arrived.since(&mut toasts.reaction_seen),
             s.reminders_arrived.since(&mut toasts.reminder_seen),
+            s.join_requests_arrived.since(&mut toasts.join_request_seen),
+            s.joins_declined.since(&mut toasts.decline_seen),
         )
     });
     let device = crate::platform::notify::rules::LiveDevice {
@@ -522,11 +539,79 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             toasts.push(incoming, now);
         }
     }
+    for (server, new) in join_requests {
+        let open = *app.nav.route() == Route::ServerSettings(server);
+        if !quiet
+            && !open
+            && device.toasts
+            && let Some(incoming) = join_request_toast(app, server, &new)
+        {
+            toasts.push(incoming, now);
+        }
+    }
+    if !declines.is_empty() {
+        crate::screens::discover::requests_changed(ctx);
+    }
+    for decline in declines {
+        if !quiet && device.toasts && *app.nav.route() != Route::OwnRequests {
+            toasts.push(decline_toast(decline), now);
+        }
+    }
     // Meant for this person alone: whatever the toasts' switch says, and on
     // "Nicht stören" too (GEL-202).
     let at = Instant::now();
     let rings = app.client.with_state(|s| s.open_rings(at));
     toasts.follow_rings(rings, now, at);
+}
+
+/// New requests to join a server (GEL-146) as a popup under its name: who
+/// asked, or how many are new.
+fn join_request_toast(
+    app: &AppCtx,
+    server: Uuid,
+    new: &gelabber_client::JoinRequestNotice,
+) -> Option<Incoming> {
+    use crate::platform::notify::rules;
+    let at = app.client.http().server_now();
+    app.client.with_state(|s| {
+        let name = s.server(server)?.name.clone();
+        rules::join_notice_wanted(s, server, at).then(|| Incoming {
+            channel: server,
+            server,
+            dm: false,
+            voice_chat: false,
+            author: new.u.as_ref().map_or(&name, |u| &u.name).clone(),
+            label: name,
+            avatar: new.u.as_ref().and_then(|u| u.avatar_url.clone()),
+            person: new.u.as_ref().map(|u| u.id),
+            mentioned: false,
+            preview: rules::join_notice_text(new),
+            source: Source::JoinRequests,
+        })
+    })
+}
+
+/// The decline of the account's own request to join (GEL-150) as a popup
+/// under the server's name, with when it may ask again.
+fn decline_toast(decline: gelabber_client::JoinDecline) -> Incoming {
+    use crate::platform::notify::rules;
+    let retry = rules::decline_retry(&decline);
+    Incoming {
+        channel: decline.server,
+        server: decline.server,
+        dm: false,
+        voice_chat: false,
+        label: decline.name.clone(),
+        author: decline.name,
+        avatar: decline.icon_url,
+        person: Some(decline.server),
+        mentioned: false,
+        preview: format!(
+            "{}. {retry}",
+            gelabber_i18n::discovery::decline_notice_title()
+        ),
+        source: Source::JoinDeclined,
+    }
 }
 
 /// A reaction to the account's message (GEL-231) as a popup: under where
@@ -620,7 +705,7 @@ fn place(app: &AppCtx, server: Option<Uuid>, channel: Uuid) -> (String, bool) {
             let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
             let place = found.map_or_else(
                 || chat::toast_channel().to_owned(),
-                |c| channel_label(&c.name, voice_chat),
+                |c| channel_label(c.name(), voice_chat),
             );
             (
                 with_server(&place, detail.map(|d| d.server.name.as_str())),
@@ -809,14 +894,14 @@ fn live_toasts(
                 dm: false,
                 voice_chat: false,
                 label: detail.server.name.clone(),
-                preview: crate::platform::notify::rules::live_text(&author, &voice.name),
+                preview: crate::platform::notify::rules::live_text(&author, voice.name()),
                 author,
                 avatar: shown.and_then(|p| p.avatar_url).map(str::to_owned),
                 person: Some(start.user),
                 mentioned: false,
                 source: Source::Live(LiveToast {
                     user: start.user,
-                    voice: voice.name.clone(),
+                    voice: voice.name().to_owned(),
                     account: member.map_or_else(|| shell::someone().to_owned(), |m| m.name.clone()),
                 }),
             })
@@ -900,7 +985,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                 voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
                 let place = found.map_or_else(
                     || chat::toast_channel().to_owned(),
-                    |c| channel_label(&c.name, voice_chat),
+                    |c| channel_label(c.name(), voice_chat),
                 );
                 let label = with_server(&place, detail.map(|d| d.server.name.as_str()));
                 let names = detail.map(mentions::server_names).unwrap_or_default();
@@ -1097,11 +1182,14 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let ring = matches!(toast.source, Source::Ring(_));
                 let sense = if ring { Sense::hover() } else { Sense::click() };
                 let card = ui.interact(rect, Id::unique(("message-toast", toast.id)), sense);
+                // A request's card has buttons: with "Annehmen" where it
+                // can be answered from here.
                 let request = match toast.source {
-                    Source::Request(request) => Some(request),
+                    Source::Request(request) => Some(request.event == RequestEvent::Incoming),
+                    Source::JoinRequests | Source::JoinDeclined => Some(false),
                     _ => None,
                 };
-                // Each request is one: no count.
+                // Each request is one, or its sentence counts: no count.
                 let where_ = if toast.countdown.count > 1 && request.is_none() {
                     chat::toast_new_count(&toast.label, u64::from(toast.countdown.count))
                 } else {
@@ -1117,7 +1205,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                         egui::WidgetInfo::labeled(
                             egui::Role::Button,
                             true,
-                            if matches!(toast.source, Source::Live(_) | Source::Request(_)) {
+                            if request.is_some() || matches!(toast.source, Source::Live(_)) {
                                 shell::toast_open_live_label(&where_, &toast.preview)
                             } else if toast.mentioned {
                                 shell::toast_open_mentioned_label(
@@ -1212,7 +1300,9 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     line(ui, &live_after_tag(&live.voice), text::BODY, c.muted, rest)
                         .paint(painter, pos2(x, ty));
                 } else if toast.asks() {
-                    sentence(ui, &toast.preview, c.text, max).paint(painter, pos2(left, ty));
+                    let declined = matches!(toast.source, Source::JoinDeclined);
+                    let rows = if declined { 3 } else { 2 };
+                    sentence(ui, &toast.preview, c.text, max, rows).paint(painter, pos2(left, ty));
                 } else {
                     line(ui, &toast.preview, text::BODY, c.muted, max)
                         .paint(painter, pos2(left, ty));
@@ -1222,7 +1312,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     watch_clicked = ui.put(r, Button::new(label).small()).clicked();
                 }
                 let (accept_clicked, view_clicked) = match request {
-                    Some(request) => request_actions(ui, rect, request, &toast.preview),
+                    Some(answer) => request_actions(ui, rect, answer, &toast.preview),
                     None => (false, false),
                 };
                 if ring {
@@ -1298,6 +1388,13 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     request.event,
                     request.kind,
                 ));
+        } else if matches!(t.source, Source::JoinRequests) {
+            app.nav
+                .navigate(&crate::platform::notify::rules::join_requests_path(
+                    t.server,
+                ));
+        } else if matches!(t.source, Source::JoinDeclined) {
+            app.nav.navigate(&Route::OwnRequests.path());
         } else if matches!(t.source, Source::Operator) {
             app.nav.navigate(&Route::OperatorMessages.path());
         } else if t.dm {
@@ -1322,23 +1419,23 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     }
 }
 
-/// A request's sentence: up to two lines, where a message's name and
+/// A request's sentence: up to `rows` lines, where a message's name and
 /// preview stand, cut with `…` after that.
-fn sentence(ui: &Ui, text: &str, color: egui::Color32, max_width: f32) -> Block {
+fn sentence(ui: &Ui, text: &str, color: egui::Color32, max_width: f32, rows: usize) -> Block {
     let mut job = text::job(text, text::BODY, color, None);
     job.wrap = egui::text::TextWrapping {
         max_width: max_width.max(1.0),
-        max_rows: 2,
+        max_rows: rows,
         break_anywhere: false,
         overflow_character: Some('…'),
     };
     Block::new(ui, job, text::BODY)
 }
 
-/// A request card's buttons: "Ansehen", and for one that waits for the
-/// account's answer "Annehmen". Returns which was clicked.
-fn request_actions(ui: &mut Ui, rect: Rect, request: RequestToast, text: &str) -> (bool, bool) {
-    let accept = (request.event == RequestEvent::Incoming).then(|| {
+/// A request card's buttons: "Ansehen", and "Annehmen" for one to `answer`
+/// from here. Returns which was clicked.
+fn request_actions(ui: &mut Ui, rect: Rect, answer: bool, text: &str) -> (bool, bool) {
+    let accept = answer.then(|| {
         Button::new(gelabber_i18n::friends::action_accept())
             .small()
             .primary()
@@ -1761,6 +1858,25 @@ mod tests {
             );
             click_role(&mut h, Role::Button, "Ansehen");
             wait_for_path(&mut h, &format!("/d/{DM}"));
+        }
+
+        /// GEL-146: a new request to join pops up with who asked, once for
+        /// each notice; "Ansehen" leads to the queue. A frame that only
+        /// counts says nothing.
+        #[test]
+        fn a_new_request_to_join_opens_the_queue() {
+            let (_config, api, mut h) = start("toast-join-request");
+            api.gateway.push(json!({"op": "jq", "s": HOME, "n": 1}));
+            api.gateway.push(json!({
+                "op": "jq", "s": HOME, "n": 2, "w": {"n": 1, "u": jonas()}
+            }));
+            wait_for(&mut h, "the popup", |h| !actions(h).is_empty());
+            assert_eq!(
+                actions(&h),
+                [("Ansehen".to_owned(), "Jonas möchte beitreten".to_owned())]
+            );
+            click_role(&mut h, Role::Button, "Ansehen");
+            wait_for_path(&mut h, &format!("/s/{HOME}/settings"));
         }
     }
 

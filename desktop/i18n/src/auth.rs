@@ -25,6 +25,9 @@ crate::strings! {
     error_not_found = "Das gibt es nicht (mehr)." | "That doesn’t exist (any more).";
     error_invite_invalid = "Diese Einladung ist abgelaufen oder aufgebraucht."
         | "This invite has expired or been used up.";
+    /// Whatever the reason: the server tells none (GEL-142).
+    error_template_invalid = "Dieser Vorlagenlink funktioniert nicht."
+        | "This template link does not work.";
     error_banned = "Du bist auf diesem Server gesperrt." | "You are banned from this server.";
     error_rate_limited = "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen."
         | "Too many requests. Please wait a moment and try again.";
@@ -116,6 +119,9 @@ crate::strings! {
         | "This code does not exist or has expired.";
     field_error_stale = "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu."
         | "Your image was changed somewhere else in the meantime. Reload the page.";
+    /// Rules of a round the owner has replaced since (GEL-160).
+    field_error_rules_outdated = "Die Regeln gelten neu. Lies und akzeptiere sie noch einmal."
+        | "The rules apply anew. Read and accept them once more.";
     field_error_exclusive = "Ein GIF wird ohne Dateien gesendet." | "A GIF is sent without files.";
     field_error_unavailable = "GIFs sind auf diesem Server nicht eingerichtet."
         | "GIFs aren’t set up on this server.";
@@ -143,6 +149,11 @@ crate::strings! {
         | "Names ending in “(Operator)” are reserved for the operators.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
+    /// A server saved as a template link (GEL-142).
+    field_error_template_too_many = "Der Server hat zu viele Kanäle und Kategorien für eine Vorlage, höchstens 500 gehen."
+        | "The server has too many channels and categories for a template, 500 is the most.";
+    field_error_template_invalid = "Dieser Server lässt sich nicht als Vorlage speichern."
+        | "This server can’t be saved as a template.";
     field_error_reaction_limit = "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben."
         | "A message can have at most 20 different reactions.";
     field_error_role_ids_invalid = "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."
@@ -264,6 +275,18 @@ crate::strings! {
 
     // /invite/{code}
     invite_load_failed = "Einladung konnte nicht geladen werden" | "The invite couldn’t be loaded";
+    /// Without a session (GEL-123).
+    invite_create_account = "Konto anlegen und beitreten" | "Create account to join";
+    invite_create_account_to_request = "Konto anlegen und Beitritt anfragen"
+        | "Create account to request to join";
+    /// Where a link leads to a request to join (GEL-153).
+    invite_needs_approval = "Neue Mitglieder brauchen eine Freigabe. Frag deshalb an, ob du beitreten darfst."
+        | "New members need approval, so ask whether you may join.";
+    invite_requested = "Deine Anfrage wartet auf eine Antwort."
+        | "Your request is waiting for an answer.";
+    invite_sign_in = "Anmelden" | "Sign in";
+    invite_dead_signed_out = "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht."
+        | "This invite link is wrong, expired or used up.";
     invite_to_servers = "Zu deinen Servern" | "Go to your servers";
     invite_to_server = "Zum Server" | "Go to server";
     invite_join = "Beitreten" | "Join";

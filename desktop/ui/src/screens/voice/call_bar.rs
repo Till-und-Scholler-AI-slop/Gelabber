@@ -116,7 +116,7 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall
     let max = (end - 6.0 - x).max(10.0);
     let name = app
         .client
-        .with_state(|s| s.channel(channel).map(|ch| ch.name.clone()))
+        .with_state(|s| s.channel(channel).map(|ch| ch.name().to_owned()))
         .unwrap_or_default();
     let strong = line(
         ui,
@@ -283,7 +283,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     // server (GEL-110) leaves the call as it is.
     let (channel_name, server_name, can_live) = app.client.with_state(|s| {
         (
-            s.channel(channel).map(|c| c.name.clone()),
+            s.channel(channel).map(|c| c.name().to_owned()),
             s.raw_server(server).map(|v| v.name.clone()),
             s.raw_server(server)
                 .is_none_or(|v| v.can(gelabber_client::Permission::GoLive)),

@@ -44,7 +44,7 @@ import {
 } from "../messages/emojiUsage.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
-import type { Message } from "../messages/types.ts";
+import { replyTo, type Message } from "../messages/types.ts";
 import {
   resetPendingMessages,
   saveAttempt,
@@ -60,7 +60,10 @@ import {
   BanAuthor,
   ConversationPath,
   FlagsToModerators,
+  OpenProfile,
 } from "./messagePaneContext.ts";
+import { PanePersonPlace } from "../people/panePlace.ts";
+import { ServerPeople } from "../people/shownPerson.ts";
 import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import { MessageRow } from "./MessageRow.tsx";
@@ -165,6 +168,63 @@ async function renderRow(shown: Message = message, props: RowProps = {}) {
   const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
   return { screen, more, menu, onDelete, onEdit };
 }
+
+// GEL-138: the server says who joined, in the place of a message by them.
+describe("the line that someone joined", () => {
+  const line: Message = {
+    ...message,
+    author: { id: "u2", name: "Bob", avatar_url: null },
+    content: "Bob",
+    system: { kind: "member_joined", params: {} },
+  };
+
+  it("names them as the reader sees them and opens their profile", async () => {
+    const openProfile = vi.fn();
+    const looks = new Map([
+      ["u2", { nickname: "Bobby", server_avatar_url: null }],
+    ]);
+    const screen = await render(
+      <OpenProfile.Provider value={openProfile}>
+        <PanePersonPlace.Provider
+          value={{ surface: "server-channel", server: null, mentionIn: null }}
+        >
+          <ServerPeople.Provider value={looks}>
+            {rowElement(line, () => {}, { mine: false })}
+          </ServerPeople.Provider>
+        </PanePersonPlace.Provider>
+      </OpenProfile.Provider>,
+    );
+    const row = screen.getByRole("article", {
+      name: /^Bobby ist dem Server beigetreten\./,
+    });
+    await expect.element(row).toBeVisible();
+    expect(row.element().querySelector(".gel-avatar")).not.toBeNull();
+    await userEvent.click(row.getByRole("button", { name: "Bobby" }));
+    expect(openProfile).toHaveBeenCalledExactlyOnceWith("u2", {
+      name: "Bob",
+      avatar_url: null,
+    });
+  });
+
+  it("takes reactions and answers, but no edit", async () => {
+    const { more } = await renderRow({ ...line, author: message.author });
+    await userEvent.click(more);
+    const entry = (name: string) => page.getByRole("menuitem", { name });
+    await expect.element(entry("Mit 👍 reagieren")).toBeVisible();
+    await expect.element(entry("Antworten")).toBeVisible();
+    expect(entry("Bearbeiten").query()).toBeNull();
+  });
+
+  it("is quoted as what it says in an answer", async () => {
+    const answer = await renderRow({
+      ...message,
+      reply: replyTo(line),
+    });
+    await expect
+      .element(answer.screen.getByRole("button", { name: /^Antwort auf Bob/ }))
+      .toHaveTextContent("Bobist dem Server beigetreten");
+  });
+});
 
 describe("message menu", () => {
   it("opens at „Weitere Aktionen“ with focus inside, moves by arrow keys, and Esc hands focus back", async () => {

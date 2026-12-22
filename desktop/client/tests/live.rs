@@ -207,13 +207,16 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     // A scratch server with Jonas in it.
     let http = lena.http().clone();
     let detail = lena
-        .block_on(async move { http.create_server("Native-Kern-Test").await })
+        .block_on(async move { http.create_server("Native-Kern-Test", None).await })
         .unwrap();
     let scratch = Scratch {
         client: lena.clone(),
         server: detail.server.id,
     };
     let server = scratch.server;
+    // The line that Jonas joined, before the messages; a v0.29 server
+    // writes none (remove in v0.31).
+    let lines = usize::from(detail.server.system_channel_id.is_some());
     let text = detail
         .channels
         .iter()
@@ -228,7 +231,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         .id;
     let http = lena.http().clone();
     let invite = lena
-        .block_on(async move { http.create_invite(server, None, Some(1)).await })
+        .block_on(async move { http.create_invite(server, None, Some(1), &[]).await })
         .unwrap();
     jonas.join_invite(&invite.code);
     wait(&jonas, "joined", |s| s.server(server).is_some());
@@ -293,9 +296,14 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     });
     wait(&jonas, "pending confirmed", |s| {
         s.messages(text)
-            .is_some_and(|h| h.pending.is_empty() && h.messages.len() == 1)
+            .is_some_and(|h| h.pending.is_empty() && h.messages.len() == 1 + lines)
     });
-    let message = jonas.with_state(|s| s.messages(text).unwrap().messages[0].clone());
+    let messages = jonas.with_state(|s| s.messages(text).unwrap().messages.clone());
+    let (joined, message) = (&messages[..lines], messages[lines].clone());
+    for line in joined {
+        assert!(line.system.as_ref().is_some_and(|s| s.member_joined()));
+        assert_eq!(line.author.id, jonas_id);
+    }
     assert_eq!(message.author.id, jonas_id);
     assert!(message.nonce.is_some());
 
@@ -341,7 +349,10 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         s.find_message(message.id).is_none()
     });
     lena.with_state(|s| {
-        let reply = s.messages(text).unwrap().messages[0].reply.clone().unwrap();
+        let reply = s.messages(text).unwrap().messages[lines]
+            .reply
+            .clone()
+            .unwrap();
         assert!(reply.deleted);
     });
 
@@ -423,7 +434,7 @@ fn scratch_server(client: &Client, name: &str) -> (Scratch, Uuid) {
     let http = client.http().clone();
     let name = name.to_owned();
     let detail = client
-        .block_on(async move { http.create_server(&name).await })
+        .block_on(async move { http.create_server(&name, None).await })
         .unwrap();
     let text = detail
         .channels

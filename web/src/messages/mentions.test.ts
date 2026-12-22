@@ -440,6 +440,8 @@ describe("role mentions (GEL-107)", () => {
             server_id: "s1",
             name: "Moderation",
             color: "green",
+            color2: null,
+            icon: null,
             permissions: [],
             position: 0,
             hoist: false,

@@ -38,6 +38,7 @@ export function Picker<T>({
   onPick,
   empty,
   busy = false,
+  autoFocus,
 }: {
   label: string;
   placeholder: string;
@@ -49,6 +50,8 @@ export function Picker<T>({
   empty: ReactNode;
   /** A pick is on its way: picking again waits. */
   busy?: boolean;
+  /** Takes the focus as it appears in a dialog already open. */
+  autoFocus?: boolean;
 }) {
   const t = useT(shell);
   const id = useId();
@@ -79,6 +82,7 @@ export function Picker<T>({
       <Input
         id={`${id}-field`}
         type="search"
+        autoFocus={autoFocus}
         role="combobox"
         aria-expanded={options.length > 0}
         aria-controls={listId}

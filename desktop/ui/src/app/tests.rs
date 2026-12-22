@@ -104,6 +104,61 @@ fn navigation() {
     assert!(!nav.forward());
 }
 
+/// GEL-134: unsaved forms hold every way off their page until the user
+/// agrees; a move within the page and the app's own moves they do not.
+#[test]
+fn unsaved_forms_hold_the_way_off_their_page() {
+    let settings = format!("/s/{PLACE}/settings");
+    let mut nav = Nav::new("/d");
+    nav.navigate(&settings);
+    let at = |nav: &Nav| nav.location().path.clone();
+    let keep = |nav: &mut Nav| {
+        nav.set_unsaved(true);
+        nav.settle_unsaved();
+    };
+    keep(&mut nav);
+    nav.navigate(&format!("{settings}#server-settings-rollen"));
+    assert!(!nav.leaving());
+    nav.navigate("/discover");
+    assert!(nav.leaving());
+    assert_eq!(at(&nav), settings);
+    nav.stay();
+    assert!(!nav.leaving());
+    // Back over the section's own entry stays on the page.
+    assert!(nav.back());
+    assert_eq!((nav.leaving(), at(&nav)), (false, settings.clone()));
+    assert!(nav.back());
+    assert_eq!((nav.leaving(), at(&nav)), (true, settings.clone()));
+    nav.leave();
+    assert_eq!(at(&nav), "/d");
+    assert!(!nav.unsaved());
+
+    // A role's preview starts only once the user agrees, too.
+    nav.navigate(&settings);
+    keep(&mut nav);
+    let server = Uuid::parse_str(PLACE).expect("id");
+    assert!(nav.holds_preview(server, None));
+    assert_eq!(nav.leave(), Then::Preview { server, role: None });
+    assert!(!nav.holds_preview(server, None));
+
+    // The server was deleted, or the user signed out.
+    nav.navigate(&settings);
+    keep(&mut nav);
+    nav.replace("/");
+    assert_eq!((at(&nav).as_str(), nav.unsaved()), ("/", false));
+    nav.navigate(&settings);
+    keep(&mut nav);
+    nav.navigate("/login");
+    assert_eq!(nav.route(), &Route::Login);
+
+    // The page went without a word: nothing is held any more.
+    nav.navigate(&settings);
+    keep(&mut nav);
+    nav.settle_unsaved();
+    nav.navigate("/d");
+    assert_eq!(at(&nav), "/d");
+}
+
 const PLACE: &str = "00000000-0000-0000-0000-0000000000a1";
 const ROOM: &str = "00000000-0000-0000-0000-0000000000b1";
 
@@ -910,6 +965,69 @@ fn a_server_that_refuses_this_version_asks_for_an_update() {
     });
 }
 
+/// The server settings with an unsaved name, from a server that refuses this
+/// version once `refuses` is set.
+fn unsaved_settings(
+    refuses: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    testkit::FakeApi,
+    egui_kittest::Harness<'static, crate::Launcher>,
+) {
+    use testkit::{FakeApi, HOME, Reply, launcher, wait_for_label, wait_until_idle, workspace};
+    let api = FakeApi::start(true, move |method, path, _| {
+        if refuses.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some(Reply::error(426, "update_required"));
+        }
+        workspace(method, path)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+    wait_for_label(&mut harness, "Servername");
+    wait_until_idle(&mut harness);
+    crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+    wait_for_label(&mut harness, "Zurücksetzen");
+    assert!(harness.state_mut().app().expect("the app").nav().unsaved());
+    (api, harness)
+}
+
+/// GEL-134: the notice that replaced the settings has no question to ask, so
+/// the window closes over what was unsaved there.
+#[test]
+fn the_window_closes_on_the_update_notice_after_an_unsaved_edit() {
+    use crate::platform::{Page, Platform};
+    use egui::{ViewportCommand, ViewportEvent, ViewportId};
+    use testkit::{click_role, wait_for_label};
+    let _config = crate::platform::paths::testing::TempConfig::new("app-update-unsaved");
+    let refuses = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+    let (_api, mut harness) = unsaved_settings(refuses.clone());
+    refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+    click_role(&mut harness, egui::accesskit::Role::Button, "Speichern");
+    wait_for_label(&mut harness, "Update herunterladen");
+
+    let app = harness.state_mut().app().expect("the app");
+    let mut input = egui::RawInput::default();
+    let root = input.viewports.entry(ViewportId::ROOT).or_default();
+    root.events.push(ViewportEvent::Close);
+    let mut platform = Platform::new(None);
+    let mut out = egui::Context::default().run_ui(input, |ui| {
+        platform.logic(ui.ctx(), Page::App(app));
+    });
+    out.textures_delta.clear();
+    let commands = &out.viewport_output[&ViewportId::ROOT].commands;
+    assert!(!commands.contains(&ViewportCommand::CancelClose));
+}
+
+/// GEL-134: neither does the page shown while the session is unknown.
+#[test]
+fn an_unknown_session_holds_nothing_unsaved() {
+    let _config = crate::platform::paths::testing::TempConfig::new("app-unknown-unsaved");
+    let (_api, mut harness) = unsaved_settings(std::sync::Arc::default());
+    harness.state_mut().app().expect("the app").session = Session::new();
+    harness.run_steps(2);
+    let app = harness.state_mut().app().expect("the app");
+    assert!(app.session.status == SessionStatus::Unknown);
+    assert!(!app.nav_mut().holds_window());
+}
+
 /// The click on "Abmelden" runs in a frame whose page session is still
 /// signed in. A refusal that the client has by the end of that frame
 /// stays: only a sign-in the client has too ends it (GEL-369).
@@ -984,16 +1102,21 @@ fn the_clients_session_check_keeps_what_the_page_loaded() {
 /// signed-in people only.
 #[test]
 fn discover_keeps_its_search_in_the_location() {
-    let l = Location::parse("/discover?q=rust&lang=en");
+    let l = Location::parse("/discover?q=rust&lang=en&topic=tech");
     assert_eq!(
         l.route,
-        Route::Discover(crate::route::DiscoverSearch::new(Some("rust"), Some("en")))
+        Route::Discover(crate::route::DiscoverSearch::new(
+            Some("rust"),
+            Some("en"),
+            Some("tech")
+        ))
     );
-    assert_eq!(l.href(), "/discover?q=rust&lang=en");
+    assert_eq!(l.href(), "/discover?q=rust&lang=en&topic=tech");
     assert!(is_workspace(&l.route));
     let mut nav = Nav::new("/discover");
     nav.navigate_route(&Route::Discover(crate::route::DiscoverSearch::new(
         Some("film"),
+        None,
         None,
     )));
     assert_eq!(nav.location().query("q"), Some("film"));

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Badge } from "../messages/notifyLevel.ts";
+import { directoryKeys } from "../discover/queries.ts";
 import { reportKeys } from "../reports/queries.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
@@ -100,6 +101,7 @@ const server: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -387,7 +389,12 @@ describe("channel row", () => {
 const participant = {
   kind: "participant" as const,
   key: "p-u-bob",
-  member: { user_id: "u-bob", name: "Bob", avatar_url: null },
+  member: {
+    user_id: "u-bob",
+    name: "Bob",
+    avatar_url: null,
+    server_avatar_url: null,
+  },
   flags: { channelId: "voice", muted: true, deafened: false },
   live: false,
 };
@@ -462,6 +469,8 @@ describe("server menu", () => {
           onInvite={noop}
           onNotifications={noop}
           onEditProfile={noop}
+          onChooseRoles={noop}
+          onShowRules={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
           onPauseJoins={noop}
@@ -505,6 +514,15 @@ describe("server menu", () => {
     ]);
   });
 
+  it("leads to the rules of a server that has some (GEL-160)", () => {
+    const texts = (rules: ServerDetail["rules"]) =>
+      items({ ...server, role: "member", rules }).map((entry) => entry.text);
+    expect(texts({ text: "Seid nett", required: true, version: 1 })).toContain(
+      "Regeln",
+    );
+    expect(texts(null)).not.toContain("Regeln");
+  });
+
   it("offers no invite to a member without create_invites (GEL-327)", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
@@ -516,11 +534,56 @@ describe("server menu", () => {
     ]);
   });
 
+  it("offers Rollen wählen to members of a server that has such roles (GEL-163)", () => {
+    const games: ServerDetail["roles"][number] = {
+      id: "r-games",
+      server_id: "s1",
+      name: "Spiele",
+      color: "blue",
+      color2: null,
+      icon: null,
+      permissions: [],
+      position: 0,
+      hoist: false,
+      mentionable: false,
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    const texts = (role: ServerDetail["role"], self_assignable: boolean) =>
+      items({
+        ...server,
+        role,
+        permissions: [],
+        roles: [{ ...games, self_assignable }],
+      }).map((entry) => entry.text);
+    expect(texts("member", true)).toContain("Rollen wählen");
+    expect(texts("member", false)).not.toContain("Rollen wählen");
+    expect(texts("owner", true)).not.toContain("Rollen wählen");
+  });
+
   it("offers Server melden to a member, not to the owner (GEL-136)", () => {
     const texts = (role: ServerDetail["role"]) =>
       items({ ...server, role, permissions: [] }).map((entry) => entry.text);
     expect(texts("member")).toContain("Server melden");
     expect(texts("owner")).not.toContain("Server melden");
+  });
+
+  it("leads to the join requests that wait, for who answers them (GEL-146)", () => {
+    const client = new QueryClient();
+    const count = directoryKeys.requestCount("", 0, "s1");
+    client.setQueryData(count, 2);
+    const moderator: ServerDetail = {
+      ...server,
+      role: "member",
+      permissions: ["moderate_members"],
+    };
+    expect(menu(moderator, client)).toMatch(
+      /hash="server-settings-beitrittsanfragen"[^>]*>.*?Beitrittsanfragen \(2\)/,
+    );
+    expect(menu({ ...moderator, permissions: [] }, client)).not.toContain(
+      "Beitrittsanfragen",
+    );
+    client.setQueryData(count, 0);
+    expect(menu(moderator, client)).not.toContain("Beitrittsanfragen");
   });
 
   it("counts the open flags beside the settings for their moderators (GEL-136)", () => {

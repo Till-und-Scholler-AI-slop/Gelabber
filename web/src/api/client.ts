@@ -14,6 +14,8 @@ export type FieldCode =
   | "too_short"
   | "too_long"
   | "taken"
+  /** The rules a member accepts, since the owner asked again (GEL-160). */
+  | "outdated"
   | "wrong"
   /** A two-factor code that was used before (GEL-258). */
   | "used"
@@ -52,7 +54,11 @@ export type FieldCode =
   | "ended"
   /** A poll, a line of the server's own, a message only its author reads, or
    * one of a direct message that is closed to the user (GEL-151). */
-  | "not_forwardable";
+  | "not_forwardable"
+  /** A role members choose themselves takes no permissions, and one with
+   * permissions cannot be chosen (GEL-163). */
+  | "self_assignable"
+  | "permissions";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
@@ -70,6 +76,9 @@ export type ApiErrorCode =
   | "token_invalid"
   | "theme_conflict"
   | "invite_invalid"
+  /** A template link that is unknown, deleted or of a blocked server
+   * (GEL-142). */
+  | "template_invalid"
   | "banned"
   | "rate_limited"
   | "quota_exceeded"
@@ -149,6 +158,7 @@ export type ApiErrorCode =
   /** The caller is a new member still waiting in the server; the body's
    * `until` says until when (GEL-157). */
   | "waiting_period"
+  | "rules_not_accepted"
   /** The server pauses joins right now (GEL-157). */
   | "joins_paused"
   /** A pause in a shared server holds back new direct messages (GEL-157). */
@@ -562,6 +572,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "token_invalid",
   "theme_conflict",
   "invite_invalid",
+  "template_invalid",
   "banned",
   "rate_limited",
   "quota_exceeded",
@@ -616,6 +627,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "name_blocked",
   "timed_out",
   "waiting_period",
+  "rules_not_accepted",
   "joins_paused",
   "dms_paused",
   "group_full",
@@ -961,21 +973,9 @@ function rememberServerClock(response: Response): void {
   if (Number.isFinite(date)) clockOffsetMs = Date.now() - date;
 }
 
-/**
- * What this client knows beyond what the previous minor version did, as
- * the `X-Gelabber-Knows` header says it on every request: comma-separated
- * tokens, so later features add theirs. Without `groups` a v0.28 server
- * leaves group conversations (GEL-311) out of every answer; a newer one
- * does not read it (remove in v0.30).
- */
-export const KNOWS = "groups";
-
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({
-    Accept: "application/json",
-    "X-Gelabber-Knows": KNOWS,
-  });
+  const headers = new Headers({ Accept: "application/json" });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {

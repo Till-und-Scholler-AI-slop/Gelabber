@@ -29,7 +29,10 @@ pub(crate) use members::removable_row;
 pub(crate) use panel::swatches;
 use panel::{base_panel, custom_panel, owner_panel};
 pub(super) use picker::picker;
-pub(crate) use picker::{Picked, chip, chip_width, matches, picker_popover};
+pub(crate) use picker::{
+    Picked, RoleRow, chip, chip_line, chip_lines, chip_lines_height, chip_width, matches,
+    picker_popover,
+};
 pub(super) use writes::confirm_answers;
 pub(crate) use writes::poll;
 use writes::undo;
@@ -75,6 +78,8 @@ enum Write {
     /// One of a role's switches, sent alone.
     Toggle(Uuid, Toggle, u64),
     Rename(Uuid, u64),
+    /// A role's description (GEL-163).
+    Describe(Uuid, u64),
     Delete(Uuid),
     /// A member's roles, by user.
     Member(Uuid, u64),
@@ -96,7 +101,8 @@ impl Write {
             Self::Permissions(id, seq)
             | Self::Look(id, seq)
             | Self::Toggle(id, _, seq)
-            | Self::Rename(id, seq) => format!("role:{id}:{seq}"),
+            | Self::Rename(id, seq)
+            | Self::Describe(id, seq) => format!("role:{id}:{seq}"),
             Self::Delete(id) => format!("delete_role:{id}"),
             Self::Member(user, seq) => format!("member_roles:{user}:{seq}"),
             Self::Holders(role, seq) => format!("role_members:{role}:{seq}"),
@@ -112,6 +118,7 @@ impl Write {
             | Self::Look(_, seq)
             | Self::Toggle(_, _, seq)
             | Self::Rename(_, seq)
+            | Self::Describe(_, seq)
             | Self::Member(_, seq)
             | Self::Holders(_, seq)
             | Self::Base(seq)
@@ -127,6 +134,7 @@ impl Write {
             (Self::Permissions(a, _), Self::Permissions(b, _))
             | (Self::Look(a, _), Self::Look(b, _))
             | (Self::Rename(a, _), Self::Rename(b, _))
+            | (Self::Describe(a, _), Self::Describe(b, _))
             | (Self::Member(a, _), Self::Member(b, _)) => a == b,
             (Self::Toggle(a, x, _), Self::Toggle(b, y, _)) => a == b && x == y,
             (Self::Base(_), Self::Base(_)) | (Self::Order(_), Self::Order(_)) => true,
@@ -142,6 +150,8 @@ enum Toggle {
     Hoist,
     /// "Jeder darf diese Rolle erwähnen" (GEL-107).
     Mentionable,
+    /// "Mitglieder können diese Rolle selbst wählen" (GEL-163).
+    SelfAssignable,
 }
 
 impl Toggle {
@@ -150,6 +160,7 @@ impl Toggle {
         match self {
             Self::Hoist => role.hoist,
             Self::Mentionable => role.mentionable,
+            Self::SelfAssignable => role.self_assignable,
         }
     }
 
@@ -161,6 +172,10 @@ impl Toggle {
             },
             Self::Mentionable => RolePatch {
                 mentionable: Some(on),
+                ..RolePatch::default()
+            },
+            Self::SelfAssignable => RolePatch {
+                self_assignable: Some(on),
                 ..RolePatch::default()
             },
         }
@@ -183,9 +198,9 @@ enum Undo {
     Toggle(Uuid, Toggle, bool),
 }
 
-/// The server takes a role's gradient and icon (GEL-82; remove in v0.30).
-fn name_styles(app: &AppCtx) -> bool {
-    gelabber_client::version::name_styles(app.client.http().server_version().as_deref())
+/// The server has roles that members pick (GEL-163; remove in v0.31).
+fn self_assignable_roles(app: &AppCtx) -> bool {
+    gelabber_client::version::self_assignable_roles(app.client.http().server_version().as_deref())
 }
 
 /// How a role's holders' names look (GEL-82): its colour, the gradient's
@@ -219,16 +234,13 @@ impl Look {
         }
     }
 
-    /// The patch that sends it whole: a server before v0.29 takes the
-    /// colour alone (remove in v0.30).
-    fn patch(&self, styles: bool) -> RolePatch {
+    /// The patch that sends it whole.
+    fn patch(&self) -> RolePatch {
         let clearable = |v: Option<&str>| Some(v.unwrap_or_default().to_owned());
         RolePatch {
             color: Some(self.color),
-            color2: styles
-                .then(|| clearable(self.color2.map(RoleColor::name)))
-                .flatten(),
-            icon: styles.then(|| clearable(self.icon.as_deref())).flatten(),
+            color2: clearable(self.color2.map(RoleColor::name)),
+            icon: clearable(self.icon.as_deref()),
             ..RolePatch::default()
         }
     }
@@ -288,19 +300,43 @@ struct Adding {
     chosen: Vec<Uuid>,
 }
 
-/// The name field of the chosen role: its text and the name it last took
-/// over from the server (web `RoleNameField`).
-struct NameField {
+/// A text field of the chosen role, its name or its description: what is
+/// typed and the value it last took over from the server (web
+/// `RoleNameField`).
+struct TypedField {
     role: Uuid,
     text: String,
     synced: String,
 }
 
+impl TypedField {
+    fn new(role: Uuid, value: &str) -> Self {
+        Self {
+            role,
+            text: value.to_owned(),
+            synced: value.to_owned(),
+        }
+    }
+
+    /// A change elsewhere, or our own coming back, reaches an untouched
+    /// field; a `refused` text stays for its error (web `syncRoleName`).
+    fn sync(&mut self, value: &str, refused: bool) {
+        if self.synced != value && !refused {
+            if self.text == self.synced || self.text.trim() == value {
+                self.text = value.to_owned();
+            }
+            self.synced = value.to_owned();
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Roles {
     chosen: Option<Choice>,
-    name: Option<NameField>,
+    name: Option<TypedField>,
     name_errors: FormErrors,
+    description: Option<TypedField>,
+    description_errors: FormErrors,
     /// The panel's `InlineStatus`.
     pub(super) status: Status,
     /// The new role whose name field takes the focus.
@@ -531,6 +567,7 @@ impl Roles {
                     role.position = i as i32;
                 }
                 role.permissions = self.flags(&role).to_vec();
+                role.self_assignable = self.toggle(&role, Toggle::SelfAssignable);
                 role
             })
             .collect();
@@ -772,6 +809,8 @@ mod tests {
             position,
             hoist: false,
             mentionable: false,
+            self_assignable: false,
+            description: None,
             created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
         }
     }

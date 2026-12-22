@@ -13,7 +13,11 @@ import {
   effectiveSet,
   normalisePermissions,
 } from "./permissions.ts";
-import { ROLE_NAME_MAX, validateRoleName } from "./rules.ts";
+import {
+  ROLE_NAME_MAX,
+  validateRoleDescription,
+  validateRoleName,
+} from "./rules.ts";
 import type {
   Channel,
   Member,
@@ -246,7 +250,8 @@ export function noneLeft(selection: AccessSelection): boolean {
   );
 }
 
-const sameIds = (a: readonly string[], b: readonly string[]) => {
+/** Whether two lists hold the same ids, in any order. */
+export const sameIds = (a: readonly string[], b: readonly string[]) => {
   const held = new Set(a);
   return held.size === new Set(b).size && b.every((id) => held.has(id));
 };
@@ -487,6 +492,11 @@ export function rolesInOrder(server: Roles): ServerRole[] {
   return [...server.roles].sort(byPosition);
 }
 
+/** The roles members choose themselves (GEL-163), in order. */
+export function selfAssignableRoles(server: Roles): ServerRole[] {
+  return rolesInOrder(server).filter((role) => role.self_assignable);
+}
+
 /** One switch flipped: the flags with `permission` added or taken away, in
  * canonical order. */
 export function togglePermission(
@@ -551,11 +561,23 @@ export function roleRename(
   return code ? { code } : { name };
 }
 
+/** A description typed into its field (GEL-163): `null` when nothing
+ * changed, the field code when it is not allowed, else what to save. */
+export function roleDescriptionEdit(
+  role: Pick<ServerRole, "description">,
+  raw: string,
+): { code: FieldCode } | { description: string } | null {
+  const description = raw.trim();
+  if (description === (role.description ?? "")) return null;
+  const code = validateRoleDescription(description);
+  return code ? { code } : { description };
+}
+
 // ---------------------------------------------------------------------------
 // Rank (GEL-317). Mirrors `Rank` in `backend/api/src/servers/membership.rs`:
 // the owner stands above every custom role, a lower `position` ranks higher,
-// and a member without custom roles ranks below every role. Only the owner
-// is exempt from the checks below; the server refuses what they rule out.
+// and a member without custom roles ranks below every role. A role members
+// choose themselves (GEL-163) gives no rank. Only the owner is exempt from the checks below; the server refuses what they rule out.
 
 export type Rank =
   { kind: "owner" } | { kind: "role"; position: number } | { kind: "base" };
@@ -570,7 +592,11 @@ type FlagServer = Pick<
 /** Why a role, a switch or a delete is not the actor's to change; each is
  * the `roles.*` note the editor shows. */
 export type RoleLock =
-  "lockedRank" | "notHeld" | "ownManageServer" | "ownerOnly";
+  | "lockedRank"
+  | "notHeld"
+  | "ownManageServer"
+  | "ownerOnly"
+  | "selfAssignableLock";
 
 export type MoveDirection = "up" | "down";
 
@@ -595,7 +621,7 @@ export function actorIn(
 
 export function rankOf(member: Person, server: RankServer): Rank {
   if (isOwner(member, server)) return { kind: "owner" };
-  const top = rolesOf(member, server)[0];
+  const top = rolesOf(member, server).find((role) => !role.self_assignable);
   return top ? { kind: "role", position: top.position } : { kind: "base" };
 }
 
@@ -759,7 +785,8 @@ export function flagsOf(server: FlagServer, target: string): Permission[] {
 /**
  * Why the actor may not flip a switch of a custom role or of "Alle
  * Mitglieder" (`BASE_ROLE`) they may edit: `ownerOnly` for `administrator`
- * unless they own the server, `notHeld` to switch on a flag they lack,
+ * unless they own the server, `selfAssignableLock` to switch one on while
+ * members choose the role themselves, `notHeld` to switch on one they lack,
  * `ownManageServer` when switching off would take their own
  * `manage_server`; `null` when they may.
  */
@@ -769,9 +796,14 @@ export function switchLock(
   target: string,
   permission: Permission,
 ): RoleLock | null {
+  const current = flagsOf(server, target);
+  if (
+    !current.includes(permission) &&
+    server.roles.some((role) => role.id === target && role.self_assignable)
+  )
+    return "selfAssignableLock";
   if (permission === "administrator")
     return isOwner(actor, server) ? null : "ownerOnly";
-  const current = flagsOf(server, target);
   if (!current.includes(permission))
     return canGrant(actor, permission, server) ? null : "notHeld";
   const after = withFlags(
@@ -889,6 +921,18 @@ export function addLock(
   if (!outranksRole(actor, role, server)) return "lockedRank";
   const mine = new Set(effectivePermissions(actor, server));
   return role.permissions.every((p) => mine.has(p)) ? null : "notHeld";
+}
+
+/** The roles the actor may put on an invite link (GEL-127), in order: with
+ * `manage_server` those they may give someone, but never an administrator
+ * role. */
+export function linkRoles(actor: Person, server: FlagServer): ServerRole[] {
+  if (!effectivePermissions(actor, server).includes("manage_server")) return [];
+  return rolesInOrder(server).filter(
+    (role) =>
+      !role.permissions.includes("administrator") &&
+      addLock(actor, role, server) === null,
+  );
 }
 
 /** Why the actor may not duplicate the role (GEL-323): those of giving it to

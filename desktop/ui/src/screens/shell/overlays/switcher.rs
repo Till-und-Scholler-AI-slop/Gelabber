@@ -5,7 +5,7 @@
 
 use egui::{Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{Badge, ChannelKind};
-use gelabber_i18n::shell;
+use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::picker::{self, PickerState, Row, RowIcon};
@@ -13,6 +13,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::route::Route;
+use crate::screens::shell::dialogs::{ForeignInvite, InviteError, Linked, read_link};
 use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -110,7 +111,7 @@ pub(crate) fn entries_of(
                         } else {
                             Kind::Text
                         },
-                        label: ch.name.clone(),
+                        label: ch.name().to_owned(),
                         detail: server.name.clone(),
                         target: Target::Channel(server.id, id),
                         badge,
@@ -162,6 +163,57 @@ pub(crate) fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     scored.into_iter().take(50).map(|(_, _, e)| e).collect()
 }
 
+/// What the switcher lists for a query.
+enum Found {
+    Place(Entry),
+    /// The page of an invite or a template link, which shows first what it
+    /// is about.
+    Linked(Linked),
+    ForeignInvite(ForeignInvite),
+}
+
+/// `switcherResults`: the entries that match and, for an invite or a
+/// template link, the way to it (`linked`). A link leads. A bare code comes
+/// last, as an ordinary word of 12 letters can look like one.
+fn results(entries: Vec<Entry>, query: &str, linked: Result<Linked, InviteError>) -> Vec<Found> {
+    let mut found: Vec<Found> = rank(entries, query).into_iter().map(Found::Place).collect();
+    match linked {
+        Ok(linked) if query.contains('/') => found.insert(0, Found::Linked(linked)),
+        Ok(linked) => found.push(Found::Linked(linked)),
+        Err(InviteError::Foreign(Some(invite))) => found.insert(0, Found::ForeignInvite(invite)),
+        Err(_) => {}
+    }
+    found
+}
+
+fn found_row(found: &Found, theme: &Theme) -> Row {
+    let (label, detail, icon) = match found {
+        Found::Place(entry) => return row_of(entry, theme),
+        Found::Linked(linked) => {
+            let (label, code) = match linked {
+                Linked::Invite(code) => (shell::switcher_open_invite(), code),
+                Linked::Template(code) => (shell::switcher_open_template(), code),
+            };
+            (label.to_owned(), code.clone(), Icon::Link)
+        }
+        Found::ForeignInvite(invite) => (
+            servers::join_open_foreign(&invite.host),
+            servers::join_error_foreign().to_owned(),
+            Icon::External,
+        ),
+    };
+    Row {
+        label,
+        detail: Some(detail),
+        note: None,
+        trailing: None,
+        icon: RowIcon::Glyph(icon),
+        badge: Badge::default(),
+        checked: None,
+        disabled: false,
+    }
+}
+
 /// An entry's row in the picker: a person's picture carries their presence
 /// (GEL-164).
 pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
@@ -210,9 +262,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             app.client.refresh_server(id);
         }
     }
-    let ranked = rank(all, &s.picker.query);
+    let linked = read_link(app.client.http(), &s.picker.query);
+    let found = results(all, &s.picker.query, linked);
     let theme = Theme::of(&ctx);
-    let rows: Vec<Row> = ranked.iter().map(|e| row_of(e, &theme)).collect();
+    let rows: Vec<Row> = found.iter().map(|f| found_row(f, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let unread = app.client.with_state(super::notify::anything_unread);
     let mut picked = None;
@@ -261,7 +314,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
         None,
     );
     if let Some(i) = picked {
-        go(ui, app, ranked[i].target);
+        match &found[i] {
+            Found::Place(entry) => go(ui, app, entry.target),
+            Found::Linked(linked) => app.nav.navigate(&linked.path()),
+            Found::ForeignInvite(invite) => crate::platform::open_link(&ctx, &invite.url),
+        }
         return false;
     }
     if everything {
@@ -512,6 +569,7 @@ pub fn shortcut_sheet(ui: &mut Ui) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::shell::dialogs::parse_invite;
 
     fn entry(label: &str, count: i64, dot: bool) -> Entry {
         Entry {
@@ -769,6 +827,42 @@ mod tests {
             "s",
         );
         assert_eq!(ranked[0].label, "spiele");
+    }
+
+    /// GEL-119: an invite link leads, a bare code comes after what is named
+    /// like it, and another instance's invite opens in the browser.
+    #[test]
+    fn an_invite_is_offered_beside_what_matches() {
+        const CODE: &str = "wartungsraum";
+        let labels = |query: &str, names: &[&str]| -> Vec<String> {
+            let entries = names.iter().map(|name| entry(name, 0, false)).collect();
+            let linked = parse_invite(query, "https://gelabber.example/invite/x");
+            results(entries, query, linked)
+                .iter()
+                .map(|f| found_row(f, &Theme::dark()).label)
+                .collect()
+        };
+        let link = format!("https://gelabber.example/invite/{CODE}");
+        // A channel can be named anything, the link included.
+        assert_eq!(
+            labels(&link, &[&link]),
+            ["Einladung öffnen".to_owned(), format!("#{link}")]
+        );
+        assert_eq!(
+            labels(CODE, &[CODE, "allgemein"]),
+            ["#wartungsraum", "Einladung öffnen"]
+        );
+        assert_eq!(labels(CODE, &["allgemein"]), ["Einladung öffnen"]);
+        assert_eq!(
+            labels(
+                &format!("https://other.example/invite/{CODE}"),
+                &["allgemein"]
+            ),
+            ["other.example im Browser öffnen"]
+        );
+        assert!(labels("https://other.example/", &["allgemein"]).is_empty());
+        assert_eq!(labels("allg", &["allgemein"]), ["#allgemein"]);
+        assert_eq!(labels("", &["allgemein"]), ["#allgemein"]);
     }
 
     /// A voice channel's entry shows what is unread in its chat (GEL-211),

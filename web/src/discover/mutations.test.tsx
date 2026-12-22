@@ -7,7 +7,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
-import type { JoinRequest, Listing, ListingPage } from "./types.ts";
+import type {
+  JoinRequest,
+  Listing,
+  ListingPage,
+  OwnJoinRequest,
+} from "./types.ts";
 
 const stamp = { userId: "lena", generation: 1 };
 
@@ -45,8 +50,11 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
   icon_url: null,
   description: "",
   language: "de",
+  topic: "gaming",
   member_count: 3,
   join_mode: "request",
+  request_prompt: null,
+  message_required: false,
   member: false,
   request: null,
   retry_at: null,
@@ -104,19 +112,30 @@ describe("the row after an action", () => {
   it("reads Angefragt after a request", async () => {
     const queryClient = client(listing());
     remote.requestJoin.mockResolvedValue({ request: "pending" });
-    await mutationOf(queryClient, useRequestJoin).mutateAsync({
-      serverId: "keller",
-      message: " Hallo ",
-    });
+    await mutationOf(queryClient, () => useRequestJoin("keller")).mutateAsync(
+      " Hallo ",
+    );
     expect(remote.requestJoin).toHaveBeenCalledWith("keller", "Hallo");
     expect(rowOf(queryClient)?.request).toBe("pending");
   });
 
   it("offers the request again after a withdrawal", async () => {
     const queryClient = client(listing({ request: "pending" }));
+    const own = directoryKeys.ownRequests(stamp.userId, stamp.generation);
+    const waiting = (server_id: string): OwnJoinRequest => ({
+      server_id,
+      name: server_id,
+      icon_url: null,
+      state: "pending",
+      created_at: "2026-11-01T10:00:00Z",
+      retry_at: null,
+    });
+    queryClient.setQueryData(own, [waiting("keller"), waiting("garten")]);
     remote.withdrawRequest.mockResolvedValue(undefined);
     await mutationOf(queryClient, useWithdrawRequest).mutateAsync("keller");
     expect(rowOf(queryClient)?.request).toBeNull();
+    // Gone from one's own requests, too (GEL-150).
+    expect(queryClient.getQueryData(own)).toEqual([waiting("garten")]);
   });
 
   it("reads the directory again after a refusal", async () => {
@@ -125,10 +144,7 @@ describe("the row after an action", () => {
       new ApiError("join_request_declined", 409, "declined"),
     );
     await expect(
-      mutationOf(queryClient, useRequestJoin).mutateAsync({
-        serverId: "keller",
-        message: "",
-      }),
+      mutationOf(queryClient, () => useRequestJoin("keller")).mutateAsync(""),
     ).rejects.toThrow();
     expect(queryClient.getQueryState(searchKey)?.isInvalidated).toBe(true);
     expect(rowOf(queryClient)?.request).toBeNull();

@@ -1,17 +1,17 @@
 /* "Entdecken" (docs/design/v0.10/directory.png): the sidebar reuses the
    settings rows; the page is a title, a search and one row per server. */
-.discover-language {
+.discover-filter {
   width: 100%;
   border: 0;
   background: transparent;
   text-align: left;
 }
-.discover-language[aria-pressed="true"] {
+.discover-filter[aria-pressed="true"] {
   background: var(--lr-selected);
   color: var(--lr-text);
   font-weight: 600;
 }
-.discover-language[aria-pressed="true"]::before {
+.discover-filter[aria-pressed="true"]::before {
   content: "";
   position: absolute;
   top: 7px;
@@ -51,10 +51,17 @@
   color: var(--lr-muted);
 }
 
+.discover-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lr-space-2) var(--lr-space-3);
+  margin-top: var(--lr-space-5);
+}
 .discover-search {
   position: relative;
+  flex: 1 1 240px;
   max-width: 420px;
-  margin-top: var(--lr-space-5);
 }
 .discover-search svg {
   position: absolute;
@@ -153,11 +160,6 @@
   display: flex;
   justify-content: center;
   margin-top: var(--lr-space-5);
-}
-.discover-request-lead {
-  font-size: 14px;
-  color: var(--lr-muted);
-  overflow-wrap: anywhere;
 }
 
 /* Phones have the top bar with the drawer button instead. */

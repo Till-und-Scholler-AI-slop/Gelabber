@@ -53,6 +53,8 @@ const member = (user_id: string): Member => ({
   name: user_id,
   username: user_id.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
@@ -84,6 +86,7 @@ const server = (id: string, name = id): Server => ({
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id,
   name,
   owner_id: "lena",
@@ -581,7 +584,9 @@ describe("a create whose answer is rejected", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     respond = incomplete;
     const create = new MutationObserver(client, createServerOptions(client));
-    await expect(create.mutate("Neu")).rejects.toMatchObject({
+    await expect(
+      create.mutate({ name: "Neu", template: "empty" }),
+    ).rejects.toMatchObject({
       code: "malformed_answer",
     });
     expect(client.getQueryState(keys().list)?.isInvalidated).toBe(true);
@@ -610,6 +615,8 @@ const role = (id: string): ServerRole => ({
   server_id: "s1",
   name: id,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions: [],
   position: 0,
   hoist: false,

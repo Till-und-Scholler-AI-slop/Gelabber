@@ -80,12 +80,12 @@ impl Owner {
     fn target(&self) -> Option<Target> {
         match self {
             Owner::Channel(server, ch) if ch.kind == ChannelKind::Text => {
-                Some(Target::channel(ch.id, *server, format!("#{}", ch.name)))
+                Some(Target::channel(ch.id, *server, format!("#{}", ch.name())))
             }
             // A voice channel's notifications are those of its chat
             // (GEL-211).
             Owner::Channel(server, ch) => {
-                Some(Target::channel(ch.id, *server, ch.name.clone()).voice_chat())
+                Some(Target::channel(ch.id, *server, ch.name().to_owned()).voice_chat())
             }
             Owner::Category(..) => None,
             Owner::Server(id, name) => Some(Target::server(*id, name)),
@@ -98,9 +98,9 @@ impl Owner {
     /// The menu's name (`aria-label`).
     fn label(&self) -> String {
         match self {
-            Owner::Channel(_, ch) if ch.kind == ChannelKind::Text => format!("#{}", ch.name),
-            Owner::Channel(_, ch) => ch.name.clone(),
-            Owner::Category(_, cat) => shell::row_menu_category_label(&cat.name),
+            Owner::Channel(_, ch) if ch.kind == ChannelKind::Text => format!("#{}", ch.name()),
+            Owner::Channel(_, ch) => ch.name().to_owned(),
+            Owner::Category(_, cat) => shell::row_menu_category_label(cat.name()),
             Owner::Server(_, name) | Owner::Dm(_, name) | Owner::RailDm(_, name) => name.clone(),
             Owner::Live { name, .. } => name.clone(),
             Owner::AllDms => shell::rail_dms().into(),

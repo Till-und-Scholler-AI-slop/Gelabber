@@ -758,6 +758,56 @@ async fn a_declared_notification_leads_to_the_public_address(pool: PgPool) {
     );
 }
 
+/// GEL-138: who joins is no news for anyone's device.
+#[sqlx::test]
+async fn a_line_that_someone_joined_pushes_to_nobody(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    subscribe(&mut a, &Browser::new(&service, "ada")).await;
+    let lines = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({ "system_channel_id": channel })),
+        )
+        .await;
+    assert_eq!(lines.status, StatusCode::OK, "{}", lines.body);
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = cara
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let page = a
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel}/messages"),
+            None,
+        )
+        .await;
+    let last = page.body["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["system"]["kind"], "member_joined", "{last}");
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+    // The device does take what someone writes.
+    post(&mut b, &channel, "Hallo Cara").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["ada"]);
+}
+
 #[sqlx::test]
 async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let World {
@@ -1846,6 +1896,46 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["body"], "Nachricht gelöscht");
 }
 
+/// GEL-115: a push names an unrenamed starter channel, where it was written
+/// and where its text links one, in the recipient's language.
+#[sqlx::test]
+async fn a_push_names_a_starter_channel_in_the_recipient_language(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/me/locale",
+            Some(json!({ "locale": "en" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let text = format!("<@{}> in <#{channel}>", b.user_id());
+    post(&mut a, &channel, &text).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "#general · Chat\n@Bob in #general");
+
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{channel}"),
+            Some(json!({ "name": "treff" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    post(&mut a, &channel, &text).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "#treff · Chat\n@Bob in #treff");
+}
+
 /// GEL-338: a push names a linked channel only where every member sees it,
 /// so no name of a hidden one leaks, and gives a time in UTC.
 #[sqlx::test]
@@ -2014,6 +2104,243 @@ async fn requests_ring_once(pool: PgPool) {
     settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+}
+
+/// A request to join the listed server.
+async fn asks_to_join(client: &mut Client, server: &str, message: &str) {
+    let r = client
+        .send(
+            Method::POST,
+            &format!("/api/directory/listings/{server}/request"),
+            Some(json!({ "message": message })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+}
+
+/// GEL-146: a new request to join pushes to those who answer it: who asked
+/// and for which server, never the text, with the queue behind it. The ones
+/// of the next five minutes come as one push with their number.
+#[sqlx::test]
+async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
+    let World {
+        mut state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    state.directory = true;
+    sqlx::query(
+        "WITH s AS (UPDATE servers SET description = 'Kommt vorbei.' WHERE id = $1 RETURNING id) \
+         INSERT INTO server_listings (server_id, listed, language, topic, listed_at) \
+         SELECT id, true, 'de', 'other', now() FROM s",
+    )
+    .bind(server.parse::<Uuid>().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ada = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada).await;
+    // Bob is a member who answers nothing.
+    subscribe(&mut b, &Browser::new(&service, "sub/bob")).await;
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let mut dora = user(&state, "d@test.example", "Dora").await;
+    let mut emil = user(&state, "e@test.example", "Emil").await;
+
+    asks_to_join(&mut cara, &server, "Mein Geheimnis").await;
+    let first = ada.open(&next(&mut hits).await);
+    assert_eq!(first["title"], "Cara möchte beitreten");
+    assert_eq!(first["body"], "Chat");
+    assert_eq!(
+        first["path"],
+        format!("/s/{server}/settings#server-settings-beitrittsanfragen")
+    );
+    assert!(!first.to_string().contains("Geheimnis"), "{first}");
+    asks_to_join(&mut dora, &server, "").await;
+    asks_to_join(&mut emil, &server, "").await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+
+    let end_window = || async {
+        sqlx::query("UPDATE server_join_notices SET sent_at = sent_at - interval '5 minutes'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        gelabber_api::directory::requests::sweep(&state)
+            .await
+            .unwrap();
+    };
+    end_window().await;
+    assert_eq!(
+        ada.open(&next(&mut hits).await)["title"],
+        "2 neue Beitrittsanfragen"
+    );
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+
+    // With the content hidden: who, not where.
+    let hide = a
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({ "hide_content": true })),
+        )
+        .await;
+    assert_eq!(hide.status, StatusCode::OK, "{}", hide.body);
+    let mut news = 0;
+    let mut ask_anew = async |name: &str| {
+        news += 1;
+        let mut person = user(&state, &format!("n{news}@test.example"), name).await;
+        asks_to_join(&mut person, &server, "").await;
+        end_window().await;
+    };
+    ask_anew("Fred").await;
+    let hidden = ada.open(&next(&mut hits).await);
+    assert_eq!(hidden["title"], "Fred möchte beitreten");
+    assert_eq!(hidden["body"], "");
+
+    // Not where the server is muted or at "nothing", not in do not disturb,
+    // and not to a device that takes no server pushes.
+    level(&mut a, "servers", &server, json!("none")).await;
+    ask_anew("Gina").await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+    let muted = a
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({ "level": "all", "muted": true })),
+        )
+        .await;
+    assert_eq!(muted.status, StatusCode::OK, "{}", muted.body);
+    ask_anew("Hugo").await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+    level(&mut a, "servers", &server, json!("mentions")).await;
+    let dnd = a
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({ "mode": "dnd" })),
+        )
+        .await;
+    assert!(dnd.status.is_success(), "{}", dnd.body);
+    ask_anew("Ida").await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+    let online = a
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({ "mode": "auto" })),
+        )
+        .await;
+    assert!(online.status.is_success(), "{}", online.body);
+    let (status, body) = subscribe_with(&mut a, &ada, json!({ "kinds": ["dm"] })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    ask_anew("Jan").await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+}
+
+/// GEL-150: a declined request to join pushes to who asked, with the server
+/// and the day a new request is possible; with the content hidden, neither.
+/// It is a push of the kind for requests, and do not disturb holds it back.
+#[sqlx::test]
+async fn a_declined_join_request_pushes_to_who_asked(pool: PgPool) {
+    let World {
+        mut state,
+        mut a,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    state.directory = true;
+    sqlx::query(
+        "INSERT INTO server_listings (server_id, listed, language, topic, listed_at) \
+         VALUES ($1, true, 'de', 'other', now())",
+    )
+    .bind(server.parse::<Uuid>().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let browser = Browser::new(&service, "sub/cara");
+    subscribe(&mut cara, &browser).await;
+    let mut asked_and_declined = async |cara: &mut Client| {
+        sqlx::query("DELETE FROM server_join_requests")
+            .execute(&pool)
+            .await
+            .unwrap();
+        asks_to_join(cara, &server, "Hallo").await;
+        let path = format!(
+            "/api/servers/{server}/join-requests/{}/decline",
+            cara.user_id()
+        );
+        let r = a.send(Method::POST, &path, None).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    };
+
+    asked_and_declined(&mut cara).await;
+    let told = browser.open(&next(&mut hits).await);
+    let retry_at: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT decided_at + interval '7 days' FROM server_join_requests")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        told["title"],
+        "Deine Beitrittsanfrage wurde nicht angenommen"
+    );
+    assert_eq!(
+        told["body"],
+        format!(
+            "Chat: Du kannst ab dem {} wieder anfragen.",
+            retry_at.format("%d.%m.%Y")
+        )
+    );
+    assert_eq!(told["path"], "/join-requests");
+    assert!(!told.to_string().contains("Ada"), "{told}");
+
+    let hide = cara
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({ "hide_content": true })),
+        )
+        .await;
+    assert_eq!(hide.status, StatusCode::OK, "{}", hide.body);
+    asked_and_declined(&mut cara).await;
+    let hidden = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        hidden["title"],
+        "Deine Beitrittsanfrage wurde nicht angenommen"
+    );
+    assert_eq!(hidden["body"], "");
+
+    let mut others = browser.json();
+    others["kinds"] = json!(["server", "dm", "voice"]);
+    let r = cara
+        .send(Method::POST, "/api/push/subscriptions", Some(others))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    asked_and_declined(&mut cara).await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+
+    let mut requests = browser.json();
+    requests["kinds"] = json!(["request"]);
+    let r = cara
+        .send(Method::POST, "/api/push/subscriptions", Some(requests))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let r = cara
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({"mode": "dnd", "duration": "8h"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    asked_and_declined(&mut cara).await;
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
 }
 
 /// An official operator message (GEL-191) pushes like a DM, to anyone and

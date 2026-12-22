@@ -502,8 +502,8 @@ pub(crate) fn own_channels(s: &gelabber_client::State, server: Uuid) -> Vec<OwnC
                 .find(|r| r.scope == SettingScope::Channel && r.id == id)?;
             let channel = detail.channels.iter().find(|c| c.id == id)?;
             let name = match channel.kind {
-                ChannelKind::Voice => channel.name.clone(),
-                _ => format!("#{}", channel.name),
+                ChannelKind::Voice => channel.name().to_owned(),
+                _ => format!("#{}", channel.name()),
             };
             Some(OwnChannel {
                 id,
@@ -1039,6 +1039,10 @@ pub(crate) fn radio_card(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, checked, label)
     });
+    if let Some(desc) = desc {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(desc));
+    }
     let hover = eased(
         ui.ctx(),
         response.id.with("hover"),

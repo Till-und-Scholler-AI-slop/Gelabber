@@ -22,10 +22,31 @@ export const serverSettings = defineCatalog(
     "section.danger": "Gefahrenzone",
 
     "general.hint":
-      "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern.",
+      "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern.",
     "general.nameLabel": "Servername",
+    "general.descriptionHint":
+      "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto.",
     "general.saving": "Speichert…",
     "general.unchanged": "Keine Änderungen.",
+    "general.reset": "Zurücksetzen",
+    "welcomeText.label": "Willkommenstext",
+    "welcomeText.hint":
+      "Steht für alle Mitglieder oben in der Übersicht. Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten.",
+    "serverText.count": "{length} / {max} Zeichen",
+    "serverText.preview": "Vorschau",
+    "rules.label": "Regeln",
+    "rules.hint":
+      "Alle Mitglieder finden sie in der Übersicht und im Servermenü.",
+    "rules.textHint":
+      "Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten. Leer hat der Server keine Regeln.",
+    "rules.requiredLabel": "Mitglieder müssen die Regeln akzeptieren",
+    "rules.requiredHint":
+      "Neue Mitglieder können erst danach schreiben, reagieren und Sprachkanälen beitreten. Wer schon Mitglied ist, wird nicht gefragt.",
+    "rules.askAgain": "Alle erneut fragen",
+    "rules.askAgainTitle": "Alle erneut fragen?",
+    "rules.askAgainMessage":
+      "Jedes Mitglied außer dir muss die Regeln akzeptieren, bevor es wieder schreibt, reagiert oder einem Sprachkanal beitritt. Laufende Anrufe gehen weiter.",
+    "rules.askedAgain": "Alle werden gefragt.",
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
@@ -36,6 +57,13 @@ export const serverSettings = defineCatalog(
     "afk.hidden": "Ein Kanal, den du nicht siehst",
     "afk.timeLabel": "Zeit bis AFK",
     "afk.minutes": "{minutes} Minuten",
+    "welcome.label": "Willkommensnachrichten",
+    "welcome.hint":
+      "Tritt jemand bei, steht das als Zeile im gewählten Textkanal. Benachrichtigt wird niemand.",
+    "welcome.noChannel": "Dafür braucht der Server einen Textkanal.",
+    "welcome.channelLabel": "Kanal für Willkommensnachrichten",
+    "welcome.limited":
+      "Dieser Kanal ist auf Rollen beschränkt: Neue Mitglieder sehen die Zeile nicht.",
     "icon.upload": "Bild hochladen",
     "icon.uploading": "Lädt hoch…",
     "icon.removing": "Entfernt…",
@@ -65,6 +93,11 @@ export const serverSettings = defineCatalog(
     "emoji.animated":
       "Animierte Bilder gehen nicht. Nimm ein Bild ohne Animation.",
     "icon.pickLabel": "Serverbild auswählen",
+    "banner.label": "Banner",
+    "banner.upload": "Banner hochladen",
+    "banner.pickLabel": "Banner auswählen",
+    "banner.hint":
+      "Wird auf 3 : 1 zugeschnitten. Wer einen Einladungslink hat, sieht das Banner auch ohne Konto.",
 
     "permission.administrator.label": "Administrator",
     "permission.administrator.hint":
@@ -74,7 +107,7 @@ export const serverSettings = defineCatalog(
       "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals.",
     "permission.manageServer.label": "Server verwalten",
     "permission.manageServer.hint":
-      "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
+      "Server umbenennen, sein Bild, sein Banner und seine Beschreibung ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
     "permission.manageChannels.label": "Kanäle verwalten",
     "permission.manageChannels.hint":
       "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken.",
@@ -156,6 +189,15 @@ export const serverSettings = defineCatalog(
     "roles.mentionableHint":
       "Sonst erreicht @{role} nur, wer „@everyone und @here“ verwenden darf.",
     "roles.permissionsLabel": "Rechte",
+    "roles.selfAssignableLabel": "Mitglieder können diese Rolle selbst wählen",
+    "roles.selfAssignableHint":
+      "Sie steht für alle unter „Rollen wählen“ und zählt nicht für den Rang. Wer sie hat, behält sie, wenn du das ausschaltest.",
+    "roles.selfAssignableFlags": "Nur für Rollen ohne Rechte",
+    "roles.selfAssignableLock":
+      "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
+    "roles.descriptionLabel": "Beschreibung",
+    "roles.descriptionHint":
+      "Steht unter „Rollen wählen“ bei der Rolle. Höchstens 100 Zeichen.",
     "roles.inherited": "über „{role}“",
     "roles.ownerText":
       "Der Inhaber hat immer alle Rechte und sieht jeden Kanal.",
@@ -238,6 +280,40 @@ export const serverSettings = defineCatalog(
     "invites.revoke": "Widerrufen",
     "invites.revoked": "Link widerrufen.",
     "invites.createdBy": "{name} · erstellt am {date}",
+    // New members need approval (GEL-153): the setting, and the links that
+    // let people in all the same.
+    "approval.label": "Neue Mitglieder brauchen eine Freigabe",
+    "approval.hint":
+      "Wer einen Link öffnet, fragt den Beitritt erst an. Nur Links von dir und von Mitgliedern, die Mitglieder moderieren dürfen, lassen direkt beitreten.",
+    "approval.admitsDirectly": "Direkter Beitritt",
+
+    // Vorlagen: the server's structure as a link (GEL-142).
+    "section.template": "Vorlagen",
+    "template.hint":
+      "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen.",
+    "template.loading": "Lade die Vorlage…",
+    "template.loadFailed": "Die Vorlage konnte nicht geladen werden.",
+    "template.create": "Vorlagenlink erstellen",
+    "template.linkLabel": "Vorlagenlink",
+    "template.copy": "Link kopieren",
+    "template.updated":
+      "Stand vom {date}. Spätere Änderungen am Server kommen erst mit „Abgleichen“ in den Link.",
+    "template.sync": "Abgleichen",
+    "template.syncTitle": "Vorlagenlink abgleichen",
+    "template.contents":
+      "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier.",
+    "template.limited":
+      "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:",
+    "template.saving": "Speichern…",
+    "template.created": "Vorlagenlink erstellt.",
+    "template.synced": "Vorlagenlink abgeglichen.",
+    "template.delete": "Löschen",
+    "template.deleteTitle": "Vorlagenlink löschen?",
+    "template.deleteMessage":
+      "Der Link funktioniert dann nicht mehr. Server, die daraus erstellt wurden, bleiben.",
+    "template.deleted": "Vorlagenlink gelöscht.",
+    "template.deleteFailed": "Vorlagenlink nicht gelöscht.",
+    "template.copyFailed": "Kopieren fehlgeschlagen. Kopiere den Link manuell.",
 
     // Sicherheit: the spam limits (GEL-154).
     "section.safety": "Sicherheit",
@@ -371,6 +447,7 @@ export const serverSettings = defineCatalog(
     "audit.on": "an",
     "audit.off": "aus",
     "audit.none": "keine",
+    "audit.changed": "{label} geändert",
     "audit.unknown": "{actor} hat etwas geändert",
     "audit.action.member.kick": "{actor} hat {user} vom Server entfernt",
     "audit.action.member.ban": "{actor} hat {user} gesperrt",
@@ -420,6 +497,8 @@ export const serverSettings = defineCatalog(
     "audit.action.server.update": "{actor} hat den Server geändert",
     "audit.action.server.icon": "{actor} hat das Serverbild geändert",
     "audit.action.server.iconRemove": "{actor} hat das Serverbild entfernt",
+    "audit.action.server.banner": "{actor} hat das Banner geändert",
+    "audit.action.server.bannerRemove": "{actor} hat das Banner entfernt",
     "audit.action.server.emojiAdd":
       "{actor} hat das Emoji {target} hinzugefügt",
     "audit.action.server.emojiRename":
@@ -445,6 +524,14 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden",
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
+    "audit.action.server.rulesAskAgain":
+      "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen",
+    "audit.action.server.templateCreate":
+      "{actor} hat einen Vorlagenlink erstellt",
+    "audit.action.server.templateSync":
+      "{actor} hat den Vorlagenlink abgeglichen",
+    "audit.action.server.templateDelete":
+      "{actor} hat den Vorlagenlink gelöscht",
     "audit.renamed.emoji": "{actor} hat das Emoji {old} in {new} umbenannt",
     "audit.renamed.role": "{actor} hat die Rolle {old} in {new} umbenannt",
     "audit.renamed.category":
@@ -460,9 +547,11 @@ export const serverSettings = defineCatalog(
     "audit.field.basePermissions": "Berechtigungen von „Alle Mitglieder“",
     "audit.field.hoist": "Getrennt angezeigt",
     "audit.field.mentionable": "Erwähnbar",
+    "audit.field.selfAssignable": "Selbst wählbar",
     "audit.field.limited": "Zugriff eingeschränkt",
     "audit.field.sendLimited": "Schreiben eingeschränkt",
     "audit.field.roles": "Rollen mit Zugriff",
+    "audit.field.inviteRoles": "Rollen",
     "audit.field.sendRoles": "Rollen, die schreiben dürfen",
     "audit.field.members": "Einzelne Mitglieder",
     "audit.field.category": "Kategorie",
@@ -472,7 +561,11 @@ export const serverSettings = defineCatalog(
     "audit.field.listed": "Im Verzeichnis",
     "audit.field.description": "Beschreibung",
     "audit.field.language": "Sprache",
+    "audit.field.topic": "Thema",
+    "audit.field.joinApproval": "Neue Mitglieder brauchen eine Freigabe",
     "audit.field.joinMode": "Beitritt",
+    "audit.field.requestPrompt": "Frage an Anfragende",
+    "audit.field.messageRequired": "Nachricht erforderlich",
     "audit.field.tag": "Server-Tag",
     "audit.field.tagEmoji": "Emoji des Server-Tags",
     "audit.field.mentionLimit": "Erwähnungen pro Nachricht",
@@ -489,6 +582,8 @@ export const serverSettings = defineCatalog(
     "danger.deleteMessage":
       "Kanäle, Nachrichten, Einladungen und Mitgliedschaften werden gelöscht.",
     "danger.delete": "Server löschen",
+    "confirmName.label": "Name des Servers zur Bestätigung",
+    "confirmName.hint": "Gib „{name}“ ein, um zu bestätigen.",
     "danger.leaveTitle": "Server „{name}“ verlassen?",
     "danger.leaveConfirm": "Verlassen",
     "danger.leave": "Server verlassen",
@@ -504,6 +599,7 @@ export const serverSettings = defineCatalog(
       "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
     "directory.listed": "Im Verzeichnis zeigen",
     "directory.description": "Beschreibung",
+    "directory.descriptionHint": "Dieselbe wie unter Allgemein.",
     "directory.descriptionCount": "{length} / {max} Zeichen",
     "directory.descriptionRequired":
       "Im Verzeichnis braucht der Server eine Beschreibung.",
@@ -513,12 +609,23 @@ export const serverSettings = defineCatalog(
     "directory.language": "Sprache",
     "directory.languagePick": "Sprache wählen",
     "directory.languageRequired": "Bitte eine Sprache wählen.",
+    "directory.topic": "Thema",
+    "directory.topicPick": "Thema wählen",
+    "directory.topicRequired": "Bitte ein Thema wählen.",
     "directory.joinMode": "Beitritt",
     "directory.joinOpen": "Offen",
     "directory.joinOpenHint": "Jeder kann direkt beitreten.",
     "directory.joinRequest": "Auf Anfrage",
     "directory.joinRequestHint":
       "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an.",
+    "directory.joinApproval":
+      "Auf Anfrage, weil neue Mitglieder eine Freigabe brauchen. Das stellst du unter Einladungen ein.",
+    "directory.prompt": "Frage an Anfragende",
+    "directory.promptHint":
+      "Steht in der Anfrage über dem Textfeld, höchstens 200 Zeichen.",
+    "directory.promptInvalid": "Die Frage enthält ungültige Zeichen.",
+    "directory.promptTooLong": "Die Frage ist zu lang.",
+    "directory.messageRequired": "Nachricht erforderlich",
     // The server tag (GEL-98), offered while the server is listed.
     "directory.tag": "Server-Tag",
     "directory.tagHint":
@@ -529,15 +636,40 @@ export const serverSettings = defineCatalog(
     "directory.tagInvalid":
       "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen.",
     "directory.preview": "Vorschau",
-    "directory.saving": "Speichert…",
-    "directory.unchanged": "Keine Änderungen.",
     "joinRequests.title": "Beitrittsanfragen",
     "joinRequests.loading": "Lade Anfragen…",
     "joinRequests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
     "joinRequests.empty": "Keine offenen Anfragen.",
+    "joinRequests.viaInviteFrom": "über Einladung von {name}",
+    "joinRequests.viaInvite": "über eine Einladung",
     "joinRequests.accept": "Annehmen",
     "joinRequests.decline": "Ablehnen",
     "joinRequests.ban": "Sperren",
+    "joinRequests.ask": "Rückfrage stellen",
+    "joinRequests.view": "Anzeigen",
+    "joinRequests.open": "Offen",
+    "joinRequests.history": "Verlauf",
+    "joinRequests.declineAll": "Alle ablehnen",
+    "joinRequests.declineAllTitle": {
+      one: "{count} Anfrage ablehnen?",
+      other: "{count} Anfragen ablehnen?",
+    },
+    "joinRequests.declineAllMessage":
+      "Wer abgelehnt wird, kann erst nach 7 Tagen wieder anfragen. Anfragen, die inzwischen dazugekommen sind, bleiben offen.",
+    "joinRequests.historyHint":
+      "Entschiedene Anfragen bleiben 30 Tage im Verlauf.",
+    "joinRequests.historyLoading": "Lade den Verlauf…",
+    "joinRequests.historyFailed": "Der Verlauf konnte nicht geladen werden.",
+    "joinRequests.historyEmpty":
+      "In den letzten 30 Tagen wurde keine Anfrage entschieden.",
+    "joinRequests.historyMoreFailed":
+      "Weitere Einträge konnten nicht geladen werden.",
+    "joinRequests.more": "Mehr laden",
+    "joinRequests.loadingMore": "Lädt…",
+    "joinRequests.accepted": "Angenommen",
+    "joinRequests.acceptedBy": "Angenommen von {name}",
+    "joinRequests.declined": "Abgelehnt",
+    "joinRequests.declinedBy": "Abgelehnt von {name}",
     "joinRequests.count": {
       one: "{count} offene Anfrage",
       other: "{count} offene Anfragen",
@@ -551,8 +683,10 @@ export const serverSettings = defineCatalog(
     "transfer.member": "Neuer Inhaber",
     "transfer.submit": "Übergeben",
     "transfer.pending": "Wird übergeben…",
-    "transfer.confirmTitle": "„{server}“ an {name} übergeben?",
-    "transfer.confirmMessage": "Du kannst das nicht selbst rückgängig machen.",
+    "transfer.message":
+      "Du bleibst Mitglied und behältst deine Rollen. Löschen und übergeben kann den Server dann nur noch der neue Inhaber. Du kannst das nicht selbst rückgängig machen.",
+    "transfer.search": "Neuen Inhaber suchen",
+    "transfer.change": "Ändern",
 
     "prune.open": "Inaktive Mitglieder entfernen…",
     "prune.title": "Inaktive Mitglieder entfernen",
@@ -592,10 +726,31 @@ export const serverSettings = defineCatalog(
     "section.danger": "Danger zone",
 
     "general.hint":
-      "A new picture applies at once; the name applies when you save.",
+      "The picture and banner apply at once; the name, description and welcome text apply when you save.",
     "general.nameLabel": "Server name",
+    "general.descriptionHint":
+      "Anyone with an invite link sees the description, even without an account.",
     "general.saving": "Saving…",
     "general.unchanged": "No changes.",
+    "general.reset": "Reset",
+    "welcomeText.label": "Welcome text",
+    "welcomeText.hint":
+      "Shown to every member at the top of the overview. Formatting, links, #channels and emoji work as in messages.",
+    "serverText.count": "{length} / {max} characters",
+    "serverText.preview": "Preview",
+    "rules.label": "Rules",
+    "rules.hint":
+      "Every member finds them on the overview and in the server menu.",
+    "rules.textHint":
+      "Formatting, links, #channels and emoji work as in messages. Left empty, the server has no rules.",
+    "rules.requiredLabel": "Members must accept the rules",
+    "rules.requiredHint":
+      "Only then can new members write, react and join voice channels. Whoever is a member already is not asked.",
+    "rules.askAgain": "Ask everyone again",
+    "rules.askAgainTitle": "Ask everyone again?",
+    "rules.askAgainMessage":
+      "Every member but you has to accept the rules before they write, react or join a voice channel again. Running calls go on.",
+    "rules.askedAgain": "Everyone will be asked.",
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
@@ -606,6 +761,13 @@ export const serverSettings = defineCatalog(
     "afk.hidden": "A channel you can’t see",
     "afk.timeLabel": "Time until AFK",
     "afk.minutes": "{minutes} minutes",
+    "welcome.label": "Welcome messages",
+    "welcome.hint":
+      "When someone joins, a line in the chosen text channel says so. Nobody is notified.",
+    "welcome.noChannel": "The server needs a text channel for this.",
+    "welcome.channelLabel": "Channel for welcome messages",
+    "welcome.limited":
+      "This channel is limited to roles: new members can’t see the line.",
     "icon.upload": "Upload picture",
     "icon.uploading": "Uploading…",
     "icon.removing": "Removing…",
@@ -633,6 +795,11 @@ export const serverSettings = defineCatalog(
     "emoji.animated":
       "Animated pictures don’t work. Choose one without animation.",
     "icon.pickLabel": "Choose server picture",
+    "banner.label": "Banner",
+    "banner.upload": "Upload banner",
+    "banner.pickLabel": "Choose banner",
+    "banner.hint":
+      "Cropped to 3 : 1. Anyone with an invite link sees the banner, even without an account.",
 
     "permission.administrator.label": "Administrator",
     "permission.administrator.hint":
@@ -642,7 +809,7 @@ export const serverSettings = defineCatalog(
       "Without it, a member sees no channel. With it, each channel's access applies.",
     "permission.manageServer.label": "Manage server",
     "permission.manageServer.hint":
-      "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
+      "Rename the server, change its picture, banner and description, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
     "permission.manageChannels.label": "Manage channels",
     "permission.manageChannels.hint":
       "Create, rename, move and delete categories and channels, and limit channels to roles.",
@@ -722,6 +889,15 @@ export const serverSettings = defineCatalog(
     "roles.mentionableHint":
       "Otherwise only members who may use “@everyone and @here” reach @{role}.",
     "roles.permissionsLabel": "Permissions",
+    "roles.selfAssignableLabel": "Members can pick this role",
+    "roles.selfAssignableHint":
+      "Everyone finds it under “Choose roles”, and it does not count for rank. Whoever has it keeps it when you switch this off.",
+    "roles.selfAssignableFlags": "Only for roles without permissions",
+    "roles.selfAssignableLock":
+      "Members can pick this role. Switch that off first to give it permissions.",
+    "roles.descriptionLabel": "Description",
+    "roles.descriptionHint":
+      "Shown with the role under “Choose roles”. Up to 100 characters.",
     "roles.inherited": "via “{role}”",
     "roles.ownerText":
       "The owner always has every permission and sees every channel.",
@@ -803,6 +979,37 @@ export const serverSettings = defineCatalog(
     "invites.revoke": "Revoke",
     "invites.revoked": "Link revoked.",
     "invites.createdBy": "{name} · created on {date}",
+    "approval.label": "New members need approval",
+    "approval.hint":
+      "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.",
+    "approval.admitsDirectly": "Joins directly",
+
+    "section.template": "Templates",
+    "template.hint":
+      "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.",
+    "template.loading": "Loading the template…",
+    "template.loadFailed": "The template couldn’t be loaded.",
+    "template.create": "Create template link",
+    "template.linkLabel": "Template link",
+    "template.copy": "Copy link",
+    "template.updated":
+      "As of {date}. Later changes to the server reach the link only with “Sync”.",
+    "template.sync": "Sync",
+    "template.syncTitle": "Sync template link",
+    "template.contents":
+      "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.",
+    "template.limited":
+      "Whoever has the link also sees the names of these limited channels and categories:",
+    "template.saving": "Saving…",
+    "template.created": "Template link created.",
+    "template.synced": "Template link synced.",
+    "template.delete": "Delete",
+    "template.deleteTitle": "Delete template link?",
+    "template.deleteMessage":
+      "The link stops working. Servers created from it stay.",
+    "template.deleted": "Template link deleted.",
+    "template.deleteFailed": "Template link not deleted.",
+    "template.copyFailed": "Copying failed. Copy the link manually.",
 
     "section.safety": "Safety",
     "safety.loading": "Loading the safety settings…",
@@ -927,6 +1134,7 @@ export const serverSettings = defineCatalog(
     "audit.on": "on",
     "audit.off": "off",
     "audit.none": "none",
+    "audit.changed": "{label} changed",
     "audit.unknown": "{actor} changed something",
     "audit.action.member.kick": "{actor} removed {user} from the server",
     "audit.action.member.ban": "{actor} banned {user}",
@@ -964,6 +1172,8 @@ export const serverSettings = defineCatalog(
     "audit.action.server.update": "{actor} changed the server",
     "audit.action.server.icon": "{actor} changed the server picture",
     "audit.action.server.iconRemove": "{actor} removed the server picture",
+    "audit.action.server.banner": "{actor} changed the banner",
+    "audit.action.server.bannerRemove": "{actor} removed the banner",
     "audit.action.server.emojiAdd": "{actor} added the emoji {target}",
     "audit.action.server.emojiRename": "{actor} renamed the emoji {target}",
     "audit.action.server.emojiDelete": "{actor} deleted the emoji {target}",
@@ -982,6 +1192,11 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} paused joins and new direct messages until they are resumed",
     "audit.action.server.joinsResume": "{actor} resumed joins",
+    "audit.action.server.rulesAskAgain":
+      "{actor} asked every member to accept the rules again",
+    "audit.action.server.templateCreate": "{actor} created a template link",
+    "audit.action.server.templateSync": "{actor} synced the template link",
+    "audit.action.server.templateDelete": "{actor} deleted the template link",
     "audit.renamed.emoji": "{actor} renamed the emoji {old} to {new}",
     "audit.renamed.role": "{actor} renamed the role {old} to {new}",
     "audit.renamed.category": "{actor} renamed the category {old} to {new}",
@@ -996,9 +1211,11 @@ export const serverSettings = defineCatalog(
     "audit.field.basePermissions": "Permissions of “All members”",
     "audit.field.hoist": "Shown separately",
     "audit.field.mentionable": "Mentionable",
+    "audit.field.selfAssignable": "Members can pick it",
     "audit.field.limited": "Access limited",
     "audit.field.sendLimited": "Writing limited",
     "audit.field.roles": "Roles with access",
+    "audit.field.inviteRoles": "Roles",
     "audit.field.sendRoles": "Roles that may write",
     "audit.field.members": "Individual members",
     "audit.field.category": "Category",
@@ -1008,7 +1225,11 @@ export const serverSettings = defineCatalog(
     "audit.field.listed": "In the directory",
     "audit.field.description": "Description",
     "audit.field.language": "Language",
+    "audit.field.topic": "Topic",
+    "audit.field.joinApproval": "New members need approval",
     "audit.field.joinMode": "Joining",
+    "audit.field.requestPrompt": "Question for requesters",
+    "audit.field.messageRequired": "Message required",
     "audit.field.tag": "Server tag",
     "audit.field.tagEmoji": "Server tag emoji",
     "audit.field.mentionLimit": "Mentions per message",
@@ -1024,6 +1245,8 @@ export const serverSettings = defineCatalog(
     "danger.deleteMessage":
       "Channels, messages, invites and memberships will be deleted.",
     "danger.delete": "Delete server",
+    "confirmName.label": "Server name to confirm",
+    "confirmName.hint": "Type “{name}” to confirm.",
     "danger.leaveTitle": "Leave server “{name}”?",
     "danger.leaveConfirm": "Leave",
     "danger.leave": "Leave server",
@@ -1038,6 +1261,7 @@ export const serverSettings = defineCatalog(
       "The operator has removed this server from the directory.",
     "directory.listed": "Show in the directory",
     "directory.description": "Description",
+    "directory.descriptionHint": "The same as under General.",
     "directory.descriptionCount": "{length} / {max} characters",
     "directory.descriptionRequired":
       "A server in the directory needs a description.",
@@ -1047,12 +1271,23 @@ export const serverSettings = defineCatalog(
     "directory.language": "Language",
     "directory.languagePick": "Choose a language",
     "directory.languageRequired": "Please choose a language.",
+    "directory.topic": "Topic",
+    "directory.topicPick": "Choose a topic",
+    "directory.topicRequired": "Please choose a topic.",
     "directory.joinMode": "Joining",
     "directory.joinOpen": "Open",
     "directory.joinOpenHint": "Anyone can join straight away.",
     "directory.joinRequest": "On request",
     "directory.joinRequestHint":
       "You or anyone who may moderate members accepts requests.",
+    "directory.joinApproval":
+      "On request, because new members need approval. You set that under Invites.",
+    "directory.prompt": "Question for requesters",
+    "directory.promptHint":
+      "Shown above the text field of the request, up to 200 characters.",
+    "directory.promptInvalid": "The question contains invalid characters.",
+    "directory.promptTooLong": "The question is too long.",
+    "directory.messageRequired": "Message required",
     "directory.tag": "Server tag",
     "directory.tagHint":
       "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.",
@@ -1062,15 +1297,38 @@ export const serverSettings = defineCatalog(
     "directory.tagInvalid":
       "Please use 2 to 4 letters or digits, without spaces or special characters.",
     "directory.preview": "Preview",
-    "directory.saving": "Saving…",
-    "directory.unchanged": "No changes.",
     "joinRequests.title": "Join requests",
     "joinRequests.loading": "Loading requests…",
     "joinRequests.loadFailed": "The requests couldn’t be loaded.",
     "joinRequests.empty": "No open requests.",
+    "joinRequests.viaInviteFrom": "via invite from {name}",
+    "joinRequests.viaInvite": "via an invite",
     "joinRequests.accept": "Accept",
     "joinRequests.decline": "Decline",
     "joinRequests.ban": "Ban",
+    "joinRequests.ask": "Ask a question",
+    "joinRequests.view": "Show",
+    "joinRequests.open": "Open",
+    "joinRequests.history": "History",
+    "joinRequests.declineAll": "Decline all",
+    "joinRequests.declineAllTitle": {
+      one: "Decline {count} request?",
+      other: "Decline {count} requests?",
+    },
+    "joinRequests.declineAllMessage":
+      "Anyone declined can ask again only after 7 days. Requests that came in meanwhile stay open.",
+    "joinRequests.historyHint":
+      "Decided requests stay in the history for 30 days.",
+    "joinRequests.historyLoading": "Loading the history…",
+    "joinRequests.historyFailed": "The history couldn’t be loaded.",
+    "joinRequests.historyEmpty": "No request was decided in the last 30 days.",
+    "joinRequests.historyMoreFailed": "More entries couldn’t be loaded.",
+    "joinRequests.more": "Load more",
+    "joinRequests.loadingMore": "Loading…",
+    "joinRequests.accepted": "Accepted",
+    "joinRequests.acceptedBy": "Accepted by {name}",
+    "joinRequests.declined": "Declined",
+    "joinRequests.declinedBy": "Declined by {name}",
     "joinRequests.count": {
       one: "{count} open request",
       other: "{count} open requests",
@@ -1083,8 +1341,10 @@ export const serverSettings = defineCatalog(
     "transfer.member": "New owner",
     "transfer.submit": "Transfer",
     "transfer.pending": "Transferring…",
-    "transfer.confirmTitle": "Transfer “{server}” to {name}?",
-    "transfer.confirmMessage": "You can’t undo this yourself.",
+    "transfer.message":
+      "You stay a member and keep your roles. Only the new owner can then delete the server or transfer it. You can’t undo this yourself.",
+    "transfer.search": "Search for the new owner",
+    "transfer.change": "Change",
 
     "prune.open": "Remove inactive members…",
     "prune.title": "Remove inactive members",

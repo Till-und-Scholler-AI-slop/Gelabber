@@ -40,7 +40,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
     select: (state: { location: { pathname: string } }) => unknown;
   }) => select({ location: { pathname: "/" } }),
 }));
-vi.mock("../discover/queries.ts", () => ({
+vi.mock("../discover/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../discover/queries.ts")>()),
   useDirectoryStatus: () => ({ data: { enabled: true } }),
 }));
 vi.mock("../dms/queries.ts", async (importOriginal) => ({
@@ -111,6 +112,7 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
 }));
 
 import { scopeGeneration } from "../auth/scope.ts";
+import { applyDirectoryFrame } from "../discover/queries.ts";
 import { friendKeys } from "../friends/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
@@ -128,6 +130,7 @@ const server = (id: string, name: string): Server => ({
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id,
   name,
   owner_id: "ada",
@@ -164,6 +167,8 @@ const detail = (
     name,
     username: name.toLowerCase(),
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
     role: "member",
@@ -291,6 +296,43 @@ describe("a server tile on the rail", () => {
     // nothing to show.
     expect(news("Spieleabend")).toBeNull();
     expect(news("Lesekreis")).toBeNull();
+  });
+
+  it("counts the join requests that wait apart from the mentions, for who answers them (GEL-146)", async () => {
+    const answers = { ...wohnzimmer, permissions: ["moderate_members"] };
+    fixture.rows = [
+      {
+        channel_id: "c1",
+        server_id: wohnzimmer.id,
+        unread_count: 5,
+        mention_count: 2,
+      } as ReadState,
+    ];
+    const count = (id: string, n: number) =>
+      applyDirectoryFrame(
+        client,
+        { userId: "me", generation: scopeGeneration() },
+        { op: "jq", s: id, n },
+      );
+    const badges = (name: string) => [
+      tile(name)?.querySelector(".unread-count")?.textContent,
+      tile(name)?.querySelector(".server-tile-requests")?.textContent,
+    ];
+    await count(wohnzimmer.id, 3);
+    // A count of when the account still answered there.
+    await count(spieleabend.id, 4);
+    await mount(
+      <ServerList
+        servers={[answers as Server, spieleabend]}
+        activeId={undefined}
+      />,
+    );
+    await expect.poll(() => badges("Wohnzimmer")).toEqual(["2", "3"]);
+    expect(described("Wohnzimmer")).toContain("3 offene Beitrittsanfragen");
+    expect(badges("Spieleabend")).toEqual([undefined, undefined]);
+    // On connecting the server says every count, 0 included.
+    await count(wohnzimmer.id, 0);
+    await expect.poll(() => badges("Wohnzimmer")).toEqual(["2", undefined]);
   });
 
   it("marks the own call apart from others' calls, and a Live above both", async () => {

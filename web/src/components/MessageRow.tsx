@@ -106,6 +106,7 @@ import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { copyText } from "../servers/clipboard.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
+import { starterName } from "../servers/starterNames.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
@@ -873,7 +874,20 @@ function MessageRowContent({
         {...menuHandlers}
       >
         <span className="lr-message-system-icon">
-          {message.system.kind.startsWith("group_") ? (
+          {message.system.kind === "member_joined" ? (
+            <PersonButton
+              person={message.author}
+              known={message.author}
+              picture
+              className="flex"
+            >
+              <Avatar
+                id={message.author.id}
+                name={message.author.name}
+                url={author.avatarUrl}
+              />
+            </PersonButton>
+          ) : message.system.kind.startsWith("group_") ? (
             <UsersIcon size={14} />
           ) : (
             <PollIcon size={14} />
@@ -1377,23 +1391,25 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
         </button>
       </p>
     );
-  const summary = reply.has_poll
-    ? pollLine(reply.excerpt ?? "")
-    : (reply.excerpt &&
-        readableMentions(
-          plainText(reply.excerpt),
-          members,
-          roles,
-          channels,
-          serverEmoji,
-        )) ||
-      (reply.has_gif
-        ? "GIF" // i18n-ok
-        : reply.voice_ms !== undefined
-          ? voiceExcerpt(reply.voice_ms)
-          : reply.has_attachment
-            ? t("row.replyAttachment")
-            : "");
+  const summary = reply.joined
+    ? t("row.replyJoined")
+    : reply.has_poll
+      ? pollLine(reply.excerpt ?? "")
+      : (reply.excerpt &&
+          readableMentions(
+            plainText(reply.excerpt),
+            members,
+            roles,
+            channels,
+            serverEmoji,
+          )) ||
+        (reply.has_gif
+          ? "GIF" // i18n-ok
+          : reply.voice_ms !== undefined
+            ? voiceExcerpt(reply.voice_ms)
+            : reply.has_attachment
+              ? t("row.replyAttachment")
+              : "");
   return (
     <button
       type="button"
@@ -1428,7 +1444,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
       <span className="lr-reply-excerpt">
         {t("forward.label")}
         {origin
-          ? ` · ${origin.server_id ? `#${origin.channel_name ?? ""}` : t("forward.dm")}`
+          ? ` · ${origin.server_id ? `#${starterName(origin.channel_name ?? "", origin.channel_starter_key)}` : t("forward.dm")}`
           : null}
         {" · "}
         <time dateTime={created_at} title={formatFull(created_at)}>

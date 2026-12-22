@@ -13,20 +13,27 @@ import {
   railChannel,
   useLastChannel,
 } from "../servers/lastChannel.ts";
+import { openForeignInvite } from "../servers/inviteCode.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { callSheetKeys } from "../voice/shortcuts.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
-import { CheckCheckIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
+import {
+  CheckCheckIcon,
+  ExternalIcon,
+  HashIcon,
+  LinkIcon,
+  SpeakerIcon,
+} from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Picker, type PickerOption } from "./Picker.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import {
   entryPresence,
-  rankEntries,
   switchEntries,
+  switcherResults,
   type SwitchEntry,
   type SwitchTarget,
 } from "./quickSwitch.ts";
@@ -99,7 +106,7 @@ function SwitcherBody({
       nicknames,
     ],
   );
-  const options = rankEntries(entries, query).map(
+  const options = switcherResults(entries, query, window.location.origin).map(
     (entry): PickerOption<SwitchTarget> => ({
       id: entry.id,
       value: entry.target,
@@ -116,6 +123,18 @@ function SwitcherBody({
       void everything
         .markRead()
         .catch((error) => notifyError(error, t("rowMenu.notMarkedRead")));
+      return;
+    }
+    if (target.kind === "invite") {
+      void navigate({ to: "/invite/$code", params: { code: target.code } });
+      return;
+    }
+    if (target.kind === "template") {
+      void navigate({ to: "/template/$code", params: { code: target.code } });
+      return;
+    }
+    if (target.kind === "foreignInvite") {
+      openForeignInvite(target.invite);
       return;
     }
     if (target.kind === "dm") {
@@ -179,6 +198,8 @@ export function SwitchIcon({
   status: PresenceStatus | null;
 }) {
   if (entry.kind === "action") return <CheckCheckIcon size={18} />;
+  if (entry.kind === "invite") return <LinkIcon size={18} />;
+  if (entry.kind === "external") return <ExternalIcon size={18} />;
   if (entry.kind === "dm")
     return (
       <PresenceAvatar
@@ -214,11 +235,11 @@ export function SwitchIcon({
  * (GEL-211), as its row in the channel list shows it. */
 export function EntryBadge({ entry }: { entry: SwitchEntry }) {
   const target = entry.target;
-  if (target.kind === "markEverythingRead") return null;
   if (target.kind === "server")
     return (
       <UnreadBadge serverId={target.serverId} className="shell-picker-badge" />
     );
+  if (!("channelId" in target)) return null;
   return (
     <UnreadBadge channelId={target.channelId} className="shell-picker-badge" />
   );

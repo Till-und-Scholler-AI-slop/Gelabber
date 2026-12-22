@@ -94,6 +94,10 @@ pub struct Friend {
     /// always reads the whole card.
     pub avatar_decoration: Option<String>,
     pub accent_color: Option<String>,
+    /// They deactivated the account (GEL-287): a new DM would be refused
+    /// with `user_deactivated`. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -123,6 +127,8 @@ struct Row {
     avatar_decoration: Option<String>,
     #[sqlx(default)]
     accent_color: Option<String>,
+    #[sqlx(default)]
+    deactivated: bool,
 }
 
 impl From<&User> for Person {
@@ -145,7 +151,8 @@ async fn list(
     let friends = sqlx::query_as::<_, Row>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, ",
         crate::status_columns!(),
-        ", u.avatar_decoration, u.accent_color, f.created_at AS at \
+        ", u.avatar_decoration, u.accent_color, \
+         u.deactivated_at IS NOT NULL AS deactivated, f.created_at AS at \
          FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
@@ -200,6 +207,7 @@ async fn list(
                 status_emoji: row.status_emoji,
                 avatar_decoration: row.avatar_decoration,
                 accent_color: row.accent_color,
+                deactivated: row.deactivated,
             })
             .collect(),
         incoming: requests(incoming),

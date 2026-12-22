@@ -425,7 +425,7 @@ pub struct Shown {
     /// `None`: their account name.
     pub nickname: Option<String>,
     /// `None`: their account's picture. Named apart from the account's
-    /// `avatar_url`, which v0.28 clients go on showing.
+    /// `avatar_url`, which stays beside it.
     pub server_avatar_url: Option<String>,
 }
 
@@ -468,8 +468,7 @@ async fn announce(state: &AppState, tx: &mut PgConnection, server_id: Uuid, user
 }
 
 /// The server event `{"k": "m", "profile": …, "nickname": …,
-/// "server_avatar_url": …}` about `profile`'s owner on the server's topic. A
-/// v0.28 client reads the profile and ignores the rest.
+/// "server_avatar_url": …}` about `profile`'s owner on the server's topic.
 pub(crate) async fn publish_member(
     state: &AppState,
     server_id: Uuid,

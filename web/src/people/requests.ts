@@ -52,7 +52,7 @@ export const closeListingCard = () =>
 export type ModerationRequest = {
   server: Pick<
     ServerDetail,
-    "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+    "id" | "name" | "role" | "permissions" | "owner_id" | "members" | "roles"
   >;
   member: Member;
   action: "timeout" | "kick" | "ban";

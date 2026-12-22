@@ -1,39 +1,26 @@
-//! The directory's dialog "Beitritt anfragen" with an optional message
-//! (components/DirectoryDialogs.tsx). "Server melden" is the shell's
-//! report dialog (`overlays::report`).
+//! The directory's dialog "Beitritt anfragen" with its message
+//! (components/DirectoryDialogs.tsx). "Server melden" is the shell's report
+//! dialog (`overlays::report`).
 
-use gelabber_client::{Listing, RequestAnswer};
+use gelabber_client::{Listing, RequestAnswer, RequestState};
 use gelabber_i18n::discovery as texts;
 use uuid::Uuid;
 
+use super::request_message::RequestMessage;
 use super::{Answer, State, patch};
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, field_message};
 use crate::screens::shell::overlays::report::{buttons, form_error, lead};
 use crate::task::{Pending, poll};
 use crate::theme::space;
-use crate::widgets::{Modal, TextField};
-
-/// `MESSAGE_MAX`.
-const MESSAGE_MAX: usize = 300;
-
-/// `validateMessage`: one line of at most 300 characters; empty is fine.
-pub fn validate_message(raw: &str) -> Option<&'static str> {
-    let value = raw.trim();
-    if value.chars().count() > MESSAGE_MAX {
-        Some("too_long")
-    } else if value.chars().any(char::is_control) {
-        Some("invalid")
-    } else {
-        None
-    }
-}
+use crate::widgets::Modal;
 
 pub struct RequestForm {
     server: Uuid,
     name: String,
-    message: String,
-    errors: FormErrors,
+    /// The server's question, and whether it wants a message.
+    prompt: Option<String>,
+    required: bool,
+    message: RequestMessage,
     pending: Option<Answer<RequestAnswer>>,
 }
 
@@ -41,10 +28,19 @@ pub(super) fn open_request(s: &mut State, listing: &Listing) {
     s.request = Some(RequestForm {
         server: listing.server_id,
         name: listing.name.clone(),
-        message: String::new(),
-        errors: FormErrors::default(),
+        prompt: listing.request_prompt.clone(),
+        required: listing.message_required,
+        message: RequestMessage::default(),
         pending: None,
     });
+}
+
+fn sent(s: &mut State, server: Uuid, request: RequestState) {
+    patch(s, server, |l| {
+        l.request = Some(request);
+        l.retry_at = None;
+    });
+    s.requests_version += 1;
 }
 
 /// The answers of a sent request.
@@ -56,10 +52,7 @@ pub(super) fn take_answers(s: &mut State) {
     if let Some((server, result)) = closed {
         s.request_sent = None;
         match result {
-            Ok(answer) => patch(s, server, |l| {
-                l.request = Some(answer.request);
-                l.retry_at = None;
-            }),
+            Ok(answer) => sent(s, server, answer.request),
             Err(_) => s.outdated(),
         }
     }
@@ -68,15 +61,11 @@ pub(super) fn take_answers(s: &mut State) {
         match result {
             Ok(answer) => {
                 let server = s.request.take().map(|f| f.server).unwrap_or_default();
-                patch(s, server, |l| {
-                    l.request = Some(answer.request);
-                    l.retry_at = None;
-                });
+                sent(s, server, answer.request);
             }
             Err(error) => {
                 if let Some(form) = s.request.as_mut() {
-                    form.errors
-                        .from_failure(&Failure::from_api(&error), &["message"]);
+                    form.message.refused(&error);
                 }
                 // The row is out of date (a new mode, a ban, a delist).
                 s.outdated();
@@ -112,18 +101,15 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
         |ui| {
             ui.spacing_mut().item_spacing.y = space::S5;
             lead(ui, &texts::request_lead(&form.name));
-            let field = TextField::new("discover-request-message", &mut form.message)
-                .label(texts::request_message())
-                .hint(Some(texts::request_message_hint()))
-                .autofocus(true)
-                .char_limit(MESSAGE_MAX)
-                .error(form.errors.field("message"))
-                .show(ui);
-            if field.response.changed() {
-                form.errors.clear_field("message");
+            // Remove in v0.31: an older server lets them do neither.
+            let version = app.client.http().server_version();
+            if gelabber_client::version::join_request_history(version.as_deref()) {
+                lead(ui, texts::request_moderators());
             }
-            form_error(ui, &form.errors);
-            let cooldown = form.errors.cooldown();
+            let prompt = form.prompt.as_deref();
+            let entered = form.message.field(ui, prompt, form.required, true);
+            form_error(ui, &form.message.errors);
+            let cooldown = form.message.errors.cooldown();
             let (cancel, sent) = buttons(
                 ui,
                 texts::request_submit(),
@@ -132,35 +118,19 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
                 cooldown,
             );
             done = cancel;
-            if (sent || field.submitted) && !pending && cooldown == 0 {
-                match validate_message(&form.message) {
-                    Some(code) => form
-                        .errors
-                        .set_fields(vec![("message", field_message("message", code))]),
-                    None => {
-                        let http = app.client.http().clone();
-                        let (server, message) = (form.server, form.message.trim().to_owned());
-                        form.pending = Some(Pending::spawn(app.client, async move {
-                            http.request_join(server, &message).await
-                        }));
-                    }
-                }
+            if (sent || entered)
+                && !pending
+                && cooldown == 0
+                && let Some(message) = form.message.checked(form.required)
+            {
+                let http = app.client.http().clone();
+                let server = form.server;
+                form.pending = Some(Pending::spawn(app.client, async move {
+                    http.request_join(server, &message).await
+                }));
             }
         },
         None,
     );
     !(output.close_requested || done)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn checks_like_the_web() {
-        assert_eq!(validate_message(""), None);
-        assert_eq!(validate_message("  Hallo!  "), None);
-        assert_eq!(validate_message(&"a".repeat(301)), Some("too_long"));
-        assert_eq!(validate_message(" a\u{7}b "), Some("invalid"));
-    }
 }

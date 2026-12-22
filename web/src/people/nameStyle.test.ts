@@ -89,27 +89,7 @@ describe("nameStyle (GEL-321, GEL-82)", () => {
     ).toEqual({ ...PLAIN_NAME, font: "light" });
   });
 
-  it("reads a v0.28 payload without the new fields as no style", () => {
-    const old = {
-      roles: [
-        {
-          id: "mods",
-          server_id: "s",
-          name: "mods",
-          color: "blue",
-          permissions: [],
-          position: 0,
-          hoist: false,
-          mentionable: false,
-          created_at: "2026-12-01T00:00:00Z",
-        } satisfies ServerRole,
-      ],
-    };
-    expect(nameStyle({ role_ids: ["mods"] }, old)).toEqual({
-      font: null,
-      paint: { kind: "role", color: "blue", color2: null },
-      icon: null,
-    });
+  it("draws someone without a style plain", () => {
     expect(nameStyle({})).toEqual(PLAIN_NAME);
   });
 

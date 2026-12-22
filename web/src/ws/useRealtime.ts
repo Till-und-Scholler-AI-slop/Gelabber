@@ -701,10 +701,12 @@ export function useRealtimeBridge(
       notify(removalNotice(removal));
       if (shouldLeaveView(viewingServerId, serverId)) {
         forgetServer(client, userId, serverId, { keepDetail: true });
-        void navigate({ to: "/", replace: true }).then(() => {
-          if (!alive()) return;
-          forgetServer(client, userId, serverId);
-        });
+        void navigate({ to: "/", replace: true, ignoreBlocker: true }).then(
+          () => {
+            if (!alive()) return;
+            forgetServer(client, userId, serverId);
+          },
+        );
         return;
       }
       forgetServer(client, userId, serverId);
@@ -752,7 +754,7 @@ export function useRealtimeBridge(
         onSelfRemoved?.(serverId);
         notify(translate(auth, "error.serverBlocked"));
         if (shouldLeaveView(viewingServerId, serverId))
-          void navigate({ to: "/", replace: true });
+          void navigate({ to: "/", replace: true, ignoreBlocker: true });
       }
     });
     return () => {

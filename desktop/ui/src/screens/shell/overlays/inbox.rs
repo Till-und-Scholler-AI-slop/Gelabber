@@ -141,7 +141,7 @@ pub(crate) fn unread_groups(
                     } else {
                         Place::Text(server.id)
                     },
-                    name: ch.name.clone(),
+                    name: ch.name().to_owned(),
                     avatar: None,
                     person: None,
                     unread,
@@ -206,10 +206,10 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             let place = match (m.server_name.as_deref(), m.channel_kind) {
                 (Some(server), ChannelKind::Voice) => format!(
                     "{server} · {}",
-                    gelabber_i18n::chat::toast_voice_chat(m.channel_name.as_deref().unwrap_or(""))
+                    gelabber_i18n::chat::toast_voice_chat(m.channel_name())
                 ),
                 (Some(server), _) => {
-                    format!("{server} · #{}", m.channel_name.as_deref().unwrap_or(""))
+                    format!("{server} · #{}", m.channel_name())
                 }
                 (None, _) => format!(
                     "{} · {}",

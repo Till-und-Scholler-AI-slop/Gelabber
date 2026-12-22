@@ -35,7 +35,7 @@ use crate::widgets::Popover;
 use crate::widgets::tooltip::{Side, Tooltip};
 
 /// `CONTENT_MAX` (messages/rules.ts).
-pub(super) const CONTENT_MAX: i64 = 2000;
+pub(crate) const CONTENT_MAX: i64 = 2000;
 const DRAFT: TextStyle = TextStyle::new(14.5, 400.0, 22.0 / 14.5);
 /// The row's padding around the draft and its buttons.
 const ROW_PAD: f32 = 5.0 + 5.0;
@@ -629,11 +629,16 @@ pub fn height(
 
 /// `validateContent` of a message's wire text: the field code, or `None`.
 pub fn validate_content(wire: &str) -> Option<&'static str> {
+    validate_text(wire, CONTENT_MAX)
+}
+
+/// [`validate_content`] of a text that may have `max` characters.
+pub fn validate_text(wire: &str, max: i64) -> Option<&'static str> {
     let value = wire.replace("\r\n", "\n").replace('\r', "\n");
     let value = value.trim();
     if value.is_empty() {
         Some("required")
-    } else if value.chars().count() as i64 > CONTENT_MAX {
+    } else if value.chars().count() as i64 > max {
         Some("too_long")
     } else if value
         .chars()

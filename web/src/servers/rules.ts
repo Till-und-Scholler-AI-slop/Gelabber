@@ -18,6 +18,12 @@ export function validateName(raw: string): FieldCode | null {
   return null;
 }
 
+/** Whether `typed` is the server's `name`, which deleting it and handing it
+ * on ask for: as it is, capitals included, but for spaces at both ends. */
+export function namesServer(typed: string, name: string): boolean {
+  return typed.trim() === name.trim();
+}
+
 export const EMOJI_NAME_MAX = 32;
 /** How many emoji of its own a server holds (GEL-349). */
 export const SERVER_EMOJI_MAX = 50;
@@ -64,6 +70,10 @@ export function slugifyChannelName(raw: string): string {
   return out.replace(/-+$/, "");
 }
 
+/** A channel's name as the server stores what was typed. */
+export const storedName = (raw: string, kind: ChannelKind): string =>
+  kind === "text" ? slugifyChannelName(raw) : raw.trim();
+
 export function validateChannelName(
   raw: string,
   kind: ChannelKind,
@@ -109,6 +119,16 @@ export function validateRoleName(
   )
     return "taken";
   return null;
+}
+
+/** Characters of a role's description (GEL-163). */
+export const ROLE_DESCRIPTION_MAX = 100;
+
+/** A role's description: one line, up to 100 characters; empty for none. */
+export function validateRoleDescription(raw: string): FieldCode | null {
+  const value = raw.trim();
+  if (chars(value) > ROLE_DESCRIPTION_MAX) return "too_long";
+  return ROLE_CONTROL.test(value) ? "invalid" : null;
 }
 
 /** The Safety form as typed (GEL-154): the limit as text, one word a

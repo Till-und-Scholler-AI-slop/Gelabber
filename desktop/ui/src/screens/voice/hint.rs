@@ -56,7 +56,7 @@ fn entries(app: &AppCtx, server: Uuid) -> (Vec<Entry>, bool, Option<(Uuid, Uuid)
                         who.extend(people.iter().filter(|u| Some(**u) != me).map(name_of));
                         Entry {
                             channel: *channel,
-                            name: s.channel(*channel).map(|c| c.name.clone()),
+                            name: s.channel(*channel).map(|c| c.name().to_owned()),
                             own,
                             who,
                             others: people.iter().filter(|u| Some(**u) != me).copied().collect(),

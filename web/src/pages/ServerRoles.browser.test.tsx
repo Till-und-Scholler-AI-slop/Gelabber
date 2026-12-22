@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
@@ -19,6 +19,8 @@ const role = (id: string, name: string, position: number): ServerRole => ({
   server_id: "s1",
   name,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions: [],
   position,
   hoist: false,
@@ -30,6 +32,8 @@ const member = (user_id: string, role_ids: string[]): Member => ({
   name: user_id,
   username: user_id.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
@@ -40,6 +44,7 @@ const SERVER: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -588,6 +593,43 @@ it("lets anyone mention a role from its switch (GEL-107)", async () => {
   // A role above one's own stays as it is.
   await page.getByRole("button", { name: /^Admins/ }).click();
   await expect.element(mentionable).toBeDisabled();
+});
+
+it("lets members choose a role without permissions, and then takes none (GEL-163)", async () => {
+  await renderEditor(SERVER, "r-guest");
+  const option = switchOf("Mitglieder können diese Rolle selbst wählen");
+  await expect.element(option).not.toBeChecked();
+  await expect.element(switchOf("Server verwalten")).toBeEnabled();
+  await option.click();
+  await expect.element(option).toBeChecked();
+  await expect.element(switchOf("Server verwalten")).toBeDisabled();
+  await expect
+    .element(
+      page.getByText(
+        "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
+      ),
+    )
+    .toBeVisible();
+
+  const description = page.getByRole("textbox", { name: "Beschreibung" });
+  await description.fill(" Für Spieleabende ");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => patches)
+    .toEqual([
+      ["r-guest", { self_assignable: true }],
+      ["r-guest", { description: "Für Spieleabende" }],
+    ]);
+});
+
+it("offers no choice of a role with permissions (GEL-163)", async () => {
+  await renderEditor(LIVE, "r-guest");
+  await expect
+    .element(switchOf("Mitglieder können diese Rolle selbst wählen"))
+    .toBeDisabled();
+  await expect
+    .element(page.getByText("Nur für Rollen ohne Rechte"))
+    .toBeVisible();
 });
 
 it("duplicates a role below itself and opens the copy (GEL-323)", async () => {

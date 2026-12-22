@@ -1428,6 +1428,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 draft,
                 autofocus,
                 ui: &mut pane.edit_ui,
+                enter: row::Enter::Saves,
             }),
         );
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {

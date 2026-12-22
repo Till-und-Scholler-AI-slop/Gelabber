@@ -26,7 +26,6 @@ import {
 } from "./auth/session.ts";
 import { AppShell } from "./components/AppShell.tsx";
 import { lazyPart } from "./components/lazyPart.tsx";
-import { RequireUser } from "./components/RequireUser.tsx";
 import { MainSkeleton } from "./components/ui/Skeleton.tsx";
 import { ChannelPage } from "./pages/ChannelPage.tsx";
 import { DmChannelPage } from "./pages/DmChannelPage.tsx";
@@ -39,6 +38,7 @@ import { validateFriendsSearch } from "./friends/search.ts";
 import { AppPlaceholder, AuthLayout } from "./pages/AuthLayout.tsx";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
+import { TemplatePage } from "./pages/TemplatePage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundCard, NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { PasskeySignInPage } from "./pages/PasskeySignInPage.tsx";
@@ -64,6 +64,7 @@ import { ConfirmEmailPage } from "./pages/ConfirmEmailPage.tsx";
 import { WorkspaceIndexPage } from "./pages/WorkspaceIndexPage.tsx";
 import { WorkspaceLayout } from "./pages/WorkspaceLayout.tsx";
 import { DiscoverPage } from "./pages/DiscoverPage.tsx";
+import { OwnRequestsPage } from "./pages/OwnRequestsPage.tsx";
 import { ensureDirectoryStatus } from "./discover/queries.ts";
 import { ensureFeedbackStatus } from "./feedback/queries.ts";
 import { validateDiscoverSearch } from "./discover/search.ts";
@@ -158,15 +159,15 @@ export const validateAuthSearch = (
 
 /**
  * Guard for signed-in pages: waits for the (single) session bootstrap.
- * Anonymous visitors go to `signIn` and come back here afterwards.
+ * Anonymous visitors go to the login and come back here afterwards.
  */
-function requireUser(signIn: "/login" | "/register" = "/login") {
+function requireUser() {
   return async ({ location }: { location: { href: string } }) => {
     await ensureSession();
     if (useSession.getState().status === "unknown") return;
     if (useSession.getState().status !== "authenticated") {
       throw redirect({
-        to: signIn,
+        to: "/login",
         search: location.href === "/" ? {} : { redirect: location.href },
         replace: true,
       });
@@ -307,13 +308,18 @@ const confirmEmailRoute = createRoute({
 const inviteRoute = createRoute({
   getParentRoute: () => authLayout,
   path: "/invite/$code",
-  // Most people opening an invite have no account yet.
-  beforeLoad: requireUser("/register"),
-  component: () => (
-    <RequireUser>
-      <InvitePage />
-    </RequireUser>
-  ),
+  // Most people opening an invite have no account yet: the page shows them
+  // the server first (GEL-123).
+  beforeLoad: () => ensureSession(),
+  component: InvitePage,
+});
+
+// Unlike an invite, a template is for people with an account (GEL-142).
+const templateRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/template/$code",
+  beforeLoad: requireUser(),
+  component: TemplatePage,
 });
 
 // A first sign-in through a provider names its new account here; the
@@ -588,9 +594,16 @@ const discoverRoute = createRoute({
   validateSearch: validateDiscoverSearch,
   beforeLoad: requireDirectory,
   component: function DiscoverRoute() {
-    const { q, lang } = discoverRoute.useSearch();
-    return <DiscoverPage q={q} lang={lang} />;
+    const { q, lang, topic } = discoverRoute.useSearch();
+    return <DiscoverPage q={q} lang={lang} topic={topic} />;
   },
+});
+
+/** One's own requests to join, also while the directory is off. */
+const ownRequestsRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/join-requests",
+  component: OwnRequestsPage,
 });
 
 const routeTree = rootRoute.addChildren([
@@ -605,6 +618,7 @@ const routeTree = rootRoute.addChildren([
     verifyEmailRoute,
     confirmEmailRoute,
     inviteRoute,
+    templateRoute,
     signInNameRoute,
     signInCodeRoute,
     passkeySignInRoute,
@@ -626,6 +640,7 @@ const routeTree = rootRoute.addChildren([
     oldOperatorRoute,
     oldOperatorPageRoute,
     discoverRoute,
+    ownRequestsRoute,
   ]),
 ]);
 

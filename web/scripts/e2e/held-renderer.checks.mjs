@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { setTimeout, clearTimeout } from "node:timers";
+import { setImmediate as settle } from "node:timers/promises";
 import { URL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -1130,7 +1131,7 @@ test("actual setup proves own renderer progress before deletion and late callbac
   }
 });
 
-test("setup play failure still has owned cleanup and stalled native callbacks never establish a positive control", async () => {
+test("setup play failure still has owned cleanup and stalled native callbacks never establish a positive control", async (t) => {
   const failed = setupFixture({ playError: true });
   await assert.rejects(
     holdActiveMedia(failed.actor, { renderer: true }),
@@ -1139,13 +1140,18 @@ test("setup play failure still has owned cleanup and stalled native callbacks ne
   await releaseHeld(failed.actor);
   assert.equal(failed.removes(), 1);
   const stalled = setupFixture({ stalled: true });
-  await assert.rejects(
-    deadlineProbe(
-      () => holdActiveMedia(stalled.actor, { renderer: true }),
-      Date.now() + 25,
-    ),
-    NativeInterfaceFailure,
+  // A mocked clock: the budget expires once the renderer waits for its first
+  // frame, not before a slow machine sets it up.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const hold = deadlineProbe(
+    () => holdActiveMedia(stalled.actor, { renderer: true }),
+    Date.now() + 25,
   );
+  hold.catch(() => {});
+  await settle();
+  assert.equal(stalled.plays(), 1, "the renderer was not set up");
+  t.mock.timers.tick(25);
+  await assert.rejects(hold, NativeInterfaceFailure);
   assert.equal(stalled.state.heldRenderers[0].frames, 0);
   await releaseHeld(stalled.actor);
   assert.equal(stalled.removes(), 1);

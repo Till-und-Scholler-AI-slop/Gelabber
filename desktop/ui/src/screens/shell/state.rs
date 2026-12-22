@@ -3,14 +3,19 @@
 //! menu or dialog is open, and what the overview fetched. It lives in the
 //! egui context under the shell's own id.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gelabber_client::{ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile};
+use chrono::{DateTime, Utc};
+use gelabber_client::{
+    ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
+    version,
+};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use crate::screens::settings::controls::ImageFlow;
 use crate::task::Pending;
 
 /// `Place` of lastPlace.ts.
@@ -27,6 +32,11 @@ pub struct Memory {
     /// server → the channel last open in it.
     pub channels: HashMap<Uuid, Uuid>,
     pub dm: Option<Uuid>,
+    /// What "Erste Schritte" keeps, by server (GEL-115).
+    pub first_steps: HashMap<Uuid, super::first_steps::Kept>,
+    /// server → the `updated_at` of the welcome text collapsed there
+    /// (GEL-156).
+    pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
 }
 
 /// The step of the "Server hinzufügen" dialog.
@@ -37,19 +47,26 @@ pub enum AddStep {
     Join,
 }
 
-/// How long an invite link works and how often (servers/inviteTerms.ts).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How long an invite link works, how often and which roles it gives
+/// (servers/inviteTerms.ts).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Terms {
     /// Index into `EXPIRY`.
     pub expiry: usize,
     /// Index into `USES`.
     pub uses: usize,
+    /// Whoever joins through the link gets them (GEL-127).
+    pub roles: BTreeSet<Uuid>,
 }
 
 impl Default for Terms {
     fn default() -> Self {
         // "7 Tage", "Unbegrenzt".
-        Self { expiry: 2, uses: 3 }
+        Self {
+            expiry: 2,
+            uses: 3,
+            roles: BTreeSet::new(),
+        }
     }
 }
 
@@ -77,6 +94,10 @@ pub struct InviteState {
     /// When the dialog opened: a link from before says what is left of it
     /// as of then (InviteDialog's `now`).
     pub opened_at: f64,
+    /// The friends the link goes to with one click.
+    pub friends: super::invite_friends::InviteFriends,
+    /// "Rollen vergeben" (GEL-127).
+    pub roles: super::invite_roles::InviteRoles,
 }
 
 impl InviteState {
@@ -96,6 +117,8 @@ impl InviteState {
             looking: None,
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
+            friends: Default::default(),
+            roles: Default::default(),
         }
     }
 
@@ -110,10 +133,104 @@ impl InviteState {
     }
 }
 
+/// The picture chosen for a server that does not exist yet (GEL-115).
+#[derive(Default)]
+pub struct NewPicture {
+    /// From the file chooser through the crop dialog.
+    pub flow: Option<ImageFlow>,
+    pub picked: Option<PickedPicture>,
+    pub error: Option<String>,
+}
+
+/// The cropped picture as it is uploaded, and as it shows.
+pub struct PickedPicture {
+    pub data: Vec<u8>,
+    pub kind: &'static str,
+    pub shown: egui::TextureHandle,
+}
+
+/// What a new server starts with (GEL-142).
+pub enum Structure {
+    /// One of the layouts the server offers. While `layouts` is empty
+    /// (loading, failed, a v0.29 server) it gets the usual channels.
+    Starter {
+        layouts: Vec<StarterLayout>,
+        load: Option<Pending<Vec<StarterLayout>>>,
+        asked: bool,
+        /// The chosen one's id.
+        chosen: String,
+    },
+    /// What the template link with this code holds.
+    Link(String),
+}
+
+/// The layout every server had before there were others; it is chosen at
+/// first.
+const EMPTY_LAYOUT: &str = "empty";
+
+impl Default for Structure {
+    fn default() -> Self {
+        Self::Starter {
+            layouts: Vec::new(),
+            load: None,
+            asked: false,
+            chosen: EMPTY_LAYOUT.to_owned(),
+        }
+    }
+}
+
+impl Structure {
+    /// Asks once for the layouts and takes them. A v0.29 server has none
+    /// (remove in v0.31).
+    pub fn load(&mut self, app: &crate::app::AppCtx) {
+        let Self::Starter {
+            layouts,
+            load,
+            asked,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let http = app.client.http();
+        if !*asked && version::server_templates(http.server_version().as_deref()) {
+            *asked = true;
+            let http = http.clone();
+            *load = Some(Pending::spawn(app.client, async move {
+                http.starter_layouts().await.unwrap_or_default()
+            }));
+        }
+        if let Some(found) = crate::task::poll(load) {
+            *layouts = found;
+        }
+    }
+
+    /// Whether the server gets the usual channels without the user having
+    /// seen a choice.
+    pub fn usual(&self) -> bool {
+        matches!(self, Self::Starter { layouts, .. } if layouts.is_empty())
+    }
+
+    /// The user chose another layout.
+    pub fn changed(&self) -> bool {
+        matches!(self, Self::Starter { chosen, .. } if chosen != EMPTY_LAYOUT)
+    }
+
+    /// The new server's `template`.
+    pub fn template(&self) -> Option<&str> {
+        match self {
+            Self::Link(code) => Some(code),
+            Self::Starter { chosen, .. } => (!self.usual()).then_some(chosen),
+        }
+    }
+}
+
 pub enum Dialog {
     Add {
         step: AddStep,
         name: String,
+        structure: Structure,
+        picture: NewPicture,
         code: String,
         error: Option<String>,
         /// "create_server" was sent; the answer opens the server.
@@ -156,6 +273,10 @@ pub enum Dialog {
     CallStatus(super::call_status::Edit),
     /// The account's nickname in one server (GEL-91).
     ServerProfile(Box<super::server_profile::Edit>),
+    /// "Rollen wählen" (GEL-163).
+    RoleChoice(super::role_choice::Edit),
+    /// The rules (GEL-160).
+    Rules(super::rules::Reading),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
@@ -269,6 +390,8 @@ pub struct ShellState {
     pub missed: HashMap<Uuid, Missed>,
     /// server → the overview's shared files.
     pub shared: HashMap<Uuid, SharedFiles>,
+    /// server → how its welcome text shows.
+    pub welcome: HashMap<Uuid, super::welcome::View>,
     /// channel → the text in the overview's reply field.
     pub replies: HashMap<Uuid, String>,
     /// A picture of the overview's cards shown large.
@@ -283,6 +406,12 @@ pub struct ShellState {
     pub row_menu: Option<super::row_menu::Open>,
     /// The full voice channels whose people the user unfolded to names.
     pub open_crowds: HashSet<Uuid>,
+    /// The memberships, by server and when they began, whose steps after
+    /// joining were closed here.
+    pub closed_join_steps: HashSet<(Uuid, chrono::DateTime<chrono::Utc>)>,
+    /// The rules closed without accepting them: the server, when the
+    /// membership began, and the version.
+    pub closed_rules: HashSet<(Uuid, chrono::DateTime<chrono::Utc>, i32)>,
     /// Servers being left or deleted: still listed until the request ends.
     pub left: HashSet<Uuid>,
 }

@@ -5,6 +5,7 @@ import { text, texts } from "../api/shapes.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatList } from "../i18n/format.ts";
+import { personName } from "../components/personName.ts";
 import type { Message, SystemMessage } from "./types.ts";
 
 /** Someone a line of the server names, by their name at that moment. */
@@ -13,6 +14,11 @@ export type LinePerson = { id: string; name: string };
 /** The name a line shows for someone: their current one where the reader
  *  knows it. By default the one the line stored. */
 export type LineNames = (person: LinePerson) => string;
+
+/** What a line of the server says it with. */
+export type SystemLineMessage = Pick<Message, "content" | "author"> & {
+  system: SystemMessage;
+};
 
 const storedName: LineNames = (person) => person.name;
 
@@ -27,11 +33,14 @@ const isPerson = (value: unknown): value is LinePerson =>
 /** A line of the server in the reader's language. A kind this client does
  *  not know, or cannot read, shows `content`. */
 export function systemText(
-  system: SystemMessage,
-  content: string,
+  { system, content, author }: SystemLineMessage,
   nameOf: LineNames = storedName,
 ): string {
   switch (system.kind) {
+    case "member_joined":
+      return translate(chat, "system.memberJoined", {
+        name: author.deleted ? personName(author) : nameOf(author),
+      });
     case "poll_ended":
       return pollEnded(system.params) ?? content;
     case "group_renamed":
@@ -94,8 +103,9 @@ export const pollLine = (question: string): string =>
 /** What one-line places say for a poll or a line of the server, plain text;
  *  null for a message someone wrote. */
 export function plainLine(
-  message: Pick<Message, "content" | "poll" | "system">,
+  message: Pick<Message, "content" | "author" | "poll" | "system">,
 ): string | null {
-  if (message.system) return systemText(message.system, message.content);
+  const { system } = message;
+  if (system) return systemText({ ...message, system });
   return message.poll ? pollLine(message.content) : null;
 }

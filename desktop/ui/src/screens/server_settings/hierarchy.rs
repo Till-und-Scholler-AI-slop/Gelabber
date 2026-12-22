@@ -15,7 +15,7 @@ use super::roles::Choice;
 
 /// Why a control of the editor is off for the actor (GEL-317). The owner
 /// meets none of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Lock {
     /// The role is not ranked below the actor's highest role.
     Rank,
@@ -25,6 +25,9 @@ pub(super) enum Lock {
     OwnManageServer,
     /// `administrator`, which only the owner switches (GEL-319).
     OwnerOnly,
+    /// Members pick the role for themselves, so it takes no permissions
+    /// (GEL-163).
+    SelfAssignable,
 }
 
 impl Lock {
@@ -34,6 +37,7 @@ impl Lock {
             Self::NotHeld => texts::roles_not_held(),
             Self::OwnManageServer => texts::roles_own_manage_server(),
             Self::OwnerOnly => texts::roles_owner_only(),
+            Self::SelfAssignable => texts::roles_self_assignable_lock(),
         }
     }
 }
@@ -59,6 +63,9 @@ pub(super) fn switch_lock(
             let role = shown.role(id)?;
             if let Some(lock) = role_lock(actor, role, shown) {
                 return Some(lock);
+            }
+            if role.self_assignable && !role.permissions.contains(&flag) {
+                return Some(Lock::SelfAssignable);
             }
             &role.permissions
         }
@@ -213,6 +220,24 @@ pub(super) fn add_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> 
         let held = rank::effective_permissions(actor, shown);
         (!role.permissions.iter().all(|p| held.contains(p))).then_some(Lock::NotHeld)
     })
+}
+
+/// The roles `actor` may put on an invite link (GEL-127), in list order:
+/// with `manage_server` those they may give someone, but never an
+/// administrator role.
+pub(crate) fn link_roles(actor: Uuid, server: &ServerDetail) -> Vec<ServerRole> {
+    if !rank::effective_permissions(actor, server).contains(&Permission::ManageServer) {
+        return Vec::new();
+    }
+    rank::role_order(server)
+        .into_iter()
+        .filter_map(|id| server.role(id))
+        .filter(|role| {
+            !role.permissions.contains(&Permission::Administrator)
+                && add_lock(actor, role, server).is_none()
+        })
+        .cloned()
+        .collect()
 }
 
 /// The lock of duplicating `role`: those of giving it, since the copy has its
@@ -432,6 +457,30 @@ mod tests {
         assert_eq!(duplicate_lock(id(LENA), below, &s), None);
     }
 
+    /// GEL-163: a role members pick takes no permission, not even from the
+    /// owner; one it still shows on can go.
+    #[test]
+    fn a_role_members_pick_takes_no_permission() {
+        let mut s = server(&[MODERATION], &[]);
+        for role in &mut s.roles {
+            role.self_assignable = true;
+        }
+        let lock = |role, flag| switch_lock(id(LENA), Choice::Role(id(role)), flag, &s);
+        assert_eq!(
+            lock(STAMMGAESTE, Permission::Administrator),
+            Some(Lock::SelfAssignable)
+        );
+        assert_eq!(
+            lock(STAMMGAESTE, Permission::SendFiles),
+            Some(Lock::SelfAssignable)
+        );
+        assert_eq!(lock(MODERATION, Permission::ManageMessages), None);
+        assert_eq!(
+            switch_lock(id(LENA), Choice::Base, Permission::GoLive, &s),
+            None
+        );
+    }
+
     /// Stammgäste ranks over Moderation; Kai holds both and manages the
     /// server through Moderation alone: its switch, its deletion and
     /// taking it from himself would end that. With "Alle Mitglieder"
@@ -542,6 +591,25 @@ mod tests {
         let rows = picker_rows(id(LENA), MIA, &s);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| !r.locked));
+    }
+
+    #[test]
+    fn a_link_gives_only_what_its_maker_may_give_and_never_administrator() {
+        let names = |actor: Uuid, s: &ServerDetail| -> Vec<String> {
+            link_roles(actor, s).into_iter().map(|r| r.name).collect()
+        };
+        let mut s = server(&[MODERATION], &[STAMMGAESTE]);
+        assert_eq!(names(id(LENA), &s), ["Moderation", "Stammgäste"]);
+        assert_eq!(names(KAI, &s), ["Stammgäste"]);
+        assert!(names(MIA, &s).is_empty(), "without manage_server");
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(STAMMGAESTE))
+            .unwrap()
+            .permissions
+            .push(Permission::Administrator);
+        assert_eq!(names(id(LENA), &s), ["Moderation"]);
+        assert!(names(KAI, &s).is_empty());
     }
 
     /// GEL-103: switching "Kanäle sehen" off on "Alle Mitglieder" always

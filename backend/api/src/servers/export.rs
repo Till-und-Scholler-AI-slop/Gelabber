@@ -11,7 +11,10 @@ use uuid::Uuid;
 use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
 use super::permissions::Permissions;
 use super::roles::{self, Role};
+use super::rules::{self, Rules};
 use super::safety::Safety;
+use super::template::{self, Template};
+use super::welcome::{self, Welcome};
 use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
 
@@ -22,6 +25,8 @@ pub struct OwnedServer {
     name: String,
     created_at: DateTime<Utc>,
     settings: Settings,
+    /// The template link (GEL-142); `null` without one.
+    template: Option<Template>,
     roles: Vec<Role>,
     categories: Vec<Category>,
     channels: Vec<OwnedChannel>,
@@ -30,15 +35,23 @@ pub struct OwnedServer {
 #[derive(Debug, Serialize)]
 struct Settings {
     icon_url: Option<String>,
+    banner_url: Option<String>,
+    description: String,
     default_notify_level: DefaultLevel,
     afk_channel_id: Option<Uuid>,
     afk_timeout_s: i32,
+    system_channel_id: Option<Uuid>,
+    welcome: Option<Welcome>,
+    rules: Option<Rules>,
     /// What every member may do ("Alle Mitglieder").
     member_permissions: Permissions,
     mention_limit: Option<u8>,
     blocked_name_words: Vec<String>,
     wait_minutes: Option<i32>,
     min_account_age_days: Option<i32>,
+    join_approval: bool,
+    join_request_prompt: Option<String>,
+    join_message_required: bool,
     /// The entry in the directory; `null` when the form was never saved.
     directory: Option<Directory>,
 }
@@ -46,8 +59,8 @@ struct Settings {
 #[derive(Debug, Serialize, FromRow)]
 struct Directory {
     listed: bool,
-    description: String,
     language: String,
+    topic: Option<String>,
     join_mode: String,
     tag: Option<String>,
     tag_emoji: Option<String>,
@@ -119,7 +132,7 @@ pub async fn load(
         return Ok(None);
     };
     let directory: Option<Directory> = sqlx::query_as(
-        "SELECT listed, description, language, join_mode, tag, tag_emoji FROM server_listings \
+        "SELECT listed, language, topic, join_mode, tag, tag_emoji FROM server_listings \
          WHERE server_id = $1",
     )
     .bind(server_id)
@@ -133,16 +146,25 @@ pub async fn load(
         created_at: server.created_at,
         settings: Settings {
             icon_url: server.icon_url,
+            banner_url: server.banner_url,
+            description: server.description,
             default_notify_level: server.default_notify_level,
             afk_channel_id: server.afk_channel_id,
             afk_timeout_s: server.afk_timeout_s,
+            system_channel_id: server.system_channel_id,
+            welcome: welcome::load(db, server_id).await?,
+            rules: rules::load(db, server_id).await?,
             member_permissions: server.member_permissions,
             mention_limit: safety.mention_limit,
             blocked_name_words: safety.blocked_name_words,
             wait_minutes: safety.wait_minutes,
             min_account_age_days: safety.min_account_age_days,
+            join_approval: server.join_approval,
+            join_request_prompt: server.join_request_prompt,
+            join_message_required: server.join_message_required,
             directory,
         },
+        template: template::of_server(db, server_id).await?,
         roles: roles::list(db, server_id).await?,
         categories: channel::list_categories(db, server_id).await?,
         channels: channels.into_iter().map(OwnedChannel::from).collect(),

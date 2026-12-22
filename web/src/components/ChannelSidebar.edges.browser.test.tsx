@@ -58,6 +58,7 @@ const long: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",

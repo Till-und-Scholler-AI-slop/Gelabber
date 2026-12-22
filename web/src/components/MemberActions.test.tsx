@@ -22,6 +22,7 @@ vi.mock("../servers/queries.ts", () => ({
   useTimeoutMember: () => ({ isPending: false, mutate: vi.fn() }),
   useLiftTimeout: () => ({ isPending: false, mutate: vi.fn() }),
   useResetNickname: () => ({ isPending: false, mutate: vi.fn() }),
+  useTransferServer: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
 import { MemberActions } from "./MemberActions.tsx";
@@ -31,6 +32,8 @@ const member = (overrides: Partial<Member> = {}): Member => ({
   name: "Jonas",
   username: "jonas",
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: "2026-01-01T00:00:00Z",
   deactivated: false,
   role: "member",
@@ -42,6 +45,8 @@ const rank = (id: string, position: number): ServerRole => ({
   server_id: "s",
   name: id,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions: [],
   position,
   hoist: false,
@@ -51,9 +56,10 @@ const rank = (id: string, position: number): ServerRole => ({
 // The caller ("self") holds Moderation, below Admins and above Stammgäste.
 const server: Pick<
   ServerDetail,
-  "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+  "id" | "name" | "role" | "permissions" | "owner_id" | "members" | "roles"
 > = {
   id: "s",
+  name: "Wohnzimmer",
   role: "member",
   permissions: ["moderate_members"],
   owner_id: "lena",
@@ -161,6 +167,19 @@ describe("member actions", () => {
     expect(
       render({ ...server, owner_id: "self", role: "owner", permissions: [] }),
     ).toContain("Moderation");
+  });
+
+  it("offers the owner alone to transfer the ownership, not to a deactivated account (GEL-134)", () => {
+    const render = (s: typeof server, m: Member) =>
+      renderToStaticMarkup(<MemberActions server={s} member={m} />);
+    const owner = { ...server, owner_id: "self", role: "owner" as const };
+    expect(button(render(owner, member()), "Besitz übertragen")).not.toContain(
+      DISABLED,
+    );
+    expect(render(owner, member({ deactivated: true }))).not.toContain(
+      "Besitz übertragen",
+    );
+    expect(render(server, member())).not.toContain("Besitz übertragen");
   });
 
   it("reaches only members ranked below the caller's highest role (GEL-317)", () => {

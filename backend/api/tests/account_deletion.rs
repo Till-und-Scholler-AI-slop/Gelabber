@@ -1158,6 +1158,17 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
     .await
     .unwrap();
 
+    sqlx::query(
+        "INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by) \
+         VALUES ($1, $2, 'declined', $3)",
+    )
+    .bind(Uuid::parse_str(&werkstatt).unwrap())
+    .bind(lena_id)
+    .bind(Uuid::parse_str(ada.user_id()).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
     let mut ada_ws = connect(addr, &ada).await;
     ada_ws
         .send(Message::Text(json!({ "op": "h" }).to_string().into()))
@@ -1173,7 +1184,7 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let frame = until(&mut ada_ws, |f| f["op"] == "jq").await;
-    assert_eq!(frame, json!({ "op": "jq", "s": keller, "n": 1 }));
+    assert_eq!((&frame["s"], &frame["n"]), (&json!(keller), &json!(1)));
 
     let res = delete_me(&mut lena, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -1199,6 +1210,12 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
         left,
         vec![(Uuid::parse_str(&werkstatt).unwrap(), "declined".to_owned())]
     );
+    // No history names an account under deletion.
+    let decisions: i64 = sqlx::query_scalar("SELECT count(*) FROM server_join_decisions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(decisions, 0);
 }
 
 /// Feedback outlives its sender's account (#542): the entry stays for the

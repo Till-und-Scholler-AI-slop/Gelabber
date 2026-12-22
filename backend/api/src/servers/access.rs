@@ -36,7 +36,8 @@ pub struct Snapshot(HashMap<Uuid, Access>);
 /// One member's part of a [`Snapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Access {
-    /// Their effective flags.
+    /// Their effective flags in a running call, which rules to accept do not
+    /// cut (GEL-160).
     flags: Permissions,
     /// The voice rooms visible to them.
     sees: HashSet<Uuid>,
@@ -80,7 +81,7 @@ impl Snapshot {
 /// lock, before and after the write.
 pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot, ApiError> {
     let rows: Vec<(Uuid, i32, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
-        "SELECT m.user_id, server_member_bits(m.server_id, m.user_id), \
+        "SELECT m.user_id, server_member_call_bits(m.server_id, m.user_id), \
              ARRAY(SELECT c.id FROM channels c \
                     WHERE c.server_id = $1 AND c.kind = 'voice' \
                       AND channel_visible_to(c.id, m.user_id)), \
@@ -143,7 +144,7 @@ pub async fn former_owner_lost_voice(
     user_id: Uuid,
 ) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT (server_member_bits($1, $2) & $3) <> $3 \
+        "SELECT (server_member_call_bits($1, $2) & $3) <> $3 \
              OR EXISTS (SELECT 1 FROM channels c \
                          WHERE c.server_id = $1 AND c.kind = 'voice' \
                            AND NOT (channel_visible_to(c.id, $2) \
@@ -160,19 +161,22 @@ pub async fn former_owner_lost_voice(
 
 /// After the commit: every socket of the server rechecks its topics and
 /// seats, and clients get the server event `{"k": "a"}` ("server detail
-/// changed") to refetch the server detail and list.
+/// changed") to refetch the server detail and list. Whoever answers the
+/// requests to join hears how many wait (`jq`).
 pub async fn announce(state: &AppState, server_id: Uuid) {
     state
         .gateway
         .announce_recheck(Recheck::Server(server_id))
         .await;
     publish_changed(state, server_id).await;
+    crate::directory::requests::publish_queue(state, server_id).await;
 }
 
 /// The `{"k": "a"}` event alone ("server detail changed"), for changes that
 /// alter no access: a role, category or channel created, renamed or
-/// recoloured, the server renamed, its icon or its emoji changed. Members
-/// refetch the server detail and list. Best effort, after the commit.
+/// recoloured, the server's name, description, pictures or emoji changed, or
+/// whether and how the directory lets strangers in. Members refetch the server
+/// detail and list. Best effort, after the commit.
 pub async fn publish_changed(state: &AppState, server_id: Uuid) {
     publish_detail(state, server_id, serde_json::json!({ "k": "a" })).await;
 }

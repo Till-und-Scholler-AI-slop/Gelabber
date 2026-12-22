@@ -41,6 +41,8 @@ const role = (id: string, name: string, position: number): ServerRole => ({
   server_id: "s1",
   name,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions: [],
   position,
   hoist: false,
@@ -52,6 +54,8 @@ const person = (user_id: string, role_ids: string[] = []): Member => ({
   name: user_id,
   username: user_id.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
@@ -61,6 +65,7 @@ const SERVER: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -102,11 +107,11 @@ beforeEach(() => {
   fixture.navigations.length = 0;
 });
 
-function open(edited: Channel, onClose = () => {}) {
+function open(edited: Channel, onClose = () => {}, server = SERVER) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <ChannelDialog
-        server={SERVER}
+        server={server}
         state={{ mode: "edit", channel: edited }}
         onClose={onClose}
       />
@@ -123,6 +128,28 @@ describe("Zugriff in Kanal bearbeiten (GEL-99)", () => {
     await expect.element(screen.getByText("Sehen den Kanal (2)")).toBeVisible();
     await expect
       .element(screen.getByRole("listitem").filter({ hasText: "jonas" }))
+      .toBeVisible();
+  });
+
+  it("says next to a role that every member can choose it (GEL-163)", async () => {
+    const screen = await open(channel([]), undefined, {
+      ...SERVER,
+      roles: SERVER.roles.map((r) =>
+        r.id === "r-reg" ? { ...r, self_assignable: true } : r,
+      ),
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Zugriff" }));
+    await expect
+      .element(
+        screen.getByRole("checkbox", {
+          name: "Stammgäste Jedes Mitglied kann diese Rolle selbst wählen.",
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("checkbox", { name: "Moderation", exact: true }),
+      )
       .toBeVisible();
   });
 

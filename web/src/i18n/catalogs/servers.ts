@@ -10,13 +10,25 @@ export const servers = defineCatalog(
     // either language takes the rooms instead (servers/rows.ts).
     voiceHeading: "Sprachkanäle",
 
+    // What a new server starts with. The API stores the creator's language
+    // of these (backend i18n/servers.rs): keep both alike.
+    "starter.textChannels": "Textkanäle",
+    "starter.general": "allgemein",
+    "starter.livingRoom": "Wohnzimmer",
+
     "add.title": "Server hinzufügen",
+    "add.ownRequests": "Deine Beitrittsanfragen",
     "create.title": "Server erstellen",
     "create.hint": "Mit #allgemein und einem Sprachkanal.",
     "join.title": "Server beitreten",
-    "join.hint": "Mit einem Einladungslink oder Code.",
+    "join.hint":
+      "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch.",
     "join.inputLabel": "Einladungslink oder Code",
     "join.inputPlaceholder": "Link oder Code einfügen",
+    "join.example": "Zum Beispiel: {link} oder {code}",
+    "join.discover": "Keine Einladung? Server entdecken",
+    // The button for an invite of another instance.
+    "join.openForeign": "{host} im Browser öffnen",
     "join.submit": "Beitreten",
     "join.error.empty": "Bitte einen Einladungslink oder Code eingeben.",
     "join.error.foreign":
@@ -26,6 +38,21 @@ export const servers = defineCatalog(
     "form.nameLabel": "Name",
     "form.create": "Erstellen",
     "form.creating": "Erstellen…",
+    "create.picture": "Serverbild (optional)",
+    "create.pickPicture": "Bild auswählen",
+    "create.layout": "Vorlage",
+
+    // What a server made from a template has (GEL-142).
+    "layout.channels": "Kanäle",
+    "layout.roles": "Rollen",
+    "layout.roleNames": "Rollen: {names}",
+    "template.title": "Servervorlage",
+    "template.lead":
+      "Ein Server aus dieser Vorlage bekommt diese Kanäle und Rollen.",
+    "template.updated": "Stand vom {date}",
+    "template.create": "Server aus dieser Vorlage erstellen",
+    "template.loadFailed": "Vorlage konnte nicht geladen werden",
+    "template.deadTitle": "Vorlage nicht nutzbar",
 
     "category.createTitle": "Kategorie erstellen",
     "category.editTitle": "Kategorie bearbeiten",
@@ -70,6 +97,8 @@ export const servers = defineCatalog(
     "channel.accessHint":
       "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
     "channel.rolesInSettings": "Rollen legst du in den Servereinstellungen an.",
+    "channel.roleSelfAssignable":
+      "Jedes Mitglied kann diese Rolle selbst wählen.",
     "channel.membersLabel": "Einzelne Mitglieder",
     "channel.addMember": "Mitglied hinzufügen",
     "channel.searchMembers": "Mitglieder suchen",
@@ -104,9 +133,24 @@ export const servers = defineCatalog(
     "invite.fresh": "Neuer Link",
     "invite.replaceFailed":
       "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter.",
-    "invite.termsEditor": "Ablauf & Limit ändern",
+    "invite.termsEditor": "Link-Optionen ändern",
     "invite.expiresAfter": "Läuft ab nach",
     "invite.usesLabel": "Wie oft nutzbar",
+    // The roles whoever joins through the link gets (GEL-127).
+    "invite.roles": "Rollen vergeben",
+    "invite.rolesWarning": "Wer diesen Link hat, bekommt diese Rollen.",
+    "invite.rolesNoWait": "Mitglieder mit einer Rolle haben keine Wartezeit.",
+    // The friends under the link (GEL-123): the link goes into the direct
+    // message with one of them.
+    // New members need approval, and this link does not spare them (GEL-153).
+    "invite.leadsToRequest":
+      "Wer diesen Link öffnet, fragt den Beitritt erst an.",
+    "invite.friends": "An Freunde senden",
+    "invite.send": "Senden",
+    "invite.sendTo": "Senden an {name}",
+    "invite.sent": "Gesendet",
+    "invite.member": "Mitglied",
+    "invite.notSentTo": "Einladung an {name} nicht gesendet.",
 
     "terms.expiry.hour": "1 Stunde",
     "terms.expiry.day": "24 Stunden",
@@ -120,6 +164,10 @@ export const servers = defineCatalog(
     "terms.usesLimited": {
       one: "{count}-mal nutzbar",
       other: "{count}-mal nutzbar",
+    },
+    "terms.roles": {
+      one: "vergibt {count} Rolle",
+      other: "vergibt {count} Rollen",
     },
 
     // An invite in a list: "3/∞ benutzt · läuft in 6 Tagen ab".
@@ -160,8 +208,26 @@ export const servers = defineCatalog(
     "overview.pictureBy": "Bild von {name}",
     "overview.alone": "Noch keine weiteren Mitglieder.",
     "overview.invite": "Einladen",
+    "welcomeText.add": "Willkommenstext hinzufügen",
+    "welcomeText.collapse": "Einklappen",
+    "welcomeText.expand": "Willkommenstext anzeigen",
+    "welcomeText.more": "Mehr anzeigen",
+    "welcomeText.less": "Weniger anzeigen",
+    "firstSteps.title": "Erste Schritte",
+    "firstSteps.invite": "Leute einladen",
+    "firstSteps.picture": "Serverbild festlegen",
+    "firstSteps.channel": "Kanal erstellen",
+    "firstSteps.settings": "Einstellungen öffnen",
+    "firstSteps.done": "Erledigt",
+    "firstSteps.hide": "Ausblenden",
     "overview.you": "Du",
     "overview.calls": "Im Anruf",
+    "overview.joinRequests": "Beitrittsanfragen",
+    "overview.joinRequestsWaiting": {
+      one: "{count} Person möchte beitreten",
+      other: "{count} Personen möchten beitreten",
+    },
+    "overview.joinRequestsOpen": "Ansehen",
     "overview.callPeople": { one: "{count} Person", other: "{count} Personen" },
     "overview.callMore": "+{count}",
     "overview.join": "Beitreten",
@@ -171,6 +237,9 @@ export const servers = defineCatalog(
     "load.channel": "Dieser Kanal konnte nicht geladen werden.",
 
     "error.serverNotSaved": "Server nicht gespeichert.",
+    // The server exists, its picture does not (GEL-115).
+    "error.pictureNotSaved":
+      "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen.",
     "error.serverNotDeleted": "Server nicht gelöscht.",
     "error.serverNotLeft": "Server nicht verlassen.",
     "error.categoryNotCreated": "Kategorie nicht erstellt.",
@@ -243,6 +312,21 @@ export const servers = defineCatalog(
       other: "{count} Mitglieder entfernt",
     },
     "error.roleNotCreated": "Rolle nicht erstellt.",
+    // The rules (GEL-160).
+    "rules.label": "Regeln",
+    "rules.title": "Regeln von {server}",
+    "rules.own": "Akzeptiere die Regeln, um mitzumachen.",
+    "rules.show": "Regeln ansehen",
+    "rules.accept": "Akzeptieren",
+    "rules.later": "Später",
+    "error.rulesNotAccepted": "Regeln nicht akzeptiert.",
+    "error.rulesNotAskedAgain": "Mitglieder nicht erneut gefragt.",
+    // The roles members choose themselves (GEL-163).
+    "roleChoice.title": "Rollen wählen",
+    "roleChoice.text":
+      "Du kannst deine Auswahl jederzeit im Servermenü ändern.",
+    "roleChoice.none": "Dieser Server hat keine Rollen zum Auswählen.",
+    "roleChoice.skip": "Überspringen",
     "error.roleNotSaved": "Rolle nicht gespeichert.",
     "error.roleNotDeleted": "Rolle nicht gelöscht.",
     "error.memberRolesNotSaved": "Rollen nicht gespeichert.",
@@ -250,13 +334,21 @@ export const servers = defineCatalog(
   {
     voiceHeading: "Voice channels",
 
+    "starter.textChannels": "Text channels",
+    "starter.general": "general",
+    "starter.livingRoom": "Living room",
+
     "add.title": "Add a server",
+    "add.ownRequests": "Your requests to join",
     "create.title": "Create a server",
     "create.hint": "With #general and a voice channel.",
     "join.title": "Join a server",
-    "join.hint": "With an invite link or code.",
+    "join.hint": "With an invite link or code. Template links work too.",
     "join.inputLabel": "Invite link or code",
     "join.inputPlaceholder": "Paste a link or code",
+    "join.example": "For example: {link} or {code}",
+    "join.discover": "No invite? Browse Discover",
+    "join.openForeign": "Open {host} in browser",
     "join.submit": "Join",
     "join.error.empty": "Enter an invite link or code.",
     "join.error.foreign": "This link belongs to another Gelabber server.",
@@ -265,6 +357,20 @@ export const servers = defineCatalog(
     "form.nameLabel": "Name",
     "form.create": "Create",
     "form.creating": "Creating…",
+    "create.picture": "Server picture (optional)",
+    "create.pickPicture": "Choose picture",
+    "create.layout": "Template",
+
+    "layout.channels": "Channels",
+    "layout.roles": "Roles",
+    "layout.roleNames": "Roles: {names}",
+    "template.title": "Server template",
+    "template.lead":
+      "A server from this template gets these channels and roles.",
+    "template.updated": "As of {date}",
+    "template.create": "Create server from this template",
+    "template.loadFailed": "The template couldn’t be loaded",
+    "template.deadTitle": "Template can’t be used",
 
     "category.createTitle": "Create category",
     "category.editTitle": "Edit category",
@@ -307,6 +413,7 @@ export const servers = defineCatalog(
     "channel.accessHint":
       "Only these roles see the channel. With “All members” everyone on the server sees it.",
     "channel.rolesInSettings": "You create roles in the server settings.",
+    "channel.roleSelfAssignable": "Every member can pick this role.",
     "channel.membersLabel": "Individual members",
     "channel.addMember": "Add member",
     "channel.searchMembers": "Search members",
@@ -340,9 +447,20 @@ export const servers = defineCatalog(
     "invite.fresh": "New link",
     "invite.replaceFailed":
       "The new link couldn’t be created. The previous one still works.",
-    "invite.termsEditor": "Change expiry & limit",
+    "invite.termsEditor": "Change link options",
     "invite.expiresAfter": "Expires after",
     "invite.usesLabel": "How many uses",
+    "invite.roles": "Give roles",
+    "invite.rolesWarning": "Anyone with this link gets these roles.",
+    "invite.rolesNoWait": "Members with a role have no waiting period.",
+    "invite.leadsToRequest":
+      "Anyone who opens this link requests to join first.",
+    "invite.friends": "Send to friends",
+    "invite.send": "Send",
+    "invite.sendTo": "Send to {name}",
+    "invite.sent": "Sent",
+    "invite.member": "Member",
+    "invite.notSentTo": "Invite to {name} not sent.",
 
     "terms.expiry.hour": "1 hour",
     "terms.expiry.day": "24 hours",
@@ -353,6 +471,7 @@ export const servers = defineCatalog(
     "terms.validForever": "never expires",
     "terms.usesUnlimited": "unlimited uses",
     "terms.usesLimited": { one: "{count} use", other: "{count} uses" },
+    "terms.roles": { one: "gives {count} role", other: "gives {count} roles" },
 
     "expiry.uses": "{uses}/{max} used",
     "expiry.in": "expires {when}",
@@ -388,8 +507,26 @@ export const servers = defineCatalog(
     "overview.pictureBy": "Picture from {name}",
     "overview.alone": "No other members yet.",
     "overview.invite": "Invite",
+    "welcomeText.add": "Add a welcome text",
+    "welcomeText.collapse": "Collapse",
+    "welcomeText.expand": "Show the welcome text",
+    "welcomeText.more": "Show more",
+    "welcomeText.less": "Show less",
+    "firstSteps.title": "First steps",
+    "firstSteps.invite": "Invite people",
+    "firstSteps.picture": "Set a server picture",
+    "firstSteps.channel": "Create a channel",
+    "firstSteps.settings": "Open the settings",
+    "firstSteps.done": "Done",
+    "firstSteps.hide": "Hide",
     "overview.you": "You",
     "overview.calls": "In a call",
+    "overview.joinRequests": "Join requests",
+    "overview.joinRequestsWaiting": {
+      one: "{count} person wants to join",
+      other: "{count} people want to join",
+    },
+    "overview.joinRequestsOpen": "View",
     "overview.callPeople": { one: "{count} person", other: "{count} people" },
     "overview.callMore": "+{count}",
     "overview.join": "Join",
@@ -399,6 +536,8 @@ export const servers = defineCatalog(
     "load.channel": "This channel couldn’t be loaded.",
 
     "error.serverNotSaved": "Server not saved.",
+    "error.pictureNotSaved":
+      "Server created, but the picture wasn’t saved. You can set it in the server settings.",
     "error.serverNotDeleted": "Server not deleted.",
     "error.serverNotLeft": "Couldn’t leave the server.",
     "error.categoryNotCreated": "Category not created.",
@@ -463,6 +602,19 @@ export const servers = defineCatalog(
       other: "{count} members removed",
     },
     "error.roleNotCreated": "Role not created.",
+    "rules.label": "Rules",
+    "rules.title": "Rules of {server}",
+    "rules.own": "Accept the rules to take part.",
+    "rules.show": "View rules",
+    "rules.accept": "Accept",
+    "rules.later": "Later",
+    "error.rulesNotAccepted": "Rules not accepted.",
+    "error.rulesNotAskedAgain": "Members not asked again.",
+    "roleChoice.title": "Choose roles",
+    "roleChoice.text":
+      "You can change your choice in the server menu at any time.",
+    "roleChoice.none": "This server has no roles to choose.",
+    "roleChoice.skip": "Skip",
     "error.roleNotSaved": "Role not saved.",
     "error.roleNotDeleted": "Role not deleted.",
     "error.memberRolesNotSaved": "Roles not saved.",

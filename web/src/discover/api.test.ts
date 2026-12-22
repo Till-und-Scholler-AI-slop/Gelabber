@@ -11,5 +11,8 @@ describe("directory listings path", () => {
     expect(listingsPath({ language: "en" }, 0)).toBe(
       "/directory/listings?language=en",
     );
+    expect(listingsPath({ q: "jazz", language: "de", topic: "music" }, 0)).toBe(
+      "/directory/listings?q=jazz&language=de&topic=music",
+    );
   });
 });

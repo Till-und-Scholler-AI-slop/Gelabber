@@ -12,6 +12,7 @@
 pub mod account;
 pub mod email;
 pub mod feedback;
+pub mod layouts;
 pub mod mail;
 pub mod measure;
 pub mod push;
@@ -19,7 +20,7 @@ pub mod reports;
 pub mod servers;
 
 pub use push::*;
-pub use servers::{DefaultChannels, default_channels};
+pub use servers::{ChannelName, Starter};
 
 use axum::http::HeaderValue;
 use serde::{Deserialize, Serialize};

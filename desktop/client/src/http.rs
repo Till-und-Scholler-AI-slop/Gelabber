@@ -12,9 +12,9 @@ use reqwest::{Method, StatusCode, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use gelabber_i18n::{auth, shell as texts};
+use gelabber_i18n::{auth, servers, shell as texts};
 
-use crate::models::{CHANNEL_FULL, CsrfResponse, Measure, Restore, SignIn};
+use crate::models::{CHANNEL_FULL, CsrfResponse, Measure, RULES_NOT_ACCEPTED, Restore, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 69] = [
+const KNOWN_CODES: [&str; 71] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -282,6 +282,7 @@ const KNOWN_CODES: [&str; 69] = [
     "token_invalid",
     "theme_conflict",
     "invite_invalid",
+    "template_invalid",
     "banned",
     "rate_limited",
     "quota_exceeded",
@@ -338,6 +339,7 @@ const KNOWN_CODES: [&str; 69] = [
     "joins_paused",
     "dms_paused",
     CHANNEL_FULL,
+    RULES_NOT_ACCEPTED,
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -356,6 +358,7 @@ pub fn error_message(code: &str) -> &'static str {
         "token_invalid" => auth::error_token_invalid(),
         "theme_conflict" => auth::error_theme_conflict(),
         "invite_invalid" => auth::error_invite_invalid(),
+        "template_invalid" => auth::error_template_invalid(),
         "banned" => auth::error_banned(),
         "rate_limited" => auth::error_rate_limited(),
         "quota_exceeded" => auth::error_quota_exceeded(),
@@ -388,6 +391,7 @@ pub fn error_message(code: &str) -> &'static str {
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
         CHANNEL_FULL => auth::error_channel_full(),
+        RULES_NOT_ACCEPTED => servers::rules_own(),
         "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
@@ -518,12 +522,6 @@ pub const USER_AGENT: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSIO
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub const USER_AGENT: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION"), " (linux)");
 
-/// What this app knows that a server of the previous minor version did
-/// not (GEL-311): `X-Gelabber-Knows` on every `/api` request and `knows`
-/// on the `/ws` URL. Without `groups` a v0.28 server leaves groups out of
-/// every answer; a newer one does not read it (remove in v0.30).
-pub const KNOWS: &str = "groups";
-
 /// `Accept-Language` for the interface's language right now.
 fn accept_language() -> &'static str {
     match gelabber_i18n::get() {
@@ -574,7 +572,6 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
-        headers.insert("X-Gelabber-Knows", header::HeaderValue::from_static(KNOWS));
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
             .cookie_provider(Arc::new(Cookies {
@@ -1465,8 +1462,10 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
         retry_after,
         status: status.as_u16(),
         code: match (text("error"), text("reason")) {
-            // A full voice channel reads as a code of its own here.
+            // What keeps someone out of a voice channel reads as a code of
+            // its own here.
             (Some("forbidden"), Some(CHANNEL_FULL)) => CHANNEL_FULL,
+            (Some("forbidden"), Some(RULES_NOT_ACCEPTED)) => RULES_NOT_ACCEPTED,
             (code, _) => code.unwrap_or(""),
         }
         .to_owned(),
@@ -1640,6 +1639,11 @@ mod tests {
         for code in ["waiting_period", "joins_paused", "dms_paused"] {
             assert_eq!(api(code).code(), code);
         }
+        // Rules to accept first (GEL-160).
+        assert_eq!(
+            api("rules_not_accepted").text(),
+            "Akzeptiere die Regeln, um mitzumachen."
+        );
         assert_eq!(api("x").field("email"), Some("invalid"));
         assert_eq!(
             ApiError::network(crate::NetworkFault::Interrupted, "x").code(),
@@ -1854,22 +1858,6 @@ mod tests {
             }
         });
         (format!("http://{addr}"), seen)
-    }
-
-    /// A v0.28 server shows groups only to an app that says it knows them
-    /// (GEL-311): every `/api` request says so (remove in v0.30).
-    #[test]
-    fn every_api_request_says_the_app_knows_groups() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (url, seen) = serve(|_| {
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".to_vec()
-        });
-        let http = Http::new(&url).unwrap();
-        runtime
-            .block_on(http.get::<serde_json::Value>("/dms"))
-            .unwrap();
-        let head = seen.lock()[0].to_ascii_lowercase();
-        assert!(head.contains("\r\nx-gelabber-knows: groups\r\n"), "{head}");
     }
 
     /// The session answer names the server's version (GEL-283); a server

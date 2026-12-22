@@ -82,6 +82,19 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   requests. The server stores both choices with the account until it is
   deleted. Others are not shown the choice; they only no longer get the
   button to send such a request.
+- **Requests to join a server:** a person can ask to join a server in the
+  directory or through an invite link, with a short text; the server's owner
+  can put a question above it and require an answer. A request through a
+  link stores the link and who made it until it is decided; the server's
+  moderators see who invited the person. While the request waits, the server's
+  moderators see it, can open the person's profile and can send them a
+  message request; the dialog says so. Decided join requests are kept for
+  30 days with who decided and when, without the text. The server's
+  moderators see this list. It goes earlier when the person's account or the
+  server is deleted; deleting the account of whoever decided removes only
+  their name. A withdrawn request leaves nothing. The person sees their own
+  requests on a page of their own, a declined one for 7 days. The data export
+  contains their open requests with the text and the decided ones.
 - **What a profile shows:** a person's profile shows when the account was
   created. To people who may see the whole profile it also shows which
   servers and which friends the two of them share, and since when they are
@@ -102,6 +115,28 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   the data export contains it. While the server is not in the directory, its
   tag shows nowhere, but the choice stays stored. Your privacy text should
   say so.
+- **Welcome messages:** a server can show in one of its text channels who
+  joined and when, as a line that everyone who can read the channel sees.
+  This is on for new servers and off for older ones until someone who may
+  manage the server changes it. The line belongs to the person who joined
+  and stays when they leave the server. It is deleted with their account,
+  also when the account's other messages stay. The person's data export
+  contains it.
+- **Roles members pick:** a server can offer roles that members choose for
+  themselves, for example for an interest. Everyone in the server sees who
+  has which role, so a choice can say something about the person. The server
+  stores it until the person hands the role back, someone who manages the
+  server takes it, the role is deleted or the membership ends. The audit log
+  does not record the choice, and the data export does not contain a person's
+  roles.
+- **What an invite link shows:** everyone who has a working invite link sees
+  the server's name, picture, banner, description and number of members,
+  also without an account. It names no members and not who made the link.
+  Search engines are asked not to list these pages.
+- **Server rules:** a server can ask its members to accept its rules. The
+  server stores with the membership which version of the rules the member
+  accepted and when. Both are deleted when the membership ends, and the
+  person's data export contains them.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

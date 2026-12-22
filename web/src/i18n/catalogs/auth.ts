@@ -23,6 +23,7 @@ export const auth = defineCatalog(
     "error.forbidden": "Dafür fehlt dir die Berechtigung.",
     "error.notFound": "Das gibt es nicht (mehr).",
     "error.inviteInvalid": "Diese Einladung ist abgelaufen oder aufgebraucht.",
+    "error.templateInvalid": "Dieser Vorlagenlink funktioniert nicht.",
     "error.banned": "Du bist auf diesem Server gesperrt.",
     "error.rateLimited":
       "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.",
@@ -186,6 +187,8 @@ export const auth = defineCatalog(
     "fieldLabel.details": "Details",
     "fieldLabel.reason": "Grund",
     "fieldLabel.description": "Beschreibung",
+    "fieldLabel.welcomeText": "Willkommenstext",
+    "fieldLabel.rulesText": "Regeln",
     "fieldLabel.language": "Sprache",
     "fieldLabel.note": "Notiz",
     "fieldLabel.expiresInDays": "Gültig",
@@ -220,6 +223,8 @@ export const auth = defineCatalog(
       "Diesen Code gibt es nicht oder er ist abgelaufen. Sieh auf dem anderen Gerät nach.",
     "fieldError.codeUsed":
       "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
+    "fieldError.rulesOutdated":
+      "Die Regeln gelten neu. Lies und akzeptiere sie noch einmal.",
     "fieldError.stale":
       "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.",
     "fieldError.exclusive": "Ein GIF wird ohne Dateien gesendet.",
@@ -263,6 +268,14 @@ export const auth = defineCatalog(
     "fieldError.usernameUnknown":
       "Niemand hat diesen Benutzernamen oder Freundescode.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.templateTooMany":
+      "Der Server hat zu viele Kanäle und Kategorien für eine Vorlage, höchstens 500 gehen.",
+    "fieldError.templateInvalid":
+      "Dieser Server lässt sich nicht als Vorlage speichern.",
+    "fieldError.roleSelfAssignable":
+      "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
+    "fieldError.roleHasPermissions":
+      "Nur Rollen ohne Rechte können Mitglieder selbst wählen.",
     "fieldError.pollAnswers": "Eine Umfrage braucht 2 bis 10 Antworten.",
     "fieldError.pollEnded": "Diese Umfrage ist beendet.",
     "fieldError.reactionLimit":
@@ -462,6 +475,17 @@ export const auth = defineCatalog(
     "invite.loadFailed": "Einladung konnte nicht geladen werden",
     // The server pauses joins (GEL-157); "Erneut versuchen" stays.
     "invite.joinsPausedTitle": "Beitritt gerade pausiert",
+    // Signed out (GEL-123): the two ways to join, and the one line for
+    // every link that does not work.
+    "invite.createAccount": "Konto anlegen und beitreten",
+    // The link leads to a request to join (GEL-153), signed out and in.
+    "invite.createAccountToRequest": "Konto anlegen und Beitritt anfragen",
+    "invite.needsApproval":
+      "Neue Mitglieder brauchen eine Freigabe. Frag deshalb an, ob du beitreten darfst.",
+    "invite.requested": "Deine Anfrage wartet auf eine Antwort.",
+    "invite.signIn": "Anmelden",
+    "invite.deadSignedOut":
+      "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht.",
     "invite.toServers": "Zu deinen Servern",
     "invite.toServer": "Zum Server",
     "invite.join": "Beitreten",
@@ -565,6 +589,7 @@ export const auth = defineCatalog(
     "error.forbidden": "You don’t have permission for that.",
     "error.notFound": "That doesn’t exist (any more).",
     "error.inviteInvalid": "This invite has expired or been used up.",
+    "error.templateInvalid": "This template link does not work.",
     "error.banned": "You are banned from this server.",
     "error.rateLimited":
       "Too many requests. Please wait a moment and try again.",
@@ -716,6 +741,8 @@ export const auth = defineCatalog(
     "fieldLabel.details": "Details",
     "fieldLabel.reason": "Reason",
     "fieldLabel.description": "Description",
+    "fieldLabel.welcomeText": "Welcome text",
+    "fieldLabel.rulesText": "Rules",
     "fieldLabel.language": "Language",
     "fieldLabel.note": "Note",
     "fieldLabel.expiresInDays": "Valid for",
@@ -747,6 +774,8 @@ export const auth = defineCatalog(
       "This code does not exist or has expired. Check the other device.",
     "fieldError.codeUsed":
       "You have already used this code. Wait for the next one.",
+    "fieldError.rulesOutdated":
+      "The rules apply anew. Read and accept them once more.",
     "fieldError.stale":
       "Your image was changed somewhere else in the meantime. Reload the page.",
     "fieldError.exclusive": "A GIF is sent without files.",
@@ -787,6 +816,13 @@ export const auth = defineCatalog(
     "fieldError.usernameTaken": "This username is taken.",
     "fieldError.usernameUnknown": "Nobody has this username or friend code.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.templateTooMany":
+      "The server has too many channels and categories for a template, 500 is the most.",
+    "fieldError.templateInvalid": "This server can’t be saved as a template.",
+    "fieldError.roleSelfAssignable":
+      "Members can pick this role. Switch that off first to give it permissions.",
+    "fieldError.roleHasPermissions":
+      "Members can only pick roles without permissions.",
     "fieldError.pollAnswers": "A poll needs 2 to 10 answers.",
     "fieldError.pollEnded": "This poll has ended.",
     "fieldError.reactionLimit":
@@ -959,6 +995,13 @@ export const auth = defineCatalog(
 
     "invite.loadFailed": "The invite couldn’t be loaded",
     "invite.joinsPausedTitle": "Joining is paused",
+    "invite.createAccount": "Create account to join",
+    "invite.createAccountToRequest": "Create account to request to join",
+    "invite.needsApproval":
+      "New members need approval, so ask whether you may join.",
+    "invite.requested": "Your request is waiting for an answer.",
+    "invite.signIn": "Sign in",
+    "invite.deadSignedOut": "This invite link is wrong, expired or used up.",
     "invite.toServers": "Go to your servers",
     "invite.toServer": "Go to server",
     "invite.join": "Join",

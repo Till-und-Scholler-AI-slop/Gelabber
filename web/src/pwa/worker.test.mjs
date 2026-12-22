@@ -398,6 +398,23 @@ describe("PWA notification taps", () => {
     }
   });
 
+  it("keeps the fragment that opens the join requests (GEL-146)", async () => {
+    const w = worker();
+    for (const [path, target] of [
+      [
+        "/s/srv/settings#server-settings-beitrittsanfragen",
+        "/s/srv/settings#server-settings-beitrittsanfragen",
+      ],
+      ["/s/srv/settings#other", "/s/srv/settings"],
+      ["/settings#server-settings-beitrittsanfragen", "/settings"],
+      // One's own requests (GEL-150).
+      ["/join-requests", "/join-requests"],
+    ]) {
+      await w.tap({ path, user: "user-1" });
+      expect(w.openWindow, path).toHaveBeenLastCalledWith(target);
+    }
+  });
+
   // GEL-120: a reminder leads to its message; no other parameter is
   // passed on.
   it("keeps the message a reminder leads to", async () => {

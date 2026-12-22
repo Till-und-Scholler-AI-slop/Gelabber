@@ -132,7 +132,8 @@ pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
 
 /// [`ask`] without the preview's refusal. During one's own timeout
 /// (GEL-113) or waiting period (GEL-157) in the server it says until when
-/// instead of joining, and of a full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
+/// instead of joining, with rules to accept first (GEL-160) that, and of a
+/// full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
 pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     let now = app.client.http().server_now();
     let hold = app.client.with_state(|s| {
@@ -169,7 +170,7 @@ pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
         Some((_, channel)) => {
             let name = app
                 .client
-                .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
                 .unwrap_or_else(|| texts::call_voice_channel().to_owned());
             super::dialogs::ask_move(ctx, join, texts::call_elsewhere(&name));
         }
@@ -477,13 +478,13 @@ pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
 pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option<Room> {
     let detail = s.detail(server)?;
     let found = detail.channels.iter().find(|c| c.id == channel);
-    let channel_name = found.map(|c| c.name.clone()).unwrap_or_default();
+    let channel_name = found.map(|c| c.name().to_owned()).unwrap_or_default();
     let me_user = s.me();
     let me = me_user.map(|u| u.id);
     let current = joined(call);
     let here = current == Some((server, channel));
     let elsewhere = current.is_some() && !here;
-    let elsewhere_name = current.and_then(|(_, ch)| s.channel(ch).map(|c| c.name.clone()));
+    let elsewhere_name = current.and_then(|(_, ch)| s.channel(ch).map(|c| c.name().to_owned()));
     let view = s.server(server);
     let may_join = may_join(s, server);
     let full = may_join && !here && s.kept_out(server, channel);

@@ -126,19 +126,22 @@ fn first_tab(friends: &[Friend]) -> Tab {
 }
 
 /// The friends a list shows: those online only for "Online", then those
-/// whose name or username holds `query`, whatever the case. A leading `@`
-/// searches usernames, as the rows write them.
+/// that match `query`.
 fn shown<'a>(friends: &'a [Friend], online_only: bool, query: &str) -> Vec<&'a Friend> {
-    let query = query.trim().to_lowercase();
-    let handle = query.strip_prefix('@').unwrap_or(&query);
     friends
         .iter()
         .filter(|f| !online_only || is_online(f))
-        .filter(|f| {
-            f.user.name.to_lowercase().contains(&query)
-                || f.user.username.to_lowercase().contains(handle)
-        })
+        .filter(|f| matches(f, query))
         .collect()
+}
+
+/// Whether `friend`'s name or username holds `query`, whatever the case. A
+/// leading `@` searches usernames, as the rows write them.
+pub(super) fn matches(friend: &Friend, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    let handle = query.strip_prefix('@').unwrap_or(&query);
+    friend.user.name.to_lowercase().contains(&query)
+        || friend.user.username.to_lowercase().contains(handle)
 }
 
 /// What a row says of a friend's presence; nothing when offline.

@@ -248,11 +248,21 @@ describe("production nginx config", () => {
     // shell then starts the old client from its immutable files.
     expect(ownDirectives("= /index.html")).toEqual([
       NO_STORE,
+      "add_header X-Robots-Tag $gelabber_robots always",
       expect.stringMatching(/^add_header Content-Security-Policy /),
     ]);
     // Unknown paths are app routes and end in the shell by internal redirect,
     // which is what brings them under the location above.
     expect(ownDirectives("/")).toEqual(["try_files $uri $uri/ /index.html"]);
+  });
+
+  it("keeps invite and template links, and nothing else, out of search engines", () => {
+    const robots = (uri) => lookup("map $request_uri $gelabber_robots", uri);
+    expect(robots("/invite/k7xm2pqrstuv")).toBe("noindex");
+    expect(robots("/template/k7xm2pqrstuv")).toBe("noindex");
+    // nginx leaves a header with an empty value out.
+    for (const uri of ["/", "/login?redirect=/invite/x", "/s/1"])
+      expect(robots(uri), uri).toBe("");
   });
 
   it("serves hashed build output as immutable and never as the app shell", () => {

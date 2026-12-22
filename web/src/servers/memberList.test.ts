@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   inviteCodes,
+  membersNamed,
   visibleMembers,
   WHOLE_LIST,
   type MemberView,
@@ -18,6 +19,8 @@ const member = (
   name,
   username: name.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at,
   deactivated: false,
   role: "member",
@@ -131,5 +134,30 @@ describe("invite codes to filter by", () => {
   it("lists each code a current member joined with once, sorted", () => {
     expect(inviteCodes(MEMBERS, JOINS)).toEqual(["abc123", "xyz789"]);
     expect(inviteCodes(MEMBERS, JOINS.slice(0, 1))).toEqual([]);
+  });
+});
+
+describe("membersNamed", () => {
+  const people = [
+    member("u1", "Zoe", ""),
+    { ...member("u2", "adam", ""), nickname: "Käpt’n" },
+    { ...member("u3", "Mia", ""), username: "mia.k" },
+  ];
+  const found = (query: string) =>
+    membersNamed(people, query, new Map([["u1", "Schwester"]])).map(
+      (one) => one.name,
+    );
+
+  it("finds people by display name, nickname and username", () => {
+    expect(found(" zo ")).toEqual(["Zoe"]);
+    expect(found("käpt")).toEqual(["adam"]);
+    expect(found("schwester")).toEqual(["Zoe"]);
+    expect(found("mia.k")).toEqual(["Mia"]);
+    expect(found("@mia")).toEqual(["Mia"]);
+    expect(found("niemand")).toEqual([]);
+  });
+
+  it("lists everyone by name before anything is typed", () => {
+    expect(found("")).toEqual(["adam", "Mia", "Zoe"]);
   });
 });

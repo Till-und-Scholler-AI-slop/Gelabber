@@ -11,6 +11,7 @@ import { useUnreadIndicators } from "../messages/unreadIndicators.ts";
 import { useNotificationSettingsBridge } from "../messages/notificationSettings.ts";
 import { useSession } from "../auth/session.ts";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
+import { useJoinNoticeBridge } from "../discover/joinNotices.ts";
 import { useDirectoryBridge } from "../discover/queries.ts";
 import { BookmarkDialogs } from "../bookmarks/BookmarkDialogs.tsx";
 import { useBookmarksBridge } from "../bookmarks/queries.ts";
@@ -83,6 +84,7 @@ function AuthenticatedRealtime() {
   useDirectoryBridge();
   useFriendsBridge();
   useRequestNoticeBridge();
+  useJoinNoticeBridge();
   useBlocksBridge();
   useNicknamesBridge();
   usePrivacyBridge();

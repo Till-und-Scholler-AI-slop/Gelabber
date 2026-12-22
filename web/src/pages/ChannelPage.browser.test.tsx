@@ -137,6 +137,7 @@ const server = (channels: string[]): ServerDetail => ({
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "jonas",
@@ -182,7 +183,12 @@ beforeEach(() => {
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname;
-      const body = path === "/api/servers/s1" ? served : [];
+      const body =
+        path === "/api/servers/s1"
+          ? served
+          : path === "/api/friends"
+            ? { friends: [], incoming: [], outgoing: [] }
+            : [];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           headers: { "Content-Type": "application/json" },
@@ -308,6 +314,8 @@ describe("a text channel that lets only some roles write", () => {
     name: "Lena",
     username: "lena",
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
     role: "member" as const,
@@ -318,6 +326,8 @@ describe("a text channel that lets only some roles write", () => {
     server_id: "s1",
     name,
     color: "blue" as const,
+    color2: null,
+    icon: null,
     permissions: [],
     position,
     hoist: false,
@@ -490,6 +500,30 @@ describe("a new member who waits", () => {
   });
 });
 
+// GEL-160: rules not accepted yet hold back writing and reacting.
+it("says to accept the rules in place of the field until the member did", async () => {
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+  const react = () => page.getByRole("button", { name: "Reagieren" });
+  served = {
+    ...server(["allgemein"]),
+    permissions: ["send_messages", "add_reactions"],
+    needs_rules: true,
+  };
+  const { client } = await mount("allgemein");
+  await expect
+    .element(page.getByText("Akzeptiere die Regeln, um mitzumachen."))
+    .toBeVisible();
+  expect(field().query()).toBeNull();
+  expect(react().query()).toBeNull();
+
+  client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
+    ...served,
+    needs_rules: false,
+  });
+  await expect.element(field()).toBeVisible();
+  await expect.element(react()).toBeVisible();
+});
+
 // GEL-103: the start says whom a limited channel is for and offers the
 // next step.
 describe("the start of a channel", () => {
@@ -498,6 +532,8 @@ describe("the start of a channel", () => {
     name,
     username: name.toLowerCase(),
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
     role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
@@ -508,6 +544,8 @@ describe("the start of a channel", () => {
     server_id: "s1",
     name,
     color: "blue" as const,
+    color2: null,
+    icon: null,
     permissions: [],
     position,
     hoist: false,
@@ -608,6 +646,8 @@ describe("a DM peer's new profile (pf)", () => {
           name: "Bea",
           username: "bea",
           avatar_url: null,
+          nickname: null,
+          server_avatar_url: null,
           joined_at: created_at,
           deactivated: false,
           role: "member",
@@ -685,6 +725,8 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
           server_id: "s1",
           name: "Moderation",
           color: "blue",
+          color2: null,
+          icon: null,
           permissions: ["moderate_members"],
           position: 0,
           hoist: false,
@@ -698,6 +740,8 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
           name: "Lena",
           username: "lena",
           avatar_url: null,
+          nickname: null,
+          server_avatar_url: null,
           joined_at: created_at,
           deactivated: false,
           role: "owner",

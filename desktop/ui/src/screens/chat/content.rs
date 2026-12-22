@@ -3,6 +3,7 @@
 //! quotes and code blocks laid out as CSS boxes, inline chips (code, mentions,
 //! channels, times, spoilers) painted under the glyphs, links and spoilers clickable.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -951,6 +952,22 @@ struct Counts {
 /// The room around what a spoiler block holds (`.lr-md-spoiler.is-block`).
 const SPOILER_PAD: egui::Vec2 = egui::vec2(8.0, 2.0);
 
+/// `nodes` without the line break they end with, as before a heading: it
+/// starts no line of its own, as in the web client's CSS.
+fn without_last_break(nodes: &[Inline]) -> Cow<'_, [Inline]> {
+    let Some((Inline::Text(last), before)) = nodes.split_last() else {
+        return nodes.into();
+    };
+    let Some(last) = last.strip_suffix('\n') else {
+        return nodes.into();
+    };
+    let mut kept = before.to_vec();
+    if !last.is_empty() {
+        kept.push(Inline::Text(last.to_owned()));
+    }
+    kept.into()
+}
+
 fn layout_blocks(
     ui: &Ui,
     blocks: &[MdBlock],
@@ -993,9 +1010,12 @@ fn layout_blocks(
                 ctx: ui.ctx(),
                 relative: false,
             };
-            b.inline(nodes, Marks::default());
-            if let Some(at) = edited {
-                push_edited(&mut b, theme, at);
+            match edited {
+                Some(at) => {
+                    b.inline(nodes, Marks::default());
+                    push_edited(&mut b, theme, at);
+                }
+                None => b.inline(&without_last_break(nodes), Marks::default()),
             }
             counts.spoilers.set(b.spoilers);
             if b.relative {
@@ -2406,6 +2426,17 @@ mod tests {
         // Room for the widest number; a hit keeps its one size.
         assert_eq!(parts("999. a\n1. b", false), [(body, 42.0); 2]);
         assert_eq!(parts("# a", true), [(HIT_BODY.line_px(), 0.0)]);
+    }
+
+    /// The empty line between a text and what follows it takes no room, as in
+    /// the web client; one more does.
+    #[test]
+    fn an_empty_line_before_a_heading_takes_no_room() {
+        let height = |content: &str| with_laid(content, false, &[], false, |l| l.height);
+        let tight = height("Hallo\n# Regeln");
+        assert_eq!(height("Hallo\n\n# Regeln"), tight);
+        assert_eq!(height("**Hallo**\n\n# Regeln"), tight);
+        assert_eq!(height("Hallo\n\n\n# Regeln"), tight + BODY.line_px());
     }
 
     #[test]

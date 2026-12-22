@@ -338,6 +338,37 @@ fn invite_links_show_a_card_to_join() {
     assert!(api.saw("POST /invites/abc/join"));
 }
 
+/// GEL-153: where new members need approval the card leads to the link's
+/// page, and says how the request stands once that changed.
+#[test]
+fn a_card_whose_link_needs_approval_leads_to_the_request() {
+    let _config = TempConfig::new("links-invite-approval");
+    let request = std::sync::Arc::new(parking_lot::Mutex::new(Value::Null));
+    let held = request.clone();
+    let api = api_with(
+        |origin| format!("{origin}/invite/abc"),
+        move |method, path| match (method, path) {
+            ("GET", "/invites/abc") => Some(Reply::json(json!({
+                "code": "abc",
+                "server": {"id": HIDDEN, "name": "Keller", "icon_url": null, "member_count": 1},
+                "expires_at": null, "member": false,
+                "approval": {"request_prompt": null, "message_required": false,
+                    "request": *held.lock(), "retry_at": null}
+            }))),
+            _ => None,
+        },
+    );
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Beitritt anfragen");
+    *request.lock() = json!("pending");
+    crate::screens::discover::requests_changed(&harness.ctx);
+    wait_for_label(&mut harness, "Angefragt");
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Angefragt");
+    wait_for_path(&mut harness, "/invite/abc");
+    assert!(!api.saw("POST /invites/abc/join"));
+}
+
 /// A member's card opens the server instead.
 #[test]
 fn a_members_invite_card_opens_the_server() {

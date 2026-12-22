@@ -41,7 +41,7 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
         Route::Channel(server, channel) => {
             let detail = state.server_details.get(server)?;
             let channel = detail.channels.iter().find(|c| c.id == *channel)?;
-            Some(format!("#{} · {}", channel.name, detail.server.name))
+            Some(format!("#{} · {}", channel.name(), detail.server.name))
         }
         Route::Dm(id) => state
             .dm(*id)
@@ -52,6 +52,7 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             .as_ref()
             .map(|m| gelabber_i18n::dms::operator_title(&m.instance)),
         Route::Settings(_) => Some(gelabber_i18n::settings::title().to_owned()),
+        Route::OwnRequests => Some(gelabber_i18n::discovery::own_title().to_owned()),
         _ => None,
     }
 }
@@ -222,7 +223,7 @@ mod tests {
         // A rename shows on the next look.
         let detail = state.server_details.get_mut(&server).unwrap();
         detail.server.name = "Abi 2027".into();
-        detail.channels[0].name = "hausaufgaben".into();
+        detail.channels[0].stored_name = "hausaufgaben".into();
         assert_eq!(
             title(&Route::Channel(server, channel), &state),
             "(3) #hausaufgaben · Abi 2027 – Gelabber"

@@ -649,6 +649,7 @@ fn a_queue_frame_sets_the_count() {
         client.on_gateway(GatewayEvent::Frame(ServerFrame::JoinRequests {
             s: home,
             n,
+            w: None,
         }));
     };
     queue(3);
@@ -667,6 +668,53 @@ fn a_queue_frame_sets_the_count() {
     // A server that goes takes its count along.
     client.write(|s| s.forget_server(home));
     assert!(client.with_state(|s| s.join_requests.is_empty()));
+}
+
+/// `jq` with `w` announces new requests to join, once to each who asks
+/// (GEL-146); one without only counts. Only who answers them counts them.
+#[test]
+fn a_queue_frame_announces_new_requests() {
+    let (url, _seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let home = Uuid::from_u128(7);
+    for text in [
+        r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000007","n":0}"#,
+        r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000007","n":1,"w":{"n":1,"u":{"id":"00000000-0000-0000-0000-000000000003","name":"Kai","username":"kai","avatar_url":null}}}"#,
+        r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000007","n":4,"w":{"n":3}}"#,
+    ] {
+        client.on_gateway(GatewayEvent::Frame(serde_json::from_str(text).unwrap()));
+    }
+    let mut seen = 0;
+    let arrived = client.with_state(|s| s.join_requests_arrived.since(&mut seen));
+    let said: Vec<_> = arrived
+        .iter()
+        .map(|(server, w)| (*server, w.n, w.u.as_ref().map(|u| u.name.as_str())))
+        .collect();
+    assert_eq!(said, [(home, 1, Some("Kai")), (home, 3, None)]);
+    // No rights are known for the server: nothing waits for this account.
+    assert_eq!(client.with_state(|s| s.open_join_requests(home)), 0);
+}
+
+/// `jd` announces the decline of the account's own request to join, once to
+/// each who asks (GEL-150).
+#[test]
+fn a_decline_frame_announces_the_own_request() {
+    let (url, _seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let frame = r#"{"op":"jd","s":"00000000-0000-0000-0000-000000000007","n":"Keller","u":"2026-12-29T10:00:00Z"}"#;
+    client.on_gateway(GatewayEvent::Frame(serde_json::from_str(frame).unwrap()));
+    let mut seen = 0;
+    let arrived = client.with_state(|s| s.joins_declined.since(&mut seen));
+    assert_eq!(arrived.len(), 1);
+    assert_eq!(arrived[0].server, Uuid::from_u128(7));
+    assert_eq!(arrived[0].name, "Keller");
+    assert!(
+        client
+            .with_state(|s| s.joins_declined.since(&mut seen))
+            .is_empty()
+    );
 }
 
 /// `fl` sets a server's open-flag count, as `jq` does, without a toast;
@@ -1151,6 +1199,75 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     );
 }
 
+/// GEL-163: a role picked and handed back again before the first answer.
+/// The two go one after the other, the role shows as last chosen all the
+/// while, and that choice stands.
+#[test]
+fn the_last_choice_of_a_role_stands() {
+    let (url, seen) = routes(|line| {
+        let held = if line.starts_with("PUT /api/servers/") {
+            vec![Uuid::from_u128(2)]
+        } else {
+            vec![]
+        };
+        if line.contains("/members/me/roles/") {
+            (
+                "200 OK",
+                serde_json::json!({"user_id": Uuid::from_u128(5), "role_ids": held}).to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let (server, role) = (Uuid::from_u128(7), Uuid::from_u128(2));
+    client.choose_role(server, role, true);
+    client.choose_role(server, role, false);
+    assert_eq!(
+        client.with_state(|s| s.role_choices.get(&role).copied()),
+        Some(false)
+    );
+    let key = format!("choose_role:{role}");
+    wait("the last answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    assert!(client.with_state(|s| s.role_choices.is_empty()));
+    let path = format!("/api/servers/{server}/members/me/roles/{role} HTTP/1.1");
+    let sent: Vec<String> = seen
+        .lock()
+        .iter()
+        .filter(|line| line.contains("/members/me/"))
+        .cloned()
+        .collect();
+    assert_eq!(sent, [format!("PUT {path}"), format!("DELETE {path}")]);
+}
+
+/// A refused choice goes back to what the server says.
+#[test]
+fn a_refused_choice_of_a_role_goes_back() {
+    let (url, seen) = routes(|line| {
+        if line.contains("/members/me/roles/") {
+            ("403 Forbidden", r#"{"error":"forbidden"}"#.to_owned())
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let (server, role) = (Uuid::from_u128(7), Uuid::from_u128(2));
+    client.choose_role(server, role, true);
+    let key = format!("choose_role:{role}");
+    wait("the refusal", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Failed(_))))
+    });
+    assert!(client.with_state(|s| s.role_choices.is_empty()));
+    let detail = format!("GET /api/servers/{server} ");
+    wait("the server read again", || {
+        seen.lock().iter().any(|line| line.starts_with(&detail))
+    });
+}
+
 /// Request lines with the Cookie header the stand-in got for each.
 type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
@@ -1405,7 +1522,7 @@ fn my_status_follows_another_device_with_its_end() {
     client.write(|s| {
         if let Session::Authenticated(me) = &mut s.session {
             me.status_text = Some("Im Zug".into());
-            me.status_until = Some(Some(at(18)));
+            me.status_until = Some(at(18));
         }
     });
     let profile = |text: Option<&str>| {
@@ -1430,10 +1547,7 @@ fn my_status_follows_another_device_with_its_end() {
     for until in [Some(at(20)), None] {
         send(Some("Im Bus"), until);
         assert_eq!(shown().as_deref(), Some("Im Bus"), "{until:?}");
-        assert_eq!(
-            client.with_state(|s| s.me().unwrap().status_until),
-            Some(until)
-        );
+        assert_eq!(client.with_state(|s| s.me().unwrap().status_until), until);
     }
     send(None, None);
     assert_eq!(shown(), None);
@@ -1495,7 +1609,8 @@ fn rereads_after(changed: GatewayEvent) {
             "avatar_url": null, "created_at": "2026-10-01T00:00:00Z", "bio": bio,
             "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
-            "can_message": true, "can_friend": true,
+            "can_message": true, "can_friend": true, "operator": false, "mutual_servers": {"items": [], "more": 0},
+            "mutual_friends": {"items": [], "more": 0},
         })
         .to_string();
         let head = format!(
@@ -2836,4 +2951,34 @@ fn a_star_turned_down_goes_again() {
         seen.lock()
             .contains(&"PUT /api/gifs/favourites/katze--a1 HTTP/1.1".to_owned())
     );
+}
+
+/// The dialog opens the newest server of the list once the server is
+/// created, so the new one is in the list by then (GEL-115).
+#[test]
+fn a_created_server_is_listed_before_its_operation_is_done() {
+    const NEW: Uuid = Uuid::from_u128(9);
+    let (url, _) = routes(|_| {
+        let detail = serde_json::json!({
+            "id": NEW, "name": "Werkstatt", "owner_id": Uuid::from_u128(1), "icon_url": null,
+            "created_at": "2026-12-22T00:00:00Z", "role": "owner", "default_notify_level": "all",
+            "afk_timeout_s": 900, "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
+        });
+        ("201 Created", detail.to_string())
+    });
+    let client = Client::new(&url).unwrap();
+    // After each write: whether the new server is listed, once it is done.
+    let done = Arc::new(parking_lot::Mutex::new(None));
+    let (first, seen) = (done.clone(), client.clone());
+    client.set_repaint(Arc::new(move || {
+        let listed = seen.with_state(|s| {
+            matches!(s.op("create_server"), Some(OpState::Done)).then(|| s.server(NEW).is_some())
+        });
+        let mut first = first.lock();
+        *first = first.or(listed);
+    }));
+    client.create_server("Werkstatt", None, None);
+    wait("the server", || done.lock().is_some());
+    assert_eq!(*done.lock(), Some(true));
 }

@@ -94,6 +94,7 @@ describe("what the server hands over", () => {
       default_notify_level: "all",
       afk_channel_id: null,
       afk_timeout_s: 900,
+      system_channel_id: null,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -113,6 +114,18 @@ describe("what the server hands over", () => {
       emoji: [],
     };
     expect(whole(detail, isServerDetail, "server detail")).toBe(detail);
+    for (const [welcome, ok] of [
+      [null, true],
+      [{ text: "Hallo", updated_at: "2026-12-22T10:00:00Z" }, true],
+      [{ text: "Hallo" }, false],
+    ] as const)
+      expect(isServerDetail({ ...detail, welcome })).toBe(ok);
+    for (const [rules, ok] of [
+      [null, true],
+      [{ text: "Seid nett", required: true, version: 1 }, true],
+      [{ text: "Seid nett", required: true }, false],
+    ] as const)
+      expect(isServerDetail({ ...detail, rules })).toBe(ok);
     expect(() =>
       whole(without(detail, "roles"), isServerDetail, "server detail"),
     ).toThrow(ApiError);
@@ -269,6 +282,7 @@ describe("everything a server sends, filled in", () => {
       default_notify_level: "all",
       afk_channel_id: null,
       afk_timeout_s: 900,
+      system_channel_id: null,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -334,6 +348,15 @@ describe("everything a server sends, filled in", () => {
       emoji: [],
     };
     expect(isServerDetail(full)).toBe(true);
+    const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
+    expect(isServerDetail({ ...full, ...banner })).toBe(true);
+    expect(isServerDetail({ ...full, description: null })).toBe(false);
+    // The directory (GEL-168): none from a v0.29 server.
+    for (const mode of [null, "open", "request"])
+      expect(isServerDetail({ ...full, directory_join_mode: mode })).toBe(true);
+    expect(isServerDetail({ ...full, directory_join_mode: "closed" })).toBe(
+      false,
+    );
     const emoji = {
       id: "e1",
       name: "party",

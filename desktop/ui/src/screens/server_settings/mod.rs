@@ -4,16 +4,27 @@
 
 mod audit;
 mod bulk;
+mod description;
 mod directory;
 mod emoji;
 mod emoji_image;
 mod flags;
+mod form_actions;
 mod hierarchy;
+pub(crate) use hierarchy::link_roles;
+mod join_approval;
+mod join_question;
+mod join_requests;
 mod members;
+mod pictures;
 mod prune;
 pub(crate) mod roles;
+mod rules;
 mod safety;
+mod server_text;
+mod template;
 pub(crate) mod transfer;
+pub(crate) mod typed_name;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,26 +32,24 @@ use std::sync::Arc;
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::models::AFK_TIMES;
 use gelabber_client::{
-    ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, Server,
-    ServerDetail, ServerPatch,
+    ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, RoleColor,
+    Server, ServerDetail, ServerPatch, version,
 };
-use gelabber_i18n::{Text, common, server_settings as texts};
+use gelabber_i18n::{Text, common, intl, server_settings as texts, servers};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::app::AppCtx;
+use self::pictures::{Part, Picture};
+use crate::app::{AppCtx, Nav, Then};
 use crate::icons::Icon;
-use crate::images::ImageState;
-use crate::initials::{tile_initials, tile_tone};
 use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
-use crate::screens::settings::controls::{self, Confirm, ImageEvent, ImageFlow, Status};
+use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::settings::ensure_workspace;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::crop::CropTarget;
 use crate::widgets::{Avatar, Button, ButtonVariant, Presence, TextField, eased};
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
@@ -142,13 +151,24 @@ const PERMISSIONS: [(Permission, Text, Text); 19] = [
     ),
 ];
 
+/// The labels of `permissions`, in canonical order.
+pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str> {
+    PERMISSIONS
+        .iter()
+        .filter(|(permission, _, _)| permissions.contains(permission))
+        .map(|(_, label, _)| label())
+        .collect()
+}
+
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 11] = [
+const SECTIONS: [(&str, Text); 13] = [
     ("allgemein", texts::section_general),
+    ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
+    ("vorlagen", texts::section_template),
     ("verzeichnis", texts::section_directory),
     ("gemeldet", texts::section_flags),
     ("mitglieder", texts::section_members),
@@ -157,11 +177,35 @@ const SECTIONS: [(&str, Text); 11] = [
     ("gefahrenzone", texts::section_danger),
 ];
 
+/// The requests to join, which an address can name as well (GEL-146): a
+/// heading of their own in Verzeichnis, under the owner's form.
+const JOIN_REQUESTS: &str = "beitrittsanfragen";
+
+/// The anchor an address names with `fragment`: a section, or
+/// [`JOIN_REQUESTS`].
+fn anchor_named(fragment: &str) -> Option<&'static str> {
+    let name = fragment.strip_prefix("server-settings-")?;
+    SECTIONS
+        .iter()
+        .map(|(id, _)| *id)
+        .chain([JOIN_REQUESTS])
+        .find(|id| *id == name)
+}
+
+/// The section `anchor` is in, for the anchor row.
+fn section_of(anchor: &'static str) -> &'static str {
+    if anchor == JOIN_REQUESTS {
+        "verzeichnis"
+    } else {
+        anchor
+    }
+}
+
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
 /// `serverSettingsSections`; later packages add their line here).
-/// `manage_server` edits the server and its spam limits (Sicherheit,
-/// GEL-154); `moderate_members` kicks, bans and so
+/// `manage_server` edits the server, its rules (GEL-160) and its spam
+/// limits (Sicherheit, GEL-154); `moderate_members` kicks, bans and so
 /// sees the ban list; everyone sees the members and can leave. The owner
 /// (the listing) and `moderate_members` (the join requests) see
 /// Verzeichnis, after Einladungen, once the instance answered whether it
@@ -170,17 +214,21 @@ const SECTIONS: [(&str, Text); 11] = [
 /// The owner holds every right, as the web's `can`. Flag moderators
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
-/// own emoji (GEL-349).
+/// own emoji (GEL-349). The owner alone saves the server as a template link
+/// (GEL-142).
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
-        out.push("allgemein");
+        out.extend(["allgemein", "regeln"]);
     }
     out.push("emojis");
     if manage {
         out.extend(["rollen", "einladungen", "sicherheit"]);
+    }
+    if server.role == Role::Owner {
+        out.push("vorlagen");
     }
     if directory.is_some() && moderate {
         out.push("verzeichnis");
@@ -212,19 +260,23 @@ type Load<T> = Option<Pending<Result<T, ApiError>>>;
 #[derive(Default)]
 struct State {
     server: Option<Uuid>,
+    /// Allgemein's form: the name and the description typed, until saved.
     name: Option<String>,
+    description: Option<String>,
     name_errors: FormErrors,
     name_status: Status,
     saving_name: bool,
+    welcome_text: server_text::Form,
+    /// Regeln: the text, the requirement and "Alle erneut fragen".
+    rules: rules::Section,
     /// The default notification level picked, shown while its save runs.
     notify_pick: Option<NotificationLevel>,
     /// The AFK channel and time picked, until the server answered.
     afk_pick: Option<(Option<Uuid>, u32)>,
-    icon_status: Status,
-    icon: Load<gelabber_client::Server>,
-    icon_removing: bool,
-    /// The picked icon on its way through the crop dialog.
-    image: Option<ImageFlow>,
+    /// The channel of the welcome messages picked, likewise.
+    welcome_pick: Option<Option<Uuid>>,
+    icon: Picture,
+    banner: Picture,
     /// Emoji: adding, renaming and deleting the server's own.
     emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
@@ -232,6 +284,8 @@ struct State {
     invites: Option<Result<Vec<Invite>, ApiError>>,
     invites_load: Load<Vec<Invite>>,
     invites_status: Status,
+    /// "Neue Mitglieder brauchen eine Freigabe" (GEL-153).
+    join_approval: join_approval::JoinApproval,
     revoke: Load<()>,
     copied: HashMap<String, f64>,
     bans: Option<Result<Vec<Ban>, ApiError>>,
@@ -250,7 +304,8 @@ struct State {
     /// "Neuen Link erstellen": the shell's invite dialog (one dialog in
     /// both places, as the web's `InviteDialog`).
     inviting: Option<Box<crate::screens::shell::dialogs::InviteState>>,
-    /// Section heading positions in the scroll content, for the nav.
+    /// Where the headings a jump can go to are in the scroll content: the
+    /// sections' and [`JOIN_REQUESTS`].
     anchors: HashMap<&'static str, f32>,
     scroll_to: Option<&'static str>,
     /// The section last jumped to, and the offset the jump left.
@@ -260,11 +315,18 @@ struct State {
     /// not fit beside each other (a narrow window, GEL-259).
     nav_x: f32,
     opened_at: f64,
-    /// The section the address names (`#server-settings-gefahrenzone`),
-    /// jumped to once its heading has a place.
+    /// The last frame that showed the page: a visit ends once one did not.
+    shown_in: u64,
+    /// The address's fragment, as last read.
+    fragment: String,
+    /// The anchor the address names (`#server-settings-gefahrenzone`): kept
+    /// in view from when its heading has a place, while what loads above
+    /// moves it, until the reader does something ([`acted`]).
     from_address: Option<&'static str>,
     /// "Server übergeben", while its dialog is open.
     transfer: Option<transfer::Dialog>,
+    /// "Server löschen", while its dialog is open.
+    deleting: Option<typed_name::DeleteDialog>,
     /// "Inaktive Mitglieder entfernen" (GEL-126).
     prune: Option<prune::Dialog>,
     /// Verzeichnis: the listing form and the join requests.
@@ -273,10 +335,69 @@ struct State {
     members: members::Members,
     /// Sicherheit, and who Mitglieder marks for a blocked word.
     safety: safety::Safety,
+    /// Vorlagen: the server's template link.
+    template: template::Template,
     /// Audit-Log: the entries read so far and the filters.
     audit: audit::Audit,
     /// Gemeldete Nachrichten (GEL-136).
     flags: flags::Flags,
+}
+
+impl State {
+    /// Whether a form with its own "Speichern", of the sections the page
+    /// `shows`, holds something unsaved: each such form has its line here.
+    /// Leaving the settings then asks first (GEL-134).
+    fn unsaved(&self, shows: impl Fn(&str) -> bool, detail: &ServerDetail) -> bool {
+        let name = self
+            .name
+            .as_ref()
+            .is_some_and(|name| name.trim() != detail.server.name);
+        let described = self.description.as_ref().is_some_and(|text| {
+            let saved = detail.server.description.as_deref();
+            saved.is_some_and(|saved| text.trim() != saved)
+        });
+        (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
+            || (shows("einladungen") && self.join_approval.unsaved(&detail.server))
+            || (shows("regeln") && self.rules.unsaved())
+            || (shows("sicherheit") && self.safety.unsaved())
+            || (shows("verzeichnis") && self.directory.unsaved(&detail.server))
+    }
+}
+
+/// The key of the question before unsaved forms are left.
+const LEAVE: &str = "server-settings-leave";
+
+/// Asks "Änderungen verwerfen?" once the user wants to leave with something
+/// unsaved, and goes there when they agree.
+fn leave_question(ctx: &egui::Context, app: &mut AppCtx) {
+    use gelabber_i18n::chat;
+    let answer = controls::answer(ctx, LEAVE);
+    if answer == Some(false) {
+        app.nav.stay();
+    } else if answer == Some(true) || (app.nav.leaving() && !app.nav.unsaved()) {
+        if let Then::Preview { server, role } = app.nav.leave() {
+            crate::screens::shell::preview::start(ctx, app, server, role);
+        }
+    } else if app.nav.leaving() && !controls::asking(ctx) {
+        controls::ask(
+            ctx,
+            Confirm::danger(
+                LEAVE,
+                chat::discard_title(),
+                Some(chat::discard_message()),
+                chat::discard_confirm(),
+            ),
+        );
+    }
+}
+
+/// Once per frame, after any page: the question is open only while the user
+/// waits to leave. A save that ended or the app's own move leaves without
+/// an answer.
+pub(crate) fn settle_leave_question(ctx: &egui::Context, nav: &Nav) {
+    if !nav.leaving() {
+        controls::withdraw(ctx, LEAVE);
+    }
 }
 
 /// How far below the anchor row a heading may sit and still count as
@@ -368,6 +489,23 @@ fn nav_scroll(
     }
 }
 
+/// Whether the reader scrolled, clicked or typed in this frame, or a screen
+/// reader did for them.
+fn acted(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::MouseWheel { .. }
+                    | egui::Event::PointerButton { .. }
+                    | egui::Event::Touch { .. }
+                    | egui::Event::Key { .. }
+                    | egui::Event::AccessKitActionRequest(_)
+            )
+        })
+    })
+}
+
 /// The offset a jump to the heading at `y` (in the scroller's content)
 /// leaves: 64px over it (`scroll-margin-top`), and no further than the page
 /// scrolls, as `scrollBy` stops there; past the end egui would spring back.
@@ -436,29 +574,40 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         }
         return;
     };
+    crate::screens::shell::first_steps::settings_opened(&ctx, app, &detail);
     controls::header(ui, rect, title(&detail.server), Some(&detail.server.name));
     let closing = close::button(ui, rect);
     let shared = state(&ctx);
     let mut s = shared.lock();
+    if acted(&ctx) {
+        s.from_address = None;
+    }
     // Each visit starts afresh, as the web's page mounts: lists, drafts and
-    // the clock the expiry texts count from.
-    let entered =
-        crate::widgets::field::mounted(&ctx, Id::unique("gelabber-server-settings-mount"));
-    if s.server != Some(server) || entered {
+    // the clock the expiry texts count from. Another section's address on
+    // the open page is no new visit: what is typed stays (GEL-134).
+    let frame = ctx.cumulative_frame_nr();
+    let fragment = &app.nav.location().fragment;
+    let entered = s.server != Some(server) || s.shown_in + 1 < frame;
+    if entered {
         // A dialog left open on the last visit goes with it.
         if let Some(open) = &s.inviting {
             crate::screens::shell::dialogs::close_invite(app.client, open);
         }
-        let fragment = app.nav.location().fragment.clone();
         *s = State {
             server: Some(server),
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
-            from_address: SECTIONS
-                .iter()
-                .map(|(id, _)| *id)
-                .find(|id| fragment.strip_prefix("server-settings-") == Some(*id)),
             ..State::default()
         };
+    }
+    s.shown_in = frame;
+    if s.fragment != *fragment {
+        s.fragment.clone_from(fragment);
+        s.from_address = anchor_named(fragment);
+    }
+    // A link followed again, such as the popup's to the requests to join
+    // (GEL-146): the address already names the section.
+    if let Some(id) = app.nav.take_part().as_deref().and_then(anchor_named) {
+        s.from_address = Some(id);
     }
     // "Beenden" of a preview chose a role to come back to (GEL-110).
     if let Some(role) = ctx.data_mut(|d| d.remove_temp::<(Uuid, Option<Uuid>)>(role_asked()))
@@ -477,6 +626,14 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     // settings, which change nothing: no "Server verlassen".
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
+    }
+    // A v0.29 server has no template links. Remove in v0.31.
+    if !version::server_templates(app.client.http().server_version().as_deref()) {
+        shown.retain(|id| *id != "vorlagen");
+    }
+    // Nor has it rules. Remove in v0.31.
+    if detail.rules.is_none() {
+        shown.retain(|id| *id != "regeln");
     }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
@@ -502,8 +659,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         app,
         &mut s.directory,
         &detail,
-        directory_on && shows("verzeichnis"),
-        owner,
+        shows("verzeichnis"),
+        owner && directory_on,
     );
     if banned && shows("sperren") {
         reload_bans(app, &mut s, server);
@@ -528,6 +685,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             .and_then(|(_, n, said)| Some(((*n)?, *said)))
     };
     safety::poll_loads(ui, app, &mut s.safety, server, manage || moderate || owner);
+    template::poll_loads(ui, app, &mut s.template, server, shows("vorlagen"));
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -547,7 +705,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if let Some(id) = s.from_address
         && s.anchors.contains_key(id)
     {
-        s.scroll_to = s.from_address.take();
+        s.scroll_to = Some(id);
     }
     let jump = s.scroll_to.take();
     let offset = jump
@@ -634,10 +792,18 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 &mut col,
                 "allgemein",
                 texts::section_general(),
-                Some(texts::general_hint()),
+                Some(match &detail.server.description {
+                    Some(_) => texts::general_hint(),
+                    None => texts::general_hint_v029(),
+                }),
                 st,
             );
             general(&mut col, app, st, &detail);
+        }
+        if shows("regeln") {
+            let hint = Some(texts::rules_hint());
+            section(&mut col, "regeln", servers::rules_label(), hint, st);
+            st.rules.show(&mut col, app, &detail);
         }
         if shows("emojis") {
             let hint = if manage {
@@ -672,24 +838,36 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             section(&mut col, "sicherheit", texts::section_safety(), None, st);
             safety::section(&mut col, app, &mut st.safety, server);
         }
-        if shows("verzeichnis") && directory_on {
+        if shows("vorlagen") {
             section(
                 &mut col,
-                "verzeichnis",
-                texts::section_directory(),
-                owner.then(texts::directory_hint),
+                "vorlagen",
+                texts::section_template(),
+                Some(texts::template_hint()),
                 st,
             );
-            directory::section(&mut col, app, &mut st.directory, &detail, &languages, owner);
-        } else if shows("verzeichnis") {
-            // Switched off by the operator: only a note (GEL-219).
-            section(
+            template::section(&mut col, app, &mut st.template, server);
+        }
+        if shows("verzeichnis") {
+            // Switched off by the operator: a note in place of the listing
+            // (GEL-219). Requests from before still wait.
+            let hint = if directory_on {
+                owner.then(texts::directory_hint)
+            } else {
+                Some(texts::directory_off())
+            };
+            let title = texts::section_directory();
+            section(&mut col, "verzeichnis", title, hint, st);
+            let listing = owner && directory_on;
+            let requests = directory::section(
                 &mut col,
-                "verzeichnis",
-                texts::section_directory(),
-                Some(texts::directory_off()),
-                st,
+                app,
+                &mut st.directory,
+                &detail,
+                &languages,
+                listing,
             );
+            st.anchors.insert(JOIN_REQUESTS, requests - content_top);
         }
         if shows("gemeldet") {
             section(&mut col, "gemeldet", texts::section_flags(), None, st);
@@ -734,7 +912,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
 
     // The section in view (web `useCurrentSection`).
     if let Some(id) = jump {
-        st.jumped = Some((id, scrolled));
+        st.jumped = Some((section_of(id), scrolled));
     }
     let tops: Vec<(&'static str, f32)> = ids
         .iter()
@@ -812,17 +990,33 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     {
         st.transfer = None;
     }
+    if let Some(dialog) = &mut st.deleting {
+        match dialog.show(&ctx, server, &detail.server.name, None) {
+            typed_name::DeleteAnswer::Asking => {}
+            typed_name::DeleteAnswer::Cancelled => st.deleting = None,
+            typed_name::DeleteAnswer::Confirmed => {
+                st.deleting = None;
+                crate::screens::shell::leave_server(&ctx, app.client, server);
+                app.client.delete_server(server);
+                app.nav.replace("/");
+                return;
+            }
+        }
+    }
     if let Some(dialog) = &mut st.prune
         && !dialog.show(&ctx, app, server)
     {
         st.prune = None;
     }
     st.emoji.dialog(&ctx, app, server);
+    template::dialog(&ctx, app, &mut st.template, server);
     st.members.bulk.dialog(&ctx, app, &detail);
+    app.nav.set_unsaved(st.unsaved(shows, &detail));
     drop(s);
     if closing || close::escape(&ctx) {
         close::server_settings(&ctx, app, server);
     }
+    leave_question(&ctx, app);
     controls::show_confirm(&ctx);
 }
 
@@ -953,19 +1147,8 @@ fn poll_loads(
         }
         reload_bans(app, s, id);
     }
-    if let Some(r) = poll(&mut s.icon) {
-        match r {
-            Ok(_) => {
-                s.icon_status.success(ui, common::saved());
-                app.client.refresh_server(id);
-                app.client.refresh_servers();
-            }
-            Err(e) => s.icon_status.error(
-                ui,
-                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
-            ),
-        }
-    }
+    s.icon.poll(ui, app);
+    s.banner.poll(ui, app);
     let key = format!("server_update:{id}");
     let st = app.client.with_state(|st| st.op(&key).cloned());
     match st {
@@ -974,6 +1157,7 @@ fn poll_loads(
             if s.saving_name {
                 s.saving_name = false;
                 s.name = None;
+                s.description = None;
                 s.name_status.success(ui, common::saved());
             }
         }
@@ -981,8 +1165,11 @@ fn poll_loads(
             app.client.clear_op(key);
             if s.saving_name {
                 s.saving_name = false;
-                s.name_errors
-                    .from_failure(&Failure::from_api(&e), &["name"]);
+                description::refused(
+                    &mut s.name_errors,
+                    &Failure::from_api(&e),
+                    &["name", "description"],
+                );
             }
         }
         _ => {}
@@ -1048,145 +1235,25 @@ fn poll_loads(
             }));
         }
     }
-    if let Some(true) = controls::answer(ui.ctx(), &format!("drop-server:{id}")) {
+    if let Some(true) = controls::answer(ui.ctx(), &format!("leave-server:{id}")) {
         crate::screens::shell::leave_server(ui.ctx(), app.client, id);
-        if detail.server.role == Role::Owner {
-            app.client.delete_server(id);
-        } else {
-            app.client.leave_server(id);
-        }
+        app.client.leave_server(id);
         app.nav.replace("/");
-    }
-}
-
-/// `.server-tile.server-settings-icon`: 64px, radius 22, tint or image.
-fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
-    let theme = Theme::of(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-    let id = Id::unique(("gelabber-settings-tile", detail.server.id));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id, response.hovered(), crate::theme::motion::FAST);
-    let radius = 22.0 + (10.0 - 22.0) * t;
-    let painter = ui.painter();
-    // The rail's hover pill, 10px left of the tile.
-    if t > 0.0 {
-        let pill = Rect::from_center_size(
-            pos2(rect.left() - 10.0 + 2.0, rect.center().y),
-            vec2(4.0, 16.0 * t),
-        );
-        painter.rect_filled(
-            pill,
-            egui::CornerRadius {
-                nw: 0,
-                sw: 0,
-                ne: 4,
-                se: 4,
-            },
-            theme.c.muted,
-        );
-    }
-    let texture =
-        detail
-            .server
-            .icon_url
-            .as_deref()
-            .and_then(|u| match app.images.get(ui.ctx(), u) {
-                ImageState::Ready(t) => Some(t),
-                _ => None,
-            });
-    match texture {
-        Some(tex) => {
-            let uv = crate::images::cover_uv(tex.resolution_vec2(), rect.size());
-            painter.add(
-                egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE)
-                    .with_texture(tex.id(), uv),
-            );
-        }
-        None => {
-            painter.rect_filled(
-                rect,
-                corner(radius),
-                theme.tile(tile_tone(&detail.server.id.to_string())),
-            );
-            let style = TextStyle::new(20.0, 600.0, 1.0).tracking(0.01);
-            let b = Block::single(ui, &tile_initials(&detail.server.name), style, theme.c.text);
-            b.paint(
-                painter,
-                pos2(
-                    rect.center().x - b.width() / 2.0,
-                    rect.center().y - b.height() / 2.0,
-                ),
-            );
-        }
     }
 }
 
 fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let id = detail.server.id;
-    if let Some(flow) = s.image.take() {
-        let (next, event) = flow.step(ui.ctx());
-        s.image = next;
-        match event {
-            None => {}
-            Some(ImageEvent::Applied) => {
-                s.icon_removing = false;
-                s.icon_status.clear();
-            }
-            Some(ImageEvent::Ready(data, kind)) => {
-                let http = app.client.http().clone();
-                s.icon = Some(Pending::spawn(app.client, async move {
-                    http.upload_server_icon(id, kind, data).await
-                }));
-            }
-            Some(ImageEvent::Failed(m)) => s.icon_status.error(ui, m),
-        }
-    }
-    let busy = s.icon.is_some() || s.image.as_ref().is_some_and(ImageFlow::preparing);
     controls::row(ui, 16.0, 64.0, |ui| {
-        icon_tile(ui, app, detail);
+        pictures::icon_tile(ui, app, detail);
         ui.spacing_mut().item_spacing.x = 8.0;
-        if ui
-            .add(
-                Button::new(texts::icon_upload())
-                    .small()
-                    .disabled(busy && s.icon_removing)
-                    .pending((busy && !s.icon_removing).then_some(texts::icon_uploading())),
-            )
-            .clicked()
-            && !busy
-            && s.image.is_none()
-        {
-            s.image = Some(ImageFlow::pick(
-                ui.ctx(),
-                texts::icon_pick_label(),
-                CropTarget::SERVER_IMAGE,
-            ));
-        }
-        if detail.server.icon_url.is_some()
-            && ui
-                .add(
-                    Button::new(common::remove())
-                        .small()
-                        .ghost()
-                        .disabled(busy && !s.icon_removing)
-                        .pending((busy && s.icon_removing).then_some(texts::icon_removing())),
-                )
-                .clicked()
-            && !busy
-        {
-            s.icon_removing = true;
-            s.icon_status.clear();
-            let http = app.client.http().clone();
-            s.icon = Some(Pending::spawn(app.client, async move {
-                http.remove_server_icon(id).await
-            }));
-        }
-        if let Some((m, t)) = s.icon_status.current(ui) {
-            ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
-        }
+        s.icon.actions(ui, app, detail, Part::Icon);
     });
     ui.add_space(14.0);
+    let described = detail.server.description.as_deref();
+    if described.is_some() {
+        pictures::banner(ui, app, &mut s.banner, detail);
+    }
     controls::column(ui, 560.0, |ui| {
         let mut name = s.name.clone().unwrap_or_else(|| detail.server.name.clone());
         // Not the add-server dialog's "server-name", which can draw over it.
@@ -1199,35 +1266,35 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             s.name_errors.clear_field("name");
             s.name = Some(name.clone());
         }
-        let dirty = name.trim() != detail.server.name;
+        let mut patch = ServerPatch {
+            name: (name.trim() != detail.server.name).then(|| name.clone()),
+            ..Default::default()
+        };
         ui.add_space(20.0);
+        if let Some(saved) = described {
+            let mut text = s.description.clone().unwrap_or_else(|| saved.to_owned());
+            if description::field(
+                ui,
+                "server-description",
+                &mut text,
+                Some(texts::general_description_hint()),
+                s.name_errors.field("description"),
+            ) {
+                s.name_errors.clear_field("description");
+                s.description = Some(text.clone());
+            }
+            patch.description = (text.trim() != saved).then_some(text);
+            ui.add_space(20.0);
+        }
+        let dirty = patch != ServerPatch::default();
         form_error(ui, &s.name_errors);
-        let mut submit = field.submitted;
-        controls::row(ui, 12.0, 36.0, |ui| {
-            submit |= ui
-                .add(
-                    Button::new(common::save())
-                        .primary()
-                        .disabled(!dirty)
-                        .pending(s.saving_name.then_some(texts::general_saving())),
-                )
-                .clicked();
-            let status = s.name_status.current(ui);
-            // As on Profil: why Speichern waits, next to it.
-            if !dirty && !s.saving_name && status.is_none() {
-                controls::paint(
-                    ui,
-                    pos2(ui.cursor().min.x, ui.max_rect().center().y - 9.0),
-                    texts::general_unchanged(),
-                    controls::HINT,
-                    Theme::of(ui.ctx()).c.muted,
-                );
-            }
-            if let Some((m, t)) = status {
-                ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
-            }
-        });
-        if submit && dirty && !s.saving_name {
+        let pressed = form_actions::show(ui, dirty, s.saving_name, &mut s.name_status);
+        if pressed.reset {
+            s.name = None;
+            s.description = None;
+            s.name_errors = FormErrors::default();
+        }
+        if (field.submitted || pressed.save) && dirty && !s.saving_name {
             let v = name.trim();
             let code = if v.is_empty() {
                 Some("required")
@@ -1236,29 +1303,103 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             } else {
                 None
             };
-            match code {
-                Some(code) => s
-                    .name_errors
-                    .set_fields(vec![("name", field_message("name", code))]),
-                None => {
-                    s.name_status.clear();
-                    s.saving_name = true;
-                    app.client.update_server(
-                        id,
-                        ServerPatch {
-                            name: Some(name.clone()),
-                            ..Default::default()
-                        },
-                    );
-                }
+            let mut fields: Vec<(&str, String)> = Vec::new();
+            if let Some(code) = code {
+                fields.push(("name", field_message("name", code)));
+            }
+            // Whether the directory needs one is the server's to say.
+            let described = patch.description.as_deref();
+            if let Some(code) = described.and_then(|text| description::validate(text, false)) {
+                fields.push(("description", description::message(code).into()));
+            }
+            if fields.is_empty() {
+                s.name_status.clear();
+                s.saving_name = true;
+                app.client.update_server(id, patch);
+            } else {
+                s.name_errors.set_fields(fields);
             }
         }
         // The web form has no form ref, so focus stays where it was.
         s.name_errors.focus = None;
+        // A v0.29 server has no such text (remove in v0.31).
+        if let Some(saved) = &detail.welcome {
+            let saved = saved.as_ref().map_or("", |w| w.text.as_str());
+            ui.add_space(crate::theme::space::S5);
+            s.welcome_text
+                .show(ui, app, detail, &server_text::WELCOME, saved);
+        }
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
+        welcome_settings(ui, app, s, detail);
     });
+}
+
+/// Whether a line in a text channel says who joined, and which channel
+/// (GEL-138), saved as they are picked. A v0.29 server has no such lines,
+/// so nothing shows (remove in v0.31).
+fn welcome_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+    let server = &detail.server;
+    let Some(saved) = server.system_channel_id else {
+        return;
+    };
+    let op = format!("system_channel:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    if !saving {
+        s.welcome_pick = None;
+    }
+    let current = s.welcome_pick.unwrap_or(saved);
+    let channels = || {
+        let all = detail.channels.iter();
+        all.filter(|c| c.kind == ChannelKind::Text)
+    };
+    // Switched on, it starts with a channel that new members see.
+    let first = channels()
+        .find(|c| !c.limited)
+        .or_else(|| channels().next())
+        .map(|c| c.id);
+    let editable = !saving && server.can(Permission::ManageServer);
+    let hint = match first {
+        Some(_) => texts::welcome_hint(),
+        None => texts::welcome_no_channel(),
+    };
+    ui.add_space(crate::theme::space::S5);
+    let mut on = current.is_some();
+    let mut choice = current;
+    let disabled = !editable || (current.is_none() && first.is_none());
+    if controls::switch_row_open(
+        ui,
+        "welcome",
+        texts::welcome_label(),
+        Some(hint),
+        &mut on,
+        disabled,
+    ) {
+        choice = first.filter(|_| on);
+    } else if let Some(id) = current {
+        let chosen = channels().find(|c| c.id == id);
+        let mut options = Vec::new();
+        if chosen.is_none() {
+            options.push((id.to_string(), texts::afk_hidden().to_owned()));
+        }
+        options.extend(channels().map(|c| (c.id.to_string(), c.name().to_owned())));
+        let note = chosen
+            .filter(|c| c.limited)
+            .map(|_| texts::welcome_limited());
+        let label = (texts::welcome_channel_label(), note);
+        let mut picked = id.to_string();
+        ui.add_enabled_ui(editable, |ui| {
+            safety::labelled_select(ui, ("welcome", "channel"), label, &options, &mut picked)
+        });
+        choice = picked.parse().ok();
+    }
+    if choice != current {
+        s.welcome_pick = Some(choice);
+        app.client.set_system_channel(server.id, choice);
+    }
 }
 
 /// Where idle members of voice channels go, and after how long (GEL-198),
@@ -1283,7 +1424,7 @@ fn afk_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDet
     if let Some(hidden) = channel.filter(|id| !voice.clone().any(|c| c.id == *id)) {
         channels.push((hidden.to_string(), texts::afk_hidden().to_owned()));
     }
-    channels.extend(voice.map(|c| (c.id.to_string(), c.name.clone())));
+    channels.extend(voice.map(|c| (c.id.to_string(), c.name().to_owned())));
     let editable = !saving && server.can(Permission::ManageServer);
     ui.add_space(crate::theme::space::S5);
     let mut picked = channel.map(|id| id.to_string()).unwrap_or_default();
@@ -1378,9 +1519,13 @@ fn list_top(ui: &mut Ui) {
 }
 
 fn row_frame(ui: &mut Ui) -> Rect {
+    row_frame_of(ui, 56.0)
+}
+
+fn row_frame_of(ui: &mut Ui, height: f32) -> Rect {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     crate::widgets::rule_h(
         ui.painter(),
         theme.c.border,
@@ -1427,20 +1572,40 @@ fn invite_hint(invite: &Invite, now_ms: f64) -> String {
 }
 
 /// `dateStyle: "medium"` in local time: "01.12.2026" / "1 Dec 2026".
-fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
+pub(crate) fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
+    intl::format_date(&local_time(at), intl::DateStyle::Medium)
+}
+
+/// [`medium_date`] with the time: "01.12.2026, 14:30".
+fn medium_date_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    format!(
+        "{}, {}",
+        medium_date(at),
+        intl::format_time(&local_time(at))
+    )
+}
+
+fn local_time(at: chrono::DateTime<chrono::Utc>) -> intl::DateTime {
     use chrono::{Datelike, Timelike};
     let local = at.with_timezone(&chrono::Local);
-    gelabber_i18n::intl::format_date(
-        &gelabber_i18n::intl::DateTime {
-            year: local.year(),
-            month: local.month(),
-            day: local.day(),
-            weekday: local.weekday().num_days_from_monday(),
-            hour: local.hour(),
-            minute: local.minute(),
-        },
-        gelabber_i18n::intl::DateStyle::Medium,
-    )
+    intl::DateTime {
+        year: local.year(),
+        month: local.month(),
+        day: local.day(),
+        weekday: local.weekday().num_days_from_monday(),
+        hour: local.hour(),
+        minute: local.minute(),
+    }
+}
+
+/// The roles a link gives (GEL-127) as chips, in list order.
+fn link_role_chips(invite: &Invite, detail: &ServerDetail) -> Vec<(String, RoleColor)> {
+    gelabber_client::rank::role_order(detail)
+        .into_iter()
+        .filter(|id| invite.role_ids.contains(id))
+        .filter_map(|id| detail.role(id))
+        .map(|role| (role.name.clone(), role.color))
+        .collect()
 }
 
 /// "3/∞ benutzt · läuft in 6 Tagen ab" (servers/inviteText.ts `inviteLine`).
@@ -1463,6 +1628,14 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             .unwrap_or(&detail.server)
             .may_invite()
     });
+    // A v0.29 server has no such setting (remove in v0.31).
+    if detail.server.role == Role::Owner && detail.server.join_approval.is_some() {
+        let width = ui.available_width().min(560.0);
+        controls::column(ui, width, |ui| {
+            join_approval::show(ui, app, &mut s.join_approval, &detail.server);
+        });
+        ui.add_space(crate::theme::space::S5);
+    }
     controls::row(ui, 12.0, 36.0, |ui| {
         if may_invite && ui.add(Button::new(texts::invites_create())).clicked() {
             s.inviting = Some(Box::new(crate::screens::shell::dialogs::InviteState::new(
@@ -1489,8 +1662,21 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             let list = list.clone();
             let now = ui.input(|i| i.time);
             list_top(ui);
+            // Actions right: Kopieren, Widerrufen.
+            let revoke_w =
+                Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
+            let copy_w = Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
+            let actions_w = revoke_w + 8.0 + copy_w;
+            // The text stops short of the buttons.
+            let text_w = (ui.available_width() - 32.0 - 12.0 - 12.0 - actions_w).max(0.0);
             for inv in &list {
-                let rect = row_frame(ui);
+                let given = link_role_chips(inv, detail);
+                let chips = roles::chip_lines(ui, &given, text_w);
+                let chips_h = match chips.len() {
+                    0 => 0.0,
+                    n => 6.0 + roles::chip_lines_height(n),
+                };
+                let rect = row_frame_of(ui, 56.0 + chips_h);
                 let code_style = TextStyle::new(13.0, 400.0, 1.5);
                 let mono = Block::new(
                     ui,
@@ -1502,44 +1688,48 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     code_style,
                 );
                 // The creator's avatar leads the row, as in the ban rows.
-                let av =
-                    Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+                let av = Rect::from_min_size(
+                    pos2(rect.left(), rect.center().y - 16.5),
+                    vec2(32.0, 32.0),
+                );
                 Avatar::new(Some(inv.created_by), &inv.creator_name)
                     .image(inv.creator_avatar_url.as_deref(), app.images)
                     .paint(ui, av);
                 let left = av.right() + 12.0;
-                // Actions right: Kopieren, Widerrufen.
-                let revoke_w =
-                    Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
-                let copy_w_full =
-                    Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
-                // The hint stops short of the buttons, cut with an ellipsis.
-                let hint_w = (rect.right() - revoke_w - 8.0 - copy_w_full - 12.0 - left).max(0.0);
                 let hb = crate::screens::shell::common::line(
                     ui,
                     &invite_hint(inv, s.opened_at),
                     controls::HINT,
                     c.muted,
-                    hint_w,
+                    text_w,
                 );
                 let total = mono.height() + 2.0 + hb.height();
                 let y = rect.top() + (55.0 - total) / 2.0;
                 mono.paint(ui.painter(), pos2(left, y));
                 hb.paint(ui.painter(), pos2(left, y + mono.height() + 2.0));
+                if inv.admits_directly && detail.server.join_approval == Some(true) {
+                    let at = pos2(left + mono.width() + 8.0, y + mono.height() / 2.0 - 10.0);
+                    let place = Rect::from_min_size(at, vec2(text_w, 20.0));
+                    let said = texts::approval_admits_directly();
+                    controls::place(ui, UiBuilder::new().max_rect(place), |ui| {
+                        let badge = ui.add(crate::widgets::Badge::new(said));
+                        crate::widgets::announce(&badge, egui::Role::Label, said);
+                    });
+                }
+                for (i, line) in chips.iter().enumerate() {
+                    let top = y + total + 6.0 + i as f32 * 32.0;
+                    let id = Id::unique(("invite-role-chips", &inv.code));
+                    roles::chip_line(ui, id, pos2(left, top), line);
+                }
                 let copied = s.copied.get(&inv.code).is_some_and(|t| now - t < 1.5);
                 let copy_label = if copied {
                     common::copied()
                 } else {
                     common::copy()
                 };
-                let copy_w =
-                    Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
                 let actions = Rect::from_min_size(
-                    pos2(
-                        rect.right() - revoke_w - 8.0 - copy_w,
-                        rect.center().y - 16.5,
-                    ),
-                    vec2(revoke_w + 8.0 + copy_w, 32.0),
+                    pos2(rect.right() - actions_w, rect.center().y - 16.5),
+                    vec2(actions_w, 32.0),
                 );
                 controls::place(
                     ui,
@@ -1713,7 +1903,6 @@ fn ban_line(ban: &gelabber_client::Ban) -> String {
 /// "Server verlassen" button under the section's sentence.
 fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let name = &detail.server.name;
-    let key = format!("drop-server:{}", detail.server.id);
     if detail.server.role == Role::Owner {
         let theme = Theme::of(ui.ctx());
         // `.settings-action-list`: a hairline over the first row.
@@ -1739,7 +1928,7 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             Some(controls::RowButton::new(texts::transfer_open()).disabled(none)),
         ) && !none
         {
-            s.transfer = Some(transfer::Dialog::default());
+            s.transfer = Some(transfer::Dialog::search());
         }
         if controls::action_row(
             ui,
@@ -1751,15 +1940,7 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     .variant(ButtonVariant::DangerOutline),
             ),
         ) {
-            controls::ask(
-                ui.ctx(),
-                Confirm::danger(
-                    &key,
-                    texts::danger_delete_title(name),
-                    Some(texts::danger_delete_message()),
-                    texts::danger_delete(),
-                ),
-            );
+            s.deleting = Some(typed_name::DeleteDialog::default());
         }
         return;
     }
@@ -1770,7 +1951,7 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         controls::ask(
             ui.ctx(),
             Confirm::danger(
-                &key,
+                &format!("leave-server:{}", detail.server.id),
                 texts::danger_leave_title(name),
                 None,
                 texts::danger_leave_confirm(),
@@ -1810,6 +1991,51 @@ mod tests {
             invite_hint(&jonas_link(), now),
             "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires"
         );
+    }
+
+    /// GEL-127: a link's roles, in the list's order; a deleted one is gone.
+    #[test]
+    fn an_invite_row_shows_the_roles_the_link_gives() {
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, Reply, STAMMGAESTE, launcher, wait_for_label, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-row-roles");
+        let api = FakeApi::start(true, |method, path, _| {
+            if (method, path) != ("GET", format!("/servers/{HOME}/invites").as_str()) {
+                return workspace(method, path);
+            }
+            let link = |code: &str, roles: serde_json::Value| {
+                let mut link = serde_json::to_value(jonas_link()).expect("link");
+                link["code"] = code.into();
+                link["role_ids"] = roles;
+                link
+            };
+            Some(Reply::json(serde_json::json!([
+                link(
+                    "mitrollenabc",
+                    serde_json::json!([STAMMGAESTE, MODERATION, Uuid::nil()])
+                ),
+                link("ohnerollenab", serde_json::json!([])),
+            ])))
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+        h.set_size(vec2(1280.0, 2400.0));
+        wait_for_label(&mut h, "Neuen Link erstellen");
+        click_role(&mut h, A11y::Link, "Einladungen");
+        h.run_steps(4);
+        let chips = |h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            let top = h.get_by_label("Neuen Link erstellen").rect().bottom();
+            h.query_all_by_label(name)
+                .filter(|n| n.accesskit_node().role() == A11y::Label)
+                .map(|n| n.rect())
+                .filter(|r| r.top() > top)
+                .collect::<Vec<_>>()
+        };
+        let (moderation, regulars) = (chips(&h, "Moderation"), chips(&h, "Stammgäste"));
+        assert_eq!((moderation.len(), regulars.len()), (1, 1));
+        assert!(moderation[0].right() < regulars[0].left());
     }
 
     #[test]
@@ -1959,7 +2185,7 @@ mod tests {
     /// header bottom and window bottom, as Playwright's does on the web.
     #[test]
     fn the_page_scrolls_as_the_web_scroller() {
-        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label};
+        use crate::app::testkit::{FakeApi, HOME, click_section, launcher, wait_for_label};
         use egui::accesskit::{AriaCurrent, Role as A11y};
         use egui_kittest::kittest::{NodeT, Queryable};
         let _config = crate::platform::paths::testing::TempConfig::new("server-settings-scroll");
@@ -1969,7 +2195,7 @@ mod tests {
         );
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut harness, "Aktionen für Jonas");
-        click_role(&mut harness, A11y::Link, "Gefahrenzone");
+        click_section(&mut harness, "Gefahrenzone");
         harness.run_steps(2);
         let delete = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
             h.get_by_role_and_label(A11y::Button, "Server löschen")
@@ -1990,7 +2216,7 @@ mod tests {
             "{landed:?}"
         );
 
-        click_role(&mut harness, A11y::Link, "Allgemein");
+        click_section(&mut harness, "Allgemein");
         harness.run_steps(4);
         harness
             .get_by_role_and_label(A11y::Button, "Aktionen für Jonas")
@@ -2820,43 +3046,6 @@ mod tests {
         wait_for(&mut harness, "the second colour gone", |h| violets(h) == 1);
     }
 
-    /// GEL-82: against a v0.28 server the role editor offers neither a
-    /// gradient nor an icon, and a colour goes alone (remove in v0.30).
-    #[test]
-    fn a_v028_server_keeps_the_role_editor_as_it_was() {
-        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
-        use egui::accesskit::Role as A11y;
-        use egui_kittest::kittest::Queryable;
-        let _config = crate::platform::paths::testing::TempConfig::new("roles-look-v028");
-        let log = Log::default();
-        let roles_api = with_roles(log.clone());
-        let api = FakeApi::start(true, move |method, path, body| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(crate::app::testkit::Reply::json(serde_json::json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.28.2"
-                })));
-            }
-            roles_api(method, path, body)
-        });
-        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        harness.set_size(egui::vec2(1280.0, 2400.0));
-        wait_for_label(&mut harness, "Neue Rolle");
-        click_role(&mut harness, A11y::Link, "Rollen");
-        harness.run_steps(4);
-        for label in ["Verlauf", "Rollensymbol", "Symbol wählen"] {
-            assert!(harness.query_by_label(label).is_none(), "{label}");
-        }
-        click_role(&mut harness, A11y::RadioButton, "Grün");
-        let path = format!("/roles/{MODERATION}");
-        wait_for(&mut harness, "the colour sent", |_| {
-            !logged(&log, "PATCH", &path).is_empty()
-        });
-        let sent: serde_json::Value =
-            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
-        assert_eq!(sent, serde_json::json!({"color": "green"}));
-    }
-
     /// "Administrator" shows on every panel but "Alle Mitglieder". Switching it on asks first: cancelled it stays off,
     /// confirmed it saves with the role's own flags, and every other switch
     /// shows on and fixed as included (GEL-319).
@@ -2914,6 +3103,16 @@ mod tests {
             });
             wait_for_label(h, title);
         };
+        // The fields a v0.30 server adds push the switch below the window.
+        wait_for(&mut harness, "the role's panel", |h| {
+            h.query_all_by_label("Administrator").next().is_some()
+        });
+        harness
+            .query_all_by_label("Administrator")
+            .next()
+            .expect("the switch")
+            .scroll_to_me();
+        harness.run_steps(4);
         ask(&mut harness);
         click_last(&mut harness, A11y::Button, "Abbrechen");
         wait_for(&mut harness, "the question gone", |h| {
@@ -3750,6 +3949,182 @@ mod tests {
         assert_eq!((picture.width(), picture.height()), (256, 256));
     }
 
+    /// What was written, and with which body (of a picture its size).
+    type Writes = Arc<Mutex<Vec<(String, String)>>>;
+
+    /// Wohnzimmer as a v0.30 server has it: "Filme." and no banner, until
+    /// written; or it is `refused` to go without a description.
+    fn described_api(refused: bool) -> (crate::app::testkit::FakeApi, Writes) {
+        use crate::app::testkit::{FakeApi, HOME, Reply, raw_body, workspace};
+        let log = Writes::default();
+        let kept = log.clone();
+        let own = Mutex::new((serde_json::Value::Null, serde_json::json!("Filme.")));
+        let api = FakeApi::start(true, move |method, path, body| {
+            let base = format!("/servers/{HOME}");
+            let banner = format!("{base}/banner");
+            let mut own = own.lock();
+            let fill = |server: &mut serde_json::Value,
+                        own: &(serde_json::Value, serde_json::Value)| {
+                server["banner_url"] = own.0.clone();
+                server["description"] = own.1.clone();
+            };
+            if method == "PUT" && path == banner {
+                let picture = image::load_from_memory(&raw_body()).expect("an image");
+                let size = format!("{}x{}", picture.width(), picture.height());
+                kept.lock().push(("PUT banner".into(), size));
+                own.0 = "/api/server-banners/neu".into();
+            } else if method == "DELETE" && path == banner {
+                kept.lock().push(("DELETE banner".into(), String::new()));
+                own.0 = serde_json::Value::Null;
+            } else if method == "PATCH" && path == base {
+                kept.lock().push(("PATCH".into(), body.to_owned()));
+                if refused {
+                    let mut reply = Reply::error(422, "validation_failed");
+                    reply.body["fields"] = serde_json::json!({"description": "required"});
+                    return Some(reply);
+                }
+                let sent: serde_json::Value = serde_json::from_str(body).ok()?;
+                own.1 = sent["description"].clone();
+            } else {
+                let mut reply = workspace(method, path)?;
+                match path {
+                    "/servers" => fill(&mut reply.body[0], &own),
+                    p if p == base => fill(&mut reply.body, &own),
+                    _ => {}
+                }
+                return Some(reply);
+            }
+            let mut server = workspace("GET", "/servers")?.body[0].clone();
+            fill(&mut server, &own);
+            Some(Reply::json(server))
+        });
+        (api, log)
+    }
+
+    fn described(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> (String, String) {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let field = harness
+            .get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Beschreibung");
+        let node = field.accesskit_node();
+        (
+            node.value().unwrap_or_default(),
+            node.description().unwrap_or_default(),
+        )
+    }
+
+    fn describe(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, text: &str) {
+        use egui_kittest::kittest::Queryable;
+        let role = egui::accesskit::Role::MultilineTextInput;
+        harness.get_by_role_and_label(role, "Beschreibung").focus();
+        harness.step();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.step();
+        if text.is_empty() {
+            harness.key_press(egui::Key::Backspace);
+        } else {
+            harness
+                .get_by_role_and_label(role, "Beschreibung")
+                .type_text(text);
+        }
+        harness.step();
+    }
+
+    /// GEL-130: a banner uploads at 960×320 once cropped, and goes again.
+    #[test]
+    fn a_banner_uploads_once_cropped_and_goes_again() {
+        use crate::app::testkit::{wait_for, wait_until_idle};
+        use egui_kittest::kittest::Queryable;
+        let config = crate::platform::paths::testing::TempConfig::new("server-banner");
+        let file = config.dir.join("wide.png");
+        image::RgbaImage::from_pixel(400, 300, image::Rgba([40, 160, 40, 255]))
+            .save(&file)
+            .expect("png");
+        let (api, log) = described_api(false);
+        let mut harness = unsaved_page(&api);
+        assert!(harness.query_by_label("Entfernen").is_none());
+        let ctx = harness.ctx.clone();
+        let file = controls::ImageFile::Path(file);
+        let flow = controls::ImageFlow::open(&ctx, file, crate::widgets::crop::CropTarget::BANNER);
+        state(&ctx).lock().banner.image = Some(flow);
+        wait_for(&mut harness, "the crop dialog", |h| {
+            h.query_by_label("Bild zuschneiden").is_some()
+        });
+        wait_until_idle(&mut harness);
+        assert!(log.lock().is_empty());
+        click(&mut harness, "Anwenden");
+        wait_for(&mut harness, "the banner", |h| {
+            h.query_by_label("Entfernen").is_some()
+        });
+        click(&mut harness, "Entfernen");
+        wait_for(&mut harness, "no banner", |h| {
+            h.query_by_label("Entfernen").is_none()
+        });
+        let expected = [("PUT banner", "960x320"), ("DELETE banner", "")];
+        assert_eq!(*log.lock(), expected.map(|(a, b)| (a.into(), b.into())));
+    }
+
+    /// GEL-130: the description saves without the name, and is unsaved
+    /// until then: "Zurücksetzen" brings it back.
+    #[test]
+    fn the_description_saves_alone_and_resets() {
+        use crate::app::testkit::{click_role, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("server-description");
+        let (api, log) = described_api(false);
+        let mut harness = unsaved_page(&api);
+        assert_eq!(described(&harness).0, "Filme.");
+        describe(&mut harness, "Spiele.");
+        wait_for_label(&mut harness, "Zurücksetzen");
+        click_role(&mut harness, A11y::Button, "Zurücksetzen");
+        wait_for(&mut harness, "the reset", |h| described(h).0 == "Filme.");
+
+        describe(&mut harness, "Spiele und Filme.");
+        click_role(&mut harness, A11y::Button, "Speichern");
+        wait_for(&mut harness, "the save", |h| {
+            h.query_by_label("Zurücksetzen").is_none()
+        });
+        assert_eq!(described(&harness).0, "Spiele und Filme.");
+        let sent = r#"{"description":"Spiele und Filme."}"#;
+        assert_eq!(*log.lock(), [("PATCH".to_owned(), sent.to_owned())]);
+    }
+
+    /// GEL-130: while the server is in the directory its description cannot
+    /// go, and the field says why.
+    #[test]
+    fn a_listed_server_keeps_its_description() {
+        use crate::app::testkit::{click_role, wait_for};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-listed-text");
+        let (api, _log) = described_api(true);
+        let mut harness = unsaved_page(&api);
+        describe(&mut harness, "");
+        click_role(&mut harness, egui::accesskit::Role::Button, "Speichern");
+        wait_for(&mut harness, "the reason", |h| {
+            described(h)
+                .1
+                .contains("Im Verzeichnis braucht der Server eine Beschreibung.")
+        });
+    }
+
+    /// A v0.29 server has neither banner nor description to set (remove in
+    /// v0.31).
+    #[test]
+    fn a_v029_server_offers_no_banner_or_description() {
+        use crate::app::testkit::{FakeApi, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("server-v029");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let harness = unsaved_page(&api);
+        assert!(harness.query_by_label("Banner hochladen").is_none());
+        // A role's description is a field of one line.
+        let field = egui::accesskit::Role::MultilineTextInput;
+        assert!(
+            harness
+                .query_by_role_and_label(field, "Beschreibung")
+                .is_none()
+        );
+    }
+
     /// GEL-203: Allgemein holds the server's default notification level,
     /// saved as it is picked and shown as the server answered.
     #[test]
@@ -3862,6 +4237,103 @@ mod tests {
         );
     }
 
+    /// Allgemein of a server whose settings hold `welcome`, the writes to
+    /// the server going to the log.
+    fn welcome_page(
+        log: &Log,
+        welcome: serde_json::Value,
+    ) -> (
+        crate::app::testkit::FakeApi,
+        egui_kittest::Harness<'static, crate::setup::Launcher>,
+    ) {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label, workspace};
+        let seen = log.clone();
+        let held = parking_lot::Mutex::new(welcome);
+        let put = |server: &mut serde_json::Value, held: &serde_json::Value| {
+            for (field, value) in held.as_object().unwrap() {
+                server[field] = value.clone();
+            }
+        };
+        let api = FakeApi::start(true, move |method, path, body| {
+            let home = format!("/servers/{HOME}");
+            if (method, path) == ("PATCH", home.as_str()) {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                let mut patch: serde_json::Value = serde_json::from_str(body).unwrap();
+                if patch["system_channel_id"] == "" {
+                    patch["system_channel_id"] = serde_json::Value::Null;
+                }
+                put(&mut held.lock(), &patch);
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                put(&mut server, &held.lock());
+                return Some(Reply::json(server));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == "/servers" {
+                put(&mut reply.body[0], &held.lock());
+            } else if path == home {
+                put(&mut reply.body, &held.lock());
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        wait_for_label(&mut harness, "AFK-Kanal");
+        (api, harness)
+    }
+
+    /// GEL-138: switched on, the lines go to the first channel that new
+    /// members see; one limited to roles can be chosen and says so.
+    #[test]
+    fn the_welcome_messages_switch_on_and_off_and_take_a_channel() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, wait_for};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        const CHANNEL: &str = "Kanal für Willkommensnachrichten";
+        const LINES: &str = "Willkommensnachrichten";
+        const NOTE: &str = "Dieser Kanal ist auf Rollen beschränkt";
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-welcome");
+        let log = Log::default();
+        let off = serde_json::json!({"system_channel_id": null});
+        let (_api, mut harness) = welcome_page(&log, off);
+        let path = format!("/servers/{HOME}");
+        let saved = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, n: usize| {
+            wait_for(h, "the save", |_| logged(&log, "PATCH", &path).len() == n);
+            crate::app::testkit::wait_until_idle(h);
+        };
+        // The row and the switch in it share the label.
+        let switch = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            click_node(h, LINES, |h| h.query_all_by_label(LINES).next().map(id_of));
+        };
+        assert!(harness.query_by_label(CHANNEL).is_none());
+        switch(&mut harness);
+        saved(&mut harness, 1);
+        assert_eq!(harness.query_all_by_label_contains(NOTE).count(), 0);
+        click(&mut harness, CHANNEL);
+        click_role(&mut harness, A11y::ListBoxOption, "spiele");
+        saved(&mut harness, 2);
+        assert!(crate::screens::auth::tests::painted(&harness, NOTE));
+        switch(&mut harness);
+        saved(&mut harness, 3);
+        assert!(harness.query_by_label(CHANNEL).is_none());
+        let sent: Vec<serde_json::Value> = logged(&log, "PATCH", &path)
+            .iter()
+            .map(|body| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(
+            sent,
+            [ALLGEMEIN, SPIELE, ""].map(|id| serde_json::json!({"system_channel_id": id}))
+        );
+    }
+
+    /// A v0.29 server writes no such lines (remove in v0.31).
+    #[test]
+    fn a_server_without_welcome_messages_does_not_offer_them() {
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-v029");
+        let (_api, harness) = welcome_page(&Log::default(), serde_json::json!({}));
+        assert!(harness.query_by_label("Willkommensnachrichten").is_none());
+    }
+
     /// Raid protection (GEL-157): the waits the server holds are chosen,
     /// and the ones picked go with the other safety fields.
     #[test]
@@ -3937,6 +4409,7 @@ mod tests {
             sections(&member(&["manage_server", "moderate_members"]), None),
             [
                 "allgemein",
+                "regeln",
                 "emojis",
                 "rollen",
                 "einladungen",
@@ -3952,6 +4425,7 @@ mod tests {
             sections(&member(&["manage_server", "moderate_members"]), Some(true)),
             [
                 "allgemein",
+                "regeln",
                 "emojis",
                 "rollen",
                 "einladungen",
@@ -3969,6 +4443,7 @@ mod tests {
             sections(&member(&["manage_server"]), Some(true)),
             [
                 "allgemein",
+                "regeln",
                 "emojis",
                 "rollen",
                 "einladungen",
@@ -4028,6 +4503,7 @@ mod tests {
             sections(&server("owner", &[]), Some(true)),
             [
                 "emojis",
+                "vorlagen",
                 "verzeichnis",
                 "gemeldet",
                 "mitglieder",
@@ -4066,5 +4542,253 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(title(&member(&[])), "Members");
         assert_eq!(title(&member(&["manage_server"])), "Server settings");
+    }
+
+    /// The page, wide enough for its forms, once the limits are read.
+    fn unsaved_page(
+        api: &crate::app::testkit::FakeApi,
+    ) -> egui_kittest::Harness<'static, crate::Launcher> {
+        use crate::app::testkit::{HOME, launcher, wait_for_label, wait_until_idle};
+        let mut harness = launcher(api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        wait_until_idle(&mut harness);
+        harness
+    }
+
+    fn name_value(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<String> {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Servername")
+            .accesskit_node()
+            .value()
+    }
+
+    /// GEL-134: Esc, a link in the sidebar and the window's close button
+    /// ask before an unsaved name is lost; "Abbrechen" stays with it,
+    /// "Verwerfen" goes where the user wanted to.
+    #[test]
+    fn an_unsaved_name_asks_before_it_is_lost() {
+        use crate::app::testkit::{
+            FakeApi, HOME, SPIELE, click_role, wait_for, wait_for_label, wait_for_path, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        const QUESTION: &str = "Änderungen verwerfen?";
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-unsaved");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        wait_for_label(&mut harness, "Zurücksetzen");
+        let typed = name_value(&harness);
+
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, QUESTION);
+        click_role(&mut harness, A11y::Button, "Abbrechen");
+        wait_for(&mut harness, "the question to go", |h| {
+            h.query_by_label(QUESTION).is_none()
+        });
+        assert_eq!(name_value(&harness), typed);
+        wait_for_path(&mut harness, &format!("/s/{HOME}/settings"));
+
+        let app = harness.state_mut().app().expect("the app");
+        assert!(app.nav_mut().holds_window());
+        wait_for_label(&mut harness, QUESTION);
+        click_role(&mut harness, A11y::Button, "Abbrechen");
+        wait_for(&mut harness, "the question to go", |h| {
+            h.query_by_label(QUESTION).is_none()
+        });
+
+        let channel = format!("/s/{HOME}/c/{SPIELE}");
+        harness
+            .state_mut()
+            .app()
+            .expect("the app")
+            .navigate(&channel);
+        wait_for_label(&mut harness, QUESTION);
+        click_role(&mut harness, A11y::Button, "Verwerfen");
+        wait_for_path(&mut harness, &channel);
+    }
+
+    /// GEL-134: a save that ends while the question is open leaves without
+    /// an answer; the question goes with the page, so the next settings page
+    /// shows none and closes on Esc.
+    #[test]
+    fn a_save_that_ends_takes_the_leave_question_along() {
+        use crate::app::testkit::{
+            FakeApi, HOME, click_role, wait_for_label, wait_for_path, wait_until, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        const QUESTION: &str = "Änderungen verwerfen?";
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-late-save");
+        let gate = std::sync::Arc::new(parking_lot::Mutex::new(()));
+        let saves = gate.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            let path_of_server = format!("/servers/{HOME}");
+            if (method, path) == ("PATCH", path_of_server.as_str()) {
+                drop(saves.lock());
+                let mut reply = workspace("GET", path)?;
+                reply.body["name"] = "Wohnzimmer neu".into();
+                return Some(reply);
+            }
+            workspace(method, path)
+        });
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        let saving = gate.lock();
+        click_role(&mut harness, A11y::Button, "Speichern");
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, QUESTION);
+        drop(saving);
+        wait_until(&mut harness, "the settings to close", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.nav().location().path != format!("/s/{HOME}/settings")
+        });
+
+        let app = harness.state_mut().app().expect("the app");
+        app.navigate("/settings/appearance");
+        wait_for_path(&mut harness, "/settings/appearance");
+        harness.run_steps(3);
+        assert!(harness.query_by_label(QUESTION).is_none());
+        harness.key_press(egui::Key::Escape);
+        wait_until(&mut harness, "Esc to close the page", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.nav().location().path != "/settings/appearance"
+        });
+    }
+
+    /// GEL-134: the app's own move, as when the user was removed from the
+    /// server, takes the open question along.
+    #[test]
+    fn the_apps_own_move_takes_the_leave_question_along() {
+        use crate::app::testkit::{FakeApi, wait_for_label, wait_for_path, workspace};
+        use egui_kittest::kittest::Queryable;
+        const QUESTION: &str = "Änderungen verwerfen?";
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-own-move");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, QUESTION);
+        let app = harness.state_mut().app().expect("the app");
+        app.nav_mut().replace("/settings/appearance");
+        wait_for_path(&mut harness, "/settings/appearance");
+        harness.run_steps(3);
+        assert!(harness.query_by_label(QUESTION).is_none());
+    }
+
+    /// GEL-134: a link to another section of the open page goes there and
+    /// keeps what was typed, without a question.
+    #[test]
+    fn an_unsaved_name_survives_the_way_to_another_section() {
+        use crate::app::testkit::{FakeApi, HOME, wait_for, wait_for_label, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-section");
+        let api = FakeApi::start(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                reply.body["role"] = "owner".into();
+            }
+            Some(reply)
+        });
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        wait_for_label(&mut harness, "Zurücksetzen");
+        let typed = name_value(&harness);
+        let top = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Servername")
+                .rect()
+                .top()
+        };
+        let before = top(&harness);
+
+        let section = format!("/s/{HOME}/settings#server-settings-rollen");
+        let app = harness.state_mut().app().expect("the app");
+        app.navigate(&section);
+        wait_for(&mut harness, "the jump to the section", |h| {
+            top(h) < before - 100.0
+        });
+        assert_eq!(name_value(&harness), typed);
+        assert!(harness.query_by_label("Änderungen verwerfen?").is_none());
+        let app = harness.state_mut().app().expect("the app");
+        assert!(app.nav().unsaved());
+    }
+
+    /// GEL-134: "Zurücksetzen" brings the saved name back without a
+    /// question, and leaving asks nothing then.
+    #[test]
+    fn a_reset_name_is_nothing_unsaved() {
+        use crate::app::testkit::{
+            FakeApi, HOME, click_role, wait_for, wait_for_label, wait_until, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-reset");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = unsaved_page(&api);
+        assert!(harness.query_by_label("Zurücksetzen").is_none());
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        click_role(&mut harness, A11y::Button, "Zurücksetzen");
+        wait_for(&mut harness, "the reset", |h| {
+            h.query_by_label("Zurücksetzen").is_none()
+        });
+        assert_eq!(name_value(&harness).as_deref(), Some("Wohnzimmer"));
+        harness.key_press(egui::Key::Escape);
+        wait_until(&mut harness, "the settings to close", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.nav().location().path != format!("/s/{HOME}/settings")
+        });
+        wait_for_label(&mut harness, "Einstellungen");
+    }
+
+    /// GEL-134: "Server löschen" waits for the exact name; the unsaved
+    /// form goes with the server, without a second question.
+    #[test]
+    fn the_owner_deletes_the_server_by_its_name() {
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, click_last, click_section, wait_for, wait_for_label, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-delete");
+        let api = FakeApi::start(true, |method, path, _| {
+            if (method, path) == ("DELETE", format!("/servers/{HOME}").as_str()) {
+                return Some(Reply::status(204, serde_json::Value::Null));
+            }
+            let mut reply = workspace(method, path)?;
+            match path {
+                "/servers" => reply.body[0]["role"] = "owner".into(),
+                p if p == format!("/servers/{HOME}") => reply.body["role"] = "owner".into(),
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        click_section(&mut harness, "Gefahrenzone");
+        click_last(&mut harness, A11y::Button, "Server löschen");
+        wait_for_label(&mut harness, "Server „Wohnzimmer“ endgültig löschen?");
+        let field = "Name des Servers zur Bestätigung";
+        let waits = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_all_by_role_and_label(A11y::Button, "Server löschen")
+                .last()
+                .expect("the button")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(waits(&harness));
+        crate::screens::auth::tests::type_into(&mut harness, field, "Wohn");
+        harness.step();
+        assert!(waits(&harness));
+        crate::screens::auth::tests::type_into(&mut harness, field, "zimmer");
+        harness.step();
+        assert!(!waits(&harness));
+        click_last(&mut harness, A11y::Button, "Server löschen");
+        let delete = format!("DELETE /servers/{HOME}");
+        wait_for(&mut harness, "the delete", |_| api.saw(&delete));
+        wait_for(&mut harness, "the way off the page", |h| {
+            h.query_by_label("Servername").is_none()
+        });
+        assert!(harness.query_by_label("Änderungen verwerfen?").is_none());
     }
 }

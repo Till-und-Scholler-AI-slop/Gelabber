@@ -1,30 +1,55 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole,
-    NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch, ServerPicture,
-    ServerProfile, ServerProfilePatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, ListingSettings,
+    NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
+    ServerPicture, ServerProfile, ServerProfilePatch, UpdatedServer,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
 
 impl Client {
-    /// Op key `create_server`; the new server joins the list.
-    pub fn create_server(&self, name: &str) {
+    /// Op key `create_server`; the new server joins the list. Its picture,
+    /// with its content type, goes up once the server exists, under
+    /// `server_picture:<id>` (GEL-115): the server stays when that fails.
+    /// `template` as for [`crate::Http::create_server`].
+    pub fn create_server(
+        &self,
+        name: &str,
+        template: Option<&str>,
+        picture: Option<(Vec<u8>, &'static str)>,
+    ) {
         let name = name.to_owned();
+        let template = template.map(str::to_owned);
         let this = self.clone();
         self.spawn(async move {
             let epoch = this.epoch();
             let http = this.http().clone();
-            if let Some(detail) = this.op("create_server", http.create_server(&name)).await {
+            // In the list before the operation is done: the dialog then opens
+            // the newest server there.
+            let work = async {
+                let detail = http.create_server(&name, template.as_deref()).await?;
+                let id = detail.server.id;
                 this.write_in(epoch, |s| {
-                    if s.server(detail.server.id).is_none() {
+                    if s.server(id).is_none() {
                         s.servers.push(detail.server.clone());
                     }
-                    s.server_details.insert(detail.server.id, detail);
+                    s.server_details.insert(id, detail);
                 });
+                Ok(id)
+            };
+            if let Some(id) = this.op("create_server", work).await {
                 // Now that the state has it.
                 this.sync_topics();
+                if let Some((data, kind)) = picture {
+                    let work = http.upload_server_icon(id, kind, data);
+                    if let Some(server) = this
+                        .op_in(epoch, &format!("server_picture:{id}"), work)
+                        .await
+                    {
+                        this.write_in(epoch, |s| apply_server(s, id, server));
+                    }
+                }
             }
         });
     }
@@ -76,6 +101,78 @@ impl Client {
         self.server_update(format!("afk:{id}"), id, patch);
     }
 
+    /// Where a line says who joined (GEL-138), `None` for nowhere. Op key
+    /// `system_channel:<id>`.
+    pub fn set_system_channel(&self, id: Uuid, channel: Option<Uuid>) {
+        let patch = ServerPatch {
+            system_channel_id: Some(channel.map(|c| c.to_string()).unwrap_or_default()),
+            ..Default::default()
+        };
+        self.server_update(format!("system_channel:{id}"), id, patch);
+    }
+
+    /// The text on top of the overview (GEL-156), "" for none. Op key
+    /// `welcome_text:<id>`.
+    pub fn set_welcome_text(&self, id: Uuid, text: String) {
+        let patch = ServerPatch {
+            welcome_text: Some(text),
+            ..Default::default()
+        };
+        self.server_update(format!("welcome_text:{id}"), id, patch);
+    }
+
+    /// The rules (GEL-160), "" for none. Op key `rules_text:<id>`.
+    pub fn set_rules_text(&self, id: Uuid, text: String) {
+        let patch = ServerPatch {
+            rules_text: Some(text),
+            ..Default::default()
+        };
+        self.server_update(format!("rules_text:{id}"), id, patch);
+    }
+
+    /// Whether new members have to accept the rules. Op key
+    /// `rules_required:<id>`.
+    pub fn set_rules_required(&self, id: Uuid, required: bool) {
+        let patch = ServerPatch {
+            rules_required: Some(required),
+            ..Default::default()
+        };
+        self.server_update(format!("rules_required:{id}"), id, patch);
+    }
+
+    /// Accepts the rules of the `version` the user read (GEL-160). When the
+    /// owner asked everyone again since, the server is read again and so
+    /// shows the newer ones. Op key `accept_rules:<server>`.
+    pub fn accept_rules(&self, server: Uuid, version: i32) {
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let key = format!("accept_rules:{server}");
+            let http = this.http().clone();
+            let accepted = this.op(&key, http.accept_rules(server, version)).await;
+            if accepted.is_some() {
+                this.write_in(epoch, |s| rules_accepted(s, server));
+            } else {
+                let _ = this.reload_server(server).await;
+            }
+        });
+    }
+
+    /// Has every member but the owner accept the rules again (GEL-160). Op
+    /// key `ask_rules_again:<server>`.
+    pub fn ask_rules_again(&self, server: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            format!("ask_rules_again:{server}"),
+            async move { http.ask_rules_again(server).await },
+            move |s, rules| {
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    detail.rules = Some(Some(rules));
+                }
+            },
+        );
+    }
+
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
     /// `member_permissions:<id>:<seq>`; see
@@ -97,8 +194,8 @@ impl Client {
             if this.epoch() != epoch {
                 return;
             }
-            let result = result.map(|server| {
-                this.write_in(epoch, |s| apply_server(s, id, server));
+            let result = result.map(|answer| {
+                this.write_in(epoch, |s| apply_update(s, id, answer));
             });
             this.member_permissions_answered(id, seq, result);
         });
@@ -144,12 +241,39 @@ impl Client {
         }
     }
 
+    /// What a write of its own answered about the server.
+    pub fn server_saved(&self, server: Server) {
+        self.write(|s| apply_server(s, server.id, server));
+    }
+
+    /// The listing form saved the server's description (GEL-130) and what a
+    /// request to join is asked (GEL-153). A v0.29 server keeps them with
+    /// the listing (remove in v0.31).
+    pub fn listing_saved(&self, id: Uuid, settings: &ListingSettings) {
+        self.write(|s| {
+            let listed = s.servers.iter_mut().find(|v| v.id == id);
+            let detail = s.server_details.get_mut(&id).map(|d| &mut d.server);
+            for server in listed.into_iter().chain(detail) {
+                if let Some(text) = &mut server.description {
+                    text.clone_from(&settings.description);
+                }
+                if server.join_approval.is_some() {
+                    let required = settings.message_required;
+                    server
+                        .join_request_prompt
+                        .clone_from(&settings.request_prompt);
+                    server.join_message_required = required.unwrap_or_default();
+                }
+            }
+        });
+    }
+
     fn server_update(&self, op: String, id: Uuid, patch: ServerPatch) {
         let http = self.http().clone();
         self.run(
             op,
             async move { http.update_server(id, &patch).await },
-            move |s, server| apply_server(s, id, server),
+            move |s, answer| apply_update(s, id, answer),
         );
     }
 
@@ -330,15 +454,6 @@ impl Client {
         self.server_change(format!("lift_timeout:{user}"), server, async move {
             http.lift_timeout(server, user).await
         });
-    }
-
-    /// Whether the server keeps profiles per server (GEL-91, GEL-94); a
-    /// v0.28 server does not, and offers neither setting nor resetting one
-    /// (remove in v0.30).
-    pub fn keeps_server_profiles(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_none_or(|v| crate::version::at_least(&v, 0, 29))
     }
 
     /// The account's own texts in `server` (GEL-91, GEL-94). Op key
@@ -620,6 +735,79 @@ impl Client {
         });
     }
 
+    /// The signed-in member picks `role` or hands it back (GEL-163), shown
+    /// at once ([`State::role_choices`]). Op key `choose_role:<role>`. One
+    /// request at a time per role: a choice made meanwhile goes after it, so
+    /// the last one stands. The channels follow with the read after it; a
+    /// refusal reads the server again too, the role may be gone.
+    pub fn choose_role(&self, server: Uuid, role: Uuid, chosen: bool) {
+        let under_way = self.write(|s| s.role_choices.insert(role, chosen).is_some());
+        if under_way {
+            return;
+        }
+        let http = self.http().clone();
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let work = async {
+                let mut sending = chosen;
+                loop {
+                    let answer = http.choose_role(server, role, sending).await;
+                    let newer = this.write_in(epoch, |s| {
+                        if let Ok(held) = &answer
+                            && let Some(detail) = s.server_details.get_mut(&server)
+                            && let Some(me) = detail
+                                .members
+                                .iter_mut()
+                                .find(|m| m.user_id == held.user_id)
+                        {
+                            me.role_ids.retain(|id| *id != role);
+                            if held.role_ids.contains(&role) {
+                                me.role_ids.push(role);
+                            }
+                        }
+                        let newest = s.role_choices.get(&role).copied();
+                        let newer = newest.filter(|on| answer.is_ok() && *on != sending);
+                        if newer.is_none() {
+                            s.role_choices.remove(&role);
+                        }
+                        newer
+                    });
+                    match newer.flatten() {
+                        Some(on) => sending = on,
+                        None => return answer.map(|_| ()),
+                    }
+                }
+            };
+            if this
+                .op(&format!("choose_role:{role}"), work)
+                .await
+                .is_some()
+            {
+                this.reload_servers().await;
+            }
+            let _ = this.reload_server(server).await;
+        });
+    }
+
+    /// The "Choose roles" step of the join is done or skipped (GEL-163). Op
+    /// key `role_choice:<server>`.
+    pub fn close_role_choice(&self, server: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            format!("role_choice:{server}"),
+            async move { http.close_role_choice(server).await },
+            move |s, ()| {
+                if let Some(entry) = s.servers.iter_mut().find(|v| v.id == server) {
+                    entry.role_choice = false;
+                }
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    detail.server.role_choice = false;
+                }
+            },
+        );
+    }
+
     /// Revokes an invite link in the background (one a dialog made and
     /// nobody got). Op key `revoke:<code>`.
     pub fn revoke_invite(&self, code: &str) {
@@ -716,5 +904,24 @@ fn apply_server(s: &mut State, id: Uuid, server: Server) {
     }
     if let Some(detail) = s.server_details.get_mut(&id) {
         detail.server = server;
+    }
+}
+
+/// [`apply_server`] for what a [`ServerPatch`] answers.
+fn apply_update(s: &mut State, id: Uuid, answer: UpdatedServer) {
+    apply_server(s, id, answer.server);
+    if let Some(detail) = s.server_details.get_mut(&id) {
+        detail.welcome = answer.welcome;
+        detail.rules = answer.rules;
+    }
+}
+
+/// The user accepted the rules of `server`, here or on another device.
+pub(super) fn rules_accepted(s: &mut State, server: Uuid) {
+    if let Some(entry) = s.servers.iter_mut().find(|v| v.id == server) {
+        entry.needs_rules = false;
+    }
+    if let Some(detail) = s.server_details.get_mut(&server) {
+        detail.server.needs_rules = false;
     }
 }

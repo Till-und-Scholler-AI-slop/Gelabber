@@ -659,11 +659,9 @@ async fn who_left_reads_and_does_nothing_more_there(pool: PgPool) {
     );
 }
 
-/// Each answer that lists conversations or what is in them has the group,
-/// and says the same to a v0.28 client, whose `X-Gelabber-Knows` header asks
-/// for groups (remove in v0.30).
+/// Each answer that lists conversations or what is in them has the group.
 #[sqlx::test]
-async fn every_list_has_the_group_with_and_without_the_v0_28_header(pool: PgPool) {
+async fn every_list_has_the_group(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
     let bob = World::id(&w.bob);
@@ -720,14 +718,6 @@ async fn every_list_has_the_group_with_and_without_the_v0_28_header(pool: PgPool
             "{path}: {}",
             res.body
         );
-        let asking = w
-            .bob
-            .send_with(Method::GET, path, None, |builder| {
-                let headers = builder.headers_mut().unwrap();
-                headers.insert("x-gelabber-knows", "groups".parse().unwrap());
-            })
-            .await;
-        assert_eq!(asking.body, res.body, "{path}");
     }
 
     // Reading everything reads the group too.
@@ -754,20 +744,16 @@ fn frame_about<'a>(op: &'a str, channel: &'a str) -> impl Fn(&Value) -> bool + '
     move |frame| frame["op"] == op && frame["c"] == channel
 }
 
-/// Every member's sockets hear of a change, also one opened as a v0.28
-/// client opens it, with `knows=groups` (remove in v0.30).
+/// Every member's sockets hear of a change.
 #[sqlx::test]
 async fn group_frames_reach_every_socket_of_the_members(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut w = World::new(state).await;
     let mut ada = socket(addr, &w.ada).await;
-    let session = &w.ada.jar[common::SESSION];
-    let mut asking = common::ws::connect_to(addr, "/ws?knows=groups", Some(session), None).await;
-    common::ws::registered(&mut asking).await;
     let mut bob = socket(addr, &w.bob).await;
 
     let id = group_of_three(&mut w).await;
-    for ws in [&mut ada, &mut asking, &mut bob] {
+    for ws in [&mut ada, &mut bob] {
         common::ws::until(ws, frame_about("group", &id)).await;
     }
     let res = w
@@ -779,7 +765,7 @@ async fn group_frames_reach_every_socket_of_the_members(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    for ws in [&mut ada, &mut asking, &mut bob] {
+    for ws in [&mut ada, &mut bob] {
         common::ws::until(ws, frame_about("group", &id)).await;
     }
 }

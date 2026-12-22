@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  namesServer,
   ROLE_NAME_MAX,
   validateRoleName,
   SERVER_NAME_MAX,
@@ -15,6 +16,13 @@ describe("server rules (mirror of backend/api/src/servers/validate.rs)", () => {
     expect(validateName("   ")).toBe("required");
     expect(validateName("x".repeat(SERVER_NAME_MAX + 1))).toBe("too_long");
     expect(validateName("a\tb")).toBe("invalid");
+  });
+
+  it("takes a typed server name exactly, but for spaces at both ends (GEL-134)", () => {
+    expect(namesServer(" Film Club ", "Film Club")).toBe(true);
+    expect(namesServer("film club", "Film Club")).toBe(false);
+    expect(namesServer("FilmClub", "Film Club")).toBe(false);
+    expect(namesServer("", "Film Club")).toBe(false);
   });
 
   it("slugifies text channel names exactly like the API", () => {

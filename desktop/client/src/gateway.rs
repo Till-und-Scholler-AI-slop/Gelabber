@@ -885,7 +885,7 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        .ws_url(&format!("/ws?knows={}", crate::http::KNOWS))
+        .ws_url("/ws")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1092,9 +1092,32 @@ mod tests {
         let f: ServerFrame = serde_json::from_str(jn).unwrap();
         assert_eq!(f, ServerFrame::Joined { s: id(1) });
         assert_eq!(serde_json::to_string(&f).unwrap(), jn);
+        let ra = r#"{"op":"ra","s":"00000000-0000-0000-0000-000000000001"}"#;
+        let f: ServerFrame = serde_json::from_str(ra).unwrap();
+        assert_eq!(f, ServerFrame::RulesAccepted { s: id(1) });
+        assert_eq!(serde_json::to_string(&f).unwrap(), ra);
+        for picture in ["", r#""i":"/uploads/a.png","#] {
+            let jd = format!(
+                r#"{{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Keller",{picture}"u":"2026-12-29T10:00:00Z"}}"#
+            );
+            let f: ServerFrame = serde_json::from_str(&jd).unwrap();
+            let ServerFrame::JoinDeclined { s, n, i, .. } = &f else {
+                panic!("not a decline: {f:?}");
+            };
+            assert_eq!((*s, n.as_str()), (id(1), "Keller"));
+            assert_eq!(i.is_some(), !picture.is_empty());
+            assert_eq!(serde_json::to_string(&f).unwrap(), jd);
+        }
         let jq = r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000001","n":3}"#;
         let f: ServerFrame = serde_json::from_str(jq).unwrap();
-        assert_eq!(f, ServerFrame::JoinRequests { s: id(1), n: 3 });
+        assert_eq!(
+            f,
+            ServerFrame::JoinRequests {
+                s: id(1),
+                n: 3,
+                w: None
+            }
+        );
         assert_eq!(serde_json::to_string(&f).unwrap(), jq);
         // A count is required: without it the frame is not readable.
         assert!(
@@ -1210,7 +1233,6 @@ mod tests {
                     username: "ada".into(),
                     avatar_url: None,
                     status_text: Some("da".into()),
-                    // A v0.28 server sends no emoji.
                     status_emoji: None,
                     accent_color: Some("#aabbcc".into()),
                     avatar_decoration: None,
@@ -1698,9 +1720,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        // The app knows groups, which a v0.28 server asks for (GEL-311;
-        // remove in v0.30).
-        assert!(uri.ends_with("/ws?knows=groups"), "{uri}");
+        assert!(uri.ends_with("/ws"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

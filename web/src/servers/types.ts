@@ -2,6 +2,7 @@
 
 import type { ProfileCard } from "../auth/types.ts";
 import type { Measure } from "../components/measure.ts";
+import type { JoinMode, Listing } from "../discover/types.ts";
 
 export type Permission =
   | "administrator"
@@ -39,6 +40,12 @@ export type Server = {
   /** Uploaded icon (`/api/server-icons/…`); without one the initials show.
    * Optional: lists cached before the field existed lack it. */
   icon_url?: string | null;
+  /** Uploaded banner (`/api/server-banners/…`), 3:1, behind the name above
+   * the channels (GEL-130). Optional like `icon_url`. */
+  banner_url?: string | null;
+  /** One line about the server, empty without one; the directory shows the
+   * same. Optional likewise. */
+  description?: string;
   created_at: string;
   role: Role;
   /** The caller's effective flags (everything for the owner). */
@@ -73,6 +80,24 @@ export type Server = {
   afk_channel_id: string | null;
   /** After how many seconds without input or speech (`AFK_TIMES`). */
   afk_timeout_s: number;
+  /** The text channel where a line says who joined (GEL-138), also for who
+   * cannot see it; null for none. */
+  system_channel_id: string | null;
+  /** The caller joined and has not closed "Rollen wählen" yet (GEL-163).
+   * Absent from a v0.29 server: nothing to choose (remove in v0.31). */
+  role_choice?: boolean;
+  /** New members need approval (GEL-153), except through a link that admits
+   * directly. Absent from a v0.29 server, which has no such setting
+   * (remove in v0.31). */
+  join_approval?: boolean;
+  /** What a request to join is asked (GEL-150), `null` for nothing, and
+   * whether it needs a message. Absent likewise (remove in v0.31). */
+  join_request_prompt?: string | null;
+  join_message_required?: boolean;
+  /** The caller has to accept `ServerDetail.rules` before they write, react
+   * or join voice (GEL-160). Absent from a v0.29 server: nothing to accept
+   * (remove in v0.31). */
+  needs_rules?: boolean;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -91,6 +116,10 @@ export type Category = {
   id: string;
   server_id: string;
   name: string;
+  /** Which category of a new server this is, until it is renamed
+   * (GEL-115); `name` is then in the interface's language
+   * (starterNames.ts). */
+  starter_key?: string | null;
   created_at: string;
   /** Who sees new channels, as `Channel.limited`. */
   limited: boolean;
@@ -105,6 +134,8 @@ export type Channel = {
   server_id: string;
   category_id: string | null;
   name: string;
+  /** Which channel of a new server this is, as `Category.starter_key`. */
+  starter_key?: string | null;
   kind: ChannelKind;
   created_at: string;
   /** Seen only by the owner, administrators, holders of one of `role_ids`
@@ -153,12 +184,11 @@ export type Member = Pick<
   /** The member deactivated their account (GEL-287). */
   deactivated: boolean;
   /** The name the member gave themselves in this server (GEL-91); null
-   * for none. A v0.28 server leaves it out: none (remove in v0.30). */
-  nickname?: string | null;
+   * for none. */
+  nickname: string | null;
   /** The picture the member uploaded for this server (GEL-94); null for
-   * none, which shows `avatar_url`. A v0.28 server leaves it out: none
-   * (remove in v0.30). `memberPicture` reads both. */
-  server_avatar_url?: string | null;
+   * none, which shows `avatar_url`. `memberPicture` reads both. */
+  server_avatar_url: string | null;
 };
 
 /** What a member shows in one server in place of their account's values
@@ -201,12 +231,10 @@ export type ServerRole = {
   name: string;
   color: RoleColor;
   /** The second colour of a gradient from `color` (GEL-82): a palette
-   * colour other than `color`, never with "none". Absent from a v0.28
-   * server: none (remove in v0.30). */
-  color2?: PaletteColor | null;
-  /** One standard emoji shown after the names of its holders (GEL-82).
-   * Absent from a v0.28 server: none (remove in v0.30). */
-  icon?: string | null;
+   * colour other than `color`, never with "none". */
+  color2: PaletteColor | null;
+  /** One standard emoji shown after the names of its holders (GEL-82). */
+  icon: string | null;
   permissions: Permission[];
   position: number;
   /** "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
@@ -215,6 +243,13 @@ export type ServerRole = {
   /** "Jeder darf diese Rolle erwähnen" (GEL-107): anyone may mention it;
    * else only who may use `@everyone`. */
   mentionable: boolean;
+  /** "Mitglieder können diese Rolle selbst wählen" (GEL-163): only a role
+   * without permissions, and it gives its holders no rank. Absent from a
+   * v0.29 server: no (remove in v0.31). */
+  self_assignable?: boolean;
+  /** What members read next to the role when they choose (GEL-163). Absent
+   * from a v0.29 server: none (remove in v0.31). */
+  description?: string | null;
   created_at: string;
 };
 
@@ -238,6 +273,33 @@ export type ServerDetail = Server & {
   roles: ServerRole[];
   /** By name. */
   emoji: ServerEmoji[];
+  /** The text at the top of the overview (GEL-156); null for none. Absent
+   * from a v0.29 server: none (remove in v0.31). */
+  welcome?: Welcome | null;
+  /** How strangers join while they find the server in the directory
+   * (GEL-168), `null` while they do not. Absent from a v0.29 server: `null`
+   * (remove in v0.31). */
+  directory_join_mode?: JoinMode | null;
+  /** The rules (GEL-160); null for none. Absent from a v0.29 server, which
+   * knows no rules: nothing offers them (remove in v0.31). */
+  rules?: Rules | null;
+};
+
+export type Rules = {
+  /** A message's text, in wire form; it mentions nobody. */
+  text: string;
+  /** New members accept them before they take part. */
+  required: boolean;
+  /** What a member accepts; "Alle erneut fragen" raises it. */
+  version: number;
+};
+
+/** What someone who may manage the server wrote for its overview. */
+export type Welcome = {
+  /** A message's text, in wire form; it mentions nobody. */
+  text: string;
+  /** When the text last changed. */
+  updated_at: string;
 };
 
 export type Invite = {
@@ -251,6 +313,13 @@ export type Invite = {
   /** Who made the link; read from the account, so it stays after they left. */
   creator_name: string;
   creator_avatar_url: string | null;
+  /** The custom roles on the link (GEL-127), by position. Absent from a
+   * v0.29 server: none (remove in v0.31). */
+  role_ids?: string[];
+  /** Its creator may let people in (GEL-153): the link does so even while
+   * the server asks for approval. Absent from a v0.29 server (remove in
+   * v0.31). */
+  admits_directly?: boolean;
 };
 
 export type InvitePreview = {
@@ -259,11 +328,39 @@ export type InvitePreview = {
     id: string;
     name: string;
     icon_url?: string | null;
+    banner_url: string | null;
+    description: string;
     member_count: number;
   };
   expires_at: string | null;
   /** The caller is already in this server. */
   member: boolean;
+  /** The link leads to a request to join (GEL-153); `null` where it lets
+   * the caller in. Absent from a v0.29 server (remove in v0.31). */
+  approval?: InviteApproval | null;
+};
+
+/** What a request to join has to say, and the caller's own request while it
+ * stands in the way of a new one. */
+export type InviteApproval = Pick<
+  Listing,
+  "request_prompt" | "message_required" | "request" | "retry_at"
+>;
+
+/** What an invite tells without a session (GEL-123). */
+export type PublicInvitePreview = {
+  code: string;
+  server: {
+    name: string;
+    icon_url: string | null;
+    banner_url: string | null;
+    description: string;
+    member_count: number;
+  };
+  expires_at: string | null;
+  /** The link leads to a request to join (GEL-153). Absent from a v0.29
+   * server (remove in v0.31). */
+  needs_approval?: boolean;
 };
 
 export type CreateChannelInput = {
@@ -293,6 +390,8 @@ export type CreateCategoryInput = {
 
 export type UpdateCategoryInput = {
   name?: string;
+  /** Empty with a new name: it is no starter category any more. */
+  starter_key?: "";
   /** As on a channel, without single members: a list left out stays as
    * it is. */
   limited?: boolean;
@@ -303,6 +402,8 @@ export type UpdateCategoryInput = {
 
 export type UpdateChannelInput = {
   name?: string;
+  /** Empty with a new name: it is no starter channel any more. */
+  starter_key?: "";
   /** `null` detaches the channel from its category. */
   category_id?: string | null;
   /** Who sees it (GEL-99): a field left out keeps its value; without
@@ -322,16 +423,33 @@ export type UpdateChannelInput = {
 
 export type UpdateServerInput = {
   name?: string;
+  /** Empty for none, which a server in the directory cannot have. */
+  description?: string;
   member_permissions?: Permission[];
   default_notify_level?: ServerNotifyLevel;
   /** Empty for none. */
   afk_channel_id?: string;
   afk_timeout_s?: number;
+  /** Empty for none. */
+  system_channel_id?: string;
+  /** The text of `welcome`; empty for none. */
+  welcome_text?: string;
+  /** These three are the owner's alone (GEL-153). */
+  join_approval?: boolean;
+  /** Empty for none. */
+  join_request_prompt?: string;
+  join_message_required?: boolean;
+  /** The text of `rules`; empty for none. */
+  rules_text?: string;
+  rules_required?: boolean;
 };
 
 export type CreateInviteInput = {
   max_uses?: number;
   expires_in_hours?: number;
+  /** The custom roles whoever joins gets (GEL-127); needs
+   * `manage_server`. */
+  role_ids?: string[];
 };
 
 export type Ban = {
@@ -401,8 +519,8 @@ export type CreateRoleInput = {
   mentionable?: boolean;
 };
 
-/** Full replacement of the fields given. `""` clears `color2` and `icon`
- * (GEL-82). */
+/** Full replacement of the fields given. `""` clears `color2`, `icon`
+ * (GEL-82) and `description` (GEL-163). */
 export type UpdateRoleInput = {
   name?: string;
   color?: RoleColor;
@@ -411,6 +529,8 @@ export type UpdateRoleInput = {
   permissions?: Permission[];
   hoist?: boolean;
   mentionable?: boolean;
+  self_assignable?: boolean;
+  description?: string;
 };
 
 export type MemberRoles = {
@@ -473,3 +593,50 @@ export type AuditPage = { entries: AuditEntry[]; next: number | null };
 
 /** The audit log's filter: one person, one kind, or both. */
 export type AuditFilter = { actor?: string; kind?: AuditKind };
+
+/** Who sees a category or channel of a layout and who writes or speaks
+ * there: places in `Layout.roles`, or `null` for everyone. */
+type LayoutAccess = { seen_by: number[] | null; talk_by: number[] | null };
+
+/** A server's structure on its own (GEL-142): what a starter layout or a
+ * template link holds. It carries no ids; roles and categories go by their
+ * place. Only what the clients show is named here. */
+export type Layout = {
+  /** Highest first. */
+  roles: {
+    name: string;
+    color: RoleColor;
+    icon: string | null;
+    permissions: Permission[];
+  }[];
+  categories: (LayoutAccess & { name: string; starter_key?: string })[];
+  channels: (LayoutAccess & {
+    name: string;
+    starter_key?: string;
+    kind: ChannelKind;
+    /** Its place in `categories`. */
+    category: number | null;
+  })[];
+};
+
+/** One of the server's starter layouts, in the account's language. */
+export type StarterLayout = { id: string; name: string; layout: Layout };
+
+/** A server's template link; `updated_at` is its last sync. */
+export type TemplateLink = {
+  code: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OwnTemplate = {
+  template: TemplateLink | null;
+  /** The server as it stands: what a link made or synced now holds. */
+  layout: Layout;
+};
+
+export type TemplatePreview = {
+  code: string;
+  updated_at: string;
+  layout: Layout;
+};

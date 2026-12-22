@@ -16,9 +16,10 @@ pub mod channel;
 pub mod emoji;
 pub mod export;
 pub mod flags;
-pub mod icon;
+pub mod image;
 pub mod invite;
 pub mod joins;
+pub mod layout;
 pub mod live_preview;
 pub mod member_profile;
 pub mod membership;
@@ -26,9 +27,12 @@ pub mod moderation;
 pub mod permissions;
 pub mod ring;
 pub mod roles;
+pub mod rules;
 pub mod safety;
+pub mod template;
 pub mod validate;
 pub mod voice_moderation;
+pub mod welcome;
 
 use axum::Router;
 use axum::extract::State;
@@ -43,10 +47,12 @@ use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::auth::user::ProfileSummary;
+use crate::directory;
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::{EventKind, Recheck, publish_server};
-use crate::i18n;
+use crate::gateway::{EventKind, Recheck, delivery, publish_server};
+use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
+use crate::messages::{self, validate::CONTENT_MAX};
 use crate::notifications;
 use crate::operator::measure::Measure;
 use crate::path::Id;
@@ -54,9 +60,12 @@ use crate::state::AppState;
 
 use self::audit::{Action, Changes, Entry};
 use self::channel::{Category, Channel, ChannelKind};
+use self::image::ServerImage;
 use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{Permission, Permissions};
+use self::rules::Rules;
+use self::welcome::Welcome;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -71,7 +80,7 @@ pub fn router() -> Router<AppState> {
         .merge(channel::router())
         .merge(emoji::router())
         .merge(flags::router())
-        .merge(icon::router())
+        .merge(image::router())
         .merge(invite::router())
         .merge(joins::router())
         .merge(live_preview::router())
@@ -79,7 +88,9 @@ pub fn router() -> Router<AppState> {
         .merge(moderation::router())
         .merge(ring::router())
         .merge(roles::router())
+        .merge(rules::router())
         .merge(safety::router())
+        .merge(template::router())
         .merge(voice_moderation::router())
 }
 
@@ -87,8 +98,9 @@ pub fn router() -> Router<AppState> {
 /// that returns one uses it (`INSERT … AS s` / `UPDATE … AS s` included).
 macro_rules! server_columns {
     () => {
-        "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
-         s.default_notify_level, s.afk_channel_id, s.afk_timeout_s"
+        "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
+         s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id, \
+         s.join_approval, s.join_request_prompt, s.join_message_required"
     };
 }
 pub(crate) use server_columns;
@@ -101,8 +113,13 @@ pub struct ServerRow {
     pub owner_id: Uuid,
     #[sqlx(try_from = "i32")]
     pub member_permissions: Permissions,
-    /// Uploaded icon (`/api/server-icons/{server}/{file}`), see `icon`.
+    /// Uploaded icon (`/api/server-icons/{server}/{file}`), see `image`.
     pub icon_url: Option<String>,
+    /// Uploaded banner (`/api/server-banners/{server}/{file}`), likewise.
+    pub banner_url: Option<String>,
+    /// One line about the server (GEL-130), `""` without one. The directory
+    /// shows it too, so a listed server has one.
+    pub description: String,
     pub created_at: DateTime<Utc>,
     pub default_notify_level: DefaultLevel,
     /// The voice channel idle members are moved to, where nobody speaks
@@ -111,6 +128,16 @@ pub struct ServerRow {
     /// After how many seconds without input or speech: one of
     /// [`validate::AFK_TIMEOUTS`].
     pub afk_timeout_s: i32,
+    /// The text channel that gets a line when someone joins (GEL-138,
+    /// [`joins`]); `None`: no lines.
+    pub system_channel_id: Option<Uuid>,
+    /// Whoever joins asks first (GEL-153), except through a link of someone
+    /// who may let people in ([`invite`]).
+    pub join_approval: bool,
+    /// What the server asks who wants to join, and whether they have to
+    /// write something (GEL-150).
+    pub join_request_prompt: Option<String>,
+    pub join_message_required: bool,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -133,12 +160,21 @@ pub struct ServerView {
     pub name: String,
     pub owner_id: Uuid,
     pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub description: String,
     pub created_at: DateTime<Utc>,
     pub default_notify_level: DefaultLevel,
     /// The AFK channel (GEL-198), to members who cannot see it too, and the
     /// seconds after which idle members are moved there.
     pub afk_channel_id: Option<Uuid>,
     pub afk_timeout_s: i32,
+    /// Where a line says who joined (GEL-138), likewise.
+    pub system_channel_id: Option<Uuid>,
+    /// New members need approval (GEL-153), and what a request to join is
+    /// asked (GEL-150).
+    pub join_approval: bool,
+    pub join_request_prompt: Option<String>,
+    pub join_message_required: bool,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -158,6 +194,12 @@ pub struct ServerView {
     /// When the caller's waiting period as a new member ends (GEL-157);
     /// `None` while they do not wait.
     pub waiting_until: Option<DateTime<Utc>>,
+    /// The caller joined while the server had roles to pick and has not
+    /// closed the step that offers them (GEL-163, [`roles`]).
+    pub role_choice: bool,
+    /// The caller has to accept the server's rules before they write, react
+    /// or join voice (GEL-160, [`rules`]).
+    pub needs_rules: bool,
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
@@ -174,10 +216,16 @@ impl From<Membership> for ServerView {
             name: m.server.name,
             owner_id: m.server.owner_id,
             icon_url: m.server.icon_url,
+            banner_url: m.server.banner_url,
+            description: m.server.description,
             created_at: m.server.created_at,
             default_notify_level: m.server.default_notify_level,
             afk_channel_id: m.server.afk_channel_id,
             afk_timeout_s: m.server.afk_timeout_s,
+            system_channel_id: m.server.system_channel_id,
+            join_approval: m.server.join_approval,
+            join_request_prompt: m.server.join_request_prompt,
+            join_message_required: m.server.join_message_required,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -185,6 +233,8 @@ impl From<Membership> for ServerView {
             timeout_until: m.timeout_until,
             block: None,
             waiting_until: m.waiting_until,
+            role_choice: m.role_choice,
+            needs_rules: m.needs_rules,
             joins_pause,
         }
     }
@@ -233,12 +283,33 @@ pub struct ServerDetail {
     pub roles: Vec<roles::Role>,
     /// The server's own emoji (GEL-349), by name.
     pub emoji: Vec<emoji::Emoji>,
+    /// The text at the top of the overview (GEL-156).
+    pub welcome: Option<Welcome>,
+    /// How strangers get in through the directory, so that every member sees
+    /// that they can (GEL-168); `None` while the directory does not show the
+    /// server.
+    pub directory_join_mode: Option<directory::validate::JoinMode>,
+    /// The server's rules (GEL-160).
+    pub rules: Option<Rules>,
+}
+
+/// What `PATCH /api/servers/{id}` answers: the server with the settings that
+/// only its detail carries.
+#[derive(Debug, Serialize)]
+struct UpdatedServer {
+    #[serde(flatten)]
+    server: ServerView,
+    welcome: Option<Welcome>,
+    rules: Option<Rules>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct CreateServerBody {
     #[serde(default)]
     pub name: String,
+    /// What the server starts with (GEL-142): the id of a starter layout or
+    /// the code of a template link. Omit for the empty one.
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -250,6 +321,8 @@ pub struct TransferBody {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateServerBody {
     pub name: Option<String>,
+    /// Empty for none, which a server in the directory cannot have.
+    pub description: Option<String>,
     /// Full replacement of the member flag set, as names.
     pub member_permissions: Option<Vec<String>>,
     /// `all` or `mentions`: see [`DefaultLevel`].
@@ -257,6 +330,20 @@ pub struct UpdateServerBody {
     /// A voice channel of the server, or empty for none.
     pub afk_channel_id: Option<String>,
     pub afk_timeout_s: Option<i32>,
+    /// A text channel of the server, or empty for none.
+    pub system_channel_id: Option<String>,
+    /// The text at the top of the overview (GEL-156), or empty for none.
+    pub welcome_text: Option<String>,
+    /// The owner's alone, as are the next two: see [`ServerRow`].
+    pub join_approval: Option<bool>,
+    /// Empty for none.
+    pub join_request_prompt: Option<String>,
+    pub join_message_required: Option<bool>,
+    /// The server's rules (GEL-160), or empty for none.
+    pub rules_text: Option<String>,
+    /// Whether members must accept the rules. Omitted, new rules are to be
+    /// accepted.
+    pub rules_required: Option<bool>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -297,10 +384,12 @@ async fn list_servers(
     Ok(Json(views))
 }
 
-/// Creates the server with its owner membership, a first text channel
-/// (`#allgemein` under "Textkanäle") and a voice room ("Wohnzimmer" under
-/// "Sprachkanäle"), named in the creator's language
-/// ([`i18n::default_channels`]), so it is usable the moment it exists.
+/// Creates the server with its owner membership and what the chosen
+/// template holds (GEL-142), all of it or nothing. Without one that is a
+/// first text channel (`#allgemein` under "Textkanäle") and a voice room
+/// ("Wohnzimmer" under "Sprachkanäle"), so it is usable the moment it
+/// exists. Who joins later gets a line in the first open text channel
+/// (GEL-138).
 /// Answers with the full detail so the client can render it without a
 /// second request.
 async fn create_server(
@@ -312,6 +401,10 @@ async fn create_server(
     let name = validate::name(&body.name, &mut errors);
     validate::finish(errors)?;
     let name = name.expect("validated");
+    let layout = match &body.template {
+        Some(template) => template::layout(&state, &user, template).await?,
+        None => StarterLayout::Empty.layout(user.locale),
+    };
 
     let mut tx = state.db.begin().await?;
     // Waits for an account deletion that holds the row and then refuses: a
@@ -319,36 +412,24 @@ async fn create_server(
     if !account_alive(&mut tx, user.id).await? {
         return Err(ApiError::Unauthenticated);
     }
-    let server = sqlx::query_as::<_, ServerRow>(concat!(
+    let mut server = sqlx::query_as::<_, ServerRow>(concat!(
         "INSERT INTO servers AS s (name, owner_id, member_permissions) VALUES ($1, $2, $3) \
          RETURNING ",
         server_columns!()
     ))
     .bind(&name)
     .bind(user.id)
-    .bind(Permissions::DEFAULT_MEMBER.bits())
+    .bind(layout.member_permissions().bits())
     .fetch_one(&mut *tx)
     .await?;
+    // Before the roles exist: the owner is offered none to pick.
     joins::insert_member(&mut tx, server.id, user.id, &JoinedVia::Created).await?;
-    let names = i18n::default_channels(user.locale);
-    let category = channel::insert_category(&mut *tx, server.id, names.text_category).await?;
-    channel::insert_channel(
-        &mut *tx,
-        server.id,
-        Some(category.id),
-        names.text_channel,
-        ChannelKind::Text,
-    )
-    .await?;
-    let voice = channel::insert_category(&mut *tx, server.id, names.voice_category).await?;
-    channel::insert_channel(
-        &mut *tx,
-        server.id,
-        Some(voice.id),
-        names.voice_channel,
-        ChannelKind::Voice,
-    )
-    .await?;
+    server.system_channel_id = layout.build(&mut tx, server.id, user.locale).await?;
+    sqlx::query("UPDATE servers SET system_channel_id = $2 WHERE id = $1")
+        .bind(server.id)
+        .bind(server.system_channel_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     info!(server_id = %server.id, owner_id = %user.id, "server created");
     // The creator is shown on it at once if connected (GEL-164). No lock:
@@ -374,12 +455,15 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji, welcome, directory_join_mode, rules) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(state, server_id, member.user_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
+        welcome::load(db, server_id),
+        directory::shown_join_mode(state, server_id),
+        rules::load(db, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
@@ -415,6 +499,9 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         members,
         roles,
         emoji,
+        welcome,
+        directory_join_mode,
+        rules,
     })
 }
 
@@ -501,13 +588,16 @@ async fn list_members(
 /// A server event `{"t": "c", "i": <user>, "d": {"k": "j", "member": …}}`
 /// carrying the row `GET /api/servers/{id}` lists. Best effort, like the
 /// other server events: a client that misses it has the member on its next
-/// detail read. Nothing when they already left again.
+/// detail read. Nothing when they already left again. Someone who answers
+/// the requests to join from now on hears how many wait.
 ///
 /// Read and published under the server row, shared (GEL-68). A leave, kick
 /// or ban holds the row exclusively while it removes the member and
 /// publishes its own event, so it either waits for this event or has
 /// removed the member before the read here: "j" never follows that "l".
 pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: Uuid) {
+    // The line about it (`joins::insert_member`).
+    delivery::wake(state);
     let mut tx = match membership::lock_server(&state.db, server_id, false).await {
         Ok(tx) => tx,
         // Deleted meanwhile; its members are gone with it.
@@ -561,6 +651,23 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
     if let Err(err) = tx.commit().await {
         warn!(error = %err, %server_id, "join event lock not released cleanly");
     }
+    crate::directory::requests::tell_joined(state, server_id, user_id).await;
+}
+
+/// Whether `channel_id` is a channel of `kind` in the server that `member`
+/// sees, so that they can choose it in its settings.
+async fn sees_channel(
+    db: &mut sqlx::PgConnection,
+    member: &Membership,
+    channel_id: Uuid,
+    kind: ChannelKind,
+) -> Result<bool, ApiError> {
+    Ok(
+        voice_moderation::channels(db, member.server.id, &[channel_id])
+            .await?
+            .iter()
+            .any(|channel| channel.kind == kind && member.sees(channel)),
+    )
 }
 
 async fn update_server(
@@ -568,13 +675,28 @@ async fn update_server(
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
     Body(body): Body<UpdateServerBody>,
-) -> Result<Json<ServerView>, ApiError> {
+) -> Result<Json<UpdatedServer>, ApiError> {
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::ManageServer)?;
+    if body.join_approval.is_some()
+        || body.join_request_prompt.is_some()
+        || body.join_message_required.is_some()
+    {
+        member.require_owner()?;
+    }
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
+    let description = body
+        .description
+        .and_then(|raw| validate::description(&raw, &mut errors));
+    if state.directory
+        && description.as_deref() == Some("")
+        && directory::is_listed(&mut tx, server_id).await?
+    {
+        errors.insert("description", "required");
+    }
     let member_permissions = body
         .member_permissions
         .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
@@ -595,23 +717,58 @@ async fn update_server(
         &mut errors,
     );
     if let Some(Some(id)) = afk_channel
-        && !afk::takes_idle(&mut tx, &member, id).await?
+        && !sees_channel(&mut tx, &member, id, ChannelKind::Voice).await?
     {
         errors.insert("afk_channel_id", "invalid");
     }
     let afk_timeout = validate::afk_timeout(body.afk_timeout_s, &mut errors);
+    let system_channel = validate::optional_id(
+        body.system_channel_id.as_deref(),
+        "system_channel_id",
+        &mut errors,
+    );
+    if let Some(Some(id)) = system_channel
+        && !sees_channel(&mut tx, &member, id, ChannelKind::Text).await?
+    {
+        errors.insert("system_channel_id", "invalid");
+    }
+    let welcome_text = body
+        .welcome_text
+        .and_then(|raw| messages::validate::text("welcome_text", &raw, CONTENT_MAX, &mut errors));
+    let join_prompt = body.join_request_prompt.as_deref().and_then(|raw| {
+        directory::validate::request_prompt("join_request_prompt", raw, &mut errors)
+    });
+    let rules_text = body
+        .rules_text
+        .and_then(|raw| messages::validate::text("rules_text", &raw, rules::TEXT_MAX, &mut errors));
+    let rules_before = rules::load(&mut *tx, server_id).await?;
+    if body.rules_required == Some(true) && rules_text.is_none() && rules_before.is_none() {
+        errors.insert("rules_required", "invalid");
+    }
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
         member.require_held(flags.minus(member.server.member_permissions))?;
     }
     if name.is_none()
+        && description.is_none()
         && member_permissions.is_none()
         && default_notify_level.is_none()
         && afk_channel.is_none()
         && afk_timeout.is_none()
+        && system_channel.is_none()
+        && welcome_text.is_none()
+        && body.join_approval.is_none()
+        && join_prompt.is_none()
+        && body.join_message_required.is_none()
+        && rules_text.is_none()
+        && body.rules_required.is_none()
     {
-        return Ok(Json(member.into()));
+        return Ok(Json(UpdatedServer {
+            server: member.into(),
+            welcome: welcome::load(&mut *tx, server_id).await?,
+            rules: rules_before,
+        }));
     }
 
     // Only the base role's flags change access; a rename alone does not.
@@ -626,6 +783,11 @@ async fn update_server(
              default_notify_level = COALESCE($4, s.default_notify_level), \
              afk_channel_id = CASE WHEN $5 THEN $6 ELSE s.afk_channel_id END, \
              afk_timeout_s = COALESCE($7, s.afk_timeout_s), \
+             system_channel_id = CASE WHEN $8 THEN $9 ELSE s.system_channel_id END, \
+             description = COALESCE($10, s.description), \
+             join_approval = COALESCE($11, s.join_approval), \
+             join_request_prompt = CASE WHEN $12 THEN $13 ELSE s.join_request_prompt END, \
+             join_message_required = COALESCE($14, s.join_message_required), \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -638,6 +800,13 @@ async fn update_server(
     .bind(afk_channel.is_some())
     .bind(afk_channel.flatten())
     .bind(afk_timeout)
+    .bind(system_channel.is_some())
+    .bind(system_channel.flatten())
+    .bind(description)
+    .bind(body.join_approval)
+    .bind(join_prompt.is_some())
+    .bind(join_prompt.flatten())
+    .bind(body.join_message_required)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -655,8 +824,19 @@ async fn update_server(
         // connection in it ends, and the next ticket has no microphone.
         crate::media::revoke_channel(&state.redis, channel).await?;
     }
+    let welcome_changed = match &welcome_text {
+        Some(text) => welcome::store(&mut tx, server_id, text).await?,
+        None => false,
+    };
+    let (text, required) = rules::edited(rules_before.as_ref(), rules_text, body.rules_required);
+    rules::store(&mut tx, server_id, text.as_deref(), required).await?;
     let changes = Changes::default()
         .field("name", &member.server.name, &server.name)
+        .field(
+            "description",
+            &member.server.description,
+            &server.description,
+        )
         .field(
             "permissions",
             member.server.member_permissions,
@@ -676,6 +856,36 @@ async fn update_server(
             "afk_timeout_s",
             member.server.afk_timeout_s,
             server.afk_timeout_s,
+        )
+        .field(
+            "system_channel",
+            channel::channel_name(&mut tx, member.server.system_channel_id).await?,
+            channel::channel_name(&mut tx, server.system_channel_id).await?,
+        )
+        .field(
+            "join_approval",
+            member.server.join_approval,
+            server.join_approval,
+        )
+        .field(
+            "request_prompt",
+            &member.server.join_request_prompt,
+            &server.join_request_prompt,
+        )
+        .field(
+            "message_required",
+            member.server.join_message_required,
+            server.join_message_required,
+        )
+        .unnamed("welcome_text", welcome_changed)
+        .unnamed(
+            "rules_text",
+            text != rules_before.as_ref().map(|rules| rules.text.clone()),
+        )
+        .field(
+            "rules_required",
+            rules_before.is_some_and(|rules| rules.required),
+            required,
         );
     audit::record(
         &mut tx,
@@ -684,6 +894,9 @@ async fn update_server(
         Entry::new(Action::ServerUpdate).changes(changes),
     )
     .await?;
+    let welcome = welcome::load(&mut *tx, server_id).await?;
+    let rules = rules::load(&mut *tx, server_id).await?;
+    let updated = membership::load(&mut *tx, server_id, user.id).await?;
     tx.commit().await?;
     if before.is_some() || afk_moved {
         access::announce(&state, server_id).await;
@@ -693,7 +906,11 @@ async fn update_server(
     if server.default_notify_level != member.server.default_notify_level {
         notifications::settings::announce_server_default(&state, server_id);
     }
-    Ok(Json(Membership { server, ..member }.into()))
+    Ok(Json(UpdatedServer {
+        server: updated.into(),
+        welcome,
+        rules,
+    }))
 }
 
 /// Owner only. Members, categories, channels and invites go with it. A
@@ -708,7 +925,7 @@ async fn delete_server(
     let member = membership::load_even_blocked(&mut *tx, server_id, user.id).await?;
     member.require_owner()?;
 
-    let deleted = remove(&mut tx, server_id, member.server.icon_url.as_deref()).await?;
+    let deleted = remove(&mut tx, server_id).await?;
     deleted.revoke(&state).await?;
     tx.commit().await?;
     deleted.finish(&state).await;
@@ -721,15 +938,14 @@ pub(crate) struct ServerRemoval {
     server_id: Uuid,
     members: Vec<Uuid>,
     channel_ids: Vec<Uuid>,
-    icon: Option<String>,
+    images: Vec<String>,
 }
 
 /// Deletes the server in the caller's transaction, which holds its row
-/// exclusively, and queues its icon at `icon_url` for removal.
+/// exclusively, and queues its icon and banner for removal.
 pub(crate) async fn remove(
     tx: &mut sqlx::PgConnection,
     server_id: Uuid,
-    icon_url: Option<&str>,
 ) -> Result<ServerRemoval, ApiError> {
     let members: Vec<Uuid> =
         sqlx::query_scalar("SELECT user_id FROM server_members WHERE server_id = $1")
@@ -737,16 +953,20 @@ pub(crate) async fn remove(
             .fetch_all(&mut *tx)
             .await?;
     let channel_ids = moderation::channel_ids(tx, server_id).await?;
-    let icon = icon::schedule_removal(tx, server_id, icon_url).await?;
-    sqlx::query("DELETE FROM servers WHERE id = $1")
-        .bind(server_id)
-        .execute(&mut *tx)
-        .await?;
+    let (icon, banner): (Option<String>, Option<String>) =
+        sqlx::query_as("DELETE FROM servers WHERE id = $1 RETURNING icon_url, banner_url")
+            .bind(server_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let mut images = Vec::new();
+    for (image, url) in [(ServerImage::Icon, icon), (ServerImage::Banner, banner)] {
+        images.extend(image::schedule_removal(tx, image, server_id, url.as_deref()).await?);
+    }
     Ok(ServerRemoval {
         server_id,
         members,
         channel_ids,
-        icon,
+        images,
     })
 }
 
@@ -765,10 +985,10 @@ impl ServerRemoval {
         .await
     }
 
-    /// After the commit: the icon goes and every socket rechecks.
+    /// After the commit: the images go and every socket rechecks.
     pub(crate) async fn finish(self, state: &AppState) {
-        if let Some(key) = self.icon {
-            crate::avatars::discard(state, &key).await;
+        for key in &self.images {
+            crate::avatars::discard(state, key).await;
         }
         state
             .gateway
@@ -910,6 +1130,17 @@ pub(crate) async fn hand_over(
         .bind(target_id)
         .execute(&mut *tx)
         .await?;
+    // The rules were the former owner's: they are not asked to accept them.
+    sqlx::query(
+        "UPDATE server_members m \
+         SET rules_accepted_version = s.rules_version, rules_accepted_at = NULL \
+         FROM servers s \
+         WHERE s.id = $1 AND m.server_id = s.id AND m.user_id = s.owner_id \
+           AND m.rules_accepted_version IS DISTINCT FROM s.rules_version",
+    )
+    .bind(server_id)
+    .execute(&mut *tx)
+    .await?;
     Ok(Some(
         sqlx::query_as::<_, ServerRow>(concat!(
             "UPDATE servers AS s SET owner_id = $2, updated_at = now() WHERE s.id = $1 \
@@ -924,7 +1155,8 @@ pub(crate) async fn hand_over(
 }
 
 /// After a [`hand_over`] committed: every socket of the server rechecks,
-/// and members learn the new owner (`k: "o"`).
+/// members learn the new owner (`k: "o"`), who hears how many requests to
+/// join wait.
 pub(crate) async fn announce_owner(state: &AppState, server_id: Uuid, from: Uuid, to: Uuid) {
     state
         .gateway
@@ -941,6 +1173,7 @@ pub(crate) async fn announce_owner(state: &AppState, server_id: Uuid, from: Uuid
     {
         warn!(error = err.code(), %server_id, "ownership event not published");
     }
+    crate::directory::requests::publish_queue(state, server_id).await;
     info!(server_id = %server_id, %from, %to, "server ownership transferred");
 }
 

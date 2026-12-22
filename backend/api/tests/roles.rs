@@ -14,7 +14,7 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, Ws, connect, send, until};
 
-async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
+pub async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     let res = client.register(email, "test-pass-123", name).await;
@@ -89,7 +89,7 @@ async fn assign(pool: &PgPool, server: Uuid, user: Uuid, role: Uuid) {
     .unwrap();
 }
 
-async fn limit(pool: &PgPool, server: Uuid, channel: Uuid, roles: &[Uuid]) {
+pub async fn limit(pool: &PgPool, server: Uuid, channel: Uuid, roles: &[Uuid]) {
     sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
         .bind(channel)
         .execute(pool)
@@ -378,7 +378,7 @@ async fn leaving_drops_the_role_assignments(pool: PgPool) {
     assert_eq!(left, 0);
 }
 
-async fn create_role(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn create_role(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(
             Method::POST,
@@ -388,7 +388,7 @@ async fn create_role(client: &mut Client, server: Uuid, body: Value) -> common::
         .await
 }
 
-async fn set_roles(
+pub async fn set_roles(
     client: &mut Client,
     server: Uuid,
     user: Uuid,
@@ -403,7 +403,7 @@ async fn set_roles(
         .await
 }
 
-fn field(res: &common::Response, name: &str) -> Value {
+pub fn field(res: &common::Response, name: &str) -> Value {
     assert_eq!(
         res.status,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -930,7 +930,7 @@ async fn holders_are_the_owner_and_members_granted_the_flag(pool: PgPool) {
 }
 
 /// The next `{"k": "a"}` server event, answering heartbeats on the way.
-async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
+pub async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
     let frame = until(ws, |f| f["op"] == "e" && f["d"]["k"] == "a").await;
     assert_eq!(frame["t"], "e", "{frame}");
     assert_eq!(frame["s"], server.to_string(), "{frame}");
@@ -1050,7 +1050,7 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
 // The role hierarchy (GEL-317).
 
 /// Joins `client` to the server through a fresh invite of the owner's.
-async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
+pub async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
     let invite = owner
         .send(
             Method::POST,
@@ -1067,7 +1067,12 @@ async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
 }
 
 /// A role the owner creates through the API; its id.
-async fn owner_role(owner: &mut Client, server: Uuid, name: &str, permissions: Value) -> String {
+pub async fn owner_role(
+    owner: &mut Client,
+    server: Uuid,
+    name: &str,
+    permissions: Value,
+) -> String {
     let res = create_role(
         owner,
         server,
@@ -1078,12 +1083,12 @@ async fn owner_role(owner: &mut Client, server: Uuid, name: &str, permissions: V
     res.body["id"].as_str().unwrap().to_owned()
 }
 
-fn refused(res: &common::Response, code: &str) {
+pub fn refused(res: &common::Response, code: &str) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{code}: {}", res.body);
     assert_eq!(res.body["error"], code, "{}", res.body);
 }
 
-async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
+pub async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
     let detail = client
         .send(Method::GET, &format!("/api/servers/{server}"), None)
         .await;
@@ -1096,7 +1101,7 @@ async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
+pub async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
     let detail = client
         .send(Method::GET, &format!("/api/servers/{server}"), None)
         .await;
@@ -1111,17 +1116,17 @@ async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
 
 /// Ada owns the server; Bob manages it through "Verwaltung", ranked second
 /// of three; Cara holds no role.
-struct Ranked {
-    owner: Client,
-    bob: Client,
-    cara: Client,
-    sid: Uuid,
-    lead: String,
-    admin: String,
-    regulars: String,
+pub struct Ranked {
+    pub owner: Client,
+    pub bob: Client,
+    pub cara: Client,
+    pub sid: Uuid,
+    pub lead: String,
+    pub admin: String,
+    pub regulars: String,
 }
 
-async fn ranked(pool: &PgPool) -> Ranked {
+pub async fn ranked(pool: &PgPool) -> Ranked {
     let (mut owner, bob, server) = owner_and_member(pool).await;
     let sid = uuid(&server["id"]);
     let mut cara = user(pool, "cara@example.com", "Cara").await;
@@ -1437,7 +1442,7 @@ async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-async fn reorder(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn reorder(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(
             Method::PUT,
@@ -1660,7 +1665,7 @@ async fn a_role_gains_and_loses_several_members_at_once(pool: PgPool) {
 }
 
 /// Ada owns a server; Bob joined it and follows it on a socket.
-async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
+pub async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
@@ -1691,7 +1696,7 @@ async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
 
 /// Publishes a marker on the server topic and returns the frames that
 /// reached `ws` before it. Events go out in the order they were published.
-async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<Value> {
+pub async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<Value> {
     publish_server(
         state,
         server,
@@ -2060,7 +2065,7 @@ async fn a_role_takes_any_of_twelve_colours_or_none(pool: PgPool) {
     }
 }
 
-async fn patch_role(client: &mut Client, role: &str, body: Value) -> common::Response {
+pub async fn patch_role(client: &mut Client, role: &str, body: Value) -> common::Response {
     client
         .send(Method::PATCH, &format!("/api/roles/{role}"), Some(body))
         .await
@@ -2137,8 +2142,8 @@ async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) 
         (&json!("red"), &json!("lime"))
     );
 
-    // A v0.28 client sends `color` alone: a gradient that still fits stays,
-    // one the new colour breaks goes instead of failing the edit.
+    // With `color` alone a gradient that still fits stays, one the new
+    // colour breaks goes instead of failing the edit.
     let res = patch_role(&mut owner, &mods, json!({ "color": "amber" })).await;
     assert_eq!(
         (&res.body["color"], &res.body["color2"]),
@@ -2279,7 +2284,7 @@ async fn gradient_and_icon_changes_reach_the_audit_log(pool: PgPool) {
     );
 }
 
-async fn duplicate(client: &mut Client, role: &str, name: &str) -> common::Response {
+pub async fn duplicate(client: &mut Client, role: &str, name: &str) -> common::Response {
     client
         .send(
             Method::POST,

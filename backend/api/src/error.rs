@@ -68,6 +68,9 @@ pub enum ApiError {
     ThemeConflict,
     /// 410: the invite link exists but is expired or used up.
     InviteInvalid,
+    /// 410: no template link works under this code, whatever the reason
+    /// (GEL-142).
+    TemplateInvalid,
     /// 403: the caller is banned from this server (invite rejoin included).
     /// `reason` is the ban's, for the banned account alone (GEL-118).
     Banned { reason: Option<String> },
@@ -235,6 +238,9 @@ pub enum ApiError {
     /// 403: the caller is a new member who waits before writing, reacting
     /// and voice (GEL-157); the body carries `until`.
     WaitingPeriod { until: DateTime<Utc> },
+    /// 403: the caller has to accept the server's rules before they write,
+    /// react or join voice (GEL-160).
+    RulesNotAccepted,
     /// 403 `forbidden` with `reason: "channel_full"`: as many people are in
     /// the voice channel as its user limit allows (GEL-158). Clients
     /// know it by the reason and retry on a code they do not know.
@@ -249,6 +255,10 @@ pub enum ApiError {
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158), in the
 /// body of an answer (`reason`) and the gateway's `err` frame (`r`).
 pub const CHANNEL_FULL: &str = "channel_full";
+
+/// [`ApiError::RulesNotAccepted`] as an answer names it (`error`), and the
+/// gateway's `err` frame beside `forbidden` (`r`).
+pub const RULES_NOT_ACCEPTED: &str = "rules_not_accepted";
 
 /// A server that keeps an account from being deleted (`owns_servers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -311,6 +321,7 @@ impl ApiError {
             Self::TokenInvalid => "token_invalid",
             Self::ThemeConflict => "theme_conflict",
             Self::InviteInvalid => "invite_invalid",
+            Self::TemplateInvalid => "template_invalid",
             Self::Banned { .. } => "banned",
             Self::RateLimited { .. } | Self::UploadRateLimited { .. } => "rate_limited",
             Self::QuotaExceeded => "quota_exceeded",
@@ -369,6 +380,7 @@ impl ApiError {
             Self::NameBlocked => "name_blocked",
             Self::TimedOut { .. } => "timed_out",
             Self::WaitingPeriod { .. } => "waiting_period",
+            Self::RulesNotAccepted => RULES_NOT_ACCEPTED,
             Self::JoinsPaused => "joins_paused",
             Self::DmsPaused => "dms_paused",
         }
@@ -386,7 +398,7 @@ impl ApiError {
             | Self::EmailUnverified => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::ThemeConflict => StatusCode::CONFLICT,
-            Self::InviteInvalid | Self::TokenInvalid => StatusCode::GONE,
+            Self::InviteInvalid | Self::TemplateInvalid | Self::TokenInvalid => StatusCode::GONE,
             Self::RateLimited { .. } | Self::UploadRateLimited { .. } | Self::QuotaExceeded => {
                 StatusCode::TOO_MANY_REQUESTS
             }
@@ -441,6 +453,7 @@ impl ApiError {
             Self::NameBlocked
             | Self::TimedOut { .. }
             | Self::WaitingPeriod { .. }
+            | Self::RulesNotAccepted
             | Self::ChannelFull
             | Self::JoinsPaused
             | Self::DmsPaused => StatusCode::FORBIDDEN,
@@ -464,6 +477,7 @@ impl ApiError {
             Self::TokenInvalid => "This link has expired or has already been used.",
             Self::ThemeConflict => "Themes changed on another device. Reload and try again.",
             Self::InviteInvalid => "This invite link has expired or been used up.",
+            Self::TemplateInvalid => "This template link does not work.",
             Self::Banned { .. } => "You are banned from this server.",
             Self::RateLimited { .. } => "Too many requests. Try again in a moment.",
             Self::UploadRateLimited { .. } => "Upload limit reached. Try again later.",
@@ -565,6 +579,7 @@ impl ApiError {
             Self::NameBlocked => "Your name is not allowed on this server.",
             Self::TimedOut { .. } => "You have a timeout in this server.",
             Self::WaitingPeriod { .. } => "You can write in this server soon.",
+            Self::RulesNotAccepted => "Accept the rules of this server to take part.",
             Self::ChannelFull => "This channel is full.",
             Self::JoinsPaused => "This server is not accepting new members right now.",
             Self::DmsPaused => "New direct messages are paused right now.",

@@ -85,10 +85,8 @@ async function renderForm(user: User) {
   };
 }
 
-/** The API's list of earlier pictures (GEL-332), and every call to it;
- * `missing`: a v0.28 server, which has no such route. */
+/** The API's list of earlier pictures (GEL-332), and every call to it. */
 const recent = vi.hoisted(() => ({
-  missing: false,
   list: [] as { file: string; url: string; replaced_at: string }[],
   calls: [] as string[],
 }));
@@ -99,7 +97,6 @@ beforeEach(() => {
   vi.mocked(uploadAvatar).mockReset();
   vi.mocked(uploadBanner).mockReset();
   vi.mocked(chooseRecentAvatar).mockReset();
-  recent.missing = false;
   recent.list = [];
   recent.calls = [];
   vi.stubGlobal(
@@ -108,14 +105,7 @@ beforeEach(() => {
       const key = `${init?.method ?? "GET"} ${String(input)}`;
       recent.calls.push(key);
       if (key === "GET /api/me/avatars") {
-        return Promise.resolve(
-          recent.missing
-            ? Response.json(
-                { error: "not_found", message: "Not found" },
-                { status: 404 },
-              )
-            : Response.json(recent.list),
-        );
+        return Promise.resolve(Response.json(recent.list));
       }
       if (key === `GET /api/users/${ADA.id}`)
         return Promise.resolve(Response.json({ id: ADA.id, operator: true }));
@@ -760,11 +750,7 @@ describe("profile settings", () => {
       expect(session.patches).toEqual([]);
     });
 
-    it.each([
-      ["the list is empty", false],
-      ["the server has no list (v0.28)", true],
-    ])("shows nothing when %s", async (_case, missing) => {
-      recent.missing = missing;
+    it("shows nothing when the list is empty", async () => {
       const { preview, form } = await renderForm({
         ...ADA,
         avatar_url: CURRENT,

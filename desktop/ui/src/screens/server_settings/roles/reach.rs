@@ -68,8 +68,8 @@ fn names(channels: &[Channel]) -> String {
     channels
         .iter()
         .map(|c| match c.kind {
-            ChannelKind::Voice => c.name.clone(),
-            _ => format!("#{}", c.name),
+            ChannelKind::Voice => c.name().to_owned(),
+            _ => format!("#{}", c.name()),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -113,7 +113,8 @@ pub(super) fn reach(ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail, role: 
             .small()
             .variant(ButtonVariant::Outline),
     );
-    if preview.clicked() {
+    // Starting already shows a member's settings, without the forms.
+    if preview.clicked() && !app.nav.holds_preview(detail.server.id, role) {
         crate::screens::shell::preview::start(ui.ctx(), app, detail.server.id, role);
     }
     ui.add_space(16.0);
@@ -172,7 +173,7 @@ mod tests {
     }
 
     fn named(list: &[Channel]) -> Vec<&str> {
-        list.iter().map(|c| c.name.as_str()).collect()
+        list.iter().map(|c| c.name()).collect()
     }
 
     /// A custom role unlocks the channel limited to it, and writes and

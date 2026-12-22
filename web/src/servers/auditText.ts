@@ -2,6 +2,7 @@
 // table below, and a line per changed field. An action or field this client
 // does not know, from a newer server, still reads as a sentence.
 
+import { topicName } from "../discover/topics.ts";
 import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
@@ -13,7 +14,13 @@ import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
 type Key = keyof typeof serverSettings.de & string;
 type FieldKey = Extract<
   Key,
-  `audit.field.${string}` | "afk.channelLabel" | "afk.timeLabel"
+  | `audit.field.${string}`
+  | "afk.channelLabel"
+  | "afk.timeLabel"
+  | "welcome.label"
+  | "welcomeText.label"
+  | "rules.label"
+  | "rules.requiredLabel"
 >;
 type SentenceKey = Extract<Key, `audit.action.${string}`>;
 
@@ -30,10 +37,11 @@ export const AUDIT_KINDS = [
 
 /** How a field's change reads. `value`: "old → new"; `set`: what was added
  * and removed; `permissions`: the same with the permissions' labels;
- * `order`: the new order. */
+ * `order`: the new order; `changed`: only that it changed, for a field whose
+ * content the log leaves out. */
 type Field = {
   label: FieldKey;
-  show?: "set" | "permissions" | "order";
+  show?: "set" | "permissions" | "order" | "changed";
   /** The words for a string value, such as a colour's name. */
   name?: (value: string) => string;
   /** The words for a number, such as "1 Stunde" for 60 minutes. */
@@ -126,6 +134,7 @@ const FIELDS: Record<string, Field> = {
   permissions: { label: "audit.field.permissions", show: "permissions" },
   hoist: { label: "audit.field.hoist" },
   mentionable: { label: "audit.field.mentionable" },
+  self_assignable: { label: "audit.field.selfAssignable" },
   limited: { label: "audit.field.limited" },
   send_limited: { label: "audit.field.sendLimited" },
   roles: { label: "audit.field.roles", show: "set" },
@@ -136,9 +145,19 @@ const FIELDS: Record<string, Field> = {
   audio_quality: { label: "audit.field.audioQuality", name: audioQualityName },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
-  description: { label: "audit.field.description" },
+  description: {
+    label: "audit.field.description",
+    name: orNone((text) => text),
+  },
   language: { label: "audit.field.language" },
+  topic: { label: "audit.field.topic", name: topicName },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
+  join_approval: { label: "audit.field.joinApproval" },
+  request_prompt: {
+    label: "audit.field.requestPrompt",
+    name: orNone((text) => text),
+  },
+  message_required: { label: "audit.field.messageRequired" },
   tag: { label: "audit.field.tag" },
   tag_emoji: { label: "audit.field.tagEmoji" },
   mention_limit: { label: "audit.field.mentionLimit" },
@@ -157,6 +176,10 @@ const FIELDS: Record<string, Field> = {
   },
   afk_channel: { label: "afk.channelLabel" },
   afk_timeout_s: { label: "afk.timeLabel", amount: secondsAsMinutes },
+  system_channel: { label: "welcome.label" },
+  welcome_text: { label: "welcomeText.label", show: "changed" },
+  rules_text: { label: "rules.label", show: "changed" },
+  rules_required: { label: "rules.requiredLabel" },
 };
 
 /** Each action the API writes (`backend/api/src/servers/audit.rs`). */
@@ -201,7 +224,11 @@ const ACTIONS: Record<string, Action> = {
     renamed: "audit.renamed.channel",
   },
   "channel.delete": { sentence: "audit.action.channel.delete" },
-  "invite.create": { sentence: "audit.action.invite.create" },
+  "invite.create": {
+    sentence: "audit.action.invite.create",
+    // The roles the link gives (GEL-127).
+    fields: { roles: { label: "audit.field.inviteRoles", show: "set" } },
+  },
   "invite.revoke": { sentence: "audit.action.invite.revoke" },
   "server.update": {
     sentence: "audit.action.server.update",
@@ -216,6 +243,8 @@ const ACTIONS: Record<string, Action> = {
   },
   "server.icon": { sentence: "audit.action.server.icon" },
   "server.icon_remove": { sentence: "audit.action.server.iconRemove" },
+  "server.banner": { sentence: "audit.action.server.banner" },
+  "server.banner_remove": { sentence: "audit.action.server.bannerRemove" },
   "server.emoji_add": { sentence: "audit.action.server.emojiAdd" },
   "server.emoji_rename": {
     sentence: "audit.action.server.emojiRename",
@@ -248,6 +277,10 @@ const ACTIONS: Record<string, Action> = {
     },
   },
   "server.joins_resume": { sentence: "audit.action.server.joinsResume" },
+  "server.rules_ask_again": { sentence: "audit.action.server.rulesAskAgain" },
+  "server.template_create": { sentence: "audit.action.server.templateCreate" },
+  "server.template_sync": { sentence: "audit.action.server.templateSync" },
+  "server.template_delete": { sentence: "audit.action.server.templateDelete" },
 };
 
 /** A table's row; a name such as `constructor` is no row. */
@@ -260,7 +293,7 @@ export function personName(person: AuditEntry["actor"]): string {
 }
 
 function value(field: Field | undefined, raw: AuditValue): string {
-  if (raw === null) return t("audit.none");
+  if (raw === null || raw === "") return t("audit.none");
   if (typeof raw === "boolean") return t(raw ? "audit.on" : "audit.off");
   if (typeof raw === "number") return field?.amount?.(raw) ?? String(raw);
   const name = field?.name ?? ((text: string) => text);
@@ -273,6 +306,7 @@ function changeLine(
   change: { old: AuditValue; new: AuditValue },
 ): string {
   const label = field ? t(field.label) : name;
+  if (field?.show === "changed") return t("audit.changed", { label });
   const { old: before, new: after } = change;
   if (field?.show === "order" && Array.isArray(after))
     return t("audit.diff", { label, items: after.join(", ") });

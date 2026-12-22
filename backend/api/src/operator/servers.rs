@@ -26,7 +26,7 @@ use super::measure::{self, MeasureBody};
 use super::messages;
 use super::report_notices::{self, Addressed, ClosedBy};
 use crate::auth::validate;
-use crate::directory::state_of;
+use crate::directory::{requests, state_of};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::Recheck;
 use crate::i18n::{self, Locale};
@@ -394,6 +394,10 @@ async fn delist(
         super::counts_changed(&state);
     }
     report_notices::announce(&state, notices, ClosedBy::Operator).await;
+    if !delisted {
+        // Members no longer see that it is in the directory (GEL-168).
+        access::publish_changed(&state, id).await;
+    }
     if !delisted && let Some(owner) = owner {
         if imposed.message {
             let kind = i18n::measure::Kind::Delisted {
@@ -413,8 +417,8 @@ async fn delist(
 }
 
 /// `POST /api/operator/servers/{id}/relist`: clears the delisting with its
-/// reason and end date. It does not list the server; its owner may list it
-/// again.
+/// reason and end date. It does not list the server; a listing its owner did
+/// not take back shows again.
 async fn relist(
     State(state): State<AppState>,
     op: Operator,
@@ -442,6 +446,9 @@ async fn relist(
     .await?;
     let server = load(&mut tx, id).await?;
     tx.commit().await?;
+    if delisted {
+        access::publish_changed(&state, id).await;
+    }
     Ok(Json(server))
 }
 
@@ -532,7 +539,8 @@ async fn block(
 
 /// `POST /api/operator/servers/{id}/unblock`: only clears the block, with
 /// its reason and end date.
-/// Members get the server back with their next fetch.
+/// Members get the server back with their next fetch; whoever answers its
+/// requests to join hears how many wait.
 async fn unblock(
     State(state): State<AppState>,
     op: Operator,
@@ -560,6 +568,9 @@ async fn unblock(
     .await?;
     let server = load(&mut tx, id).await?;
     tx.commit().await?;
+    if blocked {
+        requests::publish_queue(&state, id).await;
+    }
     Ok(Json(server))
 }
 

@@ -99,7 +99,7 @@ fn rail_target(last: Option<Uuid>, in_voice: bool, channels: Option<&[Channel]>)
     match channels.iter().find(|c| c.id == id) {
         Some(channel) => Target::Channel {
             id,
-            name: Some(channel.name.clone()),
+            name: Some(channel.name().to_owned()),
             voice: channel.kind == ChannelKind::Voice,
         },
         None => Target::Overview,
@@ -296,6 +296,8 @@ struct Server {
     more_calls: Option<String>,
     /// Someone there is live (`marker` may say the own call instead).
     live: bool,
+    /// The requests to join that wait for the account's answer (GEL-146).
+    join_requests: u64,
     target: Target,
 }
 
@@ -443,6 +445,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     calls: texts,
                     more_calls: (more > 0).then(|| shell::rail_more_calls(more as u64)),
                     live: marker == Some(Marker::Live),
+                    join_requests: s.open_join_requests(server.id),
                     target: rail_target(
                         memory.channels.get(&server.id).copied(),
                         !calls.is_empty(),
@@ -654,6 +657,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 } else {
                     None
                 };
+                let requests = (server.join_requests > 0)
+                    .then(|| shell::rail_join_requests(server.join_requests));
                 let leads = leads(&server.target);
                 let to = to(&server.target);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, name));
@@ -664,6 +669,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     .into_iter()
                     .chain(server.calls.iter().map(|(_, text)| text.as_str()))
                     .chain(server.more_calls.as_deref())
+                    .chain(requests.as_deref())
                     .chain([leads.as_str()])
                     .collect::<Vec<_>>()
                     .join(". ");
@@ -690,6 +696,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         )
                         .detail(server.more_calls.as_deref())
                         .detail(summary.as_deref())
+                        .detail(requests.as_deref())
                         .quiet(Some(&to))
                         .on_hover_or_focus(&response, Side::Right);
                 }
@@ -754,6 +761,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         badge.count.min(u32::MAX as i64) as u32,
                         Some(c.rail),
                     );
+                }
+                if server.join_requests > 0 {
+                    requests_badge(ui, &theme, tile, server.join_requests);
                 }
                 if response.clicked() {
                     let target = match server.target {
@@ -1267,6 +1277,38 @@ fn call_marker(
     );
     painter.rect_filled(face, corner(radius), appear(fade(fill)));
     icons::paint_centered(painter, icon, face, 13.0 * scale, appear(fade(ink)));
+}
+
+/// `.server-tile-requests`: requests to join wait for an answer (GEL-146).
+/// On the corner across from the unread count, in the text colour and with
+/// its glyph, so the two never read as one number.
+fn requests_badge(ui: &Ui, theme: &Theme, tile: Rect, count: u64) {
+    let c = theme.c;
+    let label = if count > 9 {
+        "9+".to_owned()
+    } else {
+        count.to_string()
+    };
+    let block = Block::single(ui, &label, TextStyle::new(11.0, 700.0, 1.0), c.rail);
+    let badge = Rect::from_min_size(
+        tile.min - Vec2::splat(5.0),
+        Vec2::new(4.0 + 11.0 + 2.0 + block.width() + 4.0, 18.0),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(badge.expand(2.0), corner(theme.radius.sm + 2.0), c.rail);
+    painter.rect_filled(badge, corner(theme.radius.sm), c.text);
+    let middle = badge.center().y;
+    icons::paint(
+        painter,
+        Icon::UserPlus,
+        pos2(badge.left() + 4.0, middle - 5.5),
+        11.0,
+        c.rail,
+    );
+    block.paint(
+        painter,
+        pos2(badge.left() + 17.0, middle - block.height() / 2.0),
+    );
 }
 
 /// One edge band's buttons in `area`, a Live's first: the row of the one

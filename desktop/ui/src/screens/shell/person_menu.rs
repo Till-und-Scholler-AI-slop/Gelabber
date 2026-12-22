@@ -58,7 +58,7 @@ pub struct Context {
     /// Their timeout runs: "Auszeit aufheben".
     pub timed_out: bool,
     /// They have a nickname in the server (GEL-91): "Spitznamen
-    /// zurücksetzen". None on a v0.28 server, which keeps none.
+    /// zurücksetzen".
     pub server_nickname: bool,
 }
 
@@ -530,8 +530,7 @@ mod tests {
 
     /// GEL-91: a moderator who may give the member a timeout resets the
     /// nickname they have in the server; nobody resets one that is not
-    /// there (as on a v0.28 server, which keeps none), and nobody without
-    /// the moderation or outside the server.
+    /// there, and nobody without the moderation or outside the server.
     #[test]
     fn a_moderator_resets_a_nickname_the_member_has() {
         let named = Context {

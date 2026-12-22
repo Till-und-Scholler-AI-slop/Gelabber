@@ -25,6 +25,8 @@ crate::strings! {
         | "Messages you haven’t sent yet will be lost.";
     logout_loses_edit = "Deine offene Bearbeitung geht verloren."
         | "Your open edit will be lost.";
+    logout_loses_settings = "Deine ungespeicherten Änderungen in den Servereinstellungen gehen verloren."
+        | "Your unsaved changes in the server settings will be lost.";
     logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
     logout_confirm = "Abmelden" | "Sign out";
 
@@ -135,6 +137,8 @@ crate::strings! {
     switcher_label = "Server, Kanal oder Unterhaltung" | "Server, channel or conversation";
     switcher_placeholder = "Server, Kanal oder Unterhaltung suchen"
         | "Search servers, channels or conversations";
+    switcher_open_invite = "Einladung öffnen" | "Open invite";
+    switcher_open_template = "Vorlage öffnen" | "Open template";
     switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"
         | "↑ ↓ select · Enter open · Esc close";
 
@@ -843,6 +847,30 @@ pub fn preview_as(role: &str) -> String {
     match get() {
         Locale::De => format!("Vorschau als {role}"),
         Locale::En => format!("Preview as {role}"),
+    }
+}
+
+/// A server tile's requests to join that wait for an answer (GEL-146).
+pub fn rail_join_requests(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} offene Beitrittsanfrage"),
+            format!("{count} offene Beitrittsanfragen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} open join request"),
+            format!("{count} open join requests"),
+        ),
+    }
+}
+
+/// `serverMenu.joinRequests`: the way to their queue.
+pub fn server_menu_join_requests(count: u64) -> String {
+    match get() {
+        Locale::De => format!("Beitrittsanfragen ({count})"),
+        Locale::En => format!("Join requests ({count})"),
     }
 }
 

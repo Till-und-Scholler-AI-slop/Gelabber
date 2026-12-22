@@ -1,11 +1,17 @@
 // `/s/$serverId/settings`: name, emoji, roles, invites, spam limits, the
-// directory, flagged messages, members, bans, the audit log, leave,
-// transfer and delete.
+// template link, the directory, flagged messages, members, bans, the audit
+// log, leave, transfer and delete.
 // Open to every member; `serverSettingsSections` says who sees which
 // section and row; transfer and deletion need the owner.
 
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
+  useNavigate,
+  useParams,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
+import {
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -22,6 +28,7 @@ import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
 import {
   AvatarImageError,
+  BANNER_TARGET,
   SERVER_ICON_TARGET,
   avatarImageMessage,
   loadImage,
@@ -40,18 +47,17 @@ import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
 import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
-import { ServerIconFace } from "../components/ServerIcon.tsx";
+import {
+  ServerBannerImage,
+  ServerIconFace,
+} from "../components/ServerIcon.tsx";
 import { tileInitials, tileTint } from "../components/initials.ts";
 import { confirmAction } from "../components/confirm.ts";
 import { LoadError } from "../components/LoadError.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberActionsMenu } from "../components/MemberActions.tsx";
-import {
-  MemberRoleChips,
-  MemberRolePicker,
-} from "../components/MemberRoles.tsx";
-import { SubmitButton } from "../components/SubmitButton.tsx";
+import { MemberRolePicker, RoleChips } from "../components/MemberRoles.tsx";
 import { SearchIcon } from "../components/Icons.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { levelName } from "../components/notificationActions.ts";
@@ -62,6 +68,7 @@ import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
+import { Switch } from "../components/ui/Switch.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
@@ -69,8 +76,10 @@ import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
   useDirectoryStatus,
-  useJoinRequestCount,
+  useOpenJoinRequests,
 } from "../discover/queries.ts";
+import { validateDescription } from "../discover/rules.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
 import {
@@ -81,6 +90,7 @@ import {
 } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
+import { useSettingsOpened } from "../servers/firstSteps.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import {
   inviteCodes,
@@ -102,13 +112,20 @@ import {
   useRevokeInvite,
   useSaveServerSafety,
   useServer,
-  useServerIcon,
+  useServerPicture,
   useServerSafety,
   useUnbanMember,
   useUpdateServer,
+  type ServerPicturePart,
 } from "../servers/queries.ts";
 import { SELECTION_MAX, maySelect } from "../servers/roles.ts";
-import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
+import {
+  safetyFormOf,
+  safetyInput,
+  validateName,
+  type SafetyForm as SafetyFormValues,
+} from "../servers/rules.ts";
+import { DeleteServerDialog } from "../servers/DeleteServerDialog.tsx";
 import { TransferDialog } from "../servers/TransferDialog.tsx";
 import type { DirectoryLanguage } from "../discover/types.ts";
 import type {
@@ -122,14 +139,22 @@ import type {
   WaitMinutes,
 } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
+import { descriptionMessage } from "./descriptionMessage.ts";
+import { FormActions } from "./FormActions.tsx";
+import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
-import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { JoinApprovalForm } from "./JoinApproval.tsx";
+import { JoinRequestQueue } from "./JoinRequests.tsx";
+import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
+import { TemplatePanel } from "./ServerTemplate.tsx";
+import { RulesSettings } from "./RulesSettings.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
+import { WelcomeText } from "./WelcomeText.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
 import {
   dangerRows,
@@ -137,6 +162,7 @@ import {
   transferCandidates,
   type SectionId,
 } from "./serverSettingsSections.ts";
+import { UnsavedFormsContext, useUnsavedForms } from "./unsavedForms.ts";
 import "./settings.css";
 import { memberPicture } from "../people/displayName.ts";
 
@@ -161,10 +187,12 @@ export function ServerSettingsPage() {
 /** Each section's label; the ids stay German, they are URL fragments. */
 const SECTION_LABEL = {
   allgemein: "section.general",
+  regeln: "rules.label",
   emojis: "section.emoji",
   rollen: "section.roles",
   einladungen: "section.invites",
   sicherheit: "section.safety",
+  vorlagen: "section.template",
   mitglieder: "section.members",
   sperren: "section.bans",
   protokoll: "section.audit",
@@ -175,23 +203,34 @@ const SECTION_LABEL = {
 
 const sectionId = (id: SectionId) => `server-settings-${id}`;
 
-/** The section the address names (`#server-settings-…`), if any. */
-function openedSection(sections: readonly SectionId[]): SectionId | null {
-  if (typeof window === "undefined") return null;
-  const hash = window.location.hash.slice(1);
-  return sections.find((id) => sectionId(id) === hash) ?? null;
+/** A heading an address can name, and the section it is in. */
+type Target = { heading: string; section: SectionId };
+
+const sectionTarget = (section: SectionId): Target => ({
+  heading: sectionId(section),
+  section,
+});
+
+/** What `#server-settings-…` names, whether or not the page shows it. */
+function linkedTarget(hash: string): Target | null {
+  if (hash === JOIN_REQUESTS_FRAGMENT)
+    return { heading: hash, section: "verzeichnis" };
+  const section = (Object.keys(SECTION_LABEL) as SectionId[]).find(
+    (id) => sectionId(id) === hash,
+  );
+  return section ? sectionTarget(section) : null;
 }
 
 /**
- * Brings a section's heading up under the anchor row. Only this scroller
+ * Brings a target's heading up under the anchor row. Only this scroller
  * moves: scrollIntoView would also shift the shell around it (it scrolls
  * clipped ancestors too).
  */
 function scrollToSection(
   element: HTMLElement,
-  id: SectionId,
+  target: Target,
 ): HTMLElement | null {
-  const heading = document.getElementById(sectionId(id));
+  const heading = document.getElementById(target.heading);
   if (!heading) return null;
   const margin = parseFloat(getComputedStyle(heading).scrollMarginTop) || 0;
   element.scrollBy({
@@ -217,8 +256,13 @@ function useCurrentSection(
   const jumped = useRef<SectionJump<SectionId> | null>(null);
   // Opened at a section (`#server-settings-gefahrenzone` from Konto
   // löschen): go there and mark it, again while content loading above moves
-  // it, until the reader scrolls or clicks by themselves.
-  const opened = useRef(openedSection(sections));
+  // it, until the reader scrolls or clicks by themselves. The section may
+  // still be missing, as Verzeichnis is until the instance answered.
+  const opened = useRef(
+    typeof window === "undefined"
+      ? null
+      : linkedTarget(window.location.hash.slice(1)),
+  );
   const key = sections.join(" ");
 
   useEffect(() => {
@@ -226,10 +270,11 @@ function useCurrentSection(
     if (!element) return;
     const ids = key.split(" ") as SectionId[];
     const follow = () => {
-      const id = opened.current;
-      if (!id || !ids.includes(id) || !scrollToSection(element, id)) return;
-      jumped.current = { id, scrollTop: element.scrollTop };
-      setCurrent(id);
+      const target = opened.current;
+      if (!target || !ids.includes(target.section)) return;
+      if (!scrollToSection(element, target)) return;
+      jumped.current = { id: target.section, scrollTop: element.scrollTop };
+      setCurrent(target.section);
     };
     const release = () => {
       opened.current = null;
@@ -288,14 +333,27 @@ function useCurrentSection(
       row.scrollBy({ left: box.right - bounds.right + 32 });
   }, [current, nav]);
 
-  const jump = (id: SectionId) => {
+  const jumpTo = (target: Target) => {
     const element = scroller.current;
-    const heading = element && scrollToSection(element, id);
+    const heading = element && scrollToSection(element, target);
     if (!element || !heading) return;
     heading.focus({ preventScroll: true });
-    jumped.current = { id, scrollTop: element.scrollTop };
-    setCurrent(id);
+    jumped.current = { id: target.section, scrollTop: element.scrollTop };
+    setCurrent(target.section);
   };
+  const jump = (id: SectionId) => jumpTo(sectionTarget(id));
+
+  // A link to a section while the page is open already, as the server
+  // menu's "Beitrittsanfragen" (GEL-146): the page stays, so go there.
+  const router = useRouter();
+  useEffect(() =>
+    router.subscribe("onResolved", ({ toLocation, pathChanged }) => {
+      const target = linkedTarget(toLocation.hash);
+      if (!target || pathChanged) return;
+      opened.current = target;
+      jumpTo(target);
+    }),
+  );
   return [current, jump] as const;
 }
 
@@ -309,11 +367,12 @@ function Settings({ server }: { server: ServerDetail }) {
     (id) => !previewed || id !== "gefahrenzone",
   );
   const shows = (id: SectionId) => sections.includes(id);
+  useSettingsOpened(server);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
+  const unsaved = useUnsavedForms();
   const [current, jump] = useCurrentSection(sections, scroller, nav);
-  // Only read here: the queue in the section loads it, `jq` keeps it current.
-  const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const requestCount = useOpenJoinRequests(server);
   const tr = useT(reports);
   // Read with the list in its section, like the requests.
   const flagCount = useFlagCount(server, false);
@@ -372,51 +431,66 @@ function Settings({ server }: { server: ServerDetail }) {
             </a>
           ))}
         </nav>
-        <div className="settings-area server-settings">
-          {shows("allgemein") ? <NameSection server={server} /> : null}
-          {shows("emojis") ? (
-            <Section
-              id="emojis"
-              hint={t(
-                can(server, "manage_server")
-                  ? "emoji.hintManage"
-                  : "emoji.hint",
-              )}
-            >
-              <ServerEmojiList server={server} emoji={server.emoji} />
-            </Section>
-          ) : null}
-          {shows("rollen") ? <RolesSection server={server} /> : null}
-          {shows("einladungen") ? <InvitesSection server={server} /> : null}
-          {shows("sicherheit") ? <SafetySection server={server} /> : null}
-          {shows("verzeichnis") && directory ? (
-            directory.enabled ? (
-              <DirectorySection
-                server={server}
-                languages={directory.languages}
-              />
-            ) : (
-              // Switched off by the operator: only a note (GEL-219).
-              <Section id="verzeichnis" hint={t("directory.off")} />
-            )
-          ) : null}
-          {shows("gemeldet") ? (
-            <Section id="gemeldet">
-              <FlaggedMessages server={server} />
-            </Section>
-          ) : null}
-          <MembersSection
-            server={server}
-            onManageRoles={() => jump("rollen")}
-          />
-          {shows("sperren") ? <BansSection server={server} /> : null}
-          {shows("protokoll") ? (
-            <Section id="protokoll" hint={t("audit.hint")}>
-              <AuditLog server={server} />
-            </Section>
-          ) : null}
-          {shows("gefahrenzone") ? <DangerSection server={server} /> : null}
-        </div>
+        <UnsavedFormsContext value={unsaved}>
+          <div className="settings-area server-settings">
+            {shows("allgemein") ? <GeneralSection server={server} /> : null}
+            {shows("regeln") ? (
+              <Section id="regeln" hint={t("rules.hint")}>
+                <RulesSettings server={server} />
+              </Section>
+            ) : null}
+            {shows("emojis") ? (
+              <Section
+                id="emojis"
+                hint={t(
+                  can(server, "manage_server")
+                    ? "emoji.hintManage"
+                    : "emoji.hint",
+                )}
+              >
+                <ServerEmojiList server={server} emoji={server.emoji} />
+              </Section>
+            ) : null}
+            {shows("rollen") ? <RolesSection server={server} /> : null}
+            {shows("einladungen") ? <InvitesSection server={server} /> : null}
+            {shows("sicherheit") ? <SafetySection server={server} /> : null}
+            {shows("vorlagen") ? (
+              <Section id="vorlagen" hint={t("template.hint")}>
+                <TemplatePanel serverId={server.id} />
+              </Section>
+            ) : null}
+            {shows("verzeichnis") && directory ? (
+              directory.enabled ? (
+                <DirectorySection
+                  server={server}
+                  languages={directory.languages}
+                />
+              ) : (
+                // Switched off by the operator (GEL-219): no listing, but
+                // requests from before are still answered.
+                <Section id="verzeichnis" hint={t("directory.off")}>
+                  <JoinRequestQueue server={server} />
+                </Section>
+              )
+            ) : null}
+            {shows("gemeldet") ? (
+              <Section id="gemeldet">
+                <FlaggedMessages server={server} />
+              </Section>
+            ) : null}
+            <MembersSection
+              server={server}
+              onManageRoles={() => jump("rollen")}
+            />
+            {shows("sperren") ? <BansSection server={server} /> : null}
+            {shows("protokoll") ? (
+              <Section id="protokoll" hint={t("audit.hint")}>
+                <AuditLog server={server} />
+              </Section>
+            ) : null}
+            {shows("gefahrenzone") ? <DangerSection server={server} /> : null}
+          </div>
+        </UnsavedFormsContext>
       </div>
     </div>
   );
@@ -454,38 +528,63 @@ function Section({
   );
 }
 
-function NameSection({ server }: { server: ServerDetail }) {
+/** What the form under "Allgemein" holds. */
+type Profile = { name: string; description: string };
+
+function GeneralSection({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const tc = useT(common);
-  const [name, setName] = useState(server.name);
-  const { errors, clearField, setFields, fromError } = useFormErrors();
+  const saved: Profile = {
+    name: server.name,
+    description: server.description ?? "",
+  };
+  // What was typed; a field left alone follows the server's.
+  const [draft, setDraft] = useState<Partial<Profile>>({});
+  const { name, description } = { ...saved, ...draft };
+  const { errors, clear, clearField, setFields, fromError } = useFormErrors();
   const update = useUpdateServer(server.id);
   const status = useInlineStatus();
-  const dirty = name.trim() !== server.name;
-  // As on Profil: why Speichern waits, next to it.
-  const unchanged = !dirty && !update.isPending && !status.status;
-  const unchangedId = useId();
+  const changed: Partial<Profile> = {
+    ...(name.trim() !== saved.name ? { name } : {}),
+    ...(description.trim() !== saved.description ? { description } : {}),
+  };
+  const edit = (field: keyof Profile, value: string) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+    clearField(field);
+  };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const code = validateName(name);
-    if (code) {
-      setFields({ name: fieldMessage("name", code) });
+    const fields: Record<string, string> = {};
+    const nameCode = validateName(name);
+    if (nameCode) fields.name = fieldMessage("name", nameCode);
+    // Whether the directory needs one is the server's to say.
+    const code = validateDescription(description, false);
+    if (code) fields.description = descriptionMessage(code);
+    if (Object.keys(fields).length > 0) {
+      setFields(fields);
       return;
     }
     status.clear();
-    update.mutate(
-      { name },
-      {
-        onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
-        onError: fromError,
+    update.mutate(changed, {
+      onSuccess: () => {
+        // What was typed since stays, unsaved.
+        setDraft((current) => (current === draft ? {} : current));
+        status.show({ tone: "success", message: tc("saved") });
       },
-    );
+      onError: (error) => {
+        fromError(error);
+        const code =
+          error instanceof ApiError ? error.fields?.description : undefined;
+        if (code) setFields({ description: descriptionMessage(code) });
+      },
+    });
   };
 
   return (
     <Section id="allgemein" hint={t("general.hint")}>
       <IconRow server={server} />
+      <BannerRow server={server} />
       <form onSubmit={onSubmit} noValidate className="settings-form">
         <Field
           id="server-name"
@@ -493,32 +592,30 @@ function NameSection({ server }: { server: ServerDetail }) {
           type="text"
           maxLength={100}
           value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            clearField("name");
-          }}
+          onChange={(event) => edit("name", event.target.value)}
           error={errors.fields.name}
         />
+        <ServerDescriptionField
+          value={description}
+          hint={t("general.descriptionHint")}
+          error={errors.fields.description}
+          onChange={(value) => edit("description", value)}
+        />
         <FormError message={errors.form} reference={errors.reference} />
-        <div className="settings-actions">
-          <SubmitButton
-            pending={update.isPending}
-            pendingLabel={t("general.saving")}
-            disabled={!dirty}
-            aria-describedby={unchanged ? unchangedId : undefined}
-          >
-            {tc("save")}
-          </SubmitButton>
-          {unchanged ? (
-            <span id={unchangedId} className="settings-hint">
-              {t("general.unchanged")}
-            </span>
-          ) : null}
-          <InlineStatus status={status.status} />
-        </div>
+        <FormActions
+          dirty={Object.keys(changed).length > 0}
+          pending={update.isPending}
+          status={status.status}
+          onReset={() => {
+            setDraft({});
+            clear();
+          }}
+        />
       </form>
+      <WelcomeText server={server} />
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
+      <WelcomeSettings server={server} />
     </Section>
   );
 }
@@ -610,12 +707,77 @@ function AfkSettings({ server }: { server: ServerDetail }) {
   );
 }
 
-/** Upload and removal apply at once, like the profile avatar. */
-function IconRow({ server }: { server: ServerDetail }) {
+/** Whether a line in a text channel says who joined, and which channel
+ * (GEL-138); both apply at once. */
+function WelcomeSettings({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const update = useUpdateServer(server.id);
+  const channelId = useId();
+  const current = server.system_channel_id;
+  const channels = server.channels.filter((c) => c.kind === "text");
+  const chosen = channels.find((c) => c.id === current);
+  // Switched on, it starts with a channel that new members see.
+  const first = channels.find((c) => !c.limited) ?? channels[0];
+  const hint = chosen?.limited ? t("welcome.limited") : undefined;
+  const choose = (id: string) => update.mutate({ system_channel_id: id });
+  return (
+    <div className="settings-form">
+      <Switch
+        label={t("welcome.label")}
+        description={t(first ? "welcome.hint" : "welcome.noChannel")}
+        checked={current !== null}
+        disabled={current === null && !first}
+        onChange={(event) =>
+          choose(event.target.checked && first ? first.id : "")
+        }
+      />
+      {current === null ? null : (
+        <FormField id={channelId} label={t("welcome.channelLabel")} hint={hint}>
+          <Select
+            id={channelId}
+            value={current}
+            aria-describedby={fieldDescription(channelId, { hint })}
+            onChange={(event) => choose(event.target.value)}
+          >
+            {chosen ? null : <option value={current}>{t("afk.hidden")}</option>}
+            {channels.map((channel) => (
+              <option key={channel.id} value={channel.id}>
+                {channel.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      )}
+    </div>
+  );
+}
+
+const PICTURE = {
+  icon: {
+    target: SERVER_ICON_TARGET,
+    upload: "icon.upload",
+    pickLabel: "icon.pickLabel",
+  },
+  banner: {
+    target: BANNER_TARGET,
+    upload: "banner.upload",
+    pickLabel: "banner.pickLabel",
+  },
+} as const;
+
+/** Upload and removal of a picture apply at once, like the profile avatar. */
+function PictureActions({
+  server,
+  part,
+}: {
+  server: ServerDetail;
+  part: ServerPicturePart;
+}) {
   const t = useT(serverSettings);
   const tc = useT(common);
+  const { target, upload, pickLabel } = PICTURE[part];
   const picker = useRef<HTMLInputElement>(null);
-  const icon = useServerIcon(server.id);
+  const picture = useServerPicture(server.id, part);
   const status = useInlineStatus();
   const [removing, setRemoving] = useState(false);
   // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
@@ -623,7 +785,7 @@ function IconRow({ server }: { server: ServerDetail }) {
   const save = (image: Blob | null) => {
     status.clear();
     setRemoving(image === null);
-    icon.mutate(image, {
+    picture.mutate(image, {
       onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
       onError: (error) =>
         status.show({
@@ -644,7 +806,7 @@ function IconRow({ server }: { server: ServerDetail }) {
   const onPick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || icon.isPending) return;
+    if (!file || picture.isPending) return;
     try {
       setPicked(await loadImage(file));
     } catch (error) {
@@ -652,10 +814,10 @@ function IconRow({ server }: { server: ServerDetail }) {
     }
   };
   const onApply = async (crop: CropRect) => {
-    if (!picked || icon.isPending) return;
+    if (!picked || picture.isPending) return;
     setPicked(null);
     try {
-      save(await renderCrop(picked, crop, SERVER_ICON_TARGET));
+      save(await renderCrop(picked, crop, target));
     } catch (error) {
       failed(error);
     } finally {
@@ -666,6 +828,51 @@ function IconRow({ server }: { server: ServerDetail }) {
     picked?.close();
     setPicked(null);
   };
+  return (
+    <>
+      <div className="settings-actions">
+        <Button
+          size="sm"
+          onClick={() => picker.current?.click()}
+          disabled={picture.isPending}
+          pending={picture.isPending && !removing}
+          pendingLabel={t("icon.uploading")}
+        >
+          {t(upload)}
+        </Button>
+        {server[`${part}_url`] ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => save(null)}
+            disabled={picture.isPending}
+            pending={picture.isPending && removing}
+            pendingLabel={t("icon.removing")}
+          >
+            {tc("remove")}
+          </Button>
+        ) : null}
+        <InlineStatus status={status.status} />
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        hidden
+        aria-label={t(pickLabel)}
+        onChange={(event) => void onPick(event)}
+      />
+      <ImageCropDialog
+        image={picked}
+        target={target}
+        onApply={(crop) => void onApply(crop)}
+        onCancel={onCancel}
+      />
+    </>
+  );
+}
+
+function IconRow({ server }: { server: ServerDetail }) {
   return (
     <div className="settings-avatar-row">
       <span
@@ -679,45 +886,26 @@ function IconRow({ server }: { server: ServerDetail }) {
         />
       </span>
       <div className="settings-avatar-actions">
-        <div className="settings-actions">
-          <Button
-            size="sm"
-            onClick={() => picker.current?.click()}
-            disabled={icon.isPending}
-            pending={icon.isPending && !removing}
-            pendingLabel={t("icon.uploading")}
-          >
-            {t("icon.upload")}
-          </Button>
-          {server.icon_url ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => save(null)}
-              disabled={icon.isPending}
-              pending={icon.isPending && removing}
-              pendingLabel={t("icon.removing")}
-            >
-              {tc("remove")}
-            </Button>
-          ) : null}
-          <InlineStatus status={status.status} />
-        </div>
-        <input
-          ref={picker}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          hidden
-          aria-label={t("icon.pickLabel")}
-          onChange={(event) => void onPick(event)}
-        />
+        <PictureActions server={server} part="icon" />
       </div>
-      <ImageCropDialog
-        image={picked}
-        target={SERVER_ICON_TARGET}
-        onApply={(crop) => void onApply(crop)}
-        onCancel={onCancel}
+    </div>
+  );
+}
+
+function BannerRow({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const labelId = useId();
+  return (
+    <div className="ui-form-field" role="group" aria-labelledby={labelId}>
+      <span id={labelId} className="ui-label">
+        {t("banner.label")}
+      </span>
+      <ServerBannerImage
+        url={server.banner_url}
+        className="server-settings-banner"
       />
+      <PictureActions server={server} part="banner" />
+      <p className="ui-hint">{t("banner.hint")}</p>
     </div>
   );
 }
@@ -726,6 +914,7 @@ function IconRow({ server }: { server: ServerDetail }) {
 function RolesSection({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const navigate = useNavigate();
+  const unsaved = useContext(UnsavedFormsContext);
   const userId = useUserId();
   const lastChannel = useLastChannel(
     (s) => lastChannelsFor(s.byUser, userId)[server.id],
@@ -737,7 +926,10 @@ function RolesSection({ server }: { server: ServerDetail }) {
   /** "Als diese Rolle ansehen": the preview starts in the channel the user
    * had open, where the role sees it, else in the role's first channel,
    * else on the server's page. */
-  const viewAs = (roles: string[]) => {
+  const viewAs = async (roles: string[]) => {
+    // Asked before the preview starts: it already shows a member's settings,
+    // without the forms.
+    if (unsaved && !(await unsaved.mayLeave())) return;
     const view = previewDetail(server, roles, userId);
     const channel =
       view.channels.find((c) => c.id === lastChannel) ?? channelOrder(view)[0];
@@ -747,8 +939,13 @@ function RolesSection({ server }: { server: ServerDetail }) {
         ? {
             to: "/s/$serverId/c/$channelId",
             params: { serverId: server.id, channelId: channel.id },
+            ignoreBlocker: true,
           }
-        : { to: "/s/$serverId", params: { serverId: server.id } },
+        : {
+            to: "/s/$serverId",
+            params: { serverId: server.id },
+            ignoreBlocker: true,
+          },
     );
   };
   return (
@@ -757,7 +954,11 @@ function RolesSection({ server }: { server: ServerDetail }) {
       hint={t("roles.hint")}
       className="server-settings-section--roles"
     >
-      <RolesEditor server={server} initial={initial} onViewAs={viewAs} />
+      <RolesEditor
+        server={server}
+        initial={initial}
+        onViewAs={(roles) => void viewAs(roles)}
+      />
     </Section>
   );
 }
@@ -792,6 +993,10 @@ function InvitesSection({ server }: { server: ServerDetail }) {
 
   return (
     <Section id="einladungen" hint={t("invites.hint")}>
+      {/* A v0.29 server has no such setting (remove in v0.31). */}
+      {server.role === "owner" && server.join_approval !== undefined ? (
+        <JoinApprovalForm server={server} />
+      ) : null}
       <div className="settings-actions">
         {can(server, "create_invites") ? (
           <Button onClick={() => setInviting(true)}>
@@ -820,6 +1025,7 @@ function InvitesSection({ server }: { server: ServerDetail }) {
           {invites.map((invite) => (
             <InviteRow
               key={invite.code}
+              server={server}
               invite={invite}
               now={now}
               onCopy={() => copy(invite)}
@@ -848,11 +1054,13 @@ function InvitesSection({ server }: { server: ServerDetail }) {
 }
 
 function InviteRow({
+  server,
   invite,
   now,
   onCopy,
   onRevoke,
 }: {
+  server: ServerDetail;
   invite: Invite;
   now: number;
   onCopy: () => Promise<boolean>;
@@ -877,6 +1085,10 @@ function InviteRow({
           })}{" "}
           · {inviteLine(invite, now)}
         </span>
+        {server.join_approval && invite.admits_directly ? (
+          <Badge>{t("approval.admitsDirectly")}</Badge>
+        ) : null}
+        <RoleChips server={server} roleIds={invite.role_ids ?? []} />
       </div>
       <div className="server-settings-row__actions">
         <CopyButton size="sm" onCopy={onCopy}>
@@ -922,8 +1134,11 @@ function SafetyForm({
   const tc = useT(common);
   const ids = useId();
   const formRef = useRef<HTMLFormElement>(null);
-  const [form, setForm] = useState(() => safetyFormOf(saved));
-  const { errors, clearField, setFields, fromError } = useFormErrors(formRef);
+  // What was edited; `null` follows what the server holds.
+  const [draft, setDraft] = useState<SafetyFormValues | null>(null);
+  const form = draft ?? safetyFormOf(saved);
+  const { errors, clear, clearField, setFields, fromError } =
+    useFormErrors(formRef);
   const save = useSaveServerSafety(server.id);
   const status = useInlineStatus();
   const parsed = safetyInput(form);
@@ -934,8 +1149,6 @@ function SafetyForm({
       saved.blocked_name_words.join("\n") ||
     form.wait_minutes !== saved.wait_minutes ||
     form.min_account_age_days !== saved.min_account_age_days;
-  const unchanged = !dirty && !save.isPending && !status.status;
-  const unchangedId = `${ids}-unchanged`;
   const wordsId = `${ids}-words`;
   const wordsError = errors.fields.blocked_name_words;
   const wordsHint = t("safety.blockedWordsHint");
@@ -944,7 +1157,10 @@ function SafetyForm({
     field: K,
     value: (typeof form)[K],
   ) => {
-    setForm((current) => ({ ...current, [field]: value }));
+    setDraft((current) => ({
+      ...(current ?? safetyFormOf(saved)),
+      [field]: value,
+    }));
     clearField(field);
   };
 
@@ -957,8 +1173,8 @@ function SafetyForm({
     status.clear();
     save.mutate(parsed.input, {
       // The words as stored: trimmed, lower-case, each once.
-      onSuccess: (answer) => {
-        setForm(safetyFormOf(answer));
+      onSuccess: () => {
+        setDraft((current) => (current === draft ? null : current));
         status.show({ tone: "success", message: tc("saved") });
       },
       onError: fromError,
@@ -1028,22 +1244,15 @@ function SafetyForm({
         error={errors.fields.min_account_age_days}
       />
       <FormError message={errors.form} reference={errors.reference} />
-      <div className="settings-actions">
-        <SubmitButton
-          pending={save.isPending}
-          pendingLabel={t("general.saving")}
-          disabled={!dirty}
-          aria-describedby={unchanged ? unchangedId : undefined}
-        >
-          {tc("save")}
-        </SubmitButton>
-        {unchanged ? (
-          <span id={unchangedId} className="settings-hint">
-            {t("general.unchanged")}
-          </span>
-        ) : null}
-        <InlineStatus status={status.status} />
-      </div>
+      <FormActions
+        dirty={dirty}
+        pending={save.isPending}
+        status={status.status}
+        onReset={() => {
+          setDraft(null);
+          clear();
+        }}
+      />
     </form>
   );
 }
@@ -1314,7 +1523,7 @@ function MembersSection({
                 <Badge tone="accent">{t("members.owner")}</Badge>
               ) : (
                 <>
-                  <MemberRoleChips server={server} member={member} />
+                  <RoleChips server={server} roleIds={member.role_ids} />
                   {manage ? (
                     <MemberRolePicker
                       server={server}
@@ -1518,37 +1727,26 @@ function DangerSection({ server }: { server: ServerDetail }) {
   const forget = useLastChannel((s) => s.forget);
   const remove = useDeleteServer();
   const leave = useLeaveServer();
-  const owner = server.role === "owner";
+  const [deleting, setDeleting] = useState(false);
 
   if (!user) return null;
 
+  // Optimistic: the server is already gone from the rail, and what its
+  // forms hold with it.
   const go = () => {
     forget(user.id, server.id);
-    void navigate({ to: "/", replace: true });
+    void navigate({ to: "/", replace: true, ignoreBlocker: true });
   };
 
-  const act = async () => {
-    if (owner) {
-      if (
-        !(await confirmAction({
-          title: t("danger.deleteTitle", { name: server.name }),
-          message: t("danger.deleteMessage"),
-          confirmLabel: t("danger.delete"),
-        }))
-      )
-        return;
-      remove.mutate(server.id);
-    } else {
-      if (
-        !(await confirmAction({
-          title: t("danger.leaveTitle", { name: server.name }),
-          confirmLabel: t("danger.leaveConfirm"),
-        }))
-      )
-        return;
-      leave.mutate(server.id);
-    }
-    // Optimistic: the server is already gone from the rail.
+  const onLeave = async () => {
+    if (
+      !(await confirmAction({
+        title: t("danger.leaveTitle", { name: server.name }),
+        confirmLabel: t("danger.leaveConfirm"),
+      }))
+    )
+      return;
+    leave.mutate(server.id);
     go();
   };
 
@@ -1568,12 +1766,22 @@ function DangerSection({ server }: { server: ServerDetail }) {
                 size="sm"
                 variant="danger-outline"
                 aria-describedby={describedBy}
-                onClick={() => void act()}
+                onClick={() => setDeleting(true)}
               >
                 {t("danger.delete")}
               </Button>
             )}
-          />
+          >
+            <DeleteServerDialog
+              name={server.name}
+              open={deleting}
+              onClose={() => setDeleting(false)}
+              onDelete={() => {
+                remove.mutate(server.id);
+                go();
+              }}
+            />
+          </ActionRow>
         </ul>
       </Section>
     );
@@ -1581,7 +1789,7 @@ function DangerSection({ server }: { server: ServerDetail }) {
   return (
     <Section id="gefahrenzone" hint={t("danger.memberHint")}>
       <div className="settings-actions">
-        <Button variant="danger-outline" onClick={() => void act()}>
+        <Button variant="danger-outline" onClick={() => void onLeave()}>
           {t("danger.leave")}
         </Button>
       </div>

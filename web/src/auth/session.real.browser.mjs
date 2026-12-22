@@ -250,6 +250,8 @@ try {
   );
   await guest.page.unroute("**/api/auth/session");
   await guest.page.goto(invite);
+  // Signed out the invite shows its server first (GEL-123).
+  await guest.page.getByRole("link", { name: "Anmelden", exact: true }).click();
   await guest.page
     .getByRole("button", { name: "Anmelden", exact: true })
     .waitFor();

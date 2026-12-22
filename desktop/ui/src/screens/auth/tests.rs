@@ -5,7 +5,9 @@
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, wait_for_text};
+use crate::app::testkit::{
+    FakeApi, Reply, launcher, wait_for, wait_for_label, wait_for_path, wait_for_text,
+};
 use crate::app::testkit::{click, click_role, click_role_now};
 use crate::platform::paths::testing::TempConfig;
 
@@ -2024,6 +2026,239 @@ fn a_banned_account_sees_the_reason_and_who_can_lift_the_ban() {
             None => assert!(!painted(&harness, "Grund:")),
         }
     }
+}
+
+/// GEL-153: a link into a server that approves new members leads to a
+/// request with the server's question, which can be withdrawn; a decline
+/// says when to ask again, and an acceptance leads to the server.
+#[test]
+fn an_invite_that_needs_approval_sends_a_request() {
+    use serde_json::{Value, json};
+    const ASK: &str = "Beitritt anfragen";
+    const QUESTION: &str = "Woher kennst du uns?";
+    const SERVER: &str = "00000000-0000-4000-8000-0000000000e1";
+    let _config = TempConfig::new("auth-invite-approval");
+    let state = std::sync::Arc::new(parking_lot::Mutex::new((Value::Null, false)));
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let (held, log) = (state.clone(), sent.clone());
+    let api = FakeApi::start(true, move |method, at, body| {
+        let mut held = held.lock();
+        match (method, at) {
+            ("GET", "/invites/k7xm2pqrstuv") => {
+                let approval = json!({"request_prompt": QUESTION, "message_required": true,
+                    "request": held.0, "retry_at": "2026-12-29T12:00:00Z"});
+                Some(Reply::json(json!({
+                    "code": "k7xm2pqrstuv",
+                    "server": {"id": SERVER, "name": "Spieleabend", "member_count": 3},
+                    "expires_at": null, "member": held.1,
+                    "approval": if held.1 { Value::Null } else { approval },
+                })))
+            }
+            ("POST", "/invites/k7xm2pqrstuv/request") => {
+                log.lock().push(body.to_owned());
+                held.0 = json!("pending");
+                Some(Reply::status(201, json!({"request": "pending"})))
+            }
+            ("DELETE", at) if at == format!("/users/me/join-requests/{SERVER}") => {
+                held.0 = Value::Null;
+                Some(Reply::status(204, Value::Null))
+            }
+            _ => None,
+        }
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for_label(&mut harness, ASK);
+    assert!(harness.query_by_label("Beitreten").is_none());
+    // The question wants an answer.
+    click_role(&mut harness, Role::Button, ASK);
+    harness.run_steps(2);
+    assert!(sent.lock().is_empty());
+    input(&harness, QUESTION).focus();
+    harness.run_steps(2);
+    input(&harness, QUESTION).type_text(" Von Mia. ");
+    harness.run_steps(2);
+    click_role(&mut harness, Role::Button, ASK);
+    wait_for_label(&mut harness, "Deine Anfrage wartet auf eine Antwort.");
+    assert_eq!(*sent.lock(), [r#"{"message":"Von Mia."}"#]);
+    assert!(!api.saw("POST /invites/k7xm2pqrstuv/join"));
+
+    click_role(&mut harness, Role::Button, "Anfrage zurückziehen");
+    wait_for_label(&mut harness, ASK);
+
+    // What the gateway's `jd` and `jn` do.
+    state.lock().0 = json!("declined");
+    crate::screens::discover::requests_changed(&harness.ctx);
+    wait_for_text(&mut harness, "Nicht angenommen. Du kannst ab dem 29.");
+    assert!(harness.query_by_label(ASK).is_none());
+    state.lock().1 = true;
+    crate::screens::discover::requests_changed(&harness.ctx);
+    wait_for_label(&mut harness, "Zum Server");
+}
+
+/// GEL-153: the approval was switched on after the page was opened.
+#[test]
+fn a_join_that_needs_approval_by_now_turns_into_a_request() {
+    let _config = TempConfig::new("auth-invite-approval-since");
+    let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (now, set) = (on.clone(), on);
+    let api = invite_page(
+        move || {
+            let on = now.load(std::sync::atomic::Ordering::SeqCst);
+            let approval = serde_json::json!({"request_prompt": null, "message_required": false,
+                "request": null, "retry_at": null});
+            Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
+                "expires_at": null,
+                "member": false,
+                "approval": on.then_some(approval),
+            }))
+        },
+        move || {
+            set.store(true, std::sync::atomic::Ordering::SeqCst);
+            Reply::error(409, "join_request_required")
+        },
+    );
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for_label(&mut harness, "Beitreten");
+    click_role(&mut harness, Role::Button, "Beitreten");
+    wait_for_label(&mut harness, "Beitritt anfragen");
+}
+
+/// The invite page without a session (GEL-123), whose public preview
+/// answers `preview`.
+fn signed_out_invite(
+    preview: impl Fn() -> Reply + Send + Sync + 'static,
+) -> (FakeApi, egui_kittest::Harness<'static, crate::Launcher>) {
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(preview()),
+        _ => None,
+    });
+    let harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    (api, harness)
+}
+
+/// Where the app is, with the invite it leads back to.
+fn way_back(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) -> (String, Option<String>) {
+    let app = harness.state_mut().app().expect("app");
+    let location = app.nav().location();
+    (location.path.clone(), location.redirect())
+}
+
+/// Signed out the invite shows its server, and both ways to an account lead
+/// back to it.
+#[test]
+fn a_signed_out_invite_shows_the_server_and_leads_back_to_it() {
+    for (button, page) in [
+        ("Konto anlegen und beitreten", "/register"),
+        ("Anmelden", "/login"),
+    ] {
+        let _config = TempConfig::new("auth-invite-signed-out");
+        let (api, mut harness) = signed_out_invite(|| {
+            Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"name": "Spieleabend", "icon_url": null, "member_count": 3},
+                "expires_at": null,
+            }))
+        });
+        wait_for_label(&mut harness, button);
+        assert!(painted(&harness, "Spieleabend"));
+        assert!(painted(&harness, "3 Mitglieder"));
+        assert!(harness.query_by_label("Beitreten").is_none());
+        assert!(!api.saw("GET /invites/k7xm2pqrstuv"));
+        click_role(&mut harness, Role::Button, button);
+        wait_for_path(&mut harness, page);
+        let back = Some("/invite/k7xm2pqrstuv".to_owned());
+        assert_eq!(way_back(&mut harness), (page.to_owned(), back));
+    }
+}
+
+/// GEL-153: without a session the page says that the account will ask.
+#[test]
+fn a_signed_out_invite_says_that_it_needs_approval() {
+    let _config = TempConfig::new("auth-invite-signed-out-approval");
+    let (_api, mut harness) = signed_out_invite(|| {
+        Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {"name": "Spieleabend", "icon_url": null, "member_count": 3},
+            "expires_at": null, "needs_approval": true,
+        }))
+    });
+    wait_for_label(&mut harness, "Konto anlegen und Beitritt anfragen");
+    assert!(painted(&harness, "Neue Mitglieder brauchen eine Freigabe."));
+}
+
+/// GEL-130: the banner, read through the invite's own address without a
+/// session, lies over the card's width; the description is under the name.
+#[test]
+fn an_invite_shows_the_banner_and_the_description() {
+    let _config = TempConfig::new("auth-invite-banner");
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {
+                "name": "Spieleabend", "icon_url": null, "member_count": 3,
+                "banner_url": "/api/invites/k7xm2pqrstuv/public/banner",
+                "description": "Jeden Freitag ein Spiel.",
+            },
+            "expires_at": null,
+        }))),
+        ("GET", "/invites/k7xm2pqrstuv/public/banner") => {
+            let green = image::RgbaImage::from_pixel(96, 32, image::Rgba([0, 200, 0, 255]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            green
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("png");
+            Some(Reply::file(png.into_inner()))
+        }
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    let join = "Konto anlegen und beitreten";
+    wait_for_label(&mut harness, join);
+    crate::app::testkit::wait_until_idle(&mut harness);
+    assert!(painted(&harness, "Jeden Freitag ein Spiel."));
+    let button = harness.get_by_label(join).rect();
+    let image = harness.render().expect("render");
+    // Left of the tile, over the button, which is as wide as the banner.
+    let x = button.left() as u32 + 20;
+    let green = (0..button.top() as u32)
+        .filter(|y| image.get_pixel(x, *y).0[..3] == [0, 200, 0])
+        .count() as f32;
+    assert!((green - button.width() / 3.0).abs() < 3.0, "{green}");
+}
+
+#[test]
+fn a_dead_invite_says_so_without_a_session() {
+    let _config = TempConfig::new("auth-invite-signed-out-dead");
+    let (_api, mut harness) = signed_out_invite(|| Reply::error(410, "invite_invalid"));
+    wait_for_label(&mut harness, "Zur Anmeldung");
+    assert!(painted(&harness, "Einladung nicht nutzbar"));
+    assert!(painted(
+        &harness,
+        "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht."
+    ));
+    assert!(harness.query_by_label("Erneut versuchen").is_none());
+}
+
+#[test]
+fn a_paused_server_says_so_without_a_session() {
+    let _config = TempConfig::new("auth-invite-signed-out-paused");
+    let (_api, mut harness) = signed_out_invite(|| Reply::error(403, "joins_paused"));
+    wait_for_label(&mut harness, "Erneut versuchen");
+    assert!(painted(&harness, "Beitritt gerade pausiert"));
+    assert!(!painted(&harness, "Spieleabend"));
+}
+
+/// A v0.29 server has no public preview: registration comes first.
+/// remove in v0.31
+#[test]
+fn an_older_server_leads_a_signed_out_invite_to_registration() {
+    let _config = TempConfig::new("auth-invite-signed-out-v029");
+    let (_api, mut harness) = signed_out_invite(|| Reply::error(404, "not_found"));
+    wait_for_path(&mut harness, "/register");
+    let back = Some("/invite/k7xm2pqrstuv".to_owned());
+    assert_eq!(way_back(&mut harness).1, back);
 }
 
 /// Before sign-in: "Deutsch · English" under the card (GEL-246).

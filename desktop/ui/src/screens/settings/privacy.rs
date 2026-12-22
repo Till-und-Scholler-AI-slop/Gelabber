@@ -104,16 +104,15 @@ fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui.cursor().min.y,
     );
     ui.add_space(1.0);
-    if let Some(mut friends_only) = stored.card_friends_only
-        && controls::switch_row(
-            ui,
-            "card-friends-only",
-            texts::privacy_card_friends_only(),
-            Some(texts::privacy_card_friends_only_hint()),
-            &mut friends_only,
-            busy,
-        )
-    {
+    let mut friends_only = stored.card_friends_only;
+    if controls::switch_row(
+        ui,
+        "card-friends-only",
+        texts::privacy_card_friends_only(),
+        Some(texts::privacy_card_friends_only_hint()),
+        &mut friends_only,
+        busy,
+    ) {
         save(
             s,
             PrivacyPatch {
@@ -244,7 +243,7 @@ mod tests {
     fn the_request_settings_show_the_stored_values_and_save_a_change() {
         let _config = TempConfig::new("settings-privacy-requests");
         let kept = Arc::new(Mutex::new(
-            json!({"message_requests": false, "friend_requests": "code"}),
+            json!({"message_requests": false, "friend_requests": "code", "card_friends_only": false}),
         ));
         let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
         let api = privacy_api(kept, puts.clone());
@@ -290,39 +289,28 @@ mod tests {
         assert_eq!(messages(&harness), Some(Toggled::True));
     }
 
-    /// A v0.28 server does not have the setting (remove in v0.30).
     #[test]
     fn the_profile_card_shows_to_friends_alone_once_switched() {
         let _config = TempConfig::new("settings-privacy-card");
-        let mut stored = json!({"message_requests": true, "friend_requests": "everyone"});
-        for has_it in [false, true] {
-            if has_it {
-                stored["card_friends_only"] = json!(false);
-            }
-            let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
-            let api = privacy_api(Arc::new(Mutex::new(stored.clone())), puts.clone());
-            let mut harness = launcher(&api, "/settings/privacy");
-            wait_for(&mut harness, "the stored settings", |h| {
-                messages(h).is_some()
-            });
-            wait_until_idle(&mut harness);
-            if !has_it {
-                assert_eq!(switch(&harness, CARD), None);
-                continue;
-            }
-            assert_eq!(switch(&harness, CARD), Some(Toggled::False));
-            click_node(&mut harness, CARD, |h| {
-                h.query_all_by_role_and_label(Role::Switch, CARD)
-                    .next()
-                    .map(id_of)
-            });
-            wait_for(&mut harness, "the save", |h| {
-                switch(h, CARD) == Some(Toggled::True) && !puts.lock().is_empty()
-            });
-            wait_until_idle(&mut harness);
-            assert_eq!(*puts.lock(), [json!({"card_friends_only": true})]);
-            assert_eq!(switch(&harness, CARD), Some(Toggled::True));
-        }
+        let stored = json!({"message_requests": true, "friend_requests": "everyone", "card_friends_only": false});
+        let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let api = privacy_api(Arc::new(Mutex::new(stored)), puts.clone());
+        let mut harness = launcher(&api, "/settings/privacy");
+        wait_for(&mut harness, "the stored settings", |h| {
+            switch(h, CARD) == Some(Toggled::False)
+        });
+        wait_until_idle(&mut harness);
+        click_node(&mut harness, CARD, |h| {
+            h.query_all_by_role_and_label(Role::Switch, CARD)
+                .next()
+                .map(id_of)
+        });
+        wait_for(&mut harness, "the save", |h| {
+            switch(h, CARD) == Some(Toggled::True) && !puts.lock().is_empty()
+        });
+        wait_until_idle(&mut harness);
+        assert_eq!(*puts.lock(), [json!({"card_friends_only": true})]);
+        assert_eq!(switch(&harness, CARD), Some(Toggled::True));
     }
 
     /// GEL-320: a change on another device arrives as `pv` and is read
@@ -331,7 +319,7 @@ mod tests {
     fn a_change_elsewhere_is_read_again() {
         let _config = TempConfig::new("settings-privacy-requests-pv");
         let kept = Arc::new(Mutex::new(
-            json!({"message_requests": true, "friend_requests": "everyone"}),
+            json!({"message_requests": true, "friend_requests": "everyone", "card_friends_only": false}),
         ));
         let api = privacy_api(kept.clone(), Arc::default());
         let mut harness = launcher(&api, "/settings/privacy");
@@ -340,7 +328,7 @@ mod tests {
         });
         wait_until_idle(&mut harness);
 
-        *kept.lock() = json!({"message_requests": false, "friend_requests": "servers"});
+        *kept.lock() = json!({"message_requests": false, "friend_requests": "servers", "card_friends_only": false});
         api.gateway.push(json!({"op": "pv"}));
         wait_for(&mut harness, "the settings read again", |h| {
             messages(h) == Some(Toggled::False)

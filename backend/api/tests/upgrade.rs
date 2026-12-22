@@ -31,14 +31,17 @@ use sqlx::migrate::Migrator;
 use common::{Client, SESSION, authenticator};
 use gelabber_api::attachments::cleanup;
 use gelabber_api::auth::two_factor::{key::TotpKey, totp};
+use gelabber_api::directory::tags;
+use gelabber_api::state::AppState;
 
 const PASSWORD: &str = "correct horse";
 
 // Ada owns the server, is an operator, signs in with an authenticator app or
-// a passkey, is moving to another address and takes friend requests only
-// from people she shares a server with; Bob is a member with a role; Cara
-// signed up through a provider, has no password, came in through the
-// directory and is timed out; Dora asked to join through the directory and
+// a passkey, is moving to another address, takes friend requests only from
+// people she shares a server with, shows her card only to friends and wears
+// the server's tag; Bob is a member with a role and a nickname; Cara signed
+// up through a provider, has no password, came in through the directory and
+// is timed out; Dora asked to join through the directory and
 // is disabled; Eve is banned and blocked; Finn's account is being deleted;
 // Gus asked to delete his and has two weeks to change his mind.
 const ADA: &str = "00000000-0000-4000-8000-00000000000a";
@@ -85,6 +88,8 @@ const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
 const REPORT_NOTICE: &str = "00000000-0000-4000-8000-000000000702";
 const FLAG: &str = "00000000-0000-4000-8000-000000000801";
 const OPERATOR_MESSAGE: &str = "00000000-0000-4000-8000-000000000901";
+const LAST_AVATAR: &str = "00000000-0000-4000-8000-000000000d01";
+const FIRST_AVATAR: &str = "00000000-0000-4000-8000-000000000d02";
 const PASSKEY: &str = "00000000-0000-4000-8000-000000000a01";
 const EMOJI: &str = "00000000-0000-4000-8000-000000000b01";
 const SCHEDULED: &str = "00000000-0000-4000-8000-000000000c01";
@@ -104,10 +109,10 @@ const TOTP_SECRET: &[u8] = b"12345678901234567890";
 /// The rows of these tables are only written, not read back: a migration
 /// that cannot run on them fails the test (a `NOT NULL` column without a
 /// default, say), one that rewrites them lossily does not. A sign-in through
-/// `user_identities`, the operator's view of `reports`, `operator_audit` and
-/// `operator_preferences`, joining a call under a moderator's mute, a passkey
-/// ceremony or device sign-in in its few minutes, and the workers behind the
-/// rest are more than this test runs.
+/// `user_identities`, the operator's view of `reports` and `operator_audit`,
+/// joining a call under a moderator's mute, a passkey ceremony or device
+/// sign-in in its few minutes, and the workers behind the rest are more than
+/// this test runs.
 /// They are listed in [`ONLY_WRITTEN`].
 const ROWS: &str = r#"
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bio, pronouns,
@@ -115,15 +120,18 @@ INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bi
                    presence_mode, presence_mode_until, notifications_hide_content,
                    reaction_notices, live_notices, username, username_chosen,
                    username_changed_at, terms_accepted_at, age_confirmed_at, typing_style,
-                   message_requests, friend_requests_from)
+                   message_requests, friend_requests_from, card_friends_only, status_emoji,
+                   status_until, name_font, name_color, profile_effect, card_frame,
+                   card_tinted)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{hash}', now(), 'en',
         'Baut Möbel', 'sie/ihr', 'In der Werkstatt', '#336699', '#996633', 'ring', 'ABCD-EFGH',
         'dnd', now() + interval '1 hour', true, 'all', false, 'ada', true,
         ARRAY[now() - interval '2 days'], now() - interval '90 days', now() - interval '90 days',
-        'pulse', false, 'servers');
-INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, username)
+        'pulse', false, 'servers', true, '🔨', now() + interval '1 hour', 'italic', 'violet',
+        'stars', 'double', true);
+INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, username, bio)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de',
-        'bob1');
+        'bob1', repeat('Hobel', 60));
 INSERT INTO users (id, email, name, email_verified_at, locale, last_seen_on, retention_delete_on,
                    retention_mails, username)
 VALUES ('00000000-0000-4000-8000-00000000000c', 'cara@example.test', 'Cara', now(), 'de',
@@ -141,6 +149,11 @@ INSERT INTO users (id, email, name, password_hash, email_verified_at, username, 
                    deletion_due_at, deletion_keep_messages)
 VALUES ('00000000-0000-4000-8000-000000000010', 'gus@example.test', 'Gus', '{hash}', now(), 'gus1',
         now() - interval '1 day', now() + interval '13 days', true);
+INSERT INTO user_avatar_history (user_id, file, replaced_at) VALUES
+  ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-000000000d02',
+   now() - interval '9 days'),
+  ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-000000000d01',
+   now() - interval '2 days');
 INSERT INTO released_usernames (username, user_id, released_at)
 VALUES ('ada.werkstatt', '00000000-0000-4000-8000-00000000000a', now() - interval '2 days');
 INSERT INTO sessions (token_hash, user_id, expires_at, device_client, device_os, device_version)
@@ -196,14 +209,19 @@ VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000
         now() - interval '60 days', now(), 'Werbung', now() + interval '7 days',
         'mentions');
 INSERT INTO server_members (server_id, user_id, joined_at, joined_via, invite_code, invited_by,
-                            last_active_at) VALUES
+                            last_active_at, nickname) VALUES
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a',
-   now() - interval '60 days', 'created', NULL, NULL, now()),
+   now() - interval '60 days', 'created', NULL, NULL, now(), NULL),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
    now() - interval '50 days', 'invite', 'werkstatt', '00000000-0000-4000-8000-00000000000a',
-   now() - interval '40 days'),
+   now() - interval '40 days', 'Hobelbob'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
-   now() - interval '1 hour', 'directory', NULL, NULL, now());
+   now() - interval '1 hour', 'directory', NULL, NULL, now(), NULL);
+UPDATE server_members
+SET avatar_url = '/api/server-avatars/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-00000000000b/00000000-0000-4000-8000-000000000d03',
+    banner_url = '/api/server-banners/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-00000000000b/00000000-0000-4000-8000-000000000d04',
+    bio = 'Hobelt hier', pronouns = 'er/ihm'
+WHERE user_id = '00000000-0000-4000-8000-00000000000b';
 INSERT INTO server_emoji (id, server_id, name, uploader_id)
 VALUES ('00000000-0000-4000-8000-000000000b01', '00000000-0000-4000-8000-000000000101', 'Hobel',
         '00000000-0000-4000-8000-00000000000b');
@@ -240,9 +258,10 @@ UPDATE channels SET send_limited = true, user_limit = 8, audio_quality = 'music'
 WHERE id = '00000000-0000-4000-8000-000000000104';
 UPDATE servers SET afk_channel_id = '00000000-0000-4000-8000-000000000109', afk_timeout_s = 1800
 WHERE id = '00000000-0000-4000-8000-000000000101';
-INSERT INTO server_roles (id, server_id, name, color, permissions, position, hoist, mentionable)
+INSERT INTO server_roles (id, server_id, name, color, permissions, position, hoist, mentionable,
+                          color2, icon)
 VALUES ('00000000-0000-4000-8000-000000000106', '00000000-0000-4000-8000-000000000101',
-        'Stammgäste', 'teal', 145413, 1, true, true);
+        'Stammgäste', 'teal', 145413, 1, true, true, 'indigo', '🪚');
 INSERT INTO server_member_roles (server_id, user_id, role_id)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
         '00000000-0000-4000-8000-000000000106');
@@ -266,8 +285,12 @@ VALUES ('werkstatt', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000
 INSERT INTO server_bans (server_id, user_id, banned_by, reason)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
         '00000000-0000-4000-8000-00000000000a', 'Werbung');
-INSERT INTO server_listings (server_id, listed, description, language, join_mode)
-VALUES ('00000000-0000-4000-8000-000000000101', true, 'Holz und Metall', 'de', 'request');
+INSERT INTO server_listings (server_id, listed, description, language, join_mode, tag, tag_emoji)
+VALUES ('00000000-0000-4000-8000-000000000101', true, 'Holz und Metall', 'de', 'request', 'Holz',
+        '🪵');
+-- Its trigger queues Ada in server_tag_changes.
+UPDATE users SET shown_tag_server_id = '00000000-0000-4000-8000-000000000101'
+WHERE id = '00000000-0000-4000-8000-00000000000a';
 INSERT INTO server_join_requests (server_id, user_id, message)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000d', 'Darf ich?');
 INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason, details)
@@ -532,8 +555,8 @@ VALUES ('BETA-0001', 'frank@example.test');
 INSERT INTO operator_notices (id, kind, text_de, text_en, ends_at, created_by)
 VALUES ('00000000-0000-4000-8000-000000000701', 'maintenance', 'Wartung heute Abend',
         'Maintenance tonight', now() + interval '1 day', '00000000-0000-4000-8000-00000000000a');
-INSERT INTO operator_preferences (user_id, report_mail, report_mail_at)
-VALUES ('00000000-0000-4000-8000-00000000000a', false, now() - interval '1 day');
+INSERT INTO operator_preferences (user_id, report_mail, report_mail_at, profile_badge)
+VALUES ('00000000-0000-4000-8000-00000000000a', false, now() - interval '1 day', true);
 INSERT INTO operator_messages (id, user_id, content, sent_by_email)
 VALUES ('00000000-0000-4000-8000-000000000901', '00000000-0000-4000-8000-00000000000a',
         'Willkommen bei Gelabber', 'system');
@@ -548,7 +571,6 @@ const ONLY_WRITTEN: &[&str] = &[
     "oidc_flows",
     "oidc_results",
     "operator_audit",
-    "operator_preferences",
     "passkey_ceremonies",
     "push_receipts",
     "push_subscriptions",
@@ -663,6 +685,14 @@ fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {key} = {value} in {list}"))
 }
 
+/// The test announces the queued tag itself: no app's worker may take it
+/// first.
+fn state(pool: &PgPool) -> AppState {
+    let mut state = common::state(pool.clone());
+    state.workers.server_tags = None;
+    state
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool) {
     let (tag, last, token) = previous_release_with_rows(&pool).await;
@@ -682,6 +712,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // Ada's session from before the upgrade still holds. GIFs are on only
     // with a key; listing the favourites asks Klipy nothing.
     let mut adas_server = common::state_with(pool.clone(), &[("KLIPY_API_KEY", "unused")]);
+    adas_server.workers.server_tags = None;
     adas_server.directory = true;
     adas_server.operators = Arc::new(HashSet::from(["ada@example.test".to_owned()]));
     let mut ada = Client::from_state(adas_server);
@@ -697,6 +728,25 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(me["status_text"], "In der Werkstatt", "{me}");
     assert_eq!(me["banner_color"], "#996633", "{me}");
     assert_eq!(me["avatar_decoration"], "ring", "{me}");
+    assert_eq!(me["status_emoji"], "🔨", "{me}");
+    assert!(me["status_until"].is_string(), "{me}");
+    assert_eq!(me["name_font"], "italic", "{me}");
+    assert_eq!(me["name_color"], "violet", "{me}");
+    assert_eq!(me["profile_effect"], "stars", "{me}");
+    assert_eq!(me["card_frame"], "double", "{me}");
+    assert_eq!(me["card_tinted"], true, "{me}");
+    // The pictures she replaced, the last one first.
+    let avatars = get(&mut ada, "/api/me/avatars").await;
+    assert_eq!(avatars.as_array().map(Vec::len), Some(2), "{avatars}");
+    for (avatar, file) in [(&avatars[0], LAST_AVATAR), (&avatars[1], FIRST_AVATAR)] {
+        assert_eq!(avatar["file"], file, "{avatars}");
+        assert_eq!(
+            avatar["url"],
+            format!("/api/avatars/{ADA}/{file}"),
+            "{avatars}"
+        );
+        assert!(avatar["replaced_at"].is_string(), "{avatars}");
+    }
     let presence = get(&mut ada, "/api/me/presence").await;
     assert_eq!(presence["mode"], "dnd", "{presence}");
     assert!(presence["until"].is_string(), "{presence}");
@@ -731,7 +781,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert!(passkey["last_used_at"].is_string(), "{passkey}");
     // The secret opens with the key it was sealed with: her app's code
     // signs her in on another device.
-    let mut with_key = common::state(pool.clone());
+    let mut with_key = state(&pool);
     authenticator::available(&mut with_key);
     let mut laptop = Client::from_state(with_key);
     laptop.bootstrap().await;
@@ -749,7 +799,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(res.body["user"]["id"], ADA, "{}", res.body);
 
     // Bob signs in with his password.
-    let mut bob = Client::new(pool.clone());
+    let mut bob = Client::from_state(state(&pool));
     bob.bootstrap().await;
     let res = bob.login("bob@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -770,6 +820,12 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // is still hers for a month.
     let profile = get(&mut bob, &format!("/api/users/{ADA}")).await;
     assert_eq!(profile["username"], "ada", "{profile}");
+    // As her friend he reads the whole card.
+    assert_eq!(profile["bio"], "Baut Möbel", "{profile}");
+    assert_eq!(profile["status_emoji"], "🔨", "{profile}");
+    // His own about text is as long as v0.29 allows.
+    let profile = get(&mut ada, &format!("/api/users/{BOB}")).await;
+    assert_eq!(profile["bio"], "Hobel".repeat(60), "{profile}");
     let res = bob
         .send(
             Method::PATCH,
@@ -785,7 +841,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         res.body
     );
     // Dora's account is disabled for a month, and she hears why.
-    let mut dora = Client::new(pool.clone());
+    let mut dora = Client::from_state(state(&pool));
     dora.bootstrap().await;
     let res = dora.login("dora@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
@@ -793,7 +849,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(res.body["reason"], "Spam", "{}", res.body);
     assert!(res.body["until"].is_string(), "{}", res.body);
     // Gus's account waits for its deletion; signing in restores it.
-    let mut gus = Client::new(pool.clone());
+    let mut gus = Client::from_state(state(&pool));
     gus.bootstrap().await;
     let res = gus.login("gus@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
@@ -824,6 +880,8 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let role = find(&server["roles"], "id", ROLE);
     assert_eq!(role["name"], "Stammgäste", "{role}");
     assert_eq!(role["color"], "teal", "{role}");
+    assert_eq!(role["color2"], "indigo", "{role}");
+    assert_eq!(role["icon"], "🪚", "{role}");
     assert_eq!(role["hoist"], true, "{role}");
     assert_eq!(role["mentionable"], true, "{role}");
     assert_eq!(
@@ -838,12 +896,29 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         ]),
         "{role}"
     );
+    let member = find(&server["members"], "user_id", BOB);
+    assert_eq!(member["role_ids"], json!([ROLE]), "{member}");
+    assert_eq!(member["name"], "Bob", "{member}");
+    assert_eq!(member["nickname"], "Hobelbob", "{member}");
+    // What he shows in this server in place of his account's values.
+    let avatar = format!("/api/server-avatars/{SERVER}/{BOB}/00000000-0000-4000-8000-000000000d03");
+    assert_eq!(member["server_avatar_url"], avatar, "{member}");
+    let card = get(&mut ada, &format!("/api/users/{BOB}?server={SERVER}")).await;
     assert_eq!(
-        find(&server["members"], "user_id", BOB)["role_ids"],
-        json!([ROLE]),
-        "{server}"
+        card["server_profile"],
+        json!({
+            "nickname": "Hobelbob",
+            "avatar_url": avatar,
+            "banner_url": format!(
+                "/api/server-banners/{SERVER}/{BOB}/00000000-0000-4000-8000-000000000d04"
+            ),
+            "bio": "Hobelt hier",
+            "pronouns": "er/ihm"
+        }),
+        "{card}"
     );
     let cara = find(&server["members"], "user_id", CARA);
+    assert!(cara["nickname"].is_null(), "{cara}");
     assert!(cara["timeout_until"].is_string(), "{cara}");
     assert_eq!(find(channels, "id", LIMITED)["role_ids"], json!([ROLE]));
     assert_eq!(find(channels, "id", LIMITED)["limited"], true);
@@ -861,6 +936,20 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(afk["audio_quality"], "standard", "{afk}");
     assert_eq!(server["afk_channel_id"], AFK, "{server}");
     assert_eq!(server["afk_timeout_s"], 1800, "{server}");
+    // Nobody chose a channel for the lines about who joined (GEL-138).
+    assert_eq!(server["system_channel_id"], Value::Null, "{server}");
+    assert_eq!(server["welcome"], Value::Null, "{server}");
+    // Nobody is asked to accept rules (GEL-160), nor once she requires them.
+    assert_eq!(server["rules"], Value::Null, "{server}");
+    assert_eq!(server["needs_rules"], false, "{server}");
+    sqlx::query("UPDATE servers SET rules_text = 'Seid nett.', rules_required = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for client in [&mut ada, &mut bob] {
+        let server = get(client, &format!("/api/servers/{SERVER}")).await;
+        assert_eq!(server["needs_rules"], false, "{server}");
+    }
     // The category is the role's, and new channels in it take that over.
     let category = find(&server["categories"], "id", CATEGORY);
     assert_eq!(category["limited"], true, "{category}");
@@ -892,10 +981,23 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
+    // Its owner was never asked for a topic (GEL-168).
+    assert_eq!(listing["topic"], "other", "{listing}");
+    // The server took it over (GEL-130).
+    let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
+    assert_eq!(server["description"], "Holz und Metall", "{server}");
+    assert_eq!(listing["tag"], "Holz", "{listing}");
+    assert_eq!(listing["tag_emoji"], "🪵", "{listing}");
     // The operator took it out of the directory for a week.
     assert_eq!(listing["delisted"], true, "{listing}");
     assert_eq!(listing["delisting"]["reason"], "Werbung", "{listing}");
     assert!(listing["delisting"]["until"].is_string(), "{listing}");
+    // Ada's choice of its tag stands, though nobody sees the tag meanwhile.
+    let worn = get(&mut ada, "/api/me/server-tag").await;
+    assert_eq!(worn, json!({"server_id": SERVER, "tags": []}), "{worn}");
+    // The worker still has to announce that she put it on.
+    let announced = tags::announce(&common::state(pool.clone())).await.unwrap();
+    assert_eq!(announced, 1);
     let safety = get(&mut ada, &format!("/api/servers/{SERVER}/safety")).await;
     assert_eq!(safety["mention_limit"], 10, "{safety}");
     assert_eq!(safety["blocked_name_words"], json!(["gratis"]), "{safety}");
@@ -1242,7 +1344,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         json!({
             "message_requests": false,
             "friend_requests": "servers",
-            "card_friends_only": false
+            "card_friends_only": true
         }),
         "{privacy}"
     );
@@ -1332,8 +1434,12 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let official = find(&inbox["messages"], "id", OPERATOR_MESSAGE);
     assert_eq!(official["content"], "Willkommen bei Gelabber", "{official}");
     assert_eq!(official["read"], false, "{official}");
-    // As an operator she reads her own idea with the answer to it, and Bob's
-    // problem with the diagnostics of his call, as his client sent them.
+    // As an operator she gets no mail for reports and shows her badge.
+    let operator = get(&mut ada, "/api/operator").await;
+    assert_eq!(operator["report_mail"], false, "{operator}");
+    assert_eq!(operator["profile_badge"], true, "{operator}");
+    // She reads her own idea with the answer to it, and Bob's problem with
+    // the diagnostics of his call, as his client sent them.
     let feedback = get(&mut ada, "/api/operator/feedback").await;
     let idea = find(&feedback["entries"], "id", IDEA);
     assert_eq!(idea["text"], "Dunkler Modus für Holz", "{idea}");
@@ -1356,7 +1462,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     );
 
     // The link to her new address, opened in her mail, still moves her there.
-    let mut mail = Client::new(pool.clone());
+    let mut mail = Client::from_state(state(&pool));
     mail.bootstrap().await;
     let body = json!({ "token": EMAIL_TOKEN });
     let res = mail

@@ -5,7 +5,7 @@
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
-    Category, Channel, ChannelKind, Occupancy, Permission, SettingScope, VoiceOccupant,
+    Category, Channel, ChannelKind, JoinMode, Occupancy, Permission, SettingScope, VoiceOccupant,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
@@ -19,6 +19,7 @@ use super::unread_edges::{self, UnreadRow};
 use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::images::ImageState;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
@@ -64,6 +65,35 @@ impl Row {
     }
 }
 
+/// The dark layer between the server's banner and its name (GEL-130): white
+/// text is readable on it over a white picture, whatever the theme.
+const BANNER_SCRIM: Color32 = Color32::from_black_alpha(153);
+
+/// The colours of the header, and of a button on it.
+#[derive(Clone, Copy)]
+struct Ink {
+    text: Color32,
+    muted: Color32,
+    hover: Color32,
+}
+
+impl Ink {
+    fn of(theme: &Theme) -> Self {
+        Self {
+            text: theme.c.text,
+            muted: theme.c.muted,
+            hover: theme.c.hover,
+        }
+    }
+
+    /// On the banner: what the pointer is on darkens further.
+    const ON_BANNER: Self = Self {
+        text: Color32::WHITE,
+        muted: Color32::WHITE,
+        hover: Color32::from_black_alpha(89),
+    };
+}
+
 /// The header (52), "Übersicht" and the list, into `rect` (the column
 /// above the user panel). `channel` is the open one, `overview` whether
 /// the overview page is shown.
@@ -106,6 +136,19 @@ pub fn show(
     };
     let painter = ui.painter().clone();
 
+    // The banner behind the header, once it is loaded.
+    let banner = detail.server.banner_url.as_deref();
+    let ink = match banner.map(|url| app.images.get(ui.ctx(), url)) {
+        Some(ImageState::Ready(texture)) => {
+            let max = pos2(rect.right() - 1.0, rect.top() + 51.0);
+            let header = Rect::from_min_max(rect.min, max);
+            crate::images::paint_cover(&painter, header, corner(0.0), &texture);
+            painter.rect_filled(header, corner(0.0), BANNER_SCRIM);
+            Ink::ON_BANNER
+        }
+        _ => Ink::of(&theme),
+    };
+
     // Header: menu button (name + chevron) and, for those who may, the
     // invite button; without it the menu button takes its place.
     let menu_open = state::with(ui.ctx(), |s| s.server_menu);
@@ -125,7 +168,7 @@ pub fn show(
         )
     });
     if response.hovered() || menu_open {
-        common::fill(&painter, button, theme.radius.sm, c.hover);
+        common::fill(&painter, button, theme.radius.sm, ink.hover);
     }
     common::focus_visible(ui, &response, button, theme.radius.sm);
     let muted = app.client.with_state(|s| {
@@ -142,7 +185,7 @@ pub fn show(
     if muted {
         name_max -= 15.0 + 6.0;
     }
-    let name = line(ui, &detail.server.name, name_style, c.text, name_max);
+    let name = line(ui, &detail.server.name, name_style, ink.text, name_max);
     paint_mid(&painter, &name, button.left() + 8.0, button.center().y);
     if muted {
         icons::paint(
@@ -153,7 +196,7 @@ pub fn show(
                 button.center().y - 7.5,
             ),
             15.0,
-            c.muted,
+            ink.muted,
         );
     }
     let chevron = pos2(button.right() - 8.0 - 16.0, button.center().y - 8.0);
@@ -163,9 +206,9 @@ pub fn show(
         crate::theme::motion::FAST,
     );
     if turn > 0.5 {
-        icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, c.muted);
+        icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
     } else {
-        icons::paint(&painter, Icon::Chevron, chevron, 16.0, c.muted);
+        icons::paint(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
     }
     if response.clicked() {
         state::with(ui.ctx(), |s| s.server_menu = !s.server_menu);
@@ -175,13 +218,15 @@ pub fn show(
         Vec2::new(30.0, 34.0),
     );
     if can_invite
-        && shell_icon_button(
+        && icon_button(
             ui,
             invite,
             Icon::Link,
             16.0,
             shell::server_menu_invite(),
             Id::unique("invite-button"),
+            true,
+            ink,
         )
         .clicked()
     {
@@ -221,9 +266,10 @@ pub fn show(
                 can_manage,
                 can_settings,
                 stays: owner || previewing,
-                // A v0.28 server keeps no nickname per server (remove in
-                // v0.30), and a preview changes nothing of the account.
-                profile: app.client.keeps_server_profiles() && !previewing,
+                // A preview changes nothing of the account.
+                profile: !previewing,
+                chooses: super::role_choice::offered(app, server),
+                rules: matches!(detail.rules, Some(Some(_))),
                 // Everyone but the owner (GEL-136).
                 reports: !owner && !previewing,
                 // `manage_server` or `moderate_members` (GEL-157).
@@ -232,6 +278,8 @@ pub fn show(
                     || detail.server.can(Permission::ModerateMembers))
                     && !previewing,
                 flags,
+                join_requests: app.client.with_state(|s| s.open_join_requests(server)),
+                listed: detail.directory_join_mode,
             },
         );
     }
@@ -595,7 +643,7 @@ fn listed(detail: &gelabber_client::ServerDetail) -> Vec<Listed<'_>> {
     let home = detail
         .categories
         .iter()
-        .find(|c| headings.contains(&c.name.trim().to_lowercase()))
+        .find(|c| headings.contains(&c.name().trim().to_lowercase()))
         .filter(|_| !voice.is_empty())
         .map(|c| c.id);
     let mut out: Vec<Listed<'_>> = loose(ChannelKind::Text).map(Listed::Channel).collect();
@@ -678,7 +726,7 @@ fn category_row(
     } else {
         slot.width() - 11.0
     };
-    caps(ui, slot, &category.name, max);
+    caps(ui, slot, category.name(), max);
     if !can_manage {
         return;
     }
@@ -699,8 +747,8 @@ fn category_row(
     }
     let top = slot.top() + 3.0;
     let x0 = slot.right() - 3.0 - 52.0;
-    let add = shell::category_create_channel_label(&category.name);
-    let more = shell::category_actions_label(&category.name);
+    let add = shell::category_create_channel_label(category.name());
+    let more = shell::category_actions_label(category.name());
     let actions = [(Icon::Plus, add.as_str()), (Icon::More, more.as_str())];
     // The row's only way in from the keyboard: these stay focusable (only
     // faded) while out of sight. Renaming and deleting are in the menu.
@@ -902,7 +950,11 @@ fn channel_row(
     };
     let unread = badge.count > 0 || badge.dot;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Link, true, common::with_unread(&ch.name, badge))
+        egui::WidgetInfo::labeled(
+            egui::Role::Link,
+            true,
+            common::with_unread(ch.name(), badge),
+        )
     });
     if unread {
         common::edge_bar(&painter, theme, row.left() - 8.0, row.center().y);
@@ -1045,11 +1097,11 @@ fn channel_row(
         mark.on_hover_text(shell::channel_draft());
         name_right = pencil.left() - 10.0;
     }
-    let name = line(ui, &ch.name, style, name_color, name_right - name_left);
+    let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
     common::focus_visible(ui, &response, row, theme.radius.md);
     let title: Vec<String> = [
-        in_voice.then(|| shell::channel_connected(&ch.name)),
+        in_voice.then(|| shell::channel_connected(ch.name())),
         full.then(|| shell::channel_full().to_owned()),
         // Counts while it is read (GEL-162).
         (voice && hovered)
@@ -1066,9 +1118,9 @@ fn channel_row(
 
     if let Some(actions) = actions {
         let label = if voice {
-            ch.name.clone()
+            ch.name().to_owned()
         } else {
-            format!("#{}", ch.name)
+            format!("#{}", ch.name())
         };
         painter.rect(
             actions,
@@ -1427,15 +1479,30 @@ pub fn shell_icon_button_stop(
     id: Id,
     stop: bool,
 ) -> egui::Response {
+    let ink = Ink::of(&Theme::of(ui.ctx()));
+    icon_button(ui, rect, icon, size, label, id, stop, ink)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_button(
+    ui: &mut Ui,
+    rect: Rect,
+    icon: Icon,
+    size: f32,
+    label: &str,
+    id: Id,
+    stop: bool,
+    ink: Ink,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let response = common::click_stop(ui, rect, id, stop).on_hover_text(label);
     common::focus_visible(ui, &response, rect, theme.radius.md);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, theme.c.hover);
-        theme.c.text
+        common::fill(ui.painter(), rect, theme.radius.md, ink.hover);
+        ink.text
     } else {
-        theme.c.muted
+        ink.muted
     };
     icons::paint_centered(ui.painter(), icon, rect, size, color);
     response
@@ -1451,12 +1518,21 @@ struct ServerMenu {
     stays: bool,
     /// "Serverprofil bearbeiten" (GEL-91).
     profile: bool,
+    /// "Rollen wählen" (GEL-163).
+    chooses: bool,
+    /// "Regeln" (GEL-160).
+    rules: bool,
     /// "Server melden" (GEL-136).
     reports: bool,
     /// "Beitritte pausieren…" (GEL-157).
     pauses: bool,
     /// The open flags, counted beside the entry to the settings.
     flags: Option<u32>,
+    /// The requests to join that wait for an answer (GEL-146).
+    join_requests: u64,
+    /// How strangers join while they find the server in the directory
+    /// (GEL-168).
+    listed: Option<JoinMode>,
 }
 
 /// The server menu under the name (`.shell-menu`): 208 wide at least,
@@ -1475,8 +1551,11 @@ fn server_menu(
     const REPORT: u8 = 6;
     const PAUSE: u8 = 7;
     const PROFILE: u8 = 8;
+    const ROLES: u8 = 9;
     /// The entry to the settings, which counts the open flags.
     const SETTINGS: u8 = 4;
+    const JOIN_REQUESTS: u8 = 10;
+    const RULES: u8 = 11;
     let ServerMenu {
         muted,
         can_invite,
@@ -1484,10 +1563,15 @@ fn server_menu(
         can_settings,
         stays,
         profile,
+        chooses,
+        rules,
         reports,
         pauses,
         flags,
+        join_requests,
+        listed,
     } = menu;
+    let requests_label = shell::server_menu_join_requests(join_requests);
     let mut items: Vec<(Icon, &str, u8)> = Vec::new();
     if can_invite {
         items.push((Icon::Link, shell::server_menu_invite(), 0));
@@ -1500,6 +1584,12 @@ fn server_menu(
     if profile {
         items.push((Icon::Pencil, shell::server_menu_profile(), PROFILE));
     }
+    if chooses {
+        items.push((Icon::Check, servers::role_choice_title(), ROLES));
+    }
+    if rules {
+        items.push((Icon::File, servers::rules_label(), RULES));
+    }
     if can_manage {
         items.push((Icon::Plus, shell::server_menu_create_channel(), 2));
         items.push((Icon::Plus, shell::server_menu_create_category(), 3));
@@ -1508,6 +1598,9 @@ fn server_menu(
         items.push((Icon::Gear, shell::server_menu_settings(), SETTINGS));
     } else {
         items.push((Icon::Users, shell::server_menu_members(), SETTINGS));
+    }
+    if join_requests > 0 {
+        items.push((Icon::UserPlus, &requests_label, JOIN_REQUESTS));
     }
     if pauses {
         items.push((Icon::Lock, shell::server_menu_pause_joins(), PAUSE));
@@ -1524,6 +1617,13 @@ fn server_menu(
         .show(ui.ctx(), |ui| {
             let mut picked = None;
             ui.spacing_mut().item_spacing.y = 2.0;
+            if let Some(mode) = listed {
+                menu_note(
+                    ui,
+                    crate::screens::discover::listed_notice(mode),
+                    width - 18.0,
+                );
+            }
             for (icon, label, action) in &items {
                 let count = flags.filter(|_| *action == SETTINGS);
                 let row = menu_row(ui, *icon, label, width - 18.0, *action == LEAVE);
@@ -1575,6 +1675,11 @@ fn server_menu(
                     super::overlays::ask(ui.ctx(), super::overlays::Question::pause_joins(server))
                 }
                 PROFILE => super::server_profile::open(ui.ctx(), server),
+                ROLES => super::role_choice::open(ui.ctx(), server),
+                RULES => super::rules::open(ui.ctx(), server),
+                JOIN_REQUESTS => app
+                    .nav
+                    .navigate(&crate::platform::notify::rules::join_requests_path(server)),
                 REPORT => super::overlays::open_report(
                     ui.ctx(),
                     super::overlays::report::Target::Server {
@@ -1586,6 +1691,19 @@ fn server_menu(
             }
         }
     }
+}
+
+/// Text above a menu's entries, a rule under it (`.shell-row-menu-intro`).
+fn menu_note(ui: &mut Ui, words: &str, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let block = Block::wrapped(ui, words, text::META, c.muted, width - 20.0);
+    let size = Vec2::new(width, 4.0 + block.height() + 8.0 + 1.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, words);
+    block.paint(ui.painter(), rect.min + Vec2::new(10.0, 4.0));
+    let line = rect.bottom() - 1.0;
+    crate::widgets::rule_h(ui.painter(), c.border, rect.left()..=rect.right(), line);
+    ui.add_space(4.0);
 }
 
 /// `.shell-menu-item` of the server menu: min-height 36, padding 0 10,
@@ -1852,9 +1970,9 @@ mod tests {
             .into_iter()
             .map(|item| match item {
                 Listed::Section => format!("section:{}", servers::voice_heading()),
-                Listed::Category(c) => format!("category:{}", c.name),
+                Listed::Category(c) => format!("category:{}", c.name()),
                 Listed::Empty => "empty".to_owned(),
-                Listed::Channel(c) => c.name.clone(),
+                Listed::Channel(c) => c.name().to_owned(),
             })
             .collect()
     }
@@ -2074,6 +2192,53 @@ mod tests {
         wait_for_label(&mut harness, "Servereinstellungen");
         assert!(harness.query_by_label("Server verlassen").is_none());
         assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
+    }
+
+    /// GEL-168: a member reads on the overview and in the server menu that
+    /// strangers find the server in Entdecken, and no longer once the
+    /// operator took it out, without a reload.
+    #[test]
+    fn a_member_reads_that_the_server_is_listed() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use parking_lot::Mutex;
+        use serde_json::{Value, json};
+
+        use crate::app::testkit::{
+            EPOCH, FakeApi, HOME, launcher, member_workspace, wait_for, wait_for_label,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        const OPEN: &str = "In Entdecken gelistet · Beitritt offen";
+        const REQUEST: &str = "In Entdecken gelistet · Beitritt auf Anfrage";
+        let _config = TempConfig::new("server-menu-listed");
+        let mode = std::sync::Arc::new(Mutex::new(json!("open")));
+        let answer = std::sync::Arc::clone(&mode);
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            let mut reply = member_workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                reply.body["directory_join_mode"] = answer.lock().clone();
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for(&mut harness, "the notice and the server's events", |h| {
+            h.query_by_label(OPEN).is_some() && api.gateway.subscribed(HOME, None)
+        });
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Server verlassen");
+        assert_eq!(harness.query_all_by_label(OPEN).count(), 2);
+        for (n, next, shown) in [(1, json!("request"), 2), (2, Value::Null, 0)] {
+            *mode.lock() = next;
+            api.gateway
+                .push(json!({"op": "e", "t": "e", "s": HOME, "n": n, "ep": EPOCH,
+                                    "d": {"k": "a"}}));
+            wait_for(&mut harness, "the new state", |h| {
+                h.query_all_by_label(OPEN).count() == 0
+                    && h.query_all_by_label(REQUEST).count() == shown
+            });
+        }
+        harness.get_by_label("Server verlassen");
     }
 
     /// [`workspace`](crate::app::testkit::workspace) without categories or
@@ -2368,6 +2533,68 @@ mod tests {
         // The lock is read out, at no size.
         let lock = h.get_by_label("Nur für bestimmte Rollen").rect();
         assert_eq!(lock.width(), 0.0, "{lock:?}");
+    }
+
+    /// GEL-130: over a white banner the name is white on a background that
+    /// it reads on at 4.5:1, in each theme.
+    #[test]
+    fn the_name_is_readable_on_a_white_banner_in_every_theme() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_until_idle, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use crate::theme::contrast;
+        use egui_kittest::kittest::Queryable;
+
+        let _config = TempConfig::new("sidebar-banner");
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(96, 32, image::Rgba([255; 4]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("png");
+        let png = png.into_inner();
+        for theme in crate::screens::settings::themes::presets() {
+            let (id, png) = (theme.id.clone(), png.clone());
+            let api = FakeApi::start(true, move |method, path, _| {
+                if path == "/server-banners/white" {
+                    return Some(Reply::file(png.clone()));
+                }
+                if (method, path) == ("GET", "/me/themes") {
+                    return Some(Reply::json(serde_json::json!({
+                        "version": 1, "revision": 0, "active": id, "customThemes": []
+                    })));
+                }
+                let mut reply = workspace(method, path)?;
+                if path == format!("/servers/{HOME}") {
+                    reply.body["banner_url"] = "/api/server-banners/white".into();
+                }
+                Some(reply)
+            });
+            let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+            wait_until_idle(&mut h);
+            let now = crate::theme::Theme::of(&h.ctx);
+            assert_eq!(now.c.panel, theme.colors.panel, "{}", theme.id);
+            let role = egui::accesskit::Role::DisclosureTriangle;
+            let name = h.get_by_role_and_label(role, "Wohnzimmer").rect();
+            let image = h.render().expect("render");
+            let at = |x: u32, y: u32| {
+                let [r, g, b, _] = image.get_pixel(x, y).0;
+                Color32::from_rgb(r, g, b)
+            };
+            let background = at(name.left() as u32 + 2, name.center().y as u32);
+            let letters = (name.left() as u32..name.center().x as u32)
+                .flat_map(|x| (name.top() as u32..name.bottom() as u32).map(move |y| (x, y)))
+                .map(|(x, y)| at(x, y))
+                .max_by(|a, b| {
+                    contrast(*a, Color32::BLACK).total_cmp(&contrast(*b, Color32::BLACK))
+                })
+                .expect("the name");
+            let reads = contrast(letters, background);
+            assert!(
+                reads >= 4.5,
+                "{}: {letters:?} on {background:?}: {reads}",
+                theme.id
+            );
+        }
     }
 
     /// GEL-213: the mention badge stays in sight while the pointer shows
@@ -2789,6 +3016,38 @@ mod tests {
             press_at(&mut h, at);
             press_at(&mut h, at);
             wait_for_label(&mut h, "Du kannst in 10 Minuten schreiben.");
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        /// GEL-160: likewise until she accepts the rules.
+        #[test]
+        fn rules_not_accepted_refuse_the_join() {
+            let _config = TempConfig::new("sidebar-join-rules");
+            let api = FakeApi::start(true, |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => {
+                            for server in servers {
+                                server["needs_rules"] = serde_json::json!(true);
+                            }
+                        }
+                        server => server["needs_rules"] = serde_json::json!(true),
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            // The notice over the server says it as well.
+            wait_for(&mut h, "the refusal", |h| {
+                h.query_all_by_label("Akzeptiere die Regeln, um mitzumachen.")
+                    .count()
+                    == 2
+            });
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }

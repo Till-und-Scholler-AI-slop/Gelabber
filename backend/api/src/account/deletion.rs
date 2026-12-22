@@ -15,8 +15,9 @@
 //! 1. its messages, 500 per batch (their attachments go to
 //!    `storage_cleanup` through the `attachment_cleanup` trigger, reactions
 //!    on them and their previews cascade). With `deletion_keep_messages`
-//!    only those nobody else reads (`sender_only`): the rest stays for the
-//!    others, under the tombstone of step 4;
+//!    only those nobody else reads (`sender_only`) and the lines that they
+//!    joined a server (GEL-138), which hold their name: the rest stays for
+//!    the others, under the tombstone of step 4;
 //! 2. its DM channels whose other side is gone or under deletion too, and
 //!    message requests, with both sides' messages; the peer is told the way
 //!    a new DM is announced (`op: "dm"`), so its list reloads without it. A
@@ -109,7 +110,6 @@ pub async fn owned_servers(
 pub(crate) struct LockedServer {
     pub id: Uuid,
     pub name: String,
-    icon_url: Option<String>,
 }
 
 /// Locks `server_id` exclusively, `None` when `owner_id` no longer owns it
@@ -119,17 +119,16 @@ pub(crate) async fn lock_owned(
     server_id: Uuid,
     owner_id: Uuid,
 ) -> Result<Option<LockedServer>, ApiError> {
-    let locked: Option<(String, Uuid, Option<String>)> =
-        sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
+    let locked: Option<(String, Uuid)> =
+        sqlx::query_as("SELECT name, owner_id FROM servers WHERE id = $1 FOR UPDATE")
             .bind(server_id)
             .fetch_optional(&mut *tx)
             .await?;
     Ok(locked
-        .filter(|(_, owner, _)| *owner == owner_id)
-        .map(|(name, _, icon_url)| LockedServer {
+        .filter(|(_, owner)| *owner == owner_id)
+        .map(|(name, _)| LockedServer {
             id: server_id,
             name,
-            icon_url,
         }))
 }
 
@@ -158,8 +157,7 @@ impl Handoff {
         tx: &mut PgConnection,
         server: &LockedServer,
     ) -> Result<(), ApiError> {
-        self.removals
-            .push(servers::remove(tx, server.id, server.icon_url.as_deref()).await?);
+        self.removals.push(servers::remove(tx, server.id).await?);
         Ok(())
     }
 
@@ -323,6 +321,10 @@ pub async fn mark_deleted(
     .bind(user_id)
     .fetch_all(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM server_join_decisions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM invites WHERE created_by = $1")
         .bind(user_id)
         .execute(&mut *tx)
@@ -507,14 +509,16 @@ async fn delete_due(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
 /// tombstone. `false` when another process holds it or it is purged
 /// already.
 pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
-    // 1. Messages: all of them, or with `keep` those nobody else reads.
+    // 1. Messages: all of them, or with `keep` those nobody else reads and
+    // the lines that they joined.
     loop {
         let Some((mut tx, keep)) = begin(state, user_id).await? else {
             return Ok(false);
         };
         let removed = sqlx::query(
             "DELETE FROM messages WHERE id IN \
-                 (SELECT id FROM messages WHERE author_id = $1 AND (NOT $3 OR sender_only) \
+                 (SELECT id FROM messages WHERE author_id = $1 \
+                    AND (NOT $3 OR sender_only OR system->>'kind' = 'member_joined') \
                   LIMIT $2)",
         )
         .bind(user_id)

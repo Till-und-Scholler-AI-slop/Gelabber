@@ -34,9 +34,10 @@
 //! - **account:** `account.json`, `profile/` images (recent avatars in
 //!   `profile/recent-avatars/`, GEL-332, and those of their server profiles
 //!   in `profile/servers/`, GEL-94), their feedback with the
-//!   diagnostics sent along and the replies to it in `feedback.json`, and
+//!   diagnostics sent along and the replies to it in `feedback.json`,
 //!   the official messages the operators sent them in
-//!   `operator_messages.json` (GEL-191);
+//!   `operator_messages.json` (GEL-191), and their requests to join a
+//!   server in `join_requests.json` (GEL-146, GEL-150);
 //! - **messages:** their own messages per channel under `messages/`, with
 //!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
@@ -618,6 +619,10 @@ struct ServerRow {
     nickname: Option<String>,
     bio: Option<String>,
     pronouns: Option<String>,
+    /// The version of the server's rules the person accepted, and when
+    /// (GEL-160); `null` for who never had to.
+    rules_accepted_version: Option<i32>,
+    rules_accepted_at: Option<DateTime<Utc>>,
     #[serde(skip)]
     avatar_url: Option<String>,
     #[serde(skip)]
@@ -651,6 +656,8 @@ struct InviteRow {
     expires_at: Option<DateTime<Utc>>,
     max_uses: Option<i32>,
     uses: i32,
+    /// The roles the link gives (GEL-127), as `{id, name}` by position.
+    roles: sqlx::types::Json<Value>,
 }
 
 #[derive(FromRow)]
@@ -788,6 +795,7 @@ impl Archive {
             self.account()?;
             self.feedback(&images)?;
             self.operator_messages()?;
+            self.join_requests()?;
         }
         if self.options.messages || self.options.files {
             self.channels()?;
@@ -909,7 +917,10 @@ impl Archive {
         let servers: Vec<ServerRow> = self.wait(
             sqlx::query_as(
                 "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname, \
-                        m.bio, m.pronouns, m.avatar_url, m.banner_url \
+                        m.bio, m.pronouns, m.avatar_url, m.banner_url, \
+                        CASE WHEN m.rules_accepted_at IS NOT NULL \
+                             THEN m.rules_accepted_version END AS rules_accepted_version, \
+                        m.rules_accepted_at \
                  FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
             )
@@ -918,8 +929,12 @@ impl Archive {
         )?;
         let invites: Vec<InviteRow> = self.wait(
             sqlx::query_as(
-                "SELECT code, server_id, created_at, expires_at, max_uses, uses \
-                 FROM invites WHERE created_by = $1 ORDER BY created_at, code",
+                "SELECT i.code, i.server_id, i.created_at, i.expires_at, i.max_uses, i.uses, \
+                        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name) \
+                                                   ORDER BY r.position, r.id), '[]') \
+                           FROM invite_roles ir JOIN server_roles r ON r.id = ir.role_id \
+                          WHERE ir.invite_code = i.code) AS roles \
+                 FROM invites i WHERE i.created_by = $1 ORDER BY i.created_at, i.code",
             )
             .bind(user_id)
             .fetch_all(&db),
@@ -1440,6 +1455,35 @@ impl Archive {
         )?;
         self.json("operator_messages.json", &json!({ "messages": messages }))
     }
+
+    /// `join_requests.json`, only if there is any: the person's requests to
+    /// join a server that wait, with their text, then those decided in the
+    /// last [`HISTORY_DAYS`](crate::directory::requests::HISTORY_DAYS),
+    /// without who decided; each newest first.
+    fn join_requests(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let rows: Vec<JoinRequestRow> = self.wait(
+            sqlx::query_as(
+                "(SELECT r.server_id, s.name AS server_name, r.message, r.created_at, \
+                         NULL AS decision, NULL::timestamptz AS decided_at \
+                  FROM server_join_requests r JOIN servers s ON s.id = r.server_id \
+                  WHERE r.user_id = $1 AND r.status = 'pending' \
+                  ORDER BY r.created_at DESC) \
+                 UNION ALL \
+                 (SELECT d.server_id, s.name, NULL, NULL, d.decision, d.decided_at \
+                  FROM server_join_decisions d JOIN servers s ON s.id = d.server_id \
+                  WHERE d.user_id = $1 AND d.decided_at > now() - make_interval(days => $2) \
+                  ORDER BY d.id DESC)",
+            )
+            .bind(self.user_id)
+            .bind(crate::directory::requests::HISTORY_DAYS)
+            .fetch_all(&db),
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.json("join_requests.json", &rows)
+    }
 }
 
 /// One entry of `bookmarks.json`; `channel_id` is none once the message is
@@ -1481,6 +1525,23 @@ struct OperatorMessageRow {
     content: String,
     created_at: DateTime<Utc>,
     read_at: Option<DateTime<Utc>>,
+}
+
+/// One entry of `join_requests.json`: one that waits has `message` and
+/// `created_at`, a decided one the other two. The text goes with the
+/// decision.
+#[derive(Serialize, FromRow)]
+struct JoinRequestRow {
+    server_id: Uuid,
+    server_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision: Option<crate::directory::requests::Decision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decided_at: Option<DateTime<Utc>>,
 }
 
 /// Where a feedback image goes in the archive.

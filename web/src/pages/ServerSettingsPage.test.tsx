@@ -59,8 +59,10 @@ vi.mock("../servers/preview.ts", async (importOriginal) => ({
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
+  useBlocker: () => {},
   useNavigate: () => vi.fn(),
   useParams: () => ({ serverId: "s1" }),
+  useRouter: () => ({ subscribe: () => () => {} }),
   useRouterState: () => undefined,
 }));
 vi.mock("../servers/knownChannels.ts", () => ({
@@ -82,6 +84,8 @@ vi.mock("../servers/queries.ts", () => {
       error: null,
     }),
     useSaveServerSafety: mutation,
+    useServerTemplate: () => ({ data: undefined, error: null }),
+    useChangeTemplate: mutation,
     usePrunableCount: () => ({
       data:
         fixture.prunable === undefined
@@ -107,7 +111,7 @@ vi.mock("../servers/queries.ts", () => {
     useReorderRoles: mutation,
     useLeaveServer: mutation,
     useRevokeInvite: mutation,
-    useServerIcon: mutation,
+    useServerPicture: mutation,
     useSetMemberRoles: mutation,
     useTransferServer: mutation,
     useUnbanMember: mutation,
@@ -125,7 +129,8 @@ vi.mock("../discover/queries.ts", () => {
       isPending: false,
       error: null,
     }),
-    useJoinRequestCount: () => ({ data: fixture.requestCount }),
+    useOpenJoinRequests: () => fixture.requestCount ?? 0,
+    useDeclineJoinRequests: mutation,
     useSaveListingSettings: mutation,
     useAnswerJoinRequest: mutation,
     useDropJoinRequest: () => vi.fn(),
@@ -164,6 +169,8 @@ const role = (
   server_id: "s1",
   name,
   color,
+  color2: null,
+  icon: null,
   permissions,
   position,
   hoist: false,
@@ -179,6 +186,8 @@ const member = (
   name,
   username: name.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
@@ -231,6 +240,7 @@ function detail(
     default_notify_level: "all",
     afk_channel_id: null,
     afk_timeout_s: 900,
+    system_channel_id: null,
     categories: [],
     channels: [],
     members: [],
@@ -339,9 +349,32 @@ describe("server settings sections", () => {
       "mitglieder",
       "gefahrenzone",
     ]);
-    expect(sections([], true)).toEqual(
-      sections(["manage_server", "moderate_members"]),
-    );
+    // The rules need manage_server and a server that knows them (GEL-160).
+    const rules = (permissions: Permission[]) =>
+      serverSettingsSections(
+        { role: "member", permissions, rules: null },
+        undefined,
+      );
+    expect(rules(["manage_server"]).slice(0, 3)).toEqual([
+      "allgemein",
+      "regeln",
+      "emojis",
+    ]);
+    expect(rules(["moderate_members"])).not.toContain("regeln");
+    // The template link is the owner's alone (GEL-142).
+    expect(sections([], true)).toEqual([
+      "allgemein",
+      "emojis",
+      "rollen",
+      "einladungen",
+      "sicherheit",
+      "vorlagen",
+      "gemeldet",
+      "mitglieder",
+      "sperren",
+      "protokoll",
+      "gefahrenzone",
+    ]);
   });
 
   it("show in the anchor row, with Rollen where Rechte was", () => {
@@ -405,7 +438,7 @@ describe("server settings page", () => {
   it("says what applies at once and what waits for Speichern", () => {
     const html = page(["manage_server"]);
     expect(html).toContain(
-      "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern.",
+      "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern.",
     );
     expect(html).toContain(
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
@@ -1204,6 +1237,34 @@ describe("invites section", () => {
     expect(html.match(/class="gel-avatar /g)).toHaveLength(1);
   });
 
+  it("shows the roles a link gives (GEL-127)", () => {
+    const [first] = withRoles.roles;
+    fixture.invites = [{ ...jonasLink, role_ids: [first!.id, "deleted"] }];
+    const html = row(page(["manage_server"], withRoles));
+    expect(html.match(/class="role-chip"/g)).toHaveLength(1);
+    expect(html).toContain(first!.name);
+    fixture.invites = [jonasLink];
+    expect(row(page(["manage_server"], withRoles))).not.toContain("role-chip");
+  });
+
+  it("offers the approval to the owner, and says which links go without (GEL-153)", () => {
+    const setting = "Neue Mitglieder brauchen eine Freigabe";
+    const direct = "Direkter Beitritt";
+    fixture.invites = [{ ...jonasLink, admits_directly: true }];
+    const owner = page([], { role: "owner", join_approval: true });
+    expect(owner).toContain(setting);
+    expect(row(owner)).toContain(direct);
+    // Off, every link lets people in: nothing to tell apart.
+    const off = page([], { role: "owner", join_approval: false });
+    expect(off).toContain(setting);
+    expect(row(off)).not.toContain(direct);
+    expect(page(["manage_server"], { join_approval: true })).not.toContain(
+      setting,
+    );
+    // A v0.29 server has no such setting.
+    expect(page([], { role: "owner" })).not.toContain(setting);
+  });
+
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.invites = [jonasLink];
@@ -1241,10 +1302,15 @@ describe("server settings Verzeichnis", () => {
     listed: true,
     description: "Gemütliche Abende mit Freunden.",
     language: "de",
+    topic: "gaming",
     join_mode: "request" as const,
+    request_prompt: null,
+    message_required: false,
     delisted: false,
     delisting: null,
     listed_at: created_at,
+    tag: null,
+    tag_emoji: null,
     ...overrides,
   });
   const kai: JoinRequest = {
@@ -1263,7 +1329,7 @@ describe("server settings Verzeichnis", () => {
       .trim();
 
   beforeEach(() => {
-    fixture.directory = { enabled: true, languages: LANGUAGES };
+    fixture.directory = { enabled: true, languages: LANGUAGES, topics: [] };
     fixture.listing = listing();
     fixture.requests = [kai];
     fixture.requestCount = undefined;
@@ -1285,6 +1351,7 @@ describe("server settings Verzeichnis", () => {
       "rollen",
       "einladungen",
       "sicherheit",
+      "vorlagen",
       "verzeichnis",
       "gemeldet",
       "mitglieder",
@@ -1324,6 +1391,7 @@ describe("server settings Verzeichnis", () => {
       "Rollen",
       "Einladungen",
       "Sicherheit",
+      "Vorlagen",
       "Verzeichnis",
       "Gemeldete Nachrichten",
       "Mitglieder",
@@ -1337,15 +1405,15 @@ describe("server settings Verzeichnis", () => {
   });
 
   // GEL-219: the section stayed away, and nobody knew why.
-  it("only says so where the instance switched the directory off", () => {
-    fixture.directory = { enabled: false, languages: [] };
+  it("says so where the instance switched the directory off, and keeps the requests (GEL-146)", () => {
+    fixture.directory = { enabled: false, languages: [], topics: [] };
     const html = owner();
     expect(anchors(html)).toContain("Verzeichnis");
     expect(text(html)).toContain(
       "Verzeichnis Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
     );
     expect(html).not.toContain("Im Verzeichnis zeigen");
-    expect(html).not.toContain("Kai");
+    expect(html).toContain("Kai");
     setLocale("en", { persist: false });
     expect(text(owner())).toContain(
       "The directory is switched off on this instance.",
@@ -1387,17 +1455,18 @@ describe("server settings Verzeichnis", () => {
     const preview = html.slice(html.indexOf(">Vorschau<"));
     expect(preview).toMatch(/<ul class="discover-list" inert="">/);
     expect(text(preview)).toContain(
-      "Wo Wohnzimmer Gemütliche Abende mit Freunden. Deutsch · 5 Mitglieder Beitritt anfragen",
+      "Wo Wohnzimmer Gemütliche Abende mit Freunden. Deutsch · Gaming · 5 Mitglieder Beitritt anfragen",
     );
     // A preview has no "…" menu.
     expect(preview).not.toContain("Mehr zu Wohnzimmer");
   });
 
-  it("starts an unsaved listing off, without a language", () => {
+  it("starts an unsaved listing off, without a language or topic", () => {
     fixture.listing = listing({
       listed: false,
       description: "",
       language: null,
+      topic: null,
       listed_at: null,
     });
     const html = owner();
@@ -1407,8 +1476,11 @@ describe("server settings Verzeichnis", () => {
     expect(html).toMatch(
       /<option value="" disabled="" selected="">Sprache wählen/,
     );
+    expect(html).toMatch(
+      /<option value="" disabled="" selected="">Thema wählen/,
+    );
     expect(html).toContain("0 / 300 Zeichen");
-    // The preview leaves out the language until one is chosen.
+    // The preview leaves both out until they are chosen.
     const preview = text(html.slice(html.indexOf(">Vorschau<")));
     expect(preview).toContain("Wo Wohnzimmer 5 Mitglieder Beitritt anfragen");
     expect(preview).not.toContain("· 5 Mitglieder");
@@ -1439,20 +1511,20 @@ describe("server settings Verzeichnis", () => {
     expect(body).not.toContain("Bis ");
   });
 
-  it("lists the requests with Annehmen, Ablehnen and Sperren (GEL-121)", () => {
+  it("lists the requests with Annehmen, Ablehnen, Rückfrage stellen and Sperren (GEL-121, GEL-146)", () => {
     const html = owner();
     expect(html).toContain(">Beitrittsanfragen</h3>");
     const queue = text(html.slice(html.indexOf(">Beitrittsanfragen<")));
     expect(queue).toMatch(
-      /^>Beitrittsanfragen K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Sperren/,
+      /^>Beitrittsanfragen Offen Verlauf K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Rückfrage stellen Sperren/,
     );
-    expect(html).toContain(`<time dateTime="${created_at}">`);
+    expect(html).toContain(`<time dateTime="${created_at}"`);
     // Each button names whose request it answers.
     const id = html.match(/<span id="([^"]+)">Kai<\/span>/)?.[1];
     expect(id).toBeTruthy();
     expect(
       html.match(new RegExp(`aria-describedby="${id}"`, "g")),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 
   it("says when no request waits", () => {
@@ -1483,7 +1555,7 @@ describe("server settings Verzeichnis", () => {
     fixture.listing = listing({ delisted: true });
     const body = text(owner());
     expect(body).toContain(
-      "Invites Safety Directory 1 1 open request Flagged messages Members",
+      "Invites Safety Templates Directory 1 1 open request Flagged messages Members",
     );
     expect(body).toContain("Show in the directory");
     expect(body).toContain("31 / 300 characters");
@@ -1491,7 +1563,7 @@ describe("server settings Verzeichnis", () => {
     expect(body).toContain(
       "The operator has removed this server from the directory.",
     );
-    expect(body).toContain("Deutsch · 5 members Request to join");
+    expect(body).toContain("Deutsch · Gaming · 5 members Request to join");
     expect(body).toContain("Join requests");
     expect(body).toContain("Accept Decline");
   });
@@ -1562,18 +1634,20 @@ describe("Gefahrenzone: Server übergeben", () => {
     expect(transferButton(html)![1]).toContain('disabled=""');
   });
 
-  it("offers every member but the owner", () => {
+  it("offers every member but the owner and deactivated accounts", () => {
+    const left = { ...MEMBERS[1], user_id: "left", deactivated: true };
     expect(
-      transferCandidates({ owner_id: "lena", members: MEMBERS }).map(
-        (member) => member.user_id,
-      ),
+      transferCandidates({
+        owner_id: "lena",
+        members: [...MEMBERS, left],
+      }).map((member) => member.user_id),
     ).toEqual(["jonas", "mira", "tom", "ada"]);
     expect(
       transferCandidates({ owner_id: "lena", members: [MEMBERS[0]] }),
     ).toEqual([]);
   });
 
-  it("picks the new owner in a dialog with Übergeben and Abbrechen", () => {
+  it("asks for the new owner with nobody chosen yet", () => {
     const html = render(
       <TransferDialog
         server={detail([], { role: "owner", members: MEMBERS })}
@@ -1582,17 +1656,9 @@ describe("Gefahrenzone: Server übergeben", () => {
       />,
     );
     expect(html).toContain(">Server übergeben</h2>");
-    expect(html).toMatch(/<label for="transfer-member"[^>]*>Neuer Inhaber/);
-    const options = [
-      ...html.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)</g),
-    ].map((match) => [match[1], match[2]]);
-    expect(options).toEqual([
-      ["jonas", "Jonas"],
-      ["mira", "Mira"],
-      ["tom", "Tom"],
-      ["ada", "Ada"],
-    ]);
-    expect(html).toMatch(/<button type="submit"[^>]*danger[^>]*>Übergeben</);
+    expect(html).toContain("Neuer Inhaber");
+    expect(html).not.toContain("Ändern");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Übergeben</);
     expect(html).toMatch(/<button[^>]*>Abbrechen</);
   });
 

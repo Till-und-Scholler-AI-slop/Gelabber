@@ -126,7 +126,7 @@ fn the_member_list_is_sorted_by_the_shown_name() {
 }
 
 /// `k: "m"` names the member's nickname in its server: it shows at once,
-/// one without the field (a v0.28 server) or with `null` clears it, and
+/// one without the field or with `null` clears it, and
 /// roles and other servers stay as they were.
 #[test]
 fn the_member_event_sets_and_clears_the_nickname_live() {

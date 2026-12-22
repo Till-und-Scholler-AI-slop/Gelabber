@@ -969,6 +969,21 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .send(Method::POST, "/api/servers", Some(new_server.clone()))
         .await;
     let server_id = id_of(&res.body);
+    let channels = res.body["channels"].as_array().unwrap();
+    let starter = id_of(channels.iter().find(|c| c["kind"] == "text").unwrap());
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server_id}"),
+            Some(json!({
+                "system_channel_id": starter,
+                "description": "Unser Team",
+                "welcome_text": "**Hallo**",
+                "rules_text": "Seid nett.",
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let res = ada
         .send(
             Method::POST,
@@ -1009,6 +1024,16 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         json!({ "name": "Moderation", "color": "blue", "permissions": ["manage_messages"] }),
     )
     .await;
+    create(
+        "roles",
+        json!({
+            "name": "Spiele",
+            "color": "green",
+            "self_assignable": true,
+            "description": "Für Spieleabende",
+        }),
+    )
+    .await;
     let category = create("categories", json!({ "name": "Intern" })).await;
     let channel = create(
         "channels",
@@ -1024,12 +1049,38 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     .await;
     let res = ada
         .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/invites"),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = ada
+        .send(
             Method::PUT,
             &format!("/api/servers/{server_id}/safety"),
             Some(json!({ "mention_limit": 10, "blocked_name_words": ["spam"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    sqlx::query(
+        "INSERT INTO server_listings (server_id, listed, language, topic) \
+         VALUES ($1, true, 'de', 'tech')",
+    )
+    .bind(uuid(&server_id))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/template"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let template = res.body;
 
     request_parts(&mut ada, json!({})).await;
     assert_eq!(built(&state, ada_id).await, "ready");
@@ -1041,11 +1092,30 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .collect();
     assert_eq!(servers, [&name]);
 
+    // Her own links name the roles they give (GEL-127).
+    let account = json_entry(&entries, "account.json");
+    assert_eq!(account["invites"][0]["roles"], json!([]));
+    assert_eq!(
+        account["invites"][1]["roles"],
+        json!([{ "id": role, "name": "Moderation" }]),
+        "{}",
+        account["invites"]
+    );
+
     let server = json_entry(&entries, &name);
     assert_eq!(server["name"], "Team");
+    assert_eq!(server["settings"]["description"], "Unser Team");
+    assert_eq!(server["settings"]["banner_url"], json!(null));
     assert_eq!(server["settings"]["default_notify_level"], "all");
     assert!(server["settings"]["afk_channel_id"].is_null());
     assert_eq!(server["settings"]["afk_timeout_s"], 900);
+    assert_eq!(server["settings"]["system_channel_id"], json!(starter));
+    assert_eq!(server["settings"]["welcome"]["text"], "**Hallo**");
+    assert_eq!(server["settings"]["join_approval"], false);
+    assert_eq!(
+        server["settings"]["rules"],
+        json!({ "text": "Seid nett.", "required": true, "version": 0 })
+    );
     assert_eq!(server["settings"]["mention_limit"], 10);
     assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
     assert!(
@@ -1054,13 +1124,24 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             .unwrap()
             .contains(&json!("send_messages"))
     );
-    assert!(server["settings"]["directory"].is_null());
+    assert_eq!(
+        server["settings"]["directory"],
+        json!({
+            "listed": true, "language": "de", "topic": "tech", "join_mode": "request",
+            "tag": null, "tag_emoji": null,
+        })
+    );
+    // The template link (GEL-142).
+    assert_eq!(server["template"], template);
     assert_eq!(server["roles"][0]["id"], role.as_str());
     assert_eq!(server["roles"][0]["name"], "Moderation");
     assert_eq!(
         server["roles"][0]["permissions"],
         json!(["manage_messages"])
     );
+    assert_eq!(server["roles"][0]["self_assignable"], false);
+    assert_eq!(server["roles"][1]["self_assignable"], true);
+    assert_eq!(server["roles"][1]["description"], "Für Spieleabende");
     assert!(
         server["categories"]
             .as_array()
@@ -1085,6 +1166,27 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     for private in ["bob@example.com", "Bobby", bob.user_id()] {
         assert!(!text.contains(private), "{private}");
     }
+
+    // Which rules Bob accepted, and when, is in his own export (GEL-160).
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/rules/accept"),
+            Some(json!({ "version": 0 })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    request_parts(&mut bob, json!({})).await;
+    assert_eq!(built(&state, uuid(bob.user_id())).await, "ready");
+    let account = json_entry(&download(&mut bob).await, "account.json");
+    let joined = |id: &str| {
+        let servers = account["servers"].as_array().unwrap();
+        servers.iter().find(|server| server["id"] == id).unwrap()
+    };
+    assert_eq!(joined(&server_id)["rules_accepted_version"], 0);
+    assert!(joined(&server_id)["rules_accepted_at"].is_string());
+    let own = joined(&foreign);
+    assert!(own["rules_accepted_version"].is_null(), "{own}");
 }
 
 /// The archive file itself refuses to grow past the limit, for messages
@@ -1560,6 +1662,68 @@ async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
     request_parts(&mut cara, json!({ "messages": true })).await;
     assert_eq!(built(&state, uuid(cara.user_id())).await, "ready");
     assert!(!download(&mut cara).await.contains_key("dm_list.json"));
+}
+
+/// GEL-146, GEL-150: `join_requests.json` has the person's own requests to
+/// join a server: those that wait with their text, the decided ones without
+/// who decided; without any there is no file.
+#[sqlx::test]
+async fn the_archive_holds_the_join_requests(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
+    let server = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Modellbau-Keller" })),
+        )
+        .await;
+    let server = id_of(&server.body);
+    sqlx::query(
+        "INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by) \
+         VALUES ($1, $2, 'declined', $3)",
+    )
+    .bind(uuid(&server))
+    .bind(uuid(lena.user_id()))
+    .bind(uuid(ada.user_id()))
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Declined back then, asked again since.
+    sqlx::query(
+        "INSERT INTO server_join_requests (server_id, user_id, message) \
+         VALUES ($1, $2, 'Ich baue Schiffe.')",
+    )
+    .bind(uuid(&server))
+    .bind(uuid(lena.user_id()))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (person, any) in [(&mut lena, true), (&mut ada, false)] {
+        request_parts(person, json!({ "account": true })).await;
+        assert_eq!(built(&state, uuid(person.user_id())).await, "ready");
+        let entries = download(person).await;
+        assert_eq!(entries.contains_key("join_requests.json"), any);
+        if any {
+            let rows = json_entry(&entries, "join_requests.json");
+            assert_eq!(
+                rows,
+                json!([{
+                    "server_id": server,
+                    "server_name": "Modellbau-Keller",
+                    "message": "Ich baue Schiffe.",
+                    "created_at": rows[0]["created_at"],
+                }, {
+                    "server_id": server,
+                    "server_name": "Modellbau-Keller",
+                    "decision": "declined",
+                    "decided_at": rows[1]["decided_at"],
+                }])
+            );
+        }
+    }
 }
 
 /// GEL-311: a group's file names the group and its members next to the

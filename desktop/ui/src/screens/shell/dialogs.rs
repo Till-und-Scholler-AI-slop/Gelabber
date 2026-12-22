@@ -6,26 +6,33 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, OpState,
+    Invite, OpState, StarterLayout, version,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use uuid::Uuid;
 
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
+use super::invite_roles;
 use super::overlays::picker::{PickerState, Row, RowIcon};
 pub use super::state::InviteState;
-use super::state::{self, AddStep, Created, Dialog, NewMessage, Terms};
+use super::state::{
+    self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
+};
 use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::route::Route;
 use crate::rules;
+use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, FormError, InlineStatus, Modal, StatusTone, TextField};
+use crate::widgets::crop::CropTarget;
+use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
     (servers::terms_expiry_hour, Some(1)),
@@ -41,11 +48,23 @@ const USES: [(Text, Option<u32>); 4] = [
 ];
 
 pub fn open_add(ctx: &egui::Context, step: AddStep) {
+    open_new_server(ctx, step, Structure::default());
+}
+
+/// "Server erstellen" with what the template link `code` holds (GEL-142).
+pub fn open_from_template(ctx: &egui::Context, code: &str) {
+    let structure = Structure::Link(code.to_owned());
+    open_new_server(ctx, AddStep::Create, structure);
+}
+
+fn open_new_server(ctx: &egui::Context, step: AddStep, structure: Structure) {
     super::overlays::opened(ctx);
     state::with(ctx, |s| {
         s.dialog = Some(Dialog::Add {
             step,
             name: String::new(),
+            structure,
+            picture: NewPicture::default(),
             code: String::new(),
             error: None,
             sent: false,
@@ -74,10 +93,10 @@ pub fn open_channel(
             server,
             editing: editing.map(|c| c.id),
             voice: editing.is_some_and(|c| c.kind == ChannelKind::Voice),
-            name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             category: editing.map_or(category, |c| c.category_id),
             error: None,
-            initial_name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            initial_name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             access: Box::new(ChannelAccess {
                 value: editing.and_then(|c| List::See.of(c)),
                 talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
@@ -105,11 +124,11 @@ pub fn open_category(ctx: &egui::Context, server: Uuid, editing: Option<&Categor
         s.dialog = Some(Dialog::Category {
             server,
             editing: editing.map(|c| c.id),
-            name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             error: None,
             access: access.clone(),
             talk: talk.clone(),
-            initial_name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            initial_name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             initial_access: access,
             initial_talk: talk,
             apply: false,
@@ -122,7 +141,7 @@ pub fn confirm_delete_channel(ctx: &egui::Context, server: Uuid, channel: &Chann
     super::overlays::ask(
         ctx,
         super::overlays::Question::danger(
-            shell::channels_delete_channel_title(&channel.name),
+            shell::channels_delete_channel_title(channel.name()),
             Some(shell::channels_delete_channel_message()),
             shell::channels_delete_channel_confirm(),
             super::overlays::ConfirmAction::DeleteChannel {
@@ -137,7 +156,7 @@ pub fn confirm_delete_category(ctx: &egui::Context, server: Uuid, category: &Cat
     super::overlays::ask(
         ctx,
         super::overlays::Question::danger(
-            shell::channels_delete_category_title(&category.name),
+            shell::channels_delete_category_title(category.name()),
             Some(shell::channels_delete_category_message()),
             shell::channels_delete_category_confirm(),
             super::overlays::ConfirmAction::DeleteCategory {
@@ -177,10 +196,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::Add {
             step,
             name,
+            structure,
+            picture,
             code,
             error,
             sent,
-        } => add_server(ui, app, step, name, code, error, sent),
+        } => add_server(ui, app, step, name, structure, picture, code, error, sent),
         Dialog::Invite(invite) => {
             let keep = invite_dialog(ui, app, invite);
             if !keep {
@@ -242,6 +263,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         ),
         Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
         Dialog::ServerProfile(edit) => super::server_profile::dialog(ui, app, edit),
+        Dialog::RoleChoice(edit) => super::role_choice::dialog(ui, app, *edit),
+        Dialog::Rules(reading) => super::rules::dialog(ui, app, reading),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage(form) => new_message(ui, app, form),
     };
@@ -279,6 +302,8 @@ fn add_server(
     app: &mut AppCtx,
     step: &mut AddStep,
     name: &mut String,
+    structure: &mut Structure,
+    picture: &mut NewPicture,
     code: &mut String,
     error: &mut Option<String>,
     sent: &mut bool,
@@ -326,9 +351,17 @@ fn add_server(
             _ => {}
         }
     }
+    // Without an answer the form makes the usual server, as it says.
+    if *step == AddStep::Create {
+        structure.load(app);
+    }
+    let templates = version::server_templates(app.client.http().server_version().as_deref());
     let mut close = false;
     let output = Modal::new("add-server", title)
-        .dirty(!name.is_empty() || !code.is_empty())
+        .dirty(
+            !name.is_empty() || !code.is_empty() || picture.picked.is_some() || structure.changed(),
+        )
+        .covered(picture.flow.as_ref().is_some_and(ImageFlow::shows_dialog))
         .show(
             &ctx,
             |ui| {
@@ -350,10 +383,23 @@ fn add_server(
                         if create.clicked() {
                             *step = AddStep::Create;
                         }
-                        if choice(ui, Icon::Link, servers::join_title(), servers::join_hint())
-                            .clicked()
-                        {
+                        let hint = if templates {
+                            servers::join_hint()
+                        } else {
+                            servers::join_hint_invites()
+                        };
+                        if choice(ui, Icon::Link, servers::join_title(), hint).clicked() {
                             *step = AddStep::Join;
+                        }
+                        // The way to them while the directory is off
+                        // (GEL-150).
+                        if crate::screens::discover::own::any(ui.ctx(), app)
+                            && ui
+                                .add(Link::new(servers::add_own_requests()).style(text::UI))
+                                .clicked()
+                        {
+                            app.nav.navigate(&crate::route::Route::OwnRequests.path());
+                            close = true;
                         }
                     }
                     AddStep::Create => {
@@ -361,13 +407,21 @@ fn add_server(
                             .label(servers::form_name_label())
                             .autofocus(true)
                             .char_limit(100)
-                            .hint(Some(servers::create_hint()))
+                            .hint(structure.usual().then(servers::create_hint))
                             .error(error.as_deref())
                             .show(ui);
                         if field.response.changed() {
                             *error = None;
                         }
                         let mut submit = field.submitted;
+                        if let Structure::Starter {
+                            layouts, chosen, ..
+                        } = &mut *structure
+                            && !layouts.is_empty()
+                        {
+                            layout_field(ui, layouts, chosen, pending);
+                        }
+                        picture_field(ui, picture, name, pending);
                         buttons(ui, |ui| {
                             submit |= ui
                                 .add(
@@ -376,10 +430,14 @@ fn add_server(
                                         .pending(pending.then_some(servers::form_creating())),
                                 )
                                 .clicked();
-                            if ui
-                                .add(Button::new(gelabber_i18n::common::back()).ghost())
-                                .clicked()
-                            {
+                            let from_link = matches!(structure, Structure::Link(_));
+                            let back = if from_link {
+                                gelabber_i18n::common::cancel()
+                            } else {
+                                gelabber_i18n::common::back()
+                            };
+                            if ui.add(Button::new(back).ghost()).clicked() {
+                                close = from_link;
                                 *step = AddStep::Choose;
                             }
                         });
@@ -387,23 +445,48 @@ fn add_server(
                             match rules::validate_name(name) {
                                 Some(code) => *error = Some(rules::field_message("name", code)),
                                 None => {
-                                    app.client.create_server(name.trim());
+                                    let picture = picture.picked.as_ref();
+                                    app.client.create_server(
+                                        name.trim(),
+                                        structure.template(),
+                                        picture.map(|p| (p.data.clone(), p.kind)),
+                                    );
                                     *sent = true;
                                 }
                             }
                         }
                     }
                     AddStep::Join => {
+                        let example = servers::join_example(
+                            &app.client.http().invite_link(EXAMPLE_CODE),
+                            EXAMPLE_CODE,
+                        );
                         let field = TextField::new("join-invite", code)
                             .label(servers::join_input_label())
                             .placeholder(servers::join_input_placeholder())
                             .autofocus(true)
+                            .hint(Some(&example))
                             .error(error.as_deref())
                             .show(ui);
                         if field.response.changed() {
                             *error = None;
                         }
                         let mut submit = field.submitted;
+                        let parsed = read_link(app.client.http(), code);
+                        if let (Some(_), Err(InviteError::Foreign(Some(invite)))) =
+                            (&error, &parsed)
+                        {
+                            let label = servers::join_open_foreign(&invite.host);
+                            let button = Button::new(&label)
+                                .external()
+                                .max_width(ui.available_width());
+                            if ui.add(button).clicked() {
+                                crate::platform::open_link(ui.ctx(), &invite.url);
+                            }
+                        }
+                        if discover_link(ui, app) {
+                            close = true;
+                        }
                         buttons(ui, |ui| {
                             submit |= ui
                                 .add(Button::new(gelabber_i18n::common::next()).primary())
@@ -416,13 +499,12 @@ fn add_server(
                             }
                         });
                         if submit {
-                            let origin = app.client.http().invite_link("x");
-                            match parse_invite(code, &origin) {
-                                Ok(code) => {
-                                    app.nav.navigate(&format!("/invite/{code}"));
+                            match parsed {
+                                Ok(linked) => {
+                                    app.nav.navigate(&linked.path());
                                     close = true;
                                 }
-                                Err(message) => *error = Some(message.to_owned()),
+                                Err(e) => *error = Some(e.message().to_owned()),
                             }
                         }
                     }
@@ -430,7 +512,92 @@ fn add_server(
             },
             None,
         );
-    !(output.close_requested || close)
+    if let Some(flow) = picture.flow.take() {
+        let (next, event) = flow.step(&ctx);
+        picture.flow = next;
+        match event {
+            None | Some(ImageEvent::Applied) => {}
+            Some(ImageEvent::Ready(data, kind)) => match crate::images::decode(&data) {
+                Some(image) => {
+                    let shown = ctx.load_texture("new-server", image, egui::TextureOptions::LINEAR);
+                    picture.picked = Some(PickedPicture { data, kind, shown });
+                }
+                None => picture.error = Some(controls::unreadable()),
+            },
+            Some(ImageEvent::Failed(message)) => picture.error = Some(message),
+        }
+    }
+    !(close || output.close_requested)
+}
+
+/// "Vorlage": the starter layouts, each with its channels and roles.
+fn layout_field(ui: &mut Ui, layouts: &[StarterLayout], chosen: &mut String, busy: bool) {
+    let color = Theme::of(ui.ctx()).c.text;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        text::label(ui, servers::create_layout(), text::UI, color);
+        for StarterLayout { id, name, layout } in layouts {
+            let holds = crate::screens::layout_preview::summary(layout);
+            let checked = chosen == id;
+            if super::overlays::notify::radio_card(ui, name, Some(&holds), checked, busy) {
+                chosen.clone_from(id);
+            }
+        }
+    });
+}
+
+/// "Serverbild (optional)": the tile as the rail will show it, the way to
+/// choose a picture and, with one, to take it away.
+fn picture_field(ui: &mut Ui, picture: &mut NewPicture, name: &str, busy: bool) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        text::label(ui, servers::create_picture(), text::UI, c.text);
+        controls::row(ui, 12.0, 44.0, |ui| {
+            let (tile, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+            let round = corner(theme.radius.lg * 2.2);
+            match &picture.picked {
+                Some(picked) => {
+                    let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    let face = egui::epaint::RectShape::filled(tile, round, egui::Color32::WHITE);
+                    ui.painter().add(face.with_texture(picked.shown.id(), all));
+                }
+                None => {
+                    ui.painter().rect_filled(tile, round, c.surface);
+                    if !name.trim().is_empty() {
+                        let letters = crate::initials::tile_initials(name);
+                        let style = TextStyle::new(15.0, 600.0, 1.0);
+                        let block = Block::single(ui, &letters, style, c.text);
+                        block.paint(ui.painter(), tile.center() - block.size() / 2.0);
+                    }
+                }
+            }
+            let pick = Button::new(servers::create_pick_picture())
+                .small()
+                .disabled(busy);
+            if ui.add(pick).clicked() && !busy && picture.flow.is_none() {
+                picture.error = None;
+                picture.flow = Some(ImageFlow::pick(
+                    ui.ctx(),
+                    gelabber_i18n::server_settings::icon_pick_label(),
+                    CropTarget::SERVER_IMAGE,
+                ));
+            }
+            if picture.picked.is_some() {
+                let remove = Button::new(gelabber_i18n::common::remove())
+                    .small()
+                    .ghost()
+                    .disabled(busy);
+                if ui.add(remove).clicked() && !busy {
+                    picture.picked = None;
+                }
+            }
+        });
+        if let Some(error) = &picture.error {
+            ui.add(FormError::new(error));
+        }
+    });
 }
 
 /// `.add-server-choice`: icon, a 600 14px title and a muted line.
@@ -471,43 +638,131 @@ fn choice(ui: &mut Ui, icon: Icon, title: &str, detail: &str) -> egui::Response 
     response
 }
 
+/// The code in the example under the join field.
+const EXAMPLE_CODE: &str = "abcd2345efgh";
+
+/// "Keine Einladung? Server entdecken", only once the instance answered
+/// that its directory is on. True when it led to Entdecken.
+pub fn discover_link(ui: &mut Ui, app: &mut AppCtx) -> bool {
+    if crate::screens::discover::enabled(ui.ctx(), app) != Some(true) {
+        return false;
+    }
+    let clicked = ui
+        .add(Link::new(servers::join_discover()).style(text::UI))
+        .clicked();
+    if clicked {
+        app.nav.navigate("/discover");
+    }
+    clicked
+}
+
+/// An invite or a template link of another instance, to open in the browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignInvite {
+    /// To show, as the browser resolves it: punycode for letters outside
+    /// ASCII, so a look-alike name shows. A long one loses its start, as
+    /// its end says whose it is.
+    pub host: String,
+    /// Only scheme, host and code of what was entered.
+    pub url: String,
+}
+
+/// An invite or a template link (GEL-142) of this instance, by its code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Linked {
+    Invite(String),
+    Template(String),
+}
+
+impl Linked {
+    /// The page it opens.
+    pub fn path(&self) -> String {
+        match self {
+            Self::Invite(code) => Route::Invite(code.clone()),
+            Self::Template(code) => Route::Template(code.clone()),
+        }
+        .path()
+    }
+}
+
+const HOST_SHOWN: usize = 32;
+
+/// Why an input is no invite of this instance (`InviteInputError`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InviteError {
+    Empty,
+    Invalid,
+    /// Another instance's; the invite only for
+    /// `http(s)://<host>/invite/<code>` and `…/template/<code>`.
+    Foreign(Option<ForeignInvite>),
+}
+
+impl InviteError {
+    /// `inviteInputMessage`.
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Empty => servers::join_error_empty(),
+            Self::Invalid => servers::join_error_invalid(),
+            Self::Foreign(_) => servers::join_error_foreign(),
+        }
+    }
+}
+
+/// [`parse_invite`] on the instance the app is signed in to. A v0.29 server
+/// has no template links (remove in v0.31).
+pub fn read_link(http: &gelabber_client::Http, input: &str) -> Result<Linked, InviteError> {
+    let linked = parse_invite(input, &http.invite_link("x"))?;
+    let templates = version::server_templates(http.server_version().as_deref());
+    match linked {
+        Linked::Template(_) if !templates => Err(InviteError::Invalid),
+        linked => Ok(linked),
+    }
+}
+
 /// `parseInvite`: a full link, a link without scheme, `/invite/<code>` or
-/// the bare 12-character code.
-pub fn parse_invite(input: &str, own_link: &str) -> Result<String, &'static str> {
+/// the bare 12-character code; also a template's link, but not its bare
+/// code, which looks like an invite's.
+pub(super) fn parse_invite(input: &str, own_link: &str) -> Result<Linked, InviteError> {
     let value = input.trim();
     if value.is_empty() {
-        return Err(servers::join_error_empty());
+        return Err(InviteError::Empty);
     }
-    let invalid = servers::join_error_invalid();
     let bare = |v: &str| {
         let code = v.to_lowercase();
         let ok = code.chars().count() == 12
             && code
                 .chars()
                 .all(|c| "abcdefghjkmnpqrstuvwxyz23456789".contains(c));
-        if ok { Ok(code) } else { Err(invalid) }
+        if ok {
+            Ok(code)
+        } else {
+            Err(InviteError::Invalid)
+        }
     };
     let from_path = |path: &str| {
-        let rest = path.strip_prefix("/invite/").ok_or(invalid)?;
-        let rest = rest.strip_suffix('/').unwrap_or(rest);
-        if rest.is_empty() || rest.contains(['/', '?', '#']) {
-            return Err(invalid);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        if let Some(code) = path.strip_prefix("/invite/") {
+            bare(code).map(Linked::Invite)
+        } else if let Some(code) = path.strip_prefix("/template/") {
+            bare(code).map(Linked::Template)
+        } else {
+            Err(InviteError::Invalid)
         }
-        bare(rest)
     };
     if value.starts_with('/') {
         return from_path(value);
     }
     let own = url::Url::parse(own_link).ok();
     let lower = value.to_lowercase();
-    let url = if lower.starts_with("http://") || lower.starts_with("https://") {
-        Some(url::Url::parse(value).map_err(|_| invalid)?)
-    } else if value.contains("/invite/")
+    let with_scheme = lower.starts_with("http://") || lower.starts_with("https://");
+    let url = if with_scheme {
+        Some(url::Url::parse(value).map_err(|_| InviteError::Invalid)?)
+    } else if (value.contains("/invite/") || value.contains("/template/"))
         && !value.contains(char::is_whitespace)
         && value.split('/').next().is_some_and(|h| h.contains('.'))
     {
         let scheme = own.as_ref().map_or("https", |u| u.scheme());
-        Some(url::Url::parse(&format!("{scheme}://{value}")).map_err(|_| invalid)?)
+        Some(url::Url::parse(&format!("{scheme}://{value}")).map_err(|_| InviteError::Invalid)?)
     } else {
         None
     };
@@ -520,17 +775,38 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, &'static str>
                     u.port().map(|p| format!(":{p}")).unwrap_or_default()
                 )
             };
-            if own.as_ref().is_some_and(|o| host(o) != host(&url)) {
-                return Err(servers::join_error_foreign());
+            let linked = from_path(url.path());
+            if own.as_ref().is_none_or(|o| host(o) == host(&url)) {
+                return linked;
             }
-            from_path(url.path())
+            Err(InviteError::Foreign(
+                linked.ok().filter(|_| with_scheme).map(|linked| {
+                    let host = host(&url);
+                    ForeignInvite {
+                        url: format!("{}://{host}{}", url.scheme(), linked.path()),
+                        // ASCII, as `url` keeps every host.
+                        host: match host.len().checked_sub(HOST_SHOWN) {
+                            None | Some(0) => host,
+                            Some(over) => format!("…{}", &host[over + 1..]), // i18n-ok
+                        },
+                    }
+                }),
+            ))
         }
-        None => bare(value),
+        None => bare(value).map(Linked::Invite),
     }
 }
 
-/// `termsSummary`: "gültig 7 Tage · unbegrenzt nutzbar".
-fn summary(terms: Terms) -> String {
+/// `rolesNote`: " · vergibt 2 Rollen", or nothing for a link without roles.
+fn roles_note(terms: &Terms) -> String {
+    match terms.roles.len() {
+        0 => String::new(),
+        n => format!(" · {}", servers::terms_roles(n as u64)),
+    }
+}
+
+/// `termsSummary`: "gültig 7 Tage · unbegrenzt nutzbar · vergibt 2 Rollen".
+fn summary(terms: &Terms) -> String {
     let expiry = match EXPIRY[terms.expiry].1 {
         None => servers::terms_valid_forever().to_owned(),
         Some(_) => servers::terms_valid_for(EXPIRY[terms.expiry].0()),
@@ -539,7 +815,7 @@ fn summary(terms: Terms) -> String {
         None => servers::terms_uses_unlimited_note().to_owned(),
         Some(n) => servers::terms_uses_limited(u64::from(n)),
     };
-    format!("{expiry} · {uses}")
+    format!("{expiry} · {uses}{}", roles_note(terms))
 }
 
 /// A link with `terms`; one that newer terms superseded while it was made
@@ -547,10 +823,11 @@ fn summary(terms: Terms) -> String {
 fn create_invite(app: &AppCtx, s: &InviteState, terms: Terms) -> Pending<Created> {
     let http = app.client.http().clone();
     let (hours, uses) = (EXPIRY[terms.expiry].1, USES[terms.uses].1);
+    let roles: Vec<Uuid> = terms.roles.iter().copied().collect();
     let (server, latest) = (s.server, s.latest.clone());
     let request = latest.fetch_add(1, Ordering::SeqCst) + 1;
     Pending::spawn(app.client, async move {
-        let result = http.create_invite(server, uses, hours).await;
+        let result = http.create_invite(server, uses, hours, &roles).await;
         if let Ok(invite) = &result
             && latest.load(Ordering::SeqCst) != request
         {
@@ -569,13 +846,17 @@ fn lifetime_hours(invite: &Invite) -> Option<i64> {
         .map(|at| ((at - invite.created_at).num_milliseconds() as f64 / 3_600_000.0).round() as i64)
 }
 
-/// The first of `own` (newest first) made with `terms`: the same lifetime
-/// and use limit (inviteTerms.ts `ownLink`).
-fn own_link(own: &[Invite], terms: Terms) -> Option<&Invite> {
+/// The first of `own` (newest first) made with `terms`: the same lifetime,
+/// use limit and roles (inviteTerms.ts `ownLink`). A link with roles never
+/// passes for one without.
+fn own_link<'a>(own: &'a [Invite], terms: &Terms) -> Option<&'a Invite> {
     let hours = EXPIRY[terms.expiry].1.map(i64::from);
     let uses = USES[terms.uses].1.map(i64::from);
-    own.iter()
-        .find(|invite| lifetime_hours(invite) == hours && invite.max_uses.map(i64::from) == uses)
+    own.iter().find(|invite| {
+        lifetime_hours(invite) == hours
+            && invite.max_uses.map(i64::from) == uses
+            && invite.role_ids.iter().copied().collect::<BTreeSet<_>>() == terms.roles
+    })
 }
 
 /// Puts a link from `own` on screen; a link for other terms still on its
@@ -587,7 +868,7 @@ fn reuse(s: &mut InviteState, invite: Invite, terms: Terms) -> Option<String> {
         .invite
         .take()
         .and_then(|(old, _)| (s.made && !s.handed_out).then_some(old.code));
-    s.invite = Some((invite, terms));
+    s.invite = Some((invite, terms.clone()));
     s.terms = terms;
     s.made = false;
     s.handed_out = false;
@@ -602,7 +883,7 @@ fn want(app: &AppCtx, s: &mut InviteState, terms: Terms) -> Option<String> {
     let before = s
         .own
         .as_deref()
-        .and_then(|own| own_link(own, terms))
+        .and_then(|own| own_link(own, &terms))
         .cloned();
     match before {
         Some(invite) => reuse(s, invite, terms),
@@ -650,8 +931,9 @@ pub fn close_invite(client: &Client, s: &InviteState) {
 /// left of a link from before, the terms of one made here.
 fn link_line(s: &InviteState, now_ms: f64) -> String {
     match &s.invite {
-        Some((invite, _)) if !s.made => {
-            crate::screens::server_settings::invite_line(invite, now_ms)
+        Some((invite, terms)) if !s.made => {
+            let left = crate::screens::server_settings::invite_line(invite, now_ms);
+            format!("{left}{}", roles_note(terms))
         }
         _ => summary(shown_terms(s)),
     }
@@ -669,11 +951,11 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
                     revoke = Some(old.code);
                 }
                 s.status = Some((
-                    servers::invite_new_link(&summary(terms)),
+                    servers::invite_new_link(&summary(&terms)),
                     StatusTone::Neutral,
                 ));
             }
-            s.invite = Some((invite, terms));
+            s.invite = Some((invite, terms.clone()));
             s.terms = terms;
             s.made = true;
             s.handed_out = false;
@@ -682,7 +964,7 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
         }
         Err(e) => {
             if let Some((_, shown)) = &s.invite {
-                s.terms = *shown;
+                s.terms = shown.clone();
             }
             s.error = Some(rules::failure_message(
                 &rules::Failure::from_api(&e),
@@ -694,8 +976,8 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
 }
 
 /// The terms of the link shown (the chosen ones before there is one).
-fn shown_terms(s: &InviteState) -> Terms {
-    s.invite.as_ref().map_or(s.terms, |(_, terms)| *terms)
+fn shown_terms(s: &InviteState) -> &Terms {
+    s.invite.as_ref().map_or(&s.terms, |(_, terms)| terms)
 }
 
 /// Draws the invite dialog; `false` once it closes (then
@@ -721,7 +1003,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
         && s.invite.is_none()
         && s.creating.is_none()
         && s.error.is_none()
-        && let Some(code) = want(app, s, s.terms)
+        && let Some(code) = want(app, s, s.terms.clone())
     {
         app.client.revoke_invite(&code);
     }
@@ -764,32 +1046,12 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 + 34.0;
             let (row, _) = ui.allocate_exact_size(Vec2::new(row_w, 36.0), egui::Sense::hover());
             let field = Rect::from_min_size(row.min, Vec2::new(row_w - copy_w - 8.0, 36.0));
-            ui.painter().rect(
-                field,
-                corner(theme.radius.sm),
-                // `.ui-field[readonly]`.
-                c.surface,
-                Stroke::new(1.0, c.border_strong),
-                StrokeKind::Inside,
-            );
             let shown = if creating {
                 servers::invite_making()
             } else {
                 link.as_str()
             };
-            // `ui-monospace` 13px, cut with an ellipsis.
-            let mono = TextStyle::new(13.0, 400.0, 1.5);
-            let mut format = mono.format(c.text);
-            format.font_id = egui::FontId::new(13.0, crate::fonts::mono_family());
-            let mut job = egui::text::LayoutJob::single_section(shown.to_owned(), format);
-            job.wrap = egui::text::TextWrapping {
-                max_width: field.width() - 22.0,
-                max_rows: 1,
-                break_anywhere: true,
-                overflow_character: Some('…'),
-            };
-            let block = Block::new(ui, job, mono);
-            paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
+            link_box(ui, field, shown);
             let copy_rect = Rect::from_min_size(
                 pos2(field.right() + 8.0, row.top()),
                 Vec2::new(copy_w, 36.0),
@@ -827,6 +1089,16 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             if s.error.is_some() && s.invite.is_some() {
                 text::label(ui, servers::invite_replace_failed(), text::META, c.danger);
             }
+            // Where new members need approval (GEL-153).
+            let approval = app.client.with_state(|st| {
+                let server = st.server(s.server);
+                server.is_some_and(|server| server.join_approval == Some(true))
+            });
+            if approval && matches!(&s.invite, Some((invite, _)) if !invite.admits_directly) {
+                let note = servers::invite_leads_to_request();
+                let shown = text::label(ui, note, text::META, c.muted);
+                crate::widgets::announce(&shown, egui::Role::Label, note);
+            }
             // "Neuer Link": a new link with the chips' terms, whatever the
             // member made before.
             if s.invite.is_some()
@@ -838,9 +1110,9 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     )
                     .clicked()
             {
-                s.creating = Some(create_invite(app, s, s.terms));
+                s.creating = Some(create_invite(app, s, s.terms.clone()));
             }
-            // "Ablauf & Limit ändern".
+            // "Link-Optionen ändern".
             ui.add_space(4.0);
             let (r, _) =
                 ui.allocate_exact_size(Vec2::new(row_w, 1.0 + 12.0 + 32.0), egui::Sense::hover());
@@ -903,12 +1175,31 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                         }
                     });
                 }
-                if let Some((which, i)) = changed {
-                    if which == 0 {
-                        s.terms.expiry = i;
-                    } else {
-                        s.terms.uses = i;
+                let offered = invite_roles::offered(app, s.server);
+                let toggled = if offered.is_empty() {
+                    None
+                } else {
+                    ui.add_space(8.0);
+                    let given = &s.terms.roles;
+                    s.roles.show(ui, app, s.server, &offered, given)
+                };
+                if changed.is_some() || toggled.is_some() {
+                    match changed {
+                        Some((0, i)) => s.terms.expiry = i,
+                        Some((_, i)) => s.terms.uses = i,
+                        None => {}
                     }
+                    if let Some(role) = toggled
+                        && !s.terms.roles.remove(&role)
+                    {
+                        s.terms.roles.insert(role);
+                    }
+                    // Without a role that was deleted, or that the user may
+                    // no longer give, since it was checked: the server would
+                    // refuse the link.
+                    s.terms
+                        .roles
+                        .retain(|id| offered.iter().any(|role| role.id == *id));
                     match retarget(s) {
                         // The lookup's answer takes the terms chosen by then.
                         Retarget::Wait => {}
@@ -918,17 +1209,46 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                             s.creating = None;
                         }
                         Retarget::Want => {
-                            if let Some(code) = want(app, s, s.terms) {
+                            if let Some(code) = want(app, s, s.terms.clone()) {
                                 app.client.revoke_invite(&code);
                             }
                         }
                     }
                 }
             }
+            let shown = (!creating).then_some(link.as_str());
+            s.handed_out |= s.friends.show(ui, app, s.server, shown);
         },
         None,
     );
     !output.close_requested
+}
+
+/// A link in a read-only field (`.ui-field[readonly]`), cut with an
+/// ellipsis.
+pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    ui.painter().rect(
+        field,
+        corner(theme.radius.sm),
+        c.surface,
+        Stroke::new(1.0, c.border_strong),
+        StrokeKind::Inside,
+    );
+    // `ui-monospace` 13px.
+    let mono = TextStyle::new(13.0, 400.0, 1.5);
+    let mut format = mono.format(c.text);
+    format.font_id = egui::FontId::new(13.0, crate::fonts::mono_family());
+    let mut job = egui::text::LayoutJob::single_section(link.to_owned(), format);
+    job.wrap = egui::text::TextWrapping {
+        max_width: field.width() - 22.0,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let block = Block::new(ui, job, mono);
+    paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
 }
 
 /// `.ui-chip`: 32 tall, pill, accent border and selected fill when chosen.
@@ -1137,7 +1457,7 @@ fn channel_dialog(
                     detail
                         .categories
                         .iter()
-                        .map(|x| (Some(x.id), x.name.clone())),
+                        .map(|x| (Some(x.id), x.name().to_owned())),
                 );
                 select(
                     ui,
@@ -1233,12 +1553,21 @@ fn channel_dialog(
                             },
                             &detail,
                         );
+                        let stored = if *voice { name.to_owned() } else { slug(name) };
+                        let renamed = stored != *initial_name;
+                        let starter = detail
+                            .channels
+                            .iter()
+                            .any(|c| Some(c.id) == editing && c.starter_key.is_some());
                         match editing {
                             Some(channel) => app.client.update_channel(
                                 server,
                                 channel,
                                 ChannelPatch {
-                                    name: Some(name.to_owned()),
+                                    // The name shown for one a new server
+                                    // starts with is not the stored one.
+                                    name: (!starter || renamed).then(|| name.to_owned()),
+                                    starter_key: (starter && renamed).then(String::new),
                                     category_id: Some(
                                         category.map(|c| c.to_string()).unwrap_or_default(),
                                     ),
@@ -1422,8 +1751,14 @@ fn category_dialog(
                         );
                         match editing {
                             Some(id) => {
+                                let renamed = name != form.initial_name;
+                                let starter = detail
+                                    .categories
+                                    .iter()
+                                    .any(|c| c.id == id && c.starter_key.is_some());
                                 let patch = CategoryPatch {
-                                    name: (name != form.initial_name).then(|| name.to_owned()),
+                                    name: renamed.then(|| name.to_owned()),
+                                    starter_key: (starter && renamed).then(String::new),
                                     ..lists
                                 };
                                 let apply: Vec<Uuid> = if *form.apply {
@@ -1458,8 +1793,8 @@ fn category_dialog(
 /// a voice channel's name alone.
 fn channel_name(channel: &Channel) -> String {
     match channel.kind {
-        ChannelKind::Voice => channel.name.clone(),
-        _ => format!("#{}", channel.name),
+        ChannelKind::Voice => channel.name().to_owned(),
+        _ => format!("#{}", channel.name()),
     }
 }
 
@@ -1937,28 +2272,78 @@ mod tests {
     #[test]
     fn invites_parse_like_the_web() {
         let own = "http://127.0.0.1:5180/invite/x";
-        assert_eq!(parse_invite("abcdefghjkmn", own), Ok("abcdefghjkmn".into()));
-        assert_eq!(parse_invite("ABCDEFGHJKMN", own), Ok("abcdefghjkmn".into()));
+        let invite = Linked::Invite("abcdefghjkmn".into());
+        assert_eq!(parse_invite("abcdefghjkmn", own), Ok(invite.clone()));
+        assert_eq!(parse_invite("ABCDEFGHJKMN", own), Ok(invite.clone()));
         assert_eq!(
             parse_invite("/invite/abcdefghjkmn", own),
-            Ok("abcdefghjkmn".into())
+            Ok(invite.clone())
         );
         assert_eq!(
             parse_invite("http://127.0.0.1:5180/invite/abcdefghjkmn", own),
-            Ok("abcdefghjkmn".into())
+            Ok(invite.clone())
         );
         assert_eq!(
             parse_invite("https://example.org/invite/abcdefghjkmn", own),
-            Err("Dieser Link gehört zu einem anderen Gelabber-Server.")
+            Err(InviteError::Foreign(Some(ForeignInvite {
+                host: "example.org".into(),
+                url: "https://example.org/invite/abcdefghjkmn".into(),
+            })))
         );
+        for input in [
+            "/template/ABCDEFGHJKMN",
+            "http://127.0.0.1:5180/template/abcdefghjkmn/",
+        ] {
+            let template = Linked::Template("abcdefghjkmn".into());
+            assert_eq!(parse_invite(input, own), Ok(template), "{input}");
+        }
+        assert_eq!(parse_invite("  ", own), Err(InviteError::Empty));
+        for input in ["hallo", "/invite/%", "http://127.0.0.1:5180/s/abcdefghjkmn"] {
+            assert_eq!(parse_invite(input, own), Err(InviteError::Invalid));
+        }
+    }
+
+    /// Only scheme, host and code of a link to another instance are kept,
+    /// and only for `http(s)://<host>/invite/<code>` and
+    /// `…/template/<code>`.
+    #[test]
+    fn a_foreign_invite_says_where_it_leads() {
+        let own = "https://gelabber.example/invite/x";
+        let foreign = |input: &str| match parse_invite(input, own) {
+            Err(InviteError::Foreign(invite)) => invite,
+            other => panic!("{input}: {other:?}"),
+        };
         assert_eq!(
-            parse_invite("  ", own),
-            Err("Bitte einen Einladungslink oder Code eingeben.")
+            foreign("http://gelabber.example@other.example:8080/invite/ABCDEFGHJKMN/?next=x#y"),
+            Some(ForeignInvite {
+                host: "other.example:8080".into(),
+                url: "http://other.example:8080/invite/abcdefghjkmn".into(),
+            })
         );
+        let template = "https://other.example/template/abcdefghjkmn";
+        assert_eq!(foreign(template).unwrap().url, template);
+        // A Cyrillic "е": the name that looks alike shows as what it is.
+        let alike = foreign("https://gelabb\u{435}r.example/invite/abcdefghjkmn");
+        assert_eq!(alike.unwrap().host, "xn--gelabbr-dhg.example");
+        // Cut at the end, it would pass for this instance.
+        let long = format!("gelabber.example.{}.other.example", "a".repeat(30));
+        let url = format!("https://{long}/invite/abcdefghjkmn");
         assert_eq!(
-            parse_invite("hallo", own),
-            Err("Das sieht nicht wie ein Einladungslink aus.")
+            foreign(&url),
+            Some(ForeignInvite {
+                host: format!("…{}.other.example", "a".repeat(17)),
+                url,
+            })
         );
+        for input in [
+            "other.example/invite/abcdefghjkmn",
+            "https://other.example/invite/kurz",
+            "https://other.example/s/abcdefghjkmn",
+            "https://other.example/app/invite/abcdefghjkmn",
+            "https://other.example/",
+        ] {
+            assert_eq!(foreign(input), None, "{input}");
+        }
     }
 
     #[test]
@@ -1977,40 +2362,37 @@ mod tests {
         .expect("invite")
     }
 
+    /// Chips by index, no roles.
+    fn terms(expiry: usize, uses: usize) -> Terms {
+        Terms {
+            expiry,
+            uses,
+            ..Terms::default()
+        }
+    }
+
     /// InviteDialog: a failed change puts the chips back to the link shown,
     /// whose terms the summary and "Link kopieren" name.
     #[test]
     fn a_failed_terms_change_keeps_the_terms_of_the_link_shown() {
-        let mut s = InviteState {
-            server: Uuid::nil(),
-            name: "Wohnzimmer".into(),
-            terms: Terms::default(),
-            invite: Some((invite("aaaaaaaaaaaa"), Terms::default())),
-            creating: None,
-            latest: Default::default(),
-            error: None,
-            handed_out: false,
-            status: None,
-            terms_open: true,
-            own: Some(Vec::new()),
-            looking: None,
-            made: true,
-            opened_at: 0.0,
-        };
-        let hour = Terms { expiry: 0, uses: 0 };
-        s.terms = hour;
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        s.invite = Some((invite("aaaaaaaaaaaa"), Terms::default()));
+        s.own = Some(Vec::new());
+        s.made = true;
+        let hour = terms(0, 0);
+        s.terms = hour.clone();
         let failed = ApiError::network(gelabber_client::NetworkFault::Interrupted, "offline");
-        assert_eq!(settle(&mut s, hour, Err(failed)), None);
+        assert_eq!(settle(&mut s, hour.clone(), Err(failed)), None);
         assert_eq!(s.terms, Terms::default());
-        assert_eq!(shown_terms(&s), Terms::default());
+        assert_eq!(shown_terms(&s), &Terms::default());
         assert!(s.error.is_some());
         // The retry of the same chip works and replaces the unseen link.
-        s.terms = hour;
+        s.terms = hour.clone();
         assert_eq!(
-            settle(&mut s, hour, Ok(invite("bbbbbbbbbbbb"))),
+            settle(&mut s, hour.clone(), Ok(invite("bbbbbbbbbbbb"))),
             Some("aaaaaaaaaaaa".into())
         );
-        assert_eq!(shown_terms(&s), hour);
+        assert_eq!(shown_terms(&s), &hour);
         assert!(s.error.is_none());
         // A copied link stays valid.
         s.handed_out = true;
@@ -2024,9 +2406,9 @@ mod tests {
     /// and chips set back to the link on screen keep it.
     #[test]
     fn a_terms_change_waits_for_the_own_links_and_keeps_a_link_that_fits() {
-        let hour = Terms { expiry: 0, uses: 0 };
+        let hour = terms(0, 0);
         let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
-        s.terms = hour;
+        s.terms = hour.clone();
         assert_eq!(retarget(&s), Retarget::Wait);
         s.own = Some(Vec::new());
         assert_eq!(retarget(&s), Retarget::Want);
@@ -2089,7 +2471,7 @@ mod tests {
         let served_now = || served.load(Ordering::SeqCst);
         wait_for(&mut harness, "the first link", |_| served_now() == 1);
         harness.run_steps(3);
-        click(&mut harness, "Ablauf & Limit ändern");
+        click(&mut harness, "Link-Optionen ändern");
         crate::app::testkit::wait_for_label(&mut harness, "1 Stunde");
         click(&mut harness, "1 Stunde");
         wait_for(&mut harness, "the held request", |_| posts() == 2);
@@ -2152,12 +2534,25 @@ mod tests {
             None,
         );
         let own = [day, week_new.clone(), week];
-        assert_eq!(own_link(&own, Terms::default()), Some(&week_new));
+        assert_eq!(own_link(&own, &Terms::default()), Some(&week_new));
+        // GEL-127: a link with roles is not the ordinary one, nor one with
+        // other roles.
+        let [one, two] = [1, 2].map(Uuid::from_u128);
+        let giving = |roles: &[Uuid]| Terms {
+            roles: roles.iter().copied().collect(),
+            ..Terms::default()
+        };
+        let mut both = week_new.clone();
+        both.role_ids = vec![two, one];
+        let both = [both];
+        assert_eq!(own_link(&both, &giving(&[])), None);
+        assert_eq!(own_link(&both, &giving(&[one])), None);
+        assert_eq!(own_link(&both, &giving(&[one, two])), Some(&both[0]));
         let limited = own.map(|mut i| {
             i.max_uses = Some(5);
             i
         });
-        assert_eq!(own_link(&limited, Terms::default()), None);
+        assert_eq!(own_link(&limited, &Terms::default()), None);
     }
 
     #[test]
@@ -2323,8 +2718,8 @@ mod tests {
         s.own = Some(Vec::new());
         s.invite = Some((invite("vonvorher222"), Terms::default()));
         s.made = false;
-        let hour = Terms { expiry: 0, uses: 3 };
-        s.terms = hour;
+        let hour = terms(0, 3);
+        s.terms = hour.clone();
         assert_eq!(settle(&mut s, hour, Ok(invite("einestunde22"))), None);
         assert!(s.made);
     }
@@ -2346,6 +2741,12 @@ mod tests {
         s.invite = Some((reused, Terms::default()));
         s.made = false;
         assert_eq!(link_line(&s, now_ms), "3/∞ benutzt · läuft in 6 Tagen ab");
+        let given = &mut s.invite.as_mut().expect("the link").1.roles;
+        given.insert(Uuid::from_u128(1));
+        assert_eq!(
+            link_line(&s, now_ms),
+            "3/∞ benutzt · läuft in 6 Tagen ab · vergibt 1 Rolle"
+        );
         s.invite = Some((invite("siebentage22"), Terms::default()));
         s.made = true;
         assert_eq!(link_line(&s, now_ms), "gültig 7 Tage · unbegrenzt nutzbar");
@@ -2588,13 +2989,10 @@ mod tests {
     #[test]
     fn invite_summaries() {
         assert_eq!(
-            summary(Terms::default()),
+            summary(&Terms::default()),
             "gültig 7 Tage · unbegrenzt nutzbar"
         );
-        assert_eq!(
-            summary(Terms { expiry: 3, uses: 0 }),
-            "unbegrenzt gültig · 1-mal nutzbar"
-        );
+        assert_eq!(summary(&terms(3, 0)), "unbegrenzt gültig · 1-mal nutzbar");
     }
 
     /// "Zugriff" (ChannelAccessField, channelRequest): the field reads the

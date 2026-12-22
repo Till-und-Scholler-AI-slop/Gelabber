@@ -35,7 +35,6 @@ export type ProfileChange = {
   status_emoji: string | null;
   accent_color: string | null;
   avatar_decoration: AvatarDecoration | null;
-  /** Absent from a v0.28 server: none (remove in v0.30). */
   name_font: NameFont | null;
   name_color: PaletteColor | null;
   /** The server tag they wear (GEL-98). */

@@ -254,6 +254,22 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     {
         return detach(&state, conn, user.id).await;
     }
+    // How many requests to join wait where the account answers them
+    // (GEL-146). Read once the socket is attached: a later change waits in
+    // the queue as `jq`.
+    match crate::directory::requests::open_counts(&state.gateway_db, user.id).await {
+        Ok(counts) => {
+            for (s, n) in counts {
+                if send(&mut sink, ServerFrame::JoinRequests { s, n, w: None })
+                    .await
+                    .is_err()
+                {
+                    return detach(&state, conn, user.id).await;
+                }
+            }
+        }
+        Err(err) => warn!(error = err.code(), "join request counts not sent"),
+    }
 
     loop {
         tokio::select! {

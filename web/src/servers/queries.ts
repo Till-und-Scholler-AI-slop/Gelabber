@@ -29,6 +29,7 @@ import {
 import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { formatUntil } from "../i18n/format.ts";
+import { useCurrentLocale } from "../i18n/locale.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { PublicProfile } from "../auth/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
@@ -37,7 +38,7 @@ import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
-import { slugifyChannelName } from "./rules.ts";
+import { storedName } from "./rules.ts";
 import type {
   AuditFilter,
   Ban,
@@ -51,6 +52,7 @@ import type {
   InvitePreview,
   JoinsPause,
   Member,
+  OwnTemplate,
   Permission,
   RoleMembersChange,
   Server,
@@ -94,6 +96,10 @@ export const serverKeys = {
   /** Every filter of a server's audit log; the filter follows. */
   audit: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "audit", id] as const,
+  template: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "template", id] as const,
+  invitePreviews: (userId: string, generation: number) =>
+    ["user", userId, generation, "invite"] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -402,6 +408,8 @@ function toListItem(detail: ServerDetail): Server {
     name,
     owner_id,
     icon_url,
+    banner_url,
+    description,
     created_at,
     role,
     permissions,
@@ -413,12 +421,17 @@ function toListItem(detail: ServerDetail): Server {
     default_notify_level,
     afk_channel_id,
     afk_timeout_s,
+    system_channel_id,
+    role_choice,
+    needs_rules,
   } = detail;
   return {
     id,
     name,
     owner_id,
     icon_url,
+    banner_url,
+    description,
     created_at,
     role,
     permissions,
@@ -430,6 +443,9 @@ function toListItem(detail: ServerDetail): Server {
     default_notify_level,
     afk_channel_id,
     afk_timeout_s,
+    system_channel_id,
+    role_choice,
+    needs_rules,
   };
 }
 
@@ -458,12 +474,13 @@ function patchDetail(
   );
 }
 
-/** Applies a `Server` (list shape) onto both the list row and the detail. */
-function mergeServer(
+/** Applies a `Server` (list shape), or what changed of one, onto both the
+ * list row and the detail. */
+export function mergeServer(
   client: QueryClient,
   userId: string,
   generation: number,
-  server: Server,
+  server: Partial<Server> & Pick<Server, "id">,
 ): void {
   patchList(client, userId, generation, (servers) =>
     servers.map((s) => (s.id === server.id ? { ...s, ...server } : s)),
@@ -657,11 +674,36 @@ const targetGone = (error: unknown) =>
 // ---------------------------------------------------------------------------
 // Servers
 
+/** The picture chosen with a server that was just created (GEL-115): the
+ * server stays when it fails. */
+async function addPicture(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+  picture: Blob,
+): Promise<void> {
+  try {
+    const server = await remote.uploadServerIcon(serverId, picture);
+    if (stampHolds(stamp))
+      mergeServer(client, stamp.userId, stamp.generation, server);
+  } catch (error) {
+    if (stampHolds(stamp))
+      notifyError(error, translate(servers, "error.pictureNotSaved"));
+  }
+}
+
 export function createServerOptions(client: QueryClient) {
   return mutationOptions({
-    mutationFn: (name: string) => remote.createServer(name.trim()),
+    mutationFn: ({
+      name,
+      template,
+    }: {
+      name: string;
+      template: string;
+      picture?: Blob | null;
+    }) => remote.createServer(name.trim(), template),
     onMutate: () => takeStamp(),
-    onSuccess: (detail, _name, stamp) => {
+    onSuccess: (detail, { picture }, stamp) => {
       if (!stampHolds(stamp)) return;
       const userId = stamp.userId;
       const generation = stamp.generation;
@@ -679,10 +721,11 @@ export function createServerOptions(client: QueryClient) {
           toListItem(detail),
         ]);
       }
+      if (picture) void addPicture(client, stamp, detail.id, picture);
     },
     // The server may exist although its answer was rejected: show the list
     // as it is, so a second click does not create a second one.
-    onError: (error, _name, stamp) => {
+    onError: (error, _server, stamp) => {
       if (stampHolds(stamp) && isMalformedAnswer(error))
         void client.invalidateQueries({
           queryKey: serverKeys.list(stamp.userId, stamp.generation),
@@ -694,6 +737,65 @@ export function createServerOptions(client: QueryClient) {
 export function useCreateServer() {
   const client = useQueryClient();
   return useMutation(createServerOptions(client));
+}
+
+/** The layouts a new server can start with (GEL-142). Their names come in
+ * the account's language. */
+export function useStarterLayouts(enabled: boolean) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  const locale = useCurrentLocale();
+  return useQuery({
+    queryKey: ["user", userId, generation, "starterLayouts", locale],
+    queryFn: ({ signal }) => remote.listStarterLayouts(signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: STALE_MS,
+  });
+}
+
+export function useTemplatePreview(code: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: ["user", userId, generation, "template", code],
+    queryFn: ({ signal }) => remote.previewTemplate(code, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    retry: false,
+  });
+}
+
+export function useServerTemplate(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.template(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.getTemplate(serverId, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+/** Makes the server's template link, syncs it or, with `delete`, ends it. */
+export function useChangeTemplate(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (change: "create" | "sync" | "delete") => {
+      if (change === "create") return remote.createTemplate(serverId);
+      if (change === "sync") return remote.syncTemplate(serverId);
+      await remote.deleteTemplate(serverId);
+      return null;
+    },
+    onMutate: () => takeStamp(),
+    onSuccess: (template, _change, stamp) => {
+      if (!stampHolds(stamp)) return;
+      client.setQueryData<OwnTemplate>(
+        serverKeys.template(stamp.userId, stamp.generation, serverId),
+        (current) => current && { ...current, template },
+      );
+    },
+  });
 }
 
 /** What a member without their own setting for a server gets (GEL-203),
@@ -754,12 +856,22 @@ export function useUpdateServer(serverId: string) {
       const apply = <T extends Server>(server: T): T => {
         const next = { ...server };
         if (patch.name !== undefined) next.name = patch.name.trim();
+        if (patch.description !== undefined)
+          next.description = patch.description.trim();
         if (patch.default_notify_level !== undefined)
           next.default_notify_level = patch.default_notify_level;
         if (patch.afk_channel_id !== undefined)
           next.afk_channel_id = patch.afk_channel_id || null;
         if (patch.afk_timeout_s !== undefined)
           next.afk_timeout_s = patch.afk_timeout_s;
+        if (patch.system_channel_id !== undefined)
+          next.system_channel_id = patch.system_channel_id || null;
+        if (patch.join_approval !== undefined)
+          next.join_approval = patch.join_approval;
+        if (patch.join_request_prompt !== undefined)
+          next.join_request_prompt = patch.join_request_prompt.trim() || null;
+        if (patch.join_message_required !== undefined)
+          next.join_message_required = patch.join_message_required;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")
@@ -770,7 +882,18 @@ export function useUpdateServer(serverId: string) {
       patchList(client, stamp.userId, stamp.generation, (servers) =>
         servers.map((s) => (s.id === serverId ? apply(s) : s)),
       );
-      patchDetail(client, stamp.userId, stamp.generation, serverId, apply);
+      patchDetail(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        (detail) => {
+          const next = apply(detail);
+          if (patch.rules_required !== undefined && next.rules)
+            next.rules = { ...next.rules, required: patch.rules_required };
+          return next;
+        },
+      );
       return { ...stamp, snap };
     },
     onError: (error, _patch, ctx) => {
@@ -794,19 +917,26 @@ export function useUpdateServer(serverId: string) {
   });
 }
 
+export type ServerPicturePart = "icon" | "banner";
+
+const PICTURE_CALLS = {
+  icon: { set: remote.uploadServerIcon, clear: remote.removeServerIcon },
+  banner: { set: remote.uploadServerBanner, clear: remote.removeServerBanner },
+};
+
 /**
- * Sets (`Blob`, rendered at `SERVER_ICON_TARGET`) or removes (`null`) the
- * server icon. Not optimistic: the new URL only exists once the server
- * stored the file.
+ * Sets (`Blob`, rendered at `SERVER_ICON_TARGET` or `BANNER_TARGET`) or
+ * removes (`null`) the server's icon or banner. Not optimistic: the new URL
+ * only exists once the server stored the file.
  */
-export function useServerIcon(serverId: string) {
+export function useServerPicture(serverId: string, part: ServerPicturePart) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (image: Blob | null) => {
       const stamp = takeStamp();
       const server = image
-        ? await remote.uploadServerIcon(serverId, image)
-        : await remote.removeServerIcon(serverId);
+        ? await PICTURE_CALLS[part].set(serverId, image)
+        : await PICTURE_CALLS[part].clear(serverId);
       return { server, stamp };
     },
     onSuccess: ({ server, stamp }) => {
@@ -1068,6 +1198,7 @@ function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
   return {
     ...c,
     name: patch.name?.trim() ?? c.name,
+    starter_key: patch.starter_key ?? c.starter_key,
     limited,
     role_ids,
     send_limited,
@@ -1149,7 +1280,9 @@ export function updateCategoryOptions(client: QueryClient, serverId: string) {
         patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
           ...detail,
           categories: detail.categories.map((c) =>
-            c.id === id && c.name === name ? { ...c, name: was.name } : c,
+            c.id === id && c.name === name
+              ? { ...c, name: was.name, starter_key: was.starter_key }
+              : c,
           ),
         }));
       if (
@@ -1252,10 +1385,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         id: tmp,
         server_id: serverId,
         category_id: input.category_id,
-        name:
-          input.kind === "text"
-            ? slugifyChannelName(input.name)
-            : input.name.trim(),
+        name: storedName(input.name, input.kind),
         kind: input.kind,
         created_at: now(),
         limited: false,
@@ -1311,9 +1441,8 @@ export function useCreateChannel(serverId: string) {
 /** A channel as the PATCH will leave it. */
 function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
   const next = { ...ch };
-  if (patch.name !== undefined)
-    next.name =
-      ch.kind === "text" ? slugifyChannelName(patch.name) : patch.name.trim();
+  if (patch.name !== undefined) next.name = storedName(patch.name, ch.kind);
+  if (patch.starter_key !== undefined) next.starter_key = patch.starter_key;
   if (patch.category_id !== undefined) next.category_id = patch.category_id;
   if (patch.user_limit !== undefined) next.user_limit = patch.user_limit;
   if (patch.audio_quality !== undefined)
@@ -1362,7 +1491,10 @@ function unpatchChannel(
 ): Channel {
   const ours = patchChannel(was, patch);
   const next = { ...ch };
-  if (patch.name !== undefined && ch.name === ours.name) next.name = was.name;
+  if (patch.name !== undefined && ch.name === ours.name) {
+    next.name = was.name;
+    next.starter_key = was.starter_key;
+  }
   if (patch.category_id !== undefined && ch.category_id === ours.category_id)
     next.category_id = was.category_id;
   if (patch.user_limit !== undefined && ch.user_limit === ours.user_limit)
@@ -1656,12 +1788,12 @@ export function applyServerLook(
   generation: number,
   serverId: string,
   memberId: string,
-  look: ServerLook,
+  look: Partial<ServerLook>,
 ): void {
   const differs = (member: Member) =>
     member.user_id === memberId &&
     (Object.keys(look) as (keyof ServerLook)[]).some(
-      (part) => (member[part] ?? null) !== (look[part] ?? null),
+      (part) => member[part] !== look[part],
     );
   patchDetail(client, ownerId, generation, serverId, (detail) =>
     detail.members.some(differs)
@@ -2046,6 +2178,17 @@ export function useInvitePreview(code: string) {
   });
 }
 
+/** What an invite link leads to while nobody is signed in (GEL-123). No
+ * account's data, so the key names none. */
+export function usePublicInvitePreview(code: string) {
+  return useQuery({
+    queryKey: ["public", "invite", code],
+    queryFn: ({ signal }) => remote.previewPublicInvite(code, signal),
+    staleTime: STALE_MS,
+    retry: false,
+  });
+}
+
 export function useJoinInvite() {
   const client = useQueryClient();
   return useMutation({
@@ -2060,11 +2203,18 @@ export function useJoinInvite() {
         (current) => (current ? { ...current, member: true } : current),
       );
     },
-    // Joined although the answer was rejected: the list shows it.
-    onError: (error, _code, stamp) => {
-      if (stampHolds(stamp) && isMalformedAnswer(error))
+    onError: (error, code, stamp) => {
+      if (!stampHolds(stamp)) return;
+      // Joined although the answer was rejected: the list shows it.
+      if (isMalformedAnswer(error))
         void client.invalidateQueries({
           queryKey: serverKeys.list(stamp.userId, stamp.generation),
+        });
+      // The link leads to a request by now (GEL-153): the preview says what
+      // to ask.
+      if (error instanceof ApiError && error.code === "join_request_required")
+        void client.invalidateQueries({
+          queryKey: serverKeys.invite(stamp.userId, stamp.generation, code),
         });
     },
   });
@@ -2288,6 +2438,8 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
               server_id: serverId,
               name: input.name.trim(),
               color: input.color,
+              color2: null,
+              icon: null,
               permissions: input.permissions ?? [],
               position:
                 Math.max(-1, ...detail.roles.map((role) => role.position)) + 1,
@@ -2426,6 +2578,12 @@ export function updateRoleOptions(
                   ...(patch.hoist !== undefined ? { hoist: patch.hoist } : {}),
                   ...(patch.mentionable !== undefined
                     ? { mentionable: patch.mentionable }
+                    : {}),
+                  ...(patch.self_assignable !== undefined
+                    ? { self_assignable: patch.self_assignable }
+                    : {}),
+                  ...(patch.description !== undefined
+                    ? { description: patch.description || null }
                     : {}),
                 }
               : role,
@@ -2670,6 +2828,144 @@ export function setRoleMembersOptions(
   });
 }
 
+/** The user takes or drops a role members choose themselves (GEL-163). A
+ * role write like the others, so it shares their burst. */
+export function chooseRoleOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const burst = roleBurst(client, userId, serverId);
+  return mutationOptions({
+    mutationKey: burst.mutationKey,
+    mutationFn: ({ roleId, chosen }: { roleId: string; chosen: boolean }) =>
+      remote.chooseRole(serverId, roleId, chosen),
+    onMutate: ({ roleId, chosen }) => {
+      const stamp = takeStamp();
+      if (!stamp) return;
+      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      patchRoles(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        withHolders(roleId, (member) =>
+          member.user_id === stamp.userId
+            ? chosen
+            : member.role_ids.includes(roleId),
+        ),
+      );
+      return { ...stamp, snap };
+    },
+    onError: (error, _choice, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.failed())
+        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      // The role is gone or not for members to choose any more.
+      if (
+        error instanceof ApiError &&
+        (error.code === "not_found" || error.code === "forbidden")
+      )
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.memberRolesNotSaved"));
+    },
+    onSuccess: (result, _choice, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.last())
+        patchRoles(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+          ...detail,
+          members: detail.members.map((member) =>
+            member.user_id === result.user_id
+              ? { ...member, role_ids: result.role_ids }
+              : member,
+          ),
+        }));
+    },
+    onSettled: (_data, _error, _choice, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleBurst(client, ctx, serverId, burst.settled());
+    },
+  });
+}
+
+/** Closes "Rollen wählen" after joining (GEL-163). A read that left before
+ * the server saved it would bring the step back: it is made again. */
+export function closeRoleChoiceOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
+    mutationFn: () => remote.closeRoleChoice(serverId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, _vars, ctx) => {
+      if (!stampHolds(ctx)) return;
+      patchList(client, ctx.userId, ctx.generation, (servers) =>
+        servers.map((s) =>
+          s.id === serverId ? { ...s, role_choice: false } : s,
+        ),
+      );
+      settleDeleted(client, ctx, serverId, (detail) => ({
+        ...detail,
+        role_choice: false,
+      }));
+    },
+  });
+}
+
+/** The user accepted the rules of a server, here or on another device
+ * (GEL-160). A read that left before would ask them again: it is made
+ * again. */
+export function rulesAccepted(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+): void {
+  patchList(client, stamp.userId, stamp.generation, (servers) =>
+    servers.map((s) => (s.id === serverId ? { ...s, needs_rules: false } : s)),
+  );
+  settleDeleted(client, stamp, serverId, (detail) => ({
+    ...detail,
+    needs_rules: false,
+  }));
+}
+
+/** Accepts the rules of the version the user read (GEL-160). */
+export function useAcceptRules(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (version: number) => remote.acceptRules(serverId, version),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, _version, ctx) => {
+      if (stampHolds(ctx)) rulesAccepted(client, ctx, serverId);
+    },
+    onError: (error, _version, ctx) => {
+      if (!stampHolds(ctx)) return;
+      // The owner asked everyone again since: the rules to read are others.
+      if (error instanceof ApiError && error.fields.version === "outdated")
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.rulesNotAccepted"));
+    },
+  });
+}
+
+/** Has every member but the owner accept the rules again (GEL-160). */
+export function useAskRulesAgain(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => remote.askRulesAgain(serverId),
+    onMutate: () => takeStamp(),
+    onSuccess: (rules, _vars, ctx) => {
+      if (!stampHolds(ctx)) return;
+      patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+        ...detail,
+        rules,
+      }));
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _vars, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.rulesNotAskedAgain"));
+    },
+  });
+}
+
 /** `ids` highest first: every role takes its index as its position, and
  * each member's roles follow the new order. */
 const inOrder =
@@ -2771,6 +3067,16 @@ export function useSetMemberRoles(serverId: string) {
 export function useSetRoleMembers(serverId: string) {
   const client = useQueryClient();
   return useMutation(setRoleMembersOptions(client, useUserId(), serverId));
+}
+
+export function useChooseRole(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(chooseRoleOptions(client, useUserId(), serverId));
+}
+
+export function useCloseRoleChoice(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(closeRoleChoiceOptions(client, serverId));
 }
 
 export function useReorderRoles(serverId: string) {

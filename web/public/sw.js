@@ -9,7 +9,7 @@ const OFFLINE_URL = "/offline.html";
 // Pages of the app itself. API, gateway/media traffic, attachment downloads
 // and static files never match.
 const APP_PAGE =
-  /^(?:\/(?:login|register|forgot-password|reset-password|verify-email|confirm-email|profile|sign-in\/(?:name|code)|passkey-sign-in|discover)\/?|\/(?:s|d|invite|friend|settings|operator|betrieb)(?:\/.*)?|\/)$/;
+  /^(?:\/(?:login|register|forgot-password|reset-password|verify-email|confirm-email|profile|sign-in\/(?:name|code)|passkey-sign-in|discover|join-requests)\/?|\/(?:s|d|invite|template|friend|settings|operator|betrieb)(?:\/.*)?|\/)$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -69,6 +69,10 @@ self.addEventListener("fetch", (event) => {
 // and `RING_FRAGMENT` in src/messages/notify.ts).
 const SERVER_CHANNEL = /^\/s\/[^/]+\/c\/[^/]+$/;
 const FRAGMENTS = ["#chat", "#ring"];
+// New join requests lead to their queue in the server's settings (GEL-146;
+// `JOIN_REQUESTS_FRAGMENT` in src/messages/notify.ts).
+const JOIN_REQUESTS =
+  /^\/s\/[^/]+\/settings#server-settings-beitrittsanfragen$/;
 // The one parameter it keeps: the message a reminder leads to (GEL-120).
 const CONVERSATION = /^\/(?:d\/[^/]+|s\/[^/]+\/c\/[^/]+)$/;
 const MESSAGE = /^[\w-]+$/;
@@ -82,7 +86,8 @@ function notificationTarget(data) {
           ? `?m=${message}`
           : "";
       const fragment =
-        FRAGMENTS.includes(url.hash) && SERVER_CHANNEL.test(url.pathname)
+        (FRAGMENTS.includes(url.hash) && SERVER_CHANNEL.test(url.pathname)) ||
+        JOIN_REQUESTS.test(url.pathname + url.hash)
           ? url.hash
           : "";
       return url.pathname + at + fragment;

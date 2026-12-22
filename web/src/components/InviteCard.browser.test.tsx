@@ -102,6 +102,35 @@ describe("an invite in a message", () => {
     expect(remote.previewInvite.mock.calls[0]?.[0]).toBe(CODE);
   });
 
+  it("leads to the request where new members need approval (GEL-153)", async () => {
+    for (const [request, label] of [
+      [null, "Beitritt anfragen"],
+      ["pending", "Angefragt"],
+      ["declined", "Nicht angenommen"],
+    ] as const) {
+      remote.navigate.mockReset();
+      remote.previewInvite.mockResolvedValue({
+        code: CODE,
+        server,
+        expires_at: null,
+        member: false,
+        approval: {
+          request_prompt: null,
+          message_required: false,
+          request,
+          retry_at: null,
+        },
+      });
+      const screen = await renderRow();
+      await userEvent.click(screen.getByRole("button", { name: label }));
+      expect(remote.navigate.mock.calls).toEqual([
+        [{ to: "/invite/$code", params: { code: CODE } }],
+      ]);
+      await screen.unmount();
+    }
+    expect(remote.joinInvite).not.toHaveBeenCalled();
+  });
+
   it("opens the server for a member", async () => {
     remote.previewInvite.mockResolvedValue({
       code: CODE,

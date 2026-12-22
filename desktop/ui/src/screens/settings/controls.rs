@@ -1225,6 +1225,14 @@ pub fn ask(ctx: &egui::Context, confirm: Confirm) {
     s.answered = None;
 }
 
+/// Takes back the question asked with `key`, open or answered.
+pub fn withdraw(ctx: &egui::Context, key: &str) {
+    let slot = confirm_slot(ctx);
+    let mut s = slot.lock();
+    s.open.take_if(|open| open.key == key);
+    s.answered.take_if(|answered| answered.key == key);
+}
+
 /// The answer to the question asked with `key`, once, when there is one.
 pub fn answer(ctx: &egui::Context, key: &str) -> Option<bool> {
     answer_moderation(ctx, key).map(|(yes, _)| yes)
@@ -1534,6 +1542,11 @@ impl ImageFlow {
     pub fn animated(mut self, animated: bool) -> Self {
         self.animated = animated;
         self
+    }
+
+    /// Its dialog is open: the crop, or the question about an animation.
+    pub fn shows_dialog(&self) -> bool {
+        matches!(self.step, Step::Animated(_) | Step::Cropping(_))
     }
 
     /// Applied, and the body is being rendered.

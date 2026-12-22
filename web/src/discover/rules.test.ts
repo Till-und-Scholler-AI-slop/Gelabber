@@ -7,8 +7,10 @@ import {
   validateDescription,
   validateLanguage,
   validateMessage,
+  validatePrompt,
   validateQuery,
   validateTag,
+  validateTopic,
 } from "./rules.ts";
 
 describe("directory rules", () => {
@@ -38,10 +40,22 @@ describe("directory rules", () => {
     expect(validateDescription("eins\nzwei", true)).toBe("invalid");
     expect(validateDescription("tab\there", false)).toBe("invalid");
     expect(validateDescription("c1\u0085", false)).toBe("invalid");
-    expect(validateMessage("")).toBeNull();
-    expect(validateMessage("Hallo!")).toBeNull();
-    expect(validateMessage("x".repeat(301))).toBe("too_long");
-    expect(validateMessage("a\nb")).toBe("invalid");
+    expect(validateMessage("", false)).toBeNull();
+    expect(validateMessage("Hallo!", false)).toBeNull();
+    expect(validateMessage("x".repeat(301), false)).toBe("too_long");
+    expect(validateMessage("a\nb", false)).toBe("invalid");
+  });
+
+  it("wants a message where the server requires one (GEL-150)", () => {
+    expect(validateMessage("   ", true)).toBe("required");
+    expect(validateMessage("Hallo!", true)).toBeNull();
+  });
+
+  it("keeps the question to one line of 200 characters (GEL-150)", () => {
+    expect(validatePrompt("")).toBeNull();
+    expect(validatePrompt("x".repeat(200))).toBeNull();
+    expect(validatePrompt("x".repeat(201))).toBe("too_long");
+    expect(validatePrompt("a\nb")).toBe("invalid");
   });
 
   it("takes searches of up to 100 characters", () => {
@@ -58,6 +72,13 @@ describe("directory rules", () => {
     expect(validateLanguage("fr", languages)).toBe("invalid");
     expect(validateLanguage(null, languages)).toBe("required");
     expect(validateLanguage("", languages)).toBe("required");
+  });
+
+  it("needs a topic from the list only while the server is listed", () => {
+    expect(validateTopic("music", true)).toBeNull();
+    expect(validateTopic("sports", true)).toBe("invalid");
+    expect(validateTopic("", true)).toBe("required");
+    expect(validateTopic("", false)).toBeNull();
   });
 
   it("knows the two join modes", () => {

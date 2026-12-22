@@ -16,9 +16,13 @@ pub mod dialogs;
 mod dm_index;
 mod dm_sidebar;
 mod edges;
+pub mod first_steps;
 pub mod friends;
 pub mod groups;
 mod home;
+mod invite_friends;
+mod invite_roles;
+mod join_steps;
 mod joins_pause;
 pub(crate) mod member_messages;
 mod members;
@@ -30,22 +34,37 @@ pub(crate) mod overview;
 pub(crate) mod person_menu;
 pub(crate) mod preview;
 mod rail;
+mod role_choice;
 pub(crate) mod row_menu;
+mod rules;
 pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_join;
+#[cfg(test)]
+mod tests_join_requests;
+#[cfg(test)]
 mod tests_narrow;
 #[cfg(test)]
+mod tests_new_server;
+#[cfg(test)]
+mod tests_role_choice;
+#[cfg(test)]
+mod tests_rules;
+#[cfg(test)]
 mod tests_server_tags;
+#[cfg(test)]
+mod tests_welcome;
 pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;
 pub mod username_prompt;
 pub mod version_notice;
 mod voice_crowd;
+pub mod welcome;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};
@@ -406,11 +425,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Route::Discover(search) => {
             if open {
                 let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
-                discover::sidebar(&mut side, app, &search);
+                discover::sidebar(&mut side, app, Some(&search));
             }
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
             discover::page(&mut main, app, &search);
+        }
+        // Beside the directory while there is one.
+        Route::OwnRequests => {
+            if open && discover::enabled(ui.ctx(), app) == Some(true) {
+                let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+                discover::sidebar(&mut side, app, None);
+            } else if open {
+                channel_sidebar::brand(ui, sidebar);
+            }
+            panel(ui, app);
+            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
+            discover::own::page(&mut main, app);
         }
         Route::Operator(page) => {
             if open {
@@ -476,6 +507,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     call_bar(ui, app, screen, Some(cols));
     preview::banner(ui.ctx(), app, &route);
     joins_pause::banner(ui.ctx(), app, &route);
+    rules::banner(ui.ctx(), app, &route);
+    join_steps::open(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
     overlays::show(ui, app);

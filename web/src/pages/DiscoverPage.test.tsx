@@ -12,8 +12,9 @@ const fixture = vi.hoisted(() => ({
     hasNextPage?: boolean;
     isPlaceholderData?: boolean;
   },
-  search: {} as { q?: string; lang?: string },
-  queries: [] as [string, string | undefined][],
+  search: {} as { q?: string; lang?: string; topic?: string },
+  pathname: "/discover",
+  queries: [] as [string, string | undefined, string | undefined][],
   enabled: [] as boolean[],
 }));
 
@@ -43,6 +44,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
     ),
     useNavigate: () => vi.fn(),
     useSearch: () => fixture.search,
+    useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
+      select({ location: { pathname: fixture.pathname } }),
   };
 });
 vi.mock("../components/UserPanel.tsx", () => ({
@@ -50,8 +53,13 @@ vi.mock("../components/UserPanel.tsx", () => ({
 }));
 vi.mock("../discover/queries.ts", () => ({
   useDirectoryStatus: () => ({ data: fixture.status }),
-  useListings: (q: string, language: string | undefined, enabled = true) => {
-    fixture.queries.push([q, language]);
+  useListings: (
+    q: string,
+    language: string | undefined,
+    topic: string | undefined,
+    enabled = true,
+  ) => {
+    fixture.queries.push([q, language, topic]);
     fixture.enabled.push(enabled);
     return { refetch: vi.fn(), fetchNextPage: vi.fn(), ...fixture.listings };
   },
@@ -69,14 +77,23 @@ const LANGUAGES = [
   { code: "es", name: "Español", listings: 0 },
 ];
 
+const TOPICS = [
+  { key: "gaming", listings: 1 },
+  { key: "music", listings: 3 },
+  { key: "other", listings: 0 },
+];
+
 const listing = (overrides: Partial<Listing> = {}): Listing => ({
   server_id: "filmclub",
   name: "Filmclub",
   icon_url: null,
   description: "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.",
   language: "de",
+  topic: "art",
   member_count: 48,
   join_mode: "open",
+  request_prompt: null,
+  message_required: false,
   member: false,
   request: null,
   retry_at: null,
@@ -87,9 +104,10 @@ const pages = (listings: Listing[], next_offset: number | null = null) => ({
 });
 
 beforeEach(() => {
-  fixture.status = { enabled: true, languages: LANGUAGES };
+  fixture.status = { enabled: true, languages: LANGUAGES, topics: TOPICS };
   fixture.listings = {};
   fixture.search = {};
+  fixture.pathname = "/discover";
   fixture.queries = [];
   fixture.enabled = [];
 });
@@ -117,18 +135,25 @@ describe("Entdecken", () => {
     expect(html).toContain(
       "Server, die ihre Inhaber ins Verzeichnis gestellt haben. Alle anderen bleiben unsichtbar.",
     );
-    expect(html).toContain('placeholder="Nach Name oder Thema suchen"');
+    expect(html).toContain('placeholder="Nach Name oder Beschreibung suchen"');
     expect(html).toContain('maxLength="100"');
   });
 
-  it("asks for the search and language in the address", () => {
+  it("asks for the search, language and topic in the address", () => {
     fixture.listings = { data: pages([]) };
-    renderToStaticMarkup(<DiscoverPage q="rust" lang="en" />);
-    expect(fixture.queries.at(-1)).toEqual(["rust", "en"]);
+    renderToStaticMarkup(<DiscoverPage q="rust" lang="en" topic="tech" />);
+    expect(fixture.queries.at(-1)).toEqual(["rust", "en", "tech"]);
     expect(renderToStaticMarkup(<DiscoverPage q="rust" />)).toContain(
       'value="rust"',
     );
-    expect(fixture.queries.at(-1)).toEqual(["rust", undefined]);
+    expect(fixture.queries.at(-1)).toEqual(["rust", undefined, undefined]);
+  });
+
+  it("links to one's own requests (GEL-150)", () => {
+    const html = renderToStaticMarkup(<DiscoverPage />);
+    expect(html).toMatch(
+      /<a data-to="\/join-requests"[^>]*>Deine Anfragen<\/a>/,
+    );
   });
 
   it("says when nothing was found", () => {
@@ -147,6 +172,7 @@ describe("Entdecken", () => {
             server_id: "rust",
             name: "Rust Study Hall",
             language: "en",
+            topic: "study",
             member_count: 1,
           }),
         ],
@@ -156,8 +182,8 @@ describe("Entdecken", () => {
     };
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html.match(/class="discover-row"/g)).toHaveLength(2);
-    expect(text(html)).toContain("Deutsch · 48 Mitglieder");
-    expect(text(html)).toContain("English · 1 Mitglied");
+    expect(text(html)).toContain("Deutsch · Kunst · 48 Mitglieder");
+    expect(text(html)).toContain("English · Lernen · 1 Mitglied");
     expect(text(html)).toContain("Mehr laden");
     fixture.listings.hasNextPage = false;
     expect(text(renderToStaticMarkup(<DiscoverPage />))).not.toContain(
@@ -262,7 +288,7 @@ describe("Entdecken", () => {
   });
 
   it("is not found once the directory was switched off", () => {
-    fixture.status = { enabled: false, languages: [] };
+    fixture.status = { enabled: false, languages: [], topics: [] };
     fixture.listings = { data: pages([listing()]) };
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html).not.toContain("Filmclub");
@@ -282,24 +308,25 @@ describe("Entdecken", () => {
     fixture.listings = { data: pages([listing({ join_mode: "request" })]) };
     const html = text(renderToStaticMarkup(<DiscoverPage />));
     expect(html).toContain("Discover");
-    expect(html).toContain("Deutsch · 48 members");
+    expect(html).toContain("Deutsch · Art · 48 members");
     expect(html).toContain("Request to join");
   });
 });
 
-describe("the language filter", () => {
-  const buttons = (html: string) =>
+describe("the filters", () => {
+  /** The buttons of the group under `heading`, or all of them. */
+  const buttons = (html: string, heading?: string) =>
     [
-      ...html.matchAll(
-        /<button[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)</g,
-      ),
+      ...(heading
+        ? html.slice(html.indexOf(`>${heading}</h2>`)).split("</ul>")[0]!
+        : html
+      ).matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)</g),
     ].map(([, pressed, label]) => [label, pressed === "true"]);
 
   it("lists All and every language with listings", () => {
     const html = renderToStaticMarkup(<DiscoverSidebar />);
     expect(html).toContain('<div class="sidebar-brand">Entdecken</div>');
-    expect(html).toContain(">Sprache</h2>");
-    expect(buttons(html)).toEqual([
+    expect(buttons(html, "Sprache")).toEqual([
       ["Alle", true],
       ["Deutsch", false],
       ["English", false],
@@ -309,11 +336,40 @@ describe("the language filter", () => {
 
   it("marks the language in the address", () => {
     fixture.search = { lang: "en" };
-    expect(buttons(renderToStaticMarkup(<DiscoverSidebar />))).toEqual([
+    const html = renderToStaticMarkup(<DiscoverSidebar />);
+    expect(buttons(html, "Sprache")).toEqual([
       ["Alle", false],
       ["Deutsch", false],
       ["English", true],
     ]);
+  });
+
+  it("lists the topics with listings and marks the one in the address (GEL-168)", () => {
+    expect(buttons(renderToStaticMarkup(<DiscoverSidebar />), "Thema")).toEqual(
+      [
+        ["Alle", true],
+        ["Gaming", false],
+        ["Musik", false],
+      ],
+    );
+    fixture.search = { lang: "en", topic: "music" };
+    setLocale("en", { persist: false });
+    const html = renderToStaticMarkup(<DiscoverSidebar />);
+    expect(buttons(html, "Topic")).toEqual([
+      ["All", false],
+      ["Gaming", false],
+      ["Music", true],
+    ]);
+    expect(buttons(html, "Language")).toContainEqual(["English", true]);
+  });
+
+  it("marks none beside one's own requests (GEL-150)", () => {
+    fixture.pathname = "/join-requests";
+    expect(
+      buttons(renderToStaticMarkup(<DiscoverSidebar />)).some(
+        ([, pressed]) => pressed,
+      ),
+    ).toBe(false);
   });
 });
 

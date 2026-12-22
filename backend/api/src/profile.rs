@@ -208,8 +208,9 @@ struct ProfileParams {
     server: Option<String>,
 }
 
-/// Visible to the person themselves, members of a shared server, DM peers
-/// and friends; anyone else gets the same `404` as for an unknown id.
+/// Visible to the person themselves, members of a shared server, DM peers,
+/// friends and whoever answers their request to join a server (GEL-146);
+/// anyone else gets the same `404` as for an unknown id.
 async fn profile_of(
     State(state): State<AppState>,
     CurrentUser(viewer): CurrentUser,

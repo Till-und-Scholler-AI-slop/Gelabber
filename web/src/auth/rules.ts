@@ -436,8 +436,11 @@ type FieldName =
   | "details"
   | "reason"
   | "description"
+  | "welcome_text"
+  | "rules_text"
   | "language"
   | "tag"
+  | "request_prompt"
   | "tag_emoji"
   | "note"
   | "expires_in_days"
@@ -496,7 +499,10 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   details: "fieldLabel.details",
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
+  welcome_text: "fieldLabel.welcomeText",
+  rules_text: "fieldLabel.rulesText",
   tag: "fieldLabel.tag",
+  request_prompt: "fieldLabel.question",
   tag_emoji: "fieldLabel.tagEmoji",
   language: "fieldLabel.language",
   note: "fieldLabel.note",
@@ -616,7 +622,9 @@ export function fieldMessage(
     case "too_many":
       return field === "blocked_name_words"
         ? translate(auth, "fieldError.tooManyWords")
-        : translate(auth, "fieldError.tooManyRoles");
+        : field === "template"
+          ? translate(auth, "fieldError.templateTooMany")
+          : translate(auth, "fieldError.tooManyRoles");
     case "wrong":
       // A device's code is wrong, expired or approved already (GEL-266).
       if (field === "device_code")
@@ -628,6 +636,8 @@ export function fieldMessage(
       return translate(auth, "fieldError.codeUsed");
     case "stale":
       return translate(auth, "fieldError.stale");
+    case "outdated":
+      return translate(auth, "fieldError.rulesOutdated");
     case "exclusive":
       return translate(auth, "fieldError.exclusive");
     case "unavailable":
@@ -674,6 +684,10 @@ export function fieldMessage(
       return translate(chat, "forward.refused");
     case "unchanged":
       return translate(auth, "fieldError.emailUnchanged");
+    case "self_assignable":
+      return translate(auth, "fieldError.roleSelfAssignable");
+    case "permissions":
+      return translate(auth, "fieldError.roleHasPermissions");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"
@@ -716,6 +730,8 @@ export function fieldMessage(
           return translate(auth, "fieldError.statusEmojiInvalid");
         case "status_until":
           return translate(auth, "fieldError.statusUntilInvalid");
+        case "template":
+          return translate(auth, "fieldError.templateInvalid");
         default:
           return labelled(field, "fieldError.invalid");
       }
@@ -747,6 +763,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.notFound");
     case "invite_invalid":
       return translate(auth, "error.inviteInvalid");
+    case "template_invalid":
+      return translate(auth, "error.templateInvalid");
     case "banned":
       return translate(auth, "error.banned");
     case "rate_limited":
@@ -864,6 +882,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.timedOut");
     case "waiting_period":
       return translate(auth, "error.waitingPeriod");
+    case "rules_not_accepted":
+      return holdSentence({ kind: "rules" });
     case "joins_paused":
       return translate(auth, "error.joinsPaused");
     case "dms_paused":
@@ -954,6 +974,7 @@ export function shownReference(
 /** Why a `forbidden` keeps someone out of a voice channel: `reason` in an
  * API error's body, `r` in the gateway's `err` frame. */
 export const CHANNEL_FULL = "channel_full";
+const RULES_NOT_ACCEPTED = "rules_not_accepted";
 
 /**
  * The copy of an API error, with what its body adds: a declined request to
@@ -961,8 +982,9 @@ export const CHANNEL_FULL = "channel_full";
  * friend request when (GEL-265), a username changed too often when it may
  * change again (GEL-269), a message over the server's mention limit
  * that limit (GEL-154), a timeout its end (GEL-113), a new member's
- * waiting period how long it still runs (GEL-157), a full voice channel
- * that it is (GEL-158); a server fault names its reference.
+ * waiting period how long it still runs (GEL-157), a voice channel that it
+ * is full (GEL-158) or that the rules come first (GEL-160); a server fault
+ * names its reference.
  */
 export function apiErrorMessage(
   error: ErrorCopy,
@@ -992,6 +1014,9 @@ export function apiErrorMessage(
   }
   if (error.code === "forbidden" && error.body?.reason === CHANNEL_FULL) {
     return translate(auth, "error.channelFull");
+  }
+  if (error.code === "forbidden" && error.body?.reason === RULES_NOT_ACCEPTED) {
+    return errorMessage("rules_not_accepted");
   }
   // "{Name} kann nicht hinzugefügt werden.", as the server says it (GEL-311).
   if (error.code === "group_member_refused" && error.message)

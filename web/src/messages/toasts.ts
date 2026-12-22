@@ -40,6 +40,10 @@ export type MessageToast = {
   /** A friend or message request, or the acceptance of one (GEL-242):
    * `preview` says it, and the popup offers to accept or view it. */
   request?: RequestNotice;
+  /** New requests to join `serverId` (GEL-146), or the decline of one's own
+   * (GEL-150): `preview` says it, and the popup leads to the queue or to
+   * one's own requests. */
+  joinRequests?: "queue" | "own";
   /** Reactions to one of the account's messages (GEL-231) or the reminder
    * of a saved one (GEL-120): `by` is whose picture it shows. Opening it
    * opens the conversation at the message. It neither stacks with nor

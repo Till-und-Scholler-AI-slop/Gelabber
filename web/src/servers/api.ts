@@ -4,12 +4,19 @@ import { api } from "../api/client.ts";
 import {
   isChannel,
   isMemberJoin,
+  isOwnTemplate,
+  isRules,
   isServer,
   isServerDetail,
+  isStarterLayout,
+  isTemplateLink,
+  isTemplatePreview,
   whole,
   wholeAuditPage,
   wholeRows,
 } from "../api/wire.ts";
+import { withStarterName, withStarterNames } from "./starterNames.ts";
+import type { RequestState } from "../discover/types.ts";
 import type {
   AccountAgeDays,
   ServerProfile,
@@ -24,8 +31,10 @@ import type {
   CreateRoleInput,
   Invite,
   InvitePreview,
+  PublicInvitePreview,
   JoinsPause,
   MemberRoles,
+  OwnTemplate,
   RoleMembers,
   RoleMembersChange,
   Server,
@@ -34,6 +43,7 @@ import type {
   ServerEmoji,
   ServerSafety,
   ServerSafetyInput,
+  TemplateLink,
   UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
@@ -45,9 +55,9 @@ import type {
 export const wholeServer = (value: unknown): Server =>
   whole(value, isServer, "server");
 const wholeDetail = (value: unknown): ServerDetail =>
-  whole(value, isServerDetail, "server detail");
+  withStarterNames(whole(value, isServerDetail, "server detail"));
 const wholeChannel = (value: unknown): Channel =>
-  whole(value, isChannel, "channel");
+  withStarterName(whole(value, isChannel, "channel"));
 
 export const listServers = (signal?: AbortSignal) =>
   api<unknown>("/servers", { signal }).then((rows) =>
@@ -57,10 +67,48 @@ export const listServers = (signal?: AbortSignal) =>
 export const getServer = (id: string, signal?: AbortSignal) =>
   api<unknown>(`/servers/${id}`, { signal }).then(wholeDetail);
 
-export const createServer = (name: string) =>
-  api<unknown>("/servers", { method: "POST", body: { name } }).then(
+/** `template` is a starter layout's id or a template link's code. */
+export const createServer = (name: string, template: string) =>
+  api<unknown>("/servers", { method: "POST", body: { name, template } }).then(
     wholeDetail,
   );
+
+/** The layouts a new server can start with, the empty one first. */
+export const listStarterLayouts = (signal?: AbortSignal) =>
+  api<unknown>("/templates", { signal }).then((rows) =>
+    wholeRows(rows, isStarterLayout, "starter layout"),
+  );
+
+/** What a template link holds (GEL-142). */
+export const previewTemplate = (code: string, signal?: AbortSignal) =>
+  api<unknown>(`/templates/${encodeURIComponent(code)}`, { signal }).then(
+    (value) => whole(value, isTemplatePreview, "template"),
+  );
+
+const wholeTemplateLink = (value: unknown): TemplateLink =>
+  whole(value, isTemplateLink, "template link");
+
+/** The owner's view of the server's template link; these four are theirs. */
+export const getTemplate = (
+  serverId: string,
+  signal?: AbortSignal,
+): Promise<OwnTemplate> =>
+  api<unknown>(`/servers/${serverId}/template`, { signal }).then((value) =>
+    whole(value, isOwnTemplate, "server template"),
+  );
+
+export const createTemplate = (serverId: string) =>
+  api<unknown>(`/servers/${serverId}/template`, { method: "POST" }).then(
+    wholeTemplateLink,
+  );
+
+export const syncTemplate = (serverId: string) =>
+  api<unknown>(`/servers/${serverId}/template`, { method: "PUT" }).then(
+    wholeTemplateLink,
+  );
+
+export const deleteTemplate = (serverId: string) =>
+  api<null>(`/servers/${serverId}/template`, { method: "DELETE" });
 
 export const updateServer = (id: string, patch: UpdateServerInput) =>
   api<unknown>(`/servers/${id}`, { method: "PATCH", body: patch }).then(
@@ -75,6 +123,15 @@ export const uploadServerIcon = (id: string, image: Blob) =>
 
 export const removeServerIcon = (id: string) =>
   api<unknown>(`/servers/${id}/icon`, { method: "DELETE" }).then(wholeServer);
+
+/** An image rendered at `BANNER_TARGET`; needs `manage_server`. */
+export const uploadServerBanner = (id: string, image: Blob) =>
+  api<unknown>(`/servers/${id}/banner`, { method: "PUT", body: image }).then(
+    wholeServer,
+  );
+
+export const removeServerBanner = (id: string) =>
+  api<unknown>(`/servers/${id}/banner`, { method: "DELETE" }).then(wholeServer);
 
 /** `image` as `prepareEmoji` made it; these three need `manage_server`. */
 export const addServerEmoji = (id: string, name: string, image: Blob) =>
@@ -105,7 +162,9 @@ export const createCategory = (serverId: string, input: CreateCategoryInput) =>
   });
 
 export const updateCategory = (id: string, patch: UpdateCategoryInput) =>
-  api<Category>(`/categories/${id}`, { method: "PATCH", body: patch });
+  api<Category>(`/categories/${id}`, { method: "PATCH", body: patch }).then(
+    withStarterName,
+  );
 
 /** Gives the listed channels of the category its two role lists (GEL-95). */
 export const applyCategoryAccess = (id: string, channelIds: string[]) =>
@@ -153,6 +212,9 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
     method: "PATCH",
     body: {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.starter_key !== undefined
+        ? { starter_key: patch.starter_key }
+        : {}),
       ...(patch.category_id !== undefined
         ? { category_id: patch.category_id ?? "" }
         : {}),
@@ -172,9 +234,10 @@ export const deleteChannel = (id: string) =>
 export const listInvites = (serverId: string, signal?: AbortSignal) =>
   api<Invite[]>(`/servers/${serverId}/invites`, { signal });
 
-/** The caller's own links that still work, newest first; any member. */
+/** The caller's own links that still work, newest first; any member. Those
+ * with roles (GEL-127) are among them only as this client asks for them. */
 export const listOwnInvites = (serverId: string, signal?: AbortSignal) =>
-  api<Invite[]>(`/servers/${serverId}/invites/mine`, { signal });
+  api<Invite[]>(`/servers/${serverId}/invites/mine?roles=true`, { signal });
 
 export const createInvite = (serverId: string, input: CreateInviteInput) =>
   api<Invite>(`/servers/${serverId}/invites`, { method: "POST", body: input });
@@ -184,6 +247,19 @@ export const revokeInvite = (code: string) =>
 
 export const previewInvite = (code: string, signal?: AbortSignal) =>
   api<InvitePreview>(`/invites/${encodeURIComponent(code)}`, { signal });
+
+/** The preview for someone without a session (GEL-123). */
+export const previewPublicInvite = (code: string, signal?: AbortSignal) =>
+  api<PublicInvitePreview>(`/invites/${encodeURIComponent(code)}/public`, {
+    signal,
+  });
+
+/** Asks to join through a link that leads to a request (GEL-153). */
+export const requestInvite = (code: string, message: string) =>
+  api<{ request: RequestState }>(
+    `/invites/${encodeURIComponent(code)}/request`,
+    { method: "POST", body: { message } },
+  );
 
 export const joinInvite = (code: string) =>
   api<unknown>(`/invites/${encodeURIComponent(code)}/join`, {
@@ -542,6 +618,34 @@ export const setRoleMembers = ({ roleId, add, remove }: RoleMembersChange) =>
     body: { add, remove },
   });
 
+/** Takes (`chosen`) or drops a role members choose themselves (GEL-163);
+ * the answer is the caller's roles after it. */
+export const chooseRole = (serverId: string, roleId: string, chosen: boolean) =>
+  api<MemberRoles>(`/servers/${serverId}/members/me/roles/${roleId}`, {
+    method: chosen ? "PUT" : "DELETE",
+  });
+
+/** "Rollen wählen" after joining is done or skipped, on every device
+ * (GEL-163). */
+export const closeRoleChoice = (serverId: string) =>
+  api<null>(`/servers/${serverId}/members/me/role-choice`, {
+    method: "DELETE",
+  });
+
+/** The caller accepts the rules of `version`, the one they read
+ * (GEL-160). */
+export const acceptRules = (serverId: string, version: number) =>
+  api<null>(`/servers/${serverId}/rules/accept`, {
+    method: "POST",
+    body: { version },
+  });
+
+/** Every member but the owner has to accept the rules again (GEL-160). */
+export const askRulesAgain = (serverId: string) =>
+  api<unknown>(`/servers/${serverId}/rules/ask-again`, {
+    method: "POST",
+  }).then((value) => whole(value, isRules, "rules"));
+
 /** The owner hands the server to another member (#519); the answer is the
  * server as the caller now sees it, as a member. */
 export const transferServer = (serverId: string, userId: string) =>
@@ -553,4 +657,8 @@ export const transferServer = (serverId: string, userId: string) =>
 /** The link people paste: same origin, web route `/invite/{code}`. */
 export function inviteUrl(code: string): string {
   return `${window.location.origin}/invite/${code}`;
+}
+
+export function templateUrl(code: string): string {
+  return `${window.location.origin}/template/${code}`;
 }

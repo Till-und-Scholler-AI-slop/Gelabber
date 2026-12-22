@@ -75,19 +75,21 @@ describe("router", () => {
     expect(html).not.toContain("kaputt");
   });
 
-  it("sends a signed-out invitee to registration and back", async () => {
+  it("opens an invite without a session (GEL-123)", async () => {
     useSession.setState({ status: "anonymous", user: null });
     const guard = router.routesById["/auth/invite/$code"].options.beforeLoad;
-    let thrown: unknown;
-    try {
-      await guard?.({ location: { href: "/invite/x" } } as never);
-    } catch (error) {
-      thrown = error;
-    }
-    expect(thrown).toBeInstanceOf(Response);
-    expect((thrown as { options: unknown }).options).toMatchObject({
-      to: "/register",
-      search: { redirect: "/invite/x" },
+    await expect(
+      guard?.({ location: { href: "/invite/x" } } as never),
+    ).resolves.toBeUndefined();
+  });
+
+  it("leads a template link through the sign-in and back (GEL-142)", async () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const guard = router.routesById["/auth/template/$code"].options.beforeLoad;
+    await expect(
+      guard?.({ location: { href: "/template/k7xm2pqrstuv" } } as never),
+    ).rejects.toMatchObject({
+      options: { to: "/login", search: { redirect: "/template/k7xm2pqrstuv" } },
     });
   });
 
@@ -238,6 +240,7 @@ describe("router", () => {
       "/auth/verify-email",
       "/auth/confirm-email",
       "/auth/invite/$code",
+      "/auth/template/$code",
       "/auth/sign-in/name",
       "/auth/sign-in/code",
       "/auth/passkey-sign-in",
@@ -541,6 +544,7 @@ describe("the directory route", () => {
     queryClient.setQueryData(directoryKeys.status("u1", scopeGeneration()), {
       enabled,
       languages: [],
+      topics: [],
     });
   async function guardDiscover() {
     try {
@@ -581,14 +585,27 @@ describe("the directory route", () => {
     expect(await guardDiscover()).toBeUndefined();
   });
 
-  it("keeps a search and a language code from the address", () => {
+  it("keeps a search, a language code and a topic from the address", () => {
     expect(validateDiscoverSearch({ q: "  rust ", lang: "en" })).toEqual({
       q: "rust",
       lang: "en",
     });
+    expect(validateDiscoverSearch({ lang: "de", topic: "music" })).toEqual({
+      lang: "de",
+      topic: "music",
+    });
     expect(validateDiscoverSearch({ q: 1984 })).toEqual({ q: "1984" });
     expect(validateDiscoverSearch({ q: "   ", lang: "english" })).toEqual({});
     expect(validateDiscoverSearch({ q: "x".repeat(150) }).q).toHaveLength(100);
+  });
+
+  // The router lays what a route keeps over the raw address, so a value that
+  // was only left out would still reach the page.
+  it("shows all for a topic or a language it does not know (GEL-168)", () => {
+    const match = router
+      .matchRoutes("/discover", { topic: "sports", lang: "english" })
+      .at(-1);
+    expect(match?.search).toEqual({});
   });
 });
 

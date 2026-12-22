@@ -9,6 +9,7 @@ import { ensureSession, useSession } from "./auth/session.ts";
 import { followAccountLocale } from "./i18n/account.ts";
 import { queryClient } from "./queryClient.ts";
 import { router } from "./routes.tsx";
+import { followStarterNames } from "./servers/starterNames.ts";
 import { ThemeController } from "./theme/ThemeController.tsx";
 import { InterfacePreferences } from "./interface/InterfacePreferences.tsx";
 import { trackInstallation } from "./pwa/install.ts";
@@ -29,6 +30,8 @@ startPwa({
 
 const stopLocale = followAccountLocale();
 if (import.meta.hot) import.meta.hot.dispose(stopLocale);
+const stopStarterNames = followStarterNames(queryClient);
+if (import.meta.hot) import.meta.hot.dispose(stopStarterNames);
 
 // Kick off the session bootstrap in parallel with the first render; the
 // route guards await the same promise instead of starting a second request.

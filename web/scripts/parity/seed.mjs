@@ -106,6 +106,8 @@ if (existing.some((s) => s.name === "Wohnzimmer")) {
 // Wohnzimmer: Lena's server, everyone joins.
 const home = await lena.call("POST", "/servers", { name: "Wohnzimmer" });
 const homeDetail = await lena.call("GET", `/servers/${home.id}`);
+// The scenes show the same history on every run: without a line per join.
+await lena.call("PATCH", `/servers/${home.id}`, { system_channel_id: "" });
 const general = homeDetail.channels.find((c) => c.kind === "text");
 const textCat = await lena.call("POST", `/servers/${home.id}/categories`, { name: "Plaudern" });
 // A new server comes with a "Sprachkanäle" category; Sofa and Kino join it
@@ -129,6 +131,7 @@ for (const p of [jonas, mira, tom, ada])
 
 // Spieleabend: Jonas' server, Lena and Tom join.
 const evening = await jonas.call("POST", "/servers", { name: "Spieleabend" });
+await jonas.call("PATCH", `/servers/${evening.id}`, { system_channel_id: "" });
 const eveningInvite = await jonas.call("POST", `/servers/${evening.id}/invites`, {});
 for (const p of [lena, tom])
   await p.call("POST", `/invites/${eveningInvite.code}/join`);
@@ -176,6 +179,34 @@ await lena.call("PUT", `/channels/${g}/read`, {});
 // them, so no other scene shows that server as unread.
 const eveningDetail = await jonas.call("GET", `/servers/${evening.id}`);
 const polls = eveningDetail.channels.find((c) => c.kind === "text").id;
+await jonas.call("PATCH", `/servers/${evening.id}`, {
+  welcome_text: [
+    "# Willkommen beim Spieleabend",
+    `Wir spielen **jeden Freitag ab 20 Uhr**. Was gespielt wird, stimmen wir in <#${polls}> ab.`,
+    "",
+    "## So läuft es",
+    "1. Bis Donnerstag abstimmen",
+    "2. Freitag *pünktlich* in den Sprachkanal kommen",
+    "3. Das Spiel vorher installieren und [die Regeln](https://example.org/regeln) lesen",
+    "",
+    "## Was wir spielen",
+    "- Koop-Spiele zu viert",
+    "- Brettspiele am virtuellen Tisch",
+    "- Quizrunden, wenn jemand Fragen vorbereitet",
+    "",
+    "## Damit es Spaß macht",
+    "- Sag ab, wenn du nicht kannst, sonst warten alle",
+    "- Erklär neuen Leuten die Regeln, bevor es losgeht",
+    "- Stell dein Mikrofon stumm, während du isst",
+    "",
+    "> Neu dabei? Sag einfach Hallo, Mitspieler findest du immer.",
+  ].join("\n"),
+  rules_text: [
+    "1. **Seid nett zueinander.** Kein Streit im Sprachkanal.",
+    "2. Keine Spoiler, höchstens ||so||.",
+    `3. Abgestimmt wird nur in <#${polls}>.`,
+  ].join("\n"),
+});
 const poll = (client, question, answers, multiple = false) =>
   client.call("POST", `/channels/${polls}/messages`, {
     poll: { question, answers, multiple, duration_hours: 168 },
@@ -294,20 +325,20 @@ if (!feedbackStatus.enabled) {
 // Wohnzimmer on request, with Kai's request waiting. Kai joins no server, so
 // the member lists and "Neue Nachricht" stay as they were, and owns none, so
 // deleting Kai's account asks only to confirm (settings-konto-delete).
-const listed = (client, server, description, language, joinMode) =>
+const listed = (client, server, description, language, topic, joinMode) =>
   client.call("PUT", `/servers/${server}/listing`, {
-    listed: true, description, language, join_mode: joinMode,
+    listed: true, description, language, topic, join_mode: joinMode,
   });
-for (const [owner, name, description, language, joinMode] of [
-  [ada, "Filmclub", "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.", "de", "open"],
-  [mira, "Rust Study Hall", "Pair programming and code review in voice, beginners welcome.", "en", "open"],
-  [tom, "Modellbau-Keller", "Bastelstreams und Fragen zu Farben, Kleber und Werkzeug.", "de", "request"],
+for (const [owner, name, description, language, topic, joinMode] of [
+  [ada, "Filmclub", "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.", "de", "art", "open"],
+  [mira, "Rust Study Hall", "Pair programming and code review in voice, beginners welcome.", "en", "study", "open"],
+  [tom, "Modellbau-Keller", "Bastelstreams und Fragen zu Farben, Kleber und Werkzeug.", "de", "other", "request"],
 ]) {
   const server = await owner.call("POST", "/servers", { name });
-  await listed(owner, server.id, description, language, joinMode);
+  await listed(owner, server.id, description, language, topic, joinMode);
 }
-await listed(jonas, evening.id, "Koop-Spiele und Brettspiel-Simulatoren, meist abends.", "de", "request");
-await listed(lena, home.id, "Gemütliche Abende mit Freunden.", "de", "request");
+await listed(jonas, evening.id, "Koop-Spiele und Brettspiel-Simulatoren, meist abends.", "de", "gaming", "request");
+await listed(lena, home.id, "Gemütliche Abende mit Freunden.", "de", "community", "request");
 await kai.call("POST", `/directory/listings/${home.id}/request`, {
   message: "Hallo, ich würde gern mitmachen.",
 });

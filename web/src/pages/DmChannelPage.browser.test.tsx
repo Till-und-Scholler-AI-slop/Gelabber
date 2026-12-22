@@ -58,6 +58,11 @@ const card = (
   deactivated: false,
   can_message: true,
   can_friend: true,
+  friends_since: null,
+  mutual_servers: { items: [], more: 0 },
+  mutual_friends: { items: [], more: 0 },
+  operator: false,
+  server_profile: null,
   ...extra,
 });
 

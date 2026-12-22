@@ -78,6 +78,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         voice_ms: None,
         has_gif: false,
         has_poll: false,
+        joined: false,
     });
     c.upsert(reply);
     let mut edit = message(1, 10, 3);
@@ -1955,6 +1956,7 @@ pub(super) fn workspace() -> State {
         voice_ms: None,
         has_gif: false,
         has_poll: false,
+        joined: false,
     });
     reply.author.id = id(3);
     history.upsert(reply);
@@ -2211,7 +2213,8 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
             "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
             "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
-            "can_message": true, "can_friend": true,
+            "can_message": true, "can_friend": true, "operator": false, "mutual_servers": {"items": [], "more": 0},
+            "mutual_friends": {"items": [], "more": 0},
         }))
         .unwrap()
     };
@@ -2673,7 +2676,7 @@ fn two_servers_state() -> State {
     evening.server.name = "Spieleabend".into();
     evening.channels.truncate(1);
     evening.channels[0].id = id(20);
-    evening.channels[0].name = "Garten".into();
+    evening.channels[0].stored_name = "Garten".into();
     s.servers.push(evening.server.clone());
     s.server_details.insert(id(2), evening);
     s.session = Session::Authenticated(Box::new(

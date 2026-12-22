@@ -125,6 +125,9 @@ export function Modal({
       data-state={state}
       inert={!open && mounted}
       onCancel={(event) => {
+        // A file field in it sends one that bubbles when its chooser is
+        // dismissed.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         event.stopPropagation();
         if (open) close();

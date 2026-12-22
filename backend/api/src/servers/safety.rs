@@ -10,7 +10,7 @@
 //! Raid protection (GEL-157): a new member may wait before writing,
 //! reacting and voice (`wait_minutes` after joining, and with
 //! `min_account_age_days` until their account is that old); the owner and
-//! holders of a custom role do not wait. The SQL function
+//! holders of a custom role that members cannot pick do not wait. The SQL function
 //! `server_member_waiting_until` decides who waits; `Membership` carries
 //! its answer. Moderators may also pause joins ([`JoinsPause`],
 //! `/api/servers/{id}/joins-pause`): invites, the directory and requests to

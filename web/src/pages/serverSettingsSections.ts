@@ -8,10 +8,12 @@ import type { Member, Server, ServerDetail } from "../servers/types.ts";
 
 export type SectionId =
   | "allgemein"
+  | "regeln"
   | "emojis"
   | "rollen"
   | "einladungen"
   | "sicherheit"
+  | "vorlagen"
   | "mitglieder"
   | "sperren"
   | "protokoll"
@@ -21,27 +23,31 @@ export type SectionId =
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
- * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
+ * server, its rules (Regeln, GEL-160; not on a v0.29 server, remove in
+ * v0.31) and its spam limits (Sicherheit, GEL-154); `moderate_members`
  * kicks, bans and so sees the ban list; either reads the audit log
  * (Protokoll, GEL-140); everyone sees the server's own emoji (GEL-349) and
- * the members, and can leave.
+ * the members, and can leave. The template link (Vorlagen, GEL-142) is the
+ * owner's alone.
  * The owner (the listing) and `moderate_members` (the join requests) see
- * Verzeichnis, after Einladungen, once the instance answered whether it runs
- * a directory: switched off, the section only says so (GEL-219). `directory`
- * is that answer, `undefined` while unknown or after a failed check. Flag
- * moderators (`moderate_members` or `manage_messages`) see the flagged
- * messages after it (GEL-136).
+ * Verzeichnis, after Vorlagen, once the instance answered whether it runs a
+ * directory: switched off, the section says so (GEL-219) and keeps the
+ * requests. `directory` is that answer, `undefined` while unknown or after a
+ * failed check. Flag moderators (`moderate_members` or `manage_messages`) see
+ * the flagged messages after it (GEL-136).
  */
 export function serverSettingsSections(
-  server: Pick<ServerDetail, "role" | "permissions">,
+  server: Pick<ServerDetail, "role" | "permissions" | "rules">,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
     ...(manage ? (["allgemein"] as const) : []),
+    ...(manage && server.rules !== undefined ? (["regeln"] as const) : []),
     "emojis",
     ...(manage ? (["rollen", "einladungen", "sicherheit"] as const) : []),
+    ...(server.role === "owner" ? (["vorlagen"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
     "mitglieder",
@@ -60,9 +66,18 @@ export function dangerRows(server: Pick<Server, "role">): DangerRow[] {
   return server.role === "owner" ? ["transfer", "delete"] : ["leave"];
 }
 
-/** Who the server can be handed to: every member but the owner. */
+/** Whether the server can be handed to `member`: not to its owner, nor to a
+ * deactivated account, which the API refuses. */
+export function canReceive(
+  server: Pick<ServerDetail, "owner_id">,
+  member: Pick<Member, "user_id" | "deactivated">,
+): boolean {
+  return member.user_id !== server.owner_id && !member.deactivated;
+}
+
+/** Who the server can be handed to. */
 export function transferCandidates(
   server: Pick<ServerDetail, "owner_id" | "members">,
 ): Member[] {
-  return server.members.filter((member) => member.user_id !== server.owner_id);
+  return server.members.filter((member) => canReceive(server, member));
 }

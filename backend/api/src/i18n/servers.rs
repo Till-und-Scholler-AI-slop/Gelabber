@@ -1,36 +1,53 @@
-//! A new server's first categories and channels, in its creator's language.
-//! After creation they are ordinary data: renaming is up to the server, and
-//! nobody else's language changes them. Also the mail about a server an
-//! operator handed to another member.
+//! The channels and categories a new server starts with, named in each
+//! reader's language until someone renames them (GEL-115). Also the mail about
+//! a server an operator handed to another member.
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::Locale;
 
-/// Names for `servers::create_server`: a text category with its first
-/// channel and a voice category with its first room.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DefaultChannels {
-    pub text_category: &'static str,
-    pub text_channel: &'static str,
-    pub voice_category: &'static str,
-    pub voice_channel: &'static str,
+/// What a new server starts with (`servers::create_server`). The row keeps
+/// the name in its creator's language and the key (`starter_key`, migration
+/// 0133); a push names it in its recipient's language and the clients in
+/// their reader's (`web/src/servers/starterNames.ts`,
+/// `desktop/i18n/src/servers.rs`). A rename clears the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Starter {
+    TextChannels,
+    General,
+    VoiceChannels,
+    LivingRoom,
 }
 
-pub fn default_channels(locale: Locale) -> DefaultChannels {
-    match locale {
-        Locale::De => DefaultChannels {
-            text_category: "Textkanäle",
-            text_channel: "allgemein",
-            voice_category: "Sprachkanäle",
-            voice_channel: "Wohnzimmer",
-        },
-        Locale::En => DefaultChannels {
-            text_category: "Text channels",
-            text_channel: "general",
-            voice_category: "Voice channels",
-            voice_channel: "Living room",
-        },
+impl Starter {
+    pub fn name(self, locale: Locale) -> &'static str {
+        match (self, locale) {
+            (Self::TextChannels, Locale::De) => "Textkanäle",
+            (Self::TextChannels, Locale::En) => "Text channels",
+            (Self::General, Locale::De) => "allgemein",
+            (Self::General, Locale::En) => "general",
+            (Self::VoiceChannels, Locale::De) => "Sprachkanäle",
+            (Self::VoiceChannels, Locale::En) => "Voice channels",
+            (Self::LivingRoom, Locale::De) => "Wohnzimmer",
+            (Self::LivingRoom, Locale::En) => "Living room",
+        }
+    }
+}
+
+/// A channel's name as a push says it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ChannelName {
+    pub name: String,
+    pub starter_key: Option<Starter>,
+}
+
+impl ChannelName {
+    pub fn shown(&self, locale: Locale) -> &str {
+        self.starter_key
+            .map_or(self.name.as_str(), |starter| starter.name(locale))
     }
 }
 

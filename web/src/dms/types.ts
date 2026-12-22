@@ -15,8 +15,6 @@ export type DmPeer = {
   status_text?: string;
   /** The emoji before it (GEL-111), absent or `null` alike. */
   status_emoji?: string | null;
-  // The avatar's frame (GEL-335) is absent from a v0.28 server
-  // (remove in v0.30).
 } & PersonNameStyle &
   AvatarFrameFields;
 

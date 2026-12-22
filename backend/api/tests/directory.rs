@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
+use gelabber_api::directory::requests;
+use gelabber_api::operator::measure;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -17,13 +19,13 @@ use common::ws::{self, Ws, until};
 
 const PASSWORD: &str = "correct horse";
 
-fn directory_state(pool: PgPool) -> AppState {
+pub fn directory_state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
 }
 
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
+pub async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
     let res = client.register(email, PASSWORD, name).await;
@@ -31,7 +33,7 @@ async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     client
 }
 
-async fn create_server(client: &mut Client, name: &str) -> Uuid {
+pub async fn create_server(client: &mut Client, name: &str) -> Uuid {
     let res = client
         .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
         .await;
@@ -55,7 +57,7 @@ async fn invite_and_join(owner: &mut Client, member: &mut Client, server: Uuid) 
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(
             Method::PUT,
@@ -65,9 +67,15 @@ async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::
         .await
 }
 
-async fn get_listing(client: &mut Client, server: Uuid) -> common::Response {
+pub async fn get_listing(client: &mut Client, server: Uuid) -> common::Response {
     client
         .send(Method::GET, &format!("/api/servers/{server}/listing"), None)
+        .await
+}
+
+pub async fn patch(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+    client
+        .send(Method::PATCH, &format!("/api/servers/{server}"), Some(body))
         .await
 }
 
@@ -79,6 +87,7 @@ async fn list(client: &mut Client, server: Uuid, language: &str, description: &s
             "listed": true,
             "description": description,
             "language": language,
+            "topic": "other",
             "join_mode": "open",
         }),
     )
@@ -121,7 +130,10 @@ async fn while_off_the_status_says_so_and_the_form_is_not_found(pool: PgPool) {
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
     let res = ada.send(Method::GET, "/api/directory", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "enabled": false, "languages": [] }));
+    assert_eq!(
+        res.body,
+        json!({ "enabled": false, "languages": [], "topics": [] })
+    );
 
     let server = create_server(&mut ada, "Filmclub").await;
     let res = get_listing(&mut ada, server).await;
@@ -176,9 +188,12 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "listed": false,
             "description": "",
             "language": null,
+            "topic": null,
             "join_mode": "request",
             "tag": null,
             "tag_emoji": null,
+            "request_prompt": null,
+            "message_required": false,
             "delisted": false,
             "listed_at": null,
             "delisting": null,
@@ -234,8 +249,11 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "language",
             "listed",
             "listed_at",
+            "message_required",
+            "request_prompt",
             "tag",
-            "tag_emoji"
+            "tag_emoji",
+            "topic"
         ]
     );
 
@@ -267,6 +285,59 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(rows, 1);
+}
+
+/// GEL-130: the server has one description, whoever changes it where.
+#[sqlx::test]
+async fn the_form_and_the_server_share_one_description(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut bob, server).await;
+    let detail = format!("/api/servers/{server}");
+
+    let res = patch(&mut bob, server, json!({ "description": "Meins" })).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    // Unlisted servers have one too, and may drop it.
+    for (sent, kept) in [("  Wir schauen Filme. ", "Wir schauen Filme."), ("", "")] {
+        let res = patch(&mut ada, server, json!({ "description": sent })).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["description"], kept);
+        assert_eq!(
+            get_listing(&mut ada, server).await.body["description"],
+            kept
+        );
+    }
+    for (sent, code) in [("x".repeat(301), "too_long"), ("a\nb".into(), "invalid")] {
+        let res = patch(&mut ada, server, json!({ "description": sent })).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["description"], code);
+    }
+
+    // The form writes the server's.
+    list(&mut ada, server, "de", "Jeden Freitag ein Film.").await;
+    let res = bob.send(Method::GET, &detail, None).await;
+    assert_eq!(res.body["description"], "Jeden Freitag ein Film.");
+    // The server's settings write the form's and the directory's.
+    let res = patch(&mut ada, server, json!({ "description": "Zwei Filme." })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = get_listing(&mut ada, server).await;
+    assert_eq!(res.body["description"], "Zwei Filme.");
+    let found = search(&mut lena, "?q=zwei").await;
+    assert_eq!(found.body["listings"][0]["description"], "Zwei Filme.");
+
+    // The directory needs one for as long as the server is listed.
+    let res = patch(&mut ada, server, json!({ "description": " " })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["description"], "required");
+    let log = crate::server_audit::entries(&mut ada, &server.to_string(), "server").await;
+    assert_eq!(log[0]["action"], "server.update");
+    assert_eq!(
+        log[0]["changes"],
+        json!({ "description": { "old": "Jeden Freitag ein Film.", "new": "Zwei Filme." } })
+    );
 }
 
 #[sqlx::test]
@@ -466,6 +537,7 @@ async fn list_with(client: &mut Client, server: Uuid, language: &str, join_mode:
             "listed": true,
             "description": "Kommt vorbei.",
             "language": language,
+            "topic": "other",
             "join_mode": join_mode,
         }),
     )
@@ -517,7 +589,7 @@ async fn join(client: &mut Client, server: Uuid) -> common::Response {
         .await
 }
 
-async fn ask(client: &mut Client, server: Uuid, message: &str) -> common::Response {
+pub async fn ask(client: &mut Client, server: Uuid, message: &str) -> common::Response {
     client
         .send(
             Method::POST,
@@ -537,7 +609,7 @@ async fn withdraw(client: &mut Client, server: Uuid) -> common::Response {
         .await
 }
 
-async fn request_rows(pool: &PgPool, server: Uuid) -> Vec<(Uuid, String)> {
+pub async fn request_rows(pool: &PgPool, server: Uuid) -> Vec<(Uuid, String)> {
     sqlx::query_as(
         "SELECT user_id, status FROM server_join_requests WHERE server_id = $1 ORDER BY user_id",
     )
@@ -570,8 +642,8 @@ async fn while_off_the_listing_routes_are_not_found(pool: PgPool) {
     let server = create_server(&mut ada, "Filmclub").await;
     // Listed while the directory was on, then switched off.
     sqlx::query(
-        "INSERT INTO server_listings (server_id, listed, description, language, join_mode, listed_at) \
-         VALUES ($1, true, 'Kino', 'de', 'open', now())",
+        "INSERT INTO server_listings (server_id, listed, language, topic, join_mode, listed_at) \
+         VALUES ($1, true, 'de', 'other', 'open', now())",
     )
     .bind(server)
     .execute(&pool)
@@ -626,8 +698,11 @@ async fn the_search_shows_only_visible_listings_and_nothing_more(pool: PgPool) {
             "icon_url": null,
             "description": "Jeden Freitag ein Film.",
             "language": "de",
+            "topic": "other",
             "member_count": 2,
             "join_mode": "open",
+            "request_prompt": null,
+            "message_required": false,
             "member": false,
             "request": null,
             "retry_at": null,
@@ -746,6 +821,194 @@ async fn the_search_matches_name_and_description_literally(pool: PgPool) {
     assert_eq!(res.body["fields"]["q"], "too_long");
 }
 
+/// GEL-168: a listing on `topic` that `language` speakers read.
+async fn list_about(client: &mut Client, server: Uuid, language: &str, topic: &str) {
+    let form = json!({
+        "listed": true, "description": "Kommt vorbei.", "language": language,
+        "topic": topic, "join_mode": "open",
+    });
+    let res = put_listing(client, server, form).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["topic"], topic, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn the_search_filters_by_topic(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    for (name, language, topic) in [
+        ("Chor", "de", "music"),
+        ("Jazzkeller", "en", "music"),
+        ("Rust Study Hall", "en", "tech"),
+    ] {
+        let server = create_server(&mut ada, name).await;
+        list_about(&mut ada, server, language, topic).await;
+    }
+
+    for (query, found) in [
+        ("?topic=", &["Chor", "Jazzkeller", "Rust Study Hall"][..]),
+        ("?topic=music", &["Chor", "Jazzkeller"]),
+        ("?topic=music&language=en", &["Jazzkeller"]),
+        ("?topic=music&q=chor", &["Chor"]),
+        ("?topic=gaming", &[]),
+    ] {
+        assert_eq!(names(&mut lena, query).await, found, "{query}");
+    }
+    let res = search(&mut lena, "?topic=Musik").await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "topic": "invalid" }));
+    let res = search(&mut lena, "?topic=tech").await;
+    assert_eq!(res.body["listings"][0]["topic"], "tech", "{}", res.body);
+
+    // Every topic, with the listings the caller can see on it.
+    let res = lena.send(Method::GET, "/api/directory", None).await;
+    let topics = [
+        ("gaming", 0),
+        ("music", 2),
+        ("art", 0),
+        ("tech", 1),
+        ("study", 0),
+        ("community", 0),
+        ("other", 0),
+    ]
+    .map(|(key, listings)| json!({ "key": key, "listings": listings }));
+    assert_eq!(res.body["topics"], json!(topics));
+    assert_eq!(counts(&mut lena).await, pairs(&[("de", 1), ("en", 2)]));
+}
+
+/// GEL-168: a listed server needs a topic. A v0.29 client sends none: the
+/// stored one stays, and a first listing gets `other` (remove in v0.31).
+#[sqlx::test]
+async fn a_listed_server_has_a_topic(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let form = |listed: bool, topic: Option<&str>| {
+        let mut form = json!({
+            "listed": listed, "description": "Kommt vorbei.", "language": "de",
+            "join_mode": "open",
+        });
+        if let Some(topic) = topic {
+            form["topic"] = json!(topic);
+        }
+        form
+    };
+
+    let filmclub = create_server(&mut ada, "Filmclub").await;
+    for (topic, code) in [("", "required"), ("film", "invalid")] {
+        let res = put_listing(&mut ada, filmclub, form(true, Some(topic))).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "topic": code }));
+    }
+    for (listed, sent, stored) in [
+        (false, Some(""), Value::Null),
+        (true, Some("art"), json!("art")),
+        (true, None, json!("art")),
+        (false, None, json!("art")),
+        (false, Some(""), Value::Null),
+    ] {
+        let res = put_listing(&mut ada, filmclub, form(listed, sent)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["topic"], stored, "{listed} {sent:?}");
+    }
+
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    for (listed, stored) in [(false, Value::Null), (true, json!("other"))] {
+        let res = put_listing(&mut ada, keller, form(listed, None)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["topic"], stored);
+    }
+}
+
+/// GEL-168: every member reads in the server detail how strangers get in
+/// through the directory, and hears when that changes, whoever changed it.
+#[sqlx::test]
+async fn members_see_that_strangers_find_their_server(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    state.operators = std::sync::Arc::new(std::collections::HashSet::from([
+        "op@example.test".to_owned()
+    ]));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut op = registered(&state, "op@example.test", "Betrieb").await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut bob, server).await;
+    let mut bob_ws = ws::connect(addr, &bob).await;
+    ws::send(&mut bob_ws, json!({ "op": "s", "s": server })).await;
+    until(&mut bob_ws, |f| f["op"] == "ok").await;
+
+    async fn shown(client: &mut Client, server: Uuid) -> Value {
+        let path = format!("/api/servers/{server}");
+        let res = client.send(Method::GET, &path, None).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let detail = res.body.as_object().unwrap();
+        detail["directory_join_mode"].clone()
+    }
+    let form = |listed: bool, join_mode: &str| {
+        json!({
+            "listed": listed, "description": "Jeden Freitag ein Film.", "language": "de",
+            "topic": "art", "join_mode": join_mode,
+        })
+    };
+    let changed = vec![json!({ "k": "a" })];
+    let measure = |name: &str| format!("/api/operator/servers/{server}/{name}");
+
+    assert_eq!(shown(&mut bob, server).await, Value::Null);
+    let path = format!("/api/servers/{server}/listing");
+    for (listed, join_mode, seen) in [
+        (true, "request", json!("request")),
+        (true, "open", json!("open")),
+        (false, "open", Value::Null),
+        (true, "open", json!("open")),
+    ] {
+        sent(&mut ada, Method::PUT, path.clone(), form(listed, join_mode)).await;
+        assert_eq!(
+            ws::server_deltas(&state, &mut bob_ws, server).await,
+            changed
+        );
+        assert_eq!(shown(&mut bob, server).await, seen);
+    }
+
+    let reason = json!({ "reason": "Werbung" });
+    sent(&mut op, Method::POST, measure("delist"), reason.clone()).await;
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    assert_eq!(shown(&mut bob, server).await, Value::Null);
+    sent(&mut op, Method::POST, measure("relist"), json!({})).await;
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    assert_eq!(shown(&mut bob, server).await, "open");
+    // A delisting whose end date passed.
+    sent(&mut op, Method::POST, measure("delist"), reason).await;
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    sqlx::query("UPDATE servers SET delisted_until = now() WHERE id = $1")
+        .bind(server)
+        .execute(&pool)
+        .await
+        .unwrap();
+    measure::sweep(&state).await.unwrap();
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    assert_eq!(shown(&mut bob, server).await, "open");
+
+    // The operator switched the directory off.
+    state.directory = false;
+    let mut off = Client::from_state(state);
+    off.jar = bob.jar.clone();
+    assert_eq!(shown(&mut off, server).await, Value::Null);
+}
+
 #[sqlx::test]
 async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
     let state = directory_state(pool.clone());
@@ -757,11 +1020,11 @@ async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
     list(&mut ada, big, "de", "Am meisten Mitglieder.").await;
     // 31 more without members, listed one second apart.
     sqlx::query(
-        "WITH s AS (INSERT INTO servers (name, owner_id) \
-                    SELECT 'Bulk ' || lpad(g::text, 2, '0'), $1 FROM generate_series(1, 31) g \
+        "WITH s AS (INSERT INTO servers (name, owner_id, description) \
+                    SELECT 'Bulk ' || lpad(g::text, 2, '0'), $1, 'Viele' FROM generate_series(1, 31) g \
                     RETURNING id, name) \
-         INSERT INTO server_listings (server_id, listed, description, language, join_mode, listed_at) \
-         SELECT id, true, 'Viele', 'en', 'open', \
+         INSERT INTO server_listings (server_id, listed, language, topic, join_mode, listed_at) \
+         SELECT id, true, 'en', 'other', 'open', \
                 now() + make_interval(secs => substr(name, 6)::int) FROM s",
     )
     .bind(id_of(&ada))
@@ -997,6 +1260,172 @@ async fn a_declined_request_waits_seven_days(pool: PgPool) {
     assert_eq!(row, ("pending".to_owned(), "Zweites Mal".to_owned(), None));
 }
 
+pub async fn own_requests(client: &mut Client) -> Vec<Value> {
+    let res = client
+        .send(Method::GET, "/api/users/me/join-requests", None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body.as_array().unwrap().clone()
+}
+
+pub async fn withdraw_own(client: &mut Client, server: Uuid) -> common::Response {
+    client
+        .send(
+            Method::DELETE,
+            &format!("/api/users/me/join-requests/{server}"),
+            None,
+        )
+        .await
+}
+
+/// GEL-150: what waits and what was declined within the waiting time, also
+/// after the server left the directory or the directory was turned off.
+#[sqlx::test]
+async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut servers = Vec::new();
+    for name in ["Modellbau-Keller", "Filmclub", "Garten"] {
+        let server = create_server(&mut ada, name).await;
+        list_with(&mut ada, server, "de", "request").await;
+        let res = ask(&mut lena, server, "Hallo").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        servers.push(server);
+    }
+    let [keller, filmclub, garten] = servers[..] else {
+        unreachable!()
+    };
+    let res = answer(&mut ada, filmclub, id_of(&lena), "decline").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    sqlx::query("UPDATE servers SET delisted_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut off = state.clone();
+    off.directory = false;
+    lena.app = gelabber_api::app(off);
+
+    let mine = own_requests(&mut lena).await;
+    let shown: Vec<(&str, &str)> = mine
+        .iter()
+        .map(|r| (r["name"].as_str().unwrap(), r["state"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Garten", "pending"),
+            ("Filmclub", "declined"),
+            ("Modellbau-Keller", "pending")
+        ]
+    );
+    assert_eq!(
+        mine[0],
+        json!({
+            "server_id": garten,
+            "name": "Garten",
+            "icon_url": null,
+            "state": "pending",
+            "created_at": mine[0]["created_at"],
+            "retry_at": null,
+        })
+    );
+    let retry_at: chrono::DateTime<chrono::Utc> =
+        mine[1]["retry_at"].as_str().unwrap().parse().unwrap();
+    let left = (retry_at - chrono::Utc::now()).num_seconds();
+    assert!((7 * 86_400 - 60..=7 * 86_400).contains(&left), "{left}");
+    // Only one's own.
+    assert!(own_requests(&mut ada).await.is_empty());
+
+    // A pending one goes, a declined one keeps its waiting time.
+    let res = withdraw_own(&mut lena, keller).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    for server in [keller, filmclub] {
+        let res = withdraw_own(&mut lena, server).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    }
+    assert!(request_rows(&pool, keller).await.is_empty());
+
+    // Over with the waiting time, and out of sight with a blocked server.
+    sqlx::query("UPDATE server_join_requests SET decided_at = now() - interval '7 days 1 second' WHERE status = 'declined'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(own_requests(&mut lena).await.len(), 1);
+    sqlx::query("UPDATE servers SET blocked_at = now(), blocked_reason = 'x' WHERE id = $1")
+        .bind(garten)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(own_requests(&mut lena).await.is_empty());
+}
+
+/// GEL-150: the question and the required message are the server's, whatever
+/// an older client saves or sends.
+#[sqlx::test]
+async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    let form = |extra: Value| {
+        let mut form = json!({
+            "listed": true, "description": "Schiffe.", "language": "de", "join_mode": "request",
+        });
+        form.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        form
+    };
+    for (prompt, code) in [
+        ("x".repeat(201), "too_long"),
+        ("a\nb".to_owned(), "invalid"),
+    ] {
+        let res = put_listing(&mut ada, keller, form(json!({ "request_prompt": prompt }))).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["request_prompt"], code);
+    }
+    let asked = json!({ "request_prompt": " Was baust du? ", "message_required": true });
+    let res = put_listing(&mut ada, keller, form(asked)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // A v0.29 client saves neither field.
+    let res = put_listing(&mut ada, keller, form(json!({}))).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    for shown in [
+        res.body,
+        get_listing(&mut ada, keller).await.body,
+        listing_of(&mut lena, keller).await.unwrap(),
+    ] {
+        assert_eq!(shown["request_prompt"], "Was baust du?", "{shown}");
+        assert_eq!(shown["message_required"], true, "{shown}");
+    }
+
+    for empty in ["", "   "] {
+        let res = ask(&mut lena, keller, empty).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "message": "required" }));
+    }
+    assert!(request_rows(&pool, keller).await.is_empty());
+    let res = ask(&mut lena, keller, "Schiffe").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let freed = json!({ "request_prompt": "", "message_required": false });
+    let res = put_listing(&mut ada, keller, form(freed)).await;
+    assert_eq!(res.body["request_prompt"], Value::Null, "{}", res.body);
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let res = ask(&mut tom, keller, "").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut ada, &keller.to_string(), "server").await;
+    assert_eq!(
+        log[0]["changes"],
+        json!({
+            "request_prompt": { "old": "Was baust du?", "new": null },
+            "message_required": { "old": true, "new": false },
+        })
+    );
+}
+
 #[sqlx::test]
 async fn pending_requests_are_capped_per_person_and_per_server(pool: PgPool) {
     let state = directory_state(pool.clone());
@@ -1171,7 +1600,7 @@ async fn an_invite_join_and_a_ban_remove_the_request(pool: PgPool) {
 
 /// A custom role with `moderate_members` (bit 256) for `user`, put in
 /// directly.
-async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
+pub async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
     let role: Uuid = sqlx::query_scalar(
         "INSERT INTO server_roles (server_id, name, color, permissions, position) \
          VALUES ($1, 'Moderation', 'blue', 256, 0) RETURNING id",
@@ -1191,7 +1620,7 @@ async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
     .unwrap();
 }
 
-async fn queue(client: &mut Client, server: Uuid) -> common::Response {
+pub async fn queue(client: &mut Client, server: Uuid) -> common::Response {
     client
         .send(
             Method::GET,
@@ -1202,7 +1631,7 @@ async fn queue(client: &mut Client, server: Uuid) -> common::Response {
 }
 
 /// `accept` or `decline` the request of `requester`.
-async fn answer(
+pub async fn answer(
     client: &mut Client,
     server: Uuid,
     requester: Uuid,
@@ -1276,8 +1705,16 @@ async fn the_owner_and_moderators_answer_the_queue(pool: PgPool) {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["avatar_url", "created_at", "message", "name", "user_id"]
+        [
+            "avatar_url",
+            "created_at",
+            "invite",
+            "message",
+            "name",
+            "user_id"
+        ]
     );
+    assert_eq!(first["invite"], Value::Null);
     assert_eq!(first["user_id"], tom.user_id());
     assert_eq!(first["message"], "");
     let lena_row = rows.iter().find(|r| r["name"] == "Lena").unwrap();
@@ -1522,11 +1959,16 @@ async fn the_queue_handlers_hear_the_count_and_the_accepted_hear_jn(pool: PgPool
     let s = keller.to_string();
     let count = |n: i64| json!({ "op": "jq", "s": s, "n": n });
 
-    // A new request, a withdrawal, the request again and a second one.
-    let res = ask(&mut lena, keller, "").await;
+    // A new request, a withdrawal, the request again and a second one. The
+    // first is news; what comes within five minutes of it only counts.
+    let res = ask(&mut lena, keller, "Ich baue Züge.").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(next_count(&mut owner_ws).await, count(1));
-    assert_eq!(next_count(&mut moderator_ws).await, count(1));
+    let first = next_count(&mut owner_ws).await;
+    assert_eq!(first["n"], 1, "{first}");
+    assert_eq!(first["w"]["n"], 1, "{first}");
+    assert_eq!(first["w"]["u"]["name"], "Lena", "{first}");
+    assert!(!first.to_string().contains("Züge"), "{first}");
+    assert_eq!(next_count(&mut moderator_ws).await, first);
     let res = withdraw(&mut lena, keller).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     assert_eq!(next_count(&mut owner_ws).await, count(0));
@@ -1563,6 +2005,660 @@ async fn the_queue_handlers_hear_the_count_and_the_accepted_hear_jn(pool: PgPool
     // A plain member hears none of it, nobody else hears jn.
     hears_no(&mut member_ws, "jq").await;
     hears_no(&mut owner_ws, "jn").await;
+}
+
+/// GEL-150: whoever was declined hears which server it was and from when they
+/// may ask again, one by one or with all others; not who decided. Someone who
+/// is banned hears nothing.
+#[sqlx::test]
+async fn the_declined_hear_jd(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut kai = registered(&state, "kai@example.test", "Kai").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    list_with(&mut ada, keller, "de", "request").await;
+    let mut owner_ws = connect(addr, &ada).await;
+    let mut lena_ws = connect(addr, &lena).await;
+    let mut tom_ws = connect(addr, &tom).await;
+    let mut kai_ws = connect(addr, &kai).await;
+    for person in [&mut lena, &mut tom, &mut kai] {
+        let res = ask(person, keller, "Hallo").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/ban"),
+            Some(json!({ "user_id": kai.user_id() })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = answer(&mut ada, keller, id_of(&lena), "decline").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/join-requests/decline-all"),
+            Some(json!({ "user_ids": [tom.user_id(), kai.user_id(), lena.user_id()] })),
+        )
+        .await;
+    assert_eq!(res.body, json!({ "declined": 1 }));
+
+    for (ws, person) in [(&mut lena_ws, &mut lena), (&mut tom_ws, &mut tom)] {
+        let heard = until(ws, |f| f["op"] == "jd").await;
+        assert_eq!(
+            heard,
+            json!({
+                "op": "jd",
+                "s": keller,
+                "n": "Modellbau-Keller",
+                "u": own_requests(person).await[0]["retry_at"],
+            })
+        );
+        // Once: the later call found nothing of Lena's to decline.
+        hears_no(ws, "jd").await;
+    }
+    hears_no(&mut kai_ws, "jd").await;
+    hears_no(&mut owner_ws, "jd").await;
+}
+
+/// Every notice's window over, as after five minutes.
+async fn windows_end(pool: &PgPool) {
+    sqlx::query("UPDATE server_join_notices SET sent_at = sent_at - interval '5 minutes'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn a_socket_opens_with_the_counts_of_the_servers_one_answers_for(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    let lena = registered(&state, "lena@example.test", "Lena").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    let quiet = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
+    invite_and_join(&mut ada, &mut mira, quiet).await;
+    insert_request(&pool, keller, id_of(&lena), "").await;
+
+    let counts = |frame: Value| {
+        assert!(
+            frame.get("w").is_none(),
+            "an old request is no news: {frame}"
+        );
+        (
+            frame["s"].as_str().unwrap().parse::<Uuid>().unwrap(),
+            frame["n"].as_i64().unwrap(),
+        )
+    };
+    let mut ada_ws = ws::connect(addr, &ada).await;
+    let mut heard = vec![
+        counts(next_count(&mut ada_ws).await),
+        counts(next_count(&mut ada_ws).await),
+    ];
+    heard.sort_by_key(|(_, n)| *n);
+    assert_eq!(heard, [(quiet, 0), (keller, 1)]);
+
+    // A plain member hears nothing, until a role lets them answer.
+    let mut mira_ws = connect(addr, &mira).await;
+    hears_no(&mut mira_ws, "jq").await;
+    let role = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/roles"),
+            Some(json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] })),
+        )
+        .await;
+    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
+    let given = ada
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{keller}/members/{}/roles", mira.user_id()),
+            Some(json!({ "role_ids": [role.body["id"]] })),
+        )
+        .await;
+    assert!(given.status.is_success(), "{}", given.body);
+    assert_eq!(counts(next_count(&mut mira_ws).await), (keller, 1));
+}
+
+#[sqlx::test]
+async fn an_invite_join_and_a_ban_lower_the_count(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let tom = registered(&state, "tom@example.test", "Tom").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    insert_request(&pool, keller, id_of(&lena), "").await;
+    insert_request(&pool, keller, id_of(&tom), "").await;
+    let mut ws = connect(addr, &ada).await;
+
+    invite_and_join(&mut ada, &mut lena, keller).await;
+    assert_eq!(next_count(&mut ws).await["n"], 1);
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/ban"),
+            Some(json!({ "user_id": tom.user_id() })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(next_count(&mut ws).await["n"], 0);
+}
+
+#[sqlx::test]
+async fn requests_within_five_minutes_are_announced_together(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    // The sweep runs by hand.
+    state.workers.join_requests = None;
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
+    make_moderator(&pool, keller, id_of(&mira)).await;
+    list_with(&mut ada, keller, "de", "request").await;
+    let mut people = Vec::new();
+    for name in ["Lena", "Tom", "Uwe", "Vera"] {
+        people.push(registered(&state, &format!("{name}@example.test"), name).await);
+    }
+    // Mira blocks Lena: she hears the count, not who asked.
+    let blocked = mira
+        .send(
+            Method::PUT,
+            &format!("/api/users/me/blocks/{}", people[0].user_id()),
+            None,
+        )
+        .await;
+    assert!(blocked.status.is_success(), "{}", blocked.body);
+    let mut ws = connect(addr, &ada).await;
+    let mut mira_ws = connect(addr, &mira).await;
+
+    for person in &mut people {
+        let res = ask(person, keller, "").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let first = next_count(&mut ws).await;
+    assert_eq!(first["w"]["u"]["name"], "Lena", "{first}");
+    for n in 2..=4 {
+        let frame = next_count(&mut ws).await;
+        assert_eq!(frame["n"], n, "{frame}");
+        assert!(frame.get("w").is_none(), "within the window: {frame}");
+    }
+    for n in 1..=4 {
+        let frame = next_count(&mut mira_ws).await;
+        assert_eq!(frame["n"], n, "{frame}");
+        assert!(frame.get("w").is_none(), "{frame}");
+    }
+
+    // Still in the window: the sweep says nothing. One withdraws meanwhile.
+    requests::sweep(&state).await.unwrap();
+    hears_no(&mut ws, "jq").await;
+    let res = withdraw(&mut people[3], keller).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(next_count(&mut ws).await["n"], 3);
+    assert_eq!(next_count(&mut mira_ws).await["n"], 3);
+
+    windows_end(&pool).await;
+    requests::sweep(&state).await.unwrap();
+    let together = next_count(&mut ws).await;
+    assert_eq!(together["n"], 3, "{together}");
+    assert_eq!(together["w"], json!({ "n": 2 }), "{together}");
+    assert_eq!(next_count(&mut mira_ws).await, together);
+
+    // Everything is told: the end of the next window says nothing.
+    windows_end(&pool).await;
+    requests::sweep(&state).await.unwrap();
+    hears_no(&mut ws, "jq").await;
+}
+
+/// Someone who may answer the requests to join from now on hears how many
+/// wait, 0 included, without connecting again.
+async fn hears_the_count(ws: &mut Ws, server: Uuid, n: i64) {
+    let count = next_count(ws).await;
+    assert_eq!(count, json!({ "op": "jq", "s": server, "n": n }));
+}
+
+/// A server of Ada's with Lena's request, on a state with an operator.
+async fn waiting(pool: &PgPool) -> (AppState, std::net::SocketAddr, Client, Uuid, Uuid) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    state.operators = std::sync::Arc::new(std::collections::HashSet::from([
+        "op@example.test".to_owned()
+    ]));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let lena = registered(&state, "lena@example.test", "Lena").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    insert_request(pool, keller, id_of(&lena), "").await;
+    (state, addr, ada, keller, id_of(&lena))
+}
+
+async fn sent(client: &mut Client, method: Method, path: String, body: Value) -> Value {
+    let res = client.send(method, &path, Some(body)).await;
+    assert!(res.status.is_success(), "{path}: {}", res.body);
+    res.body
+}
+
+/// By a link with a moderator's role (GEL-127), or where every member may
+/// moderate.
+#[sqlx::test]
+async fn joining_as_a_moderator_tells_how_many_wait(pool: PgPool) {
+    let (state, addr, mut ada, keller, _) = waiting(&pool).await;
+    let of = |path: &str| format!("/api/servers/{keller}{path}");
+    let role =
+        json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] });
+    let role = sent(&mut ada, Method::POST, of("/roles"), role).await;
+    let with_role = json!({ "role_ids": [role["id"]] });
+    let link = sent(&mut ada, Method::POST, of("/invites"), with_role).await;
+    let plain = sent(&mut ada, Method::POST, of("/invites"), json!({})).await;
+
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    for (person, invite) in [(&mut mira, link), (&mut tom, plain)] {
+        let mut ws = connect(addr, person).await;
+        let join = format!("/api/invites/{}/join", invite["code"].as_str().unwrap());
+        sent(person, Method::POST, join, json!({})).await;
+        hears_the_count(&mut ws, keller, 1).await;
+        // From now on for whoever joins without a role.
+        let all = json!({ "member_permissions": ["moderate_members"] });
+        sent(&mut ada, Method::PATCH, of(""), all).await;
+    }
+}
+
+#[sqlx::test]
+async fn a_new_owner_hears_how_many_wait(pool: PgPool) {
+    let (state, addr, mut ada, keller, _) = waiting(&pool).await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
+    let mut ws = connect(addr, &mira).await;
+    let to = json!({ "user_id": mira.user_id() });
+    let path = format!("/api/servers/{keller}/transfer");
+    sent(&mut ada, Method::POST, path, to).await;
+    hears_the_count(&mut ws, keller, 1).await;
+}
+
+/// The clients keep the last count while someone may not answer.
+#[sqlx::test]
+async fn a_moderator_again_hears_that_none_wait_any_more(pool: PgPool) {
+    let (state, addr, mut ada, keller, lena) = waiting(&pool).await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
+    let of = |path: &str| format!("/api/servers/{keller}{path}");
+    let role =
+        json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] });
+    let role = sent(&mut ada, Method::POST, of("/roles"), role).await;
+    let mut ws = connect(addr, &mira).await;
+    let roles = of(&format!("/members/{}/roles", mira.user_id()));
+    let given = json!({ "role_ids": [role["id"]] });
+    sent(&mut ada, Method::PUT, roles.clone(), given.clone()).await;
+    hears_the_count(&mut ws, keller, 1).await;
+    sent(
+        &mut ada,
+        Method::PUT,
+        roles.clone(),
+        json!({ "role_ids": [] }),
+    )
+    .await;
+    let decline = of(&format!("/join-requests/{lena}/decline"));
+    sent(&mut ada, Method::POST, decline, json!({})).await;
+    sent(&mut ada, Method::PUT, roles, given).await;
+    hears_the_count(&mut ws, keller, 0).await;
+}
+
+/// Nobody is told while an operator blocks the server.
+#[sqlx::test]
+async fn an_unblocked_server_tells_how_many_wait(pool: PgPool) {
+    let (state, addr, ada, keller, _) = waiting(&pool).await;
+    let mut op = registered(&state, "op@example.test", "Betrieb").await;
+    let of = |path: &str| format!("/api/operator/servers/{keller}/{path}");
+    let reason = json!({ "reason": "Spam" });
+    sent(&mut op, Method::POST, of("block"), reason.clone()).await;
+    let mut ws = connect(addr, &ada).await;
+    sent(&mut op, Method::POST, of("unblock"), json!({})).await;
+    hears_the_count(&mut ws, keller, 1).await;
+
+    sent(&mut op, Method::POST, of("block"), reason).await;
+    sqlx::query("UPDATE servers SET blocked_until = now() WHERE id = $1")
+        .bind(keller)
+        .execute(&pool)
+        .await
+        .unwrap();
+    gelabber_api::operator::measure::sweep(&state)
+        .await
+        .unwrap();
+    hears_the_count(&mut ws, keller, 1).await;
+}
+
+async fn history(client: &mut Client, server: Uuid, query: &str) -> common::Response {
+    client
+        .send(
+            Method::GET,
+            &format!("/api/servers/{server}/join-requests/history{query}"),
+            None,
+        )
+        .await
+}
+
+/// `(name, decision, who decided)` of a page, newest first.
+fn decided(page: &Value) -> Vec<(String, String, Option<String>)> {
+    page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["user"]["name"].as_str().unwrap().to_owned(),
+                entry["decision"].as_str().unwrap().to_owned(),
+                entry["by"]["name"].as_str().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn decided_requests_are_kept_for_thirty_days(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    let mut jonas = registered(&state, "jonas@example.test", "Jonas").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut uwe = registered(&state, "uwe@example.test", "Uwe").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
+    invite_and_join(&mut ada, &mut jonas, keller).await;
+    make_moderator(&pool, keller, id_of(&mira)).await;
+    list_with(&mut ada, keller, "de", "request").await;
+    for person in [&mut lena, &mut tom, &mut uwe] {
+        let res = ask(person, keller, "Mein Geheimnis").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+
+    let res = answer(&mut mira, keller, id_of(&lena), "accept").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = answer(&mut ada, keller, id_of(&tom), "decline").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    // A withdrawn request is in no history.
+    let res = withdraw(&mut uwe, keller).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    let page = history(&mut mira, keller, "").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let both = |by_ada: Option<&str>| {
+        vec![
+            (
+                "Tom".to_owned(),
+                "declined".to_owned(),
+                by_ada.map(str::to_owned),
+            ),
+            (
+                "Lena".to_owned(),
+                "accepted".to_owned(),
+                Some("Mira".to_owned()),
+            ),
+        ]
+    };
+    assert_eq!(decided(&page.body), both(Some("Ada")));
+    assert_eq!(page.body["next"], Value::Null);
+    assert!(
+        !page.body.to_string().contains("Geheimnis"),
+        "{}",
+        page.body
+    );
+    // The cooldown's row loses the text, too.
+    let texts = "SELECT message FROM server_join_requests";
+    let left: Vec<String> = sqlx::query_scalar(texts).fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [""]);
+
+    // Page by page.
+    let first = page.body["entries"][0]["id"].as_i64().unwrap();
+    let older = history(&mut ada, keller, &format!("?before={first}")).await;
+    assert_eq!(decided(&older.body), both(None)[1..]);
+    let res = history(&mut ada, keller, "?before=x").await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+
+    // Only for those who answer.
+    let res = history(&mut jonas, keller, "").await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = history(&mut tom, keller, "").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    // After 30 days an entry is gone, first from the page, then deleted.
+    for table in ["server_join_decisions", "server_join_requests"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET decided_at = now() - interval '30 days' WHERE user_id = $1"
+        )))
+        .bind(id_of(&tom))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let page = history(&mut ada, keller, "").await;
+    assert_eq!(decided(&page.body), both(None)[1..]);
+    requests::sweep(&state).await.unwrap();
+    let kept: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM server_join_decisions")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, [id_of(&lena)]);
+    let left: Vec<String> = sqlx::query_scalar(texts).fetch_all(&pool).await.unwrap();
+    assert!(left.is_empty(), "the declined row stayed");
+}
+
+#[sqlx::test]
+async fn declining_all_spares_what_was_not_on_screen(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut uwe = registered(&state, "uwe@example.test", "Uwe").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    list_with(&mut ada, keller, "de", "request").await;
+    for person in [&mut lena, &mut tom] {
+        let res = ask(person, keller, "").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let shown: Vec<Value> = queue(&mut ada, keller)
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|request| request["user_id"].clone())
+        .collect();
+    let res = ask(&mut uwe, keller, "").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let decline_all = |user_ids: Value| {
+        (
+            Method::POST,
+            format!("/api/servers/{keller}/join-requests/decline-all"),
+            Some(json!({ "user_ids": user_ids })),
+        )
+    };
+    let (method, path, body) = decline_all(json!(shown));
+    let res = ada.send(method, &path, body).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!({ "declined": 2 }));
+
+    let left = queue(&mut ada, keller).await.body;
+    assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
+    assert_eq!(left[0]["name"], "Uwe");
+    // Each cooldown runs, and the history names them.
+    for person in [&mut lena, &mut tom] {
+        let res = ask(person, keller, "").await;
+        assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+        assert_eq!(res.body["error"], "join_request_declined");
+    }
+    assert_eq!(decided(&history(&mut ada, keller, "").await.body).len(), 2);
+
+    // Again changes nothing; nobody named is an error, and so is a stranger.
+    let (method, path, body) = decline_all(json!(shown));
+    let res = ada.send(method, &path, body).await;
+    assert_eq!(res.body, json!({ "declined": 0 }));
+    let (method, path, body) = decline_all(json!([]));
+    let res = ada.send(method, &path, body).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    let (method, path, body) = decline_all(json!([uwe.user_id()]));
+    let res = lena.send(method, &path, body).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}
+
+async fn profile(client: &mut Client, of: &Client) -> common::Response {
+    client
+        .send(Method::GET, &format!("/api/users/{}", of.user_id()), None)
+        .await
+}
+
+async fn open_dm(client: &mut Client, with: &Client) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({ "user_id": with.user_id() })),
+        )
+        .await
+}
+
+#[sqlx::test]
+async fn whoever_answers_a_request_sees_the_profile_until_the_decision(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut jonas = registered(&state, "jonas@example.test", "Jonas").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    invite_and_join(&mut ada, &mut jonas, keller).await;
+    list_with(&mut ada, keller, "de", "request").await;
+    let bio = lena
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "bio": "Baut Züge." })),
+        )
+        .await;
+    assert_eq!(bio.status, StatusCode::OK, "{}", bio.body);
+
+    assert_eq!(profile(&mut ada, &lena).await.status, StatusCode::NOT_FOUND);
+    let res = ask(&mut lena, keller, "").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let seen = profile(&mut ada, &lena).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert_eq!(seen.body["bio"], "Baut Züge.");
+    assert!(seen.body["created_at"].is_string(), "{}", seen.body);
+    assert_eq!(seen.body["can_message"], true);
+    // Not a plain member, and not the other way round.
+    assert_eq!(
+        profile(&mut jonas, &lena).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(profile(&mut lena, &ada).await.status, StatusCode::NOT_FOUND);
+
+    // Shown to friends only (GEL-102): the reduced card.
+    let limited = lena
+        .send(
+            Method::PUT,
+            "/api/privacy",
+            Some(json!({ "card_friends_only": true })),
+        )
+        .await;
+    assert_eq!(limited.status, StatusCode::OK, "{}", limited.body);
+    let seen = profile(&mut ada, &lena).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert_eq!(seen.body["bio"], Value::Null);
+
+    let res = answer(&mut ada, keller, id_of(&lena), "decline").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(profile(&mut ada, &lena).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn whoever_answers_a_request_may_ask_back(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut jonas = registered(&state, "jonas@example.test", "Jonas").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut uwe = registered(&state, "uwe@example.test", "Uwe").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    invite_and_join(&mut ada, &mut jonas, keller).await;
+    list_with(&mut ada, keller, "de", "request").await;
+    let refused = |res: common::Response| {
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+        assert_eq!(res.body["error"], "dm_not_allowed");
+    };
+    refused(open_dm(&mut ada, &lena).await);
+    for person in [&mut lena, &mut tom, &mut uwe] {
+        let res = ask(person, keller, "").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+
+    // A plain member is still a stranger, and so is Ada to the requester,
+    // also once her DM is open and empty.
+    refused(open_dm(&mut jonas, &lena).await);
+    refused(open_dm(&mut lena, &ada).await);
+    let dm = open_dm(&mut ada, &lena).await;
+    assert_eq!(dm.status, StatusCode::CREATED, "{}", dm.body);
+    assert_eq!(dm.body["request"]["incoming"], false, "{}", dm.body);
+    refused(open_dm(&mut lena, &ada).await);
+
+    // It arrives as a message request, with the rules of one.
+    let path = format!("/api/channels/{}/messages", dm.body["id"].as_str().unwrap());
+    let link = ada
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({ "content": "https://evil.example", "nonce": Uuid::new_v4() })),
+        )
+        .await;
+    assert_eq!(
+        link.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        link.body
+    );
+    let sent = ada
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({ "content": "Was baust du?", "nonce": Uuid::new_v4() })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let inbox = lena.send(Method::GET, "/api/dms/requests", None).await;
+    assert_eq!(inbox.body[0]["first_message"]["excerpt"], "Was baust du?");
+
+    // Someone who takes no message requests is as unreachable as a stranger,
+    // and so is someone who blocks the one who asks.
+    let closed = tom
+        .send(
+            Method::PUT,
+            "/api/privacy",
+            Some(json!({ "message_requests": false })),
+        )
+        .await;
+    assert_eq!(closed.status, StatusCode::OK, "{}", closed.body);
+    refused(open_dm(&mut ada, &tom).await);
+    let blocked = uwe
+        .send(
+            Method::PUT,
+            &format!("/api/users/me/blocks/{}", ada.user_id()),
+            None,
+        )
+        .await;
+    assert!(blocked.status.is_success(), "{}", blocked.body);
+    refused(open_dm(&mut ada, &uwe).await);
 }
 
 // ---- Reports of listings and the operator's delist ----
@@ -1602,13 +2698,16 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     invite_and_join(&mut ada, &mut bob, filmclub).await;
     let tagged = json!({
         "listed": true, "description": "Jeden Freitag ein Film.", "language": "de",
-        "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+        "topic": "art", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+        "request_prompt": "Welcher Film?",
     });
     let res = put_listing(&mut ada, filmclub, tagged).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let snapshot = json!({
-        "name": "Filmclub", "icon_url": null, "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+        "name": "Filmclub", "icon_url": null, "banner_url": null,
+        "description": "Jeden Freitag ein Film.",
+        "language": "de", "topic": "art", "join_mode": "open",
+        "tag": "Film", "tag_emoji": "🎬", "request_prompt": "Welcher Film?",
     });
 
     // A signed-in non-member who sees the listing reports it.
@@ -1630,7 +2729,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     // is the same report.
     let edited = json!({
         "listed": true, "description": "Etwas ganz anderes.", "language": "de",
-        "join_mode": "open", "tag": "",
+        "topic": "other", "join_mode": "open", "tag": "", "request_prompt": "",
     });
     let res = put_listing(&mut ada, filmclub, edited).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1646,14 +2745,23 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     assert_eq!(
         report_rows(&pool, filmclub).await[1].2,
         Some(json!({
-            "name": "Filmclub", "icon_url": null, "description": "Etwas ganz anderes.",
-            "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
+            "name": "Filmclub", "icon_url": null, "banner_url": null,
+            "description": "Etwas ganz anderes.",
+            "language": "de", "topic": "other", "join_mode": "open",
+            "tag": null, "tag_emoji": null, "request_prompt": null,
         }))
     );
-    // A member of an unlisted server reports without a snapshot.
+    // A member's report of an unlisted server keeps what members see of it.
+    let res = patch(&mut ada, privat, json!({ "description": "Nur wir." })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let res = report(&mut ada, privat, json!({ "reason": "spam" })).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(report_rows(&pool, privat).await[0].2, None);
+    assert_eq!(
+        report_rows(&pool, privat).await[0].2,
+        Some(json!({
+            "name": "Privat", "icon_url": null, "banner_url": null, "description": "Nur wir.",
+        }))
+    );
 
     // The operator package's validation holds for non-members too.
     let res = report(&mut kai, filmclub, json!({ "reason": "other" })).await;
@@ -1732,8 +2840,10 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     list(&mut ada, filmclub, "en", "Nothing to see here.").await;
 
     let snapshot = json!({
-        "name": "Filmclub", "icon_url": null, "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
+        "name": "Filmclub", "icon_url": null, "banner_url": null,
+        "description": "Jeden Freitag ein Film.",
+        "language": "de", "topic": "other", "join_mode": "open",
+        "tag": null, "tag_emoji": null, "request_prompt": null,
     });
     let res = op.send(Method::GET, "/api/operator/reports", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1743,10 +2853,9 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     assert_eq!(reports[0]["reason"], "other");
     assert_eq!(reports[0]["details"], "Wirbt für Fremdseiten.");
     assert_eq!(reports[0]["snapshot"], snapshot);
-    // A report without a listing has `snapshot: null`, not a missing key.
     assert_eq!(reports[1]["server"]["id"], privat.to_string());
-    assert_eq!(reports[1]["snapshot"], Value::Null);
-    assert!(reports[1].as_object().unwrap().contains_key("snapshot"));
+    assert_eq!(reports[1]["snapshot"]["name"], "Privat");
+    assert!(reports[1]["snapshot"]["language"].is_null());
 
     // Closing the report keeps the snapshot, in the answer and the list.
     let res = op
@@ -1961,6 +3070,7 @@ async fn saving_the_form_is_logged(pool: PgPool) {
             "listed": true,
             "description": "Kino",
             "language": "en",
+            "topic": "art",
             "join_mode": "open",
         }),
     )
@@ -1975,6 +3085,7 @@ async fn saving_the_form_is_logged(pool: PgPool) {
             &json!({
                 "listed": { "old": false, "new": true },
                 "description": { "old": "", "new": "Kino" },
+                "topic": { "old": null, "new": "art" },
                 "join_mode": { "old": "request", "new": "open" },
             }),
             &json!({ "language": { "old": null, "new": "en" } }),

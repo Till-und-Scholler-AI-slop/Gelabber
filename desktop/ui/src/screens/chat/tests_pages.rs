@@ -2183,18 +2183,20 @@ fn a_timeout_holds_back_writing_and_reacting() {
 
 /// GEL-157: during her waiting period as a new member Lena, who may write
 /// and react, reads when she can write instead of the composer and cannot
-/// join Jonas's 👍; a timeout that runs as well is said instead; once the
-/// wait ended she writes and reacts again.
+/// join Jonas's 👍; rules she has not accepted (GEL-160) are said instead,
+/// and a timeout that runs as well before both; once the wait ended she
+/// writes and reacts again.
 #[test]
 fn a_waiting_period_holds_back_writing_and_reacting() {
     use crate::app::testkit::{ALLGEMEIN, HOME, lena};
     use egui_kittest::kittest::NodeT;
     let now = chrono::Utc::now();
     let hour = chrono::Duration::hours(1);
-    for (waiting, timeout) in [
-        (now + hour, None),
-        (now + hour, Some(now + hour * 2)),
-        (now - chrono::Duration::minutes(1), None),
+    for (waiting, timeout, rules) in [
+        (now + hour, None, false),
+        (now + hour, None, true),
+        (now + hour, Some(now + hour * 2), true),
+        (now - chrono::Duration::minutes(1), None, false),
     ] {
         let _config = TempConfig::new("waiting-composer");
         let api = FakeApi::start(true, move |method, path, _| {
@@ -2224,6 +2226,7 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
                 server["permissions"] = json!(["send_messages", "add_reactions"]);
                 server["waiting_until"] = json!(waiting);
                 server["timeout_until"] = json!(timeout);
+                server["needs_rules"] = json!(rules);
             }
             Some(reply)
         });
@@ -2235,16 +2238,17 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
                 "Du hast eine Auszeit bis {}.",
                 crate::screens::chat::time::format_when(end, chrono::Utc::now())
             )),
+            None if rules => Some("Akzeptiere die Regeln, um mitzumachen.".to_owned()),
             None if waiting > now => Some("Du kannst in 1 Stunde schreiben.".to_owned()),
             None => None,
         };
         let held = note.is_some();
         if let Some(note) = &note {
-            assert!(harness.query_by_label(note).is_some(), "{note}");
+            assert!(harness.query_all_by_label(note).next().is_some(), "{note}");
         }
         assert_eq!(
             harness.query_by_label_contains("Du kannst").is_some(),
-            timeout.is_none() && held,
+            timeout.is_none() && !rules && held,
             "{note:?}"
         );
         assert_eq!(

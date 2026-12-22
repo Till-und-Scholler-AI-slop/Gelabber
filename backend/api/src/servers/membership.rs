@@ -19,10 +19,11 @@ use super::safety::JoinsPause;
 /// The select list that builds a [`Membership`], over `servers s` joined
 /// with the caller's `server_members m`: the server row, the caller, when
 /// they joined, their custom role ids by position, the bit-or of those
-/// roles' flags, the smallest position among those roles, whether an
-/// operator blocked the server, the end of the caller's timeout and of
-/// their waiting period while each runs, and the server's pause of joins
-/// while it is active (the database clock decides).
+/// roles' flags, their rank among the roles, whether an operator blocked
+/// the server, the end of the caller's timeout and of their waiting period
+/// while each runs, whether they still choose their roles after joining and
+/// have the server's rules to accept, and the server's pause of joins while it is active (the database clock
+/// decides).
 macro_rules! membership_columns {
     () => {
         concat!(
@@ -36,13 +37,12 @@ macro_rules! membership_columns {
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id), 0) \
              AS role_permissions, \
-         (SELECT min(r.position) FROM server_member_roles mr \
-            JOIN server_roles r ON r.id = mr.role_id \
-           WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position, \
+         server_member_top_position(m.server_id, m.user_id) AS top_position, \
          (SELECT t.until FROM server_timeouts t \
            WHERE t.server_id = m.server_id AND t.user_id = m.user_id AND t.until > now()) \
              AS timeout_until, \
-         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, \
+         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, m.role_choice, \
+         server_member_needs_rules(m.server_id, m.user_id) AS needs_rules, \
          (SELECT p.until FROM server_joins_pauses p WHERE p.server_id = s.id) \
              AS joins_pause_until, \
          (SELECT p.dms FROM server_joins_pauses p WHERE p.server_id = s.id) \
@@ -76,15 +76,22 @@ pub struct Membership {
     /// The union of those roles' flags.
     #[sqlx(try_from = "i32")]
     pub role_permissions: Permissions,
-    /// The smallest `position` among those roles; `None` without one.
+    /// The smallest `position` among those roles; `None` without one. Roles
+    /// members pick for themselves do not count (GEL-163).
     pub top_position: Option<i32>,
     /// When the caller's timeout ends (GEL-113); `None` without a running
     /// one. The owner never has one: a handover ends it.
     pub timeout_until: Option<DateTime<Utc>>,
     /// When the caller's waiting period as a new member ends (GEL-157);
     /// `None` while they do not wait. Never for the owner or a holder of a
-    /// custom role.
+    /// custom role that members cannot pick themselves.
     pub waiting_until: Option<DateTime<Utc>>,
+    /// The step after joining that offers the server's self-assignable roles
+    /// is still to come (GEL-163).
+    pub role_choice: bool,
+    /// The server requires its rules to be accepted and the caller has not
+    /// (GEL-160, [`super::rules`]). Never for the owner.
+    pub needs_rules: bool,
     /// The server's active pause of joins: its end ...
     pub joins_pause_until: Option<DateTime<Utc>>,
     /// ... and whether it covers DMs; `None` without an active pause. Read
@@ -94,7 +101,8 @@ pub struct Membership {
 
 /// Where a member stands in the server's role order (GEL-317). Custom roles
 /// rank by `position`, the lowest highest; the owner stands above every role
-/// and a member without custom roles below all of them. "Alle Mitglieder"
+/// and a member without custom roles below all of them. A role members pick
+/// for themselves (GEL-163) gives no rank. "Alle Mitglieder"
 /// ranks below every member. Every hierarchy check goes through
 /// [`Rank::outranks`] or [`Rank::outranks_role`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +175,8 @@ impl Membership {
             top_position: None,
             timeout_until: None,
             waiting_until: None,
+            role_choice: false,
+            needs_rules: false,
             joins_pause_until: None,
             joins_pause_dms: None,
         }
@@ -289,7 +299,7 @@ impl Membership {
 
     /// Whether the caller acts with the flag now: [`Self::permissions`]
     /// without [`Permissions::TIMEOUT`] while a timeout or a waiting period
-    /// runs. The same rule as the SQL function `server_member_bits`.
+    /// runs or the caller has rules to accept. The same rule as the SQL function `server_member_bits`.
     pub fn can(&self, permission: Permission) -> bool {
         self.require(permission).is_ok()
     }
@@ -305,8 +315,8 @@ impl Membership {
 
     /// `403 forbidden` unless the flag is held. A held flag of
     /// [`Permissions::TIMEOUT`] answers `403 timed_out` while a timeout
-    /// runs, else `403 waiting_period` while the caller waits as a new
-    /// member.
+    /// runs, else `403 rules_not_accepted` while the caller has rules to
+    /// accept, else `403 waiting_period` while they wait as a new member.
     pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
         if !self.permissions().contains(permission) {
             return Err(ApiError::Forbidden(denied_message(permission)));
@@ -314,10 +324,21 @@ impl Membership {
         if !Permissions::TIMEOUT.contains(permission) {
             return Ok(());
         }
-        match (self.timeout_until, self.waiting_until) {
-            (Some(until), _) => Err(ApiError::TimedOut { until }),
-            (None, Some(until)) => Err(ApiError::WaitingPeriod { until }),
-            (None, None) => Ok(()),
+        match (self.timeout_until, self.needs_rules, self.waiting_until) {
+            (Some(until), _, _) => Err(ApiError::TimedOut { until }),
+            (None, true, _) => Err(ApiError::RulesNotAccepted),
+            (None, false, Some(until)) => Err(ApiError::WaitingPeriod { until }),
+            (None, false, None) => Ok(()),
+        }
+    }
+
+    /// The membership in a call that already runs: rules to accept hold back
+    /// the next join, not this call. The same rule as the SQL function
+    /// `server_member_call_bits`.
+    pub fn in_call(self) -> Self {
+        Self {
+            needs_rules: false,
+            ..self
         }
     }
 
@@ -487,13 +508,14 @@ pub async fn lock_server_conn(
 }
 
 /// A rejoin is a new authorization, even if it happened between two heartbeats.
-/// A blocked server has none, like one the user left.
+/// A blocked server has none, like one the user left. The flags are those of
+/// a running call ([`Membership::in_call`]).
 pub async fn revision<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
     server_id: Uuid,
     user_id: Uuid,
 ) -> Result<Option<(chrono::DateTime<chrono::Utc>, i32)>, ApiError> {
-    Ok(sqlx::query_as("SELECT m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $3 ELSE server_member_bits(m.server_id, m.user_id) END FROM server_members m JOIN servers s ON s.id = m.server_id WHERE m.server_id = $1 AND m.user_id = $2 AND s.blocked_at IS NULL")
+    Ok(sqlx::query_as("SELECT m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $3 ELSE server_member_call_bits(m.server_id, m.user_id) END FROM server_members m JOIN servers s ON s.id = m.server_id WHERE m.server_id = $1 AND m.user_id = $2 AND s.blocked_at IS NULL")
         .bind(server_id).bind(user_id).bind(crate::servers::permissions::Permissions::ALL.bits()).fetch_optional(db).await?)
 }
 
@@ -510,7 +532,7 @@ pub async fn revisions<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     user_id: Uuid,
     server_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (chrono::DateTime<chrono::Utc>, i32)>, ApiError> {
-    let rows: Vec<(Uuid, chrono::DateTime<chrono::Utc>, i32)> = sqlx::query_as("SELECT m.server_id, m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $3 ELSE server_member_bits(m.server_id, m.user_id) END FROM server_members m JOIN servers s ON s.id = m.server_id WHERE m.user_id = $1 AND m.server_id = ANY($2) AND s.blocked_at IS NULL")
+    let rows: Vec<(Uuid, chrono::DateTime<chrono::Utc>, i32)> = sqlx::query_as("SELECT m.server_id, m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $3 ELSE server_member_call_bits(m.server_id, m.user_id) END FROM server_members m JOIN servers s ON s.id = m.server_id WHERE m.user_id = $1 AND m.server_id = ANY($2) AND s.blocked_at IS NULL")
         .bind(user_id).bind(server_ids).bind(crate::servers::permissions::Permissions::ALL.bits()).fetch_all(db).await?;
     Ok(rows
         .into_iter()
@@ -551,10 +573,16 @@ mod tests {
                 owner_id: owner,
                 member_permissions,
                 icon_url: None,
+                banner_url: None,
+                description: String::new(),
                 created_at: Utc::now(),
                 default_notify_level: crate::servers::DefaultLevel::All,
                 afk_channel_id: None,
                 afk_timeout_s: 900,
+                system_channel_id: None,
+                join_approval: false,
+                join_request_prompt: None,
+                join_message_required: false,
             },
             user,
         )
@@ -566,6 +594,7 @@ mod tests {
             server_id: Some(uid(100)),
             category_id: None,
             name: "spiele".into(),
+            starter_key: None,
             kind: super::super::channel::ChannelKind::Text,
             created_at: Utc::now(),
             limited,
@@ -728,6 +757,34 @@ mod tests {
     }
 
     #[test]
+    fn rules_to_accept_suspend_after_a_timeout_and_before_a_waiting_period() {
+        let until = Utc::now();
+        let mut m = membership(uid(1), uid(2), Permissions::DEFAULT_MEMBER);
+        m.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        m.needs_rules = true;
+        m.waiting_until = Some(until);
+        for flag in Permissions::TIMEOUT.iter() {
+            assert!(!m.can(flag), "{flag:?}");
+            assert!(
+                matches!(m.require(flag), Err(ApiError::RulesNotAccepted)),
+                "{flag:?}"
+            );
+        }
+        for kept in [Permission::ViewChannels, Permission::ManageServer] {
+            assert!(m.require(kept).is_ok(), "{kept:?}");
+        }
+        m.timeout_until = Some(until);
+        assert!(matches!(
+            m.require(Permission::SendMessages),
+            Err(ApiError::TimedOut { .. })
+        ));
+        assert!(!m.clone().in_call().can(Permission::Speak), "a timeout");
+        m.timeout_until = None;
+        m.waiting_until = None;
+        assert!(m.in_call().can(Permission::Speak));
+    }
+
+    #[test]
     fn the_owner_ranks_above_every_role_and_a_member_without_roles_below() {
         let ranks = [
             Rank::Owner,
@@ -820,6 +877,7 @@ mod tests {
             id: uid(300),
             server_id: uid(100),
             name: "Spiele".into(),
+            starter_key: None,
             created_at: Utc::now(),
             limited,
             role_ids,

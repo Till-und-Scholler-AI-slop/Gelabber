@@ -7,7 +7,7 @@ use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     AuditChange, AuditEntry, AuditKind, AuditPage, AuditQuery, AuditValue, Permission, ServerDetail,
 };
-use gelabber_i18n::{Text, common, server_settings as texts};
+use gelabber_i18n::{Text, common, server_settings as texts, servers};
 use uuid::Uuid;
 
 use super::Load;
@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 41] = [
+const PHRASES: [(&str, Text, Option<Text>); 47] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -347,6 +347,12 @@ const PHRASES: [(&str, Text, Option<Text>); 41] = [
     ),
     ("server.icon", texts::audit_server_icon, None),
     ("server.icon_remove", texts::audit_server_icon_remove, None),
+    ("server.banner", texts::audit_server_banner, None),
+    (
+        "server.banner_remove",
+        texts::audit_server_banner_remove,
+        None,
+    ),
     ("server.emoji_add", texts::audit_server_emoji_add, None),
     (
         "server.emoji_rename",
@@ -359,6 +365,21 @@ const PHRASES: [(&str, Text, Option<Text>); 41] = [
         None,
     ),
     ("server.transfer", texts::audit_server_transfer, None),
+    (
+        "server.template_create",
+        texts::audit_server_template_create,
+        None,
+    ),
+    (
+        "server.template_sync",
+        texts::audit_server_template_sync,
+        None,
+    ),
+    (
+        "server.template_delete",
+        texts::audit_server_template_delete,
+        None,
+    ),
     ("server.listing", texts::audit_server_listing, None),
     ("server.safety", texts::audit_server_safety, None),
     (
@@ -372,6 +393,11 @@ const PHRASES: [(&str, Text, Option<Text>); 41] = [
         None,
     ),
     ("server.joins_pause", texts::audit_server_joins_pause, None),
+    (
+        "server.rules_ask_again",
+        texts::audit_server_rules_ask_again,
+        None,
+    ),
     (
         "server.joins_resume",
         texts::audit_server_joins_resume,
@@ -390,6 +416,8 @@ enum Shape {
     Permissions,
     /// The listing's join mode, read by its label.
     JoinMode,
+    /// The listing's topic (GEL-168), read by its name.
+    Topic,
     /// A server's default notification level (GEL-203), read by the
     /// level's name.
     NotifyLevel,
@@ -401,11 +429,13 @@ enum Shape {
     AudioQuality,
     /// Seconds read as minutes: the time until AFK (GEL-198).
     Seconds,
+    /// Only that it changed, without its values (GEL-156).
+    Changed,
 }
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 30] = [
+const FIELDS: [(&str, Text, Shape); 39] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -425,6 +455,11 @@ const FIELDS: [(&str, Text, Shape); 30] = [
     ),
     ("hoist", texts::audit_field_hoist, Shape::Value),
     ("mentionable", texts::audit_field_mentionable, Shape::Value),
+    (
+        "self_assignable",
+        texts::audit_field_self_assignable,
+        Shape::Value,
+    ),
     ("order", texts::audit_field_order, Shape::Value),
     ("limited", texts::audit_field_limited, Shape::Value),
     ("roles", texts::audit_field_roles, Shape::Set),
@@ -438,7 +473,19 @@ const FIELDS: [(&str, Text, Shape); 30] = [
     ("listed", texts::audit_field_listed, Shape::Value),
     ("description", texts::audit_field_description, Shape::Value),
     ("language", texts::audit_field_language, Shape::Value),
+    ("topic", texts::audit_field_topic, Shape::Topic),
     ("join_mode", texts::audit_field_join_mode, Shape::JoinMode),
+    ("join_approval", texts::approval_label, Shape::Value),
+    (
+        "request_prompt",
+        texts::audit_field_request_prompt,
+        Shape::Value,
+    ),
+    (
+        "message_required",
+        texts::audit_field_message_required,
+        Shape::Value,
+    ),
     ("tag", texts::audit_field_tag, Shape::Value),
     ("tag_emoji", texts::audit_field_tag_emoji, Shape::Value),
     (
@@ -468,6 +515,10 @@ const FIELDS: [(&str, Text, Shape); 30] = [
     ),
     ("afk_channel", texts::afk_channel_label, Shape::Value),
     ("afk_timeout_s", texts::afk_time_label, Shape::Seconds),
+    ("system_channel", texts::welcome_label, Shape::Value),
+    ("welcome_text", texts::welcome_text_label, Shape::Changed),
+    ("rules_text", servers::rules_label, Shape::Changed),
+    ("rules_required", texts::rules_required_label, Shape::Value),
 ];
 
 /// The changed field that holds a timeout's end.
@@ -582,6 +633,9 @@ fn change_lines(
 /// "Farbe: #ff0000 → #00ff00", "Berechtigungen: +Kanäle verwalten,
 /// −Mitglieder moderieren".
 fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
+    if let Shape::Changed = shape {
+        return texts::audit_changed(label);
+    }
     let set = |name: fn(&str) -> String| -> Option<String> {
         let (Some(AuditValue::List(old)), Some(AuditValue::List(new))) = (&change.old, &change.new)
         else {
@@ -603,10 +657,12 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         Shape::Permissions => set(permission_label),
         Shape::Value
         | Shape::JoinMode
+        | Shape::Topic
         | Shape::NotifyLevel
         | Shape::Minutes
         | Shape::Days
         | Shape::Seconds
+        | Shape::Changed
         | Shape::AudioQuality => None,
     };
     let amount = |v: &Option<AuditValue>| match v {
@@ -615,6 +671,9 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     };
     let shown = |v: &Option<AuditValue>| match (shape, v) {
         (Shape::JoinMode, Some(AuditValue::Text(mode))) => join_mode_label(mode),
+        (Shape::Topic, Some(AuditValue::Text(key))) => gelabber_i18n::discovery::topic(key)
+            .unwrap_or(key)
+            .to_owned(),
         (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
         (Shape::AudioQuality, Some(AuditValue::Text(quality))) => audio_quality_label(quality),
         (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
@@ -667,7 +726,6 @@ fn join_mode_label(mode: &str) -> String {
 
 /// "Standard", "Hoch" or "Musik"; an unknown quality by its value.
 fn audio_quality_label(quality: &str) -> String {
-    use gelabber_i18n::servers;
     match quality {
         "standard" => servers::channel_quality_standard().to_owned(),
         "high" => servers::channel_quality_high().to_owned(),
@@ -753,6 +811,17 @@ mod tests {
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(describe(&e).sentence, "Ada renamed #allgemein to #chat");
+    }
+
+    /// The listing's topic reads by its name (GEL-168).
+    #[test]
+    fn a_topic_reads_by_its_name() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.listing",
+            "changes": {"topic": {"old": "other", "new": "music"}}
+        }));
+        assert_eq!(lines(&e).1, ["Thema: Sonstiges → Musik"]);
     }
 
     /// The server's own emoji (GEL-349).
@@ -887,6 +956,55 @@ mod tests {
                 "AFK-Kanal: keine \u{2192} Pause",
                 "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
             ]
+        );
+    }
+
+    /// GEL-156: that the text changed, not what it said.
+    #[test]
+    fn the_welcome_text_reads_as_changed() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"welcome_text": {"old": null, "new": null}}
+        }));
+        assert_eq!(describe(&e).changes, ["Willkommenstext geändert"]);
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(describe(&e).changes, ["Welcome text changed"]);
+    }
+
+    /// GEL-160: the rules' text likewise, the requirement by its state.
+    #[test]
+    fn the_rules_read_as_changed_and_their_requirement_as_switched() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {
+                "rules_text": {"old": null, "new": null},
+                "rules_required": {"old": false, "new": true}
+            }
+        }));
+        let mut said = describe(&e).changes;
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                "Mitglieder müssen die Regeln akzeptieren: aus \u{2192} an",
+                "Regeln geändert"
+            ]
+        );
+    }
+
+    /// GEL-138: the channel of the welcome messages by its name.
+    #[test]
+    fn the_welcome_messages_channel_reads_by_its_name() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"system_channel": {"old": "allgemein", "new": null}}
+        }));
+        assert_eq!(
+            describe(&e).changes,
+            ["Willkommensnachrichten: allgemein \u{2192} keine"]
         );
     }
 
@@ -1212,6 +1330,7 @@ mod tests {
             "member.nickname_reset",
             "server.joins_pause",
             "server.joins_resume",
+            "server.rules_ask_again",
             "member.voice_disconnect",
             "member.voice_move",
             "member.voice_mute",
@@ -1236,7 +1355,12 @@ mod tests {
             "server.update",
             "server.icon",
             "server.icon_remove",
+            "server.banner",
+            "server.banner_remove",
             "server.transfer",
+            "server.template_create",
+            "server.template_sync",
+            "server.template_delete",
             "server.listing",
             "server.safety",
             "message.reaction_remove",

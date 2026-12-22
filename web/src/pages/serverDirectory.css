@@ -48,15 +48,46 @@
 .server-directory-requests__head h3 {
   font: var(--lr-type-ui);
   font-weight: 600;
+  /* Under the anchor row, as the sections' headings (settings.css). */
+  scroll-margin-top: 64px;
+}
+.server-directory-requests__head h3:focus {
+  outline: none;
 }
 .server-directory-requests__when {
-  color: var(--lr-muted);
+  font: var(--lr-type-ui);
   font-weight: 400;
+  color: var(--lr-muted);
+}
+.server-directory-requests__via {
+  font: var(--lr-type-ui);
+  font-weight: 400;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
 }
 .server-directory-requests__message {
   font: var(--lr-type-body);
   color: var(--lr-muted);
   overflow-wrap: anywhere;
+}
+/* Who asked, as one button that opens their profile (GEL-146). */
+.server-directory-requests__person {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: min(100%, 14rem);
+  padding: 4px;
+  margin: -4px;
+  border-radius: var(--lr-radius-md);
+  text-align: start;
+  cursor: pointer;
+}
+.server-directory-requests__person:hover {
+  background: var(--lr-hover);
+}
+.server-directory-requests .server-settings-row__actions {
+  flex-wrap: wrap;
 }
 /* The anchor row's count of open requests. */
 .server-settings-nav a .ui-badge {

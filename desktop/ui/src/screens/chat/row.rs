@@ -38,6 +38,8 @@ pub const PAD_X: f32 = 20.0;
 /// The voice chat's narrow column: 16, as on the web (design review F12).
 pub const PAD_X_COLUMN: f32 = 16.0;
 const AVATAR: f32 = 36.0;
+/// The one of who joined, before the line that says so (GEL-138).
+const SYSTEM_AVATAR: f32 = 20.0;
 
 /// Text column x: the padding, avatar 36, gap 12.
 pub fn column_x(pad_x: f32) -> f32 {
@@ -357,7 +359,7 @@ impl ForwardLine {
             match origin.server_id {
                 Some(_) => {
                     place.push('#');
-                    place.push_str(origin.channel_name.as_deref().unwrap_or_default());
+                    place.push_str(origin.channel_name());
                 }
                 None => place.push_str(texts::forward_dm()),
             }
@@ -507,7 +509,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     };
     let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
     if msg.system.is_some() {
-        let line = system::Line::layout(ui, msg, cx.names, &when, column);
+        let line = system::Line::layout(ui, msg, cx.author_shown(), cx.names, &when, column);
         stack.add(0.0, line.height(), 0.0);
         out.system = Some(line);
     } else if head {
@@ -540,12 +542,16 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .map(|a| cx.reply_author.unwrap_or(a.shown_name()).to_owned())
                     .unwrap_or_default();
                 let excerpt = r.excerpt.as_deref();
-                let question = excerpt.filter(|_| r.has_poll).map(polls::summary);
+                let known = if r.joined {
+                    Some(texts::row_reply_joined().to_owned())
+                } else {
+                    excerpt.filter(|_| r.has_poll).map(polls::summary)
+                };
                 let written = excerpt.filter(|e| !e.is_empty()).map(|e| {
                     let text = super::markdown::plain_text(e);
                     mentions::readable(&text, cx.names, cx.channels)
                 });
-                let summary = question.or(written).unwrap_or_else(|| {
+                let summary = known.or(written).unwrap_or_else(|| {
                     if r.has_gif {
                         "GIF".into()
                     } else if let Some(millis) = r.voice_ms {
@@ -1084,6 +1090,16 @@ pub struct Editing<'a> {
     /// The editor takes the keyboard this frame.
     pub autofocus: bool,
     pub ui: &'a mut EditUi,
+    pub enter: Enter,
+}
+
+/// What Enter does in an editor's field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enter {
+    /// It saves, and Esc cancels.
+    Saves,
+    /// It breaks the line: a form around the field saves.
+    Breaks,
 }
 
 /// The open editor's state beside its draft.
@@ -1362,11 +1378,30 @@ pub fn paint(
             pos2(rect.left() + cx.pad_x, top),
             vec2(AVATAR, line.line_height()),
         );
-        icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+        let joined = msg.system.as_ref().is_some_and(|s| s.member_joined());
+        let avatar = Rect::from_center_size(mark.center(), Vec2::splat(SYSTEM_AVATAR));
+        if joined {
+            paint_avatar(
+                ui,
+                cx.images,
+                avatar,
+                Some(msg.author.id),
+                msg.author.shown_name(),
+                cx.author_avatar(),
+                8.0,
+            );
+        } else {
+            icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+        }
         if line.paint(ui, msg, pos2(x, top), id, &mut text)
             && let Some(reply) = &msg.reply
         {
             actions.push(RowAction::JumpTo(reply.id));
+        }
+        if !msg.author.deleted
+            && let Some(name) = line.name_rect(pos2(x, top))
+        {
+            actions.extend(author_links(ui, cx, id, avatar, name));
         }
     }
     if let Some((y, card)) = &layout.poll
@@ -1715,6 +1750,7 @@ pub fn edit_field(
         draft,
         autofocus,
         ui: state,
+        enter,
     } = edit;
     let mut asked = None;
     // The list's keys before the editor's own.
@@ -1748,11 +1784,13 @@ pub fn edit_field(
     // `.ui-field` (#561), the danger frame while the edit is not valid.
     crate::widgets::field_box(ui.painter(), rect, &theme, focused, invalid);
     // Enter saves only what may be saved; it never breaks the line.
-    if focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
+    let saves = enter == Enter::Saves;
+    if saves && focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
         asked = Some(EditKey::Save);
     }
     // Esc drops egui's focus before the frame runs; it was the editor's.
-    if (focused || ui.memory(|m| m.had_focus_last_frame(edit_id)))
+    if saves
+        && (focused || ui.memory(|m| m.had_focus_last_frame(edit_id)))
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         asked = Some(EditKey::Cancel);
@@ -2524,6 +2562,7 @@ mod tests {
                         draft: &mut draft,
                         autofocus: std::mem::take(&mut state.autofocus),
                         ui: &mut state.ui,
+                        enter: Enter::Saves,
                     };
                     let painted = paint(ui, &cx, &laid, rect, Look::default(), Some(editing));
                     state.height = laid.height;

@@ -8,7 +8,7 @@ use super::{Ahead, Roles, Write, dot, toggle_role};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::controls;
-use crate::text::{self, Block};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, role_color};
 use crate::widgets::{Checkbox, Popover, TextField};
 
@@ -44,6 +44,120 @@ pub(crate) fn chip(ui: &Ui, rect: Rect, name: &str, color: RoleColor) {
             rect.center().y - b.height() / 2.0,
         ),
     );
+}
+
+/// A chip's role and its width in a line.
+type LineChip<'a> = (&'a (String, RoleColor), f32);
+
+/// `.role-chips`: lines of chips filled from the left, 8 apart, none wider
+/// than `room`.
+pub(crate) fn chip_lines<'a>(
+    ui: &Ui,
+    chips: &'a [(String, RoleColor)],
+    room: f32,
+) -> Vec<Vec<LineChip<'a>>> {
+    let mut lines: Vec<Vec<LineChip<'a>>> = Vec::new();
+    let mut used = 0.0;
+    for chip in chips {
+        let w = chip_width(ui, &chip.0, chip.1).min(room);
+        match lines.last_mut() {
+            Some(line) if used + 8.0 + w <= room => {
+                line.push((chip, w));
+                used += 8.0 + w;
+            }
+            _ => {
+                lines.push(vec![(chip, w)]);
+                used = w;
+            }
+        }
+    }
+    lines
+}
+
+/// The height of `lines` of [`chip_lines`], 8 apart.
+pub(crate) fn chip_lines_height(lines: usize) -> f32 {
+    (lines as f32 * 32.0 - 8.0).max(0.0)
+}
+
+/// Draws one of [`chip_lines`] from `min` on; each chip reads out its
+/// role's name.
+pub(crate) fn chip_line(ui: &Ui, id: Id, min: Pos2, line: &[LineChip<'_>]) {
+    let mut x = min.x;
+    for ((name, color), w) in line {
+        let at = Rect::from_min_size(pos2(x, min.y), vec2(*w, 24.0));
+        chip(ui, at, name, *color);
+        ui.interact(at, id.with(("role-chip", name)), Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+        x += w + 8.0;
+    }
+}
+
+/// A role in a checklist: box, dot and name, 36 high; the whole row is the
+/// control.
+pub(crate) struct RoleRow<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) color: RoleColor,
+    pub(crate) on: bool,
+    pub(crate) locked: bool,
+    /// Before the box.
+    pub(crate) inset: f32,
+    /// The box's side.
+    pub(crate) check: f32,
+    pub(crate) style: TextStyle,
+}
+
+impl RoleRow<'_> {
+    pub(crate) fn show(self, ui: &mut Ui, id: Id, width: f32) -> egui::Response {
+        let theme = Theme::of(ui.ctx());
+        let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+        let sense = if self.locked {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let response = ui.interact(row, id, sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, !self.locked, self.on, self.name)
+        });
+        let mid = row.center().y;
+        let check = Rect::from_min_size(
+            pos2(row.left() + self.inset, mid - self.check / 2.0),
+            vec2(self.check, self.check),
+        );
+        let mut on = self.on;
+        controls::place(ui, UiBuilder::new().max_rect(check), |ui| {
+            ui.add(
+                Checkbox::new(&mut on)
+                    .size(self.check)
+                    .decorative()
+                    .disabled(self.locked),
+            )
+        });
+        let painter = ui.painter();
+        dot(
+            painter,
+            pos2(check.right() + 12.0 + 5.0, mid),
+            role_color(self.color),
+            &theme,
+        );
+        let nb = Block::single(ui, self.name, self.style, theme.c.text);
+        let x = check.right() + 12.0 + 10.0 + 10.0;
+        let clip = Rect::from_min_max(
+            pos2(x, row.top()),
+            pos2(row.right() - self.inset, row.bottom()),
+        );
+        nb.paint(
+            &painter.with_clip_rect(clip.intersect(painter.clip_rect())),
+            pos2(x, mid - nb.height() / 2.0),
+        );
+        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring(painter, row, theme.radius.sm, &theme);
+        }
+        if response.hovered() && !self.locked {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        response
+    }
 }
 
 /// What the picker asks the page to do.
@@ -247,50 +361,16 @@ fn picker_list(
     }
     for (entry, color) in listed {
         let PickerRow { role, held, locked } = entry;
-        let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
-        let response = ui.interact(
-            row,
-            Id::unique(("gelabber-role-picker-row", role.id)),
-            if *locked {
-                Sense::hover()
-            } else {
-                Sense::click()
-            },
-        );
-        let mut on = *held;
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::CheckBox, !locked, on, &role.name)
-        });
-        let mid = row.center().y;
-        let check = Rect::from_min_size(pos2(row.left() + 4.0, mid - 8.0), vec2(16.0, 16.0));
-        controls::place(ui, UiBuilder::new().max_rect(check), |ui| {
-            ui.add(
-                Checkbox::new(&mut on)
-                    .size(16.0)
-                    .decorative()
-                    .disabled(*locked),
-            )
-        });
-        let painter = ui.painter();
-        dot(
-            painter,
-            pos2(check.right() + 12.0 + 5.0, mid),
-            role_color(*color),
-            &theme,
-        );
-        let nb = Block::single(ui, &role.name, text::BODY, c.text);
-        let x = check.right() + 12.0 + 10.0 + 10.0;
-        let clip = Rect::from_min_max(pos2(x, row.top()), pos2(row.right() - 4.0, row.bottom()));
-        nb.paint(
-            &painter.with_clip_rect(clip.intersect(painter.clip_rect())),
-            pos2(x, mid - nb.height() / 2.0),
-        );
-        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring(painter, row, theme.radius.sm, &theme);
-        }
-        if response.hovered() && !locked {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
+        let row = RoleRow {
+            name: &role.name,
+            color: *color,
+            on: *held,
+            locked: *locked,
+            inset: 4.0,
+            check: 16.0,
+            style: text::BODY,
+        };
+        let response = row.show(ui, Id::unique(("gelabber-role-picker-row", role.id)), width);
         if response.clicked() && !locked {
             chosen = Choose::Role(role.id);
         }

@@ -16,6 +16,9 @@ pub const READ_RESTORE_MAX: usize = 500;
 /// The mentions one `GET /me/mentions` page holds (the route's default).
 pub const MENTIONS_PAGE: u32 = 30;
 
+/// How many requests to join one call declines at most.
+const JOIN_REQUESTS_AT_ONCE: usize = 100;
+
 type Result<T> = std::result::Result<T, ApiError>;
 
 /// The body of a kick or a ban.
@@ -550,13 +553,9 @@ impl Http {
             .await
     }
 
-    /// `GET /api/me/avatars` (GEL-332). A v0.28 server has no such route
-    /// and keeps none: its 404 is an empty list (remove in v0.30).
+    /// `GET /api/me/avatars` (GEL-332).
     pub async fn recent_avatars(&self) -> Result<Vec<RecentAvatar>> {
-        match self.get("/me/avatars").await {
-            Err(error) if error.status() == Some(404) => Ok(Vec::new()),
-            other => other,
-        }
+        self.get("/me/avatars").await
     }
 
     /// `PUT /api/me/avatar/{file}`: a recent upload becomes the picture
@@ -579,8 +578,7 @@ impl Http {
             .await
     }
 
-    /// `server`: with what `user` shows there (GEL-94). A v0.28 server
-    /// ignores it (remove in v0.30).
+    /// `server`: with what `user` shows there (GEL-94).
     pub async fn user_profile(&self, user: Uuid, server: Option<Uuid>) -> Result<PublicProfile> {
         let query = server.map_or_else(String::new, |server| format!("?server={server}"));
         self.get(&format!("/users/{user}{query}")).await
@@ -707,12 +705,57 @@ impl Http {
         self.get(&format!("/servers/{id}")).await
     }
 
-    pub async fn create_server(&self, name: &str) -> Result<ServerDetail> {
-        self.send(Method::POST, "/servers", &json!({"name": name}))
+    /// `template` is a [`StarterLayout`]'s id or a template link's code
+    /// (GEL-142); without one the server starts with the usual channels.
+    pub async fn create_server(&self, name: &str, template: Option<&str>) -> Result<ServerDetail> {
+        let mut body = json!({"name": name});
+        if let Some(template) = template {
+            body["template"] = json!(template);
+        }
+        self.send(Method::POST, "/servers", &body).await
+    }
+
+    /// The layouts "Server erstellen" offers (GEL-142).
+    pub async fn starter_layouts(&self) -> Result<Vec<StarterLayout>> {
+        self.get("/templates").await.map(|Lenient(v)| v)
+    }
+
+    /// What a template link holds. `410 template_invalid` for every code
+    /// without a usable template.
+    pub async fn template_preview(&self, code: &str) -> Result<TemplatePreview> {
+        self.get(&format!("/templates/{}", encode_component(code)))
             .await
     }
 
-    pub async fn update_server(&self, id: Uuid, patch: &ServerPatch) -> Result<Server> {
+    /// The server's template link and its structure now, for the owner.
+    pub async fn own_template(&self, server: Uuid) -> Result<OwnTemplate> {
+        self.get(&format!("/servers/{server}/template")).await
+    }
+
+    /// Saves the server's structure as a link; the link it already has
+    /// stays as it is.
+    pub async fn create_template(&self, server: Uuid) -> Result<ServerTemplate> {
+        self.send_empty(Method::POST, &format!("/servers/{server}/template"))
+            .await
+    }
+
+    /// Saves the structure of now under the link the server has.
+    pub async fn sync_template(&self, server: Uuid) -> Result<ServerTemplate> {
+        self.send_empty(Method::PUT, &format!("/servers/{server}/template"))
+            .await
+    }
+
+    pub async fn delete_template(&self, server: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/template"))
+            .await
+    }
+
+    /// `<origin>/template/<code>`, as the web shares it.
+    pub fn template_link(&self, code: &str) -> String {
+        self.url(&format!("/template/{code}"))
+    }
+
+    pub async fn update_server(&self, id: Uuid, patch: &ServerPatch) -> Result<UpdatedServer> {
         self.send(Method::PATCH, &format!("/servers/{id}"), patch)
             .await
     }
@@ -745,6 +788,27 @@ impl Http {
 
     pub async fn remove_server_icon(&self, id: Uuid) -> Result<Server> {
         self.send_empty(Method::DELETE, &format!("/servers/{id}/icon"))
+            .await
+    }
+
+    /// The server's banner (GEL-130), a still of at most 960×320.
+    pub async fn upload_server_banner(
+        &self,
+        id: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<Server> {
+        self.send_bytes(
+            Method::PUT,
+            &format!("/servers/{id}/banner"),
+            content_type,
+            data,
+        )
+        .await
+    }
+
+    pub async fn remove_server_banner(&self, id: Uuid) -> Result<Server> {
+        self.send_empty(Method::DELETE, &format!("/servers/{id}/banner"))
             .await
     }
 
@@ -1212,10 +1276,10 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
-    /// The caller's own links that still work, newest first
-    /// (`GET /servers/{id}/invites/mine`).
+    /// The caller's own links that still work, newest first, those that
+    /// give roles included (`GET /servers/{id}/invites/mine`).
     pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
-        self.get(&format!("/servers/{server}/invites/mine"))
+        self.get(&format!("/servers/{server}/invites/mine?roles=true"))
             .await
             .map(|Lenient(v)| v)
     }
@@ -1230,18 +1294,22 @@ impl Http {
     }
 
     /// `max_uses` 1..=10000, `expires_in_hours` 1..=8760; `None` = unlimited.
+    /// `role_ids`: whoever joins through the link gets them (GEL-127).
     pub async fn create_invite(
         &self,
         server: Uuid,
         max_uses: Option<u32>,
         expires_in_hours: Option<u32>,
+        role_ids: &[Uuid],
     ) -> Result<Invite> {
         #[derive(Serialize)]
-        struct Body {
+        struct Body<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
             max_uses: Option<u32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             expires_in_hours: Option<u32>,
+            #[serde(skip_serializing_if = "<[Uuid]>::is_empty")]
+            role_ids: &'a [Uuid],
         }
         self.send(
             Method::POST,
@@ -1249,6 +1317,7 @@ impl Http {
             &Body {
                 max_uses,
                 expires_in_hours,
+                role_ids,
             },
         )
         .await
@@ -1288,6 +1357,16 @@ impl Http {
         self.send_empty(
             Method::POST,
             &format!("/invites/{}/join", encode_component(code.trim())),
+        )
+        .await
+    }
+
+    /// Asks to join through a link that leads to a request (GEL-153).
+    pub async fn request_invite(&self, code: &str, message: &str) -> Result<RequestAnswer> {
+        self.send(
+            Method::POST,
+            &format!("/invites/{}/request", encode_component(code.trim())),
+            &json!({"message": message}),
         )
         .await
     }
@@ -2020,6 +2099,50 @@ impl Http {
         .await
     }
 
+    /// Gives the signed-in member a role members pick for themselves, or
+    /// takes it back (GEL-163). The answer is every role they hold now.
+    pub async fn choose_role(&self, server: Uuid, role: Uuid, chosen: bool) -> Result<MemberRoles> {
+        let method = if chosen { Method::PUT } else { Method::DELETE };
+        self.send(
+            method,
+            &format!("/servers/{server}/members/me/roles/{role}"),
+            &json!({}),
+        )
+        .await
+    }
+
+    /// Closes the "Choose roles" step of the join for good (GEL-163).
+    pub async fn close_role_choice(&self, server: Uuid) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/members/me/role-choice"),
+        )
+        .await
+    }
+
+    /// Accepts the rules of the `version` the caller read (GEL-160); a 422
+    /// with `version: outdated` once the owner asked everyone again since.
+    pub async fn accept_rules(&self, server: Uuid, version: i32) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/servers/{server}/rules/accept"),
+                &json!({"version": version}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Every member but the owner has to accept the rules again (GEL-160).
+    pub async fn ask_rules_again(&self, server: Uuid) -> Result<Rules> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/rules/ask-again"),
+            &json!({}),
+        )
+        .await
+    }
+
     /// `POST /api/roles/{id}/members`: gives the role to `add` and takes it
     /// from `remove` (at most 50 together), in one write. The answer is
     /// every holder after it.
@@ -2039,25 +2162,26 @@ impl Http {
 
     // --------------------------------------------------------- directory
 
-    /// Whether the directory is on, with each language's listing count.
+    /// Whether the directory is on, with each language's and topic's
+    /// listing count.
     pub async fn directory_status(&self) -> Result<DirectoryStatus> {
         self.get("/directory").await
     }
 
-    /// One page of the search, as the web's `listingsPath`: an empty `q`
-    /// or `language` and offset 0 are left out.
+    /// One page of the search, as the web's `listingsPath`: an empty `q`,
+    /// `language` or `topic` and offset 0 are left out.
     pub async fn listings(
         &self,
         q: Option<&str>,
         language: Option<&str>,
+        topic: Option<&str>,
         offset: u32,
     ) -> Result<ListingPage> {
+        let set = |value: Option<&str>| value.filter(|v| !v.is_empty()).map(str::to_owned);
         let qs = query(&[
-            ("q", q.filter(|q| !q.is_empty()).map(str::to_owned)),
-            (
-                "language",
-                language.filter(|l| !l.is_empty()).map(str::to_owned),
-            ),
+            ("q", set(q)),
+            ("language", set(language)),
+            ("topic", set(topic)),
             ("offset", (offset > 0).then(|| offset.to_string())),
         ]);
         self.get(&format!("/directory/listings{qs}")).await
@@ -2145,12 +2269,23 @@ impl Http {
             .await
     }
 
+    /// The account's requests to join that wait, and those declined until
+    /// it may ask again, newest first (GEL-150).
+    pub async fn own_join_requests(&self) -> Result<Vec<OwnJoinRequest>> {
+        self.get("/users/me/join-requests")
+            .await
+            .map(|Lenient(v)| v)
+    }
+
+    /// Withdraws the account's request to join `server`.
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
-        self.send_empty(
-            Method::DELETE,
-            &format!("/directory/listings/{server}/request"),
-        )
-        .await
+        // Remove in v0.31: an older server withdraws only from a listed one.
+        let path = if crate::version::own_join_requests(self.server_version().as_deref()) {
+            format!("/users/me/join-requests/{server}")
+        } else {
+            format!("/directory/listings/{server}/request")
+        };
+        self.send_empty(Method::DELETE, &path).await
     }
 
     /// Operator's report route, open to members and to whoever sees the
@@ -2237,6 +2372,31 @@ impl Http {
             &format!("/servers/{server}/join-requests/{user}/decline"),
         )
         .await
+    }
+
+    /// Declines the requests of `users`; one that is no longer open is left
+    /// as it is (GEL-146).
+    pub async fn decline_join_requests(&self, server: Uuid, users: &[Uuid]) -> Result<()> {
+        for chunk in users.chunks(JOIN_REQUESTS_AT_ONCE) {
+            let _: serde_json::Value = self
+                .send(
+                    Method::POST,
+                    &format!("/servers/{server}/join-requests/decline-all"),
+                    &json!({ "user_ids": chunk }),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The requests answered in the last 30 days, newest first, from
+    /// `before` (the last page's `next`) on (GEL-146).
+    pub async fn join_history(&self, server: Uuid, before: Option<i64>) -> Result<JoinHistoryPage> {
+        let mut path = format!("/servers/{server}/join-requests/history");
+        if let Some(before) = before {
+            path.push_str(&format!("?before={before}"));
+        }
+        self.get(&path).await
     }
 
     // ---------------------------------------------------------- operator
@@ -2590,15 +2750,15 @@ mod tests {
         let http = Http::new(&base).unwrap();
         let status = runtime.block_on(http.directory_status()).unwrap();
         assert_eq!(status.languages[0].listings, 3);
-        for (q, language, offset) in [
-            (None, None, 0),
-            (Some(""), Some(""), 0),
-            (Some("rust & co"), None, 0),
-            (None, Some("en"), 30),
-            (Some("50%_"), Some("de"), 60),
+        for (q, language, topic, offset) in [
+            (None, None, None, 0),
+            (Some(""), Some(""), Some(""), 0),
+            (Some("rust & co"), None, None, 0),
+            (None, Some("en"), None, 30),
+            (Some("50%_"), Some("de"), Some("music"), 60),
         ] {
             let page = runtime
-                .block_on(http.listings(q, language, offset))
+                .block_on(http.listings(q, language, topic, offset))
                 .unwrap();
             assert!(page.listings.is_empty() && page.next_offset.is_none());
         }
@@ -2611,7 +2771,7 @@ mod tests {
                 "GET /api/directory/listings HTTP/1.1",
                 "GET /api/directory/listings?q=rust+%26+co HTTP/1.1",
                 "GET /api/directory/listings?language=en&offset=30 HTTP/1.1",
-                "GET /api/directory/listings?q=50%25_&language=de&offset=60 HTTP/1.1",
+                "GET /api/directory/listings?q=50%25_&language=de&topic=music&offset=60 HTTP/1.1",
             ]
         );
     }
@@ -2692,6 +2852,18 @@ mod tests {
                     r#"[{"id":"00000000-0000-0000-0000-000000000009","target_kind":"server","target_name":"Filmclub","created_at":"2026-11-10T10:00:00Z"}]"#
                         .to_owned(),
                 ),
+                ["GET", path] if path.contains("/join-requests/history") => (
+                    "200 OK",
+                    r#"{"entries":[{"id":7,"user":{"id":"00000000-0000-0000-0000-000000000003","name":"Kai","avatar_url":null},"decision":"declined","by":null,"decided_at":"2026-12-20T10:00:00Z"},{"id":6,"decision":"withdrawn"}],"next":6}"#.to_owned(),
+                ),
+                ["POST", path] if path.ends_with("/decline-all") => {
+                    ("200 OK", r#"{"declined":1}"#.to_owned())
+                }
+                ["GET", "/api/users/me/join-requests"] => (
+                    "200 OK",
+                    r#"[{"server_id":"00000000-0000-0000-0000-000000000001","name":"Keller","icon_url":null,"state":"declined","created_at":"2026-12-20T10:00:00Z","retry_at":"2026-12-28T10:00:00Z"},{"server_id":"00000000-0000-0000-0000-000000000002","state":"paused"}]"#
+                        .to_owned(),
+                ),
                 ["GET", path] if path.ends_with("/join-requests") => (
                     "200 OK",
                     r#"[{"user_id":"00000000-0000-0000-0000-000000000003","name":"Kai","avatar_url":null,"message":"","created_at":"2026-11-10T10:00:00Z"}]"#
@@ -2712,6 +2884,14 @@ mod tests {
             let answer = http.request_join(server, "Hallo!").await.unwrap();
             assert_eq!(answer.request, RequestState::Pending);
             http.withdraw_request(server).await.unwrap();
+            // Remove in v0.31.
+            http.note_server_version("0.29.4");
+            http.withdraw_request(server).await.unwrap();
+            http.note_server_version("0.30.0");
+            // One this client cannot read is left out.
+            let own = http.own_join_requests().await.unwrap();
+            assert_eq!(own.len(), 1);
+            assert_eq!(own[0].state, RequestState::Declined);
             let report = ReportBody {
                 reason: ReportReason::Other,
                 details: Some("Werbung".into()),
@@ -2751,15 +2931,28 @@ mod tests {
                 listed: true,
                 description: "Filme.".into(),
                 language: "de".into(),
+                topic: None,
                 join_mode: JoinMode::Open,
                 tag: Some("FILM".into()),
                 tag_emoji: Some(String::new()),
+                request_prompt: Some("Was baust du?".into()),
+                message_required: Some(true),
             };
             let saved = http.put_listing_settings(server, &form).await.unwrap();
             assert_eq!(saved.join_mode, JoinMode::Open);
             assert_eq!(http.join_requests(server).await.unwrap()[0].user_id, kai);
             http.accept_join_request(server, kai).await.unwrap();
             http.decline_join_request(server, kai).await.unwrap();
+            // More than one call takes go in two.
+            let many: Vec<Uuid> = (0..=JOIN_REQUESTS_AT_ONCE).map(|_| kai).collect();
+            http.decline_join_requests(server, &many).await.unwrap();
+            // An entry this client cannot read is left out.
+            let history = http.join_history(server, None).await.unwrap();
+            assert_eq!((history.entries.len(), history.next), (1, Some(6)));
+            assert_eq!(history.entries[0].decision, JoinDecision::Declined);
+            assert_eq!(history.entries[0].user.name, "Kai");
+            assert!(history.entries[0].by.is_none());
+            http.join_history(server, history.next).await.unwrap();
             // An alt text alone: the message's text is not sent and stays.
             http.edit_alt_text(message, picture, "Ein Hund.")
                 .await
@@ -2769,13 +2962,22 @@ mod tests {
         let s = "00000000-0000-0000-0000-000000000001";
         let u = "00000000-0000-0000-0000-000000000003";
         let m = "00000000-0000-0000-0000-000000000006";
+        let users = |n: usize| {
+            format!(
+                r#"{{"user_ids":[{}]}}"#,
+                vec![format!("\"{u}\""); n].join(",")
+            )
+        };
+        let (hundred, one) = (users(100), users(1));
         let expected = [
             (format!("POST /api/directory/listings/{s}/join"), ""),
             (
                 format!("POST /api/directory/listings/{s}/request"),
                 r#"{"message":"Hallo!"}"#,
             ),
+            (format!("DELETE /api/users/me/join-requests/{s}"), ""),
             (format!("DELETE /api/directory/listings/{s}/request"), ""),
+            ("GET /api/users/me/join-requests".to_owned(), ""),
             (
                 format!("POST /api/servers/{s}/reports"),
                 r#"{"reason":"other","details":"Werbung"}"#,
@@ -2805,7 +3007,7 @@ mod tests {
             (format!("GET /api/servers/{s}/listing"), ""),
             (
                 format!("PUT /api/servers/{s}/listing"),
-                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":""}"#,
+                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":"","request_prompt":"Was baust du?","message_required":true}"#,
             ),
             (format!("GET /api/servers/{s}/join-requests"), ""),
             (
@@ -2814,6 +3016,19 @@ mod tests {
             ),
             (
                 format!("POST /api/servers/{s}/join-requests/{u}/decline"),
+                "",
+            ),
+            (
+                format!("POST /api/servers/{s}/join-requests/decline-all"),
+                hundred.as_str(),
+            ),
+            (
+                format!("POST /api/servers/{s}/join-requests/decline-all"),
+                one.as_str(),
+            ),
+            (format!("GET /api/servers/{s}/join-requests/history"), ""),
+            (
+                format!("GET /api/servers/{s}/join-requests/history?before=6"),
                 "",
             ),
             (

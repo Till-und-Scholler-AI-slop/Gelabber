@@ -59,9 +59,12 @@ import { forgetServer, useServer, useServers } from "../servers/queries.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
+import { JoinStepHost } from "../servers/JoinStepHost.tsx";
+import { RulesBanner } from "../servers/Rules.tsx";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
+import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import {
@@ -115,6 +118,7 @@ function Workspace() {
   // Only while the directory is on: otherwise the page is "not found".
   const { data: directory } = useDirectoryStatus();
   const onDiscover = pathname === "/discover" && directory?.enabled === true;
+  const onOwnRequests = pathname === OWN_REQUESTS_PATH;
   // Before the early returns so hooks keep their order; the rail shares it.
   const { data: servers } = useServers();
   // Voice room and settings load in the background once the first screen is
@@ -146,9 +150,17 @@ function Workspace() {
         sidebar={<DiscoverSidebar />}
       />
     );
+  // One's own requests stand beside the directory while there is one.
+  if (onOwnRequests && directory?.enabled)
+    return (
+      <WorkspaceFrame
+        place={t("place.joinRequests")}
+        sidebar={<DiscoverSidebar />}
+      />
+    );
   return (
     <WorkspaceFrame
-      place="Gelabber"
+      place={onOwnRequests ? t("place.joinRequests") : "Gelabber"}
       sidebar={
         <aside className="channel-sidebar" aria-label={t("sidebar.label")}>
           <div className="sidebar-brand">Gelabber{/* i18n-ok */}</div>
@@ -376,37 +388,41 @@ function SelectedServer({
       />
     );
   return (
-    <WorkspaceFrame
-      serverId={serverId}
-      place={server ?? listed ?? "Gelabber"}
-      banner={
-        server ? (
-          <>
-            <PreviewBanner server={server} />
-            <JoinsPauseBanner server={server} />
-          </>
-        ) : null
-      }
-      sidebar={
-        server ? (
-          <InServer server={server}>
-            <ChannelSidebar server={server} activeChannelId={channelId} />
-          </InServer>
-        ) : (
-          <SidebarPlaceholder
-            failure={
-              error
-                ? {
-                    message: t("channels.loadFailed"),
-                    pending: isFetching,
-                    onRetry: () => void refetch(),
-                  }
-                : undefined
-            }
-          />
-        )
-      }
-    />
+    <>
+      <WorkspaceFrame
+        serverId={serverId}
+        place={server ?? listed ?? "Gelabber"}
+        banner={
+          server ? (
+            <>
+              <PreviewBanner server={server} />
+              <RulesBanner server={server} />
+              <JoinsPauseBanner server={server} />
+            </>
+          ) : null
+        }
+        sidebar={
+          server ? (
+            <InServer server={server}>
+              <ChannelSidebar server={server} activeChannelId={channelId} />
+            </InServer>
+          ) : (
+            <SidebarPlaceholder
+              failure={
+                error
+                  ? {
+                      message: t("channels.loadFailed"),
+                      pending: isFetching,
+                      onRetry: () => void refetch(),
+                    }
+                  : undefined
+              }
+            />
+          )
+        }
+      />
+      <JoinStepHost key={serverId} serverId={serverId} />
+    </>
   );
 }
 

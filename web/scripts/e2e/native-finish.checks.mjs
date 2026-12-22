@@ -5,11 +5,21 @@ import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 import * as native from "./native-evaluate.mjs";
 import * as options from "./browser-options.mjs";
+// Native work that never answers. It uses up its budget on the mocked clock,
+// and only once it was asked for, so no slow runner can expire it earlier.
+function hung(t, budgetMs) {
+  setImmediate(() => t.mock.timers.tick(budgetMs));
+  return new Promise(() => {});
+}
 async function finishProbe(
+  t,
   brokenClose = false,
   stopRejected = false,
   actorClose,
 ) {
+  // Time stands still but for hung(): a healthy step on a slow machine cannot
+  // run out of its budget.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const actions = [],
     reports = [];
   let actorEvaluations = 0,
@@ -63,7 +73,7 @@ async function finishProbe(
           }
           if (actorIndex === 0 && fn.name === "sample") {
             actorEvaluations++;
-            return new Promise(() => {});
+            return hung(t, 2);
           }
           if (actorIndex === 0) actorEvaluations++;
           if (arg?.path === "/servers/server-control" && arg.method === "GET") {
@@ -81,7 +91,7 @@ async function finishProbe(
         },
         close: async () => {
           actions.push("quarantined-page-close");
-          if (brokenClose === "pending") return new Promise(() => {});
+          if (brokenClose === "pending") return hung(t, 5_000);
           if (brokenClose) throw new Error("PRIVATE-close-error");
           pageClosed = true;
         },
@@ -95,7 +105,7 @@ async function finishProbe(
             pageClosed = true;
             throw new Error("PRIVATE-context-close-rejected");
           }
-          if (brokenClose === "pending") return new Promise(() => {});
+          if (brokenClose === "pending") return hung(t, 5_000);
           if (brokenClose) throw new Error("PRIVATE-close-error");
           pageClosed = true;
         },
@@ -103,7 +113,7 @@ async function finishProbe(
     },
     close: async () => {
       actions.push("browser-close");
-      if (brokenClose === "pending") return new Promise(() => {});
+      if (brokenClose === "pending") return hung(t, 5_000);
       if (brokenClose) throw new Error("PRIVATE-close-error");
     },
   };
@@ -118,17 +128,7 @@ async function finishProbe(
       firefox: { launch: async () => browser },
     },
     "./probe.mjs": { instrument() {}, sample() {} },
-    "./native-evaluate.mjs": {
-      ...native,
-      // Closes that never settle run into the harness's own deadline: shorten
-      // it to 25 ms for that case only. Everywhere else the 5/12 s budgets
-      // stay, so a healthy step on a slow machine cannot run out of time.
-      deadlineProbe:
-        brokenClose === "pending"
-          ? (probe, deadline) =>
-              native.deadlineProbe(probe, Math.min(deadline, Date.now() + 25))
-          : native.deadlineProbe,
-    },
+    "./native-evaluate.mjs": native,
     "./browser-options.mjs": options,
     "node:child_process": {
       execFileSync: (_cmd, args) =>
@@ -146,7 +146,13 @@ async function finishProbe(
       },
     },
   };
-  const context = vm.createContext({ URL, process, console: { log() {} } });
+  const context = vm.createContext({
+    URL,
+    process,
+    console: { log() {} },
+    // The harness sets its deadlines on the mocked clock too.
+    Date,
+  });
   const source = new vm.SourceTextModule(
     await readFile(new URL("./harness.mjs", import.meta.url), "utf8"),
     {
@@ -195,8 +201,8 @@ async function finishProbe(
     assert.equal(actorEvaluations, evaluatedAfterTimeout);
   return { actions, reports, process, before, evaluatedAfterTimeout };
 }
-test("actual finish skips only actor page whose owned context close completed successfully", async () => {
-  const r = await finishProbe(false, false, "owned-context");
+test("actual finish skips only actor page whose owned context close completed successfully", async (t) => {
+  const r = await finishProbe(t, false, false, "owned-context");
   assert.ok(!r.actions.includes("closed-actor-evaluate-attempt"));
   assert.equal(r.process.exitCode, 0);
   assert.equal(r.reports[0].gate.passed, true);
@@ -204,8 +210,8 @@ test("actual finish skips only actor page whose owned context close completed su
   assert.equal(r.actions.at(-1), "report-write");
 });
 for (const mode of ["external-page", "rejected"]) {
-  test(`actual finish keeps unexpected closed page or rejected owned close red ${mode}`, async () => {
-    const r = await finishProbe(false, false, mode);
+  test(`actual finish keeps unexpected closed page or rejected owned close red ${mode}`, async (t) => {
+    const r = await finishProbe(t, false, false, mode);
     assert.ok(r.actions.includes("closed-actor-evaluate-attempt"));
     assert.equal(r.process.exitCode, 1);
     assert.equal(r.reports[0].gate.passed, false);
@@ -218,8 +224,8 @@ for (const mode of ["external-page", "rejected"]) {
     assert.ok(!JSON.stringify(r).includes("PRIVATE"));
   });
 }
-test("actual harness InterfaceTimeout -> finish never reevaluates quarantined page and reaches cleanup/report", async () => {
-  const r = await finishProbe();
+test("actual harness InterfaceTimeout -> finish never reevaluates quarantined page and reaches cleanup/report", async (t) => {
+  const r = await finishProbe(t);
   assert.equal(r.evaluatedAfterTimeout, r.before + 1);
   assert.ok(r.actions.includes("quarantined-page-close"));
   assert.ok(r.actions.includes("cleanup-context-close"));
@@ -228,8 +234,8 @@ test("actual harness InterfaceTimeout -> finish never reevaluates quarantined pa
   assert.equal(r.reports[0].gate.passed, false);
   assert.equal(r.reports[0].cleanup[0].status, 204);
 });
-test("actual healthy stop rejection is redacted FAIL/Exit1 while all later cleanup/report actions continue", async () => {
-  const r = await finishProbe(false, true);
+test("actual healthy stop rejection is redacted FAIL/Exit1 while all later cleanup/report actions continue", async (t) => {
+  const r = await finishProbe(t, false, true);
   assert.ok(r.actions.includes("healthy-stop-evaluate-rejected"));
   assert.ok(r.actions.includes("cleanup-context-close"));
   assert.ok(r.actions.includes("browser-close"));
@@ -248,8 +254,8 @@ test("actual healthy stop rejection is redacted FAIL/Exit1 while all later clean
   );
   assert.ok(!JSON.stringify(r).includes("PRIVATE-native-close-error"));
 });
-test("actual harness broken page/context/browser closes stay red and cannot prevent later cleanup/report", async () => {
-  const r = await finishProbe(true);
+test("actual harness broken page/context/browser closes stay red and cannot prevent later cleanup/report", async (t) => {
+  const r = await finishProbe(t, true);
   assert.ok(r.actions.includes("cleanup-context-close"));
   assert.ok(r.actions.includes("browser-close"));
   assert.equal(r.actions.at(-1), "report-write");
@@ -262,8 +268,8 @@ test("actual harness broken page/context/browser closes stay red and cannot prev
   );
   assert.ok(!JSON.stringify(r).includes("PRIVATE-close-error"));
 });
-test("actual harness pending close paths time out visibly and still write the report", async () => {
-  const r = await finishProbe("pending");
+test("actual harness pending close paths time out visibly and still write the report", async (t) => {
+  const r = await finishProbe(t, "pending");
   assert.equal(r.actions.at(-1), "report-write");
   assert.equal(r.process.exitCode, 1);
   assert.equal(r.reports[0].cleanup[0].status, 204);

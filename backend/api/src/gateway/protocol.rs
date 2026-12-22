@@ -863,8 +863,8 @@ pub enum ServerFrame {
     #[serde(rename = "err")]
     Err {
         e: &'static str,
-        /// Why, where `e` alone does not say: `channel_full` (GEL-158) on a
-        /// refused join. `e` stays a code every client knows. On a refused
+        /// Why, where `e` alone does not say: `channel_full` (GEL-158) or
+        /// `rules_not_accepted` (GEL-160) on a refused join. `e` stays a code every client knows. On a refused
         /// `vst` it is `voice_status` (GEL-162), so that nobody takes the
         /// error for one about their seat, and on a refused change of the
         /// seat in the room view `voice_seat` (GEL-205).
@@ -925,10 +925,25 @@ pub enum ServerFrame {
     /// accepted (issue #520). Only to that account's own sockets.
     #[serde(rename = "jn")]
     Joined { s: Uuid },
+    /// The account accepted the rules of server `s` on some device
+    /// (GEL-160): it takes part there now. Only to its own sockets.
+    #[serde(rename = "ra")]
+    RulesAccepted { s: Uuid },
     /// Server `s` has `n` pending requests to join now (issue #520). Only to
-    /// the accounts that answer them.
+    /// the accounts that answer them, on every change and, since v0.30, for
+    /// each of their servers when a socket opens (0 included). With `w` new
+    /// ones came in (GEL-146), to be announced.
     #[serde(rename = "jq")]
-    JoinRequests { s: Uuid, n: i64 },
+    JoinRequests {
+        s: Uuid,
+        n: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        w: Option<JoinRequestNotice>,
+    },
+    /// The account's request to join was declined (GEL-150), to be
+    /// announced. Only to that account's own sockets.
+    #[serde(rename = "jd")]
+    JoinDeclined(JoinDecline),
     /// Server `s` has `n` open flagged messages now (GEL-136). Only to the
     /// accounts that handle them (`servers::flags`).
     #[serde(rename = "fl")]
@@ -1252,13 +1267,13 @@ impl ServerFrame {
         }
     }
 
-    /// The channel's user limit refused a join (GEL-158). `forbidden` with
-    /// the reason beside it: a client waits forever on a code it does not
-    /// know.
-    pub fn channel_full(server_id: Uuid, channel_id: Uuid) -> Self {
+    /// A refused join that clients explain: the channel's user limit
+    /// (GEL-158) or rules to accept (GEL-160). `forbidden` with the `reason`
+    /// beside it: a client waits forever on a code it does not know.
+    pub fn join_refused(reason: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
         Self::Err {
             e: "forbidden",
-            r: Some(crate::error::CHANNEL_FULL),
+            r: Some(reason),
             s: Some(server_id),
             c: Some(channel_id),
         }
@@ -1665,6 +1680,31 @@ impl RequestNotice {
     }
 }
 
+/// New requests to join a server, as the pages announce them (GEL-146): the
+/// first one by name, those of the minutes after it only counted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JoinRequestNotice {
+    /// How many are new.
+    pub n: i64,
+    /// Who asked, when it is one person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u: Option<crate::friends::Person>,
+}
+
+/// A declined request to join server `s` (GEL-150). The account is no member,
+/// so the frame names the server. It does not say who declined.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JoinDecline {
+    pub s: Uuid,
+    /// The server's name.
+    pub n: String,
+    /// Its picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub i: Option<String>,
+    /// When the account may ask again.
+    pub u: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestEvent {
@@ -1693,8 +1733,17 @@ pub enum UserFrame {
     },
     #[serde(rename = "jn")]
     Joined { s: Uuid },
+    #[serde(rename = "ra")]
+    RulesAccepted { s: Uuid },
     #[serde(rename = "jq")]
-    JoinRequests { s: Uuid, n: i64 },
+    JoinRequests {
+        s: Uuid,
+        n: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        w: Option<JoinRequestNotice>,
+    },
+    #[serde(rename = "jd")]
+    JoinDeclined(JoinDecline),
     #[serde(rename = "fl")]
     Flags { s: Uuid, n: i64 },
     #[serde(rename = "rh")]
@@ -1790,7 +1839,9 @@ impl UserFrame {
             UserFrame::Locale { l } => ServerFrame::Locale { l },
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
-            UserFrame::JoinRequests { s, n } => ServerFrame::JoinRequests { s, n },
+            UserFrame::RulesAccepted { s } => ServerFrame::RulesAccepted { s },
+            UserFrame::JoinRequests { s, n, w } => ServerFrame::JoinRequests { s, n, w },
+            UserFrame::JoinDeclined(notice) => ServerFrame::JoinDeclined(notice),
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
             UserFrame::ReportHandled { n } => ServerFrame::ReportHandled { n },
             UserFrame::Friends { n } => ServerFrame::Friends { n },
@@ -2583,7 +2634,20 @@ mod tests {
                 r#"{"op":"jn","s":"00000000-0000-0000-0000-000000000001"}"#,
             ),
             (
-                super::UserFrame::JoinRequests { s, n: 3 },
+                super::UserFrame::RulesAccepted { s },
+                r#"{"op":"ra","s":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                super::UserFrame::JoinDeclined(super::JoinDecline {
+                    s,
+                    n: "Filmclub".into(),
+                    i: None,
+                    u: chrono::DateTime::UNIX_EPOCH,
+                }),
+                r#"{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Filmclub","u":"1970-01-01T00:00:00Z"}"#,
+            ),
+            (
+                super::UserFrame::JoinRequests { s, n: 3, w: None },
                 r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000001","n":3}"#,
             ),
             (

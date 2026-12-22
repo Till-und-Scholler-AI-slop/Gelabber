@@ -105,6 +105,7 @@ export const chat = defineCatalog(
     "row.replyUnavailable":
       "Die ursprüngliche Nachricht ist von vor deinem Beitritt.",
     "row.replyAttachment": "Anhang",
+    "row.replyJoined": "ist dem Server beigetreten",
     "row.replyLabel": "Antwort auf {name}: {summary}. Zur Nachricht springen",
     "row.failed": "Diese Nachricht kann nicht angezeigt werden.",
 
@@ -483,6 +484,7 @@ export const chat = defineCatalog(
     "system.groupNameRemoved": "{by} hat den Gruppennamen entfernt.",
     "system.groupAdded": "{by} hat {users} hinzugefügt.",
     "system.groupLeft": "{user} hat die Gruppe verlassen.",
+    "system.memberJoined": "{name} ist dem Server beigetreten.",
 
     // Voice messages (GEL-309): the recorder in the composer and the player
     // in the chat. `excerpt` stands wherever another file is named.
@@ -825,6 +827,7 @@ export const chat = defineCatalog(
     "row.replyDeleted": "The original message was deleted.",
     "row.replyUnavailable": "The original message is from before you joined.",
     "row.replyAttachment": "Attachment",
+    "row.replyJoined": "joined the server",
     "row.replyLabel": "Reply to {name}: {summary}. Jump to message",
     "row.failed": "This message cannot be shown.",
 
@@ -1163,6 +1166,7 @@ export const chat = defineCatalog(
     "system.groupNameRemoved": "{by} removed the group name.",
     "system.groupAdded": "{by} added {users}.",
     "system.groupLeft": "{user} left the group.",
+    "system.memberJoined": "{name} joined the server.",
 
     "voiceMessage.record": "Record voice message",
     "voiceMessage.inCall": "You can’t record a voice message during a call.",

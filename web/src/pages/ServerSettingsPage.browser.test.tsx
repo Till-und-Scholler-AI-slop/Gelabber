@@ -1,29 +1,47 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
+  Outlet,
   RouterProvider,
+  type RouterHistory,
 } from "@tanstack/react-router";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
-import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
+import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
+import { useKeptSteps } from "../servers/firstSteps.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
+import { useLeaveFromMenu } from "../servers/leave.ts";
 import type {
   Channel,
   Member,
   Permission,
   ServerDetail,
   ServerRole,
+  UpdateServerInput,
 } from "../servers/types.ts";
+import { getGateway } from "../ws/client.ts";
+import type { ErrFrame } from "../ws/protocol.ts";
+import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
 
@@ -31,6 +49,7 @@ const SERVER: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -49,6 +68,8 @@ const SERVER: ServerDetail = {
   emoji: [],
 };
 
+const LOUNGE = "0190f6b2-0000-7000-8000-0000000000c1";
+
 beforeEach(() => {
   recordSettingsOrigin("/login", "/login");
   useLastChannel.setState({ byUser: {} });
@@ -64,8 +85,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The settings page of `server` at `/s/s1/settings`, as u1 sees it. */
-async function open(server: ServerDetail, directory = false) {
+/** The settings page of `server` at `/s/s1/settings`, as u1 sees it, in
+ * `layout`. */
+async function open(
+  server: ServerDetail,
+  directory = false,
+  history: RouterHistory = createMemoryHistory({
+    initialEntries: ["/s/s1/settings"],
+  }),
+  layout: () => ReactNode = () => <Outlet />,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -74,11 +103,13 @@ async function open(server: ServerDetail, directory = false) {
   client.setQueryData(directoryKeys.status("u1", generation), {
     enabled: directory,
     languages: [],
+    topics: [],
   });
   const root = createRootRoute();
   const workspace = createRoute({
     getParentRoute: () => root,
     id: "workspace",
+    component: layout,
   });
   const router = createRouter({
     routeTree: root.addChildren([
@@ -93,9 +124,14 @@ async function open(server: ServerDetail, directory = false) {
           path: "/s/$serverId/c/$channelId",
           component: () => <p>Kanal</p>,
         }),
+        createRoute({
+          getParentRoute: () => workspace,
+          path: "/",
+          component: () => <p>Start</p>,
+        }),
       ]),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/s/s1/settings"] }),
+    history,
   });
   await render(
     <QueryClientProvider client={client}>
@@ -114,12 +150,33 @@ it("opened without an origin, the page closes to the server's last channel", asy
   await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
 });
 
+it("goes to a section linked to while the page is open (GEL-146)", async () => {
+  const router = await open(
+    { ...SERVER, permissions: ["moderate_members"] },
+    true,
+  );
+  const heading = page.getByRole("heading", { name: "Verzeichnis" });
+  await expect.element(heading).toBeVisible();
+  // Twice: the reader may have scrolled on in between.
+  for (let time = 0; time < 2; time += 1) {
+    await router.navigate({
+      to: "/s/$serverId/settings",
+      params: { serverId: "s1" },
+      hash: "server-settings-verzeichnis",
+    });
+    await expect.element(heading).toHaveFocus();
+    (document.activeElement as HTMLElement).blur();
+  }
+});
+
 it("filters the members as one types into the search (GEL-166)", async () => {
   const member = (user_id: string, name: string) => ({
     user_id,
     name,
     username: name.toLowerCase(),
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     deactivated: false,
     role: "member" as const,
@@ -389,6 +446,8 @@ const role = (id: string, name: string, position: number): ServerRole => ({
   server_id: "s1",
   name,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions: [],
   position,
   hoist: false,
@@ -401,6 +460,8 @@ const person = (user_id: string, name: string, role_ids: string[] = []) =>
     name,
     username: name.toLowerCase(),
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     deactivated: false,
     role: user_id === "lena" ? "owner" : "member",
@@ -722,6 +783,7 @@ it("sets the AFK channel and the time at once (GEL-198)", async () => {
     ],
     afk_channel_id: null,
     afk_timeout_s: 900,
+    system_channel_id: null,
   };
   const sent: unknown[] = [];
   vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
@@ -749,6 +811,197 @@ it("sets the AFK channel and the time at once (GEL-198)", async () => {
     .toEqual([{ afk_channel_id: "c3" }, { afk_timeout_s: 300 }]);
 });
 
+it("switches the welcome messages on and off and picks their channel (GEL-138)", async () => {
+  const text = (id: string, name: string, limited = false) =>
+    ({ id, name, kind: "text", limited }) as Channel;
+  const server: ServerDetail = {
+    ...SERVER,
+    role: "owner",
+    channels: [
+      text("c1", "team", true),
+      text("c2", "allgemein"),
+      { ...text("c3", "Sofa"), kind: "voice" },
+    ],
+  };
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return new Response("{}", { status: 404 });
+    const body = JSON.parse(String(init.body)) as { system_channel_id: string };
+    sent.push(body.system_channel_id);
+    server.system_channel_id = body.system_channel_id || null;
+    return Response.json(server);
+  });
+  await open(server);
+  const lines = page.getByRole("switch", { name: /^Willkommensnachrichten/ });
+  const channel = page.getByLabelText("Kanal für Willkommensnachrichten");
+  const note = page.getByText("Neue Mitglieder sehen die Zeile nicht", {
+    exact: false,
+  });
+  await expect.element(lines).not.toBeChecked();
+  await expect.element(channel).not.toBeInTheDocument();
+
+  // On with the first channel that new members see.
+  await lines.click();
+  await expect.element(channel).toHaveValue("c2");
+  const names = [...channel.element().querySelectorAll("option")].map(
+    (option) => option.textContent,
+  );
+  expect(names).toEqual(["team", "allgemein"]);
+  await expect.element(note).not.toBeInTheDocument();
+
+  await channel.selectOptions("team");
+  await expect.element(note).toBeVisible();
+  await lines.click();
+  await expect.element(channel).not.toBeInTheDocument();
+  await expect.poll(() => sent).toEqual(["c2", "c1", ""]);
+});
+
+it("writes the welcome text with a preview, saves and removes it (GEL-156)", async () => {
+  const server: ServerDetail = {
+    ...SERVER,
+    role: "owner",
+    channels: [
+      {
+        id: LOUNGE,
+        name: "lounge",
+        kind: "text",
+        category_id: null,
+      } as Channel,
+    ],
+  };
+  const sent: string[] = [];
+  stubApi(({ method, path, body }) => {
+    if (method !== "PATCH" || path !== "/api/servers/s1") return undefined;
+    const { welcome_text } = body as { welcome_text: string };
+    sent.push(welcome_text);
+    server.welcome = welcome_text
+      ? { text: welcome_text, updated_at: `2026-12-22T10:00:0${sent.length}Z` }
+      : null;
+    return [200, server];
+  });
+  await open({ ...server });
+  const form = page.getByRole("region", { name: "Allgemein" });
+  const field = form.getByRole("combobox", { name: "Willkommenstext" });
+  const save = form.getByRole("button", { name: "Speichern" });
+  await field.fill("**Hallo** @Tom, schau in #lounge");
+  const preview = () => document.querySelector(".server-text__preview");
+  await expect
+    .poll(() => preview()?.querySelector("strong")?.textContent)
+    .toBe("Hallo");
+  expect(preview()?.textContent).toContain("@Tom, schau in");
+  await expect.element(form.getByText(/^\d+ \/ 2000 Zeichen$/)).toBeVisible();
+
+  await save.last().click();
+  await expect
+    .poll(() => sent)
+    .toEqual([`**Hallo** @Tom, schau in <#${LOUNGE}>`]);
+  await expect.element(field).toHaveValue("**Hallo** @Tom, schau in #lounge");
+  await expect
+    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .not.toBeInTheDocument();
+
+  await field.fill("");
+  await save.last().click();
+  await expect.poll(() => sent.at(-1)).toBe("");
+  await expect.poll(preview).toBeNull();
+});
+
+it("does not send a welcome text over 2000 characters (GEL-156)", async () => {
+  const sent: unknown[] = [];
+  stubApi(({ method, body }) => {
+    if (method === "PATCH") sent.push(body);
+    return undefined;
+  });
+  await open({ ...SERVER, permissions: ["manage_server"] });
+  const form = page.getByRole("region", { name: "Allgemein" });
+  const field = form.getByRole("combobox", { name: "Willkommenstext" });
+  await field.fill("a".repeat(2001));
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect.element(form.getByText("2001 / 2000 Zeichen")).toBeVisible();
+  await form.getByRole("button", { name: "Speichern" }).last().click();
+  await expect.element(field).toHaveFocus();
+  expect(sent).toEqual([]);
+
+  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect.element(field).toHaveValue("");
+});
+
+describe("the rules in the settings (GEL-160)", () => {
+  const rules = page.getByRole("region", { name: "Regeln" });
+  const field = rules.getByRole("combobox", { name: "Regeln" });
+  const required = rules.getByRole("switch", {
+    name: /^Mitglieder müssen die Regeln akzeptieren/,
+  });
+  const askAgain = rules.getByRole("button", { name: "Alle erneut fragen" });
+
+  it("are written, required at first, and no longer once switched off", async () => {
+    const server: ServerDetail = { ...SERVER, role: "owner", rules: null };
+    const sent: unknown[] = [];
+    stubApi(({ method, path, body }) => {
+      if (method !== "PATCH" || path !== "/api/servers/s1") return undefined;
+      sent.push(body);
+      const { rules_text, rules_required } = body as UpdateServerInput;
+      server.rules = {
+        text: rules_text ?? server.rules!.text,
+        required: rules_required ?? true,
+        version: 1,
+      };
+      return [200, server];
+    });
+    await open({ ...server });
+    await expect.element(required).not.toBeInTheDocument();
+    await field.fill("**Seid nett**");
+    await expect
+      .element(rules.getByText(/^\d+ \/ 4000 Zeichen$/))
+      .toBeVisible();
+    await rules.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(required).toBeChecked();
+    await expect.element(askAgain).toBeVisible();
+
+    await required.click();
+    await expect.element(required).not.toBeChecked();
+    await expect.element(askAgain).not.toBeInTheDocument();
+    await expect
+      .poll(() => sent)
+      .toEqual([{ rules_text: "**Seid nett**" }, { rules_required: false }]);
+  });
+
+  it("ask everyone again only for the owner, and only after a question", async () => {
+    const written = { text: "Seid nett", required: true, version: 1 };
+    const writes = stubApi(({ path }) =>
+      path === "/api/servers/s1/rules/ask-again"
+        ? [200, { ...written, version: 2 }]
+        : undefined,
+    );
+    await open({ ...SERVER, role: "owner", rules: written });
+    const question = page.getByRole("alertdialog", {
+      name: "Alle erneut fragen?",
+    });
+    await askAgain.click();
+    await question.getByRole("button", { name: "Abbrechen" }).click();
+    await expect.element(question).not.toBeInTheDocument();
+    expect(writes).toEqual([]);
+
+    await askAgain.click();
+    await question.getByRole("button", { name: "Alle erneut fragen" }).click();
+    await expect.element(rules.getByText("Alle werden gefragt.")).toBeVisible();
+    expect(writes.map(({ path }) => path)).toEqual([
+      "/api/servers/s1/rules/ask-again",
+    ]);
+  });
+
+  it("offer whoever manages the server no way to ask again", async () => {
+    stubApi(() => undefined);
+    await open({
+      ...SERVER,
+      permissions: ["manage_server"],
+      rules: { text: "Seid nett", required: true, version: 1 },
+    });
+    await expect.element(required).toBeChecked();
+    await expect.element(askAgain).not.toBeInTheDocument();
+  });
+});
+
 it("uploads a picked server image only once its crop is applied (GEL-328)", async () => {
   const writes = stubApi(({ method, path }) =>
     method === "PUT" && path === "/api/servers/s1/icon"
@@ -771,4 +1024,391 @@ it("uploads a picked server image only once its crop is applied (GEL-328)", asyn
   await expect.poll(() => icon().length).toBe(1);
   const image = await createImageBitmap(icon()[0]!.body as Blob);
   expect([image.width, image.height]).toEqual([256, 256]);
+});
+
+it("uploads a banner cropped to 3:1, shows it and removes it (GEL-130)", async () => {
+  const manager = { ...SERVER, permissions: ["manage_server" as const] };
+  const canvas = new OffscreenCanvas(400, 300);
+  canvas.getContext("2d")!.fillRect(0, 0, 400, 300);
+  const picture = await canvas.convertToBlob();
+  const stored = URL.createObjectURL(picture);
+  onTestFinished(() => URL.revokeObjectURL(stored));
+  const writes = stubApi(({ method, path }) =>
+    path === "/api/servers/s1/banner"
+      ? [200, { ...manager, banner_url: method === "PUT" ? stored : null }]
+      : undefined,
+  );
+  await open(manager);
+  const banner = page.getByRole("group", { name: "Banner" });
+  await expect
+    .element(banner.getByText("Wer einen Einladungslink hat", { exact: false }))
+    .toBeVisible();
+  const remove = banner.getByRole("button", { name: "Entfernen" });
+  await expect.element(remove).not.toBeInTheDocument();
+
+  await userEvent.upload(
+    page.getByLabelText("Banner auswählen"),
+    new File([picture], "bild.png", { type: "image/png" }),
+  );
+  await page
+    .getByRole("dialog", { name: "Bild zuschneiden" })
+    .getByRole("button", { name: "Anwenden" })
+    .click();
+  await expect.element(remove).toBeVisible();
+  const image = await createImageBitmap(writes[0]!.body as Blob);
+  expect([image.width, image.height]).toEqual([960, 320]);
+  expect(banner.element().querySelector("img")!.src).toBe(stored);
+
+  await remove.click();
+  await expect.poll(() => banner.element().querySelector("img")).toBeNull();
+  await expect.element(remove).not.toBeInTheDocument();
+  expect(writes.map(({ method }) => method)).toEqual(["PUT", "DELETE"]);
+});
+
+const descriptionField = () =>
+  page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("textbox", { name: "Beschreibung" });
+// The first of two: the other saves the welcome text (GEL-156).
+const saveGeneral = () =>
+  page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("button", { name: "Speichern" })
+    .first()
+    .click();
+
+it("saves the description alone, in one line (GEL-130)", async () => {
+  const manager = {
+    ...SERVER,
+    description: "Filme.",
+    permissions: ["manage_server" as const],
+  };
+  const writes = stubApi(({ method, path, body }) =>
+    method === "PATCH" && path === "/api/servers/s1"
+      ? [200, { ...manager, ...(body as object) }]
+      : undefined,
+  );
+  await open(manager);
+  await expect.element(descriptionField()).toHaveValue("Filme.");
+  await descriptionField().fill("Jeden Freitag\nein Film.");
+  await expect
+    .element(descriptionField())
+    .toHaveValue("Jeden Freitag ein Film.");
+  await saveGeneral();
+  await expect
+    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .not.toBeInTheDocument();
+  expect(writes.map(({ body }) => body)).toEqual([
+    { description: "Jeden Freitag ein Film." },
+  ]);
+
+  await descriptionField().fill("a".repeat(301));
+  await saveGeneral();
+  await expect
+    .element(descriptionField())
+    .toHaveAccessibleDescription(/Die Beschreibung ist zu lang\./);
+  expect(writes).toHaveLength(1);
+  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect
+    .element(descriptionField())
+    .toHaveValue("Jeden Freitag ein Film.");
+});
+
+it("says why a listed server keeps its description (GEL-130)", async () => {
+  const manager = {
+    ...SERVER,
+    description: "Filme.",
+    permissions: ["manage_server" as const],
+  };
+  stubApi(({ method }) =>
+    method === "PATCH"
+      ? [
+          422,
+          {
+            error: "validation_failed",
+            message: "",
+            fields: { description: "required" },
+          },
+        ]
+      : undefined,
+  );
+  await open(manager);
+  await descriptionField().fill("");
+  await saveGeneral();
+  await expect
+    .element(descriptionField())
+    .toHaveAccessibleDescription(
+      /Im Verzeichnis braucht der Server eine Beschreibung\./,
+    );
+  await expect.element(descriptionField()).toHaveValue("");
+});
+
+it("ticks the owner's first step once the settings were open (GEL-115)", async () => {
+  useKeptSteps.setState({ byUser: {} });
+  await open({
+    ...SERVER,
+    role: "owner",
+    owner_id: "u1",
+    created_at: new Date().toISOString(),
+  });
+  await expect
+    .poll(() => useKeptSteps.getState().byUser.u1?.s1?.openedSettings)
+    .toBe(true);
+});
+
+// GEL-134: unsaved forms, and the server's name before it is gone.
+
+const nameField = () =>
+  page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("textbox", { name: "Servername" });
+const question = () =>
+  page.getByRole("alertdialog", { name: "Änderungen verwerfen?" });
+const closeSettings = () =>
+  page.getByRole("button", { name: "Einstellungen schließen" }).click();
+
+it("asks before it leaves with an unsaved name", async () => {
+  stubApi(() => undefined);
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  await nameField().fill("Küche");
+
+  await closeSettings();
+  await question().getByRole("button", { name: "Abbrechen" }).click();
+  await expect.element(question()).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/s/s1/settings");
+  await expect.element(nameField()).toHaveValue("Küche");
+
+  await closeSettings();
+  await question().getByRole("button", { name: "Verwerfen" }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+it("asks once for several unsaved forms", async () => {
+  stubSafety(() => [200, {}]);
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  await expect.element(limitField()).toHaveValue("20");
+  await nameField().fill("Küche");
+  await limitField().fill("30");
+
+  await closeSettings();
+  await question().getByRole("button", { name: "Verwerfen" }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+  await expect.element(question()).not.toBeInTheDocument();
+});
+
+it("has the browser ask before the tab closes on an unsaved name", async () => {
+  stubApi(() => undefined);
+  // A tab of its own, so the test's own page stays where it is.
+  const frame = document.createElement("iframe");
+  const loaded = new Promise((resolve) => (frame.onload = resolve));
+  frame.src = "/inter-license.txt";
+  document.body.append(frame);
+  await loaded;
+  const tab = frame.contentWindow!;
+  tab.history.replaceState(null, "", "/s/s1/settings");
+  const history = createBrowserHistory({ window: tab });
+  const closing = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    tab.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    await open({ ...SERVER, permissions: ["manage_server"] }, false, history);
+    await expect.element(nameField()).toHaveValue("Wohnzimmer");
+    expect(closing()).toBe(false);
+    await nameField().fill("Küche");
+    await expect.poll(closing).toBe(true);
+    await page.getByRole("button", { name: "Zurücksetzen" }).click();
+    await expect.poll(closing).toBe(false);
+  } finally {
+    history.destroy();
+    frame.remove();
+  }
+});
+
+it("resets a form to the saved values, and then leaves without a question", async () => {
+  stubSafety(() => [200, {}]);
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  const reset = page.getByRole("button", { name: "Zurücksetzen" });
+  await expect.element(limitField()).toHaveValue("20");
+  await expect.element(reset).not.toBeInTheDocument();
+
+  await nameField().fill("Küche");
+  await reset.click();
+  await expect.element(nameField()).toHaveValue("Wohnzimmer");
+  await limitField().fill("3");
+  await reset.click();
+  await expect.element(limitField()).toHaveValue("20");
+  await expect.element(reset).not.toBeInTheDocument();
+
+  await closeSettings();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+it("has nothing unsaved once the name is saved", async () => {
+  const manager = { ...SERVER, permissions: ["manage_server" as const] };
+  stubApi(({ method, path, body }) =>
+    method === "PATCH" && path === "/api/servers/s1"
+      ? [200, { ...manager, ...(body as object) }]
+      : undefined,
+  );
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open(manager);
+  await nameField().fill("Küche");
+  await page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("button", { name: "Speichern" })
+    .first()
+    .click();
+  await expect
+    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .not.toBeInTheDocument();
+  await expect.element(nameField()).toHaveValue("Küche");
+
+  await closeSettings();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+const owned = (): ServerDetail => ({
+  ...moderated([]),
+  role: "owner",
+  owner_id: "u1",
+});
+const confirmName = () =>
+  page.getByRole("textbox", { name: "Name des Servers zur Bestätigung" });
+
+/** Home, without a question about the unsaved name on the way. */
+async function goesHome(router: Awaited<ReturnType<typeof open>>) {
+  await expect.element(page.getByText("Start")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  await expect.element(question()).not.toBeInTheDocument();
+}
+
+/** The page with an unsaved name, and the gateway's word to it. */
+async function openWithGateway() {
+  stubApi(() => undefined);
+  const listeners: ((err: ErrFrame) => void)[] = [];
+  const onErr = vi
+    .spyOn(getGateway(), "onErr")
+    .mockImplementation((listener) => {
+      listeners.push(listener);
+      return () => undefined;
+    });
+  onTestFinished(() => onErr.mockRestore());
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    false,
+    undefined,
+    () => {
+      useRealtimeBridge("s1");
+      return <Outlet />;
+    },
+  );
+  await nameField().fill("Küche");
+  return {
+    router,
+    say: (e: string) => listeners.at(-1)!({ op: "err", e, s: "s1" }),
+  };
+}
+
+it.each(["kicked", "banned", "server_blocked"])(
+  "goes home from an unsaved name when the gateway says %s",
+  async (e) => {
+    const { router, say } = await openWithGateway();
+    say(e);
+    await goesHome(router);
+  },
+);
+
+it("takes an open question along when the user is removed", async () => {
+  const { router, say } = await openWithGateway();
+  await closeSettings();
+  await expect.element(question()).toBeVisible();
+  say("kicked");
+  await goesHome(router);
+});
+
+it("asks only whether to leave the server, from its menu", async () => {
+  stubApi(() => [204, null]);
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    false,
+    undefined,
+    () => {
+      const leave = useLeaveFromMenu();
+      return (
+        <>
+          <button type="button" onClick={() => void leave(SERVER)}>
+            Menü: Server verlassen
+          </button>
+          <Outlet />
+        </>
+      );
+    },
+  );
+  await nameField().fill("Küche");
+
+  await page.getByRole("button", { name: "Menü: Server verlassen" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Server „Wohnzimmer“ verlassen?" })
+    .getByRole("button", { name: "Verlassen" })
+    .click();
+  await goesHome(router);
+});
+
+it("deletes the server only once its exact name is typed", async () => {
+  const writes = stubApi(({ method }) =>
+    method === "DELETE" ? [204, null] : undefined,
+  );
+  const router = await open(owned());
+  // Unsaved edits go with the server: no second question.
+  await nameField().fill("Küche");
+  await page.getByRole("button", { name: "Server löschen" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Server „Wohnzimmer“ endgültig löschen?",
+  });
+  const submit = dialog.getByRole("button", { name: "Server löschen" });
+  await expect.element(submit).toBeDisabled();
+  await confirmName().fill("wohnzimmer");
+  await expect.element(submit).toBeDisabled();
+  await confirmName().fill(" Wohnzimmer ");
+  await submit.click();
+
+  await expect
+    .poll(() => writes.filter((call) => call.method === "DELETE"))
+    .toEqual([expect.objectContaining({ path: "/api/servers/s1" })]);
+  await expect.poll(() => router.state.location.pathname).toBe("/");
+});
+
+it("hands the server to the member searched for, once its name is typed", async () => {
+  const writes = stubApi(({ path }) =>
+    path.endsWith("/transfer") ? [204, null] : undefined,
+  );
+  await open(owned());
+  await page.getByRole("button", { name: "Übergeben…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Server übergeben" });
+  const submit = dialog.getByRole("button", { name: "Übergeben" });
+  // The name alone does not do: nobody is chosen yet.
+  await confirmName().fill("Wohnzimmer");
+  await expect.element(submit).toBeDisabled();
+
+  await dialog
+    .getByRole("combobox", { name: "Neuen Inhaber suchen" })
+    .fill("jon");
+  await expect
+    .element(dialog.getByRole("option", { name: /Tom/ }))
+    .not.toBeInTheDocument();
+  await dialog.getByRole("option", { name: /Jonas/ }).click();
+  await expect.element(dialog.getByText("@jonas")).toBeVisible();
+  await submit.click();
+
+  await expect
+    .poll(() => writes.map(({ path, body }) => ({ path, body })))
+    .toContainEqual({
+      path: "/api/servers/s1/transfer",
+      body: { user_id: "u2" },
+    });
 });

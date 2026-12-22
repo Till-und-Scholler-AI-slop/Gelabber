@@ -345,6 +345,151 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     assert_eq!(invites.body[0]["uses"], 1);
 }
 
+/// GEL-123: without a session an invite tells the server's name, picture
+/// and size and when the link ends, and nothing else.
+#[sqlx::test]
+async fn an_invite_shows_its_server_without_a_session(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let invite = create_invite(
+        &mut owner,
+        &id_of(&server),
+        json!({ "expires_in_hours": 1 }),
+    )
+    .await;
+    let code = invite["code"].as_str().unwrap();
+
+    let mut visitor = Client::new(pool);
+    for typed in [code.to_owned(), code.to_ascii_uppercase()] {
+        let res = visitor
+            .send(Method::GET, &format!("/api/invites/{typed}/public"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(
+            res.body,
+            json!({
+                "code": code,
+                "server": {
+                    "name": "Team", "icon_url": null, "banner_url": null,
+                    "description": "", "member_count": 2,
+                },
+                "expires_at": invite["expires_at"],
+                "needs_approval": false,
+            })
+        );
+    }
+    for image in ["picture", "banner"] {
+        let res = visitor
+            .send(
+                Method::GET,
+                &format!("/api/invites/{code}/public/{image}"),
+                None,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "it has no {image}");
+    }
+}
+
+/// GEL-123: whoever tries codes hears the same about one that never was,
+/// ran out, was used up or belongs to a blocked server. Only a pause of
+/// joins, which ends, says so, and only for a link that works.
+#[sqlx::test]
+async fn dead_invites_answer_alike_without_a_session(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let id = id_of(&create_server(&mut owner, "Team").await);
+    let mut code = async |terms| {
+        let invite = create_invite(&mut owner, &id, terms).await;
+        invite["code"].as_str().unwrap().to_owned()
+    };
+    let (open, expired, spent) = (
+        code(json!({})).await,
+        code(json!({ "expires_in_hours": 1 })).await,
+        code(json!({ "max_uses": 1 })).await,
+    );
+    for sql in [
+        "UPDATE invites SET expires_at = now() - interval '1 minute' WHERE expires_at IS NOT NULL",
+        "UPDATE invites SET uses = 1 WHERE max_uses = 1",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let mut visitor = Client::new(pool.clone());
+    let mut look = async |code: &str| {
+        let mut answers = Vec::new();
+        for path in ["public", "public/picture", "public/banner"] {
+            let res = visitor
+                .send(Method::GET, &format!("/api/invites/{code}/{path}"), None)
+                .await;
+            answers.push((res.status, res.body));
+        }
+        assert_eq!(answers[0], answers[1], "the picture goes with the link");
+        assert_eq!(answers[0], answers[2], "so does the banner");
+        answers.remove(0)
+    };
+
+    let unknown = look("abcdefghjkmn").await;
+    assert_eq!(unknown.0, StatusCode::GONE);
+    assert_eq!(unknown.1["error"], "invite_invalid");
+    for code in ["no-code", &expired, &spent] {
+        assert_eq!(look(code).await, unknown, "{code}");
+    }
+
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{id}/joins-pause"),
+            Some(json!({ "hours": 1, "dms": false })),
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    let paused = look(&open).await;
+    assert_eq!(paused.0, StatusCode::FORBIDDEN);
+    assert_eq!(paused.1["error"], "joins_paused");
+    assert!(!paused.1.to_string().contains("Team"), "{}", paused.1);
+    assert_eq!(look(&expired).await, unknown);
+
+    sqlx::query("UPDATE servers SET blocked_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(look(&open).await, unknown);
+}
+
+/// GEL-123: an address gets 30 previews a minute, whatever it asks for, and
+/// the pictures count on their own.
+#[sqlx::test]
+async fn public_previews_are_limited_per_address(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let id = id_of(&create_server(&mut owner, "Team").await);
+    let invite = create_invite(&mut owner, &id, json!({})).await;
+    let preview = format!("/api/invites/{}/public", invite["code"].as_str().unwrap());
+    let picture = format!("{preview}/picture");
+
+    let mut visitor = Client::new(pool);
+    let mut look = async |path: &str, ip: &str| {
+        visitor
+            .send_with(Method::GET, path, None, |request| {
+                request
+                    .headers_mut()
+                    .unwrap()
+                    .insert("x-forwarded-for", ip.parse().unwrap());
+            })
+            .await
+    };
+    let (one, other) = ("198.51.100.7", "198.51.100.8");
+    for (path, status) in [
+        (&preview, StatusCode::OK),
+        (&picture, StatusCode::NOT_FOUND),
+    ] {
+        for _ in 0..30 {
+            assert_eq!(look(path, one).await.status, status);
+        }
+        let res = look(path, one).await;
+        assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.body["error"], "rate_limited");
+        assert_eq!(look(path, other).await.status, status);
+    }
+}
+
 #[sqlx::test]
 async fn invites_expire_and_run_out(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
@@ -1170,36 +1315,195 @@ async fn servers_are_listed_in_join_order(pool: PgPool) {
     assert_eq!(list.body[2]["role"], "member");
 }
 
-/// Issue #515: a new server's first channels are named in its creator's
-/// language; members never see anyone's language.
-#[sqlx::test]
-async fn a_new_server_is_named_in_the_creator_language(pool: PgPool) {
-    let (mut owner, _) = two_users(pool).await;
-    let res = owner
+async fn speak(client: &mut Client, locale: &str) {
+    let res = client
         .send(
             Method::PUT,
             "/api/me/locale",
-            Some(json!({ "locale": "en" })),
+            Some(json!({ "locale": locale })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
 
-    let server = create_server(&mut owner, "Team Ada").await;
-    let categories: Vec<_> = server["categories"]
-        .as_array()
+/// The name and the key of each row, in order.
+fn starters(rows: &Value) -> Vec<(&str, Option<&str>)> {
+    rows.as_array()
         .unwrap()
         .iter()
-        .map(|c| c["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(categories, ["Text channels", "Voice channels"]);
-    let channels: Vec<_> = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| (c["name"].as_str().unwrap(), c["kind"].as_str().unwrap()))
-        .collect();
-    assert_eq!(channels, [("general", "text"), ("Living room", "voice")]);
+        .map(|row| (row["name"].as_str().unwrap(), row["starter_key"].as_str()))
+        .collect()
+}
+
+/// Issue #515, GEL-115: a new server's first channels are stored in its
+/// creator's language, with the key each client names them by in its
+/// reader's.
+#[sqlx::test]
+async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    speak(&mut owner, "en").await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let detail = member
+        .send(
+            Method::GET,
+            &format!("/api/servers/{}", id_of(&server)),
+            None,
+        )
+        .await
+        .body;
+    for seen in [&server, &detail] {
+        assert_eq!(
+            starters(&seen["categories"]),
+            [
+                ("Text channels", Some("text_channels")),
+                ("Voice channels", Some("voice_channels"))
+            ]
+        );
+        assert_eq!(
+            starters(&seen["channels"]),
+            [
+                ("general", Some("general")),
+                ("Living room", Some("living_room"))
+            ]
+        );
+        // The clients tell by the times that nobody added these.
+        let made = |row: &Value| row["created_at"].as_str().unwrap().parse().unwrap();
+        let created: chrono::DateTime<chrono::Utc> = made(seen);
+        let after = |n: usize| (made(&seen["channels"][n]) - created).num_microseconds();
+        assert_eq!((after(0), after(1)), (Some(0), Some(1)));
+    }
     assert!(server["members"][0].get("locale").is_none());
+
+    let made = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{}/channels", id_of(&server)),
+            Some(json!({ "name": "general", "kind": "text" })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert!(made.body.get("starter_key").is_none(), "{}", made.body);
+}
+
+/// GEL-115: only a rename makes a starter name the server's own. A v0.29
+/// client sends the stored name along with any other change; one that shows
+/// the translated name says when the stored one was chosen.
+#[sqlx::test]
+async fn renaming_a_starter_channel_or_category_clears_its_key(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let rows = [
+        ("categories", 0, "Textkanäle", "text_channels"),
+        ("channels", 0, "allgemein", "general"),
+        ("channels", 1, "Wohnzimmer", "living_room"),
+    ];
+    for (kind, at, name, key) in rows {
+        let path = format!("/api/{kind}/{}", id_of(&server[kind][at]));
+        let mut patch = async |body: Value| {
+            let res = owner.send(Method::PATCH, &path, Some(body)).await;
+            assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
+            (res.body["name"].clone(), res.body["starter_key"].clone())
+        };
+        let kept = (json!(name), json!(key));
+        assert_eq!(patch(json!({ "name": name })).await, kept);
+        assert_eq!(patch(json!({ "send_role_ids": [] })).await, kept);
+        let own = json!({ "name": name, "starter_key": "" });
+        assert_eq!(patch(own).await, (json!(name), Value::Null));
+        // Once cleared it does not come back with the name.
+        assert_eq!(patch(json!({ "name": "neu" })).await.0, "neu");
+        assert_eq!(
+            patch(json!({ "name": name })).await,
+            (json!(name), Value::Null)
+        );
+    }
+
+    let other = create_server(&mut owner, "Zwei").await;
+    let path = format!("/api/channels/{}", id_of(&other["channels"][0]));
+    let res = owner
+        .send(Method::PATCH, &path, Some(json!({ "name": "plauderei" })))
+        .await;
+    assert_eq!(res.body["name"], "plauderei", "{}", res.body);
+    assert!(res.body.get("starter_key").is_none(), "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &path,
+            Some(json!({ "starter_key": "general" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["starter_key"], "invalid");
+}
+
+/// GEL-115: the lists that name a channel outside its server carry the key
+/// too, until it is renamed.
+#[sqlx::test]
+async fn every_list_that_names_a_channel_says_its_starter_key(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel = id_of(&server["channels"][0]);
+    let messages = format!("/api/channels/{channel}/messages");
+    let me = member.user_id().to_owned();
+    let post = async |client: &mut Client, path: &str, body: Value| {
+        let res = client.send(Method::POST, path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
+        res.body
+    };
+    let text = format!("<@{me}> hallo");
+    let said = post(&mut owner, &messages, json!({ "content": text })).await;
+    let id = id_of(&said);
+    post(&mut member, &messages, json!({ "forward_of": id })).await;
+    let later = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+    let planned = json!({ "channel_id": channel, "content": "bald", "send_at": later });
+    post(&mut member, "/api/me/scheduled", planned).await;
+    let res = member
+        .send(
+            Method::PUT,
+            &format!("/api/me/bookmarks/{id}"),
+            Some(json!({})),
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+
+    let mut named = async || {
+        let mut get = async |path: &str| {
+            let res = member.send(Method::GET, path, None).await;
+            assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
+            res.body
+        };
+        let history = get(&messages).await;
+        [
+            get("/api/me/mentions").await["mentions"][0].clone(),
+            get("/api/me/bookmarks").await["bookmarks"][0]["saved"].clone(),
+            get("/api/me/scheduled").await["messages"][0]["target"].clone(),
+            history["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|m| m["forward"].get("origin"))
+                .expect("a forward")
+                .clone(),
+        ]
+        .map(|place| {
+            (
+                place["channel_name"].clone(),
+                place["channel_starter_key"].clone(),
+            )
+        })
+    };
+    let starter = (json!("allgemein"), json!("general"));
+    assert_eq!(named().await, std::array::from_fn(|_| starter.clone()));
+
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{channel}"),
+            Some(json!({ "name": "treff" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let own = (json!("treff"), Value::Null);
+    assert_eq!(named().await, std::array::from_fn(|_| own.clone()));
 }
 
 fn transfer_path(id: &str) -> String {
@@ -2055,6 +2359,83 @@ async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
         log[0]["changes"],
         json!({ "default_notify_level": { "old": "all", "new": "mentions" } })
     );
+}
+
+/// The welcome text (GEL-156): written with `manage_server` by a message's
+/// rules, read by every member with the detail, announced to open clients,
+/// and logged without its content. Its time moves only with the text.
+#[sqlx::test]
+async fn a_welcome_text_reaches_every_member(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    let res = owner
+        .register("owner@example.com", "test-pass-123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = Client::with_state(state.clone());
+    member.bootstrap().await;
+    let res = member
+        .register("member@example.com", "test-pass-123", "Bob")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let path = format!("/api/servers/{id}");
+    let write = |text: &str| Some(json!({ "welcome_text": text }));
+
+    let detail = member.send(Method::GET, &path, None).await;
+    assert_eq!(detail.body["welcome"], Value::Null, "{}", detail.body);
+    let res = member.send(Method::PATCH, &path, write("Hallo")).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    for (text, code) in [
+        ("ä".repeat(2001), "too_long"),
+        ("a\u{0}b".into(), "invalid"),
+    ] {
+        let res = owner.send(Method::PATCH, &path, write(&text)).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["welcome_text"], code, "{}", res.body);
+    }
+    let longest = "ä".repeat(2000);
+    let res = owner.send(Method::PATCH, &path, write(&longest)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["welcome"]["text"], json!(longest));
+
+    let mut ws = ws::connect(addr, &member).await;
+    ws::send(&mut ws, json!({ "op": "s", "s": id })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    let res = owner
+        .send(Method::PATCH, &path, write("  # Hallo\r\n**alle**\n"))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let first = res.body["welcome"].clone();
+    assert_eq!(first["text"], "# Hallo\n**alle**");
+    assert!(first["updated_at"].is_string(), "{first}");
+    until(&mut ws, |f| f["d"]["k"] == "a").await;
+    let detail = member.send(Method::GET, &path, None).await;
+    assert_eq!(detail.body["welcome"], first);
+
+    // The same text again, and another setting, leave its time alone.
+    for patch in [
+        json!({ "welcome_text": "# Hallo\n**alle**" }),
+        json!({ "name": "Crew" }),
+        json!({}),
+    ] {
+        let res = owner.send(Method::PATCH, &path, Some(patch)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["welcome"], first);
+    }
+    let res = owner.send(Method::PATCH, &path, write("Neu")).await;
+    assert_ne!(res.body["welcome"]["updated_at"], first["updated_at"]);
+    let res = owner.send(Method::PATCH, &path, write("  \n")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["welcome"], Value::Null);
+
+    let log = crate::server_audit::entries(&mut owner, &id, "server").await;
+    let changes: Vec<&Value> = log.iter().map(|entry| &entry["changes"]).collect();
+    let text = json!({ "welcome_text": { "old": null, "new": null } });
+    let name = json!({ "name": { "old": "Team", "new": "Crew" } });
+    assert_eq!(changes, [&text, &text, &name, &text, &text], "{log:?}");
 }
 
 /// The migration that brings the default level (GEL-203) keeps what push did

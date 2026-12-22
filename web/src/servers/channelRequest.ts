@@ -7,6 +7,7 @@ import {
   sendAccessOf,
   type AccessSelection,
 } from "./roles.ts";
+import { storedName } from "./rules.ts";
 import type {
   Category,
   Channel,
@@ -64,13 +65,24 @@ function changed(
   return sameAccess(initial, selection) ? undefined : sent(selection, server);
 }
 
+/** What a changed name sends. A starter channel or category stops being one
+ * with it, also where the name typed is the one the server stored in its
+ * creator's language (GEL-115). */
+const renamed = (
+  row: Pick<Channel, "starter_key">,
+  name: string,
+): Pick<UpdateChannelInput, "name" | "starter_key"> => ({
+  name,
+  ...(row.starter_key && { starter_key: "" }),
+});
+
 /** What the channel form's submit sends: a patch of the channel, or the
  * new channel, with who sees it (`limited`, `role_ids`, `member_ids`) and
  * who writes or speaks in it (`send_limited`, `send_role_ids`, GEL-92)
  * where they changed. A new channel sends both as the dialog shows them,
  * which start as its category's (GEL-95). */
 export function channelRequest(
-  editing: Pick<Channel, "id"> | null,
+  editing: Pick<Channel, "id" | "name" | "kind" | "starter_key"> | null,
   form: {
     name: string;
     kind: ChannelKind;
@@ -106,7 +118,16 @@ export function channelRequest(
     return {
       mode: "edit",
       id: editing.id,
-      patch: { name: form.name, category_id, ...fields, ...form.voice },
+      patch: {
+        // The name shown for a starter channel is not the stored one.
+        ...(editing.starter_key &&
+        storedName(form.name, editing.kind) === editing.name
+          ? {}
+          : renamed(editing, form.name)),
+        category_id,
+        ...fields,
+        ...form.voice,
+      },
     };
   return {
     mode: "create",
@@ -119,7 +140,7 @@ export function channelRequest(
  * `null` when nothing changed. A list goes only when it changed, with its
  * flag and roles (GEL-99); a category has no single members. */
 export function categoryRequest(
-  editing: Pick<Category, "id" | "name"> | null,
+  editing: Pick<Category, "id" | "name" | "starter_key"> | null,
   form: {
     name: string;
     initialAccess: AccessSelection;
@@ -148,8 +169,10 @@ export function categoryRequest(
   };
   if (!editing)
     return { mode: "create", input: { name: form.name, ...fields } };
-  const patch: UpdateCategoryInput = { ...fields };
-  if (form.name.trim() !== editing.name) patch.name = form.name;
+  const patch: UpdateCategoryInput = {
+    ...fields,
+    ...(form.name.trim() !== editing.name && renamed(editing, form.name)),
+  };
   if (Object.keys(patch).length === 0 && form.channelIds.length === 0)
     return null;
   return {

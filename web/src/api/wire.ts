@@ -21,12 +21,19 @@ import type {
   AuditPage,
   Category,
   Channel,
+  Layout,
   Member,
   MemberJoin,
+  OwnTemplate,
+  Rules,
   Server,
   ServerDetail,
   ServerRole,
+  StarterLayout,
+  TemplateLink,
+  TemplatePreview,
 } from "../servers/types.ts";
+import { isJoinMode } from "../discover/rules.ts";
 import { ApiError } from "./client.ts";
 import {
   absentOr,
@@ -124,6 +131,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   text(value.name) &&
   text(value.owner_id) &&
   absentOr(value.icon_url, textOrNull) &&
+  absentOr(value.banner_url, textOrNull) &&
+  absentOr(value.description, text) &&
   text(value.created_at) &&
   text(value.role) &&
   texts(value.permissions) &&
@@ -134,13 +143,17 @@ export const isServer: Check<Server> = (value): value is Server =>
   isJoinsPauseOrNull(value.joins_pause) &&
   isServerLevel(value.default_notify_level) &&
   textOrNull(value.afk_channel_id) &&
-  count(value.afk_timeout_s);
+  count(value.afk_timeout_s) &&
+  textOrNull(value.system_channel_id) &&
+  absentOr(value.role_choice, flag) &&
+  absentOr(value.needs_rules, flag);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
   text(value.id) &&
   text(value.server_id) &&
   text(value.name) &&
+  absentOr(value.starter_key, textOrNull) &&
   text(value.created_at) &&
   absentOr(value.limited, flag) &&
   absentOr(value.role_ids, texts) &&
@@ -153,6 +166,7 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   text(value.server_id) &&
   textOrNull(value.category_id) &&
   text(value.name) &&
+  absentOr(value.starter_key, textOrNull) &&
   text(value.kind) &&
   text(value.created_at) &&
   flag(value.limited) &&
@@ -210,6 +224,8 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   count(value.position) &&
   flag(value.hoist) &&
   flag(value.mentionable) &&
+  absentOr(value.self_assignable, flag) &&
+  absentOr(value.description, textOrNull) &&
   text(value.created_at);
 
 const isServerEmoji = (value: unknown) =>
@@ -220,6 +236,18 @@ const isServerEmoji = (value: unknown) =>
   textOrNull(value.uploader_id) &&
   text(value.created_at);
 
+const isWelcomeOrNull = (value: unknown) =>
+  value === null ||
+  (record(value) && text(value.text) && text(value.updated_at));
+
+export const isRules: Check<Rules> = (value): value is Rules =>
+  record(value) &&
+  text(value.text) &&
+  flag(value.required) &&
+  count(value.version);
+
+const isRulesOrNull = (value: unknown) => value === null || isRules(value);
+
 export const isServerDetail: Check<ServerDetail> = (
   value,
 ): value is ServerDetail =>
@@ -228,7 +256,71 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
-  listOf((value as Fields).emoji, isServerEmoji);
+  listOf((value as Fields).emoji, isServerEmoji) &&
+  absentOr((value as Fields).welcome, isWelcomeOrNull) &&
+  absentOr(
+    (value as Fields).directory_join_mode,
+    (mode) => mode === null || isJoinMode(mode),
+  ) &&
+  absentOr((value as Fields).rules, isRulesOrNull);
+
+const isPlaces = (value: unknown) => value === null || listOf(value, count);
+
+/** What a layout says of a category and of a channel alike. */
+const isLayoutPlace = (value: unknown): value is Fields =>
+  record(value) &&
+  text(value.name) &&
+  absentOr(value.starter_key, text) &&
+  isPlaces(value.seen_by) &&
+  isPlaces(value.talk_by);
+
+const isLayout: Check<Layout> = (value): value is Layout =>
+  record(value) &&
+  listOf(
+    value.roles,
+    (role) =>
+      record(role) &&
+      text(role.name) &&
+      text(role.color) &&
+      textOrNull(role.icon) &&
+      texts(role.permissions),
+  ) &&
+  listOf(value.categories, isLayoutPlace) &&
+  listOf(
+    value.channels,
+    (channel) =>
+      isLayoutPlace(channel) &&
+      text(channel.kind) &&
+      countOrNull(channel.category),
+  );
+
+export const isStarterLayout: Check<StarterLayout> = (
+  value,
+): value is StarterLayout =>
+  record(value) && text(value.id) && text(value.name) && isLayout(value.layout);
+
+export const isTemplateLink: Check<TemplateLink> = (
+  value,
+): value is TemplateLink =>
+  record(value) &&
+  text(value.code) &&
+  text(value.created_at) &&
+  text(value.updated_at);
+
+export const isOwnTemplate: Check<OwnTemplate> = (
+  value,
+): value is OwnTemplate =>
+  record(value) &&
+  (value.template === null || isTemplateLink(value.template)) &&
+  isLayout(value.layout);
+
+export const isTemplatePreview: Check<TemplatePreview> = (
+  value,
+): value is TemplatePreview =>
+  record(value) &&
+  text(value.code) &&
+  text(value.updated_at) &&
+  isLayout(value.layout);
 
 const isAuditPerson = (value: unknown) =>
   value === null ||
@@ -358,6 +450,7 @@ const isMention: Check<Mention> = (value): value is Mention =>
   textOrNull(value.server_id) &&
   textOrNull(value.server_name) &&
   textOrNull(value.channel_name) &&
+  absentOr(value.channel_starter_key, textOrNull) &&
   (value.channel_kind === "text" ||
     value.channel_kind === "voice" ||
     value.channel_kind === "dm" ||

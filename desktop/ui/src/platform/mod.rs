@@ -43,6 +43,17 @@ pub enum Page<'a> {
     App(&'a mut GelabberApp),
 }
 
+impl Page<'_> {
+    /// The window is to close: whether unsaved forms keep it open, to ask
+    /// about them first (GEL-134).
+    fn holds_window(&mut self) -> bool {
+        match self {
+            Self::App(app) => app.nav_mut().holds_window(),
+            Self::Setup | Self::Retry => false,
+        }
+    }
+}
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -554,8 +565,15 @@ impl Platform {
             .unwrap_or_default()
     }
 
+    /// Closes the window for good: it does not go to the tray.
+    fn quit(&mut self, ctx: &Context) {
+        self.quitting = true;
+        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
     /// Every pass, also while the window is hidden in the tray.
-    pub fn logic(&mut self, ctx: &Context, page: Page<'_>) {
+    pub fn logic(&mut self, ctx: &Context, mut page: Page<'_>) {
         if !self.started {
             self.start(ctx);
         }
@@ -568,11 +586,9 @@ impl Platform {
         for event in events {
             match event {
                 tray::Event::Show => self.show_window(ctx),
-                tray::Event::Quit => {
-                    self.quitting = true;
-                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                }
+                // Unsaved forms are asked about first, in the window.
+                tray::Event::Quit if page.holds_window() => self.show_window(ctx),
+                tray::Event::Quit => self.quit(ctx),
                 tray::Event::Call(action) => call_actions.push(action),
             }
         }
@@ -587,6 +603,14 @@ impl Platform {
         if close && !self.quitting && CLOSE_TO_TRAY.load(Ordering::Relaxed) && tray_shown {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.hide_window(ctx);
+        } else if close && !self.quitting && page.holds_window() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.show_window(ctx);
+        }
+        if let Page::App(app) = &mut page
+            && app.nav_mut().take_close_window()
+        {
+            self.quit(ctx);
         }
         // eframe shows the window after its first frame; hidden again in
         // the same pass, before anything is on screen for long.
@@ -648,9 +672,7 @@ impl Platform {
             self.shortcuts.stop(ctx);
             // "Update installieren" on the setup screen: no call to wait for.
             if self.updates.tick_setup(ctx) {
-                self.quitting = true;
-                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.quit(ctx);
             }
             return;
         };
@@ -700,6 +722,11 @@ impl Platform {
                 joined,
                 deafened,
                 operator_open: *app.nav().route() == crate::route::Route::OperatorMessages,
+                server_settings: match app.nav().route() {
+                    crate::route::Route::ServerSettings(server) => Some(*server),
+                    _ => None,
+                },
+                own_requests: *app.nav().route() == crate::route::Route::OwnRequests,
             },
         );
         if outcome.focus {
@@ -751,9 +778,7 @@ impl Platform {
         }
         // An accepted update: the window closes, main.rs runs the installer.
         if self.updates.tick(&client, now) {
-            self.quitting = true;
-            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            self.quit(ctx);
         }
         if !self.hidden {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -800,7 +825,7 @@ impl Platform {
         let channel = call.with_state(crate::screens::voice::session::joined);
         let name = channel.and_then(|(_, channel)| {
             app.client()
-                .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
         });
         tray.set_call(call.with_state(|s| call_control::InCall::of(s, name)));
     }
@@ -891,7 +916,7 @@ impl Platform {
                 user,
                 |server, channel| {
                     client
-                        .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                        .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
                         .or_else(|| {
                             stored
                                 .filter(|i| (i.server_id, i.channel_id) == (server, channel))
@@ -1171,6 +1196,42 @@ mod tests {
         let window = stored.window.unwrap();
         assert_eq!((window.width, window.height), (900.0, 700.0));
         drop(config);
+    }
+
+    /// GEL-134: closing the window over unsaved server settings keeps it
+    /// open for the question; once the user agrees, it closes.
+    #[test]
+    fn unsaved_forms_keep_the_window_open_until_the_user_agrees() {
+        let _config = paths::testing::TempConfig::new("platform-unsaved");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let mut pass = |app: &mut GelabberApp, close: bool| {
+            let mut input = egui::RawInput::default();
+            if close {
+                let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                root.events.push(egui::ViewportEvent::Close);
+            }
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
+            out.textures_delta.clear();
+            let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+            (
+                commands.contains(&ViewportCommand::CancelClose),
+                commands.contains(&ViewportCommand::Close),
+            )
+        };
+        assert_eq!(pass(&mut app, true), (false, false), "it closes");
+        app.nav_mut().set_unsaved(true);
+        assert_eq!(pass(&mut app, true), (true, false), "it asks");
+        assert!(app.nav().leaving());
+        app.nav_mut().stay();
+        assert_eq!(pass(&mut app, false), (false, false));
+        assert_eq!(pass(&mut app, true), (true, false), "it asks again");
+        app.nav_mut().leave();
+        assert_eq!(pass(&mut app, false), (false, true), "it closes itself");
+        app.nav_mut().set_unsaved(true);
+        assert_eq!(pass(&mut app, true), (false, false), "and is let go");
     }
 
     /// A text in a composer outlasts signing out: it is there again at the

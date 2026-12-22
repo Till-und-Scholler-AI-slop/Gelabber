@@ -6,13 +6,14 @@
 
 use serde::Serialize;
 
-use super::languages;
+use super::{languages, topics};
 use crate::error::FieldErrors;
+use crate::servers::{self, validate::line};
 
-/// Longest listing description (the column's check).
-pub const DESCRIPTION_MAX: usize = 300;
 /// Longest message of a join request (the column's check).
 pub const MESSAGE_MAX: usize = 300;
+/// Longest question to who wants to join (the column's check).
+pub const PROMPT_MAX: usize = 200;
 /// Fewest and most characters of a server tag (the column's check).
 pub const TAG_MIN: usize = 2;
 pub const TAG_MAX: usize = 4;
@@ -50,36 +51,33 @@ impl JoinMode {
     }
 }
 
-/// One line of text a person typed: trimmed, no control characters (which
-/// includes line breaks; Postgres would also refuse NUL with a 500), at
-/// most `max` characters.
-fn line(field: &'static str, raw: &str, max: usize, errors: &mut FieldErrors) -> Option<String> {
-    let value = raw.trim();
-    if value.chars().any(char::is_control) {
-        errors.insert(field, "invalid");
-        return None;
-    }
-    if value.chars().count() > max {
-        errors.insert(field, "too_long");
-        return None;
-    }
-    Some(value.to_owned())
-}
-
-/// The listing description: one line of at most [`DESCRIPTION_MAX`]
-/// characters, required while the server is `listed`. A missing field is
-/// `required` either way, since the form always sends it.
+/// The server's description as the listing form sends it
+/// ([`crate::servers::validate::description`]), required while the server is
+/// `listed`. A missing field is `required` either way, since the form always
+/// sends it.
 pub fn description(raw: Option<&str>, listed: bool, errors: &mut FieldErrors) -> Option<String> {
     let Some(raw) = raw else {
         errors.insert("description", "required");
         return None;
     };
-    let value = line("description", raw, DESCRIPTION_MAX, errors)?;
+    let value = servers::validate::description(raw, errors)?;
     if listed && value.is_empty() {
         errors.insert("description", "required");
         return None;
     }
     Some(value)
+}
+
+/// The question to who wants to join: one line of at most [`PROMPT_MAX`]
+/// characters; empty is none (`Some(None)`). `field` is its name in the
+/// caller's body.
+pub fn request_prompt(
+    field: &'static str,
+    raw: &str,
+    errors: &mut FieldErrors,
+) -> Option<Option<String>> {
+    let value = line(field, raw, PROMPT_MAX, errors)?;
+    Some((!value.is_empty()).then_some(value))
 }
 
 /// A code from [`languages::LANGUAGES`].
@@ -93,6 +91,23 @@ pub fn language(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static 
         errors.insert("language", "invalid");
     }
     found
+}
+
+/// A key from [`topics::TOPICS`], required while the server is `listed`; empty
+/// is none (`Some(None)`).
+pub fn topic(raw: &str, listed: bool, errors: &mut FieldErrors) -> Option<Option<&'static str>> {
+    if raw.is_empty() {
+        if listed {
+            errors.insert("topic", "required");
+            return None;
+        }
+        return Some(None);
+    }
+    let found = topics::find(raw);
+    if found.is_none() {
+        errors.insert("topic", "invalid");
+    }
+    found.map(Some)
 }
 
 /// `open` or `request`.
@@ -173,6 +188,12 @@ pub fn language_filter(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'
     found
 }
 
+/// The search's topic filter: absent or empty is every topic, anything else
+/// must be a key from [`topics::TOPICS`].
+pub fn topic_filter(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static str> {
+    topic(raw.unwrap_or_default(), false, errors).flatten()
+}
+
 /// The search's `offset`: absent is 0, otherwise a multiple of [`PAGE`]
 /// from 0 to [`OFFSET_MAX`].
 pub fn offset(raw: Option<&str>, errors: &mut FieldErrors) -> i64 {
@@ -202,6 +223,7 @@ pub fn like_pattern(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::servers::validate::DESCRIPTION_MAX;
 
     fn run<T>(f: impl FnOnce(&mut FieldErrors) -> Option<T>) -> (Option<T>, FieldErrors) {
         let mut errors = FieldErrors::new();
@@ -313,6 +335,23 @@ mod tests {
         for bad in ["xx", "DE", "deu", " de"] {
             assert_eq!(
                 code("language", |e| language(Some(bad), e)),
+                Some("invalid"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_topic_is_one_of_the_list_and_required_while_listed() {
+        assert_eq!(run(|e| topic("music", true, e)).0, Some(Some("music")));
+        assert_eq!(
+            run(|e| topic("", false, e)),
+            (Some(None), FieldErrors::new())
+        );
+        assert_eq!(code("topic", |e| topic("", true, e)), Some("required"));
+        for bad in ["Musik", "MUSIC", " music", "games"] {
+            assert_eq!(
+                code("topic", |e| topic(bad, false, e)),
                 Some("invalid"),
                 "{bad}"
             );

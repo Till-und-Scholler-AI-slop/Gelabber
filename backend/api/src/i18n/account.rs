@@ -341,7 +341,10 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         letzten Profilbilder und in profile/servers/\n\
                  \x20                         Bild und Banner deiner Serverprofile\n\
                  \x20 feedback.json           dein Feedback, Diagnosen dazu und die Antworten darauf\n\
-                 \x20 operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n",
+                 \x20 operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n\
+                 \x20 join_requests.json      deine offenen Beitrittsanfragen mit ihrem Text und\n\
+                 \x20                         die, die in den letzten 30 Tagen beantwortet\n\
+                 \x20                         wurden, wenn es welche gibt\n",
             ),
             (
                 "Nachrichten",
@@ -382,7 +385,10 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         pictures, and in profile/servers/ the picture\n\
                  \x20                         and banner of your server profiles\n\
                  \x20 feedback.json           your feedback, its diagnostics and the replies to it\n\
-                 \x20 operator_messages.json  the official messages the operators sent you\n",
+                 \x20 operator_messages.json  the official messages the operators sent you\n\
+                 \x20 join_requests.json      your open requests to join a server with their text,\n\
+                 \x20                         and those answered in the last 30 days, if there\n\
+                 \x20                         are any\n",
             ),
             (
                 "Messages",
@@ -599,6 +605,7 @@ mod tests {
                 "feedback.json",
                 "feedback/",
                 "operator_messages.json",
+                "join_requests.json",
                 "servers/ ",
                 "RFC 3339",
             ] {

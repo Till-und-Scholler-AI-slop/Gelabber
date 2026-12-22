@@ -148,6 +148,38 @@ fn hex_digit(b: u8) -> Option<u8> {
     char::from(b).to_digit(16).map(|d| d as u8)
 }
 
+/// Where the user wanted to go while unsaved forms kept them (GEL-134).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Leaving {
+    To(String),
+    Back,
+    Forward,
+    /// The window's close button, or "Beenden" in the tray.
+    CloseWindow,
+    /// "Als diese Rolle ansehen", of the server settings' roles.
+    Preview {
+        server: Uuid,
+        role: Option<Uuid>,
+    },
+}
+
+/// What [`Nav::leave`] leaves to its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    Nothing,
+    Preview { server: Uuid, role: Option<Uuid> },
+}
+
+/// The page's unsaved forms (GEL-134, web pages/unsavedForms.ts). While
+/// they hold something, leaving waits in `wanted` for the page's question.
+#[derive(Debug, Default)]
+struct Unsaved {
+    held: bool,
+    /// The page said so in this frame: with the page, its forms go.
+    told: bool,
+    wanted: Option<Leaving>,
+}
+
 /// The navigation state: the current location and a back stack.
 #[derive(Debug)]
 pub struct Nav {
@@ -162,6 +194,12 @@ pub struct Nav {
     /// The message a link asked for (`?m=`, GEL-310) and its conversation,
     /// until the frame hands it to the chat.
     jump: Option<(Uuid, Uuid)>,
+    unsaved: Unsaved,
+    /// The user agreed to close the window over unsaved forms.
+    close_window: bool,
+    /// The part of the page the last link named (its fragment), until the
+    /// page takes it: also when the address already said so.
+    part: Option<String>,
 }
 
 impl Nav {
@@ -173,6 +211,9 @@ impl Nav {
             before_sign_in: 0,
             changed: true,
             jump: None,
+            unsaved: Unsaved::default(),
+            close_window: false,
+            part: None,
         };
         nav.current = nav.arrive(href);
         nav
@@ -189,6 +230,7 @@ impl Nav {
             next.query.retain(|(key, _)| key != "m");
             self.jump = Some((conversation, message));
         }
+        self.part = (!next.fragment.is_empty()).then(|| next.fragment.clone());
         next
     }
 
@@ -196,6 +238,11 @@ impl Nav {
     /// conversation.
     pub fn take_jump(&mut self) -> Option<(Uuid, Uuid)> {
         self.jump.take()
+    }
+
+    /// The part of the page a link asked for since the last call.
+    pub fn take_part(&mut self) -> Option<String> {
+        self.part.take()
     }
 
     pub fn location(&self) -> &Location {
@@ -206,8 +253,89 @@ impl Nav {
         &self.current.route
     }
 
+    /// The page's word in each frame on whether its forms hold something
+    /// unsaved; leaving the page then waits for [`Self::leave`].
+    pub fn set_unsaved(&mut self, held: bool) {
+        self.unsaved.held = held;
+        self.unsaved.told = true;
+    }
+
+    /// Whether the page holds something unsaved.
+    pub fn unsaved(&self) -> bool {
+        self.unsaved.held
+    }
+
+    /// The user wants to leave the page, which is to ask first.
+    pub fn leaving(&self) -> bool {
+        self.unsaved.wanted.is_some()
+    }
+
+    /// "Abbrechen": the user stays on the page.
+    pub fn stay(&mut self) {
+        self.unsaved.wanted = None;
+    }
+
+    /// Goes where the user wanted to, without what is unsaved.
+    pub fn leave(&mut self) -> Then {
+        match std::mem::take(&mut self.unsaved).wanted {
+            Some(Leaving::To(href)) => self.navigate(&href),
+            Some(Leaving::Back) => {
+                self.back();
+            }
+            Some(Leaving::Forward) => {
+                self.forward();
+            }
+            Some(Leaving::CloseWindow) => self.close_window = true,
+            Some(Leaving::Preview { server, role }) => return Then::Preview { server, role },
+            None => {}
+        }
+        Then::Nothing
+    }
+
+    /// Once per frame, after the page: a page that is gone, or says nothing,
+    /// has nothing unsaved.
+    pub(super) fn settle_unsaved(&mut self) {
+        if !std::mem::take(&mut self.unsaved.told) {
+            self.unsaved = Unsaved::default();
+        }
+    }
+
+    /// Keeps `leaving` for the page's question while it holds something
+    /// unsaved.
+    fn hold(&mut self, leaving: Leaving) -> bool {
+        if self.unsaved.held {
+            self.unsaved.wanted = Some(leaving);
+        }
+        self.unsaved.held
+    }
+
+    /// Whether the way to `next` leaves the page. The sign-in page follows
+    /// a sign-out, which asked by itself (user_panel.rs `losses`).
+    fn leaves_page(&self, next: &Location) -> bool {
+        next.path != self.current.path && next.route != Route::Login
+    }
+
+    /// Closing the window: true when unsaved forms keep it open for now.
+    pub(crate) fn holds_window(&mut self) -> bool {
+        self.hold(Leaving::CloseWindow)
+    }
+
+    /// True once after the user agreed to close the window.
+    pub(crate) fn take_close_window(&mut self) -> bool {
+        std::mem::take(&mut self.close_window)
+    }
+
+    /// The preview of `server` as `role`: true when unsaved forms keep it
+    /// waiting.
+    pub(crate) fn holds_preview(&mut self, server: Uuid, role: Option<Uuid>) -> bool {
+        self.hold(Leaving::Preview { server, role })
+    }
+
     /// Goes to `href` (`/s/…`, `/login?redirect=…`), keeping a way back.
     pub fn navigate(&mut self, href: &str) {
+        if self.leaves_page(&Location::parse(href)) && self.hold(Leaving::To(href.to_owned())) {
+            return;
+        }
         let next = self.arrive(href);
         if next != self.current {
             self.back.push(std::mem::replace(&mut self.current, next));
@@ -220,7 +348,8 @@ impl Nav {
         self.navigate(&route.path());
     }
 
-    /// Goes to `href` in place of the current entry (`replace: true`).
+    /// Goes to `href` in place of the current entry (`replace: true`): the
+    /// app's own moves, which no unsaved form holds.
     pub fn replace(&mut self, href: &str) {
         let next = self.arrive(href);
         if next != self.current {
@@ -229,11 +358,15 @@ impl Nav {
             }
             self.current = next;
             self.changed = true;
+            self.unsaved = Unsaved::default();
         }
     }
 
     /// Back one entry; false when there is none.
     pub fn back(&mut self) -> bool {
+        if self.back.last().is_some_and(|to| self.leaves_page(to)) && self.hold(Leaving::Back) {
+            return true;
+        }
         match self.back.pop() {
             Some(previous) => {
                 self.before_sign_in = self.before_sign_in.min(self.back.len());
@@ -248,6 +381,10 @@ impl Nav {
 
     /// Forward one entry after [`Self::back`]; false when there is none.
     pub fn forward(&mut self) -> bool {
+        if self.forward.last().is_some_and(|to| self.leaves_page(to)) && self.hold(Leaving::Forward)
+        {
+            return true;
+        }
         match self.forward.pop() {
             Some(next) => {
                 self.back.push(std::mem::replace(&mut self.current, next));
@@ -281,6 +418,7 @@ impl Nav {
                         | Route::OperatorMessages
                         | Route::Dm(_)
                         | Route::Discover(_)
+                        | Route::OwnRequests
                         | Route::Operator(_)
                 )
             })

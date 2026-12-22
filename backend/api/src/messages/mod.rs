@@ -1839,11 +1839,12 @@ async fn persist_event(
     .await
 }
 
-/// Writes `line` by `author` into group `channel` (GEL-311), whose channel
-/// lock the caller holds, and queues it for the members' sockets. Like
-/// every system line it notifies nobody.
-pub(crate) async fn write_group_line(
+/// Writes `line` by `author` into `channel` of `server` (a group is its own,
+/// GEL-311), whose channel lock the caller holds, and queues it for the
+/// members' sockets. Like every system line it notifies nobody.
+pub(crate) async fn write_line(
     db: &mut sqlx::PgConnection,
+    server: Uuid,
     channel: Uuid,
     author: Uuid,
     line: &SystemMessage,
@@ -1865,7 +1866,7 @@ pub(crate) async fn write_group_line(
         .bind(None::<Uuid>)
         .fetch_one(&mut *db)
         .await?;
-    persist_event(db, channel, EventKind::C, &mut Message::from(row), None).await
+    persist_event(db, server, EventKind::C, &mut Message::from(row), None).await
 }
 
 /// GEL-21: puts what everyone reads on `message` (text, edit time, alt

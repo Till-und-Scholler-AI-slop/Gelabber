@@ -1,6 +1,7 @@
 /* global setTimeout, clearTimeout */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { setImmediate as settle } from "node:timers/promises";
 import { nativeEvaluate, NativeInterfaceFailure } from "./native-evaluate.mjs";
 test("pending native evaluation is bounded, fails visibly, and never yields fabricated media data", async (t) => {
   // The mocked clock moves only on tick(): the evaluation stays pending for
@@ -14,9 +15,6 @@ test("pending native evaluation is bounded, fails visibly, and never yields fabr
     () => (outcome = "resolved"),
     () => (outcome = "rejected"),
   );
-  const settle = async () => {
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-  };
   await settle();
   t.mock.timers.tick(49);
   await settle();
@@ -56,12 +54,16 @@ test("native success and rejection propagate unchanged and cannot be replaced wi
 });
 import { until, observe, CheckFailure } from "./harness.mjs";
 import { deadlineProbe } from "./native-evaluate.mjs";
-test("actual until/observe bound never-resolving probe, quarantine it and reject late success", async () => {
+test("actual until/observe bound never-resolving probe, quarantine it and reject late success", async (t) => {
+  // A mocked clock: the 3 ms budgets expire once the probe is pending, not
+  // before a slow machine starts it.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const pending = () => new Promise(() => {});
-  await assert.rejects(
-    until(pending, () => true, "strict-progress", 3),
-    NativeInterfaceFailure,
-  );
+  const stuck = until(pending, () => true, "strict-progress", 3);
+  stuck.catch(() => {});
+  await settle();
+  t.mock.timers.tick(3);
+  await assert.rejects(stuck, NativeInterfaceFailure);
   await assert.rejects(
     observe(3, pending),
     (e) => e.metrics.stage === "probe-quarantined",
@@ -69,19 +71,22 @@ test("actual until/observe bound never-resolving probe, quarantine it and reject
   let accepted = 0;
   const late = () =>
     new Promise((resolve) => setTimeout(() => resolve({ frames: 99 }), 20));
-  await assert.rejects(
-    until(
-      late,
-      () => {
-        accepted++;
-        return true;
-      },
-      "strict-progress",
-      3,
-    ),
-    NativeInterfaceFailure,
+  const overdue = until(
+    late,
+    () => {
+      accepted++;
+      return true;
+    },
+    "strict-progress",
+    3,
   );
-  assert.equal(accepted, 0);
+  overdue.catch(() => {});
+  await settle();
+  t.mock.timers.tick(3);
+  await assert.rejects(overdue, NativeInterfaceFailure);
+  t.mock.timers.tick(17);
+  await settle();
+  assert.equal(accepted, 0, "the late answer was accepted");
   assert.equal(
     await until(
       async () => 7,
@@ -92,7 +97,8 @@ test("actual until/observe bound never-resolving probe, quarantine it and reject
     7,
   );
 });
-test("remaining parent budget reaches snapshot and timed-out page is closed once and never sampled again", async () => {
+test("remaining parent budget reaches snapshot and timed-out page is closed once and never sampled again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   let calls = 0,
     closes = 0;
   const actor = {
@@ -106,14 +112,18 @@ test("remaining parent budget reaches snapshot and timed-out page is closed once
       },
     },
   };
-  await assert.rejects(
-    deadlineProbe(
-      () => nativeEvaluate(actor, function sample() {}),
-      Date.now() + 4,
-    ),
-    NativeInterfaceFailure,
+  const probe = deadlineProbe(
+    () => nativeEvaluate(actor, function sample() {}),
+    Date.now() + 4,
   );
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  probe.catch(() => {});
+  await settle();
+  assert.equal(calls, 1, "the page was not asked");
+  t.mock.timers.tick(4);
+  await assert.rejects(probe, NativeInterfaceFailure);
+  // The real clock again: a page that escaped quarantine is asked again and
+  // fails on its own deadline instead of hanging the test.
+  t.mock.timers.reset();
   await assert.rejects(
     nativeEvaluate(actor, function sample() {}),
     NativeInterfaceFailure,
@@ -124,7 +134,8 @@ test("remaining parent budget reaches snapshot and timed-out page is closed once
 });
 import vm from "node:vm";
 import { sample } from "./probe.mjs";
-test("actual sample native getStats deadline stays distinct from outer evaluate and does not substitute empty frames", async () => {
+test("actual sample native getStats deadline stays distinct from outer evaluate and does not substitute empty frames", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const context = vm.createContext({
     window: {
       __e2e: {
@@ -139,10 +150,14 @@ test("actual sample native getStats deadline stays distinct from outer evaluate 
     },
     setTimeout,
     clearTimeout,
+    Date,
   });
   const collect = vm.runInContext(`(${sample.toString()})`, context);
   let nativeError;
-  await assert.rejects(collect({ deadlineEpochMs: Date.now() + 5 }), (e) => {
+  const collected = collect({ deadlineEpochMs: Date.now() + 5 });
+  collected.catch(() => {});
+  t.mock.timers.tick(5);
+  await assert.rejects(collected, (e) => {
     nativeError = e;
     return e.message.startsWith("E2E_NATIVE_STATS_DEADLINE");
   });
@@ -242,7 +257,7 @@ test("actual sample reports a close-racing pending getStats as unavailable and s
   const pending = peerSnapshotFixture([retired, live])({
     deadlineEpochMs: Date.now() + 50,
   });
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  await settle();
   t.mock.timers.tick(45);
   const snapshot = await pending;
   assertUnavailableClosedPeer(snapshot.peers[0]);
@@ -250,7 +265,8 @@ test("actual sample reports a close-racing pending getStats as unavailable and s
   assert.equal(liveCalls, 1);
 });
 
-test("actual sample reports a close-racing getStats rejection without invented native measurements", async () => {
+test("actual sample reports a close-racing getStats rejection without invented native measurements", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const peer = {
     connectionState: "connected",
     getStats: async () => {
@@ -264,7 +280,8 @@ test("actual sample reports a close-racing getStats rejection without invented n
   assertUnavailableClosedPeer(snapshot.peers[0]);
 });
 
-test("actual sample never hides a non-timeout getStats failure on a live peer", async () => {
+test("actual sample never hides a non-timeout getStats failure on a live peer", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const error = new TypeError("live native stats rejection");
   const peer = {
     connectionState: "connected",

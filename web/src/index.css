@@ -597,7 +597,8 @@ summary {
     left: 12px;
     z-index: 5;
   }
-  /* The header lines start after the button. */
+  /* The header lines and the strips over them start after the button. */
+  .workspace-main .lr-preview-banner,
   .workspace-main .lr-channel-header,
   .workspace-main .community-overview__bar,
   .workspace-main .friends-page__header {
@@ -996,6 +997,25 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   background: var(--lr-live);
   color: var(--lr-on-live);
 }
+/* Join requests that wait for an answer (GEL-146): on the corner across
+   from the unread count, in the text colour and with its glyph, so the two
+   never read as one number. */
+.server-tile-requests {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--lr-radius-small);
+  background: var(--lr-text);
+  color: var(--lr-rail);
+  font: 700 11px / 1 var(--lr-font);
+  letter-spacing: 0;
+  box-shadow: 0 0 0 2px var(--lr-rail);
+}
 /* Name and news beside a tile, on hover and keyboard focus. */
 .server-tile-tip {
   position: fixed;
@@ -1129,6 +1149,31 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .server-sidebar-heading {
   gap: 2px;
   padding: 0 6px 0 8px;
+}
+/* The banner (GEL-130) under a layer dark enough for white text on a white
+   picture, whatever the theme; ChannelSidebar.banner.browser.test.tsx
+   measures it. Pointed at, the button darkens further. */
+.server-sidebar-heading[data-banner] {
+  background:
+    linear-gradient(rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.6)),
+    var(--server-banner) center / cover;
+}
+.server-sidebar-heading[data-banner]
+  :is(
+    .server-sidebar-name,
+    .server-sidebar-muted,
+    .server-sidebar-chevron,
+    .shell-icon-button
+  ) {
+  color: #fff;
+}
+.server-sidebar-heading[data-banner]
+  :is(
+    .server-sidebar-menu-button:hover,
+    .server-sidebar-menu[open] > .server-sidebar-menu-button,
+    .shell-icon-button:hover
+  ) {
+  background: rgb(0 0 0 / 0.35);
 }
 /* The server's name is the button for everything about the server; only
    inviting stays one tap away beside it. */

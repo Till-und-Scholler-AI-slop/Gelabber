@@ -32,6 +32,8 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { useHasDraft } from "../messages/drafts.ts";
+import { useOpenJoinRequests } from "../discover/queries.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
@@ -93,8 +95,10 @@ import {
   BellOffIcon,
   CameraIcon,
   ChatIcon,
+  CheckIcon,
   ChevronIcon,
   EyeIcon,
+  FileIcon,
   FlagIcon,
   GearIcon,
   HashIcon,
@@ -109,8 +113,10 @@ import {
   PhoneIcon,
   PlusIcon,
   SpeakerIcon,
+  UserPlusIcon,
   UsersIcon,
 } from "./Icons.tsx";
+import { ListedNotice } from "./ListedNotice.tsx";
 import { UserPanel } from "./UserPanel.tsx";
 import { Badge } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -120,6 +126,9 @@ import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { useLeaveFromMenu } from "../servers/leave.ts";
 import { PauseJoinsDialog } from "../servers/JoinsPause.tsx";
+import { RoleChoiceDialog } from "../servers/RoleChoice.tsx";
+import { openRules } from "../servers/rulesState.ts";
+import { selfAssignableRoles } from "../servers/roles.ts";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -168,10 +177,12 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 
 /**
  * The entries of the server menu: invite for those who may, notifications,
- * the user's own name in the server (GEL-91, not from a preview), creating
- * channels and categories for those who may, the settings (or the
- * member list) with the open flags for their moderators, pausing joins for
- * moderators (GEL-157), and for everyone but the owner reporting the server
+ * the user's own name in the server (GEL-91, not from a preview), the roles
+ * members choose themselves (GEL-163) and the rules (GEL-160), where there
+ * are any, creating channels and categories for those who may, the settings (or the
+ * member list) with the open flags for their moderators, the join requests
+ * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for
+ * everyone but the owner reporting the server
  * and, last and red, leaving.
  */
 export function ServerMenuItems({
@@ -180,6 +191,8 @@ export function ServerMenuItems({
   onInvite,
   onNotifications,
   onEditProfile,
+  onChooseRoles,
+  onShowRules,
   onCreateChannel,
   onCreateCategory,
   onPauseJoins,
@@ -191,6 +204,8 @@ export function ServerMenuItems({
   onInvite: () => void;
   onNotifications: () => void;
   onEditProfile: () => void;
+  onChooseRoles: () => void;
+  onShowRules: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
   onPauseJoins: () => void;
@@ -200,6 +215,7 @@ export function ServerMenuItems({
   const t = useT(shell);
   const tr = useT(reports);
   const flags = useFlagCount(server);
+  const joinRequests = useOpenJoinRequests(server);
   const manageServer = can(server, "manage_server");
   // A role preview shows the server as a member, but the user stays who
   // they are: the owner cannot leave, and nothing leaves from a preview
@@ -231,6 +247,24 @@ export function ServerMenuItems({
           {t("serverMenu.editProfile")}
         </button>
       )}
+      {server.role !== "owner" &&
+      !preview &&
+      selfAssignableRoles(server).length > 0 ? (
+        <button
+          type="button"
+          className="shell-menu-item"
+          onClick={onChooseRoles}
+        >
+          <CheckIcon size={16} />
+          {t("serverMenu.chooseRoles")}
+        </button>
+      ) : null}
+      {server.rules ? (
+        <button type="button" className="shell-menu-item" onClick={onShowRules}>
+          <FileIcon size={16} />
+          {t("serverMenu.rules")}
+        </button>
+      ) : null}
       {can(server, "manage_channels") ? (
         <>
           <button
@@ -267,6 +301,17 @@ export function ServerMenuItems({
           </Badge>
         ) : null}
       </Link>
+      {joinRequests > 0 ? (
+        <Link
+          to="/s/$serverId/settings"
+          params={{ serverId: server.id }}
+          hash={JOIN_REQUESTS_FRAGMENT}
+          className="shell-menu-item"
+        >
+          <UserPlusIcon size={16} />
+          {t("serverMenu.joinRequests", { count: joinRequests })}
+        </Link>
+      ) : null}
       {mayPauseJoins(server) ? (
         <button
           type="button"
@@ -322,6 +367,7 @@ export function ChannelSidebar({
   const [inviting, setInviting] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [choosingRoles, setChoosingRoles] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
@@ -342,7 +388,18 @@ export function ChannelSidebar({
 
   return (
     <aside aria-label={t("channels.label")} className="channel-sidebar">
-      <header className="server-sidebar-heading">
+      <header
+        className="server-sidebar-heading"
+        // Behind the name, under a dark layer (index.css).
+        data-banner={server.banner_url ? "" : undefined}
+        style={
+          server.banner_url
+            ? ({
+                "--server-banner": `url("${server.banner_url}")`,
+              } as CSSProperties)
+            : undefined
+        }
+      >
         <details ref={serverMenu} className="server-sidebar-menu">
           <summary className="server-sidebar-menu-button" title={server.name}>
             <h2 className="server-sidebar-name">{server.name}</h2>
@@ -361,6 +418,7 @@ export function ChannelSidebar({
             aria-label={t("serverMenu.label", { name: server.name })}
             className="shell-menu"
           >
+            <ListedNotice server={server} className="shell-row-menu-intro" />
             <ServerMenuItems
               server={server}
               muted={serverMuted}
@@ -375,6 +433,8 @@ export function ChannelSidebar({
                 )
               }
               onEditProfile={() => fromDrawer(() => setEditingProfile(true))}
+              onChooseRoles={() => fromDrawer(() => setChoosingRoles(true))}
+              onShowRules={() => fromDrawer(() => openRules(server.id))}
               onCreateChannel={() =>
                 fromDrawer(() =>
                   setChannelDialog({
@@ -477,6 +537,11 @@ export function ChannelSidebar({
                 server={server}
                 open={editingProfile}
                 onClose={() => setEditingProfile(false)}
+              />
+              <RoleChoiceDialog
+                server={server}
+                open={choosingRoles}
+                onClose={() => setChoosingRoles(false)}
               />
               <CallStatusDialog
                 serverId={server.id}

@@ -133,7 +133,7 @@ async fn only_a_listed_server_takes_a_tag_and_a_save_without_one_keeps_it(pool: 
         .await;
     assert!(log.body.to_string().contains("fIlm"), "{}", log.body);
 
-    // As a v0.28 client saves, which knows no tag.
+    // Saved without naming the tag.
     let res = save(&mut ada, &server, json!({ "description": "Neu." })).await;
     assert_eq!(res.body["tag"], "fIlm", "{}", res.body);
     // Unlisted, the owner still finds it in the form; a member does not.
