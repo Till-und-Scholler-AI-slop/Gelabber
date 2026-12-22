@@ -86,11 +86,12 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   created. To people who may see the whole profile it also shows which
   servers and which friends the two of them share, and since when they are
   friends. These lists never name a server the viewer is not in or someone
-  who is not the viewer's friend. A person can limit this under Settings › Privacy
-  with "Show my full profile card only to friends": everyone else then sees
-  no shared servers or friends, and no status, pronouns, "About me", banner,
-  accent colour, effect, card frame or server tag. The server stores this choice with the account until it
-  is deleted, and the data export contains it.
+  who is not the viewer's friend. A person can limit this under Settings ›
+  Privacy with "Show my full profile card only to friends": everyone else
+  then sees no shared servers or friends, and no status, pronouns, "About
+  me", banner, accent colour, effect, card frame or server tag. The server
+  stores this choice with the account until it is deleted, and the data
+  export contains it.
 - **Server tags:** the owner of a server in the public directory can give
   it a short tag. A member can choose to show the tag of one of their servers
   after their name. **A chosen tag shows others that the person belongs to
