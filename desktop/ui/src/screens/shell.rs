@@ -33,6 +33,7 @@ pub(crate) mod operator_messages;
 pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
+mod people;
 pub(crate) mod person_menu;
 pub(crate) mod preview;
 mod rail;
@@ -60,6 +61,8 @@ mod tests_role_choice;
 mod tests_rules;
 #[cfg(test)]
 mod tests_server_tags;
+#[cfg(test)]
+mod tests_switcher;
 #[cfg(test)]
 mod tests_welcome;
 pub mod top_notices;

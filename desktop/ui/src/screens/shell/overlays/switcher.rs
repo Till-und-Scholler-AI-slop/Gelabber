@@ -1,11 +1,12 @@
 //! The quick switcher (components/QuickSwitcher.tsx, quickSwitch.ts):
 //! every server, channel and DM by typing part of its name, unread first,
-//! then the places opened last (GEL-196), and "Alles als gelesen markieren"
-//! (GEL-225).
+//! then the places opened last (GEL-196), "Alles als gelesen markieren"
+//! (GEL-225), and, once something is typed, the people without a DM and the
+//! settings (GEL-200).
 
 use egui::Ui;
-use gelabber_client::{Badge, ChannelKind};
-use gelabber_i18n::{servers, shell};
+use gelabber_client::{Badge, ChannelKind, OpState, PresenceStatus};
+use gelabber_i18n::{friends, servers, shell};
 use uuid::Uuid;
 
 use super::picker::{self, PickerState, Row, RowIcon};
@@ -13,7 +14,9 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::route::Route;
+use crate::screens::settings::search::{self, Place};
 use crate::screens::shell::dialogs::{ForeignInvite, InviteError, Linked, read_link};
+use crate::screens::shell::people::{self, Candidate};
 use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text;
 use crate::theme::Theme;
@@ -23,6 +26,8 @@ pub struct Switcher {
     picker: PickerState,
     /// Server details were asked for once.
     loading: bool,
+    /// The person picked: it stays open until their DM is there.
+    waiting: Option<Uuid>,
 }
 
 impl Default for Switcher {
@@ -30,6 +35,7 @@ impl Default for Switcher {
         Self {
             picker: PickerState::with_hint(shell::switcher_prefixes()),
             loading: false,
+            waiting: None,
         }
     }
 }
@@ -40,17 +46,20 @@ enum Kind {
     Text,
     Voice,
     Dm,
+    /// Someone without a listed DM.
+    Person,
+    Setting,
     Action,
 }
 
 impl Kind {
     /// What a query's first character narrows the switcher to.
-    fn of_prefix(prefix: char) -> Option<Self> {
+    fn of_prefix(prefix: char) -> Option<&'static [Self]> {
         match prefix {
-            '#' => Some(Self::Text),
-            '!' => Some(Self::Voice),
-            '*' => Some(Self::Server),
-            '@' => Some(Self::Dm),
+            '#' => Some(&[Self::Text]),
+            '!' => Some(&[Self::Voice]),
+            '*' => Some(&[Self::Server]),
+            '@' => Some(&[Self::Dm, Self::Person]),
             _ => None,
         }
     }
@@ -61,6 +70,9 @@ pub(crate) enum Target {
     Server(Uuid),
     Channel(Uuid, Uuid),
     Dm(Uuid),
+    /// Their DM opens or starts.
+    Person(Uuid),
+    Setting(Place),
     /// "Alles als gelesen markieren" (GEL-225).
     MarkEverythingRead,
 }
@@ -70,7 +82,7 @@ impl Target {
     pub(crate) fn conversation(self) -> Option<Uuid> {
         match self {
             Self::Channel(_, id) | Self::Dm(id) => Some(id),
-            Self::Server(_) | Self::MarkEverythingRead => None,
+            Self::Server(_) | Self::Person(_) | Self::Setting(_) | Self::MarkEverythingRead => None,
         }
     }
 }
@@ -82,10 +94,33 @@ pub(crate) struct Entry {
     pub(crate) target: Target,
     pub(crate) badge: Badge,
     avatar: Option<String>,
-    /// A DM's other person, whose tint its initials sit on.
+    /// The person or a DM's other person, whose tint the initials sit on.
     person: Option<Uuid>,
-    /// A DM's other person: the presence the DM list shows (GEL-164).
-    presence: Option<gelabber_client::PresenceStatus>,
+    /// Theirs: the presence the DM list shows (GEL-164).
+    presence: Option<PresenceStatus>,
+    /// Someone's other names, which find them too: the account's where
+    /// `label` is the viewer's nickname (GEL-313), the username, their
+    /// nicknames in servers (GEL-91).
+    aliases: Vec<String>,
+    /// Words that find a setting, separated by commas.
+    keywords: String,
+}
+
+impl Entry {
+    fn new(kind: Kind, label: impl Into<String>, target: Target) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            detail: None,
+            target,
+            badge: Badge::default(),
+            avatar: None,
+            person: None,
+            presence: None,
+            aliases: Vec::new(),
+            keywords: String::new(),
+        }
+    }
 }
 
 /// `switchEntries`: "Alles als gelesen markieren" while something is
@@ -97,16 +132,8 @@ fn entries(
 ) -> (Vec<Entry>, Vec<Uuid>) {
     let (mut entries, missing) = entries_of(s, current, now);
     if super::notify::anything_unread(s) {
-        let action = Entry {
-            kind: Kind::Action,
-            label: shell::mark_everything_read().into(),
-            detail: None,
-            target: Target::MarkEverythingRead,
-            badge: Badge::default(),
-            avatar: None,
-            person: None,
-            presence: None,
-        };
+        let label = shell::mark_everything_read();
+        let action = Entry::new(Kind::Action, label, Target::MarkEverythingRead);
         entries.insert(0, action);
     }
     (entries, missing)
@@ -131,16 +158,18 @@ pub(crate) fn entries_of(
         };
         let dm = conversation.as_dm();
         out.push(Entry {
-            kind: Kind::Dm,
-            label,
             detail: Some(shell::switcher_dm_detail().into()),
-            target: Target::Dm(id),
             badge: s.channel_badge(id, now),
             avatar,
             person: dm.map(|dm| dm.peer.id),
             presence: dm
                 .filter(|dm| !dm.peer.deleted)
                 .map(|dm| s.presence_of(id, dm.peer.id)),
+            aliases: dm
+                .map(|dm| dm.peer.shown_name().to_owned())
+                .into_iter()
+                .collect(),
+            ..Entry::new(Kind::Dm, label, Target::Dm(id))
         });
     }
     let mut missing = Vec::new();
@@ -157,19 +186,15 @@ pub(crate) fn entries_of(
                     if Some(id) == current {
                         continue;
                     }
+                    let kind = if ch.kind == ChannelKind::Voice {
+                        Kind::Voice
+                    } else {
+                        Kind::Text
+                    };
                     out.push(Entry {
-                        kind: if ch.kind == ChannelKind::Voice {
-                            Kind::Voice
-                        } else {
-                            Kind::Text
-                        },
-                        label: ch.name().to_owned(),
                         detail: Some(server.name.clone()),
-                        target: Target::Channel(server.id, id),
                         badge,
-                        avatar: None,
-                        person: None,
-                        presence: None,
+                        ..Entry::new(kind, ch.name(), Target::Channel(server.id, id))
                     });
                 }
             }
@@ -179,17 +204,70 @@ pub(crate) fn entries_of(
             continue;
         }
         out.push(Entry {
-            kind: Kind::Server,
-            label: server.name.clone(),
             detail: Some(shell::switcher_server_detail().into()),
-            target: Target::Server(server.id),
             badge: total,
             avatar: server.icon_url.clone(),
-            person: None,
-            presence: None,
+            ..Entry::new(
+                Kind::Server,
+                server.name.as_str(),
+                Target::Server(server.id),
+            )
         });
     }
     (out, missing)
+}
+
+/// Adds `people` to `entries`: their other names to those with a listed DM,
+/// and an entry for each of the others (`personEntries`), friends first,
+/// then by name. Whom the user blocks is left out; the server does not say
+/// who blocks the user (#619).
+fn add_people(s: &gelabber_client::State, entries: &mut Vec<Entry>, people: Vec<Candidate>) {
+    for person in people {
+        if person.dm.is_some() {
+            let dm = entries.iter_mut().find(|e| e.person == Some(person.id));
+            dm.into_iter()
+                .for_each(|dm| dm.aliases.extend_from_slice(&person.other_names));
+        } else if !s.blocks_user(person.id) {
+            entries.push(person_entry(s, person));
+        }
+    }
+}
+
+fn person_entry(s: &gelabber_client::State, person: Candidate) -> Entry {
+    let detail = if person.friend {
+        Some(friends::new_message_friend().to_owned())
+    } else {
+        person.servers.first().cloned()
+    };
+    let label = s.display_name(person.id, &person.name).to_owned();
+    let mut aliases = person.other_names;
+    aliases.push(person.name);
+    // Where a server is shared its live presence counts, else what the
+    // friend list says.
+    let live = s.presence.values().find_map(|map| map.get(&person.id));
+    let listed = || {
+        let friend = s.friends.iter().flat_map(|f| &f.friends);
+        let mut friend = friend.filter(|f| person.servers.is_empty() && f.user.id == person.id);
+        friend.next()?.status
+    };
+    let presence = live.copied().or_else(listed);
+    Entry {
+        detail,
+        avatar: person.avatar,
+        person: Some(person.id),
+        presence: Some(presence.unwrap_or(PresenceStatus::Offline)),
+        aliases,
+        ..Entry::new(Kind::Person, label, Target::Person(person.id))
+    }
+}
+
+/// `settingEntries`.
+fn setting_entry(found: search::Found) -> Entry {
+    Entry {
+        detail: Some(found.detail),
+        keywords: found.keywords,
+        ..Entry::new(Kind::Setting, found.label, Target::Setting(found.place))
+    }
 }
 
 fn unread_rank(b: Badge) -> u8 {
@@ -202,12 +280,37 @@ fn unread_rank(b: Badge) -> u8 {
     }
 }
 
-/// `rankEntries`: best match first, unread leading among equals, at most 50.
+/// `entryScore`: by the name, a person also by their other names. A setting
+/// takes no letters with gaps, which some word nearly always has; the start
+/// of one of its keywords counts as the start of a word.
+fn score(entry: &Entry, query: &str) -> Option<u8> {
+    let by_name = picker::match_score(query, &entry.label);
+    if entry.kind == Kind::Setting {
+        let by_keyword = picker::match_score(query, &entry.keywords);
+        let by_keyword = by_keyword.filter(|score| *score >= 3).map(|_| 3);
+        return by_name.max(by_keyword).filter(|score| *score >= 2);
+    }
+    let by_alias = entry.aliases.iter();
+    let by_alias = by_alias.filter_map(|name| picker::match_score(query, name));
+    by_name.into_iter().chain(by_alias).max()
+}
+
+/// Listed at a time.
+const SHOWN: usize = 50;
+
+/// `rankEntries`: best match first, unread leading among equals, at most
+/// [`SHOWN`].
 pub(crate) fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
+    let mut ranked = rank_all(entries, query);
+    ranked.truncate(SHOWN);
+    ranked
+}
+
+fn rank_all(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     let mut scored: Vec<(u8, usize, Entry)> = entries
         .into_iter()
         .enumerate()
-        .filter_map(|(i, e)| picker::match_score(query, &e.label).map(|s| (s, i, e)))
+        .filter_map(|(i, e)| score(&e, query).map(|s| (s, i, e)))
         .collect();
     scored.sort_by(|a, b| {
         b.0.cmp(&a.0)
@@ -215,7 +318,7 @@ pub(crate) fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
             .then(b.2.badge.count.cmp(&a.2.badge.count))
             .then(a.1.cmp(&b.1))
     });
-    scored.into_iter().take(50).map(|(_, _, e)| e).collect()
+    scored.into_iter().map(|(_, _, e)| e).collect()
 }
 
 /// Recent places the empty query lists.
@@ -248,22 +351,35 @@ fn unsearched(entries: Vec<Entry>, recent: &[Uuid]) -> Vec<Entry> {
     } else {
         [action, rank(unread, ""), visited]
     };
-    lead.into_iter().flatten().chain(rest).take(50).collect()
+    lead.into_iter().flatten().chain(rest).take(SHOWN).collect()
 }
 
-/// The places that match `query`: its first character may narrow them to
-/// one kind ([`Kind::of_prefix`]).
+/// People without a DM a word lists; "@" lists more.
+const PEOPLE_SHOWN: usize = 10;
+
+/// The entries that match `query`: its first character may narrow them to
+/// some kinds ([`Kind::of_prefix`]). People and settings come with a word.
 fn places(mut entries: Vec<Entry>, query: &str, recent: &[Uuid]) -> Vec<Entry> {
     let mut rest = query.chars();
-    let kind = rest.next().and_then(Kind::of_prefix);
-    let text = if kind.is_some() { rest.as_str() } else { query };
-    if let Some(kind) = kind {
-        entries.retain(|entry| entry.kind == kind);
-    }
-    if text.trim().is_empty() {
+    let Some(kinds) = rest.next().and_then(Kind::of_prefix) else {
+        if query.trim().is_empty() {
+            entries.retain(|entry| !matches!(entry.kind, Kind::Person | Kind::Setting));
+            return unsearched(entries, recent);
+        }
+        let mut people = 0;
+        let mut found = rank_all(entries, query);
+        found.retain(|entry| {
+            people += usize::from(entry.kind == Kind::Person);
+            entry.kind != Kind::Person || people <= PEOPLE_SHOWN
+        });
+        found.truncate(SHOWN);
+        return found;
+    };
+    entries.retain(|entry| kinds.contains(&entry.kind));
+    if rest.as_str().trim().is_empty() {
         unsearched(entries, recent)
     } else {
-        rank(entries, text)
+        rank(entries, rest.as_str())
     }
 }
 
@@ -339,7 +455,7 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
         note: None,
         trailing: None,
         icon: match (e.kind, e.target) {
-            (Kind::Dm, _) => RowIcon::Avatar {
+            (Kind::Dm | Kind::Person, _) => RowIcon::Avatar {
                 id: e.person,
                 name: e.label.clone(),
                 url: e.avatar.clone(),
@@ -352,6 +468,7 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
             },
             (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
             (Kind::Action, _) => RowIcon::Glyph(Icon::CheckCheck),
+            (Kind::Setting, _) => RowIcon::Glyph(Icon::Gear),
             _ => RowIcon::Glyph(Icon::Hash),
         },
         // A voice channel's badge is that of its chat (GEL-211), as its
@@ -368,10 +485,31 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
         Route::Channel(_, id) | Route::Dm(id) | Route::Server(id) => Some(*id),
         _ => None,
     };
+    if let Some(user) = s.waiting {
+        if let Some(dm) = dm_with(app, user) {
+            app.nav.navigate(&format!("/d/{dm}"));
+            return false;
+        }
+        // The refusal is a toast; the switcher takes another choice.
+        let refused = app
+            .client
+            .with_state(|s| matches!(s.op("dm"), Some(OpState::Failed(_))));
+        if refused {
+            s.waiting = None;
+        }
+    }
     let now = chrono::Utc::now();
-    let ((all, missing), user) = app
-        .client
-        .with_state(|s| (entries(s, current, now), s.me().map(|me| me.id)));
+    let typed = !s.picker.query.trim().is_empty();
+    let ((mut all, missing), user) = app.client.with_state(|s| {
+        let (mut all, missing) = entries(s, current, now);
+        if typed {
+            add_people(s, &mut all, people::candidates(s));
+        }
+        ((all, missing), s.me().map(|me| me.id))
+    });
+    if typed {
+        all.extend(search::found(&ctx, app).into_iter().map(setting_entry));
+    }
     if !s.loading {
         s.loading = true;
         for id in missing {
@@ -398,7 +536,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
                 shell::switcher_placeholder(),
                 &rows,
                 &empty,
-                false,
+                s.waiting.is_some(),
             );
             // The hint: body gap 20 + margin-top 12.
             ui.add_space(32.0);
@@ -408,6 +546,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     );
     if let Some(i) = picked {
         match &found[i] {
+            Found::Place(Entry {
+                target: Target::Person(user),
+                ..
+            }) => match dm_with(app, *user) {
+                Some(dm) => app.nav.navigate(&format!("/d/{dm}")),
+                None => {
+                    app.client.start_dm(*user);
+                    s.waiting = Some(*user);
+                    return true;
+                }
+            },
             Found::Place(entry) => go(ui, app, entry.target),
             Found::Linked(linked) => app.nav.navigate(&linked.path()),
             Found::ForeignInvite(invite) => crate::platform::open_link(&ctx, &invite.url),
@@ -417,8 +566,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     !output.close_requested
 }
 
+/// The DM with `user`, or the message request they sent.
+fn dm_with(app: &AppCtx, user: Uuid) -> Option<Uuid> {
+    app.client.with_state(|s| {
+        let request = || s.dm_requests.as_ref()?.iter().find(|d| d.peer.id == user);
+        s.dm_with(user).or_else(request).map(|dm| dm.id)
+    })
+}
+
 fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
     match target {
+        // Asked of the server first, in `show`.
+        Target::Person(_) => {}
+        Target::Setting(place) => search::open(ui.ctx(), app, place),
         Target::Dm(c) => app.nav.navigate(&format!("/d/{c}")),
         Target::Channel(s, c) => app.nav.navigate(&format!("/s/{s}/c/{c}")),
         Target::Server(server) => open_server(ui.ctx(), app, server),
@@ -449,14 +609,8 @@ mod tests {
 
     fn entry(label: &str, count: i64, dot: bool) -> Entry {
         Entry {
-            kind: Kind::Text,
-            label: label.into(),
-            detail: None,
-            target: Target::Dm(Uuid::nil()),
             badge: Badge { count, dot },
-            avatar: None,
-            person: None,
-            presence: None,
+            ..Entry::new(Kind::Text, label, Target::Dm(Uuid::nil()))
         }
     }
 
@@ -739,6 +893,165 @@ mod tests {
         wait_for_label(&mut h, shell::switcher_title());
         h.key_press(Key::Enter);
         wait_for_path(&mut h, &first);
+    }
+
+    /// GEL-200: everyone from the shared servers and the friends, each once
+    /// and found by any of their names. A listed DM stands for its person,
+    /// and whom the user blocks is left out.
+    #[test]
+    fn people_are_found_once_by_each_of_their_names() {
+        use crate::app::testkit::{HOME, workspace};
+        use serde_json::json;
+
+        let user = |n: usize, name: &str, username: &str| json!({"id": id(n), "name": name, "username": username, "avatar_url": null});
+        let mut detail = workspace("GET", &format!("/servers/{HOME}"))
+            .expect("the server")
+            .body;
+        let member = detail["members"][0].clone();
+        let member = |n: usize, name: &str, username: &str, nickname: &str| {
+            let mut one = member.clone();
+            one["user_id"] = json!(id(n));
+            one["name"] = json!(name);
+            one["username"] = json!(username);
+            one["nickname"] = json!(nickname);
+            one
+        };
+        detail["members"] = json!([
+            member(1, "Anna", "wanderin", "Ann"),
+            member(2, "Ben", "bergziege", "Benni"),
+            member(3, "Cem", "cem_k", "Cemo"),
+            member(4, "Dora", "dorade", "Do"),
+        ]);
+        let mut s = gelabber_client::State::default();
+        let server: gelabber_client::ServerDetail =
+            serde_json::from_value(detail).expect("a server");
+        s.servers.push(server.server.clone());
+        s.server_details.insert(server.server.id, server);
+        s.friends = Some(
+            serde_json::from_value(json!({"friends": [
+                {"user": user(1, "Anna", "wanderin"), "since": "2026-01-01T00:00:00Z"},
+                {"user": user(5, "Emil", "emil"), "since": "2026-01-01T00:00:00Z",
+                 "status": "i"},
+            ]}))
+            .expect("friends"),
+        );
+        s.dms.push(
+            serde_json::from_value(json!({
+                "id": id(20), "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                "peer": {"id": id(2), "name": "Ben", "avatar_url": null}
+            }))
+            .expect("a DM"),
+        );
+        s.blocks = Some(vec![
+            serde_json::from_value(
+                json!({"id": id(4), "name": "Dora", "created_at": "2026-01-01T00:00:00Z"}),
+            )
+            .expect("a block"),
+        ]);
+        s.nicknames.insert(id(3), "Nachbar".into());
+        s.apply_presence(
+            HOME.parse().unwrap(),
+            Some(id(3)),
+            Some(PresenceStatus::Dnd),
+            None,
+        );
+
+        let everyone = || {
+            let (mut all, _) = entries_of(&s, None, chrono::Utc::now());
+            add_people(&s, &mut all, people::candidates(&s));
+            all
+        };
+        let found = |query: &str| -> Vec<(String, Option<String>)> {
+            places(everyone(), query, &[])
+                .into_iter()
+                .map(|e| (e.label, e.detail))
+                .collect()
+        };
+        let row = |label: &str, detail: &str| (label.to_owned(), Some(detail.to_owned()));
+        let friend = friends::new_message_friend();
+        assert_eq!(
+            found("@"),
+            [
+                row("Ben", shell::switcher_dm_detail()),
+                row("Anna", friend),
+                row("Emil", friend),
+                row("Nachbar", "Wohnzimmer"),
+            ]
+        );
+        for name in ["Anna", "wanderin", "Ann"] {
+            assert_eq!(found(name)[0], row("Anna", friend), "{name}");
+        }
+        for name in ["Nachbar", "Cem", "cem_k", "Cemo"] {
+            assert_eq!(found(name)[0], row("Nachbar", "Wohnzimmer"), "{name}");
+        }
+        for name in ["Ben", "bergziege", "Benni"] {
+            assert_eq!(found(name), [row("Ben", shell::switcher_dm_detail())]);
+        }
+        assert!(found("dorade").is_empty());
+        // Nobody before something is typed.
+        assert!(found("").iter().all(|(label, _)| label != "Anna"));
+        let presence = |label: &str| {
+            let all = everyone();
+            all.iter().find(|e| e.label == label).unwrap().presence
+        };
+        assert_eq!(presence("Nachbar"), Some(PresenceStatus::Dnd));
+        assert_eq!(presence("Emil"), Some(PresenceStatus::Idle));
+        assert_eq!(presence("Anna"), Some(PresenceStatus::Offline));
+    }
+
+    #[test]
+    fn a_word_lists_ten_people_and_the_prefix_more() {
+        let many = || -> Vec<Entry> {
+            (0..60)
+                .map(|n| Entry::new(Kind::Person, "Kim", Target::Person(id(n))))
+                .chain([entry("kimchi", 0, false)])
+                .collect()
+        };
+        let found = listed(many(), "kim", &[]);
+        assert_eq!(found.len(), 11);
+        assert_eq!(found[10], "kimchi");
+        assert_eq!(listed(many(), "@kim", &[]).len(), 50);
+    }
+
+    /// GEL-200: settings are found by the words of both languages, whatever
+    /// the interface's, and named in the interface's.
+    #[test]
+    fn settings_are_found_in_both_languages() {
+        let first = |query: &str| {
+            let all = search::found_in(|_| true);
+            let all = all.into_iter().map(setting_entry).collect();
+            let found = places(all, query, &[]);
+            found
+                .into_iter()
+                .next()
+                .map(|e| (e.label, e.detail.unwrap()))
+        };
+        let row = |label: &str, detail: &str| Some((label.to_owned(), detail.to_owned()));
+        for query in ["Mikrofon", "microphone", "mikro"] {
+            assert_eq!(first(query), row("Mikrofon", "Einstellungen › Audio"));
+        }
+        for query in ["Push-to-Talk", "Sprechtaste", "voice activity"] {
+            assert_eq!(first(query), row("Push-to-Talk", "Einstellungen › Audio"));
+        }
+        for query in ["Sprache", "language", "English"] {
+            assert_eq!(first(query), row("Sprache", "Einstellungen › Darstellung"));
+        }
+        assert_eq!(
+            first("dark"),
+            row("Farbschema", "Einstellungen › Darstellung")
+        );
+        assert_eq!(
+            first("notifications"),
+            row("Benachrichtigungen", "Einstellungen")
+        );
+        // No setting has a word that starts so, though many have the letters.
+        assert_eq!(first("eineu"), None);
+        // They come with a word, and none is a person.
+        assert_eq!(first(""), None);
+        assert_eq!(first("@Mikrofon"), None);
+
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(first("Mikrofon"), row("Microphone", "Settings › Audio"));
     }
 
     /// The server whose overview is open is no place to switch to.

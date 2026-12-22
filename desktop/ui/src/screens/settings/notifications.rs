@@ -6,7 +6,7 @@ use gelabber_client::{NotificationPrivacy, ReactionNotices};
 use gelabber_i18n::notifications as texts;
 
 use super::controls::{self, Scope};
-use super::{op_pending, prefs, settled};
+use super::{Section, op_pending, prefs, settled};
 use crate::app::AppCtx;
 use crate::platform::notify::rules::Kind;
 use crate::text;
@@ -47,7 +47,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let c = &theme.c;
     let mut p = prefs::get(&ctx);
     let before = p.clone();
-    controls::group_legend(ui, texts::alerts_title(), Some(Scope::Device));
+    controls::section_legend(ui, Section::Messages, texts::alerts_title(), Scope::Device);
     controls::switch_row(
         ui,
         "message-toasts",
@@ -193,7 +193,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let stored = known.unwrap_or_default();
 
     ui.add_space(32.0);
-    controls::group_legend(ui, texts::reactions_title(), Some(Scope::Account));
+    controls::section_legend(
+        ui,
+        Section::Reactions,
+        texts::reactions_title(),
+        Scope::Account,
+    );
     let labels = [
         texts::reactions_off(),
         texts::reactions_dms(),
@@ -221,7 +226,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     // Lives announced whatever the message level (GEL-235): this switch
     // for the servers without a choice of their own, at the level "all".
     ui.add_space(32.0);
-    controls::group_legend(ui, texts::live_title(), Some(Scope::Account));
+    controls::section_legend(
+        ui,
+        Section::LiveNotices,
+        texts::live_title(),
+        Scope::Account,
+    );
     let mut live = stored.live_notices;
     if controls::switch_row(
         ui,
@@ -243,7 +253,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     servers(ui, app);
 
     ui.add_space(32.0);
-    controls::group_legend(ui, texts::privacy_title(), Some(Scope::Account));
+    controls::section_legend(
+        ui,
+        Section::LockScreen,
+        texts::privacy_title(),
+        Scope::Account,
+    );
     let mut hide = stored.hide_content;
     if controls::switch_row(
         ui,
@@ -269,7 +284,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
 fn servers(ui: &mut Ui, app: &AppCtx) {
     use crate::screens::shell::overlays::{notify, open_notifications};
     ui.add_space(32.0);
-    controls::group_legend(ui, texts::servers_title(), Some(Scope::Account));
+    controls::section_legend(ui, Section::Servers, texts::servers_title(), Scope::Account);
     let rows = app.client.with_state(notify::own_server_settings);
     if rows.is_empty() {
         let none = texts::servers_none();

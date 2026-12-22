@@ -163,10 +163,10 @@ fn group_head(ui: &mut Ui, title: &str, badge: Option<&str>) {
 }
 
 /// [`group_head`] of a section with an address of its own.
-fn section_head(ui: &mut Ui, section: Section, title: &str) {
+fn section_head(ui: &mut Ui, section: Section, title: &str, badge: Option<&str>) {
     let top = ui.cursor().min;
     let width = ui.available_width();
-    group_head(ui, title, None);
+    group_head(ui, title, badge);
     // The h3, under the group head's 6px padding.
     let h3 = Rect::from_min_max(top + vec2(0.0, 6.0), pos2(top.x + width, ui.cursor().min.y));
     section::heading(ui, section, h3, title);
@@ -179,7 +179,7 @@ pub fn diagnostics(ui: &mut Ui, app: &mut AppCtx) {
     ui.add_space(28.0);
     let width = ui.available_width();
     let title = gelabber_i18n::voice_settings::diagnostics_title();
-    section_head(ui, Section::Diagnostics, title);
+    section_head(ui, Section::Diagnostics, title, None);
     ui.add_space(12.0);
     crate::screens::voice::diagnostics::tab(ui, app, width);
 }
@@ -601,7 +601,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     refresh_lists(ui, app, "audio");
     let listed = app.call.with_state(|s| s.devices.clone());
     controls::column(ui, ui.available_width().min(720.0), |ui| {
-        section_head(ui, Section::Input, texts::media_input_title());
+        section_head(ui, Section::Input, texts::media_input_title(), None);
         setting_row(ui, texts::media_input_microphone(), false, |ui| {
             if controls::select(
                 ui,
@@ -742,7 +742,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         ui.add_space(20.0);
 
-        section_head(ui, Section::Output, texts::media_output_title());
+        section_head(ui, Section::Output, texts::media_output_title(), None);
         setting_row(ui, texts::media_output_speaker(), false, |ui| {
             if controls::select(
                 ui,
@@ -1440,8 +1440,9 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     refresh_lists(ui, app, "video");
     let listed = app.call.with_state(|s| s.devices.clone());
     controls::column(ui, ui.available_width().min(720.0), |ui| {
-        group_head(
+        section_head(
             ui,
+            Section::Camera,
             texts::media_camera_title(),
             Some(&summary(&p.camera_profile)),
         );
@@ -1488,8 +1489,9 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         ui.add_space(20.0);
 
-        group_head(
+        section_head(
             ui,
+            Section::Live,
             texts::media_live_title(),
             Some(&summary(&p.screen_profile)),
         );

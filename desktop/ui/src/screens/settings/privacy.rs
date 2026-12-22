@@ -8,7 +8,7 @@ use gelabber_client::{FriendRequestsFrom, PrivacyPatch, SET_PRIVACY};
 use gelabber_i18n::{common, settings as texts};
 
 use super::controls::{self, RowButton, Scope};
-use super::{op_pending, prefs, settled};
+use super::{Section, op_pending, prefs, settled};
 use crate::app::AppCtx;
 use crate::text::{self, Block};
 use crate::theme::Theme;
@@ -44,7 +44,12 @@ fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         app.client.set_privacy(patch);
     };
     let c = Theme::of(ui.ctx()).c;
-    controls::group_legend(ui, texts::privacy_requests_title(), Some(Scope::Account));
+    controls::section_legend(
+        ui,
+        Section::Requests,
+        texts::privacy_requests_title(),
+        Scope::Account,
+    );
     let mut messages = stored.message_requests;
     if controls::switch_row(
         ui,
@@ -158,7 +163,12 @@ fn label(from: FriendRequestsFrom) -> &'static str {
 fn trusted(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let c = Theme::of(&ctx).c;
-    controls::group_legend(ui, texts::privacy_trusted_title(), Some(Scope::Device));
+    controls::section_legend(
+        ui,
+        Section::TrustedDomains,
+        texts::privacy_trusted_title(),
+        Scope::Device,
+    );
     controls::hint(ui, texts::privacy_trusted_hint());
     ui.add_space(12.0);
     let trusted = prefs::get(&ctx).trusted_domains;
@@ -311,6 +321,22 @@ mod tests {
         wait_until_idle(&mut harness);
         assert_eq!(*puts.lock(), [json!({"card_friends_only": true})]);
         assert_eq!(switch(&harness, CARD), Some(Toggled::True));
+    }
+
+    /// GEL-200: the section's address waits for the stored settings.
+    #[test]
+    fn the_requests_address_opens_on_its_heading() {
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("settings-privacy-address");
+        let kept = Arc::new(Mutex::new(
+            json!({"message_requests": true, "friend_requests": "everyone", "card_friends_only": false}),
+        ));
+        let api = privacy_api(kept, Arc::default());
+        let mut harness = launcher(&api, "/settings/privacy#requests");
+        wait_for(&mut harness, "the section with the focus", |h| {
+            h.query_by_role_and_label(Role::Heading, "Anfragen und Profil")
+                .is_some_and(|heading| heading.accesskit_node().is_focused())
+        });
     }
 
     /// GEL-320: a change on another device arrives as `pv` and is read

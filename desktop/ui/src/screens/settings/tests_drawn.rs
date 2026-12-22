@@ -537,6 +537,23 @@ fn a_sections_address_opens_on_its_heading() {
         ("/settings/audio#diagnostics", "Diagnose"),
         ("/settings/security#devices", "Angemeldete Geräte"),
         ("/settings/security#delete-account", "Konto löschen"),
+        ("/settings/appearance#language", "Sprache"),
+        ("/settings/appearance#color-scheme", "Farbschema"),
+        ("/settings/appearance#view", "Ansicht"),
+        ("/settings/video#camera", "Kamera"),
+        ("/settings/video#live", "Live"),
+        ("/settings/notifications#messages", "Nachrichten"),
+        (
+            "/settings/notifications#reactions",
+            "Reaktionen auf meine Nachrichten",
+        ),
+        ("/settings/notifications#live", "Live"),
+        ("/settings/notifications#servers", "Server"),
+        ("/settings/notifications#lock-screen", "Sperrbildschirm"),
+        (
+            "/settings/privacy#trusted-domains",
+            "Vertrauenswürdige Domains",
+        ),
     ] {
         with_config("section-address", || {
             let (mut h, _world, _client, _call) = harness(href, settings_page("audio"));

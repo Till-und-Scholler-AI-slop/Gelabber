@@ -19,6 +19,7 @@ use super::common::{self, line, paint_mid};
 use super::invite_roles;
 use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
+use super::people::Candidate;
 pub use super::state::InviteState;
 use super::state::{
     self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
@@ -1977,95 +1978,21 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             *waiting = None;
         }
     }
-    // dmCandidates (#563): people already written to first, in DM order,
-    // then friends, then everyone else you share a server with (details
-    // loaded on demand), by name; with them a DM starts as a request.
     let (people, missing) = app.client.with_state(|s| {
-        let me = s.me().map(|m| m.id);
-        // id, name, avatar, servers, friend, has a DM.
-        type Person = (Uuid, String, Option<String>, Vec<String>, bool, bool);
-        let mut people: Vec<Person> = Vec::new();
-        fn add<'a>(
-            people: &'a mut Vec<Person>,
-            id: Uuid,
-            name: &str,
-            avatar: Option<&str>,
-        ) -> &'a mut Person {
-            let i = match people.iter().position(|p| p.0 == id) {
-                Some(i) => i,
-                None => {
-                    people.push((
-                        id,
-                        name.to_owned(),
-                        avatar.map(str::to_owned),
-                        Vec::new(),
-                        false,
-                        false,
-                    ));
-                    people.len() - 1
-                }
-            };
-            &mut people[i]
-        }
         let missing: Vec<Uuid> = s
             .servers
             .iter()
             .filter(|v| s.detail(v.id).is_none())
             .map(|v| v.id)
             .collect();
-        for server in &s.servers {
-            let Some(detail) = s.detail(server.id) else {
-                continue;
-            };
-            for m in &detail.members {
-                if Some(m.user_id) == me {
-                    continue;
-                }
-                add(&mut people, m.user_id, &m.name, m.avatar_url.as_deref())
-                    .3
-                    .push(server.name.clone());
-            }
-        }
-        for friend in s.friends.iter().flat_map(|f| f.friends.iter()) {
-            if Some(friend.user.id) != me {
-                add(
-                    &mut people,
-                    friend.user.id,
-                    &friend.user.name,
-                    friend.user.avatar_url.as_deref(),
-                )
-                .4 = true;
-            }
-        }
-        let mut recent = Vec::new();
-        // A deleted account (GEL-291) takes no new message.
-        let listed = s
-            .dms
-            .iter()
-            .filter_map(gelabber_client::Conversation::as_dm);
-        for dm in listed.filter(|dm| !dm.peer.deleted) {
-            // An accepted DM stays open whatever the two share now.
-            add(
-                &mut people,
-                dm.peer.id,
-                &dm.peer.name,
-                dm.peer.avatar_url.as_deref(),
-            )
-            .5 = true;
-            if let Some(i) = people.iter().position(|p| p.0 == dm.peer.id) {
-                recent.push(people.remove(i));
-            }
-        }
-        people.sort_by_cached_key(|p| (!p.4, gelabber_client::store::collation_key(&p.1)));
-        recent.extend(people);
         // id, name, avatar, detail, note, friend.
         type Shown = (Uuid, String, Option<String>, String, Option<String>, bool);
-        let rows: Vec<Shown> = recent
+        let rows: Vec<Shown> = super::people::candidates(s)
             .into_iter()
-            .map(|(id, name, avatar, servers, friend, dm)| {
-                let (detail, note) = if dm {
+            .map(|person| {
+                let (detail, note) = if person.dm.is_some() {
                     (dms::new_message_continue().to_owned(), None)
-                } else if friend {
+                } else if person.friend {
                     (
                         gelabber_i18n::friends::new_message_friend().to_owned(),
                         None,
@@ -2074,12 +2001,19 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
                     // The rule on a line of its own: with the servers it
                     // would not fit.
                     (
-                        gelabber_i18n::friends::new_message_request(&servers.join(", ")),
+                        gelabber_i18n::friends::new_message_request(&person.servers.join(", ")),
                         Some(gelabber_i18n::friends::new_message_request_rule(
                             gelabber_client::REQUEST_MESSAGE_LIMIT,
                         )),
                     )
                 };
+                let Candidate {
+                    id,
+                    name,
+                    avatar,
+                    friend,
+                    ..
+                } = person;
                 (id, name, avatar, detail, note, friend)
             })
             .collect();

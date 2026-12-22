@@ -261,7 +261,7 @@ pub fn area_heading(ui: &mut Ui, title: &str, scope: Option<Scope>, description:
 }
 
 /// `.settings-group-legend`: 600 16px title + tag, then 8px.
-pub fn group_legend(ui: &mut Ui, title: &str, scope: Option<Scope>) {
+pub fn group_legend(ui: &mut Ui, title: &str, scope: Option<Scope>) -> Rect {
     let theme = Theme::of(ui.ctx());
     let top = ui.cursor().min;
     let block = paint(ui, top, title, text::TITLE_SM, theme.c.text);
@@ -275,6 +275,13 @@ pub fn group_legend(ui: &mut Ui, title: &str, scope: Option<Scope>) {
         });
     }
     ui.allocate_exact_size(vec2(ui.available_width(), 20.8 + 8.0), Sense::hover());
+    Rect::from_min_size(top, block.size())
+}
+
+/// [`group_legend`] of a section with an address of its own.
+pub fn section_legend(ui: &mut Ui, section: Section, title: &str, scope: Scope) {
+    let rect = group_legend(ui, title, Some(scope));
+    section::heading(ui, section, rect, title);
 }
 
 /// `.settings-hint` at the cursor.

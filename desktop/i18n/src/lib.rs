@@ -50,6 +50,7 @@ pub mod polls;
 pub mod notifications;
 pub mod server_settings;
 pub mod settings;
+pub mod settings_search;
 pub mod themes;
 
 pub mod blocks;
@@ -91,6 +92,7 @@ pub const NAMESPACES: &[(&str, Entries)] = &[
     ("app", app::ALL),
     ("auth", auth::ALL),
     ("settings", settings::ALL),
+    ("settings_search", settings_search::ALL),
     ("themes", themes::ALL),
     ("notifications", notifications::ALL),
     ("server_settings", server_settings::ALL),
@@ -209,6 +211,17 @@ impl Drop for ThreadLocale {
     fn drop(&mut self) {
         THREAD.with(|t| t.set(self.previous));
     }
+}
+
+/// `text` in every language, for a search that takes the words of each.
+pub fn in_every_language(text: Text) -> [&'static str; 2] {
+    let own = THREAD.with(Cell::get);
+    let all = Locale::ALL.map(|locale| {
+        THREAD.with(|t| t.set(Some(locale)));
+        text()
+    });
+    THREAD.with(|t| t.set(own));
+    all
 }
 
 /// The text in the current language. Both are required, so a missing
@@ -330,6 +343,20 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(get(), process);
+    }
+
+    #[test]
+    fn a_text_in_every_language_leaves_the_current_one() {
+        let _english = on_this_thread(Locale::En);
+        assert_eq!(
+            in_every_language(settings::area_audio_label),
+            ["Audio", "Audio"]
+        );
+        assert_eq!(
+            in_every_language(settings::area_appearance_label),
+            ["Darstellung", "Appearance"]
+        );
+        assert_eq!(get(), Locale::En);
     }
 
     #[test]
