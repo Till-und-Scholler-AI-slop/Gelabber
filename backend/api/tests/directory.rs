@@ -1726,6 +1726,47 @@ async fn requests_within_five_minutes_are_announced_together(pool: PgPool) {
     hears_no(&mut ws, "jq").await;
 }
 
+/// GEL-127: a link can make someone a moderator, who then hears how many
+/// requests wait without connecting again.
+#[sqlx::test]
+async fn joining_as_a_moderator_tells_how_many_wait(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    list_with(&mut ada, keller, "de", "request").await;
+    let res = ask(&mut lena, keller, "").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let role: Uuid = sqlx::query_scalar(
+        "INSERT INTO server_roles (server_id, name, color, permissions, position) \
+         VALUES ($1, 'Moderation', 'blue', 256, 0) RETURNING id",
+    )
+    .bind(keller)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let link = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{keller}/invites"),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(link.status, StatusCode::CREATED, "{}", link.body);
+
+    let mut ws = connect(addr, &mira).await;
+    let code = link.body["code"].as_str().unwrap();
+    let res = mira
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let count = next_count(&mut ws).await;
+    assert_eq!(count, json!({ "op": "jq", "s": keller, "n": 1 }));
+}
+
 async fn history(client: &mut Client, server: Uuid, query: &str) -> common::Response {
     client
         .send(
