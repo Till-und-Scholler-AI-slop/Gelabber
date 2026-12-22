@@ -160,13 +160,15 @@ pub async fn former_owner_lost_voice(
 
 /// After the commit: every socket of the server rechecks its topics and
 /// seats, and clients get the server event `{"k": "a"}` ("server detail
-/// changed") to refetch the server detail and list.
+/// changed") to refetch the server detail and list. Whoever answers the
+/// requests to join hears how many wait (`jq`).
 pub async fn announce(state: &AppState, server_id: Uuid) {
     state
         .gateway
         .announce_recheck(Recheck::Server(server_id))
         .await;
     publish_changed(state, server_id).await;
+    crate::directory::requests::access_changed(state, server_id).await;
 }
 
 /// The `{"k": "a"}` event alone ("server detail changed"), for changes that

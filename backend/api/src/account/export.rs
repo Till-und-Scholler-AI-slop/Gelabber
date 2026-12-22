@@ -34,9 +34,10 @@
 //! - **account:** `account.json`, `profile/` images (recent avatars in
 //!   `profile/recent-avatars/`, GEL-332, and those of their server profiles
 //!   in `profile/servers/`, GEL-94), their feedback with the
-//!   diagnostics sent along and the replies to it in `feedback.json`, and
+//!   diagnostics sent along and the replies to it in `feedback.json`,
 //!   the official messages the operators sent them in
-//!   `operator_messages.json` (GEL-191);
+//!   `operator_messages.json` (GEL-191), and their decided requests to join
+//!   a server in `join_requests.json` (GEL-146);
 //! - **messages:** their own messages per channel under `messages/`, with
 //!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
@@ -790,6 +791,7 @@ impl Archive {
             self.account()?;
             self.feedback(&images)?;
             self.operator_messages()?;
+            self.join_requests()?;
         }
         if self.options.messages || self.options.files {
             self.channels()?;
@@ -1446,6 +1448,29 @@ impl Archive {
         )?;
         self.json("operator_messages.json", &json!({ "messages": messages }))
     }
+
+    /// `join_requests.json`, only if there is any: the person's requests to
+    /// join a server that were decided in the last
+    /// [`HISTORY_DAYS`](crate::directory::requests::HISTORY_DAYS), newest
+    /// first, without who decided.
+    fn join_requests(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let rows: Vec<JoinRequestRow> = self.wait(
+            sqlx::query_as(
+                "SELECT d.server_id, s.name AS server_name, d.decision, d.decided_at \
+                 FROM server_join_decisions d JOIN servers s ON s.id = d.server_id \
+                 WHERE d.user_id = $1 AND d.decided_at > now() - make_interval(days => $2) \
+                 ORDER BY d.id DESC",
+            )
+            .bind(self.user_id)
+            .bind(crate::directory::requests::HISTORY_DAYS)
+            .fetch_all(&db),
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.json("join_requests.json", &rows)
+    }
 }
 
 /// One entry of `bookmarks.json`; `channel_id` is none once the message is
@@ -1487,6 +1512,15 @@ struct OperatorMessageRow {
     content: String,
     created_at: DateTime<Utc>,
     read_at: Option<DateTime<Utc>>,
+}
+
+/// One entry of `join_requests.json`.
+#[derive(Serialize, FromRow)]
+struct JoinRequestRow {
+    server_id: Uuid,
+    server_name: String,
+    decision: crate::directory::requests::Decision,
+    decided_at: DateTime<Utc>,
 }
 
 /// Where a feedback image goes in the archive.

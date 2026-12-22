@@ -926,9 +926,16 @@ pub enum ServerFrame {
     #[serde(rename = "jn")]
     Joined { s: Uuid },
     /// Server `s` has `n` pending requests to join now (issue #520). Only to
-    /// the accounts that answer them.
+    /// the accounts that answer them, on every change and, since v0.30, for
+    /// each of their servers when a socket opens (0 included). With `w` new
+    /// ones came in (GEL-146), to be announced.
     #[serde(rename = "jq")]
-    JoinRequests { s: Uuid, n: i64 },
+    JoinRequests {
+        s: Uuid,
+        n: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        w: Option<JoinRequestNotice>,
+    },
     /// Server `s` has `n` open flagged messages now (GEL-136). Only to the
     /// accounts that handle them (`servers::flags`).
     #[serde(rename = "fl")]
@@ -1665,6 +1672,17 @@ impl RequestNotice {
     }
 }
 
+/// New requests to join a server, as the pages announce them (GEL-146): the
+/// first one by name, those of the minutes after it only counted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JoinRequestNotice {
+    /// How many are new.
+    pub n: i64,
+    /// Who asked, when it is one person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u: Option<crate::friends::Person>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestEvent {
@@ -1694,7 +1712,12 @@ pub enum UserFrame {
     #[serde(rename = "jn")]
     Joined { s: Uuid },
     #[serde(rename = "jq")]
-    JoinRequests { s: Uuid, n: i64 },
+    JoinRequests {
+        s: Uuid,
+        n: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        w: Option<JoinRequestNotice>,
+    },
     #[serde(rename = "fl")]
     Flags { s: Uuid, n: i64 },
     #[serde(rename = "rh")]
@@ -1790,7 +1813,7 @@ impl UserFrame {
             UserFrame::Locale { l } => ServerFrame::Locale { l },
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
-            UserFrame::JoinRequests { s, n } => ServerFrame::JoinRequests { s, n },
+            UserFrame::JoinRequests { s, n, w } => ServerFrame::JoinRequests { s, n, w },
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
             UserFrame::ReportHandled { n } => ServerFrame::ReportHandled { n },
             UserFrame::Friends { n } => ServerFrame::Friends { n },
@@ -2583,7 +2606,7 @@ mod tests {
                 r#"{"op":"jn","s":"00000000-0000-0000-0000-000000000001"}"#,
             ),
             (
-                super::UserFrame::JoinRequests { s, n: 3 },
+                super::UserFrame::JoinRequests { s, n: 3, w: None },
                 r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000001","n":3}"#,
             ),
             (
