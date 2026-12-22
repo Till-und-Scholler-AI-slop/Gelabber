@@ -12,10 +12,18 @@ export type DirectoryLanguage = {
   listings: number;
 };
 
-/** `GET /api/directory`. Off, `languages` is empty. */
+/** One of the backend's fixed topics (GEL-168); `topicName` names it. */
+export type DirectoryTopic = {
+  key: string;
+  /** Listings the caller can see on this topic. */
+  listings: number;
+};
+
+/** `GET /api/directory`. Off, `languages` and `topics` are empty. */
 export type DirectoryStatus = {
   enabled: boolean;
   languages: DirectoryLanguage[];
+  topics: DirectoryTopic[];
 };
 
 export type JoinMode = "open" | "request";
@@ -30,6 +38,7 @@ export type Listing = {
   icon_url: string | null;
   description: string;
   language: string;
+  topic: string;
   member_count: number;
   join_mode: JoinMode;
   /** What the server asks who wants to join (GEL-150), `null` for nothing. */
@@ -65,6 +74,7 @@ export type ListingPage = {
 export type ListingQuery = {
   q?: string;
   language?: string;
+  topic?: string;
 };
 
 /** `GET`/`PUT /api/servers/{id}/listing`: the owner's form. */
@@ -73,6 +83,8 @@ export type ListingSettings = {
   description: string;
   /** `null` until the form was saved once. */
   language: string | null;
+  /** `null` until a server that was never listed picks one. */
+  topic: string | null;
   join_mode: JoinMode;
   /** The operator took the server out of the directory. */
   delisted: boolean;
@@ -93,6 +105,8 @@ export type ListingSettingsInput = {
   listed: boolean;
   description: string;
   language: string;
+  /** "" for none, which only an unlisted server may have. */
+  topic: string;
   join_mode: JoinMode;
   /** Left out, the tag stays as it is; "" takes it away. */
   tag?: string;

@@ -544,6 +544,7 @@ describe("the directory route", () => {
     queryClient.setQueryData(directoryKeys.status("u1", scopeGeneration()), {
       enabled,
       languages: [],
+      topics: [],
     });
   async function guardDiscover() {
     try {
@@ -584,11 +585,17 @@ describe("the directory route", () => {
     expect(await guardDiscover()).toBeUndefined();
   });
 
-  it("keeps a search and a language code from the address", () => {
+  it("keeps a search, a language code and a topic from the address", () => {
     expect(validateDiscoverSearch({ q: "  rust ", lang: "en" })).toEqual({
       q: "rust",
       lang: "en",
     });
+    expect(validateDiscoverSearch({ lang: "de", topic: "music" })).toEqual({
+      lang: "de",
+      topic: "music",
+    });
+    // An unknown topic shows all.
+    expect(validateDiscoverSearch({ topic: "sports" })).toEqual({});
     expect(validateDiscoverSearch({ q: 1984 })).toEqual({ q: "1984" });
     expect(validateDiscoverSearch({ q: "   ", lang: "english" })).toEqual({});
     expect(validateDiscoverSearch({ q: "x".repeat(150) }).q).toHaveLength(100);

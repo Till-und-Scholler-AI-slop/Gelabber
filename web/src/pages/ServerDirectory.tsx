@@ -24,7 +24,9 @@ import {
   validateLanguage,
   validatePrompt,
   validateTag,
+  validateTopic,
 } from "../discover/rules.ts";
+import { TOPICS, topicName } from "../discover/topics.ts";
 import type {
   DirectoryLanguage,
   JoinMode,
@@ -71,6 +73,7 @@ type Form = {
   listed: boolean;
   description: string;
   language: string;
+  topic: string;
   join_mode: JoinMode;
   tag: string;
   tag_emoji: string;
@@ -83,6 +86,7 @@ const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
   listed: settings.listed,
   description: server.description ?? settings.description,
   language: settings.language ?? "",
+  topic: settings.topic ?? "",
   join_mode: settings.join_mode,
   tag: settings.tag ?? "",
   tag_emoji: settings.tag_emoji ?? "",
@@ -120,6 +124,7 @@ function ListingForm({
     form.listed !== saved.listed ||
     form.description.trim() !== saved.description ||
     form.language !== saved.language ||
+    form.topic !== saved.topic ||
     form.join_mode !== saved.join_mode ||
     (offersTag &&
       (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji)) ||
@@ -127,13 +132,18 @@ function ListingForm({
       (form.request_prompt.trim() !== saved.request_prompt ||
         form.message_required !== saved.message_required));
   const languageId = `${ids}-language`;
+  const topicId = `${ids}-topic`;
   const tagId = `${ids}-tag`;
   const promptId = `${ids}-prompt`;
 
   const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
     clearField(field);
-    if (field === "listed") clearField("description");
+    // Only a listed server needs these two.
+    if (field === "listed") {
+      clearField("description");
+      clearField("topic");
+    }
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -143,6 +153,8 @@ function ListingForm({
     if (description) fields.description = descriptionMessage(description);
     if (validateLanguage(form.language, languages))
       fields.language = t("directory.languageRequired");
+    if (validateTopic(form.topic, form.listed))
+      fields.topic = t("directory.topicRequired");
     const tag = offersTag ? validateTag(form.tag, form.tag_emoji) : null;
     if (tag)
       fields.tag = t(
@@ -165,6 +177,7 @@ function ListingForm({
         listed: form.listed,
         description: form.description.trim(),
         language: form.language,
+        topic: form.topic,
         join_mode: form.join_mode,
         ...(offersTag
           ? { tag: form.tag.trim(), tag_emoji: form.tag_emoji }
@@ -192,6 +205,7 @@ function ListingForm({
     icon_url: server.icon_url ?? null,
     description: form.description.trim(),
     language: form.language,
+    topic: form.topic,
     member_count: server.members.length,
     join_mode: form.join_mode,
     request_prompt: null,
@@ -256,6 +270,30 @@ function ListingForm({
               lang={language.code}
             >
               {language.name}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField
+        id={topicId}
+        label={t("directory.topic")}
+        error={errors.fields.topic}
+      >
+        <Select
+          id={topicId}
+          value={form.topic}
+          onChange={(event) => edit("topic", event.target.value)}
+          invalid={Boolean(errors.fields.topic)}
+          aria-describedby={fieldDescription(topicId, {
+            error: errors.fields.topic,
+          })}
+        >
+          <option value="" disabled>
+            {t("directory.topicPick")}
+          </option>
+          {TOPICS.map((topic) => (
+            <option key={topic} value={topic}>
+              {topicName(topic)}
             </option>
           ))}
         </Select>

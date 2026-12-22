@@ -422,7 +422,7 @@ describe("an audit entry's text", () => {
     });
   });
 
-  it("names the join mode and the new role order in words", () => {
+  it("names the join mode, the topic and the new role order in words", () => {
     expect(
       auditText(
         entry({
@@ -431,6 +431,14 @@ describe("an audit entry's text", () => {
         }),
       ).changes,
     ).toEqual(["Beitritt: Offen → Auf Anfrage"]);
+    expect(
+      auditText(
+        entry({
+          action: "server.listing",
+          changes: { topic: { old: "other", new: "music" } },
+        }),
+      ).changes,
+    ).toEqual(["Thema: Sonstiges → Musik"]);
     expect(
       auditText(
         entry({

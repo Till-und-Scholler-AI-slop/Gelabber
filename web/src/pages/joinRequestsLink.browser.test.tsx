@@ -51,11 +51,13 @@ const ANSWERS: Record<string, unknown> = {
   "/api/directory": {
     enabled: true,
     languages: [{ code: "de", name: "Deutsch", listings: 1 }],
+    topics: [{ key: "gaming", listings: 1 }],
   },
   "/api/servers/s1/listing": {
     listed: true,
     description: "Wir bauen Modelle.",
     language: "de",
+    topic: "gaming",
     join_mode: "request",
     delisted: false,
     delisting: null,

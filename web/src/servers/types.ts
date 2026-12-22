@@ -2,6 +2,7 @@
 
 import type { ProfileCard } from "../auth/types.ts";
 import type { Measure } from "../components/measure.ts";
+import type { JoinMode } from "../discover/types.ts";
 
 export type Permission =
   | "administrator"
@@ -266,6 +267,10 @@ export type ServerDetail = Server & {
   /** The text at the top of the overview (GEL-156); null for none. Absent
    * from a v0.29 server: none (remove in v0.31). */
   welcome?: Welcome | null;
+  /** How strangers join while they find the server in the directory
+   * (GEL-168), `null` while they do not. Absent from a v0.29 server: `null`
+   * (remove in v0.31). */
+  directory_join_mode?: JoinMode | null;
 };
 
 /** What someone who may manage the server wrote for its overview. */

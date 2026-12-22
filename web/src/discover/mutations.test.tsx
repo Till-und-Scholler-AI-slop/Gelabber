@@ -50,6 +50,7 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
   icon_url: null,
   description: "",
   language: "de",
+  topic: "gaming",
   member_count: 3,
   join_mode: "request",
   request_prompt: null,

@@ -10,6 +10,7 @@ import {
   validatePrompt,
   validateQuery,
   validateTag,
+  validateTopic,
 } from "./rules.ts";
 
 describe("directory rules", () => {
@@ -71,6 +72,13 @@ describe("directory rules", () => {
     expect(validateLanguage("fr", languages)).toBe("invalid");
     expect(validateLanguage(null, languages)).toBe("required");
     expect(validateLanguage("", languages)).toBe("required");
+  });
+
+  it("needs a topic from the list only while the server is listed", () => {
+    expect(validateTopic("music", true)).toBeNull();
+    expect(validateTopic("sports", true)).toBe("invalid");
+    expect(validateTopic("", true)).toBe("required");
+    expect(validateTopic("", false)).toBeNull();
   });
 
   it("knows the two join modes", () => {

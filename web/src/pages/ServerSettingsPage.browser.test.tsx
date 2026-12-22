@@ -94,6 +94,7 @@ async function open(
   client.setQueryData(directoryKeys.status("u1", generation), {
     enabled: directory,
     languages: [],
+    topics: [],
   });
   const root = createRootRoute();
   const workspace = createRoute({

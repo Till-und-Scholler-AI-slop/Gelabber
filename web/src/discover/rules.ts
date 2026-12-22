@@ -1,6 +1,7 @@
 // Client-side mirror of `backend/api/src/directory/validate.rs`.
 
 import type { FieldCode } from "../api/client.ts";
+import { isTopic } from "./topics.ts";
 import type { DirectoryLanguage, JoinMode, Listing } from "./types.ts";
 
 export const DESCRIPTION_MAX = 300;
@@ -74,6 +75,12 @@ export function validateLanguage(
   return languages.some((language) => language.code === code)
     ? null
     : "invalid";
+}
+
+/** A listing's topic (GEL-168): required once the server is listed. */
+export function validateTopic(raw: string, listed: boolean): FieldCode | null {
+  if (raw.length === 0) return listed ? "required" : null;
+  return isTopic(raw) ? null : "invalid";
 }
 
 export function isJoinMode(value: unknown): value is JoinMode {

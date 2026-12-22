@@ -320,20 +320,20 @@ if (!feedbackStatus.enabled) {
 // Wohnzimmer on request, with Kai's request waiting. Kai joins no server, so
 // the member lists and "Neue Nachricht" stay as they were, and owns none, so
 // deleting Kai's account asks only to confirm (settings-konto-delete).
-const listed = (client, server, description, language, joinMode) =>
+const listed = (client, server, description, language, topic, joinMode) =>
   client.call("PUT", `/servers/${server}/listing`, {
-    listed: true, description, language, join_mode: joinMode,
+    listed: true, description, language, topic, join_mode: joinMode,
   });
-for (const [owner, name, description, language, joinMode] of [
-  [ada, "Filmclub", "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.", "de", "open"],
-  [mira, "Rust Study Hall", "Pair programming and code review in voice, beginners welcome.", "en", "open"],
-  [tom, "Modellbau-Keller", "Bastelstreams und Fragen zu Farben, Kleber und Werkzeug.", "de", "request"],
+for (const [owner, name, description, language, topic, joinMode] of [
+  [ada, "Filmclub", "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.", "de", "art", "open"],
+  [mira, "Rust Study Hall", "Pair programming and code review in voice, beginners welcome.", "en", "study", "open"],
+  [tom, "Modellbau-Keller", "Bastelstreams und Fragen zu Farben, Kleber und Werkzeug.", "de", "other", "request"],
 ]) {
   const server = await owner.call("POST", "/servers", { name });
-  await listed(owner, server.id, description, language, joinMode);
+  await listed(owner, server.id, description, language, topic, joinMode);
 }
-await listed(jonas, evening.id, "Koop-Spiele und Brettspiel-Simulatoren, meist abends.", "de", "request");
-await listed(lena, home.id, "Gemütliche Abende mit Freunden.", "de", "request");
+await listed(jonas, evening.id, "Koop-Spiele und Brettspiel-Simulatoren, meist abends.", "de", "gaming", "request");
+await listed(lena, home.id, "Gemütliche Abende mit Freunden.", "de", "community", "request");
 await kai.call("POST", `/directory/listings/${home.id}/request`, {
   message: "Hallo, ich würde gern mitmachen.",
 });

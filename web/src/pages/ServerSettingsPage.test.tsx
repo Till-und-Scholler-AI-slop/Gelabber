@@ -1268,6 +1268,7 @@ describe("server settings Verzeichnis", () => {
     listed: true,
     description: "Gemütliche Abende mit Freunden.",
     language: "de",
+    topic: "gaming",
     join_mode: "request" as const,
     request_prompt: null,
     message_required: false,
@@ -1292,7 +1293,7 @@ describe("server settings Verzeichnis", () => {
       .trim();
 
   beforeEach(() => {
-    fixture.directory = { enabled: true, languages: LANGUAGES };
+    fixture.directory = { enabled: true, languages: LANGUAGES, topics: [] };
     fixture.listing = listing();
     fixture.requests = [kai];
     fixture.requestCount = undefined;
@@ -1369,7 +1370,7 @@ describe("server settings Verzeichnis", () => {
 
   // GEL-219: the section stayed away, and nobody knew why.
   it("says so where the instance switched the directory off, and keeps the requests (GEL-146)", () => {
-    fixture.directory = { enabled: false, languages: [] };
+    fixture.directory = { enabled: false, languages: [], topics: [] };
     const html = owner();
     expect(anchors(html)).toContain("Verzeichnis");
     expect(text(html)).toContain(
@@ -1418,17 +1419,18 @@ describe("server settings Verzeichnis", () => {
     const preview = html.slice(html.indexOf(">Vorschau<"));
     expect(preview).toMatch(/<ul class="discover-list" inert="">/);
     expect(text(preview)).toContain(
-      "Wo Wohnzimmer Gemütliche Abende mit Freunden. Deutsch · 5 Mitglieder Beitritt anfragen",
+      "Wo Wohnzimmer Gemütliche Abende mit Freunden. Deutsch · Gaming · 5 Mitglieder Beitritt anfragen",
     );
     // A preview has no "…" menu.
     expect(preview).not.toContain("Mehr zu Wohnzimmer");
   });
 
-  it("starts an unsaved listing off, without a language", () => {
+  it("starts an unsaved listing off, without a language or topic", () => {
     fixture.listing = listing({
       listed: false,
       description: "",
       language: null,
+      topic: null,
       listed_at: null,
     });
     const html = owner();
@@ -1438,8 +1440,11 @@ describe("server settings Verzeichnis", () => {
     expect(html).toMatch(
       /<option value="" disabled="" selected="">Sprache wählen/,
     );
+    expect(html).toMatch(
+      /<option value="" disabled="" selected="">Thema wählen/,
+    );
     expect(html).toContain("0 / 300 Zeichen");
-    // The preview leaves out the language until one is chosen.
+    // The preview leaves both out until they are chosen.
     const preview = text(html.slice(html.indexOf(">Vorschau<")));
     expect(preview).toContain("Wo Wohnzimmer 5 Mitglieder Beitritt anfragen");
     expect(preview).not.toContain("· 5 Mitglieder");
@@ -1522,7 +1527,7 @@ describe("server settings Verzeichnis", () => {
     expect(body).toContain(
       "The operator has removed this server from the directory.",
     );
-    expect(body).toContain("Deutsch · 5 members Request to join");
+    expect(body).toContain("Deutsch · Gaming · 5 members Request to join");
     expect(body).toContain("Join requests");
     expect(body).toContain("Accept Decline");
   });

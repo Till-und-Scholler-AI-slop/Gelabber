@@ -321,6 +321,10 @@ describe("Meldungen page", () => {
     expect(listing("open", { tag: "FILM", tag_emoji: "🎬" })).toMatch(
       /Beitritt Offen Server-Tag 🎬 FILM$/,
     );
+    // Nor of a topic before those (GEL-168).
+    expect(listing("open", { topic: "music" })).toContain(
+      "Sprache Deutsch Thema Musik Beitritt Offen",
+    );
     expect(listing("open", { tag: null, tag_emoji: null })).toMatch(
       /Beitritt Offen$/,
     );

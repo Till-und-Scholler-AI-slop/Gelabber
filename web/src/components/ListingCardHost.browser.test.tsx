@@ -34,6 +34,7 @@ const film: Listing = {
   icon_url: null,
   description: "Jeden Freitag ein Film.",
   language: "de",
+  topic: "gaming",
   member_count: 12,
   join_mode: "request",
   request_prompt: null,
@@ -67,6 +68,7 @@ beforeEach(() => {
         return {
           enabled: true,
           languages: [{ code: "de", name: "Deutsch", listings: 1 }],
+          topics: [{ key: "gaming", listings: 1 }],
         };
       case "/directory/listings/s-film":
         return listing();
@@ -142,7 +144,7 @@ it("shows the server in place of the profile, with Entdecken's buttons", async (
     .element(card().getByText("Jeden Freitag ein Film."))
     .toBeVisible();
   await expect
-    .element(card().getByText("Deutsch · 12 Mitglieder"))
+    .element(card().getByText("Deutsch · Gaming · 12 Mitglieder"))
     .toBeVisible();
 
   await userEvent.click(

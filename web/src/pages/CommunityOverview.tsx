@@ -26,6 +26,7 @@ import {
   UserPlusIcon,
 } from "../components/Icons.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
+import { ListedNotice } from "../components/ListedNotice.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import {
   mentionRenderer,
@@ -193,7 +194,7 @@ function JumpField() {
 
 /** One line: the greeting, and "Alles gelesen" beside it once the read
  * state says nothing was missed (GEL-75): no empty "Verpasst" box. */
-function Greeting({
+export function Greeting({
   server,
   missed,
 }: {
@@ -217,6 +218,7 @@ function Greeting({
           </span>
         ) : null}
       </div>
+      <ListedNotice server={server} className="overview-listed" />
       {allRead &&
       !steps &&
       !hidden &&
