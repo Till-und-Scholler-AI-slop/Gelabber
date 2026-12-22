@@ -124,10 +124,11 @@ fn whoever_answers_requests_sees_how_many_wait() {
     h.run_steps(4);
 
     api.gateway.push(count(0));
-    wait_for(&mut h, "the card to go", |h| {
-        h.query_by_label("Beitrittsanfragen").is_none()
+    // The rail reads the number before the page does: one that changes in
+    // between leaves the card a frame before it leaves the tile (GEL-724).
+    wait_for(&mut h, "the card and the tile's number to go", |h| {
+        h.query_by_label("Beitrittsanfragen").is_none() && !tile(h).contains("Beitrittsanfrage")
     });
-    assert!(!tile(&h).contains("Beitrittsanfrage"));
     click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
     wait_for_label(&mut h, "Servereinstellungen");
     assert!(h.query_by_label_contains("Beitrittsanfragen").is_none());
