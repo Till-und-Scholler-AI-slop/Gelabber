@@ -112,10 +112,9 @@ describe("the row after an action", () => {
   it("reads Angefragt after a request", async () => {
     const queryClient = client(listing());
     remote.requestJoin.mockResolvedValue({ request: "pending" });
-    await mutationOf(queryClient, useRequestJoin).mutateAsync({
-      serverId: "keller",
-      message: " Hallo ",
-    });
+    await mutationOf(queryClient, () => useRequestJoin("keller")).mutateAsync(
+      " Hallo ",
+    );
     expect(remote.requestJoin).toHaveBeenCalledWith("keller", "Hallo");
     expect(rowOf(queryClient)?.request).toBe("pending");
   });
@@ -145,10 +144,7 @@ describe("the row after an action", () => {
       new ApiError("join_request_declined", 409, "declined"),
     );
     await expect(
-      mutationOf(queryClient, useRequestJoin).mutateAsync({
-        serverId: "keller",
-        message: "",
-      }),
+      mutationOf(queryClient, () => useRequestJoin("keller")).mutateAsync(""),
     ).rejects.toThrow();
     expect(queryClient.getQueryState(searchKey)?.isInvalidated).toBe(true);
     expect(rowOf(queryClient)?.request).toBeNull();

@@ -1,9 +1,9 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole,
-    NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch, ServerPicture,
-    ServerProfile, ServerProfilePatch, UpdatedServer,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, ListingSettings,
+    NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
+    ServerPicture, ServerProfile, ServerProfilePatch, UpdatedServer,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -194,15 +194,23 @@ impl Client {
         self.write(|s| apply_server(s, server.id, server));
     }
 
-    /// The listing form saved the server's description (GEL-130). A v0.29
-    /// server keeps it with the listing (remove in v0.31).
-    pub fn server_described(&self, id: Uuid, description: &str) {
+    /// The listing form saved the server's description (GEL-130) and what a
+    /// request to join is asked (GEL-153). A v0.29 server keeps them with
+    /// the listing (remove in v0.31).
+    pub fn listing_saved(&self, id: Uuid, settings: &ListingSettings) {
         self.write(|s| {
             let listed = s.servers.iter_mut().find(|v| v.id == id);
             let detail = s.server_details.get_mut(&id).map(|d| &mut d.server);
             for server in listed.into_iter().chain(detail) {
                 if let Some(text) = &mut server.description {
-                    *text = description.to_owned();
+                    text.clone_from(&settings.description);
+                }
+                if server.join_approval.is_some() {
+                    let required = settings.message_required;
+                    server
+                        .join_request_prompt
+                        .clone_from(&settings.request_prompt);
+                    server.join_message_required = required.unwrap_or_default();
                 }
             }
         });

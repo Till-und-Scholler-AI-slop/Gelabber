@@ -40,6 +40,7 @@ mod groups;
 mod http;
 mod inbox;
 mod invite_roles;
+mod join_approval;
 mod limits;
 mod live_preview;
 mod locale;

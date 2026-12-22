@@ -103,6 +103,9 @@
   gap: var(--lr-space-2);
   margin-top: var(--lr-space-6);
 }
+.auth-actions > .auth-lead {
+  margin-block: 0 var(--lr-space-3);
+}
 .auth-footer {
   margin-top: var(--lr-space-6);
   font: var(--lr-type-body);

@@ -35,11 +35,15 @@ pub fn router() -> Router<AppState> {
 /// How someone became a member, as [`insert_member`] records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JoinedVia {
-    /// Through an invite link: its code and who made it.
-    Invite { code: String, created_by: Uuid },
+    /// Through an invite link, at once or by an accepted request (GEL-153):
+    /// its code and who made it, `None` once that account was deleted.
+    Invite {
+        code: String,
+        created_by: Option<Uuid>,
+    },
     /// From the directory, into an open server.
     Directory,
-    /// A moderator accepted their request to join.
+    /// A moderator accepted their request to join from the directory.
     Request,
     /// They created the server.
     Created,
@@ -79,7 +83,7 @@ pub async fn insert_member(
     joined: &JoinedVia,
 ) -> Result<(), ApiError> {
     let (code, inviter) = match joined {
-        JoinedVia::Invite { code, created_by } => (Some(code.as_str()), Some(*created_by)),
+        JoinedVia::Invite { code, created_by } => (Some(code.as_str()), *created_by),
         JoinedVia::Directory | JoinedVia::Request | JoinedVia::Created => (None, None),
     };
     sqlx::query(

@@ -2028,6 +2028,103 @@ fn a_banned_account_sees_the_reason_and_who_can_lift_the_ban() {
     }
 }
 
+/// GEL-153: a link into a server that approves new members leads to a
+/// request with the server's question, which can be withdrawn; a decline
+/// says when to ask again, and an acceptance leads to the server.
+#[test]
+fn an_invite_that_needs_approval_sends_a_request() {
+    use serde_json::{Value, json};
+    const ASK: &str = "Beitritt anfragen";
+    const QUESTION: &str = "Woher kennst du uns?";
+    const SERVER: &str = "00000000-0000-4000-8000-0000000000e1";
+    let _config = TempConfig::new("auth-invite-approval");
+    let state = std::sync::Arc::new(parking_lot::Mutex::new((Value::Null, false)));
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let (held, log) = (state.clone(), sent.clone());
+    let api = FakeApi::start(true, move |method, at, body| {
+        let mut held = held.lock();
+        match (method, at) {
+            ("GET", "/invites/k7xm2pqrstuv") => {
+                let approval = json!({"request_prompt": QUESTION, "message_required": true,
+                    "request": held.0, "retry_at": "2026-12-29T12:00:00Z"});
+                Some(Reply::json(json!({
+                    "code": "k7xm2pqrstuv",
+                    "server": {"id": SERVER, "name": "Spieleabend", "member_count": 3},
+                    "expires_at": null, "member": held.1,
+                    "approval": if held.1 { Value::Null } else { approval },
+                })))
+            }
+            ("POST", "/invites/k7xm2pqrstuv/request") => {
+                log.lock().push(body.to_owned());
+                held.0 = json!("pending");
+                Some(Reply::status(201, json!({"request": "pending"})))
+            }
+            ("DELETE", at) if at == format!("/users/me/join-requests/{SERVER}") => {
+                held.0 = Value::Null;
+                Some(Reply::status(204, Value::Null))
+            }
+            _ => None,
+        }
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for_label(&mut harness, ASK);
+    assert!(harness.query_by_label("Beitreten").is_none());
+    // The question wants an answer.
+    click_role(&mut harness, Role::Button, ASK);
+    harness.run_steps(2);
+    assert!(sent.lock().is_empty());
+    input(&harness, QUESTION).focus();
+    harness.run_steps(2);
+    input(&harness, QUESTION).type_text(" Von Mia. ");
+    harness.run_steps(2);
+    click_role(&mut harness, Role::Button, ASK);
+    wait_for_label(&mut harness, "Deine Anfrage wartet auf eine Antwort.");
+    assert_eq!(*sent.lock(), [r#"{"message":"Von Mia."}"#]);
+    assert!(!api.saw("POST /invites/k7xm2pqrstuv/join"));
+
+    click_role(&mut harness, Role::Button, "Anfrage zurückziehen");
+    wait_for_label(&mut harness, ASK);
+
+    // What the gateway's `jd` and `jn` do.
+    state.lock().0 = json!("declined");
+    crate::screens::discover::requests_changed(&harness.ctx);
+    wait_for_text(&mut harness, "Nicht angenommen. Du kannst ab dem 29.");
+    assert!(harness.query_by_label(ASK).is_none());
+    state.lock().1 = true;
+    crate::screens::discover::requests_changed(&harness.ctx);
+    wait_for_label(&mut harness, "Zum Server");
+}
+
+/// GEL-153: the approval was switched on after the page was opened.
+#[test]
+fn a_join_that_needs_approval_by_now_turns_into_a_request() {
+    let _config = TempConfig::new("auth-invite-approval-since");
+    let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (now, set) = (on.clone(), on);
+    let api = invite_page(
+        move || {
+            let on = now.load(std::sync::atomic::Ordering::SeqCst);
+            let approval = serde_json::json!({"request_prompt": null, "message_required": false,
+                "request": null, "retry_at": null});
+            Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
+                "expires_at": null,
+                "member": false,
+                "approval": on.then_some(approval),
+            }))
+        },
+        move || {
+            set.store(true, std::sync::atomic::Ordering::SeqCst);
+            Reply::error(409, "join_request_required")
+        },
+    );
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for_label(&mut harness, "Beitreten");
+    click_role(&mut harness, Role::Button, "Beitreten");
+    wait_for_label(&mut harness, "Beitritt anfragen");
+}
+
 /// The invite page without a session (GEL-123), whose public preview
 /// answers `preview`.
 fn signed_out_invite(
@@ -2074,6 +2171,21 @@ fn a_signed_out_invite_shows_the_server_and_leads_back_to_it() {
         let back = Some("/invite/k7xm2pqrstuv".to_owned());
         assert_eq!(way_back(&mut harness), (page.to_owned(), back));
     }
+}
+
+/// GEL-153: without a session the page says that the account will ask.
+#[test]
+fn a_signed_out_invite_says_that_it_needs_approval() {
+    let _config = TempConfig::new("auth-invite-signed-out-approval");
+    let (_api, mut harness) = signed_out_invite(|| {
+        Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {"name": "Spieleabend", "icon_url": null, "member_count": 3},
+            "expires_at": null, "needs_approval": true,
+        }))
+    });
+    wait_for_label(&mut harness, "Konto anlegen und Beitritt anfragen");
+    assert!(painted(&harness, "Neue Mitglieder brauchen eine Freigabe."));
 }
 
 /// GEL-130: the banner, read through the invite's own address without a

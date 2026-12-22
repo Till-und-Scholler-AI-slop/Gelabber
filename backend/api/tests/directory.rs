@@ -19,13 +19,13 @@ use common::ws::{self, Ws, until};
 
 const PASSWORD: &str = "correct horse";
 
-fn directory_state(pool: PgPool) -> AppState {
+pub fn directory_state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
 }
 
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
+pub async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
     let res = client.register(email, PASSWORD, name).await;
@@ -33,7 +33,7 @@ async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     client
 }
 
-async fn create_server(client: &mut Client, name: &str) -> Uuid {
+pub async fn create_server(client: &mut Client, name: &str) -> Uuid {
     let res = client
         .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
         .await;
@@ -57,7 +57,7 @@ async fn invite_and_join(owner: &mut Client, member: &mut Client, server: Uuid) 
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(
             Method::PUT,
@@ -67,13 +67,13 @@ async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::
         .await
 }
 
-async fn get_listing(client: &mut Client, server: Uuid) -> common::Response {
+pub async fn get_listing(client: &mut Client, server: Uuid) -> common::Response {
     client
         .send(Method::GET, &format!("/api/servers/{server}/listing"), None)
         .await
 }
 
-async fn patch(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn patch(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(Method::PATCH, &format!("/api/servers/{server}"), Some(body))
         .await
@@ -589,7 +589,7 @@ async fn join(client: &mut Client, server: Uuid) -> common::Response {
         .await
 }
 
-async fn ask(client: &mut Client, server: Uuid, message: &str) -> common::Response {
+pub async fn ask(client: &mut Client, server: Uuid, message: &str) -> common::Response {
     client
         .send(
             Method::POST,
@@ -609,7 +609,7 @@ async fn withdraw(client: &mut Client, server: Uuid) -> common::Response {
         .await
 }
 
-async fn request_rows(pool: &PgPool, server: Uuid) -> Vec<(Uuid, String)> {
+pub async fn request_rows(pool: &PgPool, server: Uuid) -> Vec<(Uuid, String)> {
     sqlx::query_as(
         "SELECT user_id, status FROM server_join_requests WHERE server_id = $1 ORDER BY user_id",
     )
@@ -1260,7 +1260,7 @@ async fn a_declined_request_waits_seven_days(pool: PgPool) {
     assert_eq!(row, ("pending".to_owned(), "Zweites Mal".to_owned(), None));
 }
 
-async fn own_requests(client: &mut Client) -> Vec<Value> {
+pub async fn own_requests(client: &mut Client) -> Vec<Value> {
     let res = client
         .send(Method::GET, "/api/users/me/join-requests", None)
         .await;
@@ -1268,7 +1268,7 @@ async fn own_requests(client: &mut Client) -> Vec<Value> {
     res.body.as_array().unwrap().clone()
 }
 
-async fn withdraw_own(client: &mut Client, server: Uuid) -> common::Response {
+pub async fn withdraw_own(client: &mut Client, server: Uuid) -> common::Response {
     client
         .send(
             Method::DELETE,
@@ -1600,7 +1600,7 @@ async fn an_invite_join_and_a_ban_remove_the_request(pool: PgPool) {
 
 /// A custom role with `moderate_members` (bit 256) for `user`, put in
 /// directly.
-async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
+pub async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
     let role: Uuid = sqlx::query_scalar(
         "INSERT INTO server_roles (server_id, name, color, permissions, position) \
          VALUES ($1, 'Moderation', 'blue', 256, 0) RETURNING id",
@@ -1620,7 +1620,7 @@ async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
     .unwrap();
 }
 
-async fn queue(client: &mut Client, server: Uuid) -> common::Response {
+pub async fn queue(client: &mut Client, server: Uuid) -> common::Response {
     client
         .send(
             Method::GET,
@@ -1631,7 +1631,7 @@ async fn queue(client: &mut Client, server: Uuid) -> common::Response {
 }
 
 /// `accept` or `decline` the request of `requester`.
-async fn answer(
+pub async fn answer(
     client: &mut Client,
     server: Uuid,
     requester: Uuid,
@@ -1705,8 +1705,16 @@ async fn the_owner_and_moderators_answer_the_queue(pool: PgPool) {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["avatar_url", "created_at", "message", "name", "user_id"]
+        [
+            "avatar_url",
+            "created_at",
+            "invite",
+            "message",
+            "name",
+            "user_id"
+        ]
     );
+    assert_eq!(first["invite"], Value::Null);
     assert_eq!(first["user_id"], tom.user_id());
     assert_eq!(first["message"], "");
     let lena_row = rows.iter().find(|r| r["name"] == "Lena").unwrap();

@@ -144,6 +144,7 @@ import { FormActions } from "./FormActions.tsx";
 import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
+import { JoinApprovalForm } from "./JoinApproval.tsx";
 import { JoinRequestQueue } from "./JoinRequests.tsx";
 import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
@@ -985,6 +986,10 @@ function InvitesSection({ server }: { server: ServerDetail }) {
 
   return (
     <Section id="einladungen" hint={t("invites.hint")}>
+      {/* A v0.29 server has no such setting (remove in v0.31). */}
+      {server.role === "owner" && server.join_approval !== undefined ? (
+        <JoinApprovalForm server={server} />
+      ) : null}
       <div className="settings-actions">
         {can(server, "create_invites") ? (
           <Button onClick={() => setInviting(true)}>
@@ -1073,6 +1078,9 @@ function InviteRow({
           })}{" "}
           · {inviteLine(invite, now)}
         </span>
+        {server.join_approval && invite.admits_directly ? (
+          <Badge>{t("approval.admitsDirectly")}</Badge>
+        ) : null}
         <RoleChips server={server} roleIds={invite.role_ids ?? []} />
       </div>
       <div className="server-settings-row__actions">

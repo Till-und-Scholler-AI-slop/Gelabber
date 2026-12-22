@@ -1366,6 +1366,16 @@ impl Http {
         .await
     }
 
+    /// Asks to join through a link that leads to a request (GEL-153).
+    pub async fn request_invite(&self, code: &str, message: &str) -> Result<RequestAnswer> {
+        self.send(
+            Method::POST,
+            &format!("/invites/{}/request", encode_component(code.trim())),
+            &json!({"message": message}),
+        )
+        .await
+    }
+
     /// The link the web shares: `<origin>/invite/<code>`.
     pub fn invite_link(&self, code: &str) -> String {
         self.url(&format!("/invite/{code}"))

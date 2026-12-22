@@ -59,6 +59,12 @@
   font-weight: 400;
   color: var(--lr-muted);
 }
+.server-directory-requests__via {
+  font: var(--lr-type-ui);
+  font-weight: 400;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}
 .server-directory-requests__message {
   font: var(--lr-type-body);
   color: var(--lr-muted);

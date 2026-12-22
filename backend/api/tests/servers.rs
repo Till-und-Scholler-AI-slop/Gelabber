@@ -374,6 +374,7 @@ async fn an_invite_shows_its_server_without_a_session(pool: PgPool) {
                     "description": "", "member_count": 2,
                 },
                 "expires_at": invite["expires_at"],
+                "needs_approval": false,
             })
         );
     }

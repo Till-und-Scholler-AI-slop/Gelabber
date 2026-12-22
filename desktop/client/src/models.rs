@@ -974,6 +974,17 @@ pub struct Server {
     /// (GEL-163). Never from a v0.29 server (remove in v0.31).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub role_choice: bool,
+    /// New members need approval (GEL-153): most invite links lead to a
+    /// request. `None` from a v0.29 server, which has no such setting
+    /// (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_approval: Option<bool>,
+    /// The question and the required message of a request to join, also
+    /// from the directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_request_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join_message_required: bool,
 }
 
 /// The times after which a server may move idle members, in seconds
@@ -2182,6 +2193,10 @@ pub struct Invite {
     /// v0.29 server sends none (remove in v0.31).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub role_ids: Vec<Uuid>,
+    /// Lets people join straight away where new members need approval
+    /// (GEL-153). Never from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admits_directly: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2190,6 +2205,21 @@ pub struct InvitePreview {
     pub server: InviteServer,
     pub expires_at: Option<Timestamp>,
     pub member: bool,
+    /// The link leads to a request (GEL-153); `None` when it lets the
+    /// account join, and from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<InviteApproval>,
+}
+
+/// What a request through an invite link asks, and the account's own
+/// request to that server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteApproval {
+    pub request_prompt: Option<String>,
+    pub message_required: bool,
+    pub request: Option<RequestState>,
+    /// While `request` is `declined`: when the account may ask again.
+    pub retry_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2224,6 +2254,14 @@ pub struct ServerPatch {
     /// `Some("")` for none (GEL-156).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub welcome_text: Option<String>,
+    /// These three are the owner's (GEL-153).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_approval: Option<bool>,
+    /// `Some("")` for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_request_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_message_required: Option<bool>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -4353,6 +4391,21 @@ pub struct JoinRequest {
     pub avatar_url: Option<String>,
     pub message: String,
     pub created_at: Timestamp,
+    /// The invite link the request came through (GEL-153).
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub invite: Option<RequestInvite>,
+}
+
+/// The link of a request, and who made it: `None` once their account is
+/// gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestInvite {
+    pub code: String,
+    pub by: Option<Inviter>,
 }
 
 /// New requests to join a server (`jq` with `w`, GEL-146), at most one

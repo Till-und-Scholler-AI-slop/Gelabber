@@ -150,6 +150,7 @@ const FIELDS: Record<string, Field> = {
   language: { label: "audit.field.language" },
   topic: { label: "audit.field.topic", name: topicName },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
+  join_approval: { label: "audit.field.joinApproval" },
   request_prompt: {
     label: "audit.field.requestPrompt",
     name: orNone((text) => text),

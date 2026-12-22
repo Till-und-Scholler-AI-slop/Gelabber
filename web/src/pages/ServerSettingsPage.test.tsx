@@ -1231,6 +1231,24 @@ describe("invites section", () => {
     expect(row(page(["manage_server"], withRoles))).not.toContain("role-chip");
   });
 
+  it("offers the approval to the owner, and says which links go without (GEL-153)", () => {
+    const setting = "Neue Mitglieder brauchen eine Freigabe";
+    const direct = "Direkter Beitritt";
+    fixture.invites = [{ ...jonasLink, admits_directly: true }];
+    const owner = page([], { role: "owner", join_approval: true });
+    expect(owner).toContain(setting);
+    expect(row(owner)).toContain(direct);
+    // Off, every link lets people in: nothing to tell apart.
+    const off = page([], { role: "owner", join_approval: false });
+    expect(off).toContain(setting);
+    expect(row(off)).not.toContain(direct);
+    expect(page(["manage_server"], { join_approval: true })).not.toContain(
+      setting,
+    );
+    // A v0.29 server has no such setting.
+    expect(page([], { role: "owner" })).not.toContain(setting);
+  });
+
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.invites = [jonasLink];

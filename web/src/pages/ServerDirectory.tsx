@@ -40,6 +40,8 @@ import type { ServerDetail } from "../servers/types.ts";
 import { DiscoverRow } from "./DiscoverPage.tsx";
 import { descriptionMessage } from "./descriptionMessage.ts";
 import { FormActions } from "./FormActions.tsx";
+import { JoinQuestionFields } from "./JoinQuestionFields.tsx";
+import { promptMessage } from "./promptMessage.ts";
 import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
 import "./serverDirectory.css";
 
@@ -81,7 +83,8 @@ type Form = {
   message_required: boolean;
 };
 
-/** The description is the server's own, which "Allgemein" edits too. */
+/** The description is the server's own, which "Allgemein" edits too, and so
+ * is what a request is asked, which "Einladungen" does (GEL-153). */
 const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
   listed: settings.listed,
   description: server.description ?? settings.description,
@@ -90,8 +93,11 @@ const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
   join_mode: settings.join_mode,
   tag: settings.tag ?? "",
   tag_emoji: settings.tag_emoji ?? "",
-  request_prompt: settings.request_prompt ?? "",
-  message_required: settings.message_required,
+  request_prompt:
+    (server.join_request_prompt === undefined
+      ? settings.request_prompt
+      : server.join_request_prompt) ?? "",
+  message_required: server.join_message_required ?? settings.message_required,
 });
 
 function ListingForm({
@@ -118,8 +124,11 @@ function ListingForm({
   // Only a listed server has a tag (GEL-98). A v0.28 server has none to set
   // (remove in v0.30).
   const offersTag = form.listed && settings.tag !== undefined;
+  // Every way in takes a request (GEL-153): the listing's own choice waits,
+  // and what a request is asked is edited with that setting.
+  const approval = server.join_approval ?? false;
   // What a request has to say (GEL-150): only where there are requests.
-  const offersPrompt = form.join_mode === "request";
+  const offersPrompt = !approval && form.join_mode === "request";
   const dirty =
     form.listed !== saved.listed ||
     form.description.trim() !== saved.description ||
@@ -134,7 +143,6 @@ function ListingForm({
   const languageId = `${ids}-language`;
   const topicId = `${ids}-topic`;
   const tagId = `${ids}-tag`;
-  const promptId = `${ids}-prompt`;
 
   const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -161,12 +169,7 @@ function ListingForm({
         tag === "required" ? "directory.tagRequired" : "directory.tagInvalid",
       );
     const prompt = offersPrompt ? validatePrompt(form.request_prompt) : null;
-    if (prompt)
-      fields.request_prompt = t(
-        prompt === "too_long"
-          ? "directory.promptTooLong"
-          : "directory.promptInvalid",
-      );
+    if (prompt) fields.request_prompt = promptMessage(prompt);
     if (Object.keys(fields).length > 0) {
       setFields(fields);
       return;
@@ -207,14 +210,13 @@ function ListingForm({
     language: form.language,
     topic: form.topic,
     member_count: server.members.length,
-    join_mode: form.join_mode,
+    join_mode: approval ? "request" : form.join_mode,
     request_prompt: null,
     message_required: false,
     member: false,
     request: null,
     retry_at: null,
   };
-  const promptError = errors.fields.request_prompt;
   const tagError = errors.fields.tag ?? errors.fields.tag_emoji;
 
   return (
@@ -300,49 +302,37 @@ function ListingForm({
       </FormField>
       <fieldset className="server-directory-modes">
         <legend className="ui-label">{t("directory.joinMode")}</legend>
-        <RadioCard
-          name={`${ids}-join-mode`}
-          value="open"
-          checked={form.join_mode === "open"}
-          onChange={() => edit("join_mode", "open")}
-          label={t("directory.joinOpen")}
-          description={t("directory.joinOpenHint")}
-        />
-        <RadioCard
-          name={`${ids}-join-mode`}
-          value="request"
-          checked={form.join_mode === "request"}
-          onChange={() => edit("join_mode", "request")}
-          label={t("directory.joinRequest")}
-          description={t("directory.joinRequestHint")}
-        />
+        {approval ? (
+          <p className="ui-hint">{t("directory.joinApproval")}</p>
+        ) : (
+          <>
+            <RadioCard
+              name={`${ids}-join-mode`}
+              value="open"
+              checked={form.join_mode === "open"}
+              onChange={() => edit("join_mode", "open")}
+              label={t("directory.joinOpen")}
+              description={t("directory.joinOpenHint")}
+            />
+            <RadioCard
+              name={`${ids}-join-mode`}
+              value="request"
+              checked={form.join_mode === "request"}
+              onChange={() => edit("join_mode", "request")}
+              label={t("directory.joinRequest")}
+              description={t("directory.joinRequestHint")}
+            />
+          </>
+        )}
       </fieldset>
       {offersPrompt ? (
-        <>
-          <FormField
-            id={promptId}
-            label={t("directory.prompt")}
-            hint={t("directory.promptHint")}
-            error={promptError}
-          >
-            <Input
-              id={promptId}
-              value={form.request_prompt}
-              autoComplete="off"
-              onChange={(event) => edit("request_prompt", event.target.value)}
-              invalid={Boolean(promptError)}
-              aria-describedby={fieldDescription(promptId, {
-                error: promptError,
-                hint: t("directory.promptHint"),
-              })}
-            />
-          </FormField>
-          <Switch
-            label={t("directory.messageRequired")}
-            checked={form.message_required}
-            onChange={(event) => edit("message_required", event.target.checked)}
-          />
-        </>
+        <JoinQuestionFields
+          prompt={form.request_prompt}
+          required={form.message_required}
+          error={errors.fields.request_prompt}
+          onPrompt={(prompt) => edit("request_prompt", prompt)}
+          onRequired={(required) => edit("message_required", required)}
+        />
       ) : null}
       {offersTag ? (
         <FormField

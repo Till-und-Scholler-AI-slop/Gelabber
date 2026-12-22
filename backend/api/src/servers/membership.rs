@@ -563,6 +563,9 @@ mod tests {
                 afk_channel_id: None,
                 afk_timeout_s: 900,
                 system_channel_id: None,
+                join_approval: false,
+                join_request_prompt: None,
+                join_message_required: false,
             },
             user,
         )

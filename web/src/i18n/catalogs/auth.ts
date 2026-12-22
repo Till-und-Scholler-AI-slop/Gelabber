@@ -475,6 +475,11 @@ export const auth = defineCatalog(
     // Signed out (GEL-123): the two ways to join, and the one line for
     // every link that does not work.
     "invite.createAccount": "Konto anlegen und beitreten",
+    // The link leads to a request to join (GEL-153), signed out and in.
+    "invite.createAccountToRequest": "Konto anlegen und Beitritt anfragen",
+    "invite.needsApproval":
+      "Neue Mitglieder brauchen eine Freigabe. Frag deshalb an, ob du beitreten darfst.",
+    "invite.requested": "Deine Anfrage wartet auf eine Antwort.",
     "invite.signIn": "Anmelden",
     "invite.deadSignedOut":
       "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht.",
@@ -985,6 +990,10 @@ export const auth = defineCatalog(
     "invite.loadFailed": "The invite couldn’t be loaded",
     "invite.joinsPausedTitle": "Joining is paused",
     "invite.createAccount": "Create account to join",
+    "invite.createAccountToRequest": "Create account to request to join",
+    "invite.needsApproval":
+      "New members need approval, so ask whether you may join.",
+    "invite.requested": "Your request is waiting for an answer.",
     "invite.signIn": "Sign in",
     "invite.deadSignedOut": "This invite link is wrong, expired or used up.",
     "invite.toServers": "Go to your servers",

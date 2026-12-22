@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   friends: [] as Friend[],
   members: [] as string[],
   permissions: [] as Permission[],
+  approval: false,
   safety: {
     wait_minutes: null as number | null,
     min_account_age_days: null as number | null,
@@ -49,6 +50,7 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
       id: "s1",
       owner_id: "u0",
       member_permissions: fixture.permissions,
+      join_approval: fixture.approval,
       roles: ROLES,
       members: fixture.members.map((user_id) => ({
         user_id,
@@ -121,6 +123,7 @@ beforeEach(() => {
   fixture.friends = [];
   fixture.members = ["u1"];
   fixture.permissions = [];
+  fixture.approval = false;
   fixture.safety = { wait_minutes: null, min_account_age_days: null };
   fixture.revoke.mockResolvedValue(undefined);
   fixture.openDm.mockImplementation((id: string) =>
@@ -179,6 +182,21 @@ describe("invite dialog", () => {
     expect(page.getByText("gültig 7 Tage", { exact: false }).query()).toBe(
       null,
     );
+  });
+
+  it("says when its link leads to a request (GEL-153)", async () => {
+    const note = () => page.getByText(/fragt den Beitritt erst an/);
+    fixture.approval = true;
+    const { screen } = await openDialog();
+    await expect.element(note()).toBeVisible();
+    await screen.unmount();
+
+    fixture.own = [{ ...fixture.own[0]!, admits_directly: true }];
+    const { field } = await openDialog();
+    await vi.waitFor(() =>
+      expect(field().value).toMatch(/\/invite\/abcdefghjkmn$/),
+    );
+    expect(note().query()).toBeNull();
   });
 
   it("makes a fresh link with Neuer Link", async () => {
