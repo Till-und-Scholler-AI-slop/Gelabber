@@ -273,11 +273,12 @@ impl Client {
         let http = self.http().clone();
         let epoch = self.epoch();
         self.write(|s| s.ops.insert("bootstrap".into(), OpState::Pending));
-        let (servers, dms, unread, settings, privacy, themes, mode) = tokio::join!(
+        let (servers, dms, unread, settings, categories, privacy, themes, mode) = tokio::join!(
             self.read_servers(),
             self.read_dms(),
             http.unread(),
             http.notification_settings(),
+            http.category_notification_settings(),
             http.notification_privacy(),
             http.themes(),
             http.presence_mode(),
@@ -298,9 +299,7 @@ impl Client {
                 }
                 Err(e) => failure = failure.take().or(Some(e)),
             }
-            if let Ok(list) = settings {
-                s.notification_settings = list;
-            }
+            s.take_notification_settings(settings, categories);
             // Unknown after a failure: notifications hide the content.
             if let Ok(privacy) = privacy {
                 s.notification_privacy = Some(privacy);

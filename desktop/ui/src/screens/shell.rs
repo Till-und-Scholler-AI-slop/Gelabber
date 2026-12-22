@@ -10,6 +10,7 @@ mod blocked;
 pub mod blocks;
 pub(crate) mod call_status;
 pub(crate) mod channel_sidebar;
+mod collapsed;
 pub(crate) mod common;
 pub mod connection;
 pub mod dialogs;

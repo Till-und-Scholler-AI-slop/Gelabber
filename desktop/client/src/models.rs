@@ -3995,12 +3995,13 @@ pub struct ReadPosition {
     pub read_order: Option<i64>,
 }
 
-/// What "Als gelesen markieren" marks: one conversation, a server's
-/// channels, or every conversation of a scope.
+/// What "Als gelesen markieren" marks: one conversation, a server's or a
+/// category's (GEL-171) channels, or every conversation of a scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadTarget {
     Conversation(Uuid),
     Server(Uuid),
+    Category(Uuid),
     All(ReadScope),
 }
 
@@ -4010,6 +4011,7 @@ pub enum ReadTarget {
 #[serde(rename_all = "lowercase")]
 pub enum SettingScope {
     Server,
+    Category,
     Channel,
 }
 

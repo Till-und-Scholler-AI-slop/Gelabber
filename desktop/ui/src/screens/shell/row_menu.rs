@@ -5,9 +5,9 @@
 //! aufheben"), "Benachrichtigen bei" (the levels as radio entries, the one
 //! that holds named under it) and "Benachrichtigungseinstellungen…"; once
 //! saved, a change there says so in a toast with "Rückgängig". The DM
-//! button's adds "Alles als gelesen markieren" (GEL-225). A channel
-//! adds edit and delete for those who manage channels, a category its own
-//! entries, a server "Leute einladen" and "Server verlassen". A voice
+//! button's adds "Alles als gelesen markieren" (GEL-225). A channel and a
+//! category (GEL-171) add their entries for those who manage channels, a
+//! server "Leute einladen" and "Server verlassen". A voice
 //! channel's menu starts with "Beitreten" for who may join it, and "Kanal
 //! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
 //! entfernen" for who may (GEL-162).
@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use super::call_status;
 use super::common::{self, paint_mid};
+use super::overlays::notify::{MutedAbove, muted_above};
 use super::overlays::{self, Target, notify};
 use super::person_menu::{self, Person, Surface};
 use super::state;
@@ -87,7 +88,9 @@ impl Owner {
             Owner::Channel(server, ch) => {
                 Some(Target::channel(ch.id, *server, ch.name().to_owned()).voice_chat())
             }
-            Owner::Category(..) => None,
+            Owner::Category(server, cat) => {
+                Some(Target::category(cat.id, *server, cat.name().to_owned()))
+            }
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
@@ -176,9 +179,9 @@ enum Act {
     MarkEverythingRead,
     Mute(Option<i64>),
     Unmute,
-    /// A channel's muted server (GEL-199).
-    UnmuteServer,
-    /// `None`: as the server.
+    /// The muted server (GEL-199) or category (GEL-171) it is in.
+    UnmuteAbove,
+    /// `None`: as what it follows.
     Level(Option<NotificationLevel>),
     Settings,
     /// A voice channel's "Beitreten" and "Kanal öffnen".
@@ -290,40 +293,15 @@ fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
     entries
 }
 
-/// A channel's server while its mute silences the channel (GEL-199).
-#[derive(Clone, Debug)]
-struct MutedServer {
-    id: Uuid,
-    name: String,
-    setting: notify::Setting,
-}
-
-/// `target`'s server, for a channel, while its mute holds at `now`.
-fn muted_server(
-    s: &gelabber_client::State,
-    target: &Target,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<MutedServer> {
-    let id = target.server?;
-    let setting = notify::setting_of(s, SettingScope::Server, id);
-    setting.is_muted(now).then(|| MutedServer {
-        id,
-        name: s
-            .server(id)
-            .map(|server| server.name.clone())
-            .unwrap_or_default(),
-        setting,
-    })
-}
-
 /// `notificationEntries`: what the menu offers for `target` with `own` and
-/// what it `follows` without a level of its own; a channel whose server is
-/// muted offers to unmute that; marking read waits for something `unread`.
+/// what it `follows` without a level of its own; while the server or
+/// category `above` it is muted it offers to unmute that; marking read
+/// waits for something `unread`.
 fn notification_entries(
     target: &Target,
     own: notify::Setting,
     follows: Option<notify::Follows>,
-    muted_server: Option<&MutedServer>,
+    above: Option<&MutedAbove>,
     unread: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Entry> {
@@ -392,15 +370,20 @@ fn notification_entries(
             disabled: false,
             act: Act::Unmute,
         })
-    } else if let Some(server) = muted_server {
-        // Muting the channel too would change nothing you notice.
+    } else if let Some(above) = above {
+        // Muting this too would change nothing you notice.
         Entry::Leaf(Leaf::Item {
-            label: shell::row_menu_unmute_server().into(),
+            label: if above.scope == SettingScope::Category {
+                shell::row_menu_unmute_category()
+            } else {
+                shell::row_menu_unmute_server()
+            }
+            .into(),
             icon: Some(Icon::BellOff),
-            hint: Some(shell::row_menu_muted_through(&server.name)),
+            hint: Some(shell::row_menu_muted_through(&above.name)),
             danger: false,
             disabled: false,
-            act: Act::UnmuteServer,
+            act: Act::UnmuteAbove,
         })
     } else {
         Entry::Sub {
@@ -463,8 +446,8 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
 }
 
 /// The level `level` comes to (`levelHint`): its name, or for a target
-/// that `follows` something what that is: "Wie der Server (…)", a server's
-/// "Server-Standard: …" (GEL-203).
+/// that `follows` something what that is: "Wie die Kategorie (…)", "Wie der
+/// Server (…)", a server's "Server-Standard: …" (GEL-203).
 fn level_hint(level: Option<NotificationLevel>, follows: Option<notify::Follows>) -> String {
     match (level, follows) {
         (None, Some(follows)) => follows.label(),
@@ -481,15 +464,15 @@ fn confirmation(
     target: &Target,
     own: notify::Setting,
     follows: Option<notify::Follows>,
-    muted_server: Option<&MutedServer>,
+    above: Option<&MutedAbove>,
 ) -> Option<Notice> {
     let name = &target.name;
-    if act == Act::UnmuteServer {
-        // Rückgängig mutes the server again as it was.
-        let server = muted_server?;
+    if act == Act::UnmuteAbove {
+        // Rückgängig mutes the server or category again as it was.
+        let above = above?;
         return Some(Notice::Undoable {
-            text: notifications::done_unmuted(&server.name),
-            undo: Undo::Notifications(before(SettingScope::Server, server.id, server.setting)),
+            text: notifications::done_unmuted(&above.name),
+            undo: Undo::Notifications(before(above.scope, above.id, above.setting)),
         });
     }
     let text = match act {
@@ -567,17 +550,21 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }),
         _ => false,
     };
-    let mut out = match owner.target() {
+    // A v0.30 server knows no category settings (remove in v0.32).
+    let target = owner.target().filter(|target| {
+        target.scope != SettingScope::Category || app.client.with_state(|s| s.category_settings)
+    });
+    let mut out = match target {
         Some(target) => {
-            let (own, follows, server, unread) = app.client.with_state(|s| {
+            let (own, follows, above, unread) = app.client.with_state(|s| {
                 (
                     notify::setting_of(s, target.scope, target.id),
                     notify::follows(s, &target),
-                    muted_server(s, &target, now),
+                    muted_above(s, &target, now),
                     notify::has_unread(s, &target),
                 )
             });
-            notification_entries(&target, own, follows, server.as_ref(), unread, now)
+            notification_entries(&target, own, follows, above.as_ref(), unread, now)
         }
         None => Vec::new(),
     };
@@ -614,7 +601,10 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Act::DeleteChannel,
             ));
         }
-        Owner::Category(..) => {
+        Owner::Category(..) if manage => {
+            if !out.is_empty() {
+                out.push(Entry::Leaf(Leaf::Separator));
+            }
             out.push(item(
                 shell::row_menu_create_channel_here(),
                 Icon::Plus,
@@ -1129,15 +1119,15 @@ fn leaf_act(leaf: &Leaf) -> Option<Act> {
 fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     let now = app.client.http().server_now();
     if let Some(target) = owner.target() {
-        let (own, follows, server) = app.client.with_state(|s| {
+        let (own, follows, above) = app.client.with_state(|s| {
             (
                 notify::setting_of(s, target.scope, target.id),
                 notify::follows(s, &target),
-                muted_server(s, &target, now),
+                muted_above(s, &target, now),
             )
         });
-        let done = confirmation(act, &target, own, follows, server.as_ref());
-        let to = notify::setting_target(&target);
+        let done = confirmation(act, &target, own, follows, above.as_ref());
+        let to = notify::setting_target(target.scope, target.id);
         let client = app.client;
         match act {
             Act::MarkRead => {
@@ -1149,10 +1139,10 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
                 return client.set_notifications_from_menu(to, own.mute(minutes), done);
             }
             Act::Unmute => return client.set_notifications_from_menu(to, own.unmute(), done),
-            Act::UnmuteServer => {
-                if let Some(server) = server {
-                    let to = gelabber_client::SettingTarget::Server(server.id);
-                    client.set_notifications_from_menu(to, server.setting.unmute(), done);
+            Act::UnmuteAbove => {
+                if let Some(above) = above {
+                    let to = notify::setting_target(above.scope, above.id);
+                    client.set_notifications_from_menu(to, above.setting.unmute(), done);
                 }
                 return;
             }
@@ -1952,7 +1942,8 @@ mod tests {
         let server = Uuid::from_u128(1);
         let spiele = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
         let follows = Some(notify::Follows::Server(NotificationLevel::Mentions));
-        let muted = MutedServer {
+        let muted = MutedAbove {
+            scope: SettingScope::Server,
             id: server,
             name: "Wohnzimmer".into(),
             setting: notify::Setting {
@@ -1979,13 +1970,13 @@ mod tests {
         };
         assert_eq!(hint.as_deref(), Some("Stumm über Wohnzimmer"));
         assert_eq!(*icon, Some(Icon::BellOff));
-        assert_eq!(*act, Act::UnmuteServer);
+        assert_eq!(*act, Act::UnmuteAbove);
 
         let Some(Notice::Undoable {
             text,
             undo: Undo::Notifications(before),
         }) = confirmation(
-            Act::UnmuteServer,
+            Act::UnmuteAbove,
             &spiele,
             notify::Setting::default(),
             follows,
@@ -2016,6 +2007,90 @@ mod tests {
         );
     }
 
+    /// GEL-171, as the web's notificationActions.test.ts: a muted category
+    /// silences its channels but those with a level of their own, and they
+    /// follow its level; a muted server comes first.
+    #[test]
+    fn a_channel_in_a_muted_category_offers_to_unmute_it() {
+        use crate::app::testkit::{HOME, workspace};
+        let now = chrono::Utc::now();
+        let id = |n: &str| -> Uuid {
+            format!("00000000-0000-4000-8000-0000000000{n}")
+                .parse()
+                .expect("an id")
+        };
+        let (server, plaudern, spiele, musik) = (id("a0"), id("b3"), id("c3"), id("c4"));
+        let detail = workspace("GET", &format!("/servers/{HOME}")).expect("a detail");
+        let mut state = gelabber_client::State::default();
+        state.server_details.insert(
+            server,
+            serde_json::from_value(detail.body).expect("a server"),
+        );
+        let row = |scope, id, level, muted| NotificationSetting {
+            scope,
+            id,
+            level,
+            muted,
+            muted_until: None,
+            voice: false,
+            live: None,
+            suppress_everyone: false,
+        };
+        state.notification_settings = vec![
+            row(
+                SettingScope::Category,
+                plaudern,
+                Some(NotificationLevel::Mentions),
+                true,
+            ),
+            row(
+                SettingScope::Channel,
+                musik,
+                Some(NotificationLevel::All),
+                false,
+            ),
+        ];
+        let spiele = Target::channel(spiele, server, "#spiele".into());
+        let musik = Target::channel(musik, server, "#musik".into());
+        let category = Target::category(plaudern, server, "Plaudern".into());
+        let follows = notify::follows(&state, &spiele);
+        assert_eq!(
+            follows,
+            Some(notify::Follows::Category(NotificationLevel::Mentions))
+        );
+        assert_eq!(
+            notify::follows(&state, &category),
+            Some(notify::Follows::Server(NotificationLevel::All))
+        );
+        let above = muted_above(&state, &spiele, now);
+        let entries = notification_entries(
+            &spiele,
+            notify::Setting::default(),
+            follows,
+            above.as_ref(),
+            true,
+            now,
+        );
+        assert_eq!(
+            outline(&entries)[1],
+            "Stummschaltung der Kategorie aufheben"
+        );
+        let Entry::Leaf(Leaf::Item { hint, .. }) = &entries[1] else {
+            panic!("an entry expected");
+        };
+        assert_eq!(hint.as_deref(), Some("Stumm über Plaudern"));
+        assert!(outline(&entries)[2].contains("(•) Wie die Kategorie (Nur @Erwähnungen)"));
+        assert!(muted_above(&state, &musik, now).is_none());
+
+        state
+            .notification_settings
+            .push(row(SettingScope::Server, server, None, true));
+        for target in [&spiele, &category] {
+            let above = muted_above(&state, target, now).expect("the server");
+            assert_eq!(above.scope, SettingScope::Server);
+        }
+    }
+
     /// A server's mute counts only while it holds.
     #[test]
     fn an_ended_server_mute_silences_nothing() {
@@ -2033,10 +2108,10 @@ mod tests {
             suppress_everyone: false,
         });
         let spiele = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
-        assert!(muted_server(&state, &spiele, now).is_none());
+        assert!(muted_above(&state, &spiele, now).is_none());
         state.notification_settings[0].muted_until = Some(now + chrono::Duration::minutes(1));
         assert_eq!(
-            muted_server(&state, &spiele, now).map(|m| m.id),
+            muted_above(&state, &spiele, now).map(|m| m.id),
             Some(server)
         );
     }

@@ -1149,14 +1149,7 @@ impl Notifier {
                 rules::conversation_setting(
                     &state.notification_settings,
                     channel,
-                    (!dm).then(|| {
-                        let default = state
-                            .server(event.s)
-                            .map_or(gelabber_client::NotificationLevel::All, |server| {
-                                server.default_notify_level
-                            });
-                        (event.s, default)
-                    }),
+                    (!dm).then(|| rules::InServer::of(state, event.s, channel)),
                     cx.server_now,
                 )
             });
