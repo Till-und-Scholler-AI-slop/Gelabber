@@ -41,7 +41,7 @@ export function swallowNextClick(): void {
 /** How long a finger rests on a message before its actions open. */
 export const LONG_PRESS_MS = 450;
 /** How far it may drift meanwhile (px): further is a scroll. */
-const LONG_PRESS_SLOP = 10;
+export const LONG_PRESS_SLOP = 10;
 
 type Point = { x: number; y: number };
 /** The touch that may become a long press; `link` is the address behind a

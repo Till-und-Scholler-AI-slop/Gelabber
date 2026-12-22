@@ -100,6 +100,7 @@ import {
   longPressGesture,
   swallowNextClick,
 } from "./longPress.ts";
+import { useSwipeToReply } from "./useSwipeToReply.ts";
 import { messageKey, type MessageKey } from "./messageKeys.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -594,6 +595,19 @@ function MessageRowContent({
             : undefined,
           remove: showDelete ? onDelete : undefined,
         };
+  // What "Antworten" does, by a swipe; a system line has only the menu's.
+  const swipe = useSwipeToReply(
+    rowRef,
+    canReply && !message.system
+      ? () => setReplyTarget(message.channel_id, message)
+      : undefined,
+  );
+  const swipeIcon =
+    swipe && swipe !== "ready" ? (
+      <span className="lr-message-swipe" aria-hidden="true">
+        <ReplyIcon size={20} />
+      </span>
+    ) : null;
   const hasMenu =
     !pending &&
     !editing &&
@@ -942,6 +956,7 @@ function MessageRowContent({
         aria-description={description}
         className={rowClass}
         data-arrival={arrivedAs}
+        data-swipe={swipe}
         onFocus={onFocus}
         onKeyDown={onKeyDown}
         {...menuHandlers}
@@ -996,6 +1011,7 @@ function MessageRowContent({
         </div>
         {actions}
         {sheet}
+        {swipeIcon}
       </div>
     );
   }
@@ -1009,6 +1025,7 @@ function MessageRowContent({
       aria-description={description}
       className={rowClass}
       data-arrival={arrivedAs}
+      data-swipe={swipe}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
       {...menuHandlers}
@@ -1194,6 +1211,7 @@ function MessageRowContent({
       </div>
       {actions}
       {sheet}
+      {swipeIcon}
     </div>
   );
 }
