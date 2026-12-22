@@ -512,11 +512,20 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   padding-top: 3px;
   color: var(--lr-muted);
 }
+.lr-message-system-icon .gel-avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 8px;
+}
 .lr-message-system-text {
   font-size: 13.5px;
   line-height: 1.5;
   color: var(--lr-muted);
   overflow-wrap: anywhere;
+}
+.lr-message-system-name {
+  font-weight: 600;
+  color: var(--lr-text);
 }
 /* A poll (GEL-90). The vote button covers its whole row, under the count. */
 .lr-poll {

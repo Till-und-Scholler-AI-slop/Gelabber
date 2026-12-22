@@ -134,7 +134,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   isJoinsPauseOrNull(value.joins_pause) &&
   isServerLevel(value.default_notify_level) &&
   textOrNull(value.afk_channel_id) &&
-  count(value.afk_timeout_s);
+  count(value.afk_timeout_s) &&
+  textOrNull(value.system_channel_id);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&

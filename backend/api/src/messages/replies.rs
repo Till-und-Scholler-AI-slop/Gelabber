@@ -65,6 +65,10 @@ pub struct Reply {
     /// The original is a poll (GEL-90), `excerpt` its question.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_poll: bool,
+    /// The original says that its author joined the server (GEL-138): a
+    /// client says that in place of `excerpt`, their name.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
     /// The excerpt of the text the original's author keeps for themselves
     /// (GEL-21), which they read instead ([`Reply::read_by`]). Never sent as
     /// is: an event carries it under
@@ -100,6 +104,7 @@ struct ReplyRow {
     has_gif: bool,
     has_poll: bool,
     is_system: bool,
+    joined: bool,
 }
 
 impl From<ReplyRow> for Reply {
@@ -128,6 +133,7 @@ impl From<ReplyRow> for Reply {
             voice_ms: row.voice_ms,
             has_gif: row.has_gif,
             has_poll: row.has_poll,
+            joined: row.joined,
             own_excerpt: row.own_content.as_deref().map(excerpt),
         }
     }
@@ -146,6 +152,7 @@ impl Reply {
             voice_ms: None,
             has_gif: false,
             has_poll: false,
+            joined: false,
             own_excerpt: None,
         }
     }
@@ -219,6 +226,7 @@ const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS origin
         (SELECT a.duration_ms FROM attachments a WHERE a.message_id = o.id AND a.voice LIMIT 1) \
           AS voice_ms, \
         o.gif IS NOT NULL AS has_gif, o.system IS NOT NULL AS is_system, \
+        COALESCE(o.system->>'kind' = 'member_joined', false) AS joined, \
         EXISTS (SELECT 1 FROM polls p WHERE p.message_id = o.id) AS has_poll \
      FROM messages m \
      LEFT JOIN messages o ON o.id = m.reply_to AND o.channel_id = m.channel_id \

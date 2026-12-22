@@ -13,7 +13,10 @@ import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
 type Key = keyof typeof serverSettings.de & string;
 type FieldKey = Extract<
   Key,
-  `audit.field.${string}` | "afk.channelLabel" | "afk.timeLabel"
+  | `audit.field.${string}`
+  | "afk.channelLabel"
+  | "afk.timeLabel"
+  | "welcome.label"
 >;
 type SentenceKey = Extract<Key, `audit.action.${string}`>;
 
@@ -157,6 +160,7 @@ const FIELDS: Record<string, Field> = {
   },
   afk_channel: { label: "afk.channelLabel" },
   afk_timeout_s: { label: "afk.timeLabel", amount: secondsAsMinutes },
+  system_channel: { label: "welcome.label" },
 };
 
 /** Each action the API writes (`backend/api/src/servers/audit.rs`). */

@@ -1,13 +1,20 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import { systemText } from "./system.ts";
+import { systemText, type LineNames } from "./system.ts";
 
-const ended = (winners: unknown, question: unknown = "Pizza?") =>
+const author = { id: "u-ben", name: "Ben", avatar_url: null };
+const line = (
+  kind: string,
+  params: Record<string, unknown>,
+  nameOf?: LineNames,
+) =>
   systemText(
-    { kind: "poll_ended", params: { question, winners } },
-    "from the server",
+    { system: { kind, params }, content: "from the server", author },
+    nameOf,
   );
+const ended = (winners: unknown, question: unknown = "Pizza?") =>
+  line("poll_ended", { question, winners });
 
 describe("the line at the end of a poll", () => {
   afterEach(() => setLocale("de"));
@@ -29,9 +36,7 @@ describe("the line at the end of a poll", () => {
   });
 
   it("shows the server's text for what it cannot read", () => {
-    expect(systemText({ kind: "later", params: {} }, "from the server")).toBe(
-      "from the server",
-    );
+    expect(line("later", {})).toBe("from the server");
     expect(ended("Ja")).toBe("from the server");
     expect(ended([], 1)).toBe("from the server");
   });
@@ -43,8 +48,6 @@ describe("the lines of a group", () => {
   const anna = { id: "u-anna", name: "Anna" };
   const ben = { id: "u-ben", name: "Ben" };
   const cem = { id: "u-cem", name: "Cem" };
-  const line = (kind: string, params: Record<string, unknown>) =>
-    systemText({ kind, params }, "from the server");
 
   it("says them in German and English", () => {
     expect(line("group_renamed", { by: anna, name: "Wanderfreunde" })).toBe(
@@ -75,13 +78,9 @@ describe("the lines of a group", () => {
   it("names someone the reader knows by their current name", () => {
     const current = (person: { id: string; name: string }) =>
       person.id === "u-ben" ? "Benjamin" : person.name;
-    expect(
-      systemText(
-        { kind: "group_added", params: { by: anna, users: [ben] } },
-        "from the server",
-        current,
-      ),
-    ).toBe("Anna hat Benjamin hinzugefügt.");
+    expect(line("group_added", { by: anna, users: [ben] }, current)).toBe(
+      "Anna hat Benjamin hinzugefügt.",
+    );
   });
 
   it("shows the server's text for what it cannot read", () => {
@@ -90,5 +89,19 @@ describe("the lines of a group", () => {
       "from the server",
     );
     expect(line("group_left", { user: { id: 1 } })).toBe("from the server");
+  });
+});
+
+// GEL-138: who joined is the line's author, by the name they have now.
+describe("the line that someone joined", () => {
+  afterEach(() => setLocale("de"));
+
+  it("names its author in German and English", () => {
+    expect(line("member_joined", {})).toBe("Ben ist dem Server beigetreten.");
+    expect(line("member_joined", {}, () => "Benni")).toBe(
+      "Benni ist dem Server beigetreten.",
+    );
+    setLocale("en");
+    expect(line("member_joined", {})).toBe("Ben joined the server.");
   });
 });

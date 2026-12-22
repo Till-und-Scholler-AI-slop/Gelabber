@@ -1,11 +1,12 @@
 // A line the server wrote (GEL-90), in the place of a message's text: what
-// happened, the way to it, and the time.
+// happened, the way to it or to who it is about, and the time.
 
 import { useContext } from "react";
 
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { systemText, type LinePerson } from "../messages/system.ts";
+import { PersonButton } from "../people/PersonButton.tsx";
 import { useShownPerson } from "../people/shownPerson.ts";
 import {
   asReply,
@@ -41,7 +42,11 @@ export function SystemLine({
   return (
     <p className="lr-message-system-text">
       <span id={textId}>
-        {systemText(message.system, message.content, nameOf)}
+        {message.system.kind === "member_joined" ? (
+          <MemberJoined author={message.author} />
+        ) : (
+          systemText(message, nameOf)
+        )}
       </span>{" "}
       {poll && !poll.deleted ? (
         <>
@@ -63,5 +68,27 @@ export function SystemLine({
         {formatWhen(message.created_at)}
       </time>
     </p>
+  );
+}
+
+/** "Anna ist dem Server beigetreten." (GEL-138); the name opens the profile. */
+function MemberJoined({ author }: { author: Message["author"] }) {
+  const { name } = useShownPerson()(author);
+  // The placeholder stands for itself, so the sentence splits around it.
+  const [before, after] = translate(chat, "system.memberJoined", {
+    name: "{name}",
+  }).split("{name}");
+  return (
+    <>
+      {before}
+      <PersonButton
+        person={author}
+        known={author}
+        className="lr-message-system-name"
+      >
+        {name}
+      </PersonButton>
+      {after}
+    </>
   );
 }

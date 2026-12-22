@@ -442,6 +442,18 @@ async fn members_react_to_a_line_and_nobody_edits_it(pool: PgPool) {
         json!([{ "emoji": "👋", "user_ids": [cara.user_id()] }])
     );
 
+    // An answer quotes it as what it says, not as a message "Bob".
+    let res = cara
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "content": "Moin!", "reply_to": line })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["reply"]["joined"], true, "{}", res.body);
+    assert_eq!(res.body["reply"]["author"]["name"], "Bob", "{}", res.body);
+
     let res = bob
         .send(Method::PATCH, &path, Some(json!({ "content": "Ada" })))
         .await;

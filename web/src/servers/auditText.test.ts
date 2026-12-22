@@ -300,6 +300,16 @@ describe("an audit entry's text", () => {
     ]);
   });
 
+  it("names the channel of the welcome messages (GEL-138)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: { system_channel: { old: "allgemein", new: null } },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Willkommensnachrichten: allgemein → keine",
+    ]);
+  });
+
   it("says what a moderator did in voice, and where (GEL-145)", () => {
     const lounge = { id: "v1", name: "Lounge" };
     const said = (action: string) =>
