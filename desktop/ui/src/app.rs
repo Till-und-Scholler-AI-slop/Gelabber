@@ -448,8 +448,6 @@ impl GelabberApp {
         screens::show(ui, &mut app, &mut self.screen);
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
-        self.nav.settle_unsaved();
-        screens::server_settings::settle_leave_question(&ctx, &self.nav);
         hand_over_jump(&ctx, &mut self.nav);
         screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);
@@ -733,6 +731,10 @@ impl eframe::App for GelabberApp {
             screens::voice::video::sweep_gpu(render_state);
         }
         self.frame(ui);
+        // After every kind of frame, also one with a notice in place of the
+        // pages: what no page holds must not hold the window.
+        self.nav.settle_unsaved();
+        screens::server_settings::settle_leave_question(ui.ctx(), &self.nav);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

@@ -965,6 +965,69 @@ fn a_server_that_refuses_this_version_asks_for_an_update() {
     });
 }
 
+/// The server settings with an unsaved name, from a server that refuses this
+/// version once `refuses` is set.
+fn unsaved_settings(
+    refuses: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (
+    testkit::FakeApi,
+    egui_kittest::Harness<'static, crate::Launcher>,
+) {
+    use testkit::{FakeApi, HOME, Reply, launcher, wait_for_label, wait_until_idle, workspace};
+    let api = FakeApi::start(true, move |method, path, _| {
+        if refuses.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some(Reply::error(426, "update_required"));
+        }
+        workspace(method, path)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+    wait_for_label(&mut harness, "Servername");
+    wait_until_idle(&mut harness);
+    crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+    wait_for_label(&mut harness, "Zurücksetzen");
+    assert!(harness.state_mut().app().expect("the app").nav().unsaved());
+    (api, harness)
+}
+
+/// GEL-134: the notice that replaced the settings has no question to ask, so
+/// the window closes over what was unsaved there.
+#[test]
+fn the_window_closes_on_the_update_notice_after_an_unsaved_edit() {
+    use crate::platform::{Page, Platform};
+    use egui::{ViewportCommand, ViewportEvent, ViewportId};
+    use testkit::{click_role, wait_for_label};
+    let _config = crate::platform::paths::testing::TempConfig::new("app-update-unsaved");
+    let refuses = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+    let (_api, mut harness) = unsaved_settings(refuses.clone());
+    refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+    click_role(&mut harness, egui::accesskit::Role::Button, "Speichern");
+    wait_for_label(&mut harness, "Update herunterladen");
+
+    let app = harness.state_mut().app().expect("the app");
+    let mut input = egui::RawInput::default();
+    let root = input.viewports.entry(ViewportId::ROOT).or_default();
+    root.events.push(ViewportEvent::Close);
+    let mut platform = Platform::new(None);
+    let mut out = egui::Context::default().run_ui(input, |ui| {
+        platform.logic(ui.ctx(), Page::App(app));
+    });
+    out.textures_delta.clear();
+    let commands = &out.viewport_output[&ViewportId::ROOT].commands;
+    assert!(!commands.contains(&ViewportCommand::CancelClose));
+}
+
+/// GEL-134: neither does the page shown while the session is unknown.
+#[test]
+fn an_unknown_session_holds_nothing_unsaved() {
+    let _config = crate::platform::paths::testing::TempConfig::new("app-unknown-unsaved");
+    let (_api, mut harness) = unsaved_settings(std::sync::Arc::default());
+    harness.state_mut().app().expect("the app").session = Session::new();
+    harness.run_steps(2);
+    let app = harness.state_mut().app().expect("the app");
+    assert!(app.session.status == SessionStatus::Unknown);
+    assert!(!app.nav_mut().holds_window());
+}
+
 /// The click on "Abmelden" runs in a frame whose page session is still
 /// signed in. A refusal that the client has by the end of that frame
 /// stays: only a sign-in the client has too ends it (GEL-369).
