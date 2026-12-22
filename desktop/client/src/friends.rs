@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::Client;
 use crate::api::FriendTarget;
 use crate::models::{FriendAnswer, RequestEvent, RequestNotice};
-use crate::store::{Notice, RequestKind};
+use crate::store::{Notice, OpState, RequestKind};
 
 /// A friend action on someone, with its op key `friend_<kind>:{user}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +122,9 @@ impl Client {
     /// the toast names the person, or says they are friends now when they
     /// had asked already.
     pub fn send_friend_request(&self, target: FriendTarget) {
+        // Pending before the task runs: the form takes a request that is not
+        // pending for answered, and would miss a refusal that comes later.
+        self.write(|s| s.ops.insert("friend_send".into(), OpState::Pending));
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
