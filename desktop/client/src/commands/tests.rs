@@ -2476,14 +2476,19 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
             "POST /api/servers/",
             "role_ids",
             Box::new(move |c: &Client| {
-                c.create_channel(
-                    server,
-                    "neu",
-                    ChannelKind::Text,
-                    None,
-                    limited(vec![gone], Vec::new()),
-                    None,
-                )
+                let client = c.clone();
+                let new = NewChannel {
+                    name: "neu".to_owned(),
+                    kind: ChannelKind::Text,
+                    category: None,
+                    lists: limited(vec![gone], Vec::new()),
+                    topic: None,
+                    user_limit: None,
+                    audio_quality: AudioQuality::Standard,
+                };
+                c.spawn(async move {
+                    client.create_channel(server, new).await;
+                })
             }),
         ),
         (

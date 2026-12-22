@@ -428,6 +428,8 @@ pub struct ShellState {
     pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
     /// A text file of the overview's cards opened large.
     pub text_view: Option<crate::screens::chat::text_file::TextView>,
+    /// The channel asked for last (GEL-178), until the server has it.
+    pub creating_channel: Option<super::new_channel::Creating>,
     /// The location the route effects ran for last.
     pub effects_for: Option<String>,
     /// A server just created: its overview opens the invite dialog.

@@ -26,6 +26,7 @@ import {
   type InviteInputError,
 } from "../servers/inviteCode.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { copyName, nameInUse, showInList } from "../servers/newChannel.ts";
 import { useNewServer } from "../servers/newServer.ts";
 import {
   isPendingId,
@@ -526,6 +527,8 @@ type Lists = { access: AccessSelection; send: AccessSelection };
 
 export type ChannelDialogState =
   | { mode: "create"; categoryId: string | null; kind?: ChannelKind }
+  /** The create dialog with what `channel` has (GEL-178). */
+  | { mode: "duplicate"; channel: Channel }
   | { mode: "edit"; channel: Channel };
 
 export function ChannelDialog({
@@ -609,13 +612,18 @@ function ChannelForm({
   const tc = useT(common);
   const navigate = useNavigate();
   const editing = state.mode === "edit" ? state.channel : null;
-  const [initialName] = useState(editing?.name ?? "");
+  const copied = state.mode === "duplicate" ? state.channel : null;
+  // The channel the dialog opens with; none for a new one from scratch.
+  const source = editing ?? copied;
+  const [initialName] = useState(() =>
+    copied ? copyName(copied, server.channels) : (editing?.name ?? ""),
+  );
   const [name, setName] = useState(initialName);
   const [kind, setKind] = useState<ChannelKind>(
-    state.mode === "edit" ? state.channel.kind : (state.kind ?? "text"),
+    state.mode === "create" ? (state.kind ?? "text") : state.channel.kind,
   );
   const [categoryId, setCategoryId] = useState<string>(
-    (state.mode === "edit" ? state.channel.category_id : state.categoryId) ??
+    (state.mode === "create" ? state.categoryId : state.channel.category_id) ??
       "",
   );
   const { errors, clearField, setFields } = useFormErrors();
@@ -631,9 +639,10 @@ function ChannelForm({
 
   // Who sees it ("Alle Mitglieder", `null`, unless limited) and who writes
   // or speaks (GEL-92). A new channel starts with its category's lists
-  // (GEL-95) until either field is edited; an edit starts with the channel's.
+  // (GEL-95) until either field is edited; an edit or a copy starts with the
+  // channel's.
   const [initial] = useState<Lists | null>(
-    editing ? { access: accessOf(editing), send: sendAccessOf(editing) } : null,
+    source ? { access: accessOf(source), send: sendAccessOf(source) } : null,
   );
   const [own, setOwn] = useState(initial);
   const fromCategory: Lists = {
@@ -644,20 +653,22 @@ function ChannelForm({
   const baseline = initial ?? fromCategory;
   const setAccess = (next: AccessSelection) => setOwn({ access: next, send });
   const setSend = (next: AccessSelection) => setOwn({ access, send: next });
-  // What a voice channel allows (GEL-158).
-  const [voice] = useState(() =>
-    editing?.kind === "voice"
+  // What a voice channel allows (GEL-158); a copy that is made a text
+  // channel has none of it.
+  const [sourceVoice] = useState(() =>
+    source?.kind === "voice"
       ? {
-          limit: editing.user_limit ? String(editing.user_limit) : "",
-          quality: editing.audio_quality,
+          limit: source.user_limit ? String(source.user_limit) : "",
+          quality: source.audio_quality,
         }
       : null,
   );
+  const voice = kind === "voice" ? sourceVoice : null;
   const [limit, setLimit] = useState(voice?.limit ?? "");
   const [quality, setQuality] = useState<ChannelAudioQuality>(
     voice?.quality ?? "standard",
   );
-  const [savedTopic] = useState(editing?.topic ?? "");
+  const [savedTopic] = useState(source?.topic ?? "");
   const topicChanged = () => clearField("topic");
   const topic = useMessageText(savedTopic, TOPIC_MAX, topicChanged);
   const dirty =
@@ -684,10 +695,32 @@ function ChannelForm({
     : undefined;
 
   const preview = kind === "text" ? slugifyChannelName(name) : name.trim();
+  const nameHint = [
+    kind === "text" && preview && preview !== name.trim()
+      ? t("channel.savedAs", { name: preview })
+      : null,
+    nameInUse(name, kind, server.channels, editing?.id)
+      ? t("channel.nameInUse")
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  /** A new text channel opens, a new voice channel is shown in the channel
+   * list; neither once the user has gone elsewhere. */
+  const showCreated = (channel: Channel, from: string) => {
+    if (window.location.pathname !== from) return;
+    if (channel.kind === "voice") showInList(channel.id);
+    else
+      void navigate({
+        to: "/s/$serverId/c/$channelId",
+        params: { serverId: server.id, channelId: channel.id },
+      });
+  };
 
   const submit = useWhenTextReady(topic, () => {
     const code = validateChannelName(name, kind);
-    const userLimit = parseUserLimit(limit);
+    const userLimit = voice ? parseUserLimit(limit) : null;
     if (code || topic.code || userLimit === undefined) {
       setFields({
         ...(code && { name: fieldMessage("name", code) }),
@@ -709,15 +742,25 @@ function ChannelForm({
       roles: server.roles,
       members: server.members,
       voice: voice && {
-        ...(limit !== voice.limit && { user_limit: userLimit }),
-        ...(quality !== voice.quality && { audio_quality: quality }),
+        ...((copied || limit !== voice.limit) && { user_limit: userLimit }),
+        ...((copied || quality !== voice.quality) && {
+          audio_quality: quality,
+        }),
       },
-      ...(topic.dirty && { topic: topic.wire }),
+      ...(topic.dirty
+        ? { topic: topic.wire }
+        : copied && savedTopic && { topic: savedTopic }),
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
     } else {
-      create.mutate(request.input);
+      const from = window.location.pathname;
+      // The form is gone by the time the server answers. A failure shows
+      // its own toast.
+      create.mutateAsync(request.input).then(
+        (channel) => showCreated(channel, from),
+        () => undefined,
+      );
     }
     onClose();
   });
@@ -773,11 +816,7 @@ function ChannelForm({
             clearField("name");
           }}
           error={errors.fields.name}
-          hint={
-            kind === "text" && preview && preview !== name.trim()
-              ? t("channel.savedAs", { name: preview })
-              : undefined
-          }
+          hint={nameHint || undefined}
         />
         {knowsTopics(server.channels) ? (
           <div className="channel-topic-field">

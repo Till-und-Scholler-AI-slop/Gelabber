@@ -27,6 +27,7 @@ mod join_steps;
 mod joins_pause;
 pub(crate) mod member_messages;
 mod members;
+mod new_channel;
 pub(crate) mod operator;
 pub(crate) mod operator_messages;
 pub mod operator_notice;
@@ -49,6 +50,8 @@ mod tests_join;
 mod tests_join_requests;
 #[cfg(test)]
 mod tests_narrow;
+#[cfg(test)]
+mod tests_new_channel;
 #[cfg(test)]
 mod tests_new_server;
 #[cfg(test)]
@@ -685,6 +688,7 @@ fn members_rect(screen: Rect, cols: Columns) -> Rect {
 /// What a route does besides drawing: the client's view (topics, history,
 /// read marks), the remembered places, and leaving a server that is gone.
 fn effects(ui: &Ui, app: &mut AppCtx) {
+    new_channel::settle(ui.ctx(), app);
     let route = app.nav.route().clone();
     let href = app.nav.location().href();
     let first = state::with(ui.ctx(), |s| {

@@ -146,6 +146,7 @@ function list({
       liveChannels={{}}
       manageChannels={false}
       onEditChannel={noop}
+      onDuplicateChannel={() => {}}
       onCreateChannel={noop}
       onEditCategory={noop}
       onOpenProfile={noop}

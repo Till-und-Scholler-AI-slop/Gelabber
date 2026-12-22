@@ -2340,6 +2340,20 @@ pub struct ChannelPatch {
     pub topic: Option<String>,
 }
 
+/// A channel to create: what `POST /api/servers/{id}/channels` takes, and a
+/// voice channel's settings (GEL-158), which are saved right after it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewChannel {
+    pub name: String,
+    pub kind: ChannelKind,
+    pub category: Option<Uuid>,
+    /// Who sees it and who talks in it; a list left out is open.
+    pub lists: ChannelLists,
+    pub topic: Option<String>,
+    pub user_limit: Option<u8>,
+    pub audio_quality: AudioQuality,
+}
+
 /// A channel's two lists as create and update take them: who sees it
 /// (`limited`, `role_ids`, `member_ids`) and who writes or speaks in it
 /// (`send_limited`, `send_role_ids`, GEL-92). A list is touched when any

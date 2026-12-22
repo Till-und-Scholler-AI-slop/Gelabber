@@ -1,8 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, ListingSettings,
-    NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
+    AudioQuality, CategoryPatch, Channel, ChannelPatch, DeleteMessages, ListingSettings,
+    NewChannel, NewRole, NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
     ServerPicture, ServerProfile, ServerProfilePatch, UpdatedServer,
 };
 use crate::store::{Notice, OpState, State};
@@ -346,23 +346,37 @@ impl Client {
         })
     }
 
-    /// `lists` limits who sees the new channel and who talks in it; a list
-    /// left out is open.
-    pub fn create_channel(
-        &self,
-        server: Uuid,
-        name: &str,
-        kind: ChannelKind,
-        category: Option<Uuid>,
-        lists: ChannelLists,
-        topic: Option<String>,
-    ) {
-        let http = self.http().clone();
-        let name = name.to_owned();
-        self.server_change("create_channel", server, async move {
-            http.create_channel(server, &name, kind, category, &lists, topic.as_deref())
-                .await
-        });
+    /// The channel once the server has it and its detail is fetched again;
+    /// `None` when creating it failed. If only its voice settings fail, it
+    /// is there without them.
+    pub async fn create_channel(&self, server: Uuid, new: NewChannel) -> Option<Channel> {
+        let epoch = self.epoch();
+        let http = self.http();
+        let create = http.create_channel(
+            server,
+            &new.name,
+            new.kind,
+            new.category,
+            &new.lists,
+            new.topic.as_deref(),
+        );
+        let created = self.op_in(epoch, "create_channel", create).await;
+        if let Some(channel) = &created
+            && (new.user_limit.is_some() || new.audio_quality != AudioQuality::Standard)
+        {
+            let settings = ChannelPatch {
+                user_limit: new.user_limit,
+                audio_quality: Some(new.audio_quality),
+                ..ChannelPatch::default()
+            };
+            let save = http.update_channel(channel.id, &settings);
+            self.op_in(epoch, &format!("channel:{}", channel.id), save)
+                .await;
+        }
+        if created.is_some() || self.failed_on_stale_ids("create_channel") {
+            let _ = self.reload_server(server).await;
+        }
+        created
     }
 
     pub fn update_channel(&self, server: Uuid, channel: Uuid, patch: ChannelPatch) {

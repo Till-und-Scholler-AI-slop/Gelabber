@@ -78,6 +78,7 @@ crate::strings! {
     channel_kind_text_hint = "Nachrichten, Dateien" | "Messages, files";
     channel_kind_voice = "Sprache" | "Voice";
     channel_kind_voice_hint = "Reden, Kamera, Live" | "Talk, camera, Live";
+    channel_name_in_use = "Es gibt schon einen Kanal mit diesem Namen" | "A channel with this name already exists";
     channel_topic_label = "Thema" | "Topic";
     channel_topic_hint = "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand."
         | "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.";

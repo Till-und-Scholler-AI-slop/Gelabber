@@ -6,7 +6,7 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, OpState, ServerDetail, StarterLayout, version,
+    Invite, NewChannel, OpState, ServerDetail, StarterLayout, version,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
 use super::invite_roles;
+use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
 pub use super::state::InviteState;
 use super::state::{
@@ -89,24 +90,48 @@ pub fn open_channel(
     editing: Option<&Channel>,
     category: Option<Uuid>,
 ) {
+    let name = editing.map(|c| c.name().to_owned()).unwrap_or_default();
+    let id = editing.map(|c| c.id);
+    show_channel_form(ctx, server, id, editing, name, category);
+}
+
+/// The create dialog with what `source` has (GEL-178).
+pub(super) fn open_duplicate(ctx: &egui::Context, app: &AppCtx, server: Uuid, source: &Channel) {
+    let name = app.client.with_state(|s| {
+        let channels = s.detail(server).map(|d| d.channels.as_slice());
+        new_channel::copy_name(source, channels.unwrap_or_default())
+    });
+    show_channel_form(ctx, server, None, Some(source), name, None);
+}
+
+/// The channel dialog with what `source` has, under `name`; without a source
+/// a new channel in `category`.
+fn show_channel_form(
+    ctx: &egui::Context,
+    server: Uuid,
+    editing: Option<Uuid>,
+    source: Option<&Channel>,
+    name: String,
+    category: Option<Uuid>,
+) {
     super::overlays::opened(ctx);
     state::with(ctx, |s| {
         s.dialog = Some(Dialog::Channel {
             server,
-            editing: editing.map(|c| c.id),
-            voice: editing.is_some_and(|c| c.kind == ChannelKind::Voice),
-            name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
-            category: editing.map_or(category, |c| c.category_id),
+            editing,
+            voice: source.is_some_and(|c| c.kind == ChannelKind::Voice),
+            name: name.clone(),
+            category: source.map_or(category, |c| c.category_id),
             error: None,
-            initial_name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
+            initial_name: name,
             access: Box::new(ChannelAccess {
-                value: editing.and_then(|c| List::See.of(c)),
-                talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+                value: source.and_then(|c| List::See.of(c)),
+                talk: source.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
                 member_query: String::new(),
-                initial: editing.and_then(|c| List::See.of(c)),
-                initial_talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+                initial: source.and_then(|c| List::See.of(c)),
+                initial_talk: source.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
             }),
-            voice_edit: editing.and_then(VoiceSettings::of).map(|settings| {
+            voice_edit: source.and_then(VoiceSettings::of).map(|settings| {
                 Box::new(VoiceEdit {
                     value: settings.clone(),
                     initial: settings,
@@ -114,10 +139,10 @@ pub fn open_channel(
                 })
             }),
             topic: Box::new(TopicEdit {
-                saved: editing.and_then(|c| c.topic.clone()?).unwrap_or_default(),
+                saved: source.and_then(|c| c.topic.clone()?).unwrap_or_default(),
                 ..TopicEdit::default()
             }),
-            follow: editing.is_none(),
+            follow: source.is_none(),
         });
     });
 }
@@ -1295,7 +1320,7 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
 }
 
 /// "Wird gespeichert als #slug" (lower case, spaces/underscores → `-`).
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     for ch in name.trim().chars() {
         let ch = match ch {
@@ -1323,7 +1348,7 @@ fn channel_dialog(
     error: &mut Option<String>,
     initial_name: &str,
     access: &mut ChannelAccess,
-    mut voice_edit: Option<&mut VoiceEdit>,
+    voice_edit: Option<&mut VoiceEdit>,
     topic: &mut TopicEdit,
     follow: &mut bool,
 ) -> bool {
@@ -1448,15 +1473,19 @@ fn channel_dialog(
                     });
                 });
             }
-            let hint = (!*voice)
+            let saved_as = (!*voice)
                 .then(|| slug(name))
                 .filter(|s| !s.is_empty() && *s != name.trim())
                 .map(|s| servers::channel_saved_as(&s));
+            let in_use = new_channel::name_in_use(name, *voice, &detail.channels, editing)
+                .then(|| servers::channel_name_in_use().to_owned());
+            let hints: Vec<String> = [saved_as, in_use].into_iter().flatten().collect();
+            let hint = hints.join(" · ");
             let field = TextField::new("channel-name", name)
                 .label(servers::form_name_label())
                 .autofocus(true)
                 .char_limit(100)
-                .hint(hint.as_deref())
+                .hint((!hint.is_empty()).then_some(hint.as_str()))
                 .error(error.as_deref())
                 .show(ui);
             if field.response.changed() {
@@ -1484,6 +1513,8 @@ fn channel_dialog(
                 )
             });
             let mut submit = field.submitted;
+            // A copy that is made a text channel has none of them.
+            let mut voice_edit = voice_edit.filter(|_| *voice);
             if let Some(edit) = voice_edit.as_deref_mut() {
                 submit |= voice_settings(ui, quality_id, edit);
             }
@@ -1579,7 +1610,13 @@ fn channel_dialog(
                             .channels
                             .iter()
                             .any(|c| Some(c.id) == editing && c.starter_key.is_some());
-                        let topic = shown_topic.filter(|_| topic.text.dirty()).map(|t| t.wire);
+                        let topic = if topic.text.dirty() {
+                            shown_topic.map(|t| t.wire)
+                        } else {
+                            // A copy takes its source's.
+                            Some(topic.saved.clone())
+                                .filter(|saved| editing.is_none() && !saved.is_empty())
+                        };
                         match editing {
                             Some(channel) => app.client.update_channel(
                                 server,
@@ -1604,18 +1641,27 @@ fn channel_dialog(
                                     topic,
                                 },
                             ),
-                            None => app.client.create_channel(
-                                server,
-                                name,
-                                if *voice {
+                            None => {
+                                let kind = if *voice {
                                     ChannelKind::Voice
                                 } else {
                                     ChannelKind::Text
-                                },
-                                *category,
-                                lists,
-                                topic,
-                            ),
+                                };
+                                let settings = voice_edit.as_ref().map(|v| &v.value);
+                                let new = NewChannel {
+                                    name: name.to_owned(),
+                                    kind,
+                                    category: *category,
+                                    lists,
+                                    topic,
+                                    user_limit: settings
+                                        .and_then(VoiceSettings::user_limit)
+                                        .filter(|limit| *limit > 0),
+                                    audio_quality: settings
+                                        .map_or(AudioQuality::Standard, |v| v.quality),
+                                };
+                                new_channel::create(ui.ctx(), app, server, new);
+                            }
                         }
                         done = true;
                     }

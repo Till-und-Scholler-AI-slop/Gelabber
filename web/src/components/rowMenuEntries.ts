@@ -26,6 +26,7 @@ export type MenuIcon =
   | "bell-off"
   | "gear"
   | "pencil"
+  | "copy"
   | "phone"
   | "plus"
   | "trash"
