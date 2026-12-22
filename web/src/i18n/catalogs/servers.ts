@@ -21,7 +21,8 @@ export const servers = defineCatalog(
     "create.title": "Server erstellen",
     "create.hint": "Mit #allgemein und einem Sprachkanal.",
     "join.title": "Server beitreten",
-    "join.hint": "Mit einem Einladungslink oder Code.",
+    "join.hint":
+      "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch.",
     "join.inputLabel": "Einladungslink oder Code",
     "join.inputPlaceholder": "Link oder Code einfügen",
     "join.example": "Zum Beispiel: {link} oder {code}",
@@ -39,6 +40,19 @@ export const servers = defineCatalog(
     "form.creating": "Erstellen…",
     "create.picture": "Serverbild (optional)",
     "create.pickPicture": "Bild auswählen",
+    "create.layout": "Vorlage",
+
+    // What a server made from a template has (GEL-142).
+    "layout.channels": "Kanäle",
+    "layout.roles": "Rollen",
+    "layout.roleNames": "Rollen: {names}",
+    "template.title": "Servervorlage",
+    "template.lead":
+      "Ein Server aus dieser Vorlage bekommt diese Kanäle und Rollen.",
+    "template.updated": "Stand vom {date}",
+    "template.create": "Server aus dieser Vorlage erstellen",
+    "template.loadFailed": "Vorlage konnte nicht geladen werden",
+    "template.deadTitle": "Vorlage nicht nutzbar",
 
     "category.createTitle": "Kategorie erstellen",
     "category.editTitle": "Kategorie bearbeiten",
@@ -312,7 +326,7 @@ export const servers = defineCatalog(
     "create.title": "Create a server",
     "create.hint": "With #general and a voice channel.",
     "join.title": "Join a server",
-    "join.hint": "With an invite link or code.",
+    "join.hint": "With an invite link or code. Template links work too.",
     "join.inputLabel": "Invite link or code",
     "join.inputPlaceholder": "Paste a link or code",
     "join.example": "For example: {link} or {code}",
@@ -328,6 +342,18 @@ export const servers = defineCatalog(
     "form.creating": "Creating…",
     "create.picture": "Server picture (optional)",
     "create.pickPicture": "Choose picture",
+    "create.layout": "Template",
+
+    "layout.channels": "Channels",
+    "layout.roles": "Roles",
+    "layout.roleNames": "Roles: {names}",
+    "template.title": "Server template",
+    "template.lead":
+      "A server from this template gets these channels and roles.",
+    "template.updated": "As of {date}",
+    "template.create": "Create server from this template",
+    "template.loadFailed": "The template couldn’t be loaded",
+    "template.deadTitle": "Template can’t be used",
 
     "category.createTitle": "Create category",
     "category.editTitle": "Edit category",

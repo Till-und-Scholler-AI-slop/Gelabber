@@ -21,11 +21,16 @@ import type {
   AuditPage,
   Category,
   Channel,
+  Layout,
   Member,
   MemberJoin,
+  OwnTemplate,
   Server,
   ServerDetail,
   ServerRole,
+  StarterLayout,
+  TemplateLink,
+  TemplatePreview,
 } from "../servers/types.ts";
 import { ApiError } from "./client.ts";
 import {
@@ -237,6 +242,64 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
   listOf((value as Fields).emoji, isServerEmoji);
+
+const isPlaces = (value: unknown) => value === null || listOf(value, count);
+
+/** What a layout says of a category and of a channel alike. */
+const isLayoutPlace = (value: unknown): value is Fields =>
+  record(value) &&
+  text(value.name) &&
+  absentOr(value.starter_key, text) &&
+  isPlaces(value.seen_by) &&
+  isPlaces(value.talk_by);
+
+const isLayout: Check<Layout> = (value): value is Layout =>
+  record(value) &&
+  listOf(
+    value.roles,
+    (role) =>
+      record(role) &&
+      text(role.name) &&
+      text(role.color) &&
+      textOrNull(role.icon) &&
+      texts(role.permissions),
+  ) &&
+  listOf(value.categories, isLayoutPlace) &&
+  listOf(
+    value.channels,
+    (channel) =>
+      isLayoutPlace(channel) &&
+      text(channel.kind) &&
+      countOrNull(channel.category),
+  );
+
+export const isStarterLayout: Check<StarterLayout> = (
+  value,
+): value is StarterLayout =>
+  record(value) && text(value.id) && text(value.name) && isLayout(value.layout);
+
+export const isTemplateLink: Check<TemplateLink> = (
+  value,
+): value is TemplateLink =>
+  record(value) &&
+  text(value.code) &&
+  text(value.created_at) &&
+  text(value.updated_at);
+
+export const isOwnTemplate: Check<OwnTemplate> = (
+  value,
+): value is OwnTemplate =>
+  record(value) &&
+  (value.template === null || isTemplateLink(value.template)) &&
+  isLayout(value.layout);
+
+export const isTemplatePreview: Check<TemplatePreview> = (
+  value,
+): value is TemplatePreview =>
+  record(value) &&
+  text(value.code) &&
+  text(value.updated_at) &&
+  isLayout(value.layout);
 
 const isAuditPerson = (value: unknown) =>
   value === null ||

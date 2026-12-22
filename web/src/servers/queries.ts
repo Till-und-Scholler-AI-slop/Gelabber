@@ -29,6 +29,7 @@ import {
 import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { formatUntil } from "../i18n/format.ts";
+import { useCurrentLocale } from "../i18n/locale.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { PublicProfile } from "../auth/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
@@ -51,6 +52,7 @@ import type {
   InvitePreview,
   JoinsPause,
   Member,
+  OwnTemplate,
   Permission,
   RoleMembersChange,
   Server,
@@ -94,6 +96,8 @@ export const serverKeys = {
   /** Every filter of a server's audit log; the filter follows. */
   audit: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "audit", id] as const,
+  template: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "template", id] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -686,8 +690,14 @@ async function addPicture(
 
 export function createServerOptions(client: QueryClient) {
   return mutationOptions({
-    mutationFn: ({ name }: { name: string; picture?: Blob | null }) =>
-      remote.createServer(name.trim()),
+    mutationFn: ({
+      name,
+      template,
+    }: {
+      name: string;
+      template: string;
+      picture?: Blob | null;
+    }) => remote.createServer(name.trim(), template),
     onMutate: () => takeStamp(),
     onSuccess: (detail, { picture }, stamp) => {
       if (!stampHolds(stamp)) return;
@@ -723,6 +733,65 @@ export function createServerOptions(client: QueryClient) {
 export function useCreateServer() {
   const client = useQueryClient();
   return useMutation(createServerOptions(client));
+}
+
+/** The layouts a new server can start with (GEL-142). Their names come in
+ * the account's language. */
+export function useStarterLayouts(enabled: boolean) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  const locale = useCurrentLocale();
+  return useQuery({
+    queryKey: ["user", userId, generation, "starterLayouts", locale],
+    queryFn: ({ signal }) => remote.listStarterLayouts(signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: STALE_MS,
+  });
+}
+
+export function useTemplatePreview(code: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: ["user", userId, generation, "template", code],
+    queryFn: ({ signal }) => remote.previewTemplate(code, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    retry: false,
+  });
+}
+
+export function useServerTemplate(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.template(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.getTemplate(serverId, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+/** Makes the server's template link, syncs it or, with `delete`, ends it. */
+export function useChangeTemplate(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (change: "create" | "sync" | "delete") => {
+      if (change === "create") return remote.createTemplate(serverId);
+      if (change === "sync") return remote.syncTemplate(serverId);
+      await remote.deleteTemplate(serverId);
+      return null;
+    },
+    onMutate: () => takeStamp(),
+    onSuccess: (template, _change, stamp) => {
+      if (!stampHolds(stamp)) return;
+      client.setQueryData<OwnTemplate>(
+        serverKeys.template(stamp.userId, stamp.generation, serverId),
+        (current) => current && { ...current, template },
+      );
+    },
+  });
 }
 
 /** What a member without their own setting for a server gets (GEL-203),

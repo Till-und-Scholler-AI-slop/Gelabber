@@ -19,6 +19,25 @@ describe("invite input", () => {
     expect(parseInvite(`  ${code.toUpperCase()} `, origin)).toEqual({ code });
   });
 
+  it("takes a template link, but reads a bare code as an invite (GEL-142)", () => {
+    for (const link of [
+      `https://gelabber.example/template/${code}`,
+      `gelabber.example/template/${code.toUpperCase()}/`,
+      `/template/${code}`,
+    ])
+      expect(parseInvite(link, origin), link).toEqual({ template: code });
+    expect(
+      parseInvite(`https://other.example/template/${code}/?x=y`, origin),
+    ).toEqual({
+      error: "foreign",
+      invite: {
+        host: "other.example",
+        url: `https://other.example/template/${code}`,
+      },
+    });
+    expect(parseInvite("/template/kurz", origin)).toEqual({ error: "invalid" });
+  });
+
   it("refuses a link to another Gelabber server and says where it leads", () => {
     const parsed = parseInvite(`https://other.example/invite/${code}`, origin);
     expect(parsed).toEqual({

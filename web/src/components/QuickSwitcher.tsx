@@ -129,6 +129,10 @@ function SwitcherBody({
       void navigate({ to: "/invite/$code", params: { code: target.code } });
       return;
     }
+    if (target.kind === "template") {
+      void navigate({ to: "/template/$code", params: { code: target.code } });
+      return;
+    }
     if (target.kind === "foreignInvite") {
       openForeignInvite(target.invite);
       return;

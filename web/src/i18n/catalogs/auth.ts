@@ -23,6 +23,7 @@ export const auth = defineCatalog(
     "error.forbidden": "Dafür fehlt dir die Berechtigung.",
     "error.notFound": "Das gibt es nicht (mehr).",
     "error.inviteInvalid": "Diese Einladung ist abgelaufen oder aufgebraucht.",
+    "error.templateInvalid": "Dieser Vorlagenlink funktioniert nicht.",
     "error.banned": "Du bist auf diesem Server gesperrt.",
     "error.rateLimited":
       "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.",
@@ -263,6 +264,10 @@ export const auth = defineCatalog(
     "fieldError.usernameUnknown":
       "Niemand hat diesen Benutzernamen oder Freundescode.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.templateTooMany":
+      "Der Server hat zu viele Kanäle und Kategorien für eine Vorlage, höchstens 500 gehen.",
+    "fieldError.templateInvalid":
+      "Dieser Server lässt sich nicht als Vorlage speichern.",
     "fieldError.roleSelfAssignable":
       "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
     "fieldError.roleHasPermissions":
@@ -575,6 +580,7 @@ export const auth = defineCatalog(
     "error.forbidden": "You don’t have permission for that.",
     "error.notFound": "That doesn’t exist (any more).",
     "error.inviteInvalid": "This invite has expired or been used up.",
+    "error.templateInvalid": "This template link does not work.",
     "error.banned": "You are banned from this server.",
     "error.rateLimited":
       "Too many requests. Please wait a moment and try again.",
@@ -797,6 +803,9 @@ export const auth = defineCatalog(
     "fieldError.usernameTaken": "This username is taken.",
     "fieldError.usernameUnknown": "Nobody has this username or friend code.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.templateTooMany":
+      "The server has too many channels and categories for a template, 500 is the most.",
+    "fieldError.templateInvalid": "This server can’t be saved as a template.",
     "fieldError.roleSelfAssignable":
       "Members can pick this role. Switch that off first to give it permissions.",
     "fieldError.roleHasPermissions":

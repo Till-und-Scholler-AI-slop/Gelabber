@@ -23,6 +23,7 @@ import {
   isPendingId,
   useCreateCategory,
   useCreateChannel,
+  useStarterLayouts,
   useUpdateCategory,
   useUpdateChannel,
 } from "../servers/queries.ts";
@@ -95,6 +96,8 @@ export function AddServerDialog({
   const [dirty, setDirty] = useState(false);
   const draft = useNewServer();
   const { data: requests } = useOwnJoinRequests(open);
+  // Read ahead, so the create step opens with them.
+  useStarterLayouts(open);
   const close = () => {
     onClose();
     draft.clear();
@@ -169,9 +172,12 @@ export function AddServerDialog({
 }
 
 export function CreateServerDialog({
+  template,
   open,
   onClose,
 }: {
+  /** The code of the template link the server is made from. */
+  template?: string;
   open: boolean;
   onClose: () => void;
 }) {
@@ -188,7 +194,9 @@ export function CreateServerDialog({
       title={t("create.title")}
       dirty={draft.dirty}
     >
-      {open ? <CreateServerForm draft={draft} onClose={close} /> : null}
+      {open ? (
+        <CreateServerForm template={template} draft={draft} onClose={close} />
+      ) : null}
     </Modal>
   );
 }
@@ -208,9 +216,10 @@ const EXAMPLE_CODE = "abcd2345efgh";
 
 /**
  * "Einladungslink oder Code": takes whatever was pasted and opens the
- * invite page, which shows the server before anyone joins. The desktop app
- * and an installed PWA have no address bar, so this is their way in. An
- * invite of another instance opens in the browser, on a click of its own.
+ * invite page, which shows the server before anyone joins, or the page of a
+ * template link (GEL-142). The desktop app and an installed PWA have no
+ * address bar, so this is their way in. A link of another instance opens in
+ * the browser, on a click of its own.
  */
 export function JoinServerForm({
   autoFocus,
@@ -245,7 +254,9 @@ export function JoinServerForm({
       return;
     }
     onLeave?.();
-    void navigate({ to: "/invite/$code", params: { code: parsed.code } });
+    void ("template" in parsed
+      ? navigate({ to: "/template/$code", params: { code: parsed.template } })
+      : navigate({ to: "/invite/$code", params: { code: parsed.code } }));
   };
 
   const field = (

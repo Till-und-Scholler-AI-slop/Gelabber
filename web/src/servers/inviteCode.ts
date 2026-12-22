@@ -1,5 +1,7 @@
 // What someone pastes into "Einladungslink oder Code": a full link, a link
-// without "https://", a bare `/invite/<code>` path or just the code.
+// without "https://", a bare `/invite/<code>` path or just the code. A
+// template link (GEL-142) goes in the same field, but not its bare code,
+// which looks like an invite's.
 
 import { ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -9,7 +11,7 @@ import { formatRelative } from "../i18n/format.ts";
 /** Same shape as the API's codes: 12 characters, nothing confusable. */
 const CODE = /^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/;
 
-/** An invite to another instance, to open in the browser. */
+/** An invite or a template of another instance, to open in the browser. */
 export type ForeignInvite = {
   /** To show, as the browser resolves it: punycode for letters outside
    * ASCII, so a look-alike name shows. A long one loses its start, as its
@@ -21,16 +23,23 @@ export type ForeignInvite = {
 
 export type InviteInputError =
   | { error: "empty" | "invalid" }
-  /** `invite` only for `http(s)://<host>/invite/<code>`. */
+  /** `invite` only for `http(s)://<host>/invite/<code>` and
+   * `…/template/<code>`. */
   | { error: "foreign"; invite: ForeignInvite | null };
 
-export type ParsedInvite = { code: string } | InviteInputError;
+type Linked = { code: string } | { template: string };
+
+export type ParsedInvite = Linked | InviteInputError;
 
 const HOST_SHOWN = 32;
 
-function codeFromPath(path: string): { code: string } | { error: "invalid" } {
-  const match = /^\/invite\/([^/?#]+)\/?$/.exec(path);
-  return match ? bareCode(match[1]) : { error: "invalid" };
+function fromPath(path: string): Linked | { error: "invalid" } {
+  const match = /^\/(invite|template)\/([^/?#]+)\/?$/.exec(path);
+  if (!match) return { error: "invalid" };
+  const parsed = bareCode(match[2]);
+  return match[1] === "template" && "code" in parsed
+    ? { template: parsed.code }
+    : parsed;
 }
 
 function bareCode(value: string): { code: string } | { error: "invalid" } {
@@ -43,29 +52,31 @@ export function parseInvite(input: string, origin: string): ParsedInvite {
   const value = input.trim();
   if (!value) return { error: "empty" };
   const own = new URL(origin);
-  if (value.startsWith("/")) return codeFromPath(value);
+  if (value.startsWith("/")) return fromPath(value);
   const withScheme = /^https?:\/\//i.test(value);
   let url: URL | null = null;
   try {
     if (withScheme) url = new URL(value);
-    else if (/^[^\s/]+\.[^\s/]+\/invite\//i.test(value))
+    else if (/^[^\s/]+\.[^\s/]+\/(?:invite|template)\//i.test(value))
       url = new URL(`${own.protocol}//${value}`);
   } catch {
     return { error: "invalid" };
   }
   if (url) {
-    const invite = codeFromPath(url.pathname);
-    if (url.host === own.host) return invite;
+    const linked = fromPath(url.pathname);
+    if (url.host === own.host) return linked;
+    const path =
+      "error" in linked ? null : url.pathname.toLowerCase().replace(/\/$/, "");
     return {
       error: "foreign",
       invite:
-        withScheme && "code" in invite
+        withScheme && path
           ? {
               host:
                 url.host.length > HOST_SHOWN
                   ? `…${url.host.slice(1 - HOST_SHOWN)}`
                   : url.host,
-              url: `${url.protocol}//${url.host}/invite/${invite.code}`,
+              url: `${url.protocol}//${url.host}${path}`,
             }
           : null,
     };

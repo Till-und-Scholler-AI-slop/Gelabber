@@ -1,0 +1,96 @@
+/* What a layout holds (GEL-142). */
+.layout-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.layout-channel svg,
+.layout-preview h3 svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+.layout-name {
+  overflow-wrap: anywhere;
+}
+
+/* On a starter layout's card. */
+.layout-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.layout-summary__channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+/* Behind a template link. A long one scrolls in its own box. */
+.layout-preview {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--lr-space-3) var(--lr-space-4);
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-md);
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.layout-preview + .auth-lead {
+  margin-top: var(--lr-space-3);
+}
+.layout-preview h2 {
+  color: var(--lr-text);
+  font: var(--lr-type-title-sm);
+  font-size: 14px;
+}
+.layout-preview ul + h2,
+.layout-preview div + h2 {
+  margin-top: var(--lr-space-4);
+}
+.layout-preview h3 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: var(--lr-space-2);
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  overflow-wrap: anywhere;
+}
+.layout-preview li {
+  display: flex;
+  min-height: 26px;
+}
+.layout-role {
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: 3px;
+  overflow-wrap: anywhere;
+}
+.layout-role > .role-dot {
+  margin-top: 4px;
+}
+.layout-role > span:last-child {
+  min-width: 0;
+}
+.layout-role small {
+  display: block;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+
+/* The names of limited channels, before a template link shows them. */
+.template-limited {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: var(--lr-space-3) var(--lr-space-4);
+  border: 1px solid var(--lr-warning);
+  border-radius: var(--lr-radius-md);
+  font: var(--lr-type-ui);
+}
+.template-limited ul {
+  margin-top: var(--lr-space-2);
+  padding-left: 1.25em;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}

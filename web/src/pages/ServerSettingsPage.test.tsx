@@ -84,6 +84,8 @@ vi.mock("../servers/queries.ts", () => {
       error: null,
     }),
     useSaveServerSafety: mutation,
+    useServerTemplate: () => ({ data: undefined, error: null }),
+    useChangeTemplate: mutation,
     usePrunableCount: () => ({
       data:
         fixture.prunable === undefined
@@ -343,9 +345,20 @@ describe("server settings sections", () => {
       "mitglieder",
       "gefahrenzone",
     ]);
-    expect(sections([], true)).toEqual(
-      sections(["manage_server", "moderate_members"]),
-    );
+    // The template link is the owner's alone (GEL-142).
+    expect(sections([], true)).toEqual([
+      "allgemein",
+      "emojis",
+      "rollen",
+      "einladungen",
+      "sicherheit",
+      "vorlagen",
+      "gemeldet",
+      "mitglieder",
+      "sperren",
+      "protokoll",
+      "gefahrenzone",
+    ]);
   });
 
   it("show in the anchor row, with Rollen where Rechte was", () => {
@@ -1301,6 +1314,7 @@ describe("server settings Verzeichnis", () => {
       "rollen",
       "einladungen",
       "sicherheit",
+      "vorlagen",
       "verzeichnis",
       "gemeldet",
       "mitglieder",
@@ -1340,6 +1354,7 @@ describe("server settings Verzeichnis", () => {
       "Rollen",
       "Einladungen",
       "Sicherheit",
+      "Vorlagen",
       "Verzeichnis",
       "Gemeldete Nachrichten",
       "Mitglieder",
@@ -1499,7 +1514,7 @@ describe("server settings Verzeichnis", () => {
     fixture.listing = listing({ delisted: true });
     const body = text(owner());
     expect(body).toContain(
-      "Invites Safety Directory 1 1 open request Flagged messages Members",
+      "Invites Safety Templates Directory 1 1 open request Flagged messages Members",
     );
     expect(body).toContain("Show in the directory");
     expect(body).toContain("31 / 300 characters");

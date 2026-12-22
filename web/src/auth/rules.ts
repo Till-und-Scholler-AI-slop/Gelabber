@@ -618,7 +618,9 @@ export function fieldMessage(
     case "too_many":
       return field === "blocked_name_words"
         ? translate(auth, "fieldError.tooManyWords")
-        : translate(auth, "fieldError.tooManyRoles");
+        : field === "template"
+          ? translate(auth, "fieldError.templateTooMany")
+          : translate(auth, "fieldError.tooManyRoles");
     case "wrong":
       // A device's code is wrong, expired or approved already (GEL-266).
       if (field === "device_code")
@@ -722,6 +724,8 @@ export function fieldMessage(
           return translate(auth, "fieldError.statusEmojiInvalid");
         case "status_until":
           return translate(auth, "fieldError.statusUntilInvalid");
+        case "template":
+          return translate(auth, "fieldError.templateInvalid");
         default:
           return labelled(field, "fieldError.invalid");
       }
@@ -753,6 +757,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.notFound");
     case "invite_invalid":
       return translate(auth, "error.inviteInvalid");
+    case "template_invalid":
+      return translate(auth, "error.templateInvalid");
     case "banned":
       return translate(auth, "error.banned");
     case "rate_limited":

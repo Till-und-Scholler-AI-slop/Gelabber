@@ -74,6 +74,9 @@ export type ApiErrorCode =
   | "token_invalid"
   | "theme_conflict"
   | "invite_invalid"
+  /** A template link that is unknown, deleted or of a blocked server
+   * (GEL-142). */
+  | "template_invalid"
   | "banned"
   | "rate_limited"
   | "quota_exceeded"
@@ -566,6 +569,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "token_invalid",
   "theme_conflict",
   "invite_invalid",
+  "template_invalid",
   "banned",
   "rate_limited",
   "quota_exceeded",

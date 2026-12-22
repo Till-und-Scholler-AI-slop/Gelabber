@@ -83,6 +83,16 @@ describe("router", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("leads a template link through the sign-in and back (GEL-142)", async () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const guard = router.routesById["/auth/template/$code"].options.beforeLoad;
+    await expect(
+      guard?.({ location: { href: "/template/k7xm2pqrstuv" } } as never),
+    ).rejects.toMatchObject({
+      options: { to: "/login", search: { redirect: "/template/k7xm2pqrstuv" } },
+    });
+  });
+
   it("lets a signed-in user ask for a new password", async () => {
     // Expired reset links and the verify page link here signed in too.
     useSession.setState({
@@ -230,6 +240,7 @@ describe("router", () => {
       "/auth/verify-email",
       "/auth/confirm-email",
       "/auth/invite/$code",
+      "/auth/template/$code",
       "/auth/sign-in/name",
       "/auth/sign-in/code",
       "/auth/passkey-sign-in",
