@@ -2142,8 +2142,8 @@ async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) 
         (&json!("red"), &json!("lime"))
     );
 
-    // A v0.28 client sends `color` alone: a gradient that still fits stays,
-    // one the new colour breaks goes instead of failing the edit.
+    // With `color` alone a gradient that still fits stays, one the new
+    // colour breaks goes instead of failing the edit.
     let res = patch_role(&mut owner, &mods, json!({ "color": "amber" })).await;
     assert_eq!(
         (&res.body["color"], &res.body["color2"]),

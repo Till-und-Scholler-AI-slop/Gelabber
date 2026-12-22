@@ -136,8 +136,8 @@ async fn read(
 
 /// `listed`, `description`, `language` and `join_mode` are required, and
 /// `topic` while `listed`. Options, so that a missing one is a
-/// field error instead of a `400`. Without `tag` and `tag_emoji`, as from a
-/// v0.28 client, the tag stays as it is; with either, both are replaced
+/// field error instead of a `400`. Without `tag` and `tag_emoji`, the
+/// tag stays as it is; with either, both are replaced
 /// ([`validate::tag`]). Without `request_prompt` or `message_required`, as
 /// from a v0.29 client, that one stays, too; an empty `request_prompt` takes
 /// the question away. A v0.29 client sends no `topic` either: the stored one
