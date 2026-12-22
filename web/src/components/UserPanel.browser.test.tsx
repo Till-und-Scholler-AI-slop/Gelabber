@@ -118,6 +118,15 @@ afterEach(() => {
 // GEL-528: after a reload the placeholder's panel shows first; the
 // sidebar's own takes its place once the server has loaded.
 describe("the account menu", () => {
+  // GEL-720: the emoji button stands before the field.
+  it("opens in the status field, so typing starts at once", async () => {
+    await render(<Sidebar loaded />);
+    await profile().click();
+    await expect
+      .element(page.getByLabelText("Statustext", { exact: true }))
+      .toHaveFocus();
+  });
+
   it("stays open when the loaded sidebar's panel takes the placeholder's place", async () => {
     const screen = await render(<Sidebar loaded={false} />);
     await profile().click();
