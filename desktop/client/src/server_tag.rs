@@ -78,15 +78,12 @@ impl Client {
     /// tag that went away meanwhile, the choices are read again.
     pub fn set_server_tag(&self, server: Option<Uuid>) {
         let http = self.http().clone();
-        let epoch = self.epoch();
+        let op = self.begin(SET_SERVER_TAG);
         let this = self.clone();
         self.spawn(async move {
-            match this
-                .op_in(epoch, SET_SERVER_TAG, http.set_server_tag(server))
-                .await
-            {
+            match this.op(&op, http.set_server_tag(server)).await {
                 Some(saved) => {
-                    this.write_in(epoch, |s| s.server_tags = Some(saved));
+                    this.write_in(op.epoch, |s| s.server_tags = Some(saved));
                 }
                 None => this.load_server_tags(),
             }

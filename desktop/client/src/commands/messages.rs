@@ -362,14 +362,15 @@ impl Client {
         A: FnOnce(&mut State, T) + Send + 'static,
     {
         let channel = self.with_state(|s| s.find_message(id).map(|m| m.channel_id));
+        let op = self.begin(op);
+        let epoch = op.epoch;
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
             match this.op(&op, work).await {
                 Some(value) => {
                     this.write_in(epoch, |s| apply(s, value));
                 }
-                None => this.write_failed(&op, id, channel, epoch).await,
+                None => this.write_failed(&op.key, id, channel, epoch).await,
             }
         });
     }

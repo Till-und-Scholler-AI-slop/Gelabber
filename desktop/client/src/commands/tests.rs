@@ -1033,7 +1033,8 @@ fn a_friend_request_is_pending_before_its_task_runs() {
 fn a_new_try_is_pending_before_its_task_runs() {
     use crate::friends::FriendAction;
     let (id, server) = (Uuid::from_u128(1), Uuid::from_u128(2));
-    let tries: [(String, &dyn Fn(&Client)); 14] = [
+    type Try<'a> = (String, &'a dyn Fn(&Client));
+    let tries: [Try; 14] = [
         ("create_server".into(), &|c| {
             c.create_server("Werkstatt", None, None);
         }),

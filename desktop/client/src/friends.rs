@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::Client;
 use crate::api::FriendTarget;
 use crate::models::{FriendAnswer, RequestEvent, RequestNotice};
-use crate::store::{Notice, OpState, RequestKind};
+use crate::store::{Notice, RequestKind};
 
 /// A friend action on someone, with its op key `friend_<kind>:{user}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,15 +122,11 @@ impl Client {
     /// the toast names the person, or says they are friends now when they
     /// had asked already.
     pub fn send_friend_request(&self, target: FriendTarget) {
-        // Pending before the task runs: the form takes a request that is not
-        // pending for answered, and would miss a refusal that comes later.
-        self.write(|s| s.ops.insert("friend_send".into(), OpState::Pending));
+        let op = self.begin("friend_send");
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            let answer: Option<FriendAnswer> = this
-                .op("friend_send", http.send_friend_request(target))
-                .await;
+            let answer: Option<FriendAnswer> = this.op(&op, http.send_friend_request(target)).await;
             if let Some(answer) = answer {
                 this.notify(Notice::Info(if answer.status == "friends" {
                     gelabber_i18n::friends::add_friends(&answer.peer.name)
@@ -145,15 +141,15 @@ impl Client {
     /// Accepts, declines, withdraws or ends a friendship with `user`; the
     /// list is read again either way, as the web does.
     pub fn friend_action(&self, action: FriendAction, user: Uuid) {
+        let op = self.begin(action.op(user));
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            let key = action.op(user);
             match action {
-                FriendAction::Accept => this.op(&key, http.accept_friend(user)).await,
-                FriendAction::Decline => this.op(&key, http.decline_friend(user)).await,
-                FriendAction::Withdraw => this.op(&key, http.withdraw_friend(user)).await,
-                FriendAction::Remove => this.op(&key, http.remove_friend(user)).await,
+                FriendAction::Accept => this.op(&op, http.accept_friend(user)).await,
+                FriendAction::Decline => this.op(&op, http.decline_friend(user)).await,
+                FriendAction::Withdraw => this.op(&op, http.withdraw_friend(user)).await,
+                FriendAction::Remove => this.op(&op, http.remove_friend(user)).await,
             };
             this.load_friends();
         });
