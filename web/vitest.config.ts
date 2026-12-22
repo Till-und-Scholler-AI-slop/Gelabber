@@ -19,8 +19,11 @@ export const NODE_TESTS = {
 // a moment later. On a busy machine a file's first click came before that and
 // failed: "Frame was detached", or `Cannot find "vitest-iframe"` (GEL-676;
 // vitest-dev/vitest#11876 and #11928).
-const testFrameKnown: BrowserCommand<[url: string]> = ({ page }, url) =>
-  new Promise<void>((resolve) => {
+//
+// The files of one page share its mouse too: it goes outside the window, or
+// it would hover over whatever a file draws where the file before left it.
+const testFrameKnown: BrowserCommand<[url: string]> = async ({ page }, url) => {
+  await new Promise<void>((resolve) => {
     const check = () => {
       if (page.frame("vitest-iframe")?.url() !== url) return;
       page.off("framenavigated", check);
@@ -31,6 +34,8 @@ const testFrameKnown: BrowserCommand<[url: string]> = ({ page }, url) =>
     page.on("framedetached", check);
     check();
   });
+  await page.mouse.move(-1, -1);
+};
 
 // Pictures a test file serves (`serveImages`), by path or whole URL: a GIF's
 // bytes, or null for a failed load. Every request for one is noted, with its

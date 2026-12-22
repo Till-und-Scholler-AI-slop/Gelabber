@@ -7,7 +7,8 @@ import "./appContainer.css";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    /** Ends once Playwright knows the frame of this test file, by its URL. */
+    /** Ends once Playwright knows the frame of this test file, by its URL,
+     * and the mouse is outside the window. */
     testFrameKnown: (url: string) => Promise<void>;
     /** Answers requests for these pictures (a path, or a whole URL) with a
      * GIF's bytes, or fails them (null), from now on; forgets earlier ones. */
