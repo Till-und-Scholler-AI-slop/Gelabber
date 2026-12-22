@@ -3103,6 +3103,16 @@ mod tests {
             });
             wait_for_label(h, title);
         };
+        // The fields a v0.30 server adds push the switch below the window.
+        wait_for(&mut harness, "the role's panel", |h| {
+            h.query_all_by_label("Administrator").next().is_some()
+        });
+        harness
+            .query_all_by_label("Administrator")
+            .next()
+            .expect("the switch")
+            .scroll_to_me();
+        harness.run_steps(4);
         ask(&mut harness);
         click_last(&mut harness, A11y::Button, "Abbrechen");
         wait_for(&mut harness, "the question gone", |h| {
