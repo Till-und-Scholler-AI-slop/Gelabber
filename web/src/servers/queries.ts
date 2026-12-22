@@ -2046,6 +2046,17 @@ export function useInvitePreview(code: string) {
   });
 }
 
+/** What an invite link leads to while nobody is signed in (GEL-123). No
+ * account's data, so the key names none. */
+export function usePublicInvitePreview(code: string) {
+  return useQuery({
+    queryKey: ["public", "invite", code],
+    queryFn: ({ signal }) => remote.previewPublicInvite(code, signal),
+    staleTime: STALE_MS,
+    retry: false,
+  });
+}
+
 export function useJoinInvite() {
   const client = useQueryClient();
   return useMutation({

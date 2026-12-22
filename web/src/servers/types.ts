@@ -266,6 +266,17 @@ export type InvitePreview = {
   member: boolean;
 };
 
+/** What an invite tells without a session (GEL-123). */
+export type PublicInvitePreview = {
+  code: string;
+  server: {
+    name: string;
+    icon_url: string | null;
+    member_count: number;
+  };
+  expires_at: string | null;
+};
+
 export type CreateChannelInput = {
   name: string;
   kind: ChannelKind;

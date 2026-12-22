@@ -462,6 +462,12 @@ export const auth = defineCatalog(
     "invite.loadFailed": "Einladung konnte nicht geladen werden",
     // The server pauses joins (GEL-157); "Erneut versuchen" stays.
     "invite.joinsPausedTitle": "Beitritt gerade pausiert",
+    // Signed out (GEL-123): the two ways to join, and the one line for
+    // every link that does not work.
+    "invite.createAccount": "Konto anlegen und beitreten",
+    "invite.signIn": "Anmelden",
+    "invite.deadSignedOut":
+      "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht.",
     "invite.toServers": "Zu deinen Servern",
     "invite.toServer": "Zum Server",
     "invite.join": "Beitreten",
@@ -959,6 +965,9 @@ export const auth = defineCatalog(
 
     "invite.loadFailed": "The invite couldn’t be loaded",
     "invite.joinsPausedTitle": "Joining is paused",
+    "invite.createAccount": "Create account to join",
+    "invite.signIn": "Sign in",
+    "invite.deadSignedOut": "This invite link is wrong, expired or used up.",
     "invite.toServers": "Go to your servers",
     "invite.toServer": "Go to server",
     "invite.join": "Join",

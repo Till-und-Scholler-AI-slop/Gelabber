@@ -2,7 +2,7 @@
 // caller's own links that still work and shows one made with the chips'
 // terms; only when there is none is a link made. Changing the terms does the
 // same, "Neuer Link" always makes one. A link this dialog made that nobody
-// copied or shared is revoked once it is replaced or the dialog closes, so no
+// copied, shared or sent to a friend is revoked once it is replaced or the dialog closes, so no
 // unseen working invite is left behind; a link from before may be in
 // someone's chat already and is never revoked here.
 
@@ -48,7 +48,8 @@ export type InviteSession = {
   request: (terms: InviteTerms, wait: boolean) => void;
   /** "Neuer Link": a new link with these terms, at once. */
   fresh: (terms: InviteTerms) => void;
-  /** A copy or share of the link on screen started: someone may hold it. */
+  /** A copy, share or send of the link on screen started: someone may hold
+   * it. */
   handOut: () => void;
   /** The dialog closed: an untaken link is revoked, one on its way too. */
   close: () => void;

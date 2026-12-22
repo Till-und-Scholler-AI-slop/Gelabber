@@ -75,20 +75,12 @@ describe("router", () => {
     expect(html).not.toContain("kaputt");
   });
 
-  it("sends a signed-out invitee to registration and back", async () => {
+  it("opens an invite without a session (GEL-123)", async () => {
     useSession.setState({ status: "anonymous", user: null });
     const guard = router.routesById["/auth/invite/$code"].options.beforeLoad;
-    let thrown: unknown;
-    try {
-      await guard?.({ location: { href: "/invite/x" } } as never);
-    } catch (error) {
-      thrown = error;
-    }
-    expect(thrown).toBeInstanceOf(Response);
-    expect((thrown as { options: unknown }).options).toMatchObject({
-      to: "/register",
-      search: { redirect: "/invite/x" },
-    });
+    await expect(
+      guard?.({ location: { href: "/invite/x" } } as never),
+    ).resolves.toBeUndefined();
   });
 
   it("lets a signed-in user ask for a new password", async () => {

@@ -182,7 +182,12 @@ beforeEach(() => {
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname;
-      const body = path === "/api/servers/s1" ? served : [];
+      const body =
+        path === "/api/servers/s1"
+          ? served
+          : path === "/api/friends"
+            ? { friends: [], incoming: [], outgoing: [] }
+            : [];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           headers: { "Content-Type": "application/json" },

@@ -1,6 +1,6 @@
 // "Einladen": opens straight onto a working link, one click from the
-// clipboard or the share sheet. Any member may invite; expiry and use limits
-// sit behind a disclosure.
+// clipboard, the share sheet or a friend's direct messages. Any member may
+// invite; expiry and use limits sit behind a disclosure.
 
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -28,6 +28,7 @@ import { inviteLine } from "../servers/inviteText.ts";
 import { useCreateInvite, useRevokeInvite } from "../servers/queries.ts";
 import type { Invite } from "../servers/types.ts";
 import { ChevronIcon, ShareIcon } from "./Icons.tsx";
+import { InviteFriends } from "./InviteFriends.tsx";
 import {
   inviteSession,
   type InviteSession,
@@ -107,7 +108,7 @@ export function InvitePromptHost() {
  * Shows a link ready to copy as it mounts: the caller's own link from
  * before with the chips' terms, else a new one. Changing the terms does the
  * same, "Neuer Link" always makes one. A link made here is revoked when it is
- * replaced or the dialog closes unless a copy or share of it was started,
+ * replaced or the dialog closes unless a copy, share or send of it was started,
  * since someone may be holding it; a link from before is never revoked
  * (inviteSession.ts).
  */
@@ -313,6 +314,11 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
           />
         </div>
       </details>
+      <InviteFriends
+        serverId={server.id}
+        link={making || !link ? null : link}
+        onSend={() => session.current?.handOut()}
+      />
     </div>
   );
 }

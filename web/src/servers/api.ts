@@ -24,6 +24,7 @@ import type {
   CreateRoleInput,
   Invite,
   InvitePreview,
+  PublicInvitePreview,
   JoinsPause,
   MemberRoles,
   RoleMembers,
@@ -184,6 +185,12 @@ export const revokeInvite = (code: string) =>
 
 export const previewInvite = (code: string, signal?: AbortSignal) =>
   api<InvitePreview>(`/invites/${encodeURIComponent(code)}`, { signal });
+
+/** The preview for someone without a session (GEL-123). */
+export const previewPublicInvite = (code: string, signal?: AbortSignal) =>
+  api<PublicInvitePreview>(`/invites/${encodeURIComponent(code)}/public`, {
+    signal,
+  });
 
 export const joinInvite = (code: string) =>
   api<unknown>(`/invites/${encodeURIComponent(code)}/join`, {

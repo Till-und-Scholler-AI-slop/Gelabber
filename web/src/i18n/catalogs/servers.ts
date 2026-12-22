@@ -107,6 +107,14 @@ export const servers = defineCatalog(
     "invite.termsEditor": "Ablauf & Limit ändern",
     "invite.expiresAfter": "Läuft ab nach",
     "invite.usesLabel": "Wie oft nutzbar",
+    // The friends under the link (GEL-123): the link goes into the direct
+    // message with one of them.
+    "invite.friends": "An Freunde senden",
+    "invite.send": "Senden",
+    "invite.sendTo": "Senden an {name}",
+    "invite.sent": "Gesendet",
+    "invite.member": "Mitglied",
+    "invite.notSentTo": "Einladung an {name} nicht gesendet.",
 
     "terms.expiry.hour": "1 Stunde",
     "terms.expiry.day": "24 Stunden",
@@ -343,6 +351,12 @@ export const servers = defineCatalog(
     "invite.termsEditor": "Change expiry & limit",
     "invite.expiresAfter": "Expires after",
     "invite.usesLabel": "How many uses",
+    "invite.friends": "Send to friends",
+    "invite.send": "Send",
+    "invite.sendTo": "Send to {name}",
+    "invite.sent": "Sent",
+    "invite.member": "Member",
+    "invite.notSentTo": "Invite to {name} not sent.",
 
     "terms.expiry.hour": "1 hour",
     "terms.expiry.day": "24 hours",

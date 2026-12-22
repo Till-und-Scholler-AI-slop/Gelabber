@@ -26,7 +26,6 @@ import {
 } from "./auth/session.ts";
 import { AppShell } from "./components/AppShell.tsx";
 import { lazyPart } from "./components/lazyPart.tsx";
-import { RequireUser } from "./components/RequireUser.tsx";
 import { MainSkeleton } from "./components/ui/Skeleton.tsx";
 import { ChannelPage } from "./pages/ChannelPage.tsx";
 import { DmChannelPage } from "./pages/DmChannelPage.tsx";
@@ -158,15 +157,15 @@ export const validateAuthSearch = (
 
 /**
  * Guard for signed-in pages: waits for the (single) session bootstrap.
- * Anonymous visitors go to `signIn` and come back here afterwards.
+ * Anonymous visitors go to the login and come back here afterwards.
  */
-function requireUser(signIn: "/login" | "/register" = "/login") {
+function requireUser() {
   return async ({ location }: { location: { href: string } }) => {
     await ensureSession();
     if (useSession.getState().status === "unknown") return;
     if (useSession.getState().status !== "authenticated") {
       throw redirect({
-        to: signIn,
+        to: "/login",
         search: location.href === "/" ? {} : { redirect: location.href },
         replace: true,
       });
@@ -307,13 +306,10 @@ const confirmEmailRoute = createRoute({
 const inviteRoute = createRoute({
   getParentRoute: () => authLayout,
   path: "/invite/$code",
-  // Most people opening an invite have no account yet.
-  beforeLoad: requireUser("/register"),
-  component: () => (
-    <RequireUser>
-      <InvitePage />
-    </RequireUser>
-  ),
+  // Most people opening an invite have no account yet: the page shows them
+  // the server first (GEL-123).
+  beforeLoad: () => ensureSession(),
+  component: InvitePage,
 });
 
 // A first sign-in through a provider names its new account here; the
