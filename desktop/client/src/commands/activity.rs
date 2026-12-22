@@ -1,7 +1,7 @@
 use crate::api::READ_RESTORE_MAX;
 use crate::gateway::FocusClaim;
 use crate::models::{ClientFrame, PresenceMode, ReadPosition, ReadState, ReadTarget};
-use crate::store::{Notice, State, Undo};
+use crate::store::{Notice, OpState, State, Undo, profile_op};
 use crate::{Client, presence};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -149,14 +149,6 @@ impl Client {
         });
     }
 
-    /// Whether the server pins and closes DMs (GEL-282); a v0.27 server
-    /// has no such routes (remove in v0.29).
-    pub fn arranges_dms(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_none_or(|v| crate::version::at_least(&v, 0, 28))
-    }
-
     /// "Anheften" or "Lösen" (GEL-282): the answer puts the DM where the
     /// list's order has it. Op key `dm_pin:<id>` or `dm_unpin:<id>`, whose
     /// failure is a toast.
@@ -207,15 +199,73 @@ impl Client {
         });
     }
 
-    pub fn load_profile(&self, user: Uuid) {
-        let http = self.http().clone();
-        self.run(
-            format!("profile:{user}"),
-            async move { http.user_profile(user).await },
-            move |s, p| {
-                s.profiles.insert(user, p);
-            },
-        );
+    /// `GET /api/users/{id}`, inside `server` with what they show there
+    /// (GEL-94). Op key [`profile_op`]; one read at a time.
+    /// The held profile shows until the answer. An answer from before a
+    /// change ([`Self::reread_profile`]) is read again instead of shown. A
+    /// profile that cannot be read goes: its owner may have limited it.
+    pub fn load_profile(&self, user: Uuid, server: Option<Uuid>) {
+        let (of, op) = ((user, server), profile_op(user, server));
+        let epoch = self.write(|s| {
+            if matches!(s.op(&op), Some(OpState::Pending)) {
+                return None;
+            }
+            s.ops.insert(op.clone(), OpState::Pending);
+            Some(s.epoch)
+        });
+        let Some(epoch) = epoch else { return };
+        let this = self.clone();
+        self.spawn(async move {
+            loop {
+                if this
+                    .write_in(epoch, |s| s.profiles_outdated.remove(&of))
+                    .is_none()
+                {
+                    return;
+                }
+                match this.http().user_profile(user, server).await {
+                    Ok(profile) => {
+                        let current = this.write_in(epoch, |s| {
+                            if s.profiles_outdated.contains(&of) {
+                                return false;
+                            }
+                            s.profiles.insert(of, profile);
+                            s.ops.insert(op.clone(), OpState::Done);
+                            true
+                        });
+                        if current != Some(false) {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        if this.write_in(epoch, |s| s.profiles.remove(&of)).is_some() {
+                            this.fail_op(&op, error);
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Reads `user`'s loaded or loading profiles again after a change to
+    /// them.
+    pub(crate) fn reread_profile(&self, user: Uuid) {
+        let held: Vec<Option<Uuid>> = self.write(|s| {
+            let held: Vec<_> = std::iter::once(None)
+                .chain(s.server_details.keys().copied().map(Some))
+                .filter(|server| {
+                    s.profiles.contains_key(&(user, *server))
+                        || matches!(s.op(&profile_op(user, *server)), Some(OpState::Pending))
+                })
+                .collect();
+            s.profiles_outdated
+                .extend(held.iter().map(|server| (user, *server)));
+            held
+        });
+        for server in held {
+            self.load_profile(user, server);
+        }
     }
 
     // ---------------------------------------------------------- live input

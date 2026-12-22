@@ -47,6 +47,8 @@ pub(crate) struct Entry {
     pub(crate) target: Target,
     pub(crate) badge: Badge,
     avatar: Option<String>,
+    /// A DM's other person, whose tint its initials sit on.
+    person: Option<Uuid>,
     /// A DM's other person: the presence the DM list shows (GEL-164).
     presence: Option<gelabber_client::PresenceStatus>,
 }
@@ -82,6 +84,7 @@ pub(crate) fn entries_of(
             target: Target::Dm(id),
             badge: s.channel_badge(id, now),
             avatar,
+            person: dm.map(|dm| dm.peer.id),
             presence: dm
                 .filter(|dm| !dm.peer.deleted)
                 .map(|dm| s.presence_of(id, dm.peer.id)),
@@ -112,6 +115,7 @@ pub(crate) fn entries_of(
                         target: Target::Channel(server.id, id),
                         badge,
                         avatar: None,
+                        person: None,
                         presence: None,
                     });
                 }
@@ -125,6 +129,7 @@ pub(crate) fn entries_of(
             target: Target::Server(server.id),
             badge: total,
             avatar: server.icon_url.clone(),
+            person: None,
             presence: None,
         });
     }
@@ -171,6 +176,7 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
         trailing: None,
         icon: match (e.kind, e.target) {
             (Kind::Dm, _) => RowIcon::Avatar {
+                id: e.person,
                 name: e.label.clone(),
                 url: e.avatar.clone(),
                 presence: e.presence.map(common::presence),
@@ -265,25 +271,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     !output.close_requested
 }
 
-/// Opens a pick: a server goes to the channel last open there, unless
-/// someone is in its voice rooms (`railChannel`).
 fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
     match target {
         Target::Dm(c) => app.nav.navigate(&format!("/d/{c}")),
         Target::Channel(s, c) => app.nav.navigate(&format!("/s/{s}/c/{c}")),
-        Target::Server(server) => {
-            let user = app.client.with_state(|s| s.me().map(|m| m.id));
-            let in_voice = app
-                .client
-                .with_state(|s| s.voice.get(&server).is_some_and(|r| !r.is_empty()));
-            let last = (!in_voice)
-                .then(|| state::memory(ui.ctx(), user).channels.get(&server).copied())
-                .flatten();
-            match last {
-                Some(c) => app.nav.navigate(&format!("/s/{server}/c/{c}")),
-                None => app.nav.navigate(&format!("/s/{server}")),
-            }
-        }
+        Target::Server(server) => open_server(ui.ctx(), app, server),
+    }
+}
+
+/// Opens `server` at the channel last open there, or at its overview while
+/// someone is in its voice rooms (`railChannel`).
+pub(super) fn open_server(ctx: &egui::Context, app: &mut AppCtx, server: Uuid) {
+    let user = app.client.with_state(|s| s.me().map(|m| m.id));
+    let in_voice = app
+        .client
+        .with_state(|s| s.voice.get(&server).is_some_and(|r| !r.is_empty()));
+    let last = (!in_voice)
+        .then(|| state::memory(ctx, user).channels.get(&server).copied())
+        .flatten();
+    match last {
+        Some(c) => app.nav.navigate(&format!("/s/{server}/c/{c}")),
+        None => app.nav.navigate(&format!("/s/{server}")),
     }
 }
 
@@ -513,6 +521,7 @@ mod tests {
             target: Target::Dm(Uuid::nil()),
             badge: Badge { count, dot },
             avatar: None,
+            person: None,
             presence: None,
         }
     }

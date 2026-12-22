@@ -4,8 +4,12 @@
 
 pub mod about;
 pub mod advanced;
+mod animated_avatar;
 pub mod appearance;
+pub mod badges;
+pub(crate) mod bio;
 pub mod card;
+pub mod card_style;
 mod chat;
 pub(crate) mod close;
 pub mod controls;
@@ -19,7 +23,9 @@ mod passkeys;
 pub mod prefs;
 pub mod privacy;
 pub mod profile;
+mod recent_avatars;
 pub mod security;
+mod server_tag;
 pub mod shortcuts;
 pub mod sign_in;
 #[cfg(test)]
@@ -268,6 +274,7 @@ pub(crate) struct PageState {
     user: Option<uuid::Uuid>,
     pub security: security::SecurityState,
     pub card: card::CardState,
+    pub server_tag: server_tag::State,
     pub appearance: appearance::State,
     pub themes: themes::PanelState,
     pub media: media::State,
@@ -619,7 +626,14 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         };
         controls::area_heading(&mut child, (info.label)(), info.scope, description);
         match info.id {
-            "profile" => card::area(&mut child, app, &user, &mut st.card, viewport),
+            "profile" => {
+                card::area(&mut child, app, &user, &mut st.card, viewport);
+                controls::column(&mut child, controls::MEASURE, |ui| {
+                    server_tag::group(ui, app, &mut st.server_tag);
+                });
+                child.add_space(16.0);
+                badges::overview(&mut child);
+            }
             "security" => security::area(&mut child, app, &user, &mut st.security),
             "blocked" => crate::screens::shell::blocks::area(&mut child, app),
             "appearance" => appearance::area(&mut child, app, &mut st.appearance),

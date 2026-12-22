@@ -372,9 +372,16 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
     let cara_id = Uuid::parse_str(cara.user_id()).unwrap();
 
-    // Profile images.
+    // Profile images; the first avatar, replaced, is a recent one, and
+    // both are animated: a still and an animation each (GEL-330).
+    let gif = common::pictures::gif(64, 64, 2);
     let (status, body) = ada
-        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let recent_url = body["avatar_url"].as_str().unwrap().to_owned();
+    let (status, body) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let avatar_url = body["avatar_url"].as_str().unwrap().to_owned();
@@ -593,6 +600,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
             "SELECT COUNT(*) FROM user_nicknames WHERE owner_id = $1 OR target_id = $1",
             "nicknames",
         ),
+        (
+            "SELECT COUNT(*) FROM user_avatar_history WHERE user_id = $1",
+            "recent avatars",
+        ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");
     }
@@ -611,9 +622,24 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     gelabber_api::attachments::cleanup::delete_pending(&state, 32)
         .await
         .unwrap();
-    let avatar_key = avatar_url.trim_start_matches("/api/").to_owned();
+    let still_key = |url: &str| {
+        assert!(
+            gelabber_api::avatars::UploadedAvatar::parse(url)
+                .is_some_and(gelabber_api::avatars::UploadedAvatar::animated),
+            "{url} is not an animated avatar"
+        );
+        url.trim_start_matches("/api/").to_owned()
+    };
+    let (avatar_key, recent_key) = (still_key(&avatar_url), still_key(&recent_url));
     let banner_key = banner_url.trim_start_matches("/api/").to_owned();
-    for key in [format!("att/{sent_file}"), avatar_key, banner_key] {
+    for key in [
+        format!("att/{sent_file}"),
+        format!("{avatar_key}/animated"),
+        format!("{recent_key}/animated"),
+        avatar_key,
+        banner_key,
+        recent_key,
+    ] {
         assert!(
             matches!(state.store.head(&key).await, Err(StoreError::NotFound)),
             "{key} is still stored"
@@ -733,7 +759,11 @@ async fn the_peer_keeps_a_dm_with_their_own_messages(pool: PgPool) {
     assert_eq!(list.status, StatusCode::OK);
     assert_eq!(
         list.body[0]["peer"],
-        json!({ "id": ada_id, "name": "", "avatar_url": null, "deleted": true }),
+        json!({
+            "id": ada_id, "name": "", "avatar_url": null, "deleted": true, "status_emoji": null,
+            "name_font": null, "name_color": null, "avatar_decoration": null, "accent_color": null,
+            "tag": null,
+        }),
         "{}",
         list.body
     );
@@ -1593,18 +1623,11 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
         .collect();
     ada.befriend(bob.user_id()).await;
     ada.befriend(cara.user_id()).await;
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let created = ada
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": [bob.user_id(), cara.user_id()] })),
-            knows,
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1612,13 +1635,7 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
     let group_id = Uuid::parse_str(&group).unwrap();
     post(&mut ada, &group, json!({ "content": "von Ada" })).await;
     post(&mut bob, &group, json!({ "content": "von Bob" })).await;
-    let mut bob_ws = ws::connect_to(
-        addr,
-        "/ws?knows=groups",
-        Some(&bob.jar[common::SESSION]),
-        None,
-    )
-    .await;
+    let mut bob_ws = ws::connect(addr, &bob).await;
     ws::registered(&mut bob_ws).await;
 
     let res = delete_me(
@@ -1633,7 +1650,7 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
     })
     .await;
     let got = bob
-        .send_with(Method::GET, &format!("/api/dms/{group}"), None, knows)
+        .send(Method::GET, &format!("/api/dms/{group}"), None)
         .await;
     assert_eq!(got.status, StatusCode::OK, "{}", got.body);
     assert_eq!(

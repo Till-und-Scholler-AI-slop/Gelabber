@@ -11,6 +11,7 @@ import { scopeGeneration, stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { notify } from "../components/toasts.ts";
+import { filled } from "../api/shapes.ts";
 import { listDms } from "../dms/api.ts";
 import { applyGroupFrame } from "../dms/groupQueries.ts";
 import { dmKeys } from "../dms/queries.ts";
@@ -27,13 +28,20 @@ import {
   applyChannelDeleted,
   applyMemberJoined,
   applyMemberRemoved,
+  applyServerLook,
   forgetServer,
   markServerBlocked,
   refetchOnAccessChange,
 } from "../servers/queries.ts";
-import type { Member, Server, ServerDetail } from "../servers/types.ts";
+import type {
+  Member,
+  Server,
+  ServerDetail,
+  ServerLook,
+} from "../servers/types.ts";
 import {
   applyProfileChanged,
+  applyProfileFrame,
   parseProfileChange,
   type ProfileChange,
 } from "../profile/changes.ts";
@@ -509,23 +517,36 @@ export function joinedMember(event: ChatEvent): Member | null {
   };
 }
 
+/** A member's change: their profile, and what they show in the event's
+ * server (GEL-91, GEL-94). */
+export type MemberChange = { profile: ProfileChange; look: ServerLook };
+
 /**
- * The profile a member's change (`t: "e"`, `d: {"k": "m", "profile": …}`,
- * GEL-278) carries, or `null` for any other event or a shape this client
- * cannot show.
+ * What a member's change (`t: "e"`, `d: {"k": "m", "profile": …,
+ * "nickname": …, "server_avatar_url": …}`, GEL-278, GEL-91, GEL-94) carries,
+ * or `null` for any other event or a profile this client cannot show. It
+ * always carries what they have now: without a value, they have none.
  */
-export function changedProfile(event: ChatEvent): ProfileChange | null {
+export function changedMember(event: ChatEvent): MemberChange | null {
   if (event.t !== "e" || event.c || !event.i) return null;
   const d = event.d;
   if (d === null || typeof d !== "object" || !("k" in d) || d.k !== "m")
     return null;
   const raw = "profile" in d ? d.profile : null;
   const profile = parseProfileChange(raw);
-  if (profile && profile.user_id !== event.i) {
+  if (!profile) return null;
+  if (profile.user_id !== event.i) {
     reportMalformed("profile", raw);
     return null;
   }
-  return profile;
+  const { nickname, server_avatar_url } = d as Record<string, unknown>;
+  return {
+    profile,
+    look: {
+      nickname: filled(nickname) ? nickname : null,
+      server_avatar_url: filled(server_avatar_url) ? server_avatar_url : null,
+    },
+  };
 }
 
 /**
@@ -605,9 +626,17 @@ export function applyGatewayEvent(
     applyAccessChange(client, userId, generation, event.s);
     return null;
   }
-  const profile = changedProfile(event);
-  if (profile) {
-    applyProfileChanged(client, userId, generation, profile);
+  const member = changedMember(event);
+  if (member) {
+    applyProfileChanged(client, userId, generation, member.profile);
+    applyServerLook(
+      client,
+      userId,
+      generation,
+      event.s,
+      member.profile.user_id,
+      member.look,
+    );
     return null;
   }
   const joined = joinedMember(event);
@@ -710,8 +739,7 @@ export function useRealtimeBridge(
         return;
       }
       if (frame.op !== "pf") return;
-      const profile = parseProfileChange(frame.p);
-      if (profile) applyProfileChanged(client, userId, generation, profile);
+      applyProfileFrame(client, userId, generation, frame);
     });
     const offErr = gateway.onErr((err) => {
       if ((err.e === "kicked" || err.e === "banned") && err.s && userId) {

@@ -94,7 +94,7 @@
 }
 
 /* Meldungen: the report mail of this operator. */
-.operator-report-mail {
+.operator-preference {
   margin-top: var(--lr-space-5);
   max-width: 640px;
 }

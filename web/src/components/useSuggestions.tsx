@@ -48,7 +48,7 @@ import { useServerEmoji } from "./serverEmojiContext.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import { RoleDot } from "./RoleDot.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
-import { useNicknames } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 type Option = {
   key: string;
@@ -142,7 +142,17 @@ function useMentionTrigger(
   const t = useT(chat);
   const locale = useCurrentLocale();
   const { mentionable, roles, me, keywords } = useMentions();
-  const nicknames = useNicknames();
+  // Found by the name the viewer sees for them too (GEL-313, GEL-91);
+  // `@name` is what goes in.
+  const shown = useShownPerson();
+  const people = useMemo(
+    () =>
+      mentionable.map((m) => {
+        const name = shown(m).name;
+        return name === m.name ? m : { ...m, nickname: name };
+      }),
+    [mentionable, shown],
+  );
   const typed = caret === null ? null : mentionAt(draft, caret);
   if (!typed) return null;
   const query = typed.query.toLowerCase();
@@ -161,7 +171,12 @@ function useMentionTrigger(
               {suggestion.kind === "role" ? (
                 <RoleDot color={suggestion.color} />
               ) : (
-                <Avatar name={name} url={suggestion.avatar_url} decorative />
+                <Avatar
+                  id={id}
+                  name={name}
+                  url={suggestion.avatar_url}
+                  decorative
+                />
               )}
               <span>@{name}</span>
               {suggestion.kind === "user" && suggestion.nickname ? (
@@ -189,11 +204,6 @@ function useMentionTrigger(
         };
     }
   };
-  // Found by the viewer's nickname too; `@name` is what goes in.
-  const people =
-    nicknames.size === 0
-      ? mentionable
-      : mentionable.map((m) => ({ ...m, nickname: nicknames.get(m.id) }));
   const options = mentionSuggestions(typed.query, people, {
     me,
     keywords,

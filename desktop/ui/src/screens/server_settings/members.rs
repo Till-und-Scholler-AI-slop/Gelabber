@@ -465,8 +465,8 @@ fn row(
         left += 20.0 + 12.0;
     }
     let av = Rect::from_min_size(pos2(left, rect.top() + 11.5), vec2(32.0, 32.0));
-    Avatar::new(&m.name)
-        .image(m.avatar_url.as_deref(), app.images)
+    Avatar::new(Some(m.user_id), &m.name)
+        .image(m.server_avatar(), app.images)
         .presence(Some(presence(status)))
         .paint(ui, av);
     let owner = m.role == Role::Owner;
@@ -480,6 +480,10 @@ fn row(
         let now = app.client.http().server_now();
         if crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some() {
             picks.push(Pick::Lift);
+        }
+        // Only a v0.29 server sends nicknames (GEL-91).
+        if m.nickname.is_some() {
+            picks.push(Pick::ResetNickname);
         }
         picks.extend([Pick::Kick, Pick::Ban]);
     }
@@ -562,6 +566,7 @@ fn row(
             }
         }
         Some(Pick::Lift) => app.client.lift_timeout(server, m.user_id),
+        Some(Pick::ResetNickname) => app.client.reset_server_nickname(server, m.user_id),
         Some(Pick::Timeout) => crate::screens::shell::overlays::ask(
             ui.ctx(),
             crate::screens::shell::overlays::Question::timeout(server, m.user_id, &m.name),
@@ -604,6 +609,8 @@ enum Pick {
     Timeout,
     /// While a timeout runs.
     Lift,
+    /// While the member has a nickname in the server (GEL-91).
+    ResetNickname,
     Kick,
     Ban,
 }
@@ -614,6 +621,7 @@ impl Pick {
             Self::Messages => members::profile_messages(name).into(),
             Self::Timeout => members::moderation_timeout().into(),
             Self::Lift => members::moderation_timeout_lift().into(),
+            Self::ResetNickname => members::moderation_nickname_reset().into(),
             Self::Kick => texts::moderation_kick().into(),
             Self::Ban => texts::moderation_ban().into(),
         }

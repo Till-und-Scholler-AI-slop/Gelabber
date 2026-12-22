@@ -1,7 +1,7 @@
 //! "Datenschutz" (pages/PrivacyArea.tsx): who may send the account message
-//! and friend requests, kept in the account (GEL-320), then the domains
-//! whose links open without the question before another site, on this
-//! device (GEL-161).
+//! and friend requests (GEL-320) and who sees its whole profile card
+//! (GEL-102), kept in the account, then the domains whose links open
+//! without the question before another site, on this device (GEL-161).
 
 use egui::Ui;
 use gelabber_client::{FriendRequestsFrom, PrivacyPatch, SET_PRIVACY};
@@ -25,7 +25,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     trusted(ui);
 }
 
-/// The account's two settings, each saved at once.
+/// The account's settings, each saved at once.
 fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if s.saving
         && let Some(result) = settled(app, SET_PRIVACY)
@@ -33,8 +33,7 @@ fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         s.saving = false;
         s.failed = result.is_err();
     }
-    // Unknown until read, and from a v0.27 server, which keeps neither:
-    // then there is nothing to set (remove in v0.29).
+    // Unknown until read.
     let Some(stored) = app.client.with_state(|st| st.privacy) else {
         return;
     };
@@ -105,6 +104,24 @@ fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui.cursor().min.y,
     );
     ui.add_space(1.0);
+    if let Some(mut friends_only) = stored.card_friends_only
+        && controls::switch_row(
+            ui,
+            "card-friends-only",
+            texts::privacy_card_friends_only(),
+            Some(texts::privacy_card_friends_only_hint()),
+            &mut friends_only,
+            busy,
+        )
+    {
+        save(
+            s,
+            PrivacyPatch {
+                card_friends_only: Some(friends_only),
+                ..PrivacyPatch::default()
+            },
+        );
+    }
     if s.failed {
         ui.add_space(6.0);
         let w = ui.available_width();
@@ -179,13 +196,17 @@ mod tests {
 
     const MESSAGES: &str = "Nachrichtenanfragen von Mitgliedern gemeinsamer Server";
     const FRIENDS: &str = "Freundschaftsanfragen von";
+    const CARD: &str = "Vollständige Profilkarte nur Freunden zeigen";
 
-    /// The switch for message requests, once it is drawn.
-    fn messages(h: &Harness<'_>) -> Option<Toggled> {
-        h.query_all_by_role_and_label(Role::Switch, MESSAGES)
+    fn switch(h: &Harness<'_>, label: &str) -> Option<Toggled> {
+        h.query_all_by_role_and_label(Role::Switch, label)
             .next()?
             .accesskit_node()
             .toggled()
+    }
+
+    fn messages(h: &Harness<'_>) -> Option<Toggled> {
+        switch(h, MESSAGES)
     }
 
     /// The choice the select for friend requests shows, once it is drawn.
@@ -269,30 +290,38 @@ mod tests {
         assert_eq!(messages(&harness), Some(Toggled::True));
     }
 
-    /// GEL-320: the group shows only where the server keeps the settings;
-    /// a v0.27 server answers 404 and the page has only the trusted
-    /// domains (remove in v0.29).
+    /// A v0.28 server does not have the setting (remove in v0.30).
     #[test]
-    fn the_request_settings_show_only_where_the_server_has_them() {
-        for kept in [true, false] {
-            let _config = TempConfig::new("settings-privacy-requests-old");
-            let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-                ("GET", "/privacy") if kept => Some(Reply::json(
-                    json!({"message_requests": true, "friend_requests": "everyone"}),
-                )),
-                _ => workspace(method, path),
-            });
+    fn the_profile_card_shows_to_friends_alone_once_switched() {
+        let _config = TempConfig::new("settings-privacy-card");
+        let mut stored = json!({"message_requests": true, "friend_requests": "everyone"});
+        for has_it in [false, true] {
+            if has_it {
+                stored["card_friends_only"] = json!(false);
+            }
+            let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let api = privacy_api(Arc::new(Mutex::new(stored.clone())), puts.clone());
             let mut harness = launcher(&api, "/settings/privacy");
-            wait_for(&mut harness, "the settings read", |h| {
-                api.saw("GET /privacy")
-                    && h.query_by_label(
-                        "Noch keine. Im Dialog vor einem Link kannst du einer Domain vertrauen.",
-                    )
-                    .is_some()
+            wait_for(&mut harness, "the stored settings", |h| {
+                messages(h).is_some()
             });
             wait_until_idle(&mut harness);
-            assert_eq!(messages(&harness).is_some(), kept, "{kept}");
-            assert_eq!(friends(&harness).is_some(), kept, "{kept}");
+            if !has_it {
+                assert_eq!(switch(&harness, CARD), None);
+                continue;
+            }
+            assert_eq!(switch(&harness, CARD), Some(Toggled::False));
+            click_node(&mut harness, CARD, |h| {
+                h.query_all_by_role_and_label(Role::Switch, CARD)
+                    .next()
+                    .map(id_of)
+            });
+            wait_for(&mut harness, "the save", |h| {
+                switch(h, CARD) == Some(Toggled::True) && !puts.lock().is_empty()
+            });
+            wait_until_idle(&mut harness);
+            assert_eq!(*puts.lock(), [json!({"card_friends_only": true})]);
+            assert_eq!(switch(&harness, CARD), Some(Toggled::True));
         }
     }
 

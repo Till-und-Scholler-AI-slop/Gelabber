@@ -107,6 +107,9 @@ const dm = (id: string, name: string, avatar: string | null) =>
     peer: { id: `peer-${id}`, name, avatar_url: avatar },
   }) satisfies DirectMessage;
 
+const SILAS =
+  "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
 describe("the rail's unread direct messages", () => {
   it("are not there without any", () => {
     expect(renderToStaticMarkup(<UnreadDms dms={[]} />)).toBe("");
@@ -116,7 +119,7 @@ describe("the rail's unread direct messages", () => {
     const html = renderToStaticMarkup(
       <UnreadDms
         dms={[
-          { dm: dm("d1", "Silas", "https://img.example/silas.png"), count: 2 },
+          { dm: dm("d1", "Silas", SILAS), count: 2 },
           { dm: dm("d2", "Graf Scholler", null), count: 1 },
         ]}
       />,
@@ -134,7 +137,7 @@ describe("the rail's unread direct messages", () => {
     );
     // No browser tooltip beside the rail's own.
     expect(html).not.toContain("title=");
-    expect(html).toContain('src="https://img.example/silas.png"');
+    expect(html).toContain(`src="${SILAS}"`);
     // A picture-less person shows their initials.
     expect(html).toContain(">GS</span>");
     expect(html).toContain('data-badge="d2"');

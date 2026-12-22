@@ -12,6 +12,7 @@ import {
 } from "../api/wire.ts";
 import type {
   AccountAgeDays,
+  ServerProfile,
   AuditFilter,
   AuditPage,
   Ban,
@@ -66,7 +67,7 @@ export const updateServer = (id: string, patch: UpdateServerInput) =>
     wholeServer,
   );
 
-/** A square image prepared by `prepareAvatar`; needs `manage_server`. */
+/** A square image rendered at `SERVER_ICON_TARGET`; needs `manage_server`. */
 export const uploadServerIcon = (id: string, image: Blob) =>
   api<unknown>(`/servers/${id}/icon`, { method: "PUT", body: image }).then(
     wholeServer,
@@ -248,6 +249,45 @@ export const timeoutMember = (
 /** Ends the member's timeout now; also fine when none runs. */
 export const liftTimeout = (serverId: string, memberId: string) =>
   api<null>(`/servers/${serverId}/members/${memberId}/timeout`, {
+    method: "DELETE",
+  });
+
+/** The texts of the caller's server profile; a field left out stays. */
+export type ServerProfileTexts = Partial<
+  Record<"nickname" | "bio" | "pronouns", string>
+>;
+
+/** Sets texts of the caller's profile in the server (GEL-91, GEL-94),
+ * trimmed; empty shows the account's again. Answers the profile saved. */
+export const setServerProfileTexts = (
+  serverId: string,
+  texts: ServerProfileTexts,
+) =>
+  api<ServerProfile>(`/servers/${serverId}/members/me`, {
+    method: "PATCH",
+    body: Object.fromEntries(
+      Object.entries(texts).map(([field, text]) => [
+        field,
+        text.trim() || null,
+      ]),
+    ),
+  });
+
+/** Uploads a picture of the caller's profile in the server (GEL-94), or
+ * with `null` shows the account's again. Answers the profile saved. */
+export const setServerPicture = (
+  serverId: string,
+  part: "avatar" | "banner",
+  image: Blob | null,
+) =>
+  api<ServerProfile>(
+    `/servers/${serverId}/members/me/${part}`,
+    image ? { method: "PUT", body: image } : { method: "DELETE" },
+  );
+
+/** A moderator clears someone else's nickname in the server (GEL-91). */
+export const resetNickname = (serverId: string, memberId: string) =>
+  api<null>(`/servers/${serverId}/members/${memberId}/nickname`, {
     method: "DELETE",
   });
 

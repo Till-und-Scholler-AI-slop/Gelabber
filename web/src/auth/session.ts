@@ -1054,7 +1054,25 @@ export async function updateProfile(patch: ProfilePatch): Promise<User> {
 }
 
 /**
- * Uploads an image prepared by `prepareAvatar`; the profile then points at
+ * Reads the account again after a reconnect: a change made on another
+ * device meanwhile sent this tab nothing (GEL-111). Dropped when the
+ * account changed here in the meantime; a failure leaves it as it is.
+ */
+export async function rereadAccount(): Promise<void> {
+  const before = useSession.getState().user;
+  const stamp = takeStamp();
+  if (!before) return;
+  try {
+    const user = whole(await api<unknown>("/me"), isUser, "account");
+    if (stampHolds(stamp) && useSession.getState().user === before)
+      useSession.setState({ user });
+  } catch {
+    // Offline again: the next connection reads it.
+  }
+}
+
+/**
+ * Uploads an image rendered by `renderCrop` at `AVATAR_TARGET`; the profile then points at
  * it (#208). Not optimistic: the new URL only exists once the server
  * stored the file.
  */
@@ -1062,12 +1080,20 @@ export async function uploadAvatar(image: Blob): Promise<User> {
   return uploadProfileImage("/me/avatar", image);
 }
 
-/** Uploads a banner prepared by `prepareBanner`; same rules as the avatar. */
+/** Uploads a banner rendered at `BANNER_TARGET`; same rules as the avatar. */
 export async function uploadBanner(image: Blob): Promise<User> {
   return uploadProfileImage("/me/banner", image);
 }
 
-async function uploadProfileImage(path: string, image: Blob): Promise<User> {
+/**
+ * Makes an earlier uploaded picture (`GET /api/me/avatars`) the current one
+ * again (GEL-332); the replaced upload takes its place in that list.
+ */
+export async function chooseRecentAvatar(file: string): Promise<User> {
+  return uploadProfileImage(`/me/avatar/${encodeURIComponent(file)}`);
+}
+
+async function uploadProfileImage(path: string, image?: Blob): Promise<User> {
   const stamp = takeStamp();
   const user = await api<unknown>(path, { method: "PUT", body: image }).then(
     (value) => whole(value, isUser, "account"),

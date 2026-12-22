@@ -9,7 +9,7 @@ import type { Member } from "../servers/types.ts";
 import { TYPING_BAR_PX, formatTyping } from "../ws/live.ts";
 import { TypingDots } from "./TypingDots.tsx";
 import { useTypists } from "./useTypists.ts";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 export function TypingBar({
   channelId,
@@ -20,11 +20,14 @@ export function TypingBar({
 }) {
   const t = useT(chat);
   const { ids, style } = useTypists(channelId);
-  // The viewer's nickname for someone, if any (GEL-313).
-  const shown = useDisplayName();
+  // As the viewer sees them here (GEL-313, GEL-91).
+  const shown = useShownPerson();
   const names = useMemo(() => {
     const lookup = new Map(
-      members.map((m) => [m.user_id, shown({ id: m.user_id, name: m.name })]),
+      members.map((m) => [
+        m.user_id,
+        shown({ id: m.user_id, name: m.name }).name,
+      ]),
     );
     return ids.map((id) => lookup.get(id) ?? t("typing.someone"));
   }, [ids, members, t, shown]);

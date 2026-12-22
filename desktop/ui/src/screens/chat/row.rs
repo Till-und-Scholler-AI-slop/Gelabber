@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll, RoleColor};
+use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -24,12 +24,13 @@ use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
 use super::{system, time};
 use crate::icons::{self, Icon};
-use crate::images::{ImageState, Images, cover_uv};
+use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
+use crate::server_tag::{self as chip, Chip};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, ButtonVariant};
+use crate::widgets::{AvatarFrame, Button, ButtonVariant, framed};
 
 /// A row's inline padding; the chat of a voice channel beside its stage
 /// has [`PAD_X_COLUMN`] (`.voice-chat-column.is-column .lr-message-row`).
@@ -215,14 +216,20 @@ pub struct RowCx<'a> {
     pub pad_x: f32,
     /// The cards of the invite links of this instance in the text.
     pub invites: Vec<super::invite_card::Card>,
-    /// The colour of the author's highest role, in a server channel
-    /// (GEL-321); `None` in a DM or without roles.
-    pub author_role: Option<RoleColor>,
+    /// How the author's name is drawn (GEL-82); `None`: plain.
+    pub author_style: Option<&'a gelabber_client::NameStyle>,
+    /// The frame around the author's avatar (GEL-335).
+    pub author_frame: Option<AvatarFrame>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
-    /// The author as the reader calls them: their nickname (GEL-313);
-    /// `None`: the account's name.
-    pub author_name: Option<&'a str>,
+    /// The author as the reader sees them
+    /// ([`gelabber_client::State::shown`]): the reader's nickname for them
+    /// (GEL-313), in a server their nickname there (GEL-91); `None`: the
+    /// account's name and picture.
+    pub author: Option<gelabber_client::Shown<'a>>,
+    /// The quoted message's author as the reader sees them, as
+    /// [`Self::author`]; `None`: the account's name.
+    pub reply_author: Option<&'a str>,
 }
 
 impl RowCx<'_> {
@@ -230,10 +237,16 @@ impl RowCx<'_> {
         self.send.is_some()
     }
 
-    /// The author's name as the reader sees it ([`Self::author_name`]).
+    /// The author's name as the reader sees it ([`Self::author`]).
     pub fn author_shown(&self) -> &str {
-        self.author_name
-            .unwrap_or_else(|| self.msg.author.shown_name())
+        self.author
+            .map_or_else(|| self.msg.author.shown_name(), |a| a.name)
+    }
+
+    /// The author's picture as the reader sees it ([`Self::author`]).
+    fn author_avatar(&self) -> Option<&str> {
+        self.author
+            .map_or(self.msg.author.avatar_url.as_deref(), |a| a.avatar_url)
     }
 
     fn name_of(&self, user: Uuid) -> Option<String> {
@@ -269,6 +282,9 @@ pub enum RowAction {
         anchor: Rect,
         menu: bool,
     },
+    /// The server tag after the author's name (GEL-98): its server's
+    /// listing.
+    ServerTag(Uuid),
     /// A moderator's menu of one emoji's reactions, under its chip
     /// (GEL-149).
     Reactions(Uuid, String, Rect),
@@ -301,8 +317,9 @@ pub enum RowAction {
 
 struct Head {
     name: Block,
-    /// The role's dot after a name the theme cannot colour (GEL-321).
-    dot: Option<RoleColor>,
+    /// The author's style: the role's dot and icon after the name.
+    styled: crate::name::Name,
+    tag: Option<Chip>,
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
@@ -520,7 +537,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 let author = r
                     .author
                     .as_ref()
-                    .map(|a| a.shown_name().to_owned())
+                    .map(|a| cx.reply_author.unwrap_or(a.shown_name()).to_owned())
                     .unwrap_or_default();
                 let excerpt = r.excerpt.as_deref();
                 let question = excerpt.filter(|_| r.has_poll).map(polls::summary);
@@ -563,12 +580,15 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             ForwardLine::layout(ui, forward, cx.now, column)
         });
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
-        // The author's role colour where the theme reads it, else the
-        // text colour and the role's dot (GEL-321).
-        let role_name = cx.author_role.and_then(|r| theme.role_name(r));
+        let styled =
+            crate::name::Name::new(ui, cx.author_style.unwrap_or(&Default::default()), NAME);
         out.head = Some(Head {
-            name: Block::single(ui, cx.author_shown(), NAME, role_name.unwrap_or(c.text)),
-            dot: cx.author_role.filter(|_| role_name.is_none()),
+            name: styled.single(ui, cx.author_shown(), c.text),
+            styled,
+            tag: cx
+                .author_style
+                .and_then(|style| style.tag.as_ref())
+                .map(|tag| Chip::new(ui, tag, chip::LINE)),
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
@@ -723,6 +743,7 @@ pub fn paint_avatar(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     font: f32,
@@ -732,10 +753,7 @@ pub fn paint_avatar(
     let painter = ui.painter();
     let texture = url
         .filter(|u| !u.is_empty())
-        .and_then(|u| match images.get(ui.ctx(), u) {
-            ImageState::Ready(t) => Some(t),
-            _ => None,
-        });
+        .and_then(|u| crate::widgets::avatar::texture(ui, images, rect, u, false));
     if let Some(texture) = texture {
         painter.add(
             egui::epaint::RectShape::filled(
@@ -752,7 +770,7 @@ pub fn paint_avatar(
         painter.circle_filled(
             rect.center(),
             rect.width() / 2.0,
-            theme.tile(person_tone(name)),
+            theme.tile(person_tone(id, name)),
         );
         let style = TextStyle::new(font, 600.0, 1.5);
         let block = Block::single(ui, &initials(name), style, theme.c.text);
@@ -1189,14 +1207,19 @@ pub fn paint(
         rect.top() + 1.0
     };
     if let Some(head) = &layout.head {
-        paint_avatar(
-            ui,
-            cx.images,
-            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR)),
-            msg.author.shown_name(),
-            msg.author.avatar_url.as_deref(),
-            12.0,
-        );
+        let avatar =
+            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR));
+        framed(ui, avatar, cx.author_frame, theme.c.bg, || {
+            paint_avatar(
+                ui,
+                cx.images,
+                avatar,
+                Some(msg.author.id),
+                msg.author.shown_name(),
+                cx.author_avatar(),
+                12.0,
+            );
+        });
         let mut y = top;
         if let Some(reply) = &head.reply {
             let line = Rect::from_min_size(pos2(x, y), vec2(column, 20.0));
@@ -1258,12 +1281,21 @@ pub fn paint(
             let name = Rect::from_min_size(pos2(x, y), head.name.size());
             actions.extend(author_links(ui, cx, id, avatar, name));
         }
-        let mut tx = x + head.name.width() + 8.0;
-        if let Some(color) = head.dot {
-            // `.role-name__dot`: 6px after the name, 8px, then the row's gap.
-            let center = pos2(x + head.name.width() + 6.0 + 4.0, y + NAME.line_px() / 2.0);
-            crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
-            tx += 6.0 + 8.0;
+        let name_end = x + head.name.width();
+        let mid = y + NAME.line_px() / 2.0;
+        let marks = head.styled.paint_marks(ui, id, name_end, mid);
+        let mut tx = name_end + marks + 8.0;
+        if let Some(tag) = &head.tag {
+            // No control of the message: the keyboard reaches the tag on
+            // the profile card.
+            let sense = Sense::CLICK;
+            if tag
+                .show(ui, id.with("server-tag"), pos2(tx, mid), sense)
+                .clicked()
+            {
+                actions.push(RowAction::ServerTag(tag.server()));
+            }
+            tx += tag.width() + 8.0;
         }
         match (&head.status, &cx.send) {
             (Some(status), Some(SendState::Sending { visible, .. })) => {
@@ -1990,9 +2022,11 @@ mod tests {
             shift: false,
             pad_x: PAD_X,
             invites: Vec::new(),
-            author_role: None,
+            author_style: None,
+            author_frame: None,
             saved: false,
-            author_name: None,
+            author: None,
+            reply_author: None,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -2081,9 +2115,11 @@ mod tests {
                 shift: false,
                 pad_x: PAD_X,
                 invites: Vec::new(),
-                author_role: None,
+                author_style: None,
+                author_frame: None,
                 saved: false,
-                author_name: None,
+                author: None,
+                reply_author: None,
             }
         }
     }
@@ -2353,9 +2389,11 @@ mod tests {
                     shift: false,
                     pad_x: PAD_X,
                     invites: Vec::new(),
-                    author_role: None,
+                    author_style: None,
+                    author_frame: None,
                     saved: false,
-                    author_name: None,
+                    author: None,
+                    reply_author: None,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -2474,9 +2512,11 @@ mod tests {
                         star: None,
                         uploads: None,
                         actions: true,
-                        author_role: None,
+                        author_style: None,
+                        author_frame: None,
                         saved: false,
-                        author_name: None,
+                        author: None,
+                        reply_author: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -2823,9 +2863,11 @@ mod tests {
                     star: None,
                     uploads: None,
                     actions: true,
-                    author_role: None,
+                    author_style: None,
+                    author_frame: None,
                     saved: false,
-                    author_name: None,
+                    author: None,
+                    reply_author: None,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -3153,9 +3195,11 @@ mod tests {
                         shift: false,
                         pad_x: PAD_X,
                         invites: Vec::new(),
-                        author_role: None,
+                        author_style: None,
+                        author_frame: None,
                         saved: false,
-                        author_name: None,
+                        author: None,
+                        reply_author: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

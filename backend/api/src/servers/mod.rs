@@ -20,6 +20,7 @@ pub mod icon;
 pub mod invite;
 pub mod joins;
 pub mod live_preview;
+pub mod member_profile;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
@@ -36,7 +37,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -74,6 +75,7 @@ pub fn router() -> Router<AppState> {
         .merge(invite::router())
         .merge(joins::router())
         .merge(live_preview::router())
+        .merge(member_profile::router())
         .merge(moderation::router())
         .merge(ring::router())
         .merge(roles::router())
@@ -196,6 +198,11 @@ pub struct MemberRow {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub profile: ProfileSummary,
+    /// The name and the picture the member chose for this server (GEL-91,
+    /// GEL-94).
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub shown: member_profile::Shown,
     pub joined_at: DateTime<Utc>,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
@@ -350,7 +357,7 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state.db, Membership::base(server, user.id)).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
 }
 
@@ -360,42 +367,46 @@ async fn get_server(
     Id(server_id): Id,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state.db, member).await?))
+    Ok(Json(load_detail(&state, member).await?))
 }
 
-async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, ApiError> {
+async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
+    let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji, blockers) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
-        list_members(db, server_id),
+        list_members(state, server_id, member.user_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
-        crate::blocks::blockers_of(db, member.user_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
-        .map(|mut user| {
-            let id = user.profile.user_id;
-            if !moderates && id != member.user_id {
-                user.timeout_until = None;
-            }
-            // Listed all the same, with the card of someone blocked (GEL-316).
-            if blockers.contains(&id) {
-                user.profile = user.profile.reduced();
-            }
-            Member {
-                role: if id == owner_id {
-                    Role::Owner
-                } else {
-                    Role::Member
-                },
-                user,
-            }
-        })
+        .map(
+            |ListedMember {
+                 row: mut user,
+                 card_whole,
+             }| {
+                let id = user.profile.user_id;
+                if !moderates && id != member.user_id {
+                    user.timeout_until = None;
+                }
+                if !card_whole {
+                    user.profile = user.profile.reduced();
+                }
+                Member {
+                    role: if id == owner_id {
+                        Role::Owner
+                    } else {
+                        Role::Member
+                    },
+                    user,
+                }
+            },
+        )
         .collect();
     Ok(ServerDetail {
         server: member.into(),
@@ -432,12 +443,19 @@ fn visible_to(
     (categories, channels)
 }
 
-/// The member list's columns, for every member of server `$1`.
+/// SQL: the [`MemberRow`]s of server `$1`, with `$2` as
+/// `AppState::directory`.
 macro_rules! member_rows {
     () => {
-        "SELECT m.user_id, u.name, u.username, u.avatar_url, m.joined_at, u.status_text, \
-             u.accent_color, \
-             u.avatar_decoration, \
+        member_rows!("")
+    };
+    ($($more:expr),+) => {
+        concat!(
+            "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, \
+                 m.avatar_url AS server_avatar_url, m.joined_at, ",
+            $crate::status_columns!(),
+            ", u.accent_color, \
+             u.avatar_decoration, u.name_font, u.name_color, \
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \
@@ -445,19 +463,37 @@ macro_rules! member_rows {
              (SELECT t.until FROM server_timeouts t \
                WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
                  AND t.until > now()) AS timeout_until, \
-             u.deactivated_at IS NOT NULL AS deactivated \
-         FROM server_members m JOIN users u ON u.id = m.user_id \
+             u.deactivated_at IS NOT NULL AS deactivated, ",
+            $crate::worn_tag!("$2"),
+            " AS tag",
+            $($more,)+
+            " FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
+        )
     };
 }
 
-async fn list_members(db: &PgPool, server_id: Uuid) -> Result<Vec<MemberRow>, ApiError> {
-    Ok(
-        sqlx::query_as::<_, MemberRow>(concat!(member_rows!(), " ORDER BY m.joined_at, m.user_id"))
-            .bind(server_id)
-            .fetch_all(db)
-            .await?,
-    )
+#[derive(FromRow)]
+struct ListedMember {
+    #[sqlx(flatten)]
+    row: MemberRow,
+    card_whole: bool,
+}
+
+async fn list_members(
+    state: &AppState,
+    server_id: Uuid,
+    viewer: Uuid,
+) -> Result<Vec<ListedMember>, ApiError> {
+    Ok(sqlx::query_as::<_, ListedMember>(concat!(
+        member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
+        " ORDER BY m.joined_at, m.user_id"
+    ))
+    .bind(server_id)
+    .bind(state.directory)
+    .bind(viewer)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 /// After the commit of a join (invite, open listing, accepted request):
@@ -481,8 +517,9 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
             return;
         }
     };
-    let row = sqlx::query_as::<_, MemberRow>(concat!(member_rows!(), " AND m.user_id = $2"))
+    let row = sqlx::query_as::<_, MemberRow>(concat!(member_rows!(), " AND m.user_id = $3"))
         .bind(server_id)
+        .bind(state.directory)
         .bind(user_id)
         .fetch_optional(&mut *tx)
         .await;
@@ -971,6 +1008,8 @@ async fn account_usable(tx: &mut sqlx::PgConnection, user_id: Uuid) -> Result<Us
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use sqlx::PgPool;
 
     use super::*;
     use crate::gateway::Topic;

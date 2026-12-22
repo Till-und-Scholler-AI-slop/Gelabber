@@ -8,14 +8,6 @@ use crate::Client;
 use crate::models::Conversation;
 
 impl Client {
-    /// Whether the server knows groups; a v0.27 server does not, and
-    /// "Neue Nachricht" picks one person then (remove in v0.29).
-    pub fn knows_groups(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_none_or(|v| crate::version::at_least(&v, 0, 28))
-    }
-
     /// "Gruppe erstellen" with 2 to 9 friends; `name` empty is none. The
     /// group goes into the list and [`crate::State::created_group`] names
     /// it. Op key `group_create`, whose failure the dialog shows.

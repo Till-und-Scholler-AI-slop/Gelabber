@@ -254,12 +254,15 @@ export function DiscoverRow({
   languages,
   onRequest,
   onReport,
+  onLeave,
 }: {
   listing: Listing;
   languages: readonly DirectoryLanguage[];
   onRequest: (listing: Listing) => void;
   /** Opens "Server melden"; without it the row has no "…" menu. */
   onReport?: (listing: Listing) => void;
+  /** The button led to the server: a dialog showing the row closes. */
+  onLeave?: () => void;
 }) {
   const t = useT(discovery);
   const nameId = useId();
@@ -293,6 +296,7 @@ export function DiscoverRow({
         listing={listing}
         describedBy={nameId}
         onRequest={() => onRequest(listing)}
+        onLeave={onLeave}
       />
       {onReport ? (
         <ListingMenu listing={listing} onReport={() => onReport(listing)} />
@@ -357,11 +361,13 @@ function ListingButton({
   listing,
   describedBy,
   onRequest,
+  onLeave,
 }: {
   listing: Listing;
   /** The row's name, so "Beitreten" says which server. */
   describedBy: string;
   onRequest: () => void;
+  onLeave: (() => void) | undefined;
 }) {
   const t = useT(discovery);
   const navigate = useNavigate();
@@ -374,6 +380,7 @@ function ListingButton({
           params={{ serverId: listing.server_id }}
           aria-describedby={describedBy}
           className={buttonClass({ className: "discover-action" })}
+          onClick={onLeave}
         >
           {t("actions.open")}
         </Link>
@@ -388,11 +395,13 @@ function ListingButton({
           pendingLabel={t("actions.joining")}
           onClick={() =>
             join.mutate(listing.server_id, {
-              onSuccess: (server) =>
+              onSuccess: (server) => {
+                onLeave?.();
                 void navigate({
                   to: "/s/$serverId",
                   params: { serverId: server.id },
-                }),
+                });
+              },
               onError: (error) => notifyError(error),
             })
           }

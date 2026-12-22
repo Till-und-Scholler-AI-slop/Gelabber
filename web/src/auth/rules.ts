@@ -9,6 +9,7 @@ import type {
   FieldCode,
   FieldErrors,
 } from "../api/client.ts";
+import { isUploadedAvatar } from "./avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -19,12 +20,22 @@ import {
   formatWholeBytes,
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
+import type { PaletteColor } from "../servers/types.ts";
+import {
+  openStatusDraft,
+  statusDraftOf,
+  statusPatch,
+  type StatusDraft,
+} from "../profile/status.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
 import type {
   AvatarDecoration,
+  CardFrame,
+  NameFont,
   ProfileCard,
+  ProfileEffect,
   ProfilePatch,
   User,
 } from "./types.ts";
@@ -34,7 +45,7 @@ export const PASSWORD_MAX = 128;
 export const NAME_MAX = 64;
 export const EMAIL_MAX = 254;
 export const AVATAR_URL_MAX = 2048;
-export const BIO_MAX = 190;
+export const BIO_MAX = 300;
 export const PRONOUNS_MAX = 40;
 export const STATUS_TEXT_MAX = 80;
 export const AVATAR_DECORATIONS = ["ring", "glow", "rainbow", "stars"] as const;
@@ -104,12 +115,6 @@ export function validateName(raw: string): FieldCode | null {
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const UPLOADED_AVATAR = new RegExp(`^/api/avatars/${UUID}/${UUID}$`, "i");
-
-/** An avatar the API stores itself (`PUT /api/me/avatar`), not a link. */
-export function isUploadedAvatar(url: string | null | undefined): boolean {
-  return url != null && UPLOADED_AVATAR.test(url.trim());
-}
 
 /**
  * The avatar link field once an immediate removal succeeded: the removed
@@ -136,9 +141,13 @@ export function validateAvatarUrl(raw: string): FieldCode | null {
   return null;
 }
 
-const UPLOADED_BANNER = new RegExp(`^/api/banners/${UUID}/${UUID}$`, "i");
+const UPLOADED_BANNER = new RegExp(
+  `^/api/(?:banners|server-banners/${UUID})/${UUID}/${UUID}$`,
+  "i",
+);
 
-/** A banner the API stores itself (`PUT /api/me/banner`). */
+/** A banner the API stores itself: the account's (`PUT /api/me/banner`), or
+ * a member's in one server (GEL-94). */
 export function isUploadedBanner(url: string | null | undefined): boolean {
   return url != null && UPLOADED_BANNER.test(url.trim());
 }
@@ -196,37 +205,60 @@ export function safeColor(value: string | null | undefined): string | null {
   return value != null && /^#[0-9a-f]{6}$/i.test(value) ? value : null;
 }
 
-/** The editable card fields as form strings ("" = unset). */
+/** The editable card fields as form strings ("" = unset), and the status,
+ * whose text, emoji and end are saved together (GEL-111). */
 export type CardForm = {
   bio: string;
   pronouns: string;
-  status_text: string;
+  status: StatusDraft;
   accent_color: string;
   banner_color: string;
   avatar_decoration: AvatarDecoration | "";
+  profile_effect: ProfileEffect | "";
+  card_frame: CardFrame | "";
+  card_tinted: boolean;
+  name_font: NameFont | "";
+  name_color: PaletteColor | "";
 };
+
+/** A saved card; your own has the status's end. */
+type SavedCard = ProfileCard & { status_until?: string | null };
 
 const CARD_FIELDS = [
   "bio",
   "pronouns",
-  "status_text",
   "accent_color",
   "banner_color",
   "avatar_decoration",
+  "profile_effect",
+  "card_frame",
+  "name_font",
+  "name_color",
 ] as const;
 
-export function cardFormOf(card: ProfileCard): CardForm {
+/** The card's fields a check can refuse, by the API's names. */
+type CardField = (typeof CARD_FIELDS)[number] | "status_text";
+
+export function cardFormOf(card: SavedCard, now = new Date()): CardForm {
   return {
     bio: card.bio ?? "",
     pronouns: card.pronouns ?? "",
-    status_text: card.status_text ?? "",
+    status: statusDraftOf(card, now),
     accent_color: card.accent_color ?? "",
     banner_color: card.banner_color ?? "",
     avatar_decoration: card.avatar_decoration ?? "",
+    profile_effect: card.profile_effect ?? "",
+    card_frame: card.card_frame ?? "",
+    card_tinted: card.card_tinted ?? false,
+    name_font: card.name_font ?? "",
+    name_color: card.name_color ?? "",
   };
 }
 
-function normalisedCardValue(field: keyof CardForm, raw: string): string {
+function normalisedCardValue(
+  field: (typeof CARD_FIELDS)[number],
+  raw: string,
+): string {
   const value = raw.replace(/\r\n/g, "\n").trim();
   return field === "accent_color" || field === "banner_color"
     ? value.toLowerCase()
@@ -235,20 +267,22 @@ function normalisedCardValue(field: keyof CardForm, raw: string): string {
 
 /**
  * The card fields that differ from the saved profile, as the API stores
- * them. Unchanged fields stay out of the PATCH, so a form loaded earlier
- * does not undo a change made since in another tab.
+ * them. Unchanged fields stay out of the PATCH.
  */
 export function profileCardPatch(
   form: CardForm,
-  saved: ProfileCard,
+  saved: SavedCard,
+  now = new Date(),
 ): ProfilePatch {
-  const patch: ProfilePatch = {};
+  const patch: ProfilePatch = statusPatch(form.status, saved, now);
   for (const field of CARD_FIELDS) {
     const value = normalisedCardValue(field, form[field]);
     if (value !== (saved[field] ?? "")) {
       Object.assign(patch, { [field]: value });
     }
   }
+  if (form.card_tinted !== (saved.card_tinted ?? false))
+    patch.card_tinted = form.card_tinted;
   return patch;
 }
 
@@ -262,22 +296,71 @@ export type ProfileFields = CardForm & {
   avatar_url: string;
 };
 
-export function profileFieldsOf(user: User): ProfileFields {
+export function profileFieldsOf(user: User, now = new Date()): ProfileFields {
   return {
-    ...cardFormOf(user),
+    ...cardFormOf(user, now),
     name: user.name,
     username: user.username,
     avatar_url: user.avatar_url ?? "",
   };
 }
 
+/** The fields edited on the profile page since it opened or last saved. */
+export type ProfileEdits = Partial<ProfileFields>;
+
+/** `edits` with nothing edited in `field`. */
+export function withoutProfileEdit(
+  edits: ProfileEdits,
+  field: keyof ProfileFields,
+): ProfileEdits {
+  const others = { ...edits };
+  delete others[field];
+  return others;
+}
+
+/** `edits` with `value` in `field`; one put back to what is saved is no
+ * edit any more. */
+export function withProfileEdit<K extends keyof ProfileFields>(
+  edits: ProfileEdits,
+  field: K,
+  value: ProfileFields[K],
+  saved: User,
+  now = new Date(),
+): ProfileEdits {
+  const unchanged =
+    JSON.stringify(value) ===
+    JSON.stringify(profileFieldsOf(saved, now)[field]);
+  return unchanged
+    ? withoutProfileEdit(edits, field)
+    : { ...edits, [field]: value };
+}
+
 /**
- * The fields of the profile page that differ from the saved profile.
- * Unchanged fields stay out, so a form loaded earlier does not undo a
- * change made since in another tab (#218 review), an upload included.
+ * The profile page's fields: the edits over the saved profile as it is
+ * now. A field nobody edited follows a change made elsewhere, or the end
+ * of the status, instead of undoing it with the next save (#218 review,
+ * GEL-111).
  */
-export function profilePatch(form: ProfileFields, saved: User): ProfilePatch {
-  const patch = profileCardPatch(form, saved);
+export function editedProfileFields(
+  saved: User,
+  edits: ProfileEdits,
+  now = new Date(),
+): ProfileFields {
+  return {
+    ...profileFieldsOf(saved, now),
+    ...edits,
+    status: openStatusDraft(edits.status, saved, now),
+  };
+}
+
+/** The fields of the profile page that differ from the saved profile, an
+ * upload included. Unchanged fields stay out. */
+export function profilePatch(
+  form: ProfileFields,
+  saved: User,
+  now = new Date(),
+): ProfilePatch {
+  const patch = profileCardPatch(form, saved, now);
   const name = form.name.trim();
   if (name !== saved.name) patch.name = name;
   const username = normaliseUsername(form.username);
@@ -290,9 +373,10 @@ export function profilePatch(form: ProfileFields, saved: User): ProfilePatch {
 /** Field codes for the profile page; empty when everything is acceptable. */
 export function validateProfileFields(
   form: ProfileFields,
-): Partial<Record<keyof ProfileFields, FieldCode>> {
-  const codes: Partial<Record<keyof ProfileFields, FieldCode>> =
-    validateCardForm(form);
+): Partial<Record<CardField | "name" | "username" | "avatar_url", FieldCode>> {
+  const codes: Partial<
+    Record<CardField | "name" | "username" | "avatar_url", FieldCode>
+  > = validateCardForm(form);
   const name = validateName(form.name);
   if (name) codes.name = name;
   const username = validateUsername(form.username);
@@ -302,25 +386,21 @@ export function validateProfileFields(
   return codes;
 }
 
-/** Field codes for the card form; empty when everything is acceptable. */
+/** Field codes for the card form; empty when everything is acceptable. What
+ * is picked from a list is not checked: the form offers only what the server
+ * takes, and a value of a newer server stays as it is. */
 export function validateCardForm(
   form: CardForm,
-): Partial<Record<keyof CardForm, FieldCode>> {
-  const codes: Partial<Record<keyof CardForm, FieldCode>> = {};
-  const checks: [keyof CardForm, FieldCode | null][] = [
+): Partial<Record<CardField, FieldCode>> {
+  const codes: Partial<Record<CardField, FieldCode>> = {};
+  const checks: [CardField, FieldCode | null][] = [
     ["bio", validateBio(form.bio)],
     ["pronouns", validatePronouns(form.pronouns)],
-    ["status_text", validateStatusText(form.status_text)],
+    ["status_text", validateStatusText(form.status.text)],
     ["accent_color", validateColor(form.accent_color)],
     ["banner_color", validateColor(form.banner_color)],
   ];
   for (const [field, code] of checks) if (code) codes[field] = code;
-  if (
-    form.avatar_decoration !== "" &&
-    !AVATAR_DECORATIONS.includes(form.avatar_decoration)
-  ) {
-    codes.avatar_decoration = "invalid";
-  }
   return codes;
 }
 
@@ -334,10 +414,17 @@ type FieldName =
   | "bio"
   | "pronouns"
   | "status_text"
+  | "status_emoji"
+  | "status_until"
   | "accent_color"
   | "banner_color"
   | "banner_url"
   | "avatar_decoration"
+  | "profile_effect"
+  | "card_frame"
+  | "card_tinted"
+  | "name_font"
+  | "name_color"
   | "kind"
   | "category_id"
   | "member_permissions"
@@ -350,6 +437,8 @@ type FieldName =
   | "reason"
   | "description"
   | "language"
+  | "tag"
+  | "tag_emoji"
   | "note"
   | "expires_in_days"
   | "filename"
@@ -363,6 +452,8 @@ type FieldName =
   | "q"
   | "token"
   | "color"
+  | "color2"
+  | "icon"
   | "permissions"
   | "roles"
   | "role_ids"
@@ -382,10 +473,17 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   bio: "fieldLabel.bio",
   pronouns: "fieldLabel.pronouns",
   status_text: "fieldLabel.statusText",
+  status_emoji: "fieldLabel.statusEmoji",
+  status_until: "fieldLabel.statusUntil",
   accent_color: "fieldLabel.accentColor",
   banner_color: "fieldLabel.bannerColor",
   banner_url: "fieldLabel.bannerUrl",
   avatar_decoration: "fieldLabel.avatarDecoration",
+  profile_effect: "fieldLabel.profileEffect",
+  card_frame: "fieldLabel.cardFrame",
+  card_tinted: "fieldLabel.cardTinted",
+  name_font: "fieldLabel.nameFont",
+  name_color: "fieldLabel.nameColor",
   kind: "fieldLabel.kind",
   category_id: "fieldLabel.categoryId",
   member_permissions: "fieldLabel.memberPermissions",
@@ -398,6 +496,8 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   details: "fieldLabel.details",
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
+  tag: "fieldLabel.tag",
+  tag_emoji: "fieldLabel.tagEmoji",
   language: "fieldLabel.language",
   note: "fieldLabel.note",
   expires_in_days: "fieldLabel.expiresInDays",
@@ -412,6 +512,8 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   q: "fieldLabel.q",
   token: "fieldLabel.token",
   color: "fieldLabel.color",
+  color2: "fieldLabel.color2",
+  icon: "fieldLabel.icon",
   permissions: "fieldLabel.memberPermissions",
   roles: "fieldLabel.roles",
   role_ids: "fieldLabel.roleIds",
@@ -610,6 +712,10 @@ export function fieldMessage(
           return translate(auth, "fieldError.wordInvalid");
         case "until":
           return translate(auth, "fieldError.untilInvalid");
+        case "status_emoji":
+          return translate(auth, "fieldError.statusEmojiInvalid");
+        case "status_until":
+          return translate(auth, "fieldError.statusUntilInvalid");
         default:
           return labelled(field, "fieldError.invalid");
       }

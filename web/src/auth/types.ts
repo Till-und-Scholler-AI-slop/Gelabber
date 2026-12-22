@@ -1,6 +1,31 @@
+import type { FriendPerson } from "../friends/types.ts";
 import type { Locale } from "../i18n/locale.ts";
+import type { ServerTag } from "../people/serverTag.ts";
+import type { PaletteColor, ServerProfile } from "../servers/types.ts";
 
 export type AvatarDecoration = "ring" | "glow" | "rainbow" | "stars";
+
+/** What the card draws once behind its text when it opens (GEL-335). */
+export type ProfileEffect = "shimmer" | "stars" | "confetti";
+
+/** The card's own frame (GEL-335). */
+export type CardFrame = "line" | "double" | "gradient";
+
+/** How a person's name is set (GEL-82): Inter italic, weight 800 or 300.
+ * None keeps the place's own face. */
+export type NameFont = "italic" | "bold" | "light";
+
+/** A person's own name style (GEL-82, GEL-98). Absent from a v0.28 server: none
+ * (remove in v0.30). */
+export type PersonNameStyle = {
+  name_font?: NameFont | null;
+  /** Drawn where no role colours the name: outside servers, and on a
+   * server where none of their roles has a colour. */
+  name_color?: PaletteColor | null;
+  /** The server tag they wear. The session's own account has none:
+   * `useOwnServerTag`. */
+  tag?: ServerTag | null;
+};
 
 /**
  * Optional profile card fields (`ProfileCard` in `backend/api/src/auth/user.rs`).
@@ -10,6 +35,8 @@ export type ProfileCard = {
   bio?: string | null;
   pronouns?: string | null;
   status_text?: string | null;
+  /** One standard emoji shown before the status text (GEL-111). */
+  status_emoji?: string | null;
   /** `#rrggbb`. */
   accent_color?: string | null;
   /** `#rrggbb`, shown when there is no banner image. */
@@ -17,7 +44,19 @@ export type ProfileCard = {
   /** An uploaded banner (`/api/banners/…`). */
   banner_url?: string | null;
   avatar_decoration?: AvatarDecoration | null;
-};
+  /** This and the next two (GEL-335) are absent from a v0.28 server: none
+   * (remove in v0.30). */
+  profile_effect?: ProfileEffect | null;
+  card_frame?: CardFrame | null;
+  /** The accent colour is mixed into the card's colours. */
+  card_tinted?: boolean;
+} & PersonNameStyle;
+
+/** What an avatar's frame is drawn from. */
+export type AvatarFrameFields = Pick<
+  ProfileCard,
+  "avatar_decoration" | "accent_color"
+>;
 
 export type User = ProfileCard & {
   id: string;
@@ -31,6 +70,8 @@ export type User = ProfileCard & {
   created_at: string;
   /** The account's language: the interface, push texts and mail. */
   locale: Locale;
+  /** When the status text and emoji end (GEL-111); `null` for never. */
+  status_until?: string | null;
 };
 
 /** `GET /api/users/{id}`: another member's card, without the e-mail. */
@@ -48,6 +89,27 @@ export type PublicProfile = ProfileCard & {
   /** A friend request from the viewer by profile would not be refused
    * (GEL-320); false once they are friends. */
   can_friend: boolean;
+  /** Since when the viewer and they are friends (GEL-102). It and the two
+   * lists are absent from a v0.28 server (remove in v0.30). */
+  friends_since?: string | null;
+  mutual_servers?: SharedList<MutualServer>;
+  mutual_friends?: SharedList<FriendPerson>;
+  /** An instance operator who shows it (GEL-106). Absent from a v0.28
+   * server (remove in v0.30). */
+  operator?: boolean;
+  /** What they show in the server the card was read for (GEL-94); null
+   * without one, absent from a v0.28 server (remove in v0.30). */
+  server_profile?: ServerProfile | null;
+};
+
+/** What a profile lists of the viewer's own (GEL-102): the first entries by
+ * name and how many come after them. */
+export type SharedList<T> = { items: T[]; more: number };
+
+export type MutualServer = {
+  id: string;
+  name: string;
+  icon_url: string | null;
 };
 
 export type SessionResponse = {
@@ -94,12 +156,23 @@ export type ProfilePatch = {
   /** Empty strings clear the card fields below. */
   bio?: string;
   pronouns?: string;
+  /** The status is one unit (GEL-111): sending any of these three replaces
+   * all of them, and one left out counts as empty. */
   status_text?: string;
+  /** One standard emoji, or `""` for none. */
+  status_emoji?: string;
+  /** When the status ends; `null` for never. */
+  status_until?: string | null;
   accent_color?: string;
   banner_color?: string;
   /** Only `""` (remove) or the current upload. */
   banner_url?: string;
   avatar_decoration?: AvatarDecoration | "";
+  profile_effect?: ProfileEffect | "";
+  card_frame?: CardFrame | "";
+  card_tinted?: boolean;
+  name_font?: NameFont | "";
+  name_color?: PaletteColor | "";
 };
 
 /** A sign-in provider the instance offers (`GET /api/auth/providers`). */

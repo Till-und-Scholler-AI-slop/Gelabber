@@ -31,7 +31,8 @@ const SERVER: Pick<
 
 /** The JSON body of each kick or ban the page sent. */
 let removals: { path: string; body: unknown }[] = [];
-/** Each timeout given or lifted (GEL-113). */
+/** Each timeout given or lifted (GEL-113), and each nickname reset
+ * (GEL-91). */
 let timeouts: { method: string; path: string; body?: unknown }[] = [];
 
 beforeEach(() => {
@@ -46,6 +47,10 @@ beforeEach(() => {
     vi.fn((url: string, init?: RequestInit) => {
       if (/\/(kick|ban)$/.test(url)) {
         removals.push({ path: url, body: JSON.parse(String(init?.body)) });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.endsWith("/nickname")) {
+        timeouts.push({ method: init?.method ?? "GET", path: url });
         return Promise.resolve(new Response(null, { status: 204 }));
       }
       if (url.endsWith("/timeout")) {
@@ -245,5 +250,24 @@ it("lifts a running timeout at once", async () => {
     .poll(() => timeouts)
     .toEqual([
       { method: "DELETE", path: "/api/servers/s1/members/jonas/timeout" },
+    ]);
+});
+
+it("resets the member's nickname in the server at once (GEL-91)", async () => {
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemberActions
+        server={SERVER}
+        member={{ ...SERVER.members[1]!, nickname: "Jo" }}
+      />
+    </QueryClientProvider>,
+  );
+  await page.getByText("Moderation").click();
+  await page.getByRole("button", { name: "Spitznamen zurücksetzen" }).click();
+
+  await expect
+    .poll(() => timeouts)
+    .toEqual([
+      { method: "DELETE", path: "/api/servers/s1/members/jonas/nickname" },
     ]);
 });

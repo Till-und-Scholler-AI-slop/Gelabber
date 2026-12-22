@@ -46,9 +46,12 @@ import {
 import { useVoice } from "../voice/session.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
 import { currentCall } from "../voice/watchLive.ts";
+import { StyledName } from "../components/StyledName.tsx";
+import { nameStyle } from "../people/nameStyle.ts";
 import { ActiveCalls } from "./ActiveCalls.tsx";
 import { friendLinkPath, type FriendCode } from "./code.ts";
 import { FriendCodeCard } from "./FriendCodeCard.tsx";
+import { statusLine } from "../profile/status.ts";
 import { defaultTab, friendsShown } from "./list.ts";
 import {
   confirmRemoveFriend,
@@ -298,9 +301,12 @@ function FriendRow({
         onClick={onProfile}
       >
         <PresenceAvatar
+          id={user.id}
           name={user.name}
           url={user.avatar_url}
           status={status}
+          decoration={friend.avatar_decoration}
+          accent={friend.accent_color}
         />
       </button>
       <PersonName user={user}>
@@ -314,10 +320,10 @@ function FriendRow({
                 : t("status.idle")}
           </>
         ) : null}
-        {friend.status_text ? (
+        {statusLine(friend) ? (
           <>
             {" · "}
-            {friend.status_text}
+            {statusLine(friend)}
           </>
         ) : null}
         {place ? (
@@ -358,7 +364,7 @@ function PersonName({
 }) {
   return (
     <span className="friend-row__name">
-      <span>{user.name}</span>
+      <StyledName style={nameStyle(user)}>{user.name}</StyledName>
       <span className="friend-row__detail">
         @{user.username}
         {children}
@@ -391,6 +397,7 @@ function PendingRows({
             {incoming.map((request) => (
               <li key={request.user.id} className="friend-row">
                 <PresenceAvatar
+                  id={request.user.id}
                   name={request.user.name}
                   url={request.user.avatar_url}
                   status="x"
@@ -428,6 +435,7 @@ function PendingRows({
             {outgoing.map((request) => (
               <li key={request.user.id} className="friend-row">
                 <PresenceAvatar
+                  id={request.user.id}
                   name={request.user.name}
                   url={request.user.avatar_url}
                   status="x"

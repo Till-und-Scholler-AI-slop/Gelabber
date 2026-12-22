@@ -45,7 +45,7 @@ export const settings = defineCatalog(
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.privacy.label": "Datenschutz",
     "area.privacy.description":
-      "Wer dir Anfragen schicken darf und welchen Domains du vertraust.",
+      "Wer dir Anfragen schicken darf, wer dein ganzes Profil sieht und welchen Domains du vertraust.",
     "area.advanced.label": "Erweitert",
     "area.advanced.description": "Konto-ID für Support-Anfragen.",
     "area.app.label": "App",
@@ -110,6 +110,7 @@ export const settings = defineCatalog(
     "profile.uploading": "Lädt hoch…",
     "profile.removing": "Entfernt…",
     "profile.pickLabel": "Avatar-Bild auswählen",
+    "profile.dropHint": "oder Bild hierher ziehen",
     "profile.name": "Name",
     "profile.avatarUrl": "Avatar-URL",
     "profile.avatarUrl.uploaded": "Hochgeladenes Bild",
@@ -123,6 +124,30 @@ export const settings = defineCatalog(
       "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert.",
     "profile.picture": "Profilbild",
     "profile.picture.saved": "Profilbild gespeichert.",
+    "profile.recent": "Frühere Profilbilder",
+    "profile.recent.use": "Dieses Bild verwenden",
+    "profile.recent.remove": "Dieses Bild entfernen",
+    "profile.recent.private": "Nur du siehst diese Bilder.",
+    // components/AnimatedAvatarDialog.tsx (GEL-330)
+    "profile.animated.title": "Animiertes Profilbild",
+    "profile.animated.uncropped":
+      "Animierte Bilder werden nicht zugeschnitten, sondern so verwendet, wie sie sind. Deshalb müssen sie quadratisch sein.",
+    "profile.animated.outside":
+      "Animierte Profilbilder müssen quadratisch sein und dürfen höchstens {side} × {side} Pixel, {megabytes} MB und {frames} Einzelbilder haben. Dieses Bild hält das nicht ein.",
+    "profile.animated.offer":
+      "Du kannst stattdessen sein erstes Bild zuschneiden und verwenden.",
+    "profile.animated.firstFrame": "Erstes Bild verwenden",
+    // pages/ServerTagSetting.tsx (GEL-98)
+    "profile.tag.title": "Server-Tag",
+    "profile.tag.label": "Tag hinter deinem Namen",
+    "profile.tag.hint":
+      "Es steht in Nachrichten, in der Mitgliederliste und in deinem Profil. Alle, die deinen Namen dort sehen, sehen damit auch, dass du zu diesem Server gehörst.",
+    "profile.tag.none": "Kein Tag",
+    "profile.tag.option": "{tag} · {server}",
+    "profile.tag.hidden": "Zurzeit nicht sichtbar",
+    "profile.tag.hiddenHint":
+      "Der Server deines Tags steht gerade nicht im Verzeichnis oder hat kein Tag mehr. Das Tag erscheint wieder, sobald sich das ändert.",
+    "profile.tag.failed": "Die Auswahl konnte nicht gespeichert werden.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
     // The address stays masked until "Anzeigen" (GEL-273).
@@ -274,6 +299,29 @@ export const settings = defineCatalog(
     "card.color.unset": "Standard",
     "card.decoration": "Avatar-Rahmen",
     "card.decoration.none": "Keiner",
+    "card.effect": "Effekt",
+    "card.effect.none": "Keiner",
+    "card.effect.shimmer": "Schimmer",
+    "card.effect.stars": "Sterne",
+    "card.effect.confetti": "Konfetti",
+    "card.effect.hint": "Läuft einmal, wenn jemand dein Profil öffnet.",
+    "card.frame": "Kartenrahmen",
+    "card.frame.none": "Keiner",
+    "card.frame.line": "Linie",
+    "card.frame.double": "Doppellinie",
+    "card.frame.gradient": "Verlauf",
+    "card.tint": "Karte einfärben",
+    "card.tint.hint": "Mischt deine Akzentfarbe in Hintergrund und Rand.",
+    "card.tint.noAccent":
+      "Wirkt erst, wenn du oben eine Akzentfarbe gewählt hast.",
+    "card.nameFont": "Schrift des Namens",
+    "card.nameFont.standard": "Standard",
+    "card.nameFont.italic": "Kursiv",
+    "card.nameFont.bold": "Kräftig",
+    "card.nameFont.light": "Leicht",
+    "card.nameColor": "Farbe des Namens",
+    "card.nameColor.none": "Keine",
+    "card.nameColor.hint": "Auf Servern gilt die Farbe deiner höchsten Rolle.",
     "card.pronouns": "Pronomen",
     "card.pronouns.placeholder": "z. B. sie/ihr",
     "card.status": "Statustext",
@@ -327,7 +375,7 @@ export const settings = defineCatalog(
     "about.licences.hint":
       "Lizenztexte der mitgelieferten Schriften, Emoji-Daten und Audiofilter.",
 
-    "privacy.requests.title": "Nachrichten- und Freundschaftsanfragen",
+    "privacy.requests.title": "Anfragen und Profil",
     "privacy.requests.messages":
       "Nachrichtenanfragen von Mitgliedern gemeinsamer Server",
     "privacy.requests.messagesHint":
@@ -339,6 +387,9 @@ export const settings = defineCatalog(
     "privacy.requests.friends.servers": "Mitgliedern gemeinsamer Server",
     "privacy.requests.friends.code": "Nur mit meinem Freundescode",
     "privacy.requests.friends.none": "Niemandem",
+    "privacy.card.friendsOnly": "Vollständige Profilkarte nur Freunden zeigen",
+    "privacy.card.friendsOnlyHint":
+      "Alle anderen sehen weiter deinen Namen, dein Bild, ob du online bist, deine Rollen und seit wann es dein Konto gibt. Status, Pronomen, „Über mich“, Banner, Akzentfarbe und gemeinsame Server und Freunde sehen sie nicht.",
     "privacy.requests.failed":
       "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
 
@@ -387,7 +438,7 @@ export const settings = defineCatalog(
       "Alerts for new messages and when you count as away.",
     "area.privacy.label": "Privacy",
     "area.privacy.description":
-      "Who may send you requests and which domains you trust.",
+      "Who may send you requests, who sees your full profile and which domains you trust.",
     "area.advanced.label": "Advanced",
     "area.advanced.description": "Account ID for support requests.",
     "area.app.label": "App",
@@ -451,6 +502,7 @@ export const settings = defineCatalog(
     "profile.uploading": "Uploading…",
     "profile.removing": "Removing…",
     "profile.pickLabel": "Choose avatar picture",
+    "profile.dropHint": "or drop an image here",
     "profile.name": "Name",
     "profile.avatarUrl": "Avatar URL",
     "profile.avatarUrl.uploaded": "Uploaded picture",
@@ -464,6 +516,27 @@ export const settings = defineCatalog(
       "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.",
     "profile.picture": "Profile picture",
     "profile.picture.saved": "Profile picture saved.",
+    "profile.recent": "Earlier profile pictures",
+    "profile.recent.use": "Use this picture",
+    "profile.recent.remove": "Remove this picture",
+    "profile.recent.private": "Only you can see these pictures.",
+    "profile.animated.title": "Animated profile picture",
+    "profile.animated.uncropped":
+      "Animated pictures aren’t cropped, they are used as they are. So they must be square.",
+    "profile.animated.outside":
+      "Animated profile pictures must be square and at most {side} × {side} pixels, {megabytes} MB and {frames} frames. This one isn’t.",
+    "profile.animated.offer": "You can crop and use its first frame instead.",
+    "profile.animated.firstFrame": "Use first frame",
+    "profile.tag.title": "Server tag",
+    "profile.tag.label": "Tag after your name",
+    "profile.tag.hint":
+      "It shows in messages, in the member list and on your profile. Everyone who sees your name there also sees that you belong to this server.",
+    "profile.tag.none": "No tag",
+    "profile.tag.option": "{tag} · {server}",
+    "profile.tag.hidden": "Not visible at the moment",
+    "profile.tag.hiddenHint":
+      "The server of your tag is not in the directory at the moment or no longer has a tag. Your tag shows again once that changes.",
+    "profile.tag.failed": "The choice couldn’t be saved.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
     "security.email.show": "Show",
@@ -610,6 +683,30 @@ export const settings = defineCatalog(
     "card.color.unset": "Default",
     "card.decoration": "Avatar frame",
     "card.decoration.none": "None",
+    "card.effect": "Effect",
+    "card.effect.none": "None",
+    "card.effect.shimmer": "Shimmer",
+    "card.effect.stars": "Stars",
+    "card.effect.confetti": "Confetti",
+    "card.effect.hint": "Plays once when someone opens your profile.",
+    "card.frame": "Card frame",
+    "card.frame.none": "None",
+    "card.frame.line": "Line",
+    "card.frame.double": "Double line",
+    "card.frame.gradient": "Gradient",
+    "card.tint": "Colour my card",
+    "card.tint.hint": "Mixes your accent colour into background and border.",
+    "card.tint.noAccent":
+      "Has no effect until you choose an accent colour above.",
+    "card.nameFont": "Name font",
+    "card.nameFont.standard": "Standard",
+    "card.nameFont.italic": "Italic",
+    "card.nameFont.bold": "Bold",
+    "card.nameFont.light": "Light",
+    "card.nameColor": "Name colour",
+    "card.nameColor.none": "None",
+    "card.nameColor.hint":
+      "On servers, the colour of your highest role applies.",
     "card.pronouns": "Pronouns",
     "card.pronouns.placeholder": "e.g. she/her",
     "card.status": "Status text",
@@ -659,7 +756,7 @@ export const settings = defineCatalog(
     "about.licences.hint":
       "Licence texts of the bundled fonts, emoji data and audio filters.",
 
-    "privacy.requests.title": "Message and friend requests",
+    "privacy.requests.title": "Requests and profile",
     "privacy.requests.messages":
       "Message requests from members of shared servers",
     "privacy.requests.messagesHint":
@@ -671,6 +768,9 @@ export const settings = defineCatalog(
     "privacy.requests.friends.servers": "Members of shared servers",
     "privacy.requests.friends.code": "Only with my friend code",
     "privacy.requests.friends.none": "Nobody",
+    "privacy.card.friendsOnly": "Show my full profile card only to friends",
+    "privacy.card.friendsOnlyHint":
+      "Everyone else still sees your name, your picture, whether you are online, your roles and when your account was created. They do not see your status, pronouns, “About me”, banner, accent colour or the servers and friends you share.",
     "privacy.requests.failed": "The setting could not be saved. Try again.",
 
     "privacy.trusted.title": "Trusted domains",

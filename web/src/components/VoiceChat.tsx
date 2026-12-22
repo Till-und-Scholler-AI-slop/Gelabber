@@ -475,6 +475,7 @@ function StageChatPreview({
             }}
           >
             <Avatar
+              id={preview.authorId ?? null}
               name={preview.author}
               url={preview.authorAvatar ?? null}
               decorative

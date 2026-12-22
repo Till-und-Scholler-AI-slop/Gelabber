@@ -175,6 +175,13 @@ export const serverSettings = defineCatalog(
     "roles.colorName.indigo": "Indigo",
     "roles.colorName.fuchsia": "Fuchsie",
     "roles.colorName.none": "Keine Farbe",
+    "roles.colorMode": "Farbverlauf",
+    "roles.colorMode.solid": "Einfarbig",
+    "roles.colorMode.gradient": "Verlauf",
+    "roles.color2Label": "Zweite Farbe",
+    "roles.iconLabel": "Rollensymbol",
+    "roles.iconPick": "Symbol wählen",
+    "roles.iconRemove": "Symbol entfernen",
     "roles.lockedRank":
       "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern.",
     "roles.notHeld": "Hast du selbst nicht",
@@ -372,6 +379,9 @@ export const serverSettings = defineCatalog(
       "{actor} hat {user} eine Auszeit bis {until} gegeben",
     "audit.action.member.timeoutLift":
       "{actor} hat die Auszeit von {user} aufgehoben",
+    // A member's name in the server, cleared by a moderator (GEL-91).
+    "audit.action.member.nicknameReset":
+      "{actor} hat den Spitznamen von {user} zurückgesetzt",
     "audit.action.member.prune":
       "{actor} hat {user} wegen Inaktivität entfernt",
     "audit.action.member.voiceDisconnect":
@@ -442,7 +452,10 @@ export const serverSettings = defineCatalog(
     "audit.renamed.channel": "{actor} hat #{old} in #{new} umbenannt",
     "audit.renamed.server": "{actor} hat den Server {old} in {new} umbenannt",
     "audit.field.name": "Name",
+    "audit.field.nickname": "Spitzname",
     "audit.field.color": "Farbe",
+    "audit.field.color2": "Zweite Farbe",
+    "audit.field.icon": "Rollensymbol",
     "audit.field.permissions": "Berechtigungen",
     "audit.field.basePermissions": "Berechtigungen von „Alle Mitglieder“",
     "audit.field.hoist": "Getrennt angezeigt",
@@ -460,6 +473,8 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Beschreibung",
     "audit.field.language": "Sprache",
     "audit.field.joinMode": "Beitritt",
+    "audit.field.tag": "Server-Tag",
+    "audit.field.tagEmoji": "Emoji des Server-Tags",
     "audit.field.mentionLimit": "Erwähnungen pro Nachricht",
     "audit.field.blockedNameWords": "Gesperrte Wörter in Namen",
     "audit.field.waitMinutes": "Wartezeit für neue Mitglieder",
@@ -504,6 +519,15 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "Auf Anfrage",
     "directory.joinRequestHint":
       "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an.",
+    // The server tag (GEL-98), offered while the server is listed.
+    "directory.tag": "Server-Tag",
+    "directory.tagHint":
+      "2 bis 4 Buchstaben oder Ziffern. Mitglieder können das Tag hinter ihrem Namen zeigen. Leer: kein Tag.",
+    "directory.tagEmoji": "Emoji für das Server-Tag",
+    "directory.tagRequired":
+      "Ein Emoji allein reicht nicht. Bitte 2 bis 4 Buchstaben oder Ziffern eingeben.",
+    "directory.tagInvalid":
+      "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen.",
     "directory.preview": "Vorschau",
     "directory.saving": "Speichert…",
     "directory.unchanged": "Keine Änderungen.",
@@ -717,6 +741,13 @@ export const serverSettings = defineCatalog(
     "roles.colorName.indigo": "Indigo",
     "roles.colorName.fuchsia": "Fuchsia",
     "roles.colorName.none": "No colour",
+    "roles.colorMode": "Colour gradient",
+    "roles.colorMode.solid": "Single colour",
+    "roles.colorMode.gradient": "Gradient",
+    "roles.color2Label": "Second colour",
+    "roles.iconLabel": "Role icon",
+    "roles.iconPick": "Choose icon",
+    "roles.iconRemove": "Remove icon",
     "roles.lockedRank":
       "This role is not ranked below your highest role. Only the owner and higher roles can change it.",
     "roles.notHeld": "You don't hold this",
@@ -903,6 +934,7 @@ export const serverSettings = defineCatalog(
     "audit.action.member.timeout":
       "{actor} gave {user} a timeout until {until}",
     "audit.action.member.timeoutLift": "{actor} lifted {user}’s timeout",
+    "audit.action.member.nicknameReset": "{actor} reset {user}’s nickname",
     "audit.action.member.prune": "{actor} removed {user} for inactivity",
     "audit.action.member.voiceDisconnect":
       "{actor} disconnected {user} from the voice channel {target}",
@@ -956,7 +988,10 @@ export const serverSettings = defineCatalog(
     "audit.renamed.channel": "{actor} renamed #{old} to #{new}",
     "audit.renamed.server": "{actor} renamed the server {old} to {new}",
     "audit.field.name": "Name",
+    "audit.field.nickname": "Nickname",
     "audit.field.color": "Colour",
+    "audit.field.color2": "Second colour",
+    "audit.field.icon": "Role icon",
     "audit.field.permissions": "Permissions",
     "audit.field.basePermissions": "Permissions of “All members”",
     "audit.field.hoist": "Shown separately",
@@ -974,6 +1009,8 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Description",
     "audit.field.language": "Language",
     "audit.field.joinMode": "Joining",
+    "audit.field.tag": "Server tag",
+    "audit.field.tagEmoji": "Server tag emoji",
     "audit.field.mentionLimit": "Mentions per message",
     "audit.field.blockedNameWords": "Blocked words in names",
     "audit.field.waitMinutes": "Waiting period for new members",
@@ -1016,6 +1053,14 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "On request",
     "directory.joinRequestHint":
       "You or anyone who may moderate members accepts requests.",
+    "directory.tag": "Server tag",
+    "directory.tagHint":
+      "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.",
+    "directory.tagEmoji": "Emoji for the server tag",
+    "directory.tagRequired":
+      "An emoji alone is not enough. Please enter 2 to 4 letters or digits.",
+    "directory.tagInvalid":
+      "Please use 2 to 4 letters or digits, without spaces or special characters.",
     "directory.preview": "Preview",
     "directory.saving": "Saving…",
     "directory.unchanged": "No changes.",

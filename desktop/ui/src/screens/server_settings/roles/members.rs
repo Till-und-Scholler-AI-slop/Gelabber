@@ -133,8 +133,8 @@ pub(crate) fn removable_row(ui: &mut Ui, app: &AppCtx, member: &Member, off: Opt
     let (rect, _) = ui.allocate_exact_size(vec2(width, 48.0), Sense::hover());
     let mid = rect.center().y;
     let av = Rect::from_min_size(pos2(rect.left(), mid - 16.0), vec2(32.0, 32.0));
-    Avatar::new(&member.name)
-        .image(member.avatar_url.as_deref(), app.images)
+    Avatar::new(Some(member.user_id), &member.name)
+        .image(member.server_avatar(), app.images)
         .paint(ui, av);
     let label = texts::roles_members_remove(&member.name);
     let br = Rect::from_min_size(pos2(rect.right() - 32.0, mid - 16.0), vec2(32.0, 32.0));
@@ -216,8 +216,8 @@ fn add_list(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail, adding: &mut Addin
                 });
                 let av =
                     Rect::from_min_size(pos2(check.right() + 12.0, mid - 12.0), vec2(24.0, 24.0));
-                Avatar::new(&m.name)
-                    .image(m.avatar_url.as_deref(), app.images)
+                Avatar::new(Some(m.user_id), &m.name)
+                    .image(m.server_avatar(), app.images)
                     .size(crate::widgets::AvatarSize::Px(24))
                     .paint(ui, av);
                 let nb = Block::single(ui, &m.name, text::BODY, c.text);

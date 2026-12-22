@@ -8,7 +8,12 @@ import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { GroupAvatar } from "../components/GroupAvatar.tsx";
 import { PlusIcon, UsersIcon } from "../components/Icons.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
-import { OpenProfile } from "../components/messagePaneContext.ts";
+import {
+  AuthorFrames,
+  AuthorStyles,
+  OpenProfile,
+} from "../components/messagePaneContext.ts";
+import { avatarFrames } from "../components/profileStyle.ts";
 import { TypingBar } from "../components/TypingBar.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
 import { AddFriendsDialog, GroupDialog } from "../dms/GroupDialogs.tsx";
@@ -19,7 +24,9 @@ import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { usePlaceTitle } from "../messages/unreadIndicators.ts";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useOwnServerTag } from "../discover/serverTag.ts";
+import { personalStyles } from "../people/nameStyle.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 
@@ -34,7 +41,7 @@ export function GroupChat({
   const me = useSession((s) => s.user);
   const viewer = me?.id ?? "";
   const name = useConversationName()(group);
-  const nameOf = useDisplayName();
+  const shown = useShownPerson();
   const typing = useTypingInput(group.id, group.id, true);
   const [dialog, setDialog] = useState<"group" | "add" | null>(null);
   // A member's card, from their name in a message or the member list.
@@ -71,7 +78,7 @@ export function GroupChat({
   );
   const typists = group.members.map((member) => ({
     user_id: member.id,
-    name: nameOf(member),
+    name: shown(member).name,
   }));
   const wideSearch = useDmsWideSearch(dms, mentionable);
   const shownProfile =
@@ -79,6 +86,24 @@ export function GroupChat({
       ? undefined
       : (group.members.find((member) => member.id === profile) ??
         (me?.id === profile ? me : undefined));
+
+  // Names take their own style here (GEL-82).
+  const ownTag = useOwnServerTag();
+  const authorStyles = useMemo(
+    () =>
+      personalStyles([
+        ...group.members.filter((member) => member.id !== me?.id),
+        ...(me ? [{ ...me, tag: ownTag }] : []),
+      ]),
+    [group.members, me, ownTag],
+  );
+  const authorFrames = useMemo(
+    () =>
+      avatarFrames(
+        [...group.members, ...(me ? [me] : [])].map((one) => [one.id, one]),
+      ),
+    [group.members, me],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -88,69 +113,80 @@ export function GroupChat({
             data-testid="message-pane"
             className="absolute inset-0 flex min-h-0 flex-col"
           >
-            <OpenProfile.Provider value={setProfile}>
-              <PanePersonPlace.Provider value={place}>
-                <MessagePane
-                  key={group.id}
-                  title={
-                    <>
-                      <button
-                        type="button"
-                        className="dm-peer-button"
-                        aria-haspopup="dialog"
-                        aria-label={t("group.membersTitle")}
-                        title={t("group.membersTitle")}
-                        onClick={() => setDialog("group")}
-                      >
-                        <GroupAvatar group={group} viewer={viewer} />
-                      </button>
-                      <h1>
-                        <DetailsTitle name={name} />
-                      </h1>
-                    </>
-                  }
-                  actions={
-                    <>
-                      <button
-                        type="button"
-                        className="lr-header-icon"
-                        aria-haspopup="dialog"
-                        aria-label={t("group.add")}
-                        title={t("group.add")}
-                        onClick={() => setDialog("add")}
-                      >
-                        <PlusIcon size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="lr-header-icon"
-                        aria-haspopup="dialog"
-                        aria-label={t("group.membersTitle")}
-                        title={t("group.membersTitle")}
-                        onClick={() => setDialog("group")}
-                      >
-                        <UsersIcon size={16} />
-                      </button>
-                    </>
-                  }
-                  channelId={group.id}
-                  channelName={name}
-                  path={conversationPath({ dmId: group.id })}
-                  canSend
-                  canReact
-                  canPin
-                  canSendFiles
-                  mention=""
-                  members={mentionable}
-                  start={() => <p>{t("group.startHint")}</p>}
-                  wideSearch={wideSearch}
-                  notify={{ scope: "channel", id: group.id, name, dm: true }}
-                  footer={<TypingBar channelId={group.id} members={typists} />}
-                  onDraftChange={typing.onChange}
-                  onDraftStop={typing.stop}
-                />
-              </PanePersonPlace.Provider>
-            </OpenProfile.Provider>
+            <AuthorStyles.Provider value={authorStyles}>
+              <AuthorFrames.Provider value={authorFrames}>
+                <OpenProfile.Provider value={setProfile}>
+                  <PanePersonPlace.Provider value={place}>
+                    <MessagePane
+                      key={group.id}
+                      title={
+                        <>
+                          <button
+                            type="button"
+                            className="dm-peer-button"
+                            aria-haspopup="dialog"
+                            aria-label={t("group.membersTitle")}
+                            title={t("group.membersTitle")}
+                            onClick={() => setDialog("group")}
+                          >
+                            <GroupAvatar group={group} viewer={viewer} />
+                          </button>
+                          <h1>
+                            <DetailsTitle name={name} />
+                          </h1>
+                        </>
+                      }
+                      actions={
+                        <>
+                          <button
+                            type="button"
+                            className="lr-header-icon"
+                            aria-haspopup="dialog"
+                            aria-label={t("group.add")}
+                            title={t("group.add")}
+                            onClick={() => setDialog("add")}
+                          >
+                            <PlusIcon size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className="lr-header-icon"
+                            aria-haspopup="dialog"
+                            aria-label={t("group.membersTitle")}
+                            title={t("group.membersTitle")}
+                            onClick={() => setDialog("group")}
+                          >
+                            <UsersIcon size={16} />
+                          </button>
+                        </>
+                      }
+                      channelId={group.id}
+                      channelName={name}
+                      path={conversationPath({ dmId: group.id })}
+                      canSend
+                      canReact
+                      canPin
+                      canSendFiles
+                      mention=""
+                      members={mentionable}
+                      start={() => <p>{t("group.startHint")}</p>}
+                      wideSearch={wideSearch}
+                      notify={{
+                        scope: "channel",
+                        id: group.id,
+                        name,
+                        dm: true,
+                      }}
+                      footer={
+                        <TypingBar channelId={group.id} members={typists} />
+                      }
+                      onDraftChange={typing.onChange}
+                      onDraftStop={typing.stop}
+                    />
+                  </PanePersonPlace.Provider>
+                </OpenProfile.Provider>
+              </AuthorFrames.Provider>
+            </AuthorStyles.Provider>
           </div>
         </div>
       </div>

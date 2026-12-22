@@ -31,7 +31,9 @@
 //! `docs/native/protocol-rest-auth.md`), and of that what the request chose
 //! ([`ExportOptions`], GEL-331). `README.txt` says which parts those are:
 //!
-//! - **account:** `account.json`, `profile/` images, their feedback with the
+//! - **account:** `account.json`, `profile/` images (recent avatars in
+//!   `profile/recent-avatars/`, GEL-332, and those of their server profiles
+//!   in `profile/servers/`, GEL-94), their feedback with the
 //!   diagnostics sent along and the replies to it in `feedback.json`, and
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191);
@@ -73,7 +75,7 @@ use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::attachments::voice::{Voice, VoiceColumns};
-use crate::avatars::ImageKind;
+use crate::avatars::{self, ImageKind};
 use crate::error::ApiError;
 use crate::i18n::{self, Locale};
 use crate::mail::Mail;
@@ -543,15 +545,25 @@ struct AccountRow {
     bio: Option<String>,
     pronouns: Option<String>,
     status_text: Option<String>,
+    status_emoji: Option<String>,
+    status_until: Option<DateTime<Utc>>,
     accent_color: Option<String>,
     banner_color: Option<String>,
     avatar_decoration: Option<String>,
+    profile_effect: Option<String>,
+    card_frame: Option<String>,
+    card_tinted: bool,
+    name_font: Option<String>,
+    name_color: Option<String>,
+    shown_tag_server_id: Option<Uuid>,
     notifications_hide_content: bool,
     reaction_notices: String,
     typing_style: String,
     live_notices: bool,
     message_requests: bool,
     friend_requests_from: String,
+    card_friends_only: bool,
+    operator_badge: Option<bool>,
     locale: Locale,
     avatar_url: Option<String>,
     banner_url: Option<String>,
@@ -594,12 +606,22 @@ struct SessionRow {
     last_used_at: DateTime<Utc>,
 }
 
+/// One of `servers` in `account.json`: a membership, with the nickname
+/// (GEL-91), the about text and the pronouns (GEL-94) the person chose
+/// there. Its pictures are files of their own.
 #[derive(Serialize, FromRow)]
 struct ServerRow {
     id: Uuid,
     name: String,
     owner: bool,
     joined_at: DateTime<Utc>,
+    nickname: Option<String>,
+    bio: Option<String>,
+    pronouns: Option<String>,
+    #[serde(skip)]
+    avatar_url: Option<String>,
+    #[serde(skip)]
+    banner_url: Option<String>,
 }
 
 /// A friend, or the other side of a pending friend request (#563), and
@@ -820,15 +842,20 @@ impl Archive {
         let user_id = self.user_id;
         let db = self.db.clone();
         let row: AccountRow = self.wait(
-            sqlx::query_as(
+            sqlx::query_as(concat!(
                 "SELECT id, email, name, username, created_at, email_verified_at, terms_accepted_at, \
-                        age_confirmed_at, bio, pronouns, \
-                        status_text, accent_color, banner_color, avatar_decoration, \
+                        age_confirmed_at, bio, pronouns, ",
+                crate::status_columns!(),
+                ", CASE WHEN status_until > now() THEN status_until END AS status_until, \
+                        accent_color, banner_color, avatar_decoration, profile_effect, \
+                        card_frame, card_tinted, name_font, name_color, shown_tag_server_id, \
                         notifications_hide_content, reaction_notices, typing_style, live_notices, \
-                        message_requests, friend_requests_from, \
+                        message_requests, friend_requests_from, card_friends_only, \
+                        (SELECT profile_badge FROM operator_preferences p \
+                         WHERE p.user_id = u.id) AS operator_badge, \
                         locale, avatar_url, banner_url, presence_mode, presence_mode_until \
-                 FROM users WHERE id = $1",
-            )
+                 FROM users u WHERE id = $1"
+            ))
             .bind(user_id)
             .fetch_one(&db),
         )?;
@@ -881,7 +908,8 @@ impl Archive {
         )?;
         let servers: Vec<ServerRow> = self.wait(
             sqlx::query_as(
-                "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at \
+                "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname, \
+                        m.bio, m.pronouns, m.avatar_url, m.banner_url \
                  FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
             )
@@ -934,6 +962,8 @@ impl Archive {
             )
             .fetch_all(&db),
         )?;
+        // The avatars the person replaced and kept (GEL-332).
+        let recent_avatars = self.wait(avatars::recent::newest_first(&db, user_id))?;
         // The names the person gave friends, for themselves (GEL-313).
         let nicknames: Vec<NicknameRow> = self.wait(
             sqlx::query_as(
@@ -945,6 +975,16 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let recent: Vec<Value> = recent_avatars
+            .iter()
+            .map(|(recent, replaced_at)| {
+                json!({
+                    "file": recent.file,
+                    "animated": recent.animated(),
+                    "replaced_at": replaced_at,
+                })
+            })
+            .collect();
         self.json(
             "account.json",
             &json!({
@@ -961,15 +1001,28 @@ impl Archive {
                 "bio": row.bio,
                 "pronouns": row.pronouns,
                 "status_text": row.status_text,
+                // The emoji and the end of the status (GEL-111).
+                "status_emoji": row.status_emoji,
+                "status_until": row.status_until,
                 "accent_color": row.accent_color,
                 "banner_color": row.banner_color,
                 "avatar_decoration": row.avatar_decoration,
+                "profile_effect": row.profile_effect,
+                "card_frame": row.card_frame,
+                "card_tinted": row.card_tinted,
+                "name_font": row.name_font,
+                "name_color": row.name_color,
+                // Whose tag the person wears (GEL-98).
+                "shown_tag_server_id": row.shown_tag_server_id,
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
                 "live_notices": row.live_notices,
                 // Whom the person takes requests from (GEL-320).
                 "message_requests": row.message_requests,
                 "friend_requests_from": row.friend_requests_from,
+                "card_friends_only": row.card_friends_only,
+                // An operator's own setting (GEL-106); null while never set.
+                "operator_badge": row.operator_badge,
                 "typing_style": row.typing_style,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.
@@ -986,6 +1039,7 @@ impl Archive {
                 "friends": friends,
                 "friend_requests": {"incoming": incoming, "outgoing": outgoing},
                 "nicknames": nicknames,
+                "recent_avatars": recent,
             }),
         )?;
 
@@ -994,19 +1048,43 @@ impl Archive {
             (ImageKind::Avatar, "avatar", row.avatar_url),
             (ImageKind::Banner, "banner", row.banner_url),
         ];
+        // An animated avatar's animation is `{name}-animated` next to its
+        // still (GEL-330).
         for (kind, name, url) in images {
-            let Some(key) = url.and_then(|url| kind.owned_object_key(user_id, &url)) else {
-                continue;
-            };
-            let (content_type, bytes) = match self.handle.block_on(self.store.fetch(&key)) {
-                Ok(object) => object,
-                Err(StoreError::NotFound) => continue,
-                Err(err) => return Err(internal("read profile image", err)),
-            };
-            let extension = image_extension(&content_type);
-            self.bytes(&format!("profile/{name}.{extension}"), &bytes)?;
+            let Some(url) = url else { continue };
+            for (key, suffix) in kind.owned_objects(user_id, &url) {
+                self.profile_image(&key, &format!("profile/{name}{suffix}"))?;
+            }
+        }
+        for (recent, _) in recent_avatars {
+            for (key, suffix) in recent.objects() {
+                let name = format!("profile/recent-avatars/{}{suffix}", recent.file);
+                self.profile_image(&key, &name)?;
+            }
+        }
+        for server in servers {
+            let images = [("avatar", server.avatar_url), ("banner", server.banner_url)];
+            for (name, url) in images {
+                let Some(url) = url else { continue };
+                self.profile_image(
+                    servers::member_profile::stored_at(&url),
+                    &format!("profile/servers/{}/{name}", server.id),
+                )?;
+            }
         }
         Ok(())
+    }
+
+    /// The profile image at `key` as `{name}.{extension}`; one deleted
+    /// meanwhile is left out.
+    fn profile_image(&mut self, key: &str, name: &str) -> Result<(), ApiError> {
+        let (content_type, bytes) = match self.handle.block_on(self.store.fetch(key)) {
+            Ok(object) => object,
+            Err(StoreError::NotFound) => return Ok(()),
+            Err(err) => return Err(internal("read profile image", err)),
+        };
+        let extension = image_extension(&content_type);
+        self.bytes(&format!("{name}.{extension}"), &bytes)
     }
 
     /// Every channel the person wrote in, and every group they are a member
@@ -1159,12 +1237,9 @@ impl Archive {
     /// it.
     fn scheduled_messages(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
-        let scheduled = self.handle.block_on(crate::messages::scheduled::load(
-            &db,
-            self.user_id,
-            None,
-            true,
-        ))?;
+        let scheduled =
+            self.handle
+                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
         let mut copied = HashSet::new();
         if self.options.files {
             let files: Vec<StoredFile> = self.wait(

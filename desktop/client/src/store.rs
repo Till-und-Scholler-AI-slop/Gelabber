@@ -39,13 +39,24 @@ pub use shared::{SharedList, SharedRead};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use gelabber_i18n::{chat, dms, friends, polls, servers, shell};
+use gelabber_i18n::{chat, dms, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
+
+/// Whose profile, and the server it was read for (GEL-94).
+pub type ProfileOf = (Uuid, Option<Uuid>);
+
+/// The op key of reading a profile.
+pub fn profile_op(user: Uuid, server: Option<Uuid>) -> String {
+    match server {
+        Some(server) => format!("profile:{user}:{server}"),
+        None => format!("profile:{user}"),
+    }
+}
 
 /// Someone typing in a conversation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,6 +140,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "unban" => servers::error_member_not_unbanned(),
         "timeout" => servers::error_member_not_timed_out(),
         "lift_timeout" => servers::error_timeout_not_lifted(),
+        "nickname_reset" => servers::error_nickname_not_reset(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
         "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
@@ -164,6 +176,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "read" | "read_all" => shell::row_menu_not_marked_read(),
         "unread" | "read_restore" => chat::pane_read_not_saved(),
         "presence_mode" => shell::presence_mode_not_saved(),
+        "recent_avatar_remove" => settings::profile_recent_not_removed(),
         _ => return None,
     })
 }
@@ -447,13 +460,14 @@ pub struct State {
     pub dm_requests: Option<Vec<DirectMessage>>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
-    /// The account's nicknames by person (GEL-313); `None` until read,
-    /// and from a server that keeps none (v0.27, remove in v0.29).
-    pub nicknames: Option<HashMap<Uuid, String>>,
+    /// The account's nicknames by person (GEL-313); empty until read.
+    pub nicknames: HashMap<Uuid, String>,
     /// Who may send the account message and friend requests (GEL-320);
-    /// `None` until read, and from a server that keeps neither (v0.27,
-    /// remove in v0.29).
+    /// `None` until read.
     pub privacy: Option<crate::Privacy>,
+    /// The server tags the account may wear and the one it wears (GEL-98);
+    /// `None` until read, and from a server without them.
+    pub server_tags: Option<crate::ServerTagChoices>,
     /// The account's scheduled messages (GEL-96); `None` until read, and
     /// from a server that has none: nothing of them shows then.
     pub scheduled: Option<ScheduledList>,
@@ -500,7 +514,9 @@ pub struct State {
     /// The account's favourite GIFs; `None` until read, and from a server
     /// that keeps none.
     pub gif_favourites: Option<GifFavourites>,
-    pub profiles: HashMap<Uuid, PublicProfile>,
+    pub profiles: HashMap<ProfileOf, PublicProfile>,
+    /// Whose profile changed after its last read began.
+    pub(crate) profiles_outdated: HashSet<ProfileOf>,
     /// server (or DM id) → user → status; absent = offline.
     pub presence: HashMap<Uuid, HashMap<Uuid, PresenceStatus>>,
     /// channel → user → their typing.
@@ -572,6 +588,9 @@ pub struct State {
     /// Today's uploads against the daily limit (`load_upload_quota`);
     /// `None` until read.
     pub upload_quota: Option<UploadQuota>,
+    /// The pictures the account had before (`load_recent_avatars`,
+    /// GEL-332); `None` until read.
+    pub recent_avatars: Option<Vec<RecentAvatar>>,
     /// The servers a refused deletion named (`409 owns_servers`).
     pub owned_servers: Option<Vec<OwnedServer>>,
     /// The account was deleted or deactivated from here ("Dein Konto wurde
@@ -729,6 +748,16 @@ impl State {
         }
     }
 
+    /// How my name is drawn outside servers: my own style with the server
+    /// tag I wear (GEL-98), which the session does not carry.
+    pub fn my_style(&self) -> Option<PersonStyle> {
+        let worn = self.server_tags.as_ref().and_then(|tags| tags.worn());
+        Some(PersonStyle {
+            tag: worn.cloned(),
+            ..self.me()?.style.clone()
+        })
+    }
+
     pub fn failures(&self, key: &str) -> u64 {
         self.failures.get(key).copied().unwrap_or(0)
     }
@@ -882,8 +911,11 @@ impl State {
                             id: m.id,
                             name: m.name.clone(),
                             avatar_url: m.avatar_url.clone(),
+                            style: m.style.clone(),
+                            frame: m.frame.clone(),
                             deleted: m.deleted,
                             status_text: None,
+                            status_emoji: None,
                         });
                     }
                 }
@@ -1163,9 +1195,14 @@ impl State {
                     detail.channels.retain(|c| c.id != channel);
                 }
             }
+            // A profile change, or the nickname (GEL-91) or the picture
+            // (GEL-94) changed in this server: the frame names both as they
+            // are now.
             (None, EventKind::E) if event.kind() == Some("m") => {
                 if let Some(profile) = event.profile() {
                     self.apply_profile(&profile);
+                    let (nickname, avatar_url) = event.member_look();
+                    self.set_server_look(event.s, profile.user_id, nickname, avatar_url);
                 }
             }
             // Ownership moved: the list entry and the detail name the new
@@ -1192,24 +1229,46 @@ impl State {
         None
     }
 
+    /// My own status after an edit on any device, or its end (GEL-111):
+    /// text, emoji and end together, which only `pf` to my own sockets
+    /// carries.
+    pub(crate) fn apply_own_status(&mut self, profile: &ProfileUpdate, until: Option<Timestamp>) {
+        if let Session::Authenticated(me) = &mut self.session
+            && me.id == profile.user_id
+        {
+            me.status_text.clone_from(&profile.status_text);
+            me.status_emoji.clone_from(&profile.status_emoji);
+            me.status_until = Some(until);
+        }
+    }
+
     /// Someone's new profile (`k: "m"` from each of their servers, `pf`
     /// from a DM, GEL-278) in every copy of it held here: member rows
-    /// (role and join date stay), message and reply authors, DM peers. The
-    /// full card is read again when next opened: its bio, banner and
-    /// pronouns are not in the update. Taking the same update twice
-    /// changes nothing.
+    /// (role and join date stay), message and reply authors, DM peers,
+    /// group members and friends, with their name style and server tag, and the
+    /// loaded card. Its bio, banner, pronouns and what both share are not
+    /// in the update: `Client::reread_profile` follows. Taking the same
+    /// update twice changes nothing.
     pub fn apply_profile(&mut self, profile: &ProfileUpdate) {
         let user = profile.user_id;
+        if let Some(list) = &mut self.friends {
+            for friend in list.friends.iter_mut().filter(|f| f.user.id == user) {
+                friend.status_text.clone_from(&profile.status_text);
+                friend.status_emoji.clone_from(&profile.status_emoji);
+            }
+        }
         for detail in self.server_details.values_mut() {
             for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
                 member.name.clone_from(&profile.name);
                 member.username.clone_from(&profile.username);
                 member.avatar_url.clone_from(&profile.avatar_url);
                 member.status_text.clone_from(&profile.status_text);
+                member.status_emoji.clone_from(&profile.status_emoji);
                 member.accent_color.clone_from(&profile.accent_color);
                 member
                     .avatar_decoration
                     .clone_from(&profile.avatar_decoration);
+                member.style.clone_from(&profile.style);
             }
         }
         for history in self.channels.values_mut() {
@@ -1225,6 +1284,9 @@ impl State {
                 }
             }
         }
+        // The list hides the status (GEL-279) and the server tag (GEL-98) of
+        // someone I block.
+        let blocked = self.blocks_user(user);
         let requests = self.dm_requests.iter_mut().flatten();
         let listed = self.dms.iter_mut().filter_map(|d| match d {
             Conversation::Dm(dm) => Some(dm),
@@ -1232,6 +1294,8 @@ impl State {
                 for member in group.members.iter_mut().filter(|m| m.id == user) {
                     member.name.clone_from(&profile.name);
                     member.avatar_url.clone_from(&profile.avatar_url);
+                    member.style.clone_from(&profile.style);
+                    member.frame.follow(profile);
                 }
                 None
             }
@@ -1240,9 +1304,41 @@ impl State {
             if dm.peer.id == user {
                 dm.peer.name.clone_from(&profile.name);
                 dm.peer.avatar_url.clone_from(&profile.avatar_url);
+                dm.peer.style.clone_from(&profile.style);
+                if blocked {
+                    dm.peer.style.tag = None;
+                }
+                dm.peer.frame.follow(profile);
+                if !dm.peer.deleted && !blocked {
+                    dm.peer.status_text.clone_from(&profile.status_text);
+                    dm.peer.status_emoji.clone_from(&profile.status_emoji);
+                }
             }
         }
-        self.profiles.remove(&user);
+        if let Some(list) = &mut self.friends {
+            for friend in list.friends.iter_mut().filter(|f| f.user.id == user) {
+                friend.frame.follow(profile);
+            }
+            let people = list.friends.iter_mut().map(|f| &mut f.user);
+            let asked = list.incoming.iter_mut().chain(&mut list.outgoing);
+            for person in people.chain(asked.map(|r| &mut r.user)) {
+                if person.id == user {
+                    person.style.clone_from(&profile.style);
+                }
+            }
+        }
+        let cards = self.profiles.iter_mut().filter(|((id, _), _)| *id == user);
+        for (_, card) in cards {
+            card.name.clone_from(&profile.name);
+            card.username.clone_from(&profile.username);
+            card.avatar_url.clone_from(&profile.avatar_url);
+            card.status_text.clone_from(&profile.status_text);
+            card.status_emoji.clone_from(&profile.status_emoji);
+            card.accent_color.clone_from(&profile.accent_color);
+            card.avatar_decoration
+                .clone_from(&profile.avatar_decoration);
+            card.style.clone_from(&profile.style);
+        }
     }
 
     /// A member's account was deleted (`k: "x"`): their messages leave the
@@ -1463,3 +1559,5 @@ fn group_of(status: PresenceStatus) -> PresenceStatus {
 mod tests;
 #[cfg(test)]
 mod tests_polls;
+#[cfg(test)]
+mod tests_server_nicknames;

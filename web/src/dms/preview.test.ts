@@ -17,6 +17,7 @@ const viewer = { id: ADA, name: "Ada" };
 const dm = (
   last?: Partial<LastMessage>,
   status_text?: string,
+  status_emoji?: string,
 ): DirectMessage => ({
   id: "dm-1",
   kind: "dm",
@@ -26,6 +27,7 @@ const dm = (
     name: "Jonas",
     avatar_url: null,
     ...(status_text === undefined ? {} : { status_text }),
+    ...(status_emoji === undefined ? {} : { status_emoji }),
   },
   ...(last
     ? {
@@ -101,6 +103,17 @@ describe("the second line of a DM row", () => {
     expect(
       rowPreview(dm({ excerpt: "geheim" }, "Im Urlaub"), viewer, false),
     ).toEqual({ kind: "status", text: "Im Urlaub" });
+  });
+
+  it("puts the status emoji before the status text, or shows it alone (GEL-111)", () => {
+    expect(rowPreview(dm(undefined, "Im Urlaub", "🏖️"), viewer, true)).toEqual({
+      kind: "status",
+      text: "🏖️ Im Urlaub",
+    });
+    expect(rowPreview(dm(undefined, undefined, "🎧"), viewer, true)).toEqual({
+      kind: "status",
+      text: "🎧",
+    });
   });
 
   it("shows nothing without a message or a status", () => {

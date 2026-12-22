@@ -19,6 +19,7 @@ import {
   switchAccount,
   changePassword,
   checkSession,
+  chooseRecentAvatar,
   claimProfileWrite,
   completeOidc,
   endAccount,
@@ -45,6 +46,7 @@ import {
   signInWithCode,
   signInWithPasskey,
   startOidc,
+  rereadAccount,
   updateProfile,
   uploadAvatar,
   useProfileWrites,
@@ -137,6 +139,28 @@ describe("session store", () => {
     expect(useSession.getState().operator).toBe(true);
     await logout();
     expect(useSession.getState().operator).toBe(false);
+  });
+
+  // GEL-111
+  it("reads the account again, but never over a change made meanwhile", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    fakeApi({
+      "GET /api/auth/session": () => json(200, { user: ada, csrf_token: "c1" }),
+      "GET /api/me": async () => {
+        await held;
+        return json(200, { ...ada, name: "Ada alt" });
+      },
+      "PATCH /api/me": () => json(200, { ...ada, name: "Ada neu" }),
+    });
+    await ensureSession();
+    const reread = rereadAccount();
+    await updateProfile({ name: "Ada neu" });
+    answer();
+    await reread;
+    expect(useSession.getState().user?.name).toBe("Ada neu");
+    await rereadAccount();
+    expect(useSession.getState().user?.name).toBe("Ada alt");
   });
 
   it("knows no operator when the session does not say so", async () => {
@@ -894,6 +918,22 @@ describe("session store", () => {
     expect(new Headers(sent?.headers).get("Content-Type")).toBe("image/jpeg");
     expect(new Headers(sent?.headers).get("x-csrf-token")).toBe("c2");
     expect(useSession.getState().user).toEqual(uploaded);
+  });
+
+  // GEL-332
+  it("choosing an earlier picture sends no body and stores the server row", async () => {
+    const file = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const chosen = { ...ada, avatar_url: `/api/avatars/u1/${file}` };
+    const calls = fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      [`PUT /api/me/avatar/${file}`]: () => json(200, chosen),
+    });
+    await login("ada@example.com", "password123");
+
+    await expect(chooseRecentAvatar(file)).resolves.toEqual(chosen);
+    expect(calls.at(-1)).toBe(`PUT /api/me/avatar/${file}`);
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body).toBeUndefined();
+    expect(useSession.getState().user).toEqual(chosen);
   });
 
   it("a failed avatar upload leaves the signed-in user unchanged", async () => {

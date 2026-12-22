@@ -1,9 +1,12 @@
+import { serverNow } from "../api/client.ts";
 import { BlockButton } from "../blocks/BlockButton.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { NicknameActions } from "../people/NicknameActions.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { members } from "../i18n/catalogs/members.ts";
+import { badgesOf } from "../profile/badges.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
 import { personCall } from "../voice/activeCalls.ts";
 import { useCallServers } from "../voice/useCallServers.ts";
@@ -11,6 +14,7 @@ import type { PresenceStatus } from "../ws/protocol.ts";
 import { GhostButton } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
+import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
 import { useUserCard } from "./userCard.ts";
 import { Button } from "./ui/Button.tsx";
 
@@ -44,13 +48,17 @@ export function UserProfilePanel({
     useCallServers(active && !blocked ? userId : null),
     userId,
   );
+  const t = useT(members);
   const tc = useT(common);
   return (
     <div className="member-profile">
       <ProfileCardView
+        id={userId}
         person={person}
-        nickname={nickname}
+        shownName={nickname}
         presence={presence}
+        badges={badgesOf(card ?? {}, serverNow())}
+        onLeave={onClose}
       />
       {query.isError && !card ? (
         <Button
@@ -62,9 +70,19 @@ export function UserProfilePanel({
           {tc("tryAgain")}
         </Button>
       ) : null}
+      {card ? (
+        <dl className="member-profile__details">
+          <ProfileDate label={t("profile.created")} at={card.created_at} />
+          <ProfileDate
+            label={t("profile.friendsSince")}
+            at={card.friends_since}
+          />
+        </dl>
+      ) : null}
       {place ? (
         <ProfilePlace userId={userId} place={place} named onLeave={onClose} />
       ) : null}
+      <ProfileShared card={card} onLeave={onClose} />
       <div className="member-profile__actions">
         {self ? null : (
           <>

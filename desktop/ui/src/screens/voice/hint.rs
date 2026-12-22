@@ -36,7 +36,9 @@ fn entries(app: &AppCtx, server: Uuid) -> (Vec<Entry>, bool, Option<(Uuid, Uuid)
         let name_of = |u: &Uuid| {
             detail
                 .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
-                .map_or(texts::people_someone().to_owned(), |m| m.name.clone())
+                .map_or(texts::people_someone().to_owned(), |m| {
+                    s.shown_member(m).name.to_owned()
+                })
         };
         let allowed = super::session::may_join(s, server);
         let mut out: Vec<Entry> = s

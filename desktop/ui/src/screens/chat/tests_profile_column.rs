@@ -4,7 +4,7 @@
 //! and the avatar opens the dialog there.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, vec2};
@@ -12,8 +12,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, Reply, click_role, focused_label, launcher, wait_for, wait_for_label, wait_until_idle,
-    workspace,
+    FakeApi, HOME, Reply, click_role, focused_label, launcher, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -38,18 +38,26 @@ fn profile(id: &str, name: &str) -> Value {
         "id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
         "avatar_url": null, "created_at": "2025-03-04T12:00:00Z", "bio": null,
         "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
-        "banner_url": null, "avatar_decoration": null
+        "banner_url": null, "avatar_decoration": null,
+        "can_message": true, "can_friend": true
     })
 }
 
 /// DMs with Mia and Kai, one message in each. Mia's profile fails while
 /// `failing` holds; `gone`: Mia deleted her account.
 fn api(failing: Arc<AtomicBool>, gone: bool) -> FakeApi {
+    FakeApi::start(true, routes(failing, gone))
+}
+
+fn routes(
+    failing: Arc<AtomicBool>,
+    gone: bool,
+) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
     let dms = json!([
         dm(WITH_MIA, MIA, "Mia", gone),
         dm(WITH_KAI, KAI, "Kai", false)
     ]);
-    FakeApi::start(true, move |method, path, _| {
+    move |method, path, _| {
         let reply = match path {
             "/dms" => json!(dms),
             "/users/me/blocks" => json!([]),
@@ -63,7 +71,15 @@ fn api(failing: Arc<AtomicBool>, gone: bool) -> FakeApi {
                 }
                 profile(MIA, "Mia")
             }
-            _ if path == format!("/users/{KAI}") => profile(KAI, "Kai"),
+            _ if path == format!("/users/{KAI}") => {
+                let mut kai = profile(KAI, "Kai");
+                kai["friends_since"] = json!("2026-11-05T12:00:00Z");
+                kai["mutual_servers"] = json!({"items": [{"id": HOME, "name": "Brettspiele", "icon_url": null}],
+                           "more": 0});
+                kai["mutual_friends"] = json!({"items": [{"id": MIA, "name": "Mia",
+                    "username": "mia", "avatar_url": null}], "more": 0});
+                kai
+            }
             _ => {
                 let of = path.strip_prefix("/channels/");
                 match of.and_then(|rest| rest.split_once('/')) {
@@ -86,7 +102,7 @@ fn api(failing: Arc<AtomicBool>, gone: bool) -> FakeApi {
             }
         };
         Some(Reply::json(reply))
-    })
+    }
 }
 
 fn open(api: &FakeApi, channel: &str) -> Harness<'static> {
@@ -191,6 +207,119 @@ fn the_avatar_moves_the_focus_into_the_open_column() {
         focused_label(&harness).as_deref(),
         Some("Benutzernamen kopieren")
     );
+}
+
+#[test]
+fn shared_friends_and_servers_open_from_the_profile() {
+    let _config = TempConfig::new("dm-profile-shared");
+    let api = api(Arc::default(), false);
+    let mut harness = open(&api, WITH_KAI);
+    let shares = |h: &Harness<'_>| {
+        ["Konto erstellt", "Befreundet seit"]
+            .iter()
+            .all(|label| h.query_by_role_and_label(Role::Label, label).is_some())
+            && h.query_by_role_and_label(Role::Heading, "Gemeinsame Server")
+                .is_some()
+            && h.query_by_role_and_label(Role::Heading, "Gemeinsame Freunde")
+                .is_some()
+    };
+    click_role(&mut harness, Role::Button, "Offline Kai");
+    wait_for(&mut harness, "what Kai shares, in the dialog", |h| {
+        dialog(h, "Kai") && shares(h)
+    });
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Mia");
+    wait_for(&mut harness, "Mia's profile in its place", |h| {
+        dialog(h, "Mia") && !dialog(h, "Kai")
+    });
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the dialog closed", |h| !dialog(h, "Mia"));
+
+    click_role(&mut harness, Role::Button, TOGGLE);
+    wait_for(&mut harness, "what Kai shares, in the column", |h| {
+        column(h).is_some() && shares(h)
+    });
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Button, "Mia");
+    wait_for(&mut harness, "Mia's profile", |h| dialog(h, "Mia"));
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the dialog closed", |h| !dialog(h, "Mia"));
+    click_role(&mut harness, Role::Link, "Brettspiele");
+    wait_for_path(&mut harness, &format!("/s/{HOME}"));
+}
+
+/// Kai's profile stays open, in the dialog and in the column: a new status
+/// (`pf`) shows with the rest of it still there; once he shows his card only
+/// to friends, the rest goes without opening it again; when it cannot be
+/// read again, it goes too.
+#[test]
+fn an_open_profile_follows_its_owners_changes() {
+    for in_column in [false, true] {
+        let _config = TempConfig::new("dm-profile-live");
+        // What Kai's profile answers: 0 whole, 1 limited, 2 an error.
+        let kai = Arc::new(AtomicU8::new(0));
+        let answers = kai.clone();
+        let read = Arc::new(AtomicUsize::new(0));
+        let counted = read.clone();
+        let base = routes(Arc::default(), false);
+        let api = FakeApi::with_gateway(true, move |method, path, body| {
+            let mut reply = base(method, path, body)?;
+            if path == format!("/users/{KAI}") {
+                counted.fetch_add(1, Ordering::SeqCst);
+                match answers.load(Ordering::SeqCst) {
+                    0 => reply.body["bio"] = json!("Spielt Go."),
+                    1 => reply = Reply::json(profile(KAI, "Kai")),
+                    _ => return Some(Reply::error(500, "internal")),
+                }
+            }
+            Some(reply)
+        });
+        let status = |text: Option<&str>| {
+            api.gateway.push(json!({"op": "pf", "p": {
+                "user_id": KAI, "name": "Kai", "username": "kai", "avatar_url": null,
+                "status_text": text, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": null,
+            }}));
+        };
+        let reads = || read.load(Ordering::SeqCst);
+        let whole = |h: &Harness<'_>| {
+            h.query_by_label("Spielt Go.").is_some()
+                && h.query_by_role_and_label(Role::Heading, "Gemeinsame Server")
+                    .is_some()
+        };
+        let mut harness = open(&api, WITH_KAI);
+        let opener = if in_column { TOGGLE } else { "Offline Kai" };
+        click_role(&mut harness, Role::Button, opener);
+        wait_for(&mut harness, "Kai's whole profile", whole);
+        wait_until_idle(&mut harness);
+
+        let before = reads();
+        status(Some("Beim Turnier"));
+        wait_for(&mut harness, "the new status, read again", |h| {
+            assert!(whole(h), "the profile blinked");
+            h.query_all_by_label("Beim Turnier").next().is_some() && reads() > before
+        });
+        wait_until_idle(&mut harness);
+        assert!(whole(&harness));
+
+        kai.store(1, Ordering::SeqCst);
+        status(None);
+        wait_for(&mut harness, "the limited card", |h| {
+            h.query_by_label("Spielt Go.").is_none()
+        });
+        wait_until_idle(&mut harness);
+        assert!(harness.query_by_label("@kai").is_some());
+        assert!(!whole(&harness));
+
+        kai.store(0, Ordering::SeqCst);
+        status(None);
+        wait_for(&mut harness, "the whole profile again", whole);
+        wait_until_idle(&mut harness);
+        kai.store(2, Ordering::SeqCst);
+        status(None);
+        wait_for_label(&mut harness, "Erneut versuchen");
+        assert!(!whole(&harness));
+    }
 }
 
 /// A deleted account has no profile to show: no toggle, and no column

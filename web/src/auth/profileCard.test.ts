@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { centeredCrop } from "./avatarImage.ts";
 import {
   BIO_MAX,
   PRONOUNS_MAX,
   STATUS_TEXT_MAX,
   cardFormOf,
   fieldMessage,
-  isUploadedAvatar,
   isUploadedBanner,
   profileCardPatch,
   profileTextLength,
@@ -18,7 +16,9 @@ import {
   validatePronouns,
   validateStatusText,
 } from "./rules.ts";
+import { animatedAvatarUrl, isUploadedAvatar } from "./avatarUrl.ts";
 import { bannerOf } from "../components/profileStyle.ts";
+import type { ProfileCard } from "./types.ts";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -67,6 +67,22 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
     expect(isUploadedBanner("https://cdn.example/banner.png")).toBe(false);
   });
 
+  // GEL-330: the server marks an animated upload by a version-8 UUID as its
+  // file name, so its address keeps the shape v0.28 clients accept.
+  it("an animated upload is an upload whose animation has its own address", () => {
+    const animated = `/api/avatars/${ID}/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d`;
+    expect(isUploadedAvatar(animated)).toBe(true);
+    expect(animatedAvatarUrl(animated)).toBe(`${animated}/animated`);
+    for (const url of [
+      `/api/avatars/${ID}/${ID}`,
+      `${animated}?animated`,
+      `/api/banners/${ID}/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d`,
+      "https://cdn.example/0b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d",
+    ]) {
+      expect(animatedAvatarUrl(url)).toBeNull();
+    }
+  });
+
   it("the PATCH carries only changed fields, normalised like the API", () => {
     const saved = {
       bio: "Hallo",
@@ -74,21 +90,55 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
       accent_color: "#00aa88",
       avatar_decoration: "ring" as const,
     };
-    const form = cardFormOf(saved);
-    expect(profileCardPatch(form, saved)).toEqual({});
+    const now = new Date(2026, 11, 21, 15, 0);
+    const form = cardFormOf(saved, now);
+    expect(profileCardPatch(form, saved, now)).toEqual({});
     expect(
       profileCardPatch(
         {
           ...form,
           pronouns: " sie/ihr ",
           accent_color: "#00AA88",
-          status_text: " Da ",
+          status: { ...form.status, text: " Da " },
           avatar_decoration: "",
         },
         saved,
+        now,
       ),
-    ).toEqual({ status_text: "Da", avatar_decoration: "" });
+    ).toEqual({
+      // The status is sent whole, ending today by default (GEL-111).
+      status_text: "Da",
+      status_emoji: "",
+      status_until: new Date(2026, 11, 22).toISOString(),
+      avatar_decoration: "",
+    });
     expect(profileCardPatch({ ...form, bio: "" }, saved)).toEqual({ bio: "" });
+  });
+
+  // GEL-335
+  it("keeps what a newer server set while the rest of the card is saved", () => {
+    const saved = {
+      avatar_decoration: "crown",
+      profile_effect: "fireworks",
+      card_frame: "lace",
+    } as unknown as ProfileCard;
+    const form = { ...cardFormOf(saved), pronouns: "sie/ihr" };
+    expect(validateCardForm(form)).toEqual({});
+    expect(profileCardPatch(form, saved)).toEqual({ pronouns: "sie/ihr" });
+    expect(
+      profileCardPatch({ ...form, pronouns: "", card_frame: "" }, saved),
+    ).toEqual({ card_frame: "" });
+  });
+
+  it("sends the card's tint only when it is switched, also from a v0.28 server", () => {
+    expect(
+      profileCardPatch({ ...cardFormOf({}), card_tinted: true }, {}),
+    ).toEqual({ card_tinted: true });
+    const tinted = { card_tinted: true };
+    expect(profileCardPatch(cardFormOf(tinted), tinted)).toEqual({});
+    expect(
+      profileCardPatch({ ...cardFormOf(tinted), card_tinted: false }, tinted),
+    ).toEqual({ card_tinted: false });
   });
 
   it("validates the whole card form with German messages", () => {
@@ -129,35 +179,5 @@ describe("banner", () => {
       });
     }
     expect(bannerOf({})).toBeNull();
-  });
-
-  it("crops the centered strip with the target ratio", () => {
-    expect(centeredCrop(1200, 400, 960, 320)).toEqual({
-      x: 0,
-      y: 0,
-      width: 1200,
-      height: 400,
-    });
-    // Tall photo: full width, a centered 3:1 band.
-    expect(centeredCrop(900, 1200, 960, 320)).toEqual({
-      x: 0,
-      y: 450,
-      width: 900,
-      height: 300,
-    });
-    // Very wide panorama: full height, centered.
-    expect(centeredCrop(3000, 300, 960, 320)).toEqual({
-      x: 1050,
-      y: 0,
-      width: 900,
-      height: 300,
-    });
-    // Square avatar crop is unchanged by the generalisation.
-    expect(centeredCrop(400, 300, 256, 256)).toEqual({
-      x: 50,
-      y: 0,
-      width: 300,
-      height: 300,
-    });
   });
 });

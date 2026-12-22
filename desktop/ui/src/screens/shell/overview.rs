@@ -14,7 +14,8 @@ use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec
 use gelabber_call::VideoKey;
 use gelabber_client::store::collation_key;
 use gelabber_client::{
-    Attachment, ChannelKind, Client, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
+    Attachment, Author, ChannelKind, Client, HistoryQuery, Message, Permission, ServerDetail,
+    SharedFile,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
@@ -616,12 +617,23 @@ fn alone(
 
 // --------------------------------------------------------------- im call
 
+/// Someone in a call of "Im Anruf".
+struct Seated {
+    id: Uuid,
+    /// As the viewer sees them in the server (GEL-91).
+    name: String,
+    /// The account's name, for the avatar's initials.
+    account: String,
+    avatar: Option<String>,
+    me: bool,
+}
+
 /// A voice channel with someone in it, for "Im Anruf".
 struct CallRoom {
     channel: Uuid,
     name: String,
-    /// Who sits there (id, name, picture, the user), by name as the sidebar.
-    people: Vec<(Uuid, String, Option<String>, bool)>,
+    /// Who sits there, by name as the sidebar.
+    people: Vec<Seated>,
     /// Someone there shares a screen.
     live: bool,
     /// The user's own call.
@@ -670,12 +682,22 @@ fn calls(app: &AppCtx, detail: &ServerDetail) -> Vec<CallRoom> {
                 if room.occupants.is_empty() {
                     return None;
                 }
-                let mut people: Vec<(Uuid, String, Option<String>, bool)> = room
+                let mut people: Vec<(Uuid, Seated)> = room
                     .occupants
                     .iter()
-                    .map(|p| (p.id, p.name.clone(), p.avatar.clone(), p.me))
+                    .map(|p| {
+                        let seated = Seated {
+                            id: p.id,
+                            name: p.name.clone(),
+                            account: p.account.clone(),
+                            avatar: p.avatar.clone(),
+                            me: p.me,
+                        };
+                        (p.id, seated)
+                    })
                     .collect();
-                people.sort_by_cached_key(|(id, name, _, _)| (collation_key(name), *id));
+                people.sort_by_cached_key(|(id, p)| (collation_key(&p.name), *id));
+                let people = people.into_iter().map(|(_, p)| p).collect();
                 Some(CallRoom {
                     channel,
                     name: room.channel_name.clone(),
@@ -792,11 +814,11 @@ fn calls_block(
         let rest = room.people.len() - shown;
         let mut chips: Vec<(f32, Block)> = room.people[..shown]
             .iter()
-            .map(|(_, name, _, me)| {
-                let shown_name = if *me {
+            .map(|p| {
+                let shown_name = if p.me {
                     servers::overview_you()
                 } else {
-                    name.as_str()
+                    p.name.as_str()
                 };
                 let block = line(ui, shown_name, SMALL, c.text, 140.0 - 30.0);
                 (24.0 + 6.0 + block.width(), block)
@@ -923,8 +945,9 @@ fn calls_block(
                 ui,
                 app.images,
                 *rect,
-                &person.1,
-                person.2.as_deref(),
+                Some(person.id),
+                &person.account,
+                person.avatar.as_deref(),
                 10.0,
                 1.0,
                 c.surface,
@@ -997,8 +1020,10 @@ struct Stream {
     channel: Uuid,
     /// The voice channel's name, under the person's.
     channel_name: String,
-    /// The member's name (initials, the picture's name).
+    /// The member as the viewer sees them in the server (GEL-91).
     name: String,
+    /// The account's name, for the avatar's initials.
+    account: String,
     avatar: Option<String>,
     own: bool,
     /// This client sits in that call.
@@ -1045,6 +1070,7 @@ fn streams(app: &AppCtx, detail: &ServerDetail) -> Vec<Stream> {
                     channel,
                     channel_name: channel_name.clone(),
                     name: p.name.clone(),
+                    account: p.account.clone(),
                     avatar: p.avatar.clone(),
                     own: p.me,
                     here: room.here,
@@ -1140,7 +1166,8 @@ fn streams_block(
                         ui,
                         app.images,
                         avatar,
-                        &st.name,
+                        Some(st.owner),
+                        &st.account,
                         st.avatar.as_deref(),
                         16.0,
                         1.0,
@@ -1199,7 +1226,8 @@ fn streams_block(
             ui,
             app.images,
             Rect::from_min_size(pos2(x, y0), Vec2::splat(20.0)),
-            &st.name,
+            Some(st.owner),
+            &st.account,
             st.avatar.as_deref(),
             9.0,
             1.0,
@@ -1422,7 +1450,9 @@ fn missed(
     let h2 = Block::single(ui, servers::overview_missed(), H2, c.text);
     h2.paint(ui.painter(), pos2(left, top));
     let mut y = top + h2.height() + 10.0;
-    let names = mentions::server_names(detail);
+    let names = app
+        .client
+        .with_state(|s| mentions::shown_names(&mentions::server_members(detail), s));
     let roles = content::role_tags(detail);
     let channels = app.client.with_state(mentions::known_channels);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
@@ -1509,6 +1539,15 @@ type People<'a> = (
 fn spoilers_shown(ui: &Ui, detail: &ServerDetail) -> bool {
     let moderates = detail.server.can(Permission::ManageMessages);
     prefs::get(ui.ctx()).spoilers.shown(moderates)
+}
+
+/// The author of something in `channel` as the viewer sees them in its
+/// server (GEL-91, GEL-94); the avatar's initials keep the account's name.
+fn author_shown(app: &AppCtx, channel: Uuid, author: &Author) -> (String, Option<String>) {
+    app.client.with_state(|s| {
+        let shown = s.shown_author(channel, author);
+        (shown.name.to_owned(), shown.avatar_url.map(str::to_owned))
+    })
 }
 
 /// One card: the channel's head with "Als gelesen markieren" and "Öffnen",
@@ -1639,11 +1678,17 @@ fn missed_card(
     // The first card answers in place: Enter sends.
     if first {
         y += 12.0;
-        // Its people, roles, channels and emoji, as the chat names them.
-        let members: Vec<Member> = people
-            .0
-            .iter()
-            .filter_map(|(id, name)| Some(Member::person(id.parse().ok()?, name.clone())))
+        // Its people, roles, channels and emoji, as the chat names them: a
+        // draft names people as the server does, never by the reader's own
+        // nickname for them (GEL-313, GEL-91).
+        let members: Vec<Member> = app
+            .client
+            .with_state(|s| {
+                s.detail(server)
+                    .map(|d| d.members.iter().map(Member::of_server).collect::<Vec<_>>())
+            })
+            .unwrap_or_default()
+            .into_iter()
             .chain(people.1.iter().map(|(id, r)| Member {
                 id: *id,
                 name: r.name.clone(),
@@ -1886,7 +1931,7 @@ fn missed_line(
         let text = poll::one_line(last, names, channels);
         let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
-        let author = format!("{}:", last.author.shown_name());
+        let author = format!("{}:", author_shown(app, last.channel_id, &last.author).0);
         let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
         paint_mid(ui.painter(), &who, x, cy);
         let rest = preview_w - who.width() - 4.0;
@@ -1918,25 +1963,21 @@ fn message_row(
     let col_left = left + 32.0 + 12.0;
     let col_w = (width - 44.0).max(40.0);
     let mut y = top + 8.0;
+    let (author, picture) = author_shown(app, m.channel_id, &m.author);
     common::avatar(
         ui,
         app.images,
         Rect::from_min_size(pos2(left, y), Vec2::splat(32.0)),
+        Some(m.author.id),
         m.author.shown_name(),
-        m.author.avatar_url.as_deref(),
+        picture.as_deref(),
         12.0,
         1.0,
         c.surface,
     );
     let when = time::format_when(m.created_at, Utc::now());
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
-    let name = line(
-        ui,
-        m.author.shown_name(),
-        NAME,
-        c.text,
-        col_w - stamp.width() - 8.0,
-    );
+    let name = line(ui, &author, NAME, c.text, col_w - stamp.width() - 8.0);
     name.paint(ui.painter(), pos2(col_left, y));
     stamp.paint(
         ui.painter(),
@@ -2368,7 +2409,9 @@ fn shared_column(
                     .description
                     .clone()
                     .filter(|_| !covered)
-                    .unwrap_or_else(|| servers::overview_picture_by(f.author.shown_name())),
+                    .unwrap_or_else(|| {
+                        servers::overview_picture_by(&author_shown(app, f.channel_id, &f.author).0)
+                    }),
             );
             if covered {
                 attachments::paint_spoiler(ui, tile);
@@ -2437,12 +2480,14 @@ fn shared_column(
         );
         // Under it: avatar 18, the name (600, text) and "· time" (muted).
         let cy = tile.bottom() + 7.0 + 9.0;
+        let (author, picture) = author_shown(app, f.channel_id, &f.author);
         common::avatar(
             ui,
             app.images,
             Rect::from_min_size(pos2(at.x, cy - 9.0), Vec2::splat(18.0)),
+            Some(f.author.id),
             f.author.shown_name(),
-            f.author.avatar_url.as_deref(),
+            picture.as_deref(),
             8.0,
             1.0,
             c.bg,
@@ -2452,7 +2497,7 @@ fn shared_column(
         let stamp = Block::single(ui, &when, style, c.muted);
         let name = line(
             ui,
-            f.author.shown_name(),
+            &author,
             style.weight(600.0),
             c.text,
             (TILE.x - 24.0 - 6.0 - stamp.width()).max(16.0),
@@ -2600,6 +2645,7 @@ mod tests {
                 channel: Uuid::from_u128(0x20),
                 channel_name: "Sofa".into(),
                 name: "Jonas".into(),
+                account: "Jonas".into(),
                 avatar: None,
                 own,
                 here,

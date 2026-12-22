@@ -12,6 +12,7 @@ import {
   forgetSessionEnd,
   isSessionEndReason,
   noteSessionEnd,
+  rereadAccount,
 } from "../auth/session.ts";
 import { useDms } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
@@ -19,33 +20,44 @@ import { useRawServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
 import { resumeCall, useVoice } from "../voice/session.ts";
-import { getGateway } from "./client.ts";
+import { getGateway, type Gateway } from "./client.ts";
 import { topicKey, type Topic } from "./protocol.ts";
 import { useLiveBridge } from "./useLive.ts";
 import { useRealtimeBridge } from "./useRealtime.ts";
+
+/** Keeps the signed-in session in step with the socket. */
+export function followSession(gateway: Gateway): () => void {
+  // A 401 handshake (session ended elsewhere) only shows as a close.
+  const offRefused = gateway.onRefused(() => void checkSession());
+  // The server says why it ended the session (GEL-83): the sign-in
+  // page shows that, once the check confirms the session is gone.
+  const offEnded = gateway.onSessionEnded((reason) => {
+    noteSessionEnd(isSessionEndReason(reason) ? reason : "expired");
+    void checkSession();
+  });
+  const offReady = gateway.onReady(() => {
+    forgetSessionEnd();
+    void rereadAccount();
+  });
+  return () => {
+    offRefused();
+    offEnded();
+    offReady();
+  };
+}
 
 export function useGatewaySession(userId: string | null): void {
   const generation = scopeGeneration();
   useEffect(() => {
     const gateway = getGateway();
     if (userId) {
-      // A 401 handshake (session ended elsewhere) only shows as a close.
-      const offRefused = gateway.onRefused(() => void checkSession());
-      // The server says why it ended the session (GEL-83): the sign-in
-      // page shows that, once the check confirms the session is gone.
-      const offEnded = gateway.onSessionEnded((reason) => {
-        noteSessionEnd(isSessionEndReason(reason) ? reason : "expired");
-        void checkSession();
-      });
-      const offReady = gateway.onReady(forgetSessionEnd);
+      const unfollow = followSession(gateway);
       gateway.start();
       // After a reload, the call this tab was in (GEL-290). The join waits
       // for the gateway as any join does.
       resumeCall(userId);
       return () => {
-        offRefused();
-        offEnded();
-        offReady();
+        unfollow();
         gateway.resetSession();
       };
     }

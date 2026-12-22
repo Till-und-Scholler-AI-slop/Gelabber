@@ -131,8 +131,9 @@ impl Dialog {
                             note: None,
                             trailing: asked.then(|| texts::ring_asked().to_owned()),
                             icon: RowIcon::Avatar {
+                                id: Some(member.user_id),
                                 name: member.name.clone(),
-                                url: member.avatar_url.clone(),
+                                url: member.server_avatar().map(str::to_owned),
                                 presence: None,
                             },
                             badge: gelabber_client::Badge::default(),

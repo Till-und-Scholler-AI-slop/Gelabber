@@ -17,6 +17,8 @@ export type UnreadEntry = {
   /** A direct message's other person's picture, a group's first other
    *  member's. */
   avatar?: string | null;
+  /** A direct message's other person. */
+  peerId?: string;
 };
 
 /** `server` null: the direct messages. */
@@ -73,10 +75,11 @@ export function unreadGroups({
         ? [
             {
               ...entry(row, conversationName(dm, viewer), "dm"),
-              avatar:
-                dm.kind === "dm"
-                  ? dm.peer.avatar_url
-                  : (otherMembers(dm, viewer)[0]?.avatar_url ?? null),
+              ...(dm.kind === "dm"
+                ? { avatar: dm.peer.avatar_url, peerId: dm.peer.id }
+                : {
+                    avatar: otherMembers(dm, viewer)[0]?.avatar_url ?? null,
+                  }),
             },
           ]
         : [];

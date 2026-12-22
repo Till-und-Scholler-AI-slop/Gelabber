@@ -31,6 +31,8 @@ pub struct OpenRing {
     pub ring: Ring,
     pub server_name: String,
     pub channel_name: String,
+    /// Whoever rings as the server shows them (GEL-94).
+    pub avatar_url: Option<String>,
 }
 
 impl State {
@@ -80,6 +82,15 @@ impl State {
                 ring: ring.clone(),
                 server_name: detail.server.name.clone(),
                 channel_name: channel.name.clone(),
+                avatar_url: self
+                    .shown(
+                        Some(ring.server),
+                        ring.from.id,
+                        &ring.from.name,
+                        ring.from.avatar_url.as_deref(),
+                    )
+                    .avatar_url
+                    .map(str::to_owned),
             })
         };
         self.rings

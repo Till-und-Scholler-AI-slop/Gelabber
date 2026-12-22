@@ -16,10 +16,10 @@ mod details;
 mod dm_note;
 mod draft_field;
 mod draft_look;
-mod emoji;
+pub(crate) mod emoji;
 pub(crate) mod emoji_codes;
 mod emoji_tone;
-mod emoji_usage;
+pub(crate) mod emoji_usage;
 mod field_menu;
 mod file_chips;
 mod files;
@@ -91,7 +91,8 @@ use crate::screens::layout;
 use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
+use crate::widgets::{AvatarFrame, Presence, TYPING_DOTS, typing_dots};
+pub(crate) use actions::open_message_link;
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
 pub(crate) use composer::edit_id as composer_field;
@@ -550,12 +551,13 @@ impl Conversation {
 
 /// A group's faces in the header (GEL-311): two of its other members.
 struct GroupHead {
-    faces: Vec<(String, Option<String>)>,
+    faces: Vec<(Uuid, String, Option<String>)>,
     count: usize,
 }
 
 /// The other person of a DM, for the header.
 struct DmPeer {
+    id: Uuid,
     name: String,
     avatar: Option<String>,
     presence: Presence,
@@ -585,6 +587,68 @@ fn show_latest(
 }
 
 /// Whether the close button of a voice channel's chat was pressed.
+/// How the authors' names are drawn, by user id (GEL-82): in a server
+/// channel with the member's roles (GEL-321), in a DM or a group each
+/// person's own style.
+fn author_styles(
+    s: &gelabber_client::State,
+    server: Option<Uuid>,
+    channel: Uuid,
+) -> HashMap<Uuid, gelabber_client::NameStyle> {
+    use gelabber_client::NameStyle;
+    if let Some(server) = server {
+        let Some(detail) = s.detail(server) else {
+            return HashMap::new();
+        };
+        return detail
+            .members
+            .iter()
+            .map(|m| (m.user_id, NameStyle::member(m, detail)))
+            .collect();
+    }
+    let peer = s.dm(channel).map(|dm| (dm.peer.id, &dm.peer.style));
+    let group = s.group(channel).into_iter().flat_map(|g| &g.members);
+    let mine = s.my_style();
+    let me = s.me().map(|u| u.id).zip(mine.as_ref());
+    peer.into_iter()
+        .chain(group.map(|m| (m.id, &m.style)))
+        .chain(me)
+        .map(|(id, style)| (id, NameStyle::personal(style)))
+        .collect()
+}
+
+/// The authors' avatar frames, by user id (GEL-335): in a server channel
+/// its members', so an author who left has none, else the people's of the
+/// DM or the group.
+fn author_frames(
+    s: &gelabber_client::State,
+    server: Option<Uuid>,
+    channel: Uuid,
+) -> HashMap<Uuid, AvatarFrame> {
+    let of = |id: Uuid, decoration: &Option<String>, accent: &Option<String>| {
+        Some((
+            id,
+            AvatarFrame::of(decoration.as_deref(), accent.as_deref())?,
+        ))
+    };
+    if let Some(server) = server {
+        let members = s.detail(server).into_iter().flat_map(|d| &d.members);
+        return members
+            .filter_map(|m| of(m.user_id, &m.avatar_decoration, &m.accent_color))
+            .collect();
+    }
+    let peer = s.dm(channel).map(|dm| (dm.peer.id, &dm.peer.frame));
+    let group = s.group(channel).into_iter().flat_map(|g| &g.members);
+    let me = s
+        .me()
+        .and_then(|u| of(u.id, &u.avatar_decoration, &u.accent_color));
+    peer.into_iter()
+        .chain(group.map(|m| (m.id, &m.frame)))
+        .filter_map(|(id, frame)| Some((id, AvatarFrame::styled(frame)?)))
+        .chain(me)
+        .collect()
+}
+
 fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -644,7 +708,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
-    let names = mentions::names(&conv.members);
+    let names = match conv.server {
+        Some(_) => client.with_state(|s| mentions::shown_names(&conv.members, s)),
+        None => mentions::names(&conv.members),
+    };
     let channels = client.with_state(mentions::known_channels);
     let own = OwnEmoji {
         list: &conv.emoji,
@@ -655,26 +722,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .server
         .and_then(|server| client.with_state(|s| s.detail(server).map(content::role_tags)))
         .unwrap_or_default();
-    // Author names take the colour of their highest role that has one in a
-    // server channel (GEL-321, GEL-323); a DM has none.
-    let author_roles: HashMap<Uuid, gelabber_client::RoleColor> = conv
-        .server
-        .and_then(|server| {
-            client.with_state(|s| {
-                let detail = s.detail(server)?;
-                Some(
-                    detail
-                        .members
-                        .iter()
-                        .filter_map(|m| {
-                            gelabber_client::rank::color_role(m, detail)
-                                .map(|r| (m.user_id, r.color))
-                        })
-                        .collect(),
-                )
-            })
-        })
-        .unwrap_or_default();
+    let (author_styles, author_frames) = client.with_state(|s| {
+        (
+            author_styles(s, conv.server, channel),
+            author_frames(s, conv.server, channel),
+        )
+    });
     let gifs =
         composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
@@ -713,6 +766,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         conv.peer.as_ref().is_some_and(|peer| !peer.deleted) && !layout::channels_narrow(width);
     let title = match (&conv.peer, &conv.group) {
         (Some(peer), _) => header::Title::Dm {
+            id: peer.id,
             name: &peer.name,
             avatar: peer.avatar.as_deref(),
             presence: peer.presence,
@@ -1063,7 +1117,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             shift: false,
             members: &conv.members,
             mentionable: &conv.mentionable,
-            author_roles: &author_roles,
+            author_styles: &author_styles,
+            author_frames: &author_frames,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -1168,7 +1223,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             shift,
             members: &conv.members,
             mentionable: &conv.mentionable,
-            author_roles: &author_roles,
+            author_styles: &author_styles,
+            author_frames: &author_frames,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -1589,6 +1645,7 @@ fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
                 username: None,
                 avatar: peer.avatar_url,
                 nickname: None,
+                account: None,
             })
         });
         me.chain(peers).collect()

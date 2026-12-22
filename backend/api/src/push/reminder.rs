@@ -12,7 +12,9 @@ use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
-use super::{Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle};
+use super::{
+    Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle, shown_person,
+};
 use crate::{error::ApiError, gateway::protocol::ReminderNotice, i18n, state::AppState};
 
 /// Pushes `notice` to `to`, whose reminder it is, in the background.
@@ -45,21 +47,26 @@ async fn deliver(
         return Ok(());
     }
     let (_, conversation) = heading(state, notice.channel, notice.server).await?;
+    let shown = shown_person(
+        state,
+        notice.server,
+        notice.from.id,
+        &notice.from.name,
+        notice.from.avatar_url.as_deref(),
+    )
+    .await?;
+    let icon = shown.icon.as_deref();
+    let from = shown.name;
     let path = at_message(&conversation, notice.message);
     let link = navigate(state, &path);
     let link = link.as_str();
-    let icon = notice
-        .from
-        .avatar_url
-        .as_deref()
-        .filter(|url| crate::avatars::parse_url(url).is_some());
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let (title, body, icon) = if target.hide_content {
             (i18n::reminder_due(locale).to_owned(), "", None)
         } else {
             (
-                i18n::reminder_of(locale, &notice.from.name),
+                i18n::reminder_of(locale, &from),
                 notice.excerpt.as_str(),
                 icon,
             )

@@ -4,13 +4,14 @@
 
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::{chat, shell};
+use uuid::Uuid;
 
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images};
 use crate::initials::{initials, person_tone};
 pub use crate::text::line;
 use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, mix};
+use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::Side;
 use crate::widgets::{Presence, Tooltip, keyboard_focus};
 
@@ -256,6 +257,7 @@ pub fn avatar(
     ui: &Ui,
     images: &Images,
     rect: Rect,
+    id: Option<Uuid>,
     name: &str,
     url: Option<&str>,
     font: f32,
@@ -267,10 +269,7 @@ pub fn avatar(
     let radius = rect.width() / 2.0;
     let texture = url
         .filter(|u| !u.is_empty())
-        .and_then(|url| match images.get(ui.ctx(), url) {
-            ImageState::Ready(texture) => Some(texture),
-            _ => None,
-        });
+        .and_then(|url| crate::widgets::avatar::texture(ui, images, rect, url, false));
     let fade = |c: Color32| {
         if opacity >= 1.0 {
             c
@@ -289,7 +288,11 @@ pub fn avatar(
         painter.add(shape);
         return;
     }
-    painter.circle_filled(rect.center(), radius, fade(theme.tile(person_tone(name))));
+    painter.circle_filled(
+        rect.center(),
+        radius,
+        fade(theme.tile(person_tone(id, name))),
+    );
     let style = TextStyle::new(font, 600.0, 1.5);
     let block = Block::single(ui, &initials(name), style, fade(theme.c.text));
     block.paint(
@@ -299,6 +302,36 @@ pub fn avatar(
             rect.center().y - block.height() / 2.0,
         ),
     );
+}
+
+/// A server's small square icon: the picture, or its initials in `font` on
+/// the server's `tint` while it loads or without one.
+pub fn server_icon(
+    ui: &Ui,
+    images: &Images,
+    rect: Rect,
+    url: Option<&str>,
+    initials: &str,
+    tint: Color32,
+    font: f32,
+) {
+    let theme = Theme::of(ui.ctx());
+    let painter = ui.painter();
+    let texture = url
+        .filter(|u| !u.is_empty())
+        .and_then(|u| match images.get(ui.ctx(), u) {
+            ImageState::Ready(texture) => Some(texture),
+            _ => None,
+        });
+    if let Some(texture) = texture {
+        let uv = crate::images::cover_uv(texture.resolution_vec2(), rect.size());
+        let face = egui::epaint::RectShape::filled(rect, corner(theme.radius.sm), Color32::WHITE);
+        painter.add(face.with_texture(texture.id(), uv));
+        return;
+    }
+    fill(painter, rect, theme.radius.sm, tint);
+    let block = Block::single(ui, initials, TextStyle::new(font, 600.0, 1.0), theme.c.text);
+    block.paint(painter, rect.center() - block.size() / 2.0);
 }
 
 /// `.gel-presence-dot`: at the avatar's bottom-right, max(23 %, 10px),

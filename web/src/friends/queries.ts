@@ -30,6 +30,7 @@ import { profileKeys } from "../profile/queries.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { getGateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
+import type { ProfileChange } from "../profile/changes.ts";
 import type { FriendList, Relation } from "./types.ts";
 
 export const friendKeys = {
@@ -260,4 +261,38 @@ export function useFriendsBridge(): void {
       applyFriendFrame(client, userId, frame),
     );
   }, [client, userId]);
+}
+
+/** A friend's changed profile (GEL-278) in the friend list: their name,
+ * picture and status (GEL-111), which is gone once it ended. */
+export function applyFriendProfile(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  profile: ProfileChange,
+): void {
+  const key = friendKeys.list(userId, generation);
+  const list = client.getQueryData<FriendList>(key);
+  const theirs = (id: string) => id === profile.user_id;
+  if (!list?.friends.some((friend) => theirs(friend.user.id))) return;
+  client.setQueryData<FriendList>(key, {
+    ...list,
+    friends: list.friends.map((friend) =>
+      theirs(friend.user.id)
+        ? {
+            ...friend,
+            user: {
+              ...friend.user,
+              name: profile.name,
+              username: profile.username,
+              avatar_url: profile.avatar_url,
+            },
+            status_text: profile.status_text ?? undefined,
+            status_emoji: profile.status_emoji,
+            avatar_decoration: profile.avatar_decoration,
+            accent_color: profile.accent_color,
+          }
+        : friend,
+    ),
+  });
 }

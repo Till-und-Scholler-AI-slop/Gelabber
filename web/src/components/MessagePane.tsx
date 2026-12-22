@@ -253,7 +253,12 @@ export function MessagePane({
   /** The bell in the header: notification settings of this conversation. */
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
-  peer?: { name: string; avatar_url: string | null; deleted?: boolean };
+  peer?: {
+    id: string;
+    name: string;
+    avatar_url: string | null;
+    deleted?: boolean;
+  };
   /** Under the line where the history begins: a server channel's audience
    * and next step (GEL-103), a DM's relation and actions (GEL-289);
    * `empty` while it has no messages. */
@@ -1629,7 +1634,12 @@ function HistoryStart({
   mention: "#" | "@" | "";
   voice: boolean;
   channelName: string;
-  peer?: { name: string; avatar_url: string | null; deleted?: boolean };
+  peer?: {
+    id: string;
+    name: string;
+    avatar_url: string | null;
+    deleted?: boolean;
+  };
   /** The conversation's own lines, under the start line. */
   children?: ReactNode;
 }) {
@@ -1638,7 +1648,13 @@ function HistoryStart({
     return (
       <div className="lr-history-start">
         {peer ? (
-          <Avatar name={peer.name} url={peer.avatar_url} size="lg" decorative />
+          <Avatar
+            id={peer.id}
+            name={peer.name}
+            url={peer.avatar_url}
+            size="lg"
+            decorative
+          />
         ) : null}
         <h2>{peer ? personName(peer) : channelName}</h2>
         <p>{t("list.startOfDm")}</p>

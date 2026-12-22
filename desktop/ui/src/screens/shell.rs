@@ -31,11 +31,15 @@ pub(crate) mod person_menu;
 pub(crate) mod preview;
 mod rail;
 pub(crate) mod row_menu;
+pub(crate) mod server_profile;
 mod state;
+pub(crate) mod status_editor;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
 mod tests_narrow;
+#[cfg(test)]
+mod tests_server_tags;
 pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;

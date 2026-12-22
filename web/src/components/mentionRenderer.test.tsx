@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 
 import { MessageContent } from "../messages/MessageContent.tsx";
 import type { MentionRole } from "../messages/mentions.ts";
-import { mentionRenderer, type MessagePing } from "./mentionRenderer.tsx";
+import { InServer } from "../people/InServer.tsx";
+import type { Member } from "../servers/types.ts";
+import { MentionContext } from "./mentionContext.ts";
+import {
+  mentionRenderer,
+  useMentionRenderer,
+  type MessagePing,
+} from "./mentionRenderer.tsx";
 
 const ADA = "0190f7a2-0000-7000-8000-00000000000a";
 const BOB = "0190f7a2-0000-7000-8000-00000000000b";
@@ -84,11 +91,11 @@ describe("role mentions in markdown (GEL-107)", () => {
       '<button type="button" class="lr-mention lr-mention--role" style="--role-color:var(--lr-role-violet)" aria-haspopup="dialog" aria-expanded="false">',
     );
     expect(html).toContain(
-      '<span class="role-name" style="--role-name:var(--lr-role-violet-name);--role-dot:var(--lr-role-violet-dot);--role-color:var(--lr-role-violet)">@Moderation<span class="role-name__dot" aria-hidden="true"></span></span>',
+      '<span class="styled-name" style="--name-from:var(--lr-role-violet-name);--name-dot:var(--lr-role-violet-dot);--name-dot-color:var(--lr-role-violet)"><span class="styled-name__text styled-name__text--color">@Moderation</span><span class="styled-name__dot" aria-hidden="true"></span></span>',
     );
     // A search hit is itself a button: the chip is no button there.
     expect(render(`<@&${MOD}>`, reached, ADA, [moderation()], false)).toMatch(
-      /^<span><span><span class="lr-mention lr-mention--role" style="[^"]+"><span class="role-name"[^>]*>@Moderation/,
+      /^<span><span><span class="lr-mention lr-mention--role" style="[^"]+"><span class="styled-name"[^>]*><span[^>]*>@Moderation/,
     );
   });
 
@@ -97,7 +104,7 @@ describe("role mentions in markdown (GEL-107)", () => {
       { ...moderation(), color: "none" },
     ]);
     expect(html).toContain(
-      '<button type="button" class="lr-mention lr-mention--role" aria-haspopup="dialog" aria-expanded="false"><span>@Moderation</span></button>',
+      '<button type="button" class="lr-mention lr-mention--role" aria-haspopup="dialog" aria-expanded="false"><span class="styled-name"><span class="styled-name__text">@Moderation</span></span></button>',
     );
     expect(html).not.toContain("--lr-role-none");
   });
@@ -131,5 +138,47 @@ describe("role mentions in markdown (GEL-107)", () => {
     expect(render(`@here <@&${MOD}>`, reached, BOB)).toMatch(
       /^<span><span>@here<\/span>/,
     );
+  });
+});
+
+describe("mention chips in a server (GEL-91)", () => {
+  function Content({ content }: { content: string }) {
+    const renderMention = useMentionRenderer({ content, mentions: [BOB] });
+    return (
+      <MessageContent
+        content={content}
+        interactive={false}
+        renderMention={renderMention}
+      />
+    );
+  }
+  const mentions = {
+    members: MEMBERS,
+    mentionable: MEMBERS,
+    roles: [],
+    channels: [],
+    me: ADA,
+    keywords: false,
+  };
+  const members = [{ user_id: BOB, nickname: "Bobby" }] as Member[];
+
+  it("names someone by their nickname in the server", () => {
+    const html = renderToStaticMarkup(
+      <MentionContext.Provider value={mentions}>
+        <InServer server={{ members }}>
+          <Content content={`hi <@${BOB}>`} />
+        </InServer>
+      </MentionContext.Provider>,
+    );
+    expect(html).toContain('<span class="lr-mention ">@Bobby</span>');
+  });
+
+  it("names them by their account's name outside a server", () => {
+    const html = renderToStaticMarkup(
+      <MentionContext.Provider value={mentions}>
+        <Content content={`hi <@${BOB}>`} />
+      </MentionContext.Provider>,
+    );
+    expect(html).toContain('<span class="lr-mention ">@Bob</span>');
   });
 });

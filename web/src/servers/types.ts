@@ -131,7 +131,13 @@ export type Channel = {
 
 export type Member = Pick<
   ProfileCard,
-  "status_text" | "accent_color" | "avatar_decoration"
+  | "status_text"
+  | "status_emoji"
+  | "accent_color"
+  | "avatar_decoration"
+  | "name_font"
+  | "name_color"
+  | "tag"
 > & {
   user_id: string;
   name: string;
@@ -146,7 +152,27 @@ export type Member = Pick<
   timeout_until?: string | null;
   /** The member deactivated their account (GEL-287). */
   deactivated: boolean;
+  /** The name the member gave themselves in this server (GEL-91); null
+   * for none. A v0.28 server leaves it out: none (remove in v0.30). */
+  nickname?: string | null;
+  /** The picture the member uploaded for this server (GEL-94); null for
+   * none, which shows `avatar_url`. A v0.28 server leaves it out: none
+   * (remove in v0.30). `memberPicture` reads both. */
+  server_avatar_url?: string | null;
 };
+
+/** What a member shows in one server in place of their account's values
+ * (GEL-91, GEL-94); null for the account's. */
+export type ServerProfile = {
+  nickname: string | null;
+  avatar_url: string | null;
+  banner_url: string | null;
+  bio: string | null;
+  pronouns: string | null;
+};
+
+/** The parts of a server profile that member rows carry. */
+export type ServerLook = Pick<Member, "nickname" | "server_avatar_url">;
 
 /** The twelve colours a role can show (GEL-323). */
 export type PaletteColor =
@@ -174,6 +200,13 @@ export type ServerRole = {
   server_id: string;
   name: string;
   color: RoleColor;
+  /** The second colour of a gradient from `color` (GEL-82): a palette
+   * colour other than `color`, never with "none". Absent from a v0.28
+   * server: none (remove in v0.30). */
+  color2?: PaletteColor | null;
+  /** One standard emoji shown after the names of its holders (GEL-82).
+   * Absent from a v0.28 server: none (remove in v0.30). */
+  icon?: string | null;
   permissions: Permission[];
   position: number;
   /** "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
@@ -368,10 +401,13 @@ export type CreateRoleInput = {
   mentionable?: boolean;
 };
 
-/** Full replacement of the fields given. */
+/** Full replacement of the fields given. `""` clears `color2` and `icon`
+ * (GEL-82). */
 export type UpdateRoleInput = {
   name?: string;
   color?: RoleColor;
+  color2?: PaletteColor | "";
+  icon?: string;
   permissions?: Permission[];
   hoist?: boolean;
   mentionable?: boolean;

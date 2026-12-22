@@ -1,13 +1,13 @@
 //! The member panel beside channels and the overview
 //! (components/MemberPanel.tsx, index.css `.member-panel`): the roles
 //! shown apart, then Online, Abwesend and Offline groups with counts, one
-//! row per member with presence, name in their role's colour, the owner's
-//! crown, status line, voice line and voice state icons. In a limited
+//! row per member with presence, name in their style (GEL-82), server tag
+//! (GEL-98), the owner's crown, status line, voice line and voice state icons. In a limited
 //! channel only who sees it, under "Zugriff: {summary}" (GEL-99).
 
-use egui::{Id, Rect, Ui, Vec2, pos2};
+use egui::{Id, PointerButton, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::store::MemberHeading;
-use gelabber_client::{PresenceStatus, RoleColor};
+use gelabber_client::{NameStyle, PresenceStatus};
 use gelabber_i18n::{members, roles};
 use uuid::Uuid;
 
@@ -15,24 +15,28 @@ use super::access::List;
 use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::{hairline_h, hairline_v};
+use crate::widgets::{AvatarFrame, framed, hairline_h, hairline_v};
 
 struct Entry {
     id: Uuid,
     presence: PresenceStatus,
-    /// The colour of the member's highest role that has one (GEL-321,
-    /// GEL-323).
-    role: Option<RoleColor>,
+    /// How the name is drawn: their roles' colour and icon, their font
+    /// (GEL-82).
+    style: NameStyle,
     owner: bool,
     /// The account's name: the avatar's initials and the person menu.
     name: String,
-    /// The name shown: the viewer's nickname for them (GEL-313), else
-    /// `name`.
+    /// The name shown ([`gelabber_client::State::shown`]): the viewer's
+    /// nickname for them (GEL-313), their nickname in the server (GEL-91),
+    /// else `name`.
     shown: String,
     username: String,
     avatar: Option<String>,
+    /// Around the avatar (GEL-335).
+    frame: Option<AvatarFrame>,
     status: Option<String>,
     voice: Option<(String, bool, bool)>,
     live: bool,
@@ -175,23 +179,59 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             .live
                             .get(&server)
                             .is_some_and(|l| l.values().any(|users| users.contains(&m.user_id)));
-                        // My own row has my name as I last set it.
+                        // My own row has my name and picture as I last set
+                        // them.
                         let name = own.map_or_else(|| m.name.clone(), |u| u.name.clone());
+                        let avatar =
+                            own.map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone());
+                        let shown = match own {
+                            Some(_) => s.shown(Some(server), m.user_id, &name, avatar.as_deref()),
+                            None => s.shown_member(m),
+                        };
+                        let style = match own {
+                            Some(u) => NameStyle::member(
+                                &gelabber_client::Member {
+                                    // The tag comes with the member row.
+                                    style: gelabber_client::PersonStyle {
+                                        tag: m.style.tag.clone(),
+                                        ..u.style.clone()
+                                    },
+                                    ..m.clone()
+                                },
+                                detail,
+                            ),
+                            None => NameStyle::member(m, detail),
+                        };
                         Entry {
                             id: m.user_id,
                             presence,
-                            role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
+                            style,
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
-                            name: name.clone(),
-                            shown: s.display_name(m.user_id, &name).to_owned(),
+                            shown: shown.name.to_owned(),
+                            avatar: shown.avatar_url.map(str::to_owned),
+                            frame: match own {
+                                Some(u) => AvatarFrame::of(
+                                    u.avatar_decoration.as_deref(),
+                                    u.accent_color.as_deref(),
+                                ),
+                                None => AvatarFrame::of(
+                                    m.avatar_decoration.as_deref(),
+                                    m.accent_color.as_deref(),
+                                ),
+                            },
+                            name,
                             username: own
                                 .map_or_else(|| m.username.clone(), |u| u.username.clone()),
-                            avatar: own
-                                .map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone()),
-                            status: own
-                                .map_or_else(|| m.status_text.clone(), |u| u.status_text.clone())
-                                .filter(|t| !t.is_empty()),
+                            status: own.map_or_else(
+                                || {
+                                    gelabber_client::status_line(
+                                        m.status_emoji.as_deref(),
+                                        m.status_text.as_deref(),
+                                    )
+                                },
+                                |u| u.status_at(now),
+                            ),
                             voice: occupant.map(|(ch, muted, deaf)| {
                                 (names(ch).unwrap_or_default(), muted, deaf)
                             }),
@@ -324,6 +364,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     } else {
                         members::row_profile_label(&e.shown)
                     };
+                    if let Some(tag) = &e.style.tag {
+                        label = format!("{label}, {}", members::tag_label(&tag.text));
+                    }
                     if e.deactivated {
                         label = format!("{label}, {}", members::deactivated());
                     }
@@ -367,16 +410,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         pos2(row.left() + 6.0, row.center().y - 16.0),
                         Vec2::splat(32.0),
                     );
-                    common::avatar(
-                        ui,
-                        app.images,
-                        avatar,
-                        &e.name,
-                        e.avatar.as_deref(),
-                        13.0,
-                        if offline { 0.55 } else { 1.0 },
-                        under,
-                    );
+                    let opacity = if offline { 0.55 } else { 1.0 };
+                    let frame = e.frame.map(|f| f.faded(opacity));
+                    framed(ui, avatar, frame, c.bg, || {
+                        common::avatar(
+                            ui,
+                            app.images,
+                            avatar,
+                            Some(e.id),
+                            &e.name,
+                            e.avatar.as_deref(),
+                            13.0,
+                            opacity,
+                            under,
+                        );
+                    });
                     common::presence_dot(
                         ui.painter(),
                         &theme,
@@ -386,11 +434,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let text_left = avatar.right() + 10.0;
                     let text_right = row.right() - 6.0 - 22.0 - 10.0;
                     let mut ty = row.center().y - text.lines_h / 2.0;
-                    // The role's colour where the theme reads it, else the
-                    // name's own with the role's dot after it (GEL-321).
-                    let role_name = e.role.and_then(|r| theme.role_name(r));
-                    let dot = e.role.filter(|_| role_name.is_none());
-                    let name_color = role_name.unwrap_or(if offline { c.muted } else { c.text });
+                    // Offline names keep the font, not the colour (GEL-82).
+                    let styled = crate::name::Name::new(
+                        ui,
+                        &if offline {
+                            e.style.clone().offline()
+                        } else {
+                            e.style.clone()
+                        },
+                        text::BODY.weight(600.0),
+                    );
                     let own = me == Some(e.id);
                     let small_style = TextStyle::new(11.0, 400.0, 1.5);
                     // " · Du", " · Deaktiviert" in the name's line.
@@ -405,28 +458,32 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let du = (!marks.is_empty())
                         .then(|| Block::single(ui, &marks, small_style, c.muted));
                     let du_w = du.as_ref().map_or(0.0, Block::width);
-                    // `.role-name__dot`: 6px gap, 8px; `.member-owner`: 4px gap, 14px.
-                    let dot_w = if dot.is_some() { 6.0 + 8.0 } else { 0.0 };
+                    // `.member-owner`: 4px gap, 14px.
+                    let marks_w = styled.marks_width();
+                    let tag = e.style.tag.as_ref().map(|t| Chip::new(ui, t, chip::LINE));
+                    let tag_w = tag.as_ref().map_or(0.0, |t| 6.0 + t.width());
                     let crown_w = if e.owner { 4.0 + 14.0 } else { 0.0 };
                     let clock_w = if e.timeout.is_some() { 4.0 + 14.0 } else { 0.0 };
-                    let name = line(
+                    let name = styled.line(
                         ui,
                         &e.shown,
-                        text::BODY.weight(600.0),
-                        name_color,
-                        text_right - text_left - du_w - dot_w - crown_w - clock_w,
+                        if offline { c.muted } else { c.text },
+                        text_right - text_left - du_w - marks_w - tag_w - crown_w - clock_w,
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
                     let mut nx = text_left + name.width();
                     let mid = ty + 21.0 / 2.0;
-                    if let Some(color) = dot {
-                        common::role_name_dot(
-                            ui.painter(),
-                            &theme,
-                            pos2(nx + 6.0 + 4.0, mid),
-                            color,
-                        );
-                        nx += dot_w;
+                    nx += styled.paint_marks(ui, Id::unique(("member-name", e.id)), nx, mid);
+                    if let Some(tag) = tag {
+                        // Hover only: a click there is the row's, whose
+                        // label names the tag, and opens the listing in
+                        // place of the profile.
+                        let id = Id::unique(("member-tag", server, e.id));
+                        let chip = tag.show(ui, id, pos2(nx + 6.0, mid), Sense::hover());
+                        if chip.contains_pointer() && response.clicked_by(PointerButton::Primary) {
+                            super::overlays::open_listing(ui.ctx(), tag.server());
+                        }
+                        nx += tag_w;
                     }
                     if e.owner {
                         let crown =
@@ -604,6 +661,71 @@ mod tests {
         );
     }
 
+    /// GEL-111: a member's status line has its emoji in front.
+    #[test]
+    fn a_members_status_shows_its_emoji() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label, workspace};
+        use crate::screens::auth::tests::painted;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-emoji");
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                let members = reply.body["members"].as_array_mut()?;
+                members.push(serde_json::json!({
+                    "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai", "username": "kai",
+                    "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
+                    "status_text": "Urlaub", "status_emoji": "🌴", "accent_color": null,
+                    "avatar_decoration": null, "role": "member", "role_ids": [], "deactivated": false
+                }));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Kai");
+        wait_for(&mut harness, "the status line", |h| painted(h, "🌴 Urlaub"));
+    }
+
+    /// GEL-82: a member's highest role with an icon puts it after the
+    /// name, read as the role's name; a member without one has none.
+    #[test]
+    fn a_role_icon_reads_as_its_role() {
+        use crate::app::testkit::{
+            EPOCH, FakeApi, HOME, LENA, MODERATION, STAMMGAESTE, launcher, wait_for_label,
+            workspace,
+        };
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-role-icon");
+        let api = FakeApi::with_gateway(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                reply.body["roles"][0]["icon"] = "🛡️".into();
+                reply.body["roles"][1]["icon"] = "⭐".into();
+                reply.body["roles"][1]["color2"] = "teal".into();
+                let members = reply.body["members"].as_array_mut()?;
+                members[0]["role_ids"] = serde_json::json!([STAMMGAESTE, MODERATION]);
+                // Offline: a plain name, no icon.
+                members.push(serde_json::json!({
+                    "user_id": "00000000-0000-4000-8000-000000000038", "name": "Jonas",
+                    "username": "jonas", "deactivated": false, "avatar_url": null,
+                    "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                    "accent_color": null, "avatar_decoration": null, "role": "member",
+                    "role_ids": [MODERATION], "name_font": "italic"
+                }));
+            }
+            Some(reply)
+        });
+        api.gateway.push(serde_json::json!({
+            "op": "p", "s": HOME, "ep": EPOCH, "snap": [{"u": LENA, "st": "o"}]
+        }));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Jonas");
+        // Lena is online: Moderation ranks above Stammgäste, so its icon,
+        // not both. Jonas is offline: none.
+        wait_for_label(&mut harness, "Moderation");
+        assert!(harness.query_by_label("Stammgäste").is_none());
+        assert_eq!(harness.query_all_by_label("Moderation").count(), 1);
+    }
+
     /// GEL-113: a member whose timeout runs carries the clock, named by
     /// its end; one whose timeout ended does not.
     #[test]
@@ -703,16 +825,92 @@ mod tests {
         }
     }
 
+    /// GEL-111: each row's dot shows the member's own presence, also where
+    /// the group says otherwise: do not disturb is listed under Online. A
+    /// frame around the avatar leaves the dot in sight (GEL-335).
+    #[test]
+    fn a_rows_dot_shows_the_members_own_presence() {
+        use crate::app::testkit::{
+            EPOCH, FakeApi, HOME, LENA, drawn_dots, launcher, wait_for_label, wait_until, workspace,
+        };
+        use crate::widgets::Presence;
+        use egui_kittest::kittest::Queryable;
+        const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+        const MIA: &str = "00000000-0000-4000-8000-00000000007d";
+        const KAI: &str = "00000000-0000-4000-8000-00000000007e";
+        let _config = crate::platform::paths::testing::TempConfig::new("members-dots");
+        let api = FakeApi::with_gateway(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut()?;
+                for (user, name, frame) in [
+                    (JONAS, "Jonas", "ring"),
+                    (MIA, "Mia", "stars"),
+                    (KAI, "Kai", "rainbow"),
+                ] {
+                    members.push(serde_json::json!({
+                        "user_id": user, "name": name, "username": name.to_lowercase(),
+                        "deactivated": false, "avatar_url": null,
+                        "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                        "accent_color": "#ff5500", "avatar_decoration": frame, "role": "member",
+                        "role_ids": []
+                    }));
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Kai");
+        api.gateway.push(serde_json::json!({
+            "op": "p", "s": HOME, "ep": EPOCH, "snap": [
+                {"u": LENA, "st": "o"}, {"u": JONAS, "st": "d"}, {"u": MIA, "st": "i"}
+            ]
+        }));
+        wait_until(&mut harness, "the presence", |h| {
+            let home = HOME.parse().expect("an id");
+            let app = h.state_mut().app().expect("the app");
+            app.client()
+                .with_state(|s| s.presence.get(&home).is_some_and(|m| m.len() == 3))
+        });
+        let rows = [
+            "Profil von Lena, Inhaber",
+            "Profil von Jonas",
+            "Profil von Mia",
+            "Profil von Kai",
+        ];
+        let dots = drawn_dots(&mut harness, |h| {
+            rows.iter()
+                .map(|label| {
+                    let row = h.get_by_label(label).rect();
+                    egui::Rect::from_min_size(
+                        egui::pos2(row.left() + 6.0, row.center().y - 16.0),
+                        egui::Vec2::splat(32.0),
+                    )
+                })
+                .collect()
+        });
+        assert_eq!(
+            dots,
+            [
+                Some(Presence::Online),
+                Some(Presence::Dnd),
+                Some(Presence::Away),
+                Some(Presence::Offline),
+            ]
+        );
+    }
+
     fn in_voice(live: bool) -> Entry {
         Entry {
             id: uuid::Uuid::nil(),
             presence: gelabber_client::PresenceStatus::Online,
-            role: None,
+            style: Default::default(),
             owner: false,
             name: "Rafi".into(),
             shown: "Rafi".into(),
             username: "rafi".into(),
             avatar: None,
+            frame: None,
             status: Some("Viben".into()),
             voice: Some(("Lernen 1 a bubensahne".into(), false, false)),
             live,

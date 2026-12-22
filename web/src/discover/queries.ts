@@ -20,6 +20,7 @@ import {
 } from "../auth/scope.ts";
 import { useEffect } from "react";
 
+import { ApiError } from "../api/client.ts";
 import { isMalformedAnswer } from "../api/wire.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -56,6 +57,11 @@ export const directoryKeys = {
       query.q ?? "",
       query.language ?? "",
     ] as const,
+  listing: (userId: string, generation: number, serverId: string) =>
+    ["user", userId, generation, "directory", "listing", serverId] as const,
+  /** `useServerTagChoices` (GEL-98). */
+  tag: (userId: string, generation: number) =>
+    ["user", userId, generation, "directory", "tag"] as const,
   settings: (userId: string, generation: number, serverId: string) =>
     ["user", userId, generation, "directory", "settings", serverId] as const,
   requests: (userId: string, generation: number, serverId: string) =>
@@ -123,13 +129,30 @@ export function useListings(
   });
 }
 
-/** Rewrites one server's row in every cached search. */
+/** One server's listing: what a click on its tag shows (GEL-98). A 404
+ * says that the viewer cannot see it, whatever the reason. */
+export function useListing(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: directoryKeys.listing(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.getListing(serverId, signal),
+    enabled: userId.length > 0,
+    retry: (failures, error) => !(error instanceof ApiError) && failures < 3,
+  });
+}
+
+/** Rewrites one server's row in every cached search and its card. */
 function patchListing(
   client: QueryClient,
   stamp: { userId: string; generation: number },
   serverId: string,
   update: (listing: Listing) => Listing,
 ): void {
+  client.setQueryData<Listing>(
+    directoryKeys.listing(stamp.userId, stamp.generation, serverId),
+    (listing) => listing && update(listing),
+  );
   client.setQueriesData<InfiniteData<ListingPage, number>>(
     { queryKey: directoryKeys.listings(stamp.userId, stamp.generation) },
     (data) =>

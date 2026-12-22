@@ -524,9 +524,46 @@
       ]
     },
     {
+      "name": "member-list-frame",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "profile tom {\"avatar_decoration\":\"stars\",\"accent_color\":\"#e0457b\"}"
+    },
+    {
+      "name": "message-frame",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "before": "profile tom {\"avatar_decoration\":\"stars\",\"accent_color\":\"#e0457b\"}"
+    },
+    {
+      "name": "member-profile-look",
+      "path": "/s/{home}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Profil von Tom"
+        },
+        {
+          "wait": 3500
+        }
+      ],
+      "before": "profile tom {\"avatar_decoration\":\"rainbow\",\"accent_color\":\"#e0457b\",\"profile_effect\":\"stars\",\"card_frame\":\"gradient\",\"card_tinted\":true}"
+    },
+    {
       "name": "member-profile-self",
       "path": "/s/{home}",
       "user": "lena",
+      "actions": [
+        {
+          "click": "Profil von Lena"
+        }
+      ]
+    },
+    {
+      "name": "member-profile-badges",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "badges lena",
       "actions": [
         {
           "click": "Profil von Lena"
@@ -2539,6 +2576,20 @@
           "click": "Tom’s profile"
         }
       ]
+    },
+    {
+      "name": "member-list-presence",
+      "path": "/s/{home}",
+      "user": "lena",
+      "call": "Sofa tom:online,mira:online:dnd,jonas:online:away"
+    },
+    {
+      "name": "friend-list-presence",
+      "path": "/d/friends",
+      "user": "lena",
+      "before": "friends lena tom,mira,jonas,ada",
+      "call": "Sofa tom:online,mira:online:dnd,jonas:online:away",
+      "actions": [{ "clicktext": "Alle" }, { "wait": 300 }]
     },
     {
       "name": "voice-focus-en",

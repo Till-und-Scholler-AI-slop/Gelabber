@@ -1,3 +1,5 @@
+// The account export is one `json!` of more fields than the default allows.
+#![recursion_limit = "256"]
 pub mod account;
 pub mod attachments;
 pub mod auth;
@@ -18,13 +20,13 @@ pub mod health;
 pub mod i18n;
 pub mod image_size;
 pub mod json;
-pub mod knows;
 pub mod limits;
 pub mod mail;
 pub mod media;
 pub mod messages;
 pub mod metrics;
 mod migrations;
+pub mod mutual;
 pub mod nicknames;
 pub mod notifications;
 pub mod operator;
@@ -77,6 +79,7 @@ pub fn app(state: AppState) -> Router {
     feedback::public::start(state.clone());
     servers::audit::start(state.clone());
     servers::afk::start(state.clone());
+    directory::tags::start(state.clone());
     operator::report_mail::start(state.clone());
     operator::measure::start(state.clone());
     messages::scheduled::start(state.clone());

@@ -13,6 +13,7 @@ import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
+import { PreferenceSwitch } from "../PreferenceSwitch.tsx";
 import { accountMenuEntries, useAccountActions } from "../accountActions.tsx";
 import { formatCount } from "../format.ts";
 import {
@@ -71,6 +72,11 @@ export function AccountsPage({ q }: { q?: string }) {
       {mailFailing ? (
         <p className="operator-notice">{t("accounts.mailFailing")}</p>
       ) : null}
+      <PreferenceSwitch
+        preference="profile_badge"
+        label={t("accounts.badge.label")}
+        description={t("accounts.badge.description")}
+      />
       <div className="operator-toolbar">
         <SearchField
           label={t("accounts.searchLabel")}
@@ -159,6 +165,7 @@ export function AccountTable({
               <th scope="row" className="is-title">
                 <span className="operator-person">
                   <Avatar
+                    id={account.id}
                     name={account.name}
                     url={account.avatar_url}
                     decorative

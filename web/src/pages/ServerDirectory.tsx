@@ -12,11 +12,13 @@ import { BanDialog } from "../components/MemberActions.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MeasureDetails } from "../components/MeasureDetails.tsx";
+import { StandardEmojiButton } from "../components/StandardEmojiButton.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
+import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
@@ -33,6 +35,7 @@ import {
   DESCRIPTION_MAX,
   validateDescription,
   validateLanguage,
+  validateTag,
 } from "../discover/rules.ts";
 import type {
   DirectoryLanguage,
@@ -88,6 +91,8 @@ type Form = {
   description: string;
   language: string;
   join_mode: JoinMode;
+  tag: string;
+  tag_emoji: string;
 };
 
 const formOf = (settings: ListingSettings): Form => ({
@@ -95,6 +100,8 @@ const formOf = (settings: ListingSettings): Form => ({
   description: settings.description,
   language: settings.language ?? "",
   join_mode: settings.join_mode,
+  tag: settings.tag ?? "",
+  tag_emoji: settings.tag_emoji ?? "",
 });
 
 /** The description is one line: pasted line breaks become spaces. */
@@ -118,16 +125,22 @@ function ListingForm({
   const save = useSaveListingSettings(server.id);
   const status = useInlineStatus();
   const saved = formOf(settings);
+  // Only a listed server has a tag (GEL-98). A v0.28 server has none to set
+  // (remove in v0.30).
+  const offersTag = form.listed && settings.tag !== undefined;
   const dirty =
     form.listed !== saved.listed ||
     form.description.trim() !== saved.description ||
     form.language !== saved.language ||
-    form.join_mode !== saved.join_mode;
+    form.join_mode !== saved.join_mode ||
+    (offersTag &&
+      (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji));
   const unchanged = !dirty && !save.isPending && !status.status;
   const unchangedId = `${ids}-unchanged`;
   const descriptionId = `${ids}-description`;
   const countId = `${ids}-count`;
   const languageId = `${ids}-language`;
+  const tagId = `${ids}-tag`;
   const length = Array.from(form.description.trim()).length;
 
   const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
@@ -148,6 +161,11 @@ function ListingForm({
       fields.description = t("directory.descriptionTooLong");
     if (validateLanguage(form.language, languages))
       fields.language = t("directory.languageRequired");
+    const tag = offersTag ? validateTag(form.tag, form.tag_emoji) : null;
+    if (tag)
+      fields.tag = t(
+        tag === "required" ? "directory.tagRequired" : "directory.tagInvalid",
+      );
     if (Object.keys(fields).length > 0) {
       setFields(fields);
       return;
@@ -159,6 +177,9 @@ function ListingForm({
         description: form.description.trim(),
         language: form.language,
         join_mode: form.join_mode,
+        ...(offersTag
+          ? { tag: form.tag.trim(), tag_emoji: form.tag_emoji }
+          : {}),
       },
       {
         onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
@@ -180,6 +201,7 @@ function ListingForm({
     retry_at: null,
   };
   const descriptionError = errors.fields.description;
+  const tagError = errors.fields.tag ?? errors.fields.tag_emoji;
 
   return (
     <form
@@ -279,6 +301,36 @@ function ListingForm({
           description={t("directory.joinRequestHint")}
         />
       </fieldset>
+      {offersTag ? (
+        <FormField
+          id={tagId}
+          label={t("directory.tag")}
+          hint={t("directory.tagHint")}
+          error={tagError}
+        >
+          <div className="server-directory-tag">
+            <StandardEmojiButton
+              title={t("directory.tagEmoji")}
+              value={form.tag_emoji}
+              onChange={(emoji) => {
+                edit("tag_emoji", emoji);
+                clearField("tag");
+              }}
+            />
+            <Input
+              id={tagId}
+              value={form.tag}
+              autoComplete="off"
+              onChange={(event) => edit("tag", event.target.value)}
+              invalid={Boolean(tagError)}
+              aria-describedby={fieldDescription(tagId, {
+                error: tagError,
+                hint: t("directory.tagHint"),
+              })}
+            />
+          </div>
+        </FormField>
+      ) : null}
       <div className="server-directory-preview">
         <h3 className="ui-label">{t("directory.preview")}</h3>
         {/* What others see in Entdecken; its buttons do nothing here. */}
@@ -371,7 +423,11 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
         <ul className="server-settings-list" aria-labelledby={headingId}>
           {requests.map((request) => (
             <li key={request.user_id} className="server-settings-row">
-              <Avatar name={request.name} url={request.avatar_url} />
+              <Avatar
+                id={request.user_id}
+                name={request.name}
+                url={request.avatar_url}
+              />
               <div className="server-settings-row__main">
                 <span className="server-settings-row__name">
                   <span id={`${headingId}-${request.user_id}`}>

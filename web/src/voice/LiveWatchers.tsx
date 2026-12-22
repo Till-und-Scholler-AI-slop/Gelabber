@@ -103,7 +103,12 @@ function People({ people }: { people: WatchPerson[] }) {
     <ul className="voice-watchers-people">
       {people.map((person) => (
         <li key={person.id}>
-          <Avatar name={person.name} url={person.url} decorative />
+          <Avatar
+            id={person.id}
+            name={person.name}
+            url={person.url}
+            decorative
+          />
           <span>{person.label}</span>
         </li>
       ))}

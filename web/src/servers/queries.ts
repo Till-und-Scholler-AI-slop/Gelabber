@@ -30,7 +30,9 @@ import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import type { PublicProfile } from "../auth/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
+import { profileKeys } from "../profile/queries.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
@@ -54,6 +56,8 @@ import type {
   Server,
   ServerNotifyLevel,
   ServerDetail,
+  ServerLook,
+  ServerProfile,
   ServerRole,
   ServerSafetyInput,
   UpdateCategoryInput,
@@ -791,7 +795,7 @@ export function useUpdateServer(serverId: string) {
 }
 
 /**
- * Sets (`Blob`, prepared by `prepareAvatar`) or removes (`null`) the
+ * Sets (`Blob`, rendered at `SERVER_ICON_TARGET`) or removes (`null`) the
  * server icon. Not optimistic: the new URL only exists once the server
  * stored the file.
  */
@@ -1644,6 +1648,33 @@ export function applyMemberProfile(
   }
 }
 
+/** What a member shows in a server (GEL-91, GEL-94): their row there shows
+ * it; the same again changes nothing. */
+export function applyServerLook(
+  client: QueryClient,
+  ownerId: string,
+  generation: number,
+  serverId: string,
+  memberId: string,
+  look: ServerLook,
+): void {
+  const differs = (member: Member) =>
+    member.user_id === memberId &&
+    (Object.keys(look) as (keyof ServerLook)[]).some(
+      (part) => (member[part] ?? null) !== (look[part] ?? null),
+    );
+  patchDetail(client, ownerId, generation, serverId, (detail) =>
+    detail.members.some(differs)
+      ? {
+          ...detail,
+          members: detail.members.map((member) =>
+            member.user_id === memberId ? { ...member, ...look } : member,
+          ),
+        }
+      : detail,
+  );
+}
+
 /** A channel was deleted (GEL-278): it is gone for everyone, so it leaves
  * the cached server before the server is read again. */
 export function applyChannelDeleted(
@@ -1857,6 +1888,55 @@ export function useLiftTimeout(serverId: string) {
     onError: (error, _memberId, ctx) => {
       if (!stampHolds(ctx)) return;
       notifyError(error, translate(servers, "error.timeoutNotLifted"));
+    },
+  });
+}
+
+/** Saves a part of the user's own server profile (GEL-91, GEL-94); their
+ * row and their card there show what the server kept. A failure is the
+ * caller's to show. */
+export function useSaveServerProfile(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (save: () => Promise<ServerProfile>) => save(),
+    onMutate: () => takeStamp(),
+    onSuccess: (profile, _save, ctx) => {
+      if (!stampHolds(ctx)) return;
+      const { userId, generation } = ctx;
+      applyServerLook(client, userId, generation, serverId, userId, {
+        nickname: profile.nickname,
+        server_avatar_url: profile.avatar_url,
+      });
+      client.setQueryData<PublicProfile>(
+        profileKeys.detail(userId, generation, userId, serverId),
+        (card) => card && { ...card, server_profile: profile },
+      );
+    },
+  });
+}
+
+/** Clears a member's nickname in the server (GEL-91). */
+export function useResetNickname(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (memberId: string) => remote.resetNickname(serverId, memberId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      applyServerLook(client, ctx.userId, ctx.generation, serverId, memberId, {
+        nickname: null,
+      });
+      const name = client
+        .getQueryData<ServerDetail>(
+          serverKeys.detail(ctx.userId, ctx.generation, serverId),
+        )
+        ?.members.find((member) => member.user_id === memberId)?.name;
+      if (name) notify(translate(servers, "member.nicknameReset", { name }));
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _memberId, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.nicknameNotReset"));
     },
   });
 }
@@ -2334,6 +2414,12 @@ export function updateRoleOptions(
                     ? { name: patch.name.trim() }
                     : {}),
                   ...(patch.color !== undefined ? { color: patch.color } : {}),
+                  ...(patch.color2 !== undefined
+                    ? { color2: patch.color2 || null }
+                    : {}),
+                  ...(patch.icon !== undefined
+                    ? { icon: patch.icon || null }
+                    : {}),
                   ...(patch.permissions !== undefined
                     ? { permissions: patch.permissions }
                     : {}),

@@ -56,10 +56,12 @@ import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import "./topNotices.css";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
+import { ListingCardHost } from "./ListingCardHost.tsx";
 import { MessageToasts } from "./MessageToasts.tsx";
 import { NotificationSettingsHost } from "./NotificationSettingsDialog.tsx";
 import { Toasts } from "./Toasts.tsx";
 import { UsernamePrompt } from "./UsernamePrompt.tsx";
+import { ProfileHost } from "./UserProfileDialog.tsx";
 import { usePageFocusReport } from "./usePageFocusReport.ts";
 import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
@@ -189,6 +191,8 @@ export function AppShell() {
       ) : null}
       {user ? <InvitePromptHost /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
+      {user ? <ProfileHost key={`profile-${user.id}`} /> : null}
+      {user ? <ListingCardHost key={`listing-${user.id}`} /> : null}
       {user ? <NicknameHost key={`nickname-${user.id}`} /> : null}
       {user ? <ModerationHost key={`moderation-${user.id}`} /> : null}
       {user ? <ForwardHost key={`forward-${user.id}`} /> : null}

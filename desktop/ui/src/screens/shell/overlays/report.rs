@@ -70,8 +70,13 @@ pub enum Target {
         author: Uuid,
         name: String,
     },
-    /// A person other than the reporter.
-    Account { id: Uuid, name: String },
+    /// A person other than the reporter; `server`: where they are reported
+    /// from, whose values the report keeps too (GEL-94).
+    Account {
+        id: Uuid,
+        name: String,
+        server: Option<Uuid>,
+    },
     /// A message of someone else in a server channel, to that server's
     /// moderators; `name` is its author's, `excerpt` its text in one line.
     Flag {
@@ -131,7 +136,7 @@ impl Target {
         match self {
             Self::Server { .. } | Self::Flag { .. } => None,
             Self::Message { author, name, .. } => Some((*author, name)),
-            Self::Account { id, name } => Some((*id, name)),
+            Self::Account { id, name, .. } => Some((*id, name)),
         }
     }
 }
@@ -413,6 +418,10 @@ fn submit(app: &AppCtx, d: &mut ReportDialog) {
     let body = ReportBody {
         reason,
         details: (!details.is_empty()).then(|| details.to_owned()),
+        server_id: match d.target {
+            Target::Account { server, .. } => server,
+            _ => None,
+        },
     };
     let http = app.client.http().clone();
     let target = d.target.clone();
@@ -612,10 +621,9 @@ mod tests {
         wait_for(&mut harness, "the report", |_| {
             sent_to(&sent, &line).is_some()
         });
-        assert_eq!(
-            sent_to(&sent, &line).as_deref(),
-            Some(r#"{"reason":"harassment"}"#)
-        );
+        // From the server, whose values the report keeps too (GEL-94).
+        let body: Value = serde_json::from_str(&sent_to(&sent, &line).unwrap()).unwrap();
+        assert_eq!(body, json!({"reason": "harassment", "server_id": HOME}));
         wait_for_label(&mut harness, "Danke, der Betreiber sieht es sich an.");
         harness.get_by_role_and_label(Role::Button, "Jonas blockieren");
         // The footer's "Schließen", not the header's square ✕.

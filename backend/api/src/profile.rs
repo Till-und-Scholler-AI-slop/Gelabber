@@ -1,24 +1,30 @@
 //! `/api/me`: read and edit the signed-in user's own profile (names,
 //! avatar, profile card). `/api/users/{id}`: someone else's profile card,
 //! with whether the viewer may write them or ask them to be friends
-//! (GEL-320).
+//! (GEL-320), what the two share (GEL-102, `crate::mutual`), the operator
+//! badge (GEL-106) and what the person shows in one server (GEL-94,
+//! `crate::servers::member_profile`).
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::Json;
 use axum::routing::{get, put};
-use serde::{Deserialize, Serialize};
+use chrono::Utc;
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{self, ProfilePatch, ProfileSummary, PublicProfile, User};
 use crate::auth::validate;
+use crate::avatars::NewImage;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
-use crate::gateway::{EventKind, publish_server};
 use crate::i18n::Locale;
 use crate::json::Body;
+use crate::mutual::{self, Mutual};
+use crate::operator;
 use crate::path::Id;
+use crate::servers::member_profile::{self, ServerProfile, Shown};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -29,7 +35,10 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Fields are optional; a missing field is left untouched. An empty string
-/// clears an optional field (`avatar_url: ""` clears the avatar).
+/// clears an optional field (`avatar_url: ""` clears the avatar). The
+/// status is one unit (GEL-111): a body with any of `status_text`,
+/// `status_emoji` and `status_until` replaces all three
+/// ([`validate::status`]).
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeBody {
     pub name: Option<String>,
@@ -40,12 +49,31 @@ pub struct UpdateMeBody {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// One standard Unicode emoji; `""` clears it.
+    pub status_emoji: Option<String>,
+    /// RFC 3339; `null` is "never". `Some(None)` is a `null` sent.
+    #[serde(default, deserialize_with = "present")]
+    pub status_until: Option<Option<String>>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     /// Only `""` (remove) or the current value: banners are set by
     /// `PUT /api/me/banner`.
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    pub profile_effect: Option<String>,
+    pub card_frame: Option<String>,
+    pub card_tinted: Option<bool>,
+    pub name_font: Option<String>,
+    pub name_color: Option<String>,
+}
+
+/// A field sent, `null` included: `Some(None)` for `null`.
+pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 async fn me(CurrentUser(user): CurrentUser) -> Json<User> {
@@ -58,6 +86,19 @@ async fn update_me(
     Body(body): Body<UpdateMeBody>,
 ) -> Result<Json<User>, ApiError> {
     let mut errors = FieldErrors::new();
+    let status_sent =
+        body.status_text.is_some() || body.status_emoji.is_some() || body.status_until.is_some();
+    let status = status_sent
+        .then(|| {
+            validate::status(
+                body.status_text.as_deref(),
+                body.status_emoji.as_deref(),
+                body.status_until.flatten().as_deref(),
+                Utc::now(),
+                &mut errors,
+            )
+        })
+        .flatten();
     let mut patch = ProfilePatch {
         name: body
             .name
@@ -73,9 +114,7 @@ async fn update_me(
         pronouns: body
             .pronouns
             .and_then(|raw| validate::pronouns(&raw, &mut errors)),
-        status_text: body
-            .status_text
-            .and_then(|raw| validate::status_text(&raw, &mut errors)),
+        status,
         accent_color: body
             .accent_color
             .and_then(|raw| validate::color("accent_color", &raw, &mut errors)),
@@ -86,13 +125,27 @@ async fn update_me(
         avatar_decoration: body
             .avatar_decoration
             .and_then(|raw| validate::avatar_decoration(&raw, &mut errors)),
+        profile_effect: body
+            .profile_effect
+            .and_then(|raw| validate::profile_effect(&raw, &mut errors)),
+        card_frame: body
+            .card_frame
+            .and_then(|raw| validate::card_frame(&raw, &mut errors)),
+        card_tinted: body.card_tinted,
+        name_font: body
+            .name_font
+            .and_then(|raw| validate::name_font(&raw, &mut errors)),
+        name_color: body
+            .name_color
+            .and_then(|raw| validate::name_color(&raw, &mut errors)),
     };
-    // Uploads are set by `PUT /api/me/avatar` only. A form may echo the
-    // current one back, which changes nothing; any other upload path (a
-    // stale tab's earlier one, already deleted, or someone else's) would
-    // point the profile at a missing object and delete the current one.
+    // Uploads are set by `PUT /api/me/avatar` and `PUT /api/me/avatar/{file}`
+    // only. A form may echo the current one back, which changes nothing; any
+    // other upload path (a stale tab's earlier one, recent or already
+    // deleted, or someone else's) would bypass the recent list or point the
+    // profile at a missing object.
     if let Some(Some(url)) = &patch.avatar_url
-        && crate::avatars::parse_url(url).is_some()
+        && crate::avatars::UploadedAvatar::parse(url).is_some()
     {
         if current.avatar_url.as_deref() == Some(url.as_str()) {
             patch.avatar_url = None;
@@ -120,7 +173,7 @@ async fn update_me(
         return Ok(Json(current));
     }
 
-    match crate::avatars::save_profile(&state, current.id, &patch, None).await? {
+    match crate::avatars::save_profile(&state, current.id, &patch, NewImage::Form).await? {
         Some(updated) => Ok(Json(updated)),
         // The row disappeared between the extractor and the update (account
         // deleted in another tab); report it as a plain re-login.
@@ -139,6 +192,20 @@ pub struct ProfileView {
     /// A friend request by profile would not be refused
     /// (`friends::can_friend`).
     pub can_friend: bool,
+    #[serde(flatten)]
+    pub mutual: Mutual,
+    /// The operator badge (GEL-106, `operator::preferences::shows_badge`);
+    /// `false` where the viewer reads the card reduced.
+    pub operator: bool,
+    /// What the person shows in the server asked about, in place of the
+    /// values above; `null` without one, or when either is no member of it.
+    pub server_profile: Option<ServerProfile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProfileParams {
+    /// The server the card opens in.
+    server: Option<String>,
 }
 
 /// Visible to the person themselves, members of a shared server, DM peers
@@ -147,13 +214,34 @@ async fn profile_of(
     State(state): State<AppState>,
     CurrentUser(viewer): CurrentUser,
     Id(target): Id,
+    Query(params): Query<ProfileParams>,
 ) -> Result<Json<ProfileView>, ApiError> {
-    let profile = user::public_profile(&state.db, viewer.id, target)
+    let server: Option<Uuid> = params
+        .server
+        .map(|raw| raw.parse())
+        .transpose()
+        .map_err(|_| ApiError::BadRequest("server must be a server's id".into()))?;
+    let seen = user::public_profile(&state, viewer.id, target)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let operator = seen.whole && operator::preferences::shows_badge(&state, target).await?;
     let mut conn = state.db.acquire().await?;
+    let mutual = if seen.whole && viewer.id != target {
+        mutual::between(&mut conn, viewer.id, target).await?
+    } else {
+        Mutual::default()
+    };
+    let server_profile = match server {
+        Some(server) => {
+            member_profile::seen(&mut conn, viewer.id, target, server, seen.whole).await?
+        }
+        None => None,
+    };
     Ok(Json(ProfileView {
-        profile,
+        profile: seen.profile,
+        mutual,
+        operator,
+        server_profile,
         can_message: crate::dms::can_message(&mut conn, viewer.id, target).await?,
         can_friend: crate::friends::can_friend(&mut conn, viewer.id, target).await?,
     }))
@@ -205,37 +293,51 @@ async fn put_locale(
     Ok(Json(LocaleResponse { locale: saved }))
 }
 
-/// After a committed profile change (GEL-278): the server event
-/// `{"k": "m", "profile": …}` once in every server the person is a member
-/// of, and the user frame `pf` to everyone who shares a DM with them. Best
-/// effort: a client that misses it catches up with its next refetch.
-pub(crate) async fn publish_changed(state: &AppState, user: &User) {
-    let profile = ProfileSummary::from(user);
-    let servers: Vec<Uuid> =
-        match sqlx::query_scalar("SELECT server_id FROM server_members WHERE user_id = $1")
-            .bind(user.id)
-            .fetch_all(&state.db)
-            .await
-        {
-            Ok(servers) => servers,
-            Err(err) => {
-                tracing::warn!(error = %err, "profile change: servers not read");
-                Vec::new()
-            }
-        };
-    let delta = serde_json::json!({ "k": "m", "profile": profile });
-    for server_id in servers {
-        if let Err(err) = publish_server(
-            state,
-            server_id,
-            EventKind::E,
-            Some(user.id),
-            Some(delta.clone()),
-        )
+/// What of `user` goes out live, with the server tag they wear now. A tag
+/// that cannot be read is left out until the next read or change.
+pub(crate) async fn summary(state: &AppState, user: &User) -> ProfileSummary {
+    let tag = crate::directory::tags::worn(state, user.id)
         .await
-        {
-            tracing::warn!(error = err.code(), %server_id, "profile change event not published");
+        .unwrap_or_else(|err| {
+            tracing::warn!(
+                error = err.code(),
+                "server tag not read for a profile event"
+            );
+            None
+        });
+    ProfileSummary::new(user, tag)
+}
+
+/// After a committed profile change (GEL-278): the server event
+/// `{"k": "m", "profile": …, "nickname": …, "server_avatar_url": …}` once in
+/// every server the person is a member of, with what they show there
+/// ([`Shown`]), and the user frame `pf` to everyone who shares a DM with them and, with the status's
+/// end, to the person's own sockets (GEL-111). Best effort: a client that
+/// misses it catches up with its next refetch.
+pub(crate) async fn publish_changed(state: &AppState, user: &User) {
+    let profile = summary(state, user).await;
+    #[derive(sqlx::FromRow)]
+    struct ShownIn {
+        server_id: Uuid,
+        #[sqlx(flatten)]
+        shown: Shown,
+    }
+    let servers: Vec<ShownIn> = match sqlx::query_as(
+        "SELECT server_id, nickname, avatar_url AS server_avatar_url \
+         FROM server_members WHERE user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(servers) => servers,
+        Err(err) => {
+            tracing::warn!(error = %err, "profile change: servers not read");
+            Vec::new()
         }
+    };
+    for ShownIn { server_id, shown } in servers {
+        member_profile::publish_member(state, server_id, &profile, &shown).await;
     }
     let peers: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT DISTINCT peer.user_id FROM channel_members me \
@@ -253,10 +355,82 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
             Vec::new()
         }
     };
-    let frame = UserFrame::Profile { p: profile };
+    let own = UserFrame::Profile {
+        p: profile.clone(),
+        u: Some(user.status_until),
+    };
+    if let Err(err) = state.gateway.publish_user(user.id, &own).await {
+        tracing::warn!(
+            error = err.code(),
+            "profile change not announced to its owner"
+        );
+    }
+    let frame = UserFrame::Profile {
+        p: profile,
+        u: None,
+    };
     for peer in peers {
         if let Err(err) = state.gateway.publish_user(peer, &frame).await {
             tracing::warn!(error = err.code(), "profile change frame not published");
         }
     }
+}
+
+/// After `a` and `b` became or stopped being friends: whoever of them shows
+/// their card only to friends (GEL-102) goes to the other's sockets as `pf`,
+/// which read it whole or reduced from now on. Best effort, like
+/// [`publish_changed`].
+pub(crate) async fn publish_friendship(state: &AppState, a: Uuid, b: Uuid) {
+    let limited: Vec<User> = match sqlx::query_as(concat!(
+        "SELECT ",
+        crate::user_columns!(),
+        " FROM users u WHERE u.id IN ($1, $2) AND u.card_friends_only AND u.deleted_at IS NULL"
+    ))
+    .bind(a)
+    .bind(b)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(limited) => limited,
+        Err(err) => {
+            tracing::warn!(error = %err, "friendship change: cards not read");
+            return;
+        }
+    };
+    for user in &limited {
+        let frame = UserFrame::Profile {
+            p: summary(state, user).await,
+            u: None,
+        };
+        crate::dms::publish(state, if user.id == a { b } else { a }, frame).await;
+    }
+}
+
+/// Clears statuses whose end passed (GEL-111), a batch at a time, and
+/// announces each like an edit ([`publish_changed`]). They read as unset
+/// since their end already; this
+/// tells the open clients. A row locked by a change is skipped, and the end
+/// is checked again as the row is written, so a status set again at that
+/// moment stays. The rows stay locked until announced, so a change right
+/// after is announced after this. With several API processes each is
+/// cleared, and announced, once.
+pub async fn sweep_statuses(state: &AppState) -> Result<usize, ApiError> {
+    let mut tx = state.db.begin().await?;
+    let ended: Vec<User> = sqlx::query_as(concat!(
+        "WITH due AS ( \
+             SELECT id FROM users WHERE status_until <= now() \
+             ORDER BY status_until LIMIT $1 FOR NO KEY UPDATE SKIP LOCKED) \
+         UPDATE users u SET status_text = NULL, status_emoji = NULL, status_until = NULL \
+         FROM due WHERE u.id = due.id AND u.status_until <= now() \
+         RETURNING ",
+        crate::user_columns!()
+    ))
+    .bind(crate::presence::SWEEP_BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    for user in &ended {
+        publish_changed(state, user).await;
+    }
+    tx.commit().await?;
+    Ok(ended.len())
 }

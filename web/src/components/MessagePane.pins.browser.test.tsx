@@ -166,7 +166,9 @@ function show({ canPin = true, dm = false } = {}) {
           canSend
           canReact
           canPin={canPin}
-          peer={dm ? { name: "blocked", avatar_url: null } : undefined}
+          peer={
+            dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined
+          }
         />
       </div>
       <ConfirmHost />

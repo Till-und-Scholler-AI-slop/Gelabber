@@ -322,15 +322,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     // Unread DMs show as avatars under the button (GEL-65); it counts the
     // rest, and the requests that wait for an answer (GEL-242).
     let (unread_dms, dm_unread, requests, last_dm) = app.client.with_state(|s| {
-        let unread: Vec<(Uuid, String, Option<String>, i64)> = s
+        let unread: Vec<RailDm> = s
             .rail_dms(now, RAIL_DMS_MAX)
             .into_iter()
             .filter_map(|(dm, count)| {
                 let (name, avatar) = s.conversation_face(dm.id())?;
-                Some((dm.id(), name, avatar, count))
+                Some(RailDm {
+                    channel: dm.id(),
+                    person: dm.as_dm().map(|dm| dm.peer.id),
+                    name,
+                    avatar,
+                    count,
+                })
             })
             .collect();
-        let on_rail: Vec<Uuid> = unread.iter().map(|(id, ..)| *id).collect();
+        let on_rail: Vec<Uuid> = unread.iter().map(|dm| dm.channel).collect();
         let last = memory.dm.filter(|id| s.is_conversation(*id));
         (
             unread,
@@ -932,7 +938,7 @@ fn unread_dms_block(
     rail: Rect,
     block: Rect,
     content: f32,
-    dms: &[(Uuid, String, Option<String>, i64)],
+    dms: &[RailDm],
     home: Id,
 ) {
     let ctx = ui.ctx().clone();
@@ -940,7 +946,7 @@ fn unread_dms_block(
     let was: Option<(Uuid, usize)> = ctx.data(|d| d.get_temp(memory)).flatten();
     let mut keep = None;
     if let Some((gone, index)) = was
-        && !dms.iter().any(|(id, ..)| *id == gone)
+        && !dms.iter().any(|dm| dm.channel == gone)
     {
         if row_menu::is_open_for_rail_dm(&ctx, gone) {
             // Its menu is still open: the focus is there until it closes.
@@ -950,7 +956,7 @@ fn unread_dms_block(
             .is_none_or(|f| f == rail_dm_item(gone))
         {
             let target =
-                focus_after_leave(index, dms.len()).map_or(home, |i| rail_dm_item(dms[i].0));
+                focus_after_leave(index, dms.len()).map_or(home, |i| rail_dm_item(dms[i].channel));
             ctx.memory_mut(|m| m.request_focus(target));
         }
     }
@@ -965,23 +971,13 @@ fn unread_dms_block(
             .show(&mut child, |ui| {
                 let (area, _) =
                     ui.allocate_exact_size(Vec2::new(rail.width(), content), egui::Sense::hover());
-                for (i, (id, name, url, count)) in dms.iter().enumerate() {
+                for (i, dm) in dms.iter().enumerate() {
                     let tile = Rect::from_min_size(
                         pos2(area.left() + 10.0, area.top() + LIST_PAD + ROW * i as f32),
                         Vec2::splat(TILE),
                     );
-                    if unread_dm_tile(
-                        ui,
-                        app,
-                        theme,
-                        rail.left(),
-                        tile,
-                        *id,
-                        name,
-                        url.as_deref(),
-                        *count,
-                    ) {
-                        holding = Some((*id, i));
+                    if unread_dm_tile(ui, app, theme, rail.left(), tile, dm) {
+                        holding = Some((dm.channel, i));
                     }
                 }
             });
@@ -989,22 +985,36 @@ fn unread_dms_block(
     ctx.data_mut(|d| d.insert_temp(memory, holding.or(keep)));
 }
 
+/// An unread conversation on the rail (GEL-65).
+struct RailDm {
+    channel: Uuid,
+    /// A DM's other person, whose tint the initials sit on; a group goes
+    /// by its name.
+    person: Option<Uuid>,
+    name: String,
+    avatar: Option<String>,
+    count: i64,
+}
+
 /// One unread direct message (`UnreadDmTile`, `.server-dm-tile`): the
 /// person's round avatar or initials, the unread pill at the edge and the
 /// count on the corner. A click opens the conversation; read, it leaves.
 /// Whether it, or its menu, holds the focus.
-#[allow(clippy::too_many_arguments)]
 fn unread_dm_tile(
     ui: &mut Ui,
     app: &mut AppCtx,
     theme: &Theme,
     rail_left: f32,
     tile: Rect,
-    id: Uuid,
-    name: &str,
-    url: Option<&str>,
-    count: i64,
+    dm: &RailDm,
 ) -> bool {
+    let RailDm {
+        channel: id,
+        person,
+        ref name,
+        ref avatar,
+        count,
+    } = *dm;
     let c = theme.c;
     let item = rail_dm_item(id);
     let response = common::click(ui, tile, item);
@@ -1036,7 +1046,8 @@ fn unread_dm_tile(
     if !menu_open {
         Tooltip::new(name).on_hover_or_focus(&response, Side::Right);
     }
-    common::avatar(ui, app.images, tile, name, url, 15.0, 1.0, c.rail);
+    let url = avatar.as_deref();
+    common::avatar(ui, app.images, tile, person, name, url, 15.0, 1.0, c.rail);
     pill(
         ui,
         ui.painter(),

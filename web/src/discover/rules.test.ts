@@ -8,9 +8,21 @@ import {
   validateLanguage,
   validateMessage,
   validateQuery,
+  validateTag,
 } from "./rules.ts";
 
 describe("directory rules", () => {
+  it("takes a server tag of 2 to 4 letters or digits, or none", () => {
+    for (const tag of ["", "ab", "FILM", " 4K ", "äöü", "映画"])
+      expect(validateTag(tag, ""), tag).toBeNull();
+    expect(validateTag("FILM", "🎬")).toBeNull();
+    expect(validateTag("", "🎬")).toBe("required");
+    expect(validateTag("a", "")).toBe("too_short");
+    expect(validateTag("Kinos", "")).toBe("too_long");
+    for (const tag of ["a b", "a-b", "<b>", "🎬🎬"])
+      expect(validateTag(tag, ""), tag).toBe("invalid");
+  });
+
   it("requires a description only for a listed server", () => {
     expect(validateDescription("", true)).toBe("required");
     expect(validateDescription("   ", true)).toBe("required");

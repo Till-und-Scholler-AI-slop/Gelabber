@@ -15,7 +15,10 @@ use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
-use super::{Extras, Kind, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle};
+use super::{
+    Extras, Kind, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle,
+    shown_person,
+};
 use crate::{error::ApiError, gateway::protocol::ReactionNotice, i18n, state::AppState};
 
 /// Pushes `notice` to `to`, its message's author, in the background.
@@ -54,19 +57,24 @@ async fn deliver(
         return Ok(());
     }
     let (_, path) = heading(state, notice.channel, notice.server).await?;
+    let shown = shown_person(
+        state,
+        notice.server,
+        notice.from.id,
+        &notice.from.name,
+        notice.from.avatar_url.as_deref(),
+    )
+    .await?;
+    let icon = shown.icon.as_deref();
+    let from = shown.name;
     let link = navigate(state, &path);
     let link = link.as_str();
     // Each notice is a notification of its own: the worker shows a newer
     // one in place of the one before under the same tag.
     let id = Uuid::new_v4();
-    let icon = notice
-        .from
-        .avatar_url
-        .as_deref()
-        .filter(|url| crate::avatars::parse_url(url).is_some());
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
-        let title = i18n::reacted(locale, &notice.from.name, &notice.emoji, notice.others);
+        let title = i18n::reacted(locale, &from, &notice.emoji, notice.others);
         let body = if target.hide_content {
             ""
         } else {

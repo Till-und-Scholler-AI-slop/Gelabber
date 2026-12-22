@@ -1,6 +1,6 @@
 //! Profile card customisation: bio, pronouns, status text, colors, avatar
-//! decoration and an uploaded banner on `PATCH /api/me`, and who may read
-//! someone else's card on `GET /api/users/{id}`.
+//! decoration, name style and an uploaded banner on `PATCH /api/me`, and who
+//! may read someone else's card on `GET /api/users/{id}`.
 
 use crate::common;
 
@@ -43,9 +43,14 @@ async fn card_fields_are_saved_normalised_and_cleared(pool: PgPool) {
         "banner_color",
         "banner_url",
         "avatar_decoration",
+        "profile_effect",
+        "card_frame",
+        "name_font",
+        "name_color",
     ] {
         assert_eq!(me.body[field], Value::Null, "{field} starts unset");
     }
+    assert_eq!(me.body["card_tinted"], false, "{}", me.body);
 
     let res = patch_me(
         &mut ada,
@@ -86,6 +91,23 @@ async fn card_fields_are_saved_normalised_and_cleared(pool: PgPool) {
     assert_eq!(res.body["avatar_decoration"], Value::Null);
 }
 
+/// GEL-87: "Über mich" holds 300 characters, its formatting marks counted.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_bio_holds_300_characters(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+
+    let full = format!("**{}**", "ä".repeat(296));
+    let res = patch_me(&mut ada, json!({ "bio": full })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let me = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(me.body["bio"], full.as_str());
+
+    let res = patch_me(&mut ada, json!({ "bio": format!("{full}x") })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["bio"], "too_long");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     let state = common::state(pool);
@@ -94,12 +116,14 @@ async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     let res = patch_me(
         &mut ada,
         json!({
-            "bio": "x".repeat(191),
+            "bio": "x".repeat(301),
             "pronouns": "x".repeat(41),
             "status_text": "zwei\nZeilen",
             "accent_color": "orange",
             "banner_color": "#abc",
             "avatar_decoration": "crown",
+            "name_font": "Italic",
+            "name_color": "none",
             "banner_url": "https://cdn.example/banner.png",
             "name": "Ada L",
         }),
@@ -113,6 +137,8 @@ async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     assert_eq!(fields["accent_color"], "invalid");
     assert_eq!(fields["banner_color"], "invalid");
     assert_eq!(fields["avatar_decoration"], "invalid");
+    assert_eq!(fields["name_font"], "invalid");
+    assert_eq!(fields["name_color"], "invalid");
     assert_eq!(fields["banner_url"], "invalid", "banners are never links");
 
     let me = ada.send(Method::GET, "/api/me", None).await;
@@ -488,8 +514,8 @@ async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws 
 }
 
 /// A profile change (GEL-278) reaches every server the person is in as one
-/// `{"k": "m", "profile": …}` and every DM peer as `pf`; a stranger hears
-/// neither.
+/// `{"k": "m", "profile": …, "nickname": …, "server_avatar_url": …}`, with
+/// their nickname (GEL-91) and picture (GEL-94) in that server, and every DM peer as `pf`; a stranger hears neither.
 #[sqlx::test(migrations = "./migrations")]
 async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
@@ -505,6 +531,23 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let own = server_with(&mut ada, &mut bob).await;
     let joined = server_with(&mut cara, &mut ada).await;
     let other = server_with(&mut eve, &mut finn).await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{joined}/members/me"),
+            Some(json!({ "nickname": "Ada bei Cara" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (status, shown) = ada
+        .send_bytes(
+            Method::PUT,
+            &format!("/api/servers/{joined}/members/me/avatar"),
+            "image/png",
+            PNG.to_vec(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
     ada.befriend(dan.user_id()).await;
     let res = dan
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
@@ -519,22 +562,33 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let res = patch_me(
         &mut ada,
         json!({ "name": "Ada L.", "username": "ada_l", "status_text": "Im Urlaub",
-                "accent_color": "#3366ff", "avatar_decoration": "rainbow", "bio": "nicht im Event" }),
+                "status_emoji": "🌴", "accent_color": "#3366ff", "avatar_decoration": "rainbow",
+                "bio": "nicht im Event", "name_font": "bold", "name_color": "teal" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let profile = json!({
         "user_id": ada_id, "name": "Ada L.", "username": "ada_l", "avatar_url": null,
-        "status_text": "Im Urlaub", "accent_color": "#3366ff", "avatar_decoration": "rainbow",
+        "status_text": "Im Urlaub", "status_emoji": "🌴", "accent_color": "#3366ff",
+        "avatar_decoration": "rainbow", "name_font": "bold", "name_color": "teal",
+        "tag": null,
     });
-    for (ws, server) in [(&mut bob_ws, &own), (&mut cara_ws, &joined)] {
+    for (ws, server, nickname, avatar) in [
+        (&mut bob_ws, &own, Value::Null, &Value::Null),
+        (
+            &mut cara_ws,
+            &joined,
+            json!("Ada bei Cara"),
+            &shown["avatar_url"],
+        ),
+    ] {
         let frame = ws::until(ws, |f| f["op"] == "e" && f.get("c").is_none()).await;
         assert_eq!(frame["t"], "e", "{frame}");
         assert_eq!(frame["s"], server.as_str(), "{frame}");
         assert_eq!(frame["i"], ada_id.as_str(), "{frame}");
         assert_eq!(
             frame["d"],
-            json!({ "k": "m", "profile": profile }),
+            json!({ "k": "m", "profile": profile, "nickname": nickname, "server_avatar_url": avatar }),
             "{frame}"
         );
         let sid = server.parse().unwrap();
@@ -570,4 +624,285 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let (_, before) = ws::until_skipping(&mut eve_ws, |f| f["op"] == "lc").await;
     assert!(before.iter().all(|f| f["op"] != "pf"), "{before:?}");
+}
+
+/// GEL-82: a font and a colour from fixed lists for one's name, set and
+/// cleared on `PATCH /api/me`.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_name_style_is_set_and_cleared(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+
+    let res = patch_me(
+        &mut ada,
+        json!({ "name_font": "italic", "name_color": "teal" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["name_font"], "italic");
+    assert_eq!(res.body["name_color"], "teal");
+    for font in ["bold", "light"] {
+        let res = patch_me(&mut ada, json!({ "name_font": font })).await;
+        assert_eq!(res.body["name_font"], font, "{}", res.body);
+        assert_eq!(res.body["name_color"], "teal", "absent keeps it");
+    }
+
+    for (field, raw) in [
+        ("name_font", "regular"),
+        ("name_font", "800"),
+        ("name_color", "#3366ff"),
+        ("name_color", "Teal"),
+        ("name_color", "none"),
+    ] {
+        let res = patch_me(&mut ada, json!({ field: raw })).await;
+        assert_eq!(
+            res.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{raw}: {}",
+            res.body
+        );
+        assert_eq!(res.body["fields"][field], "invalid", "{raw}");
+    }
+    let me = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(
+        (&me.body["name_font"], &me.body["name_color"]),
+        (&json!("light"), &json!("teal"))
+    );
+
+    let res = patch_me(&mut ada, json!({ "name_font": "", "name_color": "" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        (&res.body["name_font"], &res.body["name_color"]),
+        (&Value::Null, &Value::Null)
+    );
+}
+
+/// GEL-335: an effect, a frame and the tint of one's card, from fixed lists
+/// and each on its own.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_card_effect_frame_and_tint_are_set_and_cleared(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_in(&state, "bob@example.com", "Bob").await;
+    server_with(&mut bob, &mut ada).await;
+    let ada_id = ada.user_id().to_owned();
+    let drawn = |value: &Value| {
+        (
+            value["profile_effect"].clone(),
+            value["card_frame"].clone(),
+            value["card_tinted"].clone(),
+        )
+    };
+
+    for (effect, frame) in [
+        ("shimmer", "line"),
+        ("stars", "double"),
+        ("confetti", "gradient"),
+    ] {
+        let res = patch_me(
+            &mut ada,
+            json!({ "profile_effect": effect, "card_frame": frame, "card_tinted": true }),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let expected = (json!(effect), json!(frame), json!(true));
+        assert_eq!(drawn(&res.body), expected);
+        let card = bob
+            .send(Method::GET, &format!("/api/users/{ada_id}"), None)
+            .await;
+        assert_eq!(drawn(&card.body), expected, "to others: {}", card.body);
+    }
+
+    for (field, raw) in [
+        ("profile_effect", "snow"),
+        ("profile_effect", "Stars"),
+        ("card_frame", "stars"),
+        ("card_frame", "../x"),
+    ] {
+        let res = patch_me(&mut ada, json!({ field: raw })).await;
+        assert_eq!(
+            res.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{raw}: {}",
+            res.body
+        );
+        assert_eq!(res.body["fields"][field], "invalid", "{raw}");
+    }
+
+    let res = patch_me(&mut ada, json!({ "profile_effect": "" })).await;
+    assert_eq!(
+        drawn(&res.body),
+        (Value::Null, json!("gradient"), json!(true)),
+        "the others stay"
+    );
+    let res = patch_me(&mut ada, json!({ "card_frame": "", "card_tinted": false })).await;
+    assert_eq!(drawn(&res.body), (Value::Null, Value::Null, json!(false)));
+}
+
+/// GEL-335: the avatar frame and its colour ride wherever the clients draw
+/// it: the friends list, the DM list and a group's members, where someone
+/// who may not read the whole card gets the frame without its colour.
+#[sqlx::test(migrations = "./migrations")]
+async fn others_see_the_avatar_frame_wherever_it_is_drawn(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_in(&state, "bob@example.com", "Bob").await;
+    let mut cara = signed_in(&state, "cara@example.com", "Cara").await;
+    let ada_id = ada.user_id().to_owned();
+    let res = patch_me(
+        &mut ada,
+        json!({ "avatar_decoration": "glow", "accent_color": "#3366ff" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    bob.befriend(&ada_id).await;
+    bob.befriend(cara.user_id()).await;
+    let frame = |value: &Value| {
+        (
+            value["avatar_decoration"].clone(),
+            value["accent_color"].clone(),
+        )
+    };
+    let whole = (json!("glow"), json!("#3366ff"));
+
+    let friends = bob.send(Method::GET, "/api/friends", None).await;
+    let friend = friends.body["friends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|friend| friend["user"]["id"] == ada_id.as_str())
+        .unwrap();
+    assert_eq!(frame(friend), whole, "friend: {friend}");
+    let opened = bob
+        .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
+        .await;
+    assert_eq!(frame(&opened.body["peer"]), whole, "{}", opened.body);
+
+    let group = bob
+        .send(
+            Method::POST,
+            "/api/dms/groups",
+            Some(json!({ "user_ids": [ada_id, cara.user_id()] })),
+        )
+        .await;
+    assert_eq!(group.status, StatusCode::CREATED, "{}", group.body);
+    let path = format!("/api/dms/{}", group.body["id"].as_str().unwrap());
+    let ada_in = |group: &Value| {
+        let members = group["members"].as_array().unwrap();
+        members
+            .iter()
+            .find(|member| member["id"] == ada_id.as_str())
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(frame(&ada_in(&group.body)), whole);
+
+    let res = ada
+        .send(
+            Method::PUT,
+            "/api/privacy",
+            Some(json!({ "card_friends_only": true })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let to_cara = cara.send(Method::GET, &path, None).await;
+    assert_eq!(
+        frame(&ada_in(&to_cara.body)),
+        (json!("glow"), Value::Null),
+        "no friend of Ada's: {}",
+        to_cara.body
+    );
+    let to_bob = bob.send(Method::GET, &path, None).await;
+    assert_eq!(frame(&ada_in(&to_bob.body)), whole, "{}", to_bob.body);
+}
+
+/// GEL-82: the name style rides wherever others read the name it styles:
+/// the card, the member list, the friends list, the DM list and a group's
+/// members.
+#[sqlx::test(migrations = "./migrations")]
+async fn others_see_the_name_style_wherever_the_name_is_styled(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_in(&state, "bob@example.com", "Bob").await;
+    let cara = signed_in(&state, "cara@example.com", "Cara").await;
+    let ada_id = ada.user_id().to_owned();
+    let res = patch_me(
+        &mut ada,
+        json!({ "name_font": "bold", "name_color": "fuchsia" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let style = |value: &Value| (value["name_font"].clone(), value["name_color"].clone());
+    let expected = (json!("bold"), json!("fuchsia"));
+
+    let server = server_with(&mut bob, &mut ada).await;
+    let card = bob
+        .send(Method::GET, &format!("/api/users/{ada_id}"), None)
+        .await;
+    assert_eq!(card.status, StatusCode::OK, "{}", card.body);
+    assert_eq!(style(&card.body), expected, "card: {}", card.body);
+    let detail = bob
+        .send(Method::GET, &format!("/api/servers/{server}"), None)
+        .await;
+    let row = detail.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["user_id"] == ada_id.as_str())
+        .unwrap();
+    assert_eq!(style(row), expected, "member row: {row}");
+
+    bob.befriend(&ada_id).await;
+    bob.befriend(cara.user_id()).await;
+    let friends = bob.send(Method::GET, "/api/friends", None).await;
+    let friend = friends.body["friends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|friend| friend["user"]["id"] == ada_id.as_str())
+        .unwrap();
+    assert_eq!(style(&friend["user"]), expected, "friend: {friend}");
+
+    let opened = bob
+        .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
+        .await;
+    assert!(opened.status.is_success(), "{}", opened.body);
+    assert_eq!(
+        style(&opened.body["peer"]),
+        expected,
+        "opened: {}",
+        opened.body
+    );
+    let dms = bob.send(Method::GET, "/api/dms", None).await;
+    let peer = &dms
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dm| dm["peer"]["id"] == ada_id.as_str())
+        .unwrap()["peer"];
+    assert_eq!(style(peer), expected, "DM list: {peer}");
+
+    let group = bob
+        .send(
+            Method::POST,
+            "/api/dms/groups",
+            Some(json!({ "user_ids": [ada_id, cara.user_id()] })),
+        )
+        .await;
+    assert_eq!(group.status, StatusCode::CREATED, "{}", group.body);
+    let member = group.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["id"] == ada_id.as_str())
+        .unwrap();
+    assert_eq!(style(member), expected, "group member: {member}");
+    let unstyled = group.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["id"] == cara.user_id())
+        .unwrap();
+    assert_eq!(style(unstyled), (Value::Null, Value::Null), "{unstyled}");
 }

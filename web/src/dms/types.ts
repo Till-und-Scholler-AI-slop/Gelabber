@@ -1,5 +1,7 @@
 // Wire shapes of `/api/dms` (see `backend/api/src/dms`).
 
+import type { AvatarFrameFields, PersonNameStyle } from "../auth/types.ts";
+
 export type DmPeer = {
   id: string;
   /** Empty for a deleted account. */
@@ -11,7 +13,12 @@ export type DmPeer = {
   /** Their status text from the profile card (GEL-279). Absent when none
    *  is set, when the viewer blocks the peer and for a deleted account. */
   status_text?: string;
-};
+  /** The emoji before it (GEL-111), absent or `null` alike. */
+  status_emoji?: string | null;
+  // The avatar's frame (GEL-335) is absent from a v0.28 server
+  // (remove in v0.30).
+} & PersonNameStyle &
+  AvatarFrameFields;
 
 /** A 1:1 DM as the signed-in user sees it. `peer` is the other person. */
 export type DirectMessage = {
@@ -45,7 +52,8 @@ export type GroupMember = {
   joined_at: string;
   /** The account was deleted. Absent otherwise. */
   deleted?: boolean;
-};
+} & PersonNameStyle &
+  AvatarFrameFields;
 
 /** A conversation of up to ten friends without a server (GEL-311). */
 export type Group = {
@@ -76,15 +84,15 @@ export const GROUP_NAME_MAX = 50;
 export type SharedServer = { id: string; name: string };
 
 /** A row of `GET /api/dms/requests`: what the recipient needs to decide
- *  (GEL-318). A v0.27 server sends none of the three (remove in v0.29). */
+ *  (GEL-318). */
 export type MessageRequest = DirectMessage & {
   /** The first message of the request that is still there, absent when
    *  every one was deleted. */
   first_message?: LastMessage;
   /** At most two of the servers both are on, by name. */
-  shared_servers?: SharedServer[];
+  shared_servers: SharedServer[];
   /** How many servers both are on, those named included. */
-  shared_server_count?: number;
+  shared_server_count: number;
 };
 
 /** What a message is besides its text. One that is several is the first

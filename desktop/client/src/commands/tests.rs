@@ -1391,6 +1391,167 @@ fn a_deactivated_account_signs_out_with_its_notice() {
     );
 }
 
+/// GEL-111: a status another device set in place of one whose end has
+/// passed shows here with its own end; its removal takes the end along. A
+/// member event, which names no end, leaves my account as it is.
+#[test]
+fn my_status_follows_another_device_with_its_end() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let at = |hour: u32| -> crate::models::Timestamp {
+        format!("2026-12-21T{hour}:00:00Z").parse().unwrap()
+    };
+    client.write(|s| {
+        if let Session::Authenticated(me) = &mut s.session {
+            me.status_text = Some("Im Zug".into());
+            me.status_until = Some(Some(at(18)));
+        }
+    });
+    let profile = |text: Option<&str>| {
+        serde_json::json!({
+            "user_id": Uuid::from_u128(1), "name": "Ich", "username": "ich", "avatar_url": null,
+            "status_text": text, "status_emoji": null, "accent_color": null,
+            "avatar_decoration": null,
+        })
+    };
+    let shown = || client.with_state(|s| s.me().unwrap().status_at(at(19)));
+    let send = |text: Option<&str>, until: Option<crate::models::Timestamp>| {
+        let frame = serde_json::json!({"op": "pf", "p": profile(text), "u": until});
+        client.on_gateway(GatewayEvent::Frame(serde_json::from_value(frame).unwrap()));
+    };
+
+    client.write(|s| s.apply_profile(&serde_json::from_value(profile(Some("Im Bus"))).unwrap()));
+    assert_eq!(
+        client.with_state(|s| s.me().unwrap().status_text.clone()),
+        Some("Im Zug".to_owned())
+    );
+
+    for until in [Some(at(20)), None] {
+        send(Some("Im Bus"), until);
+        assert_eq!(shown().as_deref(), Some("Im Bus"), "{until:?}");
+        assert_eq!(
+            client.with_state(|s| s.me().unwrap().status_until),
+            Some(until)
+        );
+    }
+    send(None, None);
+    assert_eq!(shown(), None);
+}
+
+/// GEL-102: a change while a profile is being read drops the answer from
+/// before it, and the profile is read once more: for a change from a DM
+/// (`pf`) and from a shared server (`k: "m"`).
+#[test]
+fn a_profile_changed_while_it_is_read_is_read_again() {
+    let change = serde_json::json!({
+        "user_id": Uuid::from_u128(2), "name": "Jonas", "username": "jonas", "avatar_url": null,
+        "status_text": null, "status_emoji": null, "accent_color": null,
+        "avatar_decoration": null,
+    });
+    let from_dm = serde_json::json!({"op": "pf", "p": change});
+    rereads_after(GatewayEvent::Frame(
+        serde_json::from_value(from_dm).unwrap(),
+    ));
+    rereads_after(GatewayEvent::Event(EventFrame {
+        s: Uuid::from_u128(1),
+        c: None,
+        ep: None,
+        n: 1,
+        t: EventKind::E,
+        i: Some(Uuid::from_u128(2)),
+        d: Some(serde_json::json!({"k": "m", "profile": change})),
+        r: None,
+    }));
+}
+
+fn rereads_after(changed: GatewayEvent) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let jonas = Uuid::from_u128(2);
+    let (asked, reads) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            if String::from_utf8_lossy(&buf[..n]).starts_with("GET /api/users/") {
+                asked.send(stream).unwrap();
+            } else {
+                stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+            }
+        }
+    });
+    let next = || reads.recv_timeout(Duration::from_secs(10)).unwrap();
+    let answer = |mut stream: std::net::TcpStream, bio: Option<&str>| {
+        let body = serde_json::json!({
+            "id": jonas, "name": "Jonas", "username": "jonas", "deactivated": false,
+            "avatar_url": null, "created_at": "2026-10-01T00:00:00Z", "bio": bio,
+            "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
+            "banner_url": null, "avatar_decoration": null,
+            "can_message": true, "can_friend": true,
+        })
+        .to_string();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all((head + &body).as_bytes()).unwrap();
+    };
+
+    client.load_profile(jonas, None);
+    let first = next();
+    client.on_gateway(changed);
+    answer(first, Some("Baut Brücken aus Holz."));
+    let second = next();
+    assert!(client.with_state(|s| s.profiles.is_empty()));
+    answer(second, None);
+    let done = Instant::now() + Duration::from_secs(10);
+    while client.with_state(|s| s.profiles.is_empty()) {
+        assert!(Instant::now() < done, "the second answer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        client.with_state(|s| s.profiles[&(jonas, None)].bio.clone()),
+        None
+    );
+}
+
+/// GEL-111: a status set on another device while this one was offline
+/// arrives with the next connection.
+#[test]
+fn a_reconnect_reads_the_account_again() {
+    let (url, _) = routes(|request| {
+        if request.starts_with("GET /api/me ") {
+            (
+                "200 OK",
+                r#"{"id":"00000000-0000-0000-0000-000000000001","email":"ich@example.test","name":"Ich","username":"ich","username_chosen":true,"created_at":"2026-10-01T00:00:00Z","locale":"de","status_text":"Im Bus","status_emoji":"🚌","status_until":null}"#
+                    .to_owned(),
+            )
+        } else {
+            (
+                "404 Not Found",
+                r#"{"error":"not_found","message":"x"}"#.to_owned(),
+            )
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.on_gateway(GatewayEvent::Ready);
+    wait("the status set meanwhile", || {
+        client.with_state(|s| {
+            s.me()
+                .is_some_and(|me| me.status_text.as_deref() == Some("Im Bus"))
+        })
+    });
+}
+
 /// The 401 that ends the session takes the reason the gateway's close
 /// frame gave (GEL-83); a socket that opened again since forgets it,
 /// and without one the session expired.
@@ -2432,6 +2593,7 @@ fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
                     name: "Jonas".into(),
                     username: "jonas".into(),
                     avatar_url: None,
+                    style: Default::default(),
                 },
                 c: None,
             }));

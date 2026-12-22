@@ -139,7 +139,10 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall
 /// One person in the call, for the avatars and the "Im Anruf" list.
 struct InCall {
     id: Uuid,
+    /// As the viewer sees them in the server (GEL-91).
     name: String,
+    /// The account's name, for the initials.
+    account: String,
     url: Option<String>,
     speaking: bool,
     me: bool,
@@ -156,10 +159,13 @@ fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<In
             .into_iter()
             .map(|(id, o)| {
                 let member = members.iter().find(|m| m.user_id == id);
+                let shown = member.map(|m| s.shown_member(m));
+                let someone = texts::people_someone();
                 InCall {
                     id,
-                    name: member.map_or(texts::people_someone().into(), |m| m.name.clone()),
-                    url: member.and_then(|m| m.avatar_url.clone()),
+                    name: shown.map_or(someone, |p| p.name).to_owned(),
+                    account: member.map_or(someone, |m| m.name.as_str()).to_owned(),
+                    url: shown.and_then(|p| p.avatar_url).map(str::to_owned),
                     speaking: session::speaking(call, id, o.muted, o.deafened),
                     me: Some(id) == me,
                 }
@@ -683,7 +689,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
                 ui,
                 app.images,
                 r,
-                &p.name,
+                Some(p.id),
+                &p.account,
                 p.url.as_deref(),
                 10.0,
                 1.0,
@@ -2246,10 +2253,12 @@ fn people_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, list: 
                     ui,
                     app.images,
                     avatar,
-                    &p.name,
+                    Some(p.id),
+                    &p.account,
                     p.url.as_deref(),
                     12.0,
                     c.elevated,
+                    None,
                     p.speaking,
                 );
                 let name = if p.me {

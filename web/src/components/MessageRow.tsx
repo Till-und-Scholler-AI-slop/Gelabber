@@ -66,6 +66,7 @@ import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
+import { AvatarFrame } from "./AvatarFrame.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
 import { FileSummary } from "./FileSummary.tsx";
@@ -123,7 +124,8 @@ import {
 import { plainText } from "../messages/markdown.ts";
 import {
   AttemptActionsContext,
-  AuthorColors,
+  AuthorFrames,
+  AuthorStyles,
   BanAuthor,
   ConversationPath,
   Bookmarking,
@@ -132,10 +134,12 @@ import {
   JumpTo,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { PersonButton } from "../people/PersonButton.tsx";
+import { PLAIN_NAME } from "../people/nameStyle.ts";
+import { ServerTagChip } from "./ServerTagChip.tsx";
+import { StyledName } from "./StyledName.tsx";
 import { PollCard } from "./PollCard.tsx";
-import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
 import { openForward } from "./forwardTarget.ts";
 import { copyLink } from "./copyLink.ts";
@@ -314,11 +318,16 @@ function MessageRowContent({
   // the list's arrow keys announce the message they land on (GEL-438).
   const id = useId();
   const whoId = `${id}who`;
-  const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
+  const authorStyle =
+    useContext(AuthorStyles).get(message.author.id) ?? PLAIN_NAME;
+  const frame = useContext(AuthorFrames).get(message.author.id);
   // What goes out (a forward, a report) keeps the account's name; what
-  // the viewer reads shows their nickname for the author (GEL-313).
-  const authorName = personName(message.author);
-  const shownAuthor = useDisplayName()(message.author);
+  // the viewer reads shows the author as the viewer sees them: by their
+  // nickname for them (GEL-313) or the server's (GEL-91), today's for an
+  // old message too.
+  const author = useShownPerson()(message.author);
+  const authorName = author.accountName;
+  const shownAuthor = author.name;
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -997,7 +1006,16 @@ function MessageRowContent({
         picture
         className="lr-message-avatar"
       >
-        <Avatar name={message.author.name} url={message.author.avatar_url} />
+        <AvatarFrame
+          decoration={frame?.avatar_decoration}
+          accent={frame?.accent_color}
+        >
+          <Avatar
+            id={message.author.id}
+            name={message.author.name}
+            url={author.avatarUrl}
+          />
+        </AvatarFrame>
       </PersonButton>
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}
@@ -1005,9 +1023,12 @@ function MessageRowContent({
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
             <PersonButton person={message.author} known={message.author}>
-              <RoleName color={authorColor}>{shownAuthor}</RoleName>
+              <StyledName style={authorStyle}>{shownAuthor}</StyledName>
             </PersonButton>
           </span>
+          {authorStyle.tag ? (
+            <ServerTagChip tag={authorStyle.tag} tabIndex={-1} />
+          ) : null}
           <span id={whenId} className="contents">
             {status ?? (
               <time

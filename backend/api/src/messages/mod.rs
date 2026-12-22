@@ -94,7 +94,6 @@ use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::gateway::{EventDraft, EventKind, delivery};
 use crate::gifs::{self, Gif, GifPick};
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::path::Id;
 use crate::previews::{self, LinkPreview, urls::preview_urls};
 use crate::servers::channel::{self, ChannelKind};
@@ -469,7 +468,6 @@ async fn list_messages(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
-    knows: Knows,
     Query(params): Query<ListParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
@@ -495,7 +493,6 @@ async fn list_messages(
     attachments::for_messages(&state.db, &mut page.messages).await?;
     replies::for_messages(&state.db, &mut page.messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
-    forwards::tell(&mut page.messages, knows);
     Ok(Json(page))
 }
 
@@ -503,21 +500,14 @@ async fn create_message(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
-    knows: Knows,
     headers: HeaderMap,
     Body(body): Body<CreateBody>,
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
     let own_host = previews::request_host(&headers);
-    let created = |mut sent: Written| {
-        forwards::tell([&mut sent.message], knows);
-        (StatusCode::CREATED, Json(sent)).into_response()
-    };
-    let again = |mut sent: Message| {
-        forwards::tell([&mut sent], knows);
-        Json(sent).into_response()
-    };
+    let created = |sent: Written| (StatusCode::CREATED, Json(sent)).into_response();
+    let again = |sent: Message| Json(sent).into_response();
     let Some(nonce) = body.nonce else {
         let sent = send_message(state, user, channel_id, access, own_host, body, None).await?;
         return Ok(created(sent));
@@ -1735,6 +1725,7 @@ pub(crate) async fn delete_recent_in_server(
                 id: message.id,
                 channel_id: channel,
                 created_at: message.created_at,
+                author_id: author,
                 author_name: message.author_name,
                 mention_everyone: message.mentions_everyone,
                 mentioned: message.mentioned,

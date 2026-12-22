@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use egui::Ui;
 use gelabber_client::rank;
-use gelabber_client::{ApiError, OpState, Permission, RoleColor, RolePatch, ServerDetail};
+use gelabber_client::{ApiError, OpState, Permission, RolePatch, ServerDetail};
 use gelabber_i18n::{common, roles as role_texts, server_settings as texts, servers};
 use uuid::Uuid;
 
@@ -11,7 +11,7 @@ use super::super::hierarchy::{
     SightLoss, own_manage_off, sight_loss, switch_lock, target_flags, voice_losses,
 };
 use super::{
-    Ahead, Choice, Flip, Roles, SETTLE_SECS, SWITCH_QUESTION, Toggle, Undo, Write,
+    Ahead, Choice, Flip, Look, Roles, SETTLE_SECS, SWITCH_QUESTION, Toggle, Undo, Write,
     toggle_permission,
 };
 use crate::app::AppCtx;
@@ -139,33 +139,26 @@ fn write_flip(app: &mut AppCtx, r: &mut Roles, shown: &ServerDetail, flip: Flip,
     }
 }
 
-/// Sends `role`'s new colour; `before`, when given, is what "Rückgängig"
+/// Sends `role`'s new look; `before`, when given, is what "Rückgängig"
 /// puts back.
-pub(super) fn write_color(
+pub(super) fn write_look(
     app: &mut AppCtx,
     r: &mut Roles,
     server: Uuid,
     role: Uuid,
-    color: RoleColor,
-    before: Option<RoleColor>,
+    look: Look,
+    before: Option<Look>,
 ) {
     r.reset_line();
-    r.colors.insert(role, Ahead::new(color));
+    let patch = look.patch(super::name_styles(app));
+    r.looks.insert(role, Ahead::new(look));
     let seq = r.next();
-    let write = Write::Color(role, seq);
+    let write = Write::Look(role, seq);
     if let Some(before) = before {
-        r.undo = Some((write.clone(), Undo::Color(role, before)));
+        r.undo = Some((write.clone(), Undo::Look(role, before)));
     }
     r.track(app, server, write);
-    app.client.update_role(
-        server,
-        role,
-        RolePatch {
-            color: Some(color),
-            ..RolePatch::default()
-        },
-        seq,
-    );
+    app.client.update_role(server, role, patch, seq);
 }
 
 /// Sends `role`'s switch `toggle` set to `on`; `before`, when given, is
@@ -206,7 +199,7 @@ pub(super) fn undo(
             Some(lock) => r.status.error(ui, lock.note()),
             None => request(ui.ctx(), app, r, (actor, shown), in_voice, flip, false),
         },
-        Undo::Color(role, color) => write_color(app, r, shown.server.id, role, color, None),
+        Undo::Look(role, look) => write_look(app, r, shown.server.id, role, look, None),
         Undo::Toggle(role, toggle, on) => {
             write_toggle(app, r, shown.server.id, (role, toggle), on, None);
         }
@@ -263,8 +256,8 @@ pub(crate) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
     let stale = |settled: Option<f64>| settled.is_some_and(|t| now - t > SETTLE_SECS);
     r.permissions
         .retain(|id, a| role(id).is_some_and(|x| x.permissions != a.value) && !stale(a.settled));
-    r.colors
-        .retain(|id, a| role(id).is_some_and(|x| x.color != a.value) && !stale(a.settled));
+    r.looks
+        .retain(|id, a| role(id).is_some_and(|x| Look::of(x) != a.value) && !stale(a.settled));
     r.toggles.retain(|(id, toggle), a| {
         role(id).is_some_and(|x| toggle.of(x) != a.value) && !stale(a.settled)
     });
@@ -298,7 +291,7 @@ pub(crate) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
         .permissions
         .values()
         .map(|a| a.settled)
-        .chain(r.colors.values().map(|a| a.settled))
+        .chain(r.looks.values().map(|a| a.settled))
         .chain(r.toggles.values().map(|a| a.settled))
         .chain(r.members.values().map(|a| a.settled))
         .chain(r.changes.values().map(|a| a.settled))
@@ -370,8 +363,8 @@ fn settle(
             Write::Permissions(id, _) => {
                 r.permissions.remove(id);
             }
-            Write::Color(id, _) => {
-                r.colors.remove(id);
+            Write::Look(id, _) => {
+                r.looks.remove(id);
             }
             Write::Toggle(id, toggle, _) => {
                 r.toggles.remove(&(*id, *toggle));
@@ -395,7 +388,7 @@ fn settle(
     let said = matches!(
         write,
         Write::Permissions(..)
-            | Write::Color(..)
+            | Write::Look(..)
             | Write::Toggle(..)
             | Write::Rename(..)
             | Write::Base(_)
@@ -429,8 +422,8 @@ fn settle(
         (Write::Permissions(id, _), Ok(())) if last && refused => {
             r.permissions.remove(&id);
         }
-        (Write::Color(id, _), Ok(())) if last && refused => {
-            r.colors.remove(&id);
+        (Write::Look(id, _), Ok(())) if last && refused => {
+            r.looks.remove(&id);
         }
         (Write::Toggle(id, toggle, _), Ok(())) if last && refused => {
             r.toggles.remove(&(id, toggle));
@@ -445,12 +438,12 @@ fn settle(
                 }
             }
         }
-        (Write::Color(id, _), Ok(())) => {
+        (Write::Look(id, _), Ok(())) => {
             if saved {
                 if say_saved {
                     r.say_saved(ui, &written);
                 }
-                if let Some(a) = r.colors.get_mut(&id) {
+                if let Some(a) = r.looks.get_mut(&id) {
                     a.settled = Some(now);
                 }
             }
@@ -477,9 +470,9 @@ fn settle(
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
         }
-        (Write::Color(id, _), Err(e)) => {
+        (Write::Look(id, _), Err(e)) => {
             if last {
-                r.colors.remove(&id);
+                r.looks.remove(&id);
             }
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
@@ -571,7 +564,7 @@ pub(super) mod tests {
     use super::super::Change;
     use super::super::members::shown_holders;
     use super::*;
-    use gelabber_client::Role;
+    use gelabber_client::{Role, RoleColor};
 
     /// One frame of the settings page: its questions' answers, then the
     /// panel's poll.
@@ -641,8 +634,13 @@ pub(super) mod tests {
         /// A colour write of Moderation, on its way.
         fn color(&mut self, color: RoleColor) -> Write {
             let id = self.role();
-            self.r.colors.insert(id, Ahead::new(color));
-            let write = Write::Color(id, self.r.next());
+            let look = Look {
+                color,
+                color2: None,
+                icon: None,
+            };
+            self.r.looks.insert(id, Ahead::new(look));
+            let write = Write::Look(id, self.r.next());
             self.r.writes.push(write.clone());
             write
         }
@@ -1081,7 +1079,7 @@ pub(super) mod tests {
             );
             assert!(!p.permissions_ahead(), "colour first {colour_first}");
             assert!(
-                p.r.colors.contains_key(&p.role()),
+                p.r.looks.contains_key(&p.role()),
                 "the colour stays: colour first {colour_first}"
             );
         }
@@ -1571,14 +1569,13 @@ pub(super) mod tests {
         );
 
         p.frame(|_, app, r, detail| {
-            write_color(
-                app,
-                r,
-                detail.server.id,
-                id,
-                RoleColor::Green,
-                Some(RoleColor::Blue),
-            );
+            let look = |color| Look {
+                color,
+                color2: None,
+                icon: None,
+            };
+            let (green, blue) = (look(RoleColor::Green), look(RoleColor::Blue));
+            write_look(app, r, detail.server.id, id, green, Some(blue));
         });
         p.settled();
         assert_eq!(action(&p).as_deref(), Some(texts::roles_undo()));
@@ -1589,8 +1586,8 @@ pub(super) mod tests {
         assert_eq!(
             colours,
             [
-                serde_json::json!({"color": "green"}),
-                serde_json::json!({"color": "blue"})
+                serde_json::json!({"color": "green", "color2": "", "icon": ""}),
+                serde_json::json!({"color": "blue", "color2": "", "icon": ""})
             ]
         );
 

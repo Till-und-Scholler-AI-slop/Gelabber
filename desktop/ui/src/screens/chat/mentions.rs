@@ -40,8 +40,12 @@ pub struct Face {
     pub username: Option<String>,
     pub avatar: Option<String>,
     /// The viewer's nickname for them (GEL-313): the suggestions find them
-    /// by it too, and still insert the account's name.
+    /// by it too, and still insert the name the server shows.
     pub nickname: Option<String>,
+    /// The account's name where a nickname in the server (GEL-91) stands
+    /// in the member's name: the suggestions find them by it too, and the
+    /// initials come from it.
+    pub account: Option<String>,
 }
 
 /// Someone, a role, a channel or a server's emoji a draft can name.
@@ -61,13 +65,16 @@ impl Member {
         }
     }
 
+    /// A member by the name (GEL-91) and the picture (GEL-94) everyone in
+    /// the server sees; a draft and its mentions show the name.
     pub fn of_server(member: &gelabber_client::Member) -> Self {
         let face = Face {
             username: Some(member.username.clone()),
-            avatar: member.avatar_url.clone(),
+            avatar: member.server_avatar().map(str::to_owned),
             nickname: None,
+            account: member.nickname.is_some().then(|| member.name.clone()),
         };
-        Self::person(member.user_id, member.name.clone()).with_face(face)
+        Self::person(member.user_id, member.server_name()).with_face(face)
     }
 
     pub fn with_face(self, face: Face) -> Self {
@@ -114,17 +121,28 @@ impl Member {
         matches!(self.kind, Kind::Channel { .. })
     }
 
-    /// Whether an `@Name` can name it.
-    /// Whether its name, or a person's nickname (GEL-313), lower-cased,
-    /// `fits` the lower-cased query `q`.
+    /// Whether its name, or a person's nickname (GEL-313), account name
+    /// and username (GEL-91), lower-cased, `fits` the lower-cased query
+    /// `q`.
     fn matches(&self, q: &str, fits: impl Fn(&str, &str) -> bool) -> bool {
-        let nickname = match &self.kind {
-            Kind::Person(face) => face.nickname.as_deref(),
-            _ => None,
+        let others = match &self.kind {
+            Kind::Person(face) => [&face.nickname, &face.account, &face.username],
+            _ => [&None; 3],
         };
         std::iter::once(self.name.as_str())
-            .chain(nickname)
+            .chain(others.into_iter().filter_map(Option::as_deref))
             .any(|name| fits(&name.to_lowercase(), q))
+    }
+
+    /// The name the initials come from: the account's.
+    pub fn account_name(&self) -> &str {
+        match &self.kind {
+            Kind::Person(Face {
+                account: Some(account),
+                ..
+            }) => account,
+            _ => &self.name,
+        }
     }
 
     /// The viewer's nicknames on the people among `members` (GEL-313).
@@ -238,6 +256,19 @@ pub fn offered_roles(detail: &ServerDetail) -> impl Iterator<Item = Member> + '_
 /// `names` of `members`, by [`Member::key`].
 pub fn names(members: &[Member]) -> HashMap<String, String> {
     members.iter().map(|m| (m.key(), m.name.clone())).collect()
+}
+
+/// [`names`] of a server's `members` with each person's chip as the reader
+/// sees them there (GEL-91): [`Member::of_server`] carries the nickname in
+/// the server, the reader's own nickname for them (GEL-313) comes on top.
+pub fn shown_names(members: &[Member], s: &State) -> HashMap<String, String> {
+    members
+        .iter()
+        .map(|m| match m.kind {
+            Kind::Person(_) => (m.key(), s.display_name(m.id, &m.name).to_owned()),
+            _ => (m.key(), m.name.clone()),
+        })
+        .collect()
 }
 
 /// The channels of `detail` as a draft names them, in the sidebar's order.
@@ -779,6 +810,35 @@ mod tests {
                 Suggestion::Named(members[1].clone())
             ]
         );
+    }
+
+    /// GEL-91: a member with a nickname in the server goes by it in
+    /// drafts and is found by it, by the account's name and by the
+    /// username; the initials stay the account's.
+    #[test]
+    fn a_nickname_in_the_server_names_and_finds_the_member() {
+        let jonas: gelabber_client::Member = serde_json::from_value(serde_json::json!({
+            "user_id": Uuid::from_u128(7), "name": "Jonas Weber", "username": "jw",
+            "nickname": "Joker", "deactivated": false, "avatar_url": null,
+            "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+            "accent_color": null, "avatar_decoration": null, "role": "member",
+            "role_ids": []
+        }))
+        .unwrap();
+        let joker = Member::of_server(&jonas);
+        assert_eq!(joker.name, "Joker");
+        assert_eq!(joker.account_name(), "Jonas Weber");
+        let members = [member(1, "Tom"), joker.clone()];
+        for query in ["jok", "web", "jw"] {
+            assert_eq!(
+                suggestions(query, &members, None, false),
+                vec![Suggestion::Named(joker.clone())],
+                "{query}"
+            );
+        }
+        let wire = to_wire("hi @Joker", &members, &HashMap::new());
+        assert_eq!(wire, format!("hi <@{}>", Uuid::from_u128(7)));
+        assert_eq!(from_wire(&wire, &members), "hi @Joker");
     }
 
     /// GEL-107: `@Role` goes out as `<@&id>` and comes back as `@Role`;

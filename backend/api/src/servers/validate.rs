@@ -27,13 +27,16 @@ pub const VOICE_STATUS_MAX: usize = 100;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
-/// The role colours, as stored in `server_roles.color`, in swatch order.
-/// `none` is a role without colour (GEL-323); the first six are all a
-/// server before v0.19 knows.
-pub const ROLE_COLORS: [&str; 13] = [
+/// The palette colours, in swatch order: a role's colour and second colour
+/// (GEL-323, GEL-82) and a person's name colour (GEL-82). The first six are
+/// all a server before v0.19 knows. Migrations 0056 and 0124 list the same
+/// names, so a new one needs a migration as well.
+pub const PALETTE: [&str; 12] = [
     "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal", "indigo",
-    "fuchsia", "none",
+    "fuchsia",
 ];
+/// `server_roles.color` of a role without colour (GEL-323).
+pub const NO_COLOR: &str = "none";
 
 /// Server and category names: trimmed, 1–100 characters, no control chars.
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
@@ -51,6 +54,19 @@ pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         return None;
     }
     Some(value.to_owned())
+}
+
+/// A member's nickname in a server (GEL-91), under the field `nickname`:
+/// the account name's rules ([`crate::auth::validate::display_name`]).
+/// Missing or blank clears it: `Some(None)`.
+pub fn nickname(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<String>> {
+    let Some(raw) = raw.filter(|raw| !raw.trim().is_empty()) else {
+        return Some(None);
+    };
+    let mut found = FieldErrors::new();
+    let value = crate::auth::validate::display_name(raw, None, &mut found);
+    errors.extend(found.into_values().map(|code| ("nickname", code)));
+    value.map(Some)
 }
 
 /// Channel names. Text channels are normalised the way people expect from
@@ -232,12 +248,52 @@ pub fn role_name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// One of [`ROLE_COLORS`]. A missing colour is `invalid` too.
+/// One of [`PALETTE`] or [`NO_COLOR`]. A missing colour is `invalid` too.
 pub fn role_color(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static str> {
-    match raw.and_then(|raw| ROLE_COLORS.into_iter().find(|color| *color == raw)) {
-        Some(color) => Some(color),
+    let found = raw.and_then(|raw| {
+        PALETTE
+            .into_iter()
+            .chain([NO_COLOR])
+            .find(|color| *color == raw)
+    });
+    if found.is_none() {
+        errors.insert("color", "invalid");
+    }
+    found
+}
+
+/// A role's second colour (GEL-82): one of [`PALETTE`], or `""` for none
+/// (`Some(None)`). Whether it goes with the first is [`gradient_fits`].
+pub fn role_color2(raw: &str, errors: &mut FieldErrors) -> Option<Option<&'static str>> {
+    if raw.is_empty() {
+        return Some(None);
+    }
+    match PALETTE.into_iter().find(|color| *color == raw) {
+        Some(color) => Some(Some(color)),
         None => {
-            errors.insert("color", "invalid");
+            errors.insert("color2", "invalid");
+            None
+        }
+    }
+}
+
+/// A role with colour `color` may draw a gradient to `color2`: it has a
+/// colour, and the two differ.
+pub fn gradient_fits(color: &str, color2: &str) -> bool {
+    color != NO_COLOR && color != color2
+}
+
+/// A role's icon (GEL-82): exactly one standard emoji, stored in its
+/// canonical form as a reaction is, or `""` for none (`Some(None)`).
+pub fn role_icon(raw: &str, errors: &mut FieldErrors) -> Option<Option<&'static str>> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Some(None);
+    }
+    match crate::messages::reactions::canonical(value) {
+        Some(emoji) => Some(Some(emoji)),
+        None => {
+            errors.insert("icon", "invalid");
             None
         }
     }
@@ -492,7 +548,7 @@ mod tests {
 
     #[test]
     fn role_colors() {
-        for color in ROLE_COLORS {
+        for color in PALETTE.into_iter().chain([NO_COLOR]) {
             assert_eq!(run(|e| role_color(Some(color), e)).0, Some(color));
         }
         for raw in ["Blue", "black", "None", "", "#e0a04a"] {
@@ -506,6 +562,47 @@ mod tests {
             run(|e| role_color(None, e)).1.get("color"),
             Some(&"invalid")
         );
+    }
+
+    #[test]
+    fn second_role_colors_come_from_the_palette() {
+        for color in PALETTE {
+            assert_eq!(run(|e| role_color2(color, e)).0, Some(Some(color)));
+        }
+        assert_eq!(run(|e| role_color2("", e)).0, Some(None));
+        for raw in [NO_COLOR, "Blue", "black", " blue", "#e0a04a"] {
+            assert_eq!(
+                run(|e| role_color2(raw, e)).1.get("color2"),
+                Some(&"invalid"),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gradient_needs_a_colour_and_two_different_ones() {
+        assert!(gradient_fits("blue", "violet"));
+        assert!(!gradient_fits("blue", "blue"));
+        assert!(!gradient_fits(NO_COLOR, "blue"));
+    }
+
+    #[test]
+    fn role_icons_are_one_canonical_emoji() {
+        assert_eq!(run(|e| role_icon(" ❤ ", e)).0, Some(Some("❤️")));
+        assert_eq!(run(|e| role_icon("👩‍💻", e)).0, Some(Some("👩‍💻")));
+        assert_eq!(run(|e| role_icon("", e)).0, Some(None));
+        for raw in [
+            "x",
+            "🛡️🛡️",
+            ":shield:",
+            "<:party:0190f7a2-0000-7000-8000-00000000000a>",
+        ] {
+            assert_eq!(
+                run(|e| role_icon(raw, e)).1.get("icon"),
+                Some(&"invalid"),
+                "{raw:?}"
+            );
+        }
     }
 
     #[test]

@@ -1111,6 +1111,8 @@ fn roles_and_limited_channels() {
     let new = NewRole {
         name: "Neue Rolle".into(),
         color: RoleColor::Green,
+        color2: None,
+        icon: None,
         permissions: Some(Vec::new()),
     };
     assert_eq!(
@@ -1128,6 +1130,129 @@ fn roles_and_limited_channels() {
     let assigned: MemberRoles =
         serde_json::from_value(json!({"user_id": other, "role_ids": [role]})).unwrap();
     assert_eq!(assigned.role_ids.len(), 1);
+}
+
+/// GEL-82: roles carry a second colour and an icon, people a name font and
+/// colour; a v0.28 server sends none of them, and a value this client does
+/// not know reads as none. Requests send them only when set, `""` clears.
+#[test]
+fn name_styles_and_role_gradients() {
+    use serde_json::json;
+    let mut role = json!({
+        "id": "00000000-0000-0000-0000-0000000000d1",
+        "server_id": "00000000-0000-0000-0000-0000000000a1", "name": "Mods",
+        "color": "blue", "permissions": [], "position": 0, "hoist": false,
+        "mentionable": false, "created_at": "2026-01-01T00:00:00Z"
+    });
+    let v028: ServerRole = serde_json::from_value(role.clone()).unwrap();
+    assert_eq!((v028.color2, v028.icon.as_deref()), (None, None));
+    assert_eq!(serde_json::to_value(&v028).unwrap(), role, "nothing added");
+    role["color2"] = json!("violet");
+    role["icon"] = json!("🛡️");
+    let v029: ServerRole = serde_json::from_value(role.clone()).unwrap();
+    assert_eq!(v029.color2, Some(RoleColor::Violet));
+    assert_eq!(v029.icon.as_deref(), Some("🛡️"));
+    assert_eq!(serde_json::to_value(&v029).unwrap(), role);
+    for unknown in [json!("mauve"), json!("none"), json!(null)] {
+        role["color2"] = unknown;
+        let read: ServerRole = serde_json::from_value(role.clone()).unwrap();
+        assert_eq!(read.color2, None);
+    }
+
+    let mut member = fixture("server_detail")["members"][0].clone();
+    assert!(member.get("name_font").is_none(), "recorded from v0.28");
+    let plain: Member = serde_json::from_value(member.clone()).unwrap();
+    assert_eq!(plain.style, PersonStyle::default());
+    member["name_font"] = json!("italic");
+    member["name_color"] = json!("teal");
+    let styled: Member = serde_json::from_value(member.clone()).unwrap();
+    assert_eq!(
+        styled.style,
+        PersonStyle {
+            name_font: Some(NameFont::Italic),
+            name_color: Some(RoleColor::Teal),
+            tag: None,
+        }
+    );
+    assert_eq!(serde_json::to_value(&styled).unwrap(), member);
+    // GEL-98: the server tag, with and without an emoji.
+    let club = "00000000-0000-0000-0000-000000000009";
+    for emoji in [json!("🎬"), Value::Null] {
+        member["tag"] = json!({"server_id": club, "text": "FILM", "emoji": emoji});
+        let tagged: Member = serde_json::from_value(member.clone()).unwrap();
+        let tag = tagged.style.tag.as_ref().unwrap();
+        assert_eq!((tag.text.as_str(), &json!(tag.emoji)), ("FILM", &emoji));
+        assert_eq!(serde_json::to_value(&tagged).unwrap(), member);
+    }
+    member["tag"] = json!("FILM");
+    member["name_font"] = json!("condensed");
+    member["name_color"] = json!("mauve");
+    let unknown: Member = serde_json::from_value(member).unwrap();
+    assert_eq!(unknown.style, PersonStyle::default());
+
+    // Every other payload that carries a styled name.
+    let mut me = fixture("me");
+    me["name_font"] = json!("bold");
+    let me: User = serde_json::from_value(me).unwrap();
+    assert_eq!(me.style.name_font, Some(NameFont::Bold));
+    let mut card = fixture("user_profile");
+    card["name_color"] = json!("lime");
+    let card: PublicProfile = serde_json::from_value(card).unwrap();
+    assert_eq!(card.style.name_color, Some(RoleColor::Lime));
+    let id = "00000000-0000-0000-0000-000000000001";
+    let peer: Peer = serde_json::from_value(
+        json!({"id": id, "name": "Ada", "avatar_url": null, "name_font": "light"}),
+    )
+    .unwrap();
+    assert_eq!(peer.style.name_font, Some(NameFont::Light));
+    let friend: FriendPerson = serde_json::from_value(
+        json!({"id": id, "name": "Ada", "username": "ada", "name_color": "red"}),
+    )
+    .unwrap();
+    assert_eq!(friend.style.name_color, Some(RoleColor::Red));
+    let in_group: GroupMember = serde_json::from_value(json!({
+        "id": id, "name": "Ada", "avatar_url": null,
+        "joined_at": "2026-01-01T00:00:00Z", "name_font": "italic"
+    }))
+    .unwrap();
+    assert_eq!(in_group.style.name_font, Some(NameFont::Italic));
+    let update: ProfileUpdate = serde_json::from_value(json!({
+        "user_id": id, "name": "Ada", "username": "ada", "avatar_url": null,
+        "status_text": null, "accent_color": null, "avatar_decoration": null,
+        "name_color": "amber"
+    }))
+    .unwrap();
+    assert_eq!(update.style.name_color, Some(RoleColor::Amber));
+
+    let new = NewRole {
+        name: "Mods".into(),
+        color: RoleColor::Blue,
+        color2: Some(RoleColor::Violet),
+        icon: Some("🛡️".into()),
+        permissions: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&new).unwrap(),
+        json!({"name": "Mods", "color": "blue", "color2": "violet", "icon": "🛡️"})
+    );
+    let clear = RolePatch {
+        color2: Some(String::new()),
+        icon: Some(String::new()),
+        ..RolePatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&clear).unwrap(),
+        json!({"color2": "", "icon": ""})
+    );
+    let profile = ProfilePatch {
+        name_font: Some("italic".into()),
+        name_color: Some(String::new()),
+        ..ProfilePatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&profile).unwrap(),
+        json!({"name_font": "italic", "name_color": ""})
+    );
 }
 
 /// GEL-92: who writes in a text channel or speaks in a voice channel, as
@@ -1881,6 +2006,19 @@ fn directory_listings_settings_requests_and_reports() {
     // Without a `delisting` there is none to name.
     assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
+    // A v0.28 server says nothing of a server tag (GEL-98), a newer one
+    // that there is none.
+    assert_eq!(read.tag, None);
+    let mut tagged = saved.clone();
+    tagged["tag"] = Value::Null;
+    tagged["tag_emoji"] = Value::Null;
+    let read: ListingSettings = serde_json::from_value(tagged.clone()).unwrap();
+    assert_eq!((read.tag, read.tag_emoji), (Some(None), None));
+    tagged["tag"] = json!("FILM");
+    tagged["tag_emoji"] = json!("🎬");
+    let read: ListingSettings = serde_json::from_value(tagged).unwrap();
+    assert_eq!(read.tag, Some(Some("FILM".into())));
+    assert_eq!(read.tag_emoji.as_deref(), Some("🎬"));
     // The owner reads why and until when (GEL-176); a member reads `null`.
     let mut owned = saved.clone();
     owned["delisting"] = json!({"reason": "Werbung", "until": null,
@@ -1900,6 +2038,8 @@ fn directory_listings_settings_requests_and_reports() {
         description: "Gemütliche Abende mit Freunden.".into(),
         language: "de".into(),
         join_mode: JoinMode::Request,
+        tag: None,
+        tag_emoji: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
@@ -1921,7 +2061,8 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(
         serde_json::to_value(ReportBody {
             reason: ReportReason::Spam,
-            details: None
+            details: None,
+            server_id: None,
         })
         .unwrap(),
         json!({"reason": "spam"})
@@ -1929,10 +2070,12 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(
         serde_json::to_value(ReportBody {
             reason: ReportReason::Other,
-            details: Some("Werbung für Fremdes".into())
+            details: Some("Werbung für Fremdes".into()),
+            server_id: Some(uuid::Uuid::from_u128(1)),
         })
         .unwrap(),
-        json!({"reason": "other", "details": "Werbung für Fremdes"})
+        json!({"reason": "other", "details": "Werbung für Fremdes",
+            "server_id": "00000000-0000-0000-0000-000000000001"})
     );
     for (reason, text) in [
         (ReportReason::Harassment, "harassment"),

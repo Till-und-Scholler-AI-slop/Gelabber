@@ -143,8 +143,9 @@ pub(super) fn row(
                 ui,
                 app.images,
                 rect,
+                Some(seat.user),
                 member.map_or(shell::someone(), |m| m.name.as_str()),
-                member.and_then(|m| m.avatar_url.as_deref()),
+                member.and_then(|m| m.server_avatar()),
                 9.0,
                 1.0,
                 under,
@@ -192,7 +193,7 @@ mod tests {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, click_role, focused_label, launcher, wait_for, workspace,
+        ALLGEMEIN, FakeApi, HOME, Reply, click_role, focused_label, launcher, wait_for, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs;
@@ -207,22 +208,24 @@ mod tests {
     }
 
     /// The stand-in workspace with the [`NAMES`] as members too.
-    fn api() -> FakeApi {
-        FakeApi::with_gateway(true, |method, path, _| {
-            let mut reply = workspace(method, path)?;
-            if path == format!("/servers/{HOME}") {
-                let members = reply.body["members"].as_array_mut()?;
-                for (n, name) in NAMES.iter().enumerate() {
-                    let mut member = members[0].clone();
-                    member["user_id"] = json!(person(n));
-                    member["name"] = json!(name);
-                    member["username"] = json!(name.to_lowercase());
-                    member["role"] = json!("member");
-                    members.push(member);
-                }
+    fn with_names(method: &str, path: &str) -> Option<Reply> {
+        let mut reply = workspace(method, path)?;
+        if path == format!("/servers/{HOME}") {
+            let members = reply.body["members"].as_array_mut()?;
+            for (n, name) in NAMES.iter().enumerate() {
+                let mut member = members[0].clone();
+                member["user_id"] = json!(person(n));
+                member["name"] = json!(name);
+                member["username"] = json!(name.to_lowercase());
+                member["role"] = json!("member");
+                members.push(member);
             }
-            Some(reply)
-        })
+        }
+        Some(reply)
+    }
+
+    fn api() -> FakeApi {
+        FakeApi::with_gateway(true, |method, path, _| with_names(method, path))
     }
 
     /// The app on #allgemein once it follows the server's voice channels.
@@ -287,6 +290,49 @@ mod tests {
         click_role(&mut h, Role::Button, "9 Personen");
         wait_for(&mut h, "the names to fold", |h| named(h) == 0);
         assert!(button(&h, "9 Personen"));
+    }
+
+    /// GEL-94: a face is the picture the member set for this server, else
+    /// their account's.
+    #[test]
+    fn the_faces_are_the_servers_pictures() {
+        const FILE: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+        let _config = TempConfig::new("crowd-pictures");
+        let account = |n: usize| format!("/api/avatars/{}/{FILE}", person(n));
+        let there = format!("/api/server-avatars/{HOME}/{}/{FILE}", person(0));
+        let own = there.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            let mut reply = with_names(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                for member in reply.body["members"].as_array_mut()? {
+                    for n in [0, 1] {
+                        if member["user_id"] == json!(person(n)) {
+                            member["avatar_url"] = json!(account(n));
+                        }
+                    }
+                    if member["user_id"] == json!(person(0)) {
+                        member["server_avatar_url"] = json!(own);
+                    }
+                }
+            }
+            Some(reply)
+        });
+        // Without the member list only the row draws the two.
+        let mut h = launcher(&api, "/d/friends");
+        crate::screens::layout::set_members_visible(&h.ctx, false);
+        let channel = format!("/s/{HOME}/c/{ALLGEMEIN}");
+        wait_for(&mut h, "the app", |h| button(h, "Einstellungen"));
+        h.state_mut().app().expect("the app").navigate(&channel);
+        wait_for(&mut h, "the sidebar and its subscription", |h| {
+            h.query_by_label("musik").is_some() && api.gateway.subscribed(HOME, None)
+        });
+        seated(&api, 9, &[]);
+        wait_for(&mut h, "the row of avatars", |h| button(h, "9 Personen"));
+        let asked = |url: &str| api.asked_starting(&format!("GET {url}"));
+        wait_for(&mut h, "both pictures", |_| {
+            asked(&there) && asked(&account(1))
+        });
+        assert!(!asked(&account(0)));
     }
 
     #[test]

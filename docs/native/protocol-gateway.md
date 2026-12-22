@@ -42,8 +42,9 @@ Signaling split (by design, `backend/api/src/gateway/mod.rs:15-17`,
 
 | Item | Value | Ref |
 |---|---|---|
-| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The web client and the app open `/ws` | `web/src/ws/client.ts` (`gatewayUrl`), `desktop/client/src/gateway.rs` |
+| URL | `wss://<host>/ws` when the app origin is https, else `ws://<host>/ws`. The web client and the app open `/ws?knows=groups` | `web/src/ws/client.ts` (`gatewayUrl`), `desktop/client/src/gateway.rs` |
 | `caps` query | `dnd` (v0.11, #590): the presence status `d`. Servers before v0.14.1 send `d` only to sockets opened with it and Do not disturb as `o` to the others; from v0.14.1 every socket hears `d` and the query is not read. The web client stopped sending it with v0.14.1, the app with v0.16. `vc` (v0.16, GEL-211): the client shows the chats of voice channels. From v0.17 the server does not read it and every socket gets the message events (`e` with `c`) and the typing (`y`) of a voice channel's topic; the app stopped sending it with v0.18. `limit` (v0.17, GEL-541): the client knows close code `4429` (§1.5), so a v0.17 server accepts an upgrade over the socket limit and closes it instead of refusing it with HTTP 429. From v0.18 the server does not read `caps`: every upgrade over the limit is accepted and closed with `4429`. The clients sent `limit` for v0.17 servers until v0.19 | `backend/api/src/gateway/mod.rs` (`upgrade`) |
+| `knows` query | `groups` (GEL-311): a v0.28 server sends `group` frames, and frames about a group, only to sockets opened with it, and leaves groups out of REST answers without the header `X-Gelabber-Knows: groups`. From v0.29 the server reads neither and every client gets groups. The clients still send both for v0.28 servers (remove in v0.30) | `web/src/ws/client.ts` (`gatewayUrl`), `desktop/client/src/http.rs` (`KNOWS`) |
 | Method | HTTP GET upgrade | `backend/api/src/gateway/mod.rs:44-46` |
 | Auth | Cookie `gelabber_session=<raw token>` (the raw token from the login/register `Set-Cookie`) | `backend/api/src/cookies.rs:8`, `backend/api/src/auth/session.rs:282` |
 | CSRF | Not needed for `/ws` (GET) | `backend/api/src/auth/session.rs:270-272` |
@@ -342,6 +343,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
 | `lc` | `{"op":"lc","l":"en"}` | the account's language changed (`PUT /api/me/locale`) → switch to `l` (`de` \| `en`) and keep it as the device's cached language. Servers older than v0.10 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::Locale`, `UserFrame::Locale`), `profile.rs` (`put_locale`) |
+| `pf` | `{"op":"pf","p":ProfileSummary[,"u":"2026-12-21T23:00:00Z"]}` | v0.28 (GEL-278): someone this account shares a DM with changed their profile → patch their rows. v0.29 (GEL-102): also when a friendship with someone who shows their card only to friends began or ended, so `p` is whole or reduced now → also read a profile that is open again (`GET /api/users/{id}`), as after a `k:"m"` event. v0.29 (GEL-106): also when an operator turned the badge on their card on or off. v0.29 (GEL-111): also to the account's own sockets after its own change on any device or the end of its status; only then with `u`, when the status ends (`null`: never, or no status) → take over name, picture and status with that end. Not replayed: read `GET /api/me` again after a reconnect | `protocol.rs` (`ServerFrame::Profile`, `UserFrame::Profile`), `profile.rs` (`publish_changed`) |
 | `jn` | `{"op":"jn","s":"<srv>"}` | v0.10: this account is now a member of server `s`, because its request to join was accepted (protocol-rest-auth §4.7) → refetch the server list and show "Du bist jetzt Mitglied von {name}." | `protocol.rs` (`ServerFrame::Joined`, `UserFrame::Joined`), `directory/requests.rs` (`accept`) |
 | `jq` | `{"op":"jq","s":"<srv>","n":3}` | v0.10: server `s` now has `n` pending requests to join. Only to the owner and the members holding `moderate_members`, after a new request, a withdrawal, an accept or a decline → set the queue's count badge and refetch the queue if it is open | `protocol.rs` (`ServerFrame::JoinRequests`, `UserFrame::JoinRequests`), `directory/requests.rs` (`publish_queue`) |
 | `fl` | `{"op":"fl","s":"<srv>","n":2}` | v0.20 (GEL-136): server `s` now has `n` open flagged messages. Only to its flag moderators (the owner and the members holding `moderate_members` or `manage_messages`) who can see the flag's channel, after a new flag and after a flag is marked done; `n` counts only the flags in channels the recipient can see → set the count badge of "Gemeldete Nachrichten" and refetch `GET /api/servers/{id}/flags` if it is open | `protocol.rs` (`ServerFrame::Flags`, `UserFrame::Flags`), `servers/flags.rs` (`publish_count`) |
@@ -350,7 +352,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `mr` | `{"op":"mr"}` | v0.11: the incoming message requests of this account changed (a first message, an accept, a decline) → refetch `GET /api/dms/requests` | `protocol.rs` (`ServerFrame::MessageRequests`), `dms/mod.rs`, `messages/mod.rs` |
 | `bl` | `{"op":"bl"}` | v0.11 (#565): this account blocked or unblocked someone, on any device → refetch `GET /api/users/me/blocks` and `GET /api/dms` (their `blocked`). Only to the blocker | `protocol.rs` (`ServerFrame::Blocks`, `UserFrame::Blocks`), `blocks/mod.rs` |
 | `nn` | `{"op":"nn"}` | v0.28 (GEL-313): this account's private nicknames changed (one was set or removed, on any device) → refetch `GET /api/me/nicknames`. Only to the account's own sockets; the person named is not told. Older clients ignore it | `protocol.rs` (`ServerFrame::Nicknames`, `UserFrame::Nicknames`), `nicknames.rs` |
-| `pv` | `{"op":"pv"}` | v0.28 (GEL-320): whom this account takes message and friend requests from changed, on any device → refetch `GET /api/privacy` (protocol-rest-auth §5.6). Only to the account's own sockets. Older clients ignore it | `protocol.rs` (`ServerFrame::Privacy`, `UserFrame::Privacy`), `privacy.rs` |
+| `pv` | `{"op":"pv"}` | v0.28 (GEL-320): whom this account takes message and friend requests from, or (v0.29, GEL-102) who sees its whole card, changed on any device → refetch `GET /api/privacy` (protocol-rest-auth §5.6). Only to the account's own sockets. Older clients ignore it | `protocol.rs` (`ServerFrame::Privacy`, `UserFrame::Privacy`), `privacy.rs` |
 | `sc` | `{"op":"sc"}` | v0.23 (GEL-96): this account's scheduled messages changed (one was added, edited, deleted, sent or failed) → refetch `GET /api/me/scheduled`. Older clients ignore it | `protocol.rs` (`ServerFrame::Scheduled`, `UserFrame::Scheduled`), `messages/scheduled.rs` |
 | `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language, `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
@@ -782,13 +784,20 @@ other sockets of the account check too, so none announces itself first).
 
 Blocks (v0.28, GEL-316, `backend/api/src/blocks/mod.rs`): the sockets of
 someone that A blocks read A as offline. A `p` frame about A arrives with
-`st:"x"`, and presence snapshots leave A out. A's `pf` frame and A's
-`profile` or `member` row in a server event carry no `status_text` and no
-`accent_color` (`ServerFrame::for_user`). Each socket reads whom its account
-is blocked by when it opens. A block or an unblock sends that socket A's
+`st:"x"`, and presence snapshots leave A out (`ServerFrame::for_user`). Each socket reads
+whom its account is blocked by when it opens. A block or an unblock sends that socket A's
 `p` on each server and DM A is announced on, and A's `pf`, also without a
 shared DM, so the change shows at once. Nothing is hidden from A, and voice
 (`sig`) is unchanged.
+
+Reduced cards (v0.29, GEL-102): a `pf` frame and a `profile` or `member` row
+in a server event carry no `status_text`, `status_emoji`, `accent_color` or
+`tag`
+for a socket whose account does not read the person's whole card
+(protocol-rest-auth §5.7: a block, or a card for friends only). The server
+reads that from the database as it sends the frame, live or replayed
+(`ServerFrame::card_owner`, `reduce_card`); when it cannot, the socket ends
+and nothing goes out.
 
 Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 `desktop/client/src/presence.rs`):

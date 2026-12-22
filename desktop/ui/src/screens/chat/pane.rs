@@ -61,6 +61,7 @@ pub enum Start {
     },
     /// A DM, with how the user stands to the other person (GEL-289).
     Dm {
+        id: Uuid,
         name: String,
         avatar: Option<String>,
         note: DmNote,
@@ -422,9 +423,10 @@ pub struct ListInput<'a> {
     pub members: &'a [Member],
     /// Who the editor's `@…` suggestions offer, as the composer's.
     pub mentionable: &'a [Member],
-    /// The colour of each author's highest role, by user id: a server
-    /// channel's (GEL-321), empty in a DM.
-    pub author_roles: &'a HashMap<Uuid, gelabber_client::RoleColor>,
+    /// How each author's name is drawn, by user id (GEL-82).
+    pub author_styles: &'a HashMap<Uuid, gelabber_client::NameStyle>,
+    /// The frame around each author's avatar, by user id (GEL-335).
+    pub author_frames: &'a HashMap<Uuid, crate::widgets::AvatarFrame>,
     pub keywords: bool,
     /// The rows' and the history start's inline padding (`row::PAD_X`, or
     /// `row::PAD_X_COLUMN` in a voice chat beside the stage).
@@ -686,6 +688,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
     let mine = m.author.id == input.me;
     let edited = snap.editing.as_ref().filter(|(id, _)| *id == m.id);
     let votes = reactions::votes(&snap.intents, m.id);
+    let server = input.state.channel(input.channel).and_then(|c| c.server_id);
     RowCx {
         msg: m,
         continued: item.continued,
@@ -764,9 +767,21 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         } else {
             Vec::new()
         },
-        author_role: input.author_roles.get(&m.author.id).copied(),
+        author_style: input.author_styles.get(&m.author.id),
+        author_frame: input.author_frames.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
-        author_name: Some(input.state.display_name(m.author.id, m.author.shown_name())),
+        author: Some(input.state.shown(
+            server,
+            m.author.id,
+            m.author.shown_name(),
+            m.author.avatar_url.as_deref(),
+        )),
+        reply_author: m
+            .reply
+            .as_ref()
+            .and_then(|r| r.author.as_ref())
+            .filter(|a| !a.deleted)
+            .map(|a| input.state.shown(server, a.id, &a.name, None).name),
     }
 }
 
@@ -1748,11 +1763,14 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             label
         }
-        Start::Dm { name, avatar, .. } => {
+        Start::Dm {
+            id, name, avatar, ..
+        } => {
             row::paint_avatar(
                 ui,
                 input.images,
                 Rect::from_min_size(pos2(x, y), Vec2::splat(64.0)),
+                Some(*id),
                 name,
                 avatar.as_deref(),
                 20.0,

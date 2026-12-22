@@ -240,6 +240,7 @@ pub(super) fn file_menu(ui: &Ui, rect: Rect, att: &Attachment) -> Option<MediaAc
 pub struct Sender {
     pub channel: Uuid,
     pub message: Uuid,
+    pub author: Uuid,
     pub name: String,
     pub avatar: Option<String>,
     pub at: Timestamp,
@@ -250,6 +251,7 @@ impl Sender {
         Self {
             channel,
             message,
+            author: author.id,
             name: author.shown_name().to_owned(),
             avatar: author.avatar_url.clone(),
             at,
@@ -290,6 +292,8 @@ pub struct Lightbox {
     pub pan: Vec2,
     /// The message it was opened in; none outside messages.
     pub from: Option<Sender>,
+    /// How large its pictures are decoded.
+    fit: Fit,
 }
 
 impl Lightbox {
@@ -301,6 +305,15 @@ impl Lightbox {
             zoom: 1.0,
             pan: Vec2::ZERO,
             from: None,
+            fit: Fit::Full,
+        }
+    }
+
+    /// An avatar's animation, at the size every avatar plays at.
+    pub fn animated_avatar(url: String, name: String) -> Self {
+        Self {
+            fit: Fit::Avatar,
+            ..Self::single(url, name)
         }
     }
 
@@ -1845,7 +1858,16 @@ pub fn show_lightbox(
     slot: &mut Option<Lightbox>,
 ) -> Option<Sender> {
     let view = slot.as_mut()?;
-    let action = lightbox(ctx, app.images, view)?;
+    // The sender's picture where they sent it (GEL-94).
+    let picture = view.from.as_ref().and_then(|from| {
+        app.client.with_state(|s| {
+            let server = s.channel(from.channel).and_then(|c| c.server_id);
+            s.shown(server, from.author, &from.name, from.avatar.as_deref())
+                .avatar_url
+                .map(str::to_owned)
+        })
+    });
+    let action = lightbox(ctx, app.images, view, picture.as_deref())?;
     let Some(shown) = view.current() else {
         *slot = None;
         return None;
@@ -1884,7 +1906,12 @@ pub fn show_lightbox(
 /// buttons at the sides) step through the message's pictures, the wheel zooms
 /// at the pointer, a click toggles the actual size and a drag moves a zoomed
 /// picture. The 800 thumbnail stands in until the original has loaded.
-fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option<ViewerAction> {
+fn lightbox(
+    ctx: &egui::Context,
+    images: &Images,
+    view: &mut Lightbox,
+    picture: Option<&str>,
+) -> Option<ViewerAction> {
     let screen = ctx.content_rect();
     let mut action = ctx
         .input(|i| i.key_pressed(egui::Key::Escape))
@@ -1919,7 +1946,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
             pos2(screen.right() - 16.0, screen.bottom() - 16.0),
         );
         // The original once it is there, else its thumbnail.
-        let texture = match images.frame(ctx, &item.url, play, Fit::Full) {
+        let texture = match images.frame(ctx, &item.url, play, view.fit) {
             ImageState::Ready(t) => Some(t),
             _ => item
                 .preview
@@ -1934,7 +1961,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
         // thumbnail is smaller.
         let natural = item
             .size
-            .or_else(|| images.natural(ctx, &item.url, Fit::Full))
+            .or_else(|| images.natural(ctx, &item.url, view.fit))
             .or_else(|| texture.as_ref().map(|t| t.resolution_vec2()));
         let mut image_rect = None;
         // Where the alt caption was last frame: the wheel scrolls it there.
@@ -1979,7 +2006,7 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
                 egui::epaint::RectShape::filled(r, CornerRadius::same(7), Color32::WHITE)
                     .with_texture(t.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))),
             );
-            paint_capped_badge(ui, images, &item.url, Fit::Full, r.intersect(stage));
+            paint_capped_badge(ui, images, &item.url, view.fit, r.intersect(stage));
             let picture = ui.interact(
                 r.intersect(stage),
                 egui::Id::unique("gelabber-lightbox-picture"),
@@ -2121,8 +2148,8 @@ fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option
         if let Some(from) = &view.from {
             let avatar =
                 Rect::from_center_size(pos2(left_edge + 18.0, bar.center().y), Vec2::splat(36.0));
-            let url = from.avatar.as_deref();
-            super::row::paint_avatar(ui, images, avatar, &from.name, url, 14.0);
+            let author = Some(from.author);
+            super::row::paint_avatar(ui, images, avatar, author, &from.name, picture, 14.0);
             left_edge = avatar.right() + 8.0;
             let width = title_right - left_edge;
             let small = TextStyle::new(12.0, 400.0, 1.35);
@@ -3939,6 +3966,43 @@ mod tests {
         let mut one = Lightbox::single("/x".into(), String::new());
         one.step(1);
         assert_eq!(one.index, 0);
+    }
+
+    /// GEL-330: the largest animation the server takes as an avatar plays
+    /// in the viewer, not marked as too large.
+    #[test]
+    fn the_viewer_plays_the_largest_animated_avatar() {
+        use crate::images::tests::{animated_gif, serve};
+        let origin = serve(vec![("/largest.gif", animated_gif(512, 512, 200))]);
+        let images = Images::new(gelabber_client::Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let mut view = Lightbox::animated_avatar("/largest.gif".into(), "Ada".into());
+        // The textures the viewer paints at `time`.
+        let mut shown = |time: f64| {
+            let input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                lightbox(ui.ctx(), &images, &mut view, None);
+            });
+            output.textures_delta.clear();
+            let mut painted = output.shapes.into_iter().filter_map(|s| match s.shape {
+                egui::Shape::Rect(r) => r.brush.map(|b| b.fill_texture_id),
+                _ => None,
+            });
+            painted.next_back()
+        };
+        let mut first = None;
+        crate::app::testkit::eventually("the avatar", || {
+            first = shown(0.0);
+            first.is_some()
+        });
+        assert!(!images.capped("/largest.gif", Fit::Avatar));
+        // 10 s per frame.
+        let second = shown(11.0);
+        assert!(second.is_some() && second != first, "the second frame");
     }
 
     #[test]

@@ -1,7 +1,10 @@
-//! Uploaded avatars (#208): stored and served by the API, replaced objects
-//! deleted, foreign upload paths refused on `PATCH /api/me`.
+//! Uploaded avatars (#208): stored and served by the API, replaced ones
+//! kept as recent avatars for their owner (GEL-332), cleared and pushed-out
+//! objects deleted, foreign upload paths refused on `PATCH /api/me`.
+//! Animated ones (GEL-330) keep a still and the animation.
 
 use crate::common;
+use crate::common::pictures;
 
 use axum::http::{Method, StatusCode};
 use serde_json::json;
@@ -9,6 +12,7 @@ use sqlx::PgPool;
 
 use common::Client;
 use gelabber_api::AppState;
+use gelabber_api::avatars::{NewImage, UploadedAvatar};
 
 /// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
@@ -75,10 +79,14 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
     let second_url = second["avatar_url"].as_str().unwrap().to_owned();
     assert_ne!(second_url, first_url);
     let (status, _, _) = ada.send_raw(Method::GET, &first_url, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "replaced avatar is deleted");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a replaced avatar stays a recent one"
+    );
 
     // A stale form (other tab) echoing the earlier upload must neither
-    // point at the deleted object nor delete the current one.
+    // point at the recent one nor move the current one.
     let res = ada
         .send(
             Method::PATCH,
@@ -92,7 +100,7 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, WEBP);
 
-    // Switching to an external URL deletes the upload as well.
+    // Switching to an external URL keeps the upload as a recent one too.
     let res = ada
         .send(
             Method::PATCH,
@@ -101,8 +109,7 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let (status, _, _) = ada.send_raw(Method::GET, &second_url, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(recent_urls(&mut ada).await, [second_url, first_url]);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -151,6 +158,31 @@ async fn refuses_non_images_strangers_and_foreign_paths(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// `GET /api/me/avatars`, newest first.
+async fn recent_urls(client: &mut Client) -> Vec<String> {
+    let res = client.send(Method::GET, "/api/me/avatars", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["url"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn upload_avatar(client: &mut Client) -> String {
+    let (status, body) = client
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["avatar_url"].as_str().unwrap().to_owned()
+}
+
+/// The `{file}` of an avatar URL.
+fn file_of(url: &str) -> &str {
+    url.rsplit_once('/').unwrap().1
+}
+
 async fn cleanup_rows(pool: &PgPool) -> Vec<String> {
     sqlx::query_scalar("SELECT object_key FROM storage_cleanup ORDER BY object_key")
         .fetch_all(pool)
@@ -184,6 +216,166 @@ async fn clearing_an_uploaded_avatar_deletes_it(pool: PgPool) {
     let (status, _, _) = ada.send_raw(Method::GET, &url, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(cleanup_rows(&pool).await.is_empty());
+    assert!(
+        recent_urls(&mut ada).await.is_empty(),
+        "a cleared avatar is not kept"
+    );
+}
+
+/// Each replaced upload goes first in the list; the seventh earlier one is
+/// pushed out and its object deleted.
+#[sqlx::test(migrations = "./migrations")]
+async fn replacing_keeps_six_earlier_avatars_newest_first(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let mut uploads = Vec::new();
+    for _ in 0..8 {
+        uploads.push(upload_avatar(&mut ada).await);
+    }
+
+    let res = ada.send(Method::GET, "/api/me/avatars", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let first = &res.body[0];
+    assert_eq!(first["file"], file_of(&uploads[6]));
+    assert_eq!(first["url"], uploads[6].as_str());
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(first["replaced_at"].as_str().unwrap()).is_ok(),
+        "{first}"
+    );
+    let newest_first: Vec<String> = uploads[1..7].iter().rev().cloned().collect();
+    assert_eq!(recent_urls(&mut ada).await, newest_first);
+    for url in &newest_first {
+        let (status, _, _) = ada.send_raw(Method::GET, url, None).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+    }
+    assert!(
+        state.store.head(&key_of(&uploads[0])).await.is_err(),
+        "the pushed-out avatar is deleted"
+    );
+    assert!(cleanup_rows(&pool).await.is_empty());
+}
+
+/// Choosing a recent avatar makes it current and puts the current one in
+/// its place; it stores nothing, so the upload quota stays as it was.
+#[sqlx::test(migrations = "./migrations")]
+async fn switching_back_swaps_without_using_the_quota(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let a = upload_avatar(&mut ada).await;
+    let b = upload_avatar(&mut ada).await;
+    let used = || async {
+        sqlx::query_scalar::<_, i64>("SELECT sum(consumed)::bigint FROM upload_daily_usage")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = used().await;
+
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&a)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["avatar_url"], a.as_str());
+    let res = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.body["avatar_url"], a.as_str());
+    assert_eq!(recent_urls(&mut ada).await, std::slice::from_ref(&b));
+    assert_eq!(used().await, before);
+    for url in [&a, &b] {
+        let (status, _, _) = ada.send_raw(Method::GET, url, None).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+    }
+    assert!(cleanup_rows(&pool).await.is_empty());
+
+    // The current one is not in the list.
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&a)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = ada
+        .send(Method::PUT, "/api/me/avatar/not-a-uuid", None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn removing_a_recent_avatar_deletes_it(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let a = upload_avatar(&mut ada).await;
+    let b = upload_avatar(&mut ada).await;
+    let path = format!("/api/me/avatars/{}", file_of(&a));
+
+    let res = ada.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(recent_urls(&mut ada).await.is_empty());
+    assert!(
+        state.store.head(&key_of(&a)).await.is_err(),
+        "object deleted"
+    );
+    assert!(cleanup_rows(&pool).await.is_empty());
+    let res = ada.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&a)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    // The current one is not in the list either.
+    let res = ada
+        .send(
+            Method::DELETE,
+            &format!("/api/me/avatars/{}", file_of(&b)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let (status, _, _) = ada.send_raw(Method::GET, &b, None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// Another account sees only the current avatar and can neither choose nor
+/// remove someone else's recent one.
+#[sqlx::test(migrations = "./migrations")]
+async fn only_the_owner_reaches_recent_avatars(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let earlier = upload_avatar(&mut ada).await;
+    let current = upload_avatar(&mut ada).await;
+    let mut bob = signed_in(&state, "bob@example.com").await;
+    upload_avatar(&mut bob).await;
+
+    let (status, _, _) = bob.send_raw(Method::GET, &current, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = bob.send_raw(Method::GET, &earlier, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a recent avatar is private");
+    let (status, _, bytes) = ada.send_raw(Method::GET, &earlier, None).await;
+    assert_eq!(status, StatusCode::OK, "its owner loads it");
+    assert_eq!(bytes, PNG);
+
+    let file = file_of(&earlier);
+    let res = bob
+        .send(Method::PUT, &format!("/api/me/avatar/{file}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = bob
+        .send(Method::DELETE, &format!("/api/me/avatars/{file}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    assert!(recent_urls(&mut bob).await.is_empty());
+    assert_eq!(recent_urls(&mut ada).await, std::slice::from_ref(&earlier));
+    assert!(state.store.head(&key_of(&earlier)).await.is_ok());
 }
 
 /// A request that dies after the PUT (client abort, crash) leaves its
@@ -233,9 +425,14 @@ async fn abandoned_upload_is_removed_by_the_cleanup_worker(pool: PgPool) {
         ..Default::default()
     };
     assert!(
-        gelabber_api::avatars::save_profile(&state, id, &patch, Some(&key))
-            .await
-            .is_err()
+        gelabber_api::avatars::save_profile(
+            &state,
+            id,
+            &patch,
+            NewImage::Upload(std::slice::from_ref(&key))
+        )
+        .await
+        .is_err()
     );
     let avatar: Option<String> = sqlx::query_scalar("SELECT avatar_url FROM users WHERE id=$1")
         .bind(id)
@@ -279,7 +476,7 @@ async fn concurrent_write_reads_its_predecessor_under_the_row_lock(pool: PgPool)
             avatar_url: Some(None),
             ..Default::default()
         };
-        gelabber_api::avatars::save_profile(&writer, id, &patch, None).await
+        gelabber_api::avatars::save_profile(&writer, id, &patch, NewImage::Form).await
     });
     common::lock_waiters(&pool, 1, || clearing.is_finished()).await;
     other.commit().await.unwrap();
@@ -325,7 +522,7 @@ async fn concurrent_banner_write_reads_its_predecessor_under_the_row_lock(pool: 
             banner_url: Some(None),
             ..Default::default()
         };
-        gelabber_api::avatars::save_profile(&writer, id, &patch, None).await
+        gelabber_api::avatars::save_profile(&writer, id, &patch, NewImage::Form).await
     });
     common::lock_waiters(&pool, 1, || clearing.is_finished()).await;
     other.commit().await.unwrap();
@@ -361,7 +558,7 @@ async fn profile_write_does_not_wait_for_foreign_key_share_locks(pool: PgPool) {
     };
     let updated = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        gelabber_api::avatars::save_profile(&state, id, &patch, None),
+        gelabber_api::avatars::save_profile(&state, id, &patch, NewImage::Form),
     )
     .await
     .expect("profile write blocked behind a key-share lock")
@@ -411,9 +608,14 @@ async fn late_save_is_refused_once_the_worker_claimed_the_upload(pool: PgPool) {
         ..Default::default()
     };
     assert!(
-        gelabber_api::avatars::save_profile(&state, id, &patch, Some(&key))
-            .await
-            .is_err(),
+        gelabber_api::avatars::save_profile(
+            &state,
+            id,
+            &patch,
+            NewImage::Upload(std::slice::from_ref(&key))
+        )
+        .await
+        .is_err(),
         "a claimed upload is not the profile's to keep"
     );
     let avatar: Option<String> = sqlx::query_scalar("SELECT avatar_url FROM users WHERE id=$1")
@@ -527,6 +729,304 @@ async fn real_minio_avatar_upload_fetch_and_replace(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, WEBP);
-    let (status, _, _) = ada.send_raw(Method::GET, &first_url, None).await;
+    let (status, _, bytes) = ada.send_raw(Method::GET, &first_url, None).await;
+    assert_eq!(status, StatusCode::OK, "kept as a recent avatar");
+    assert_eq!(bytes, PNG);
+}
+
+/// `PUT /api/me/avatar` with `bytes`, expecting success: the new URL.
+async fn upload_bytes(client: &mut Client, content_type: &str, bytes: &[u8]) -> String {
+    let (status, body) = client
+        .send_bytes(Method::PUT, "/api/me/avatar", content_type, bytes.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["avatar_url"].as_str().unwrap().to_owned()
+}
+
+/// The still and animation paths of an animated avatar's URL.
+fn animated_paths(url: &str) -> (String, String) {
+    assert!(
+        UploadedAvatar::parse(url).is_some_and(UploadedAvatar::animated),
+        "{url} is not animated"
+    );
+    (url.to_owned(), format!("{url}/animated"))
+}
+
+/// The objects of an animated avatar's URL: still, then animation.
+fn animated_keys(url: &str) -> [String; 2] {
+    let (still, animation) = animated_paths(url);
+    [key_of(&still), key_of(&animation)]
+}
+
+/// GETs `path` and expects the 256×256 PNG still of a picture whose first
+/// frame is [`pictures::colour`]`(0)`.
+async fn assert_still(client: &mut Client, path: &str) {
+    let (status, headers, bytes) = client.send_raw(Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    assert_eq!(headers["content-type"], "image/png");
+    let still = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    assert_eq!(still.dimensions(), (256, 256));
+    // GIF palettes may shift a colour slightly.
+    let (shown, first) = (still.get_pixel(128, 128).0, pictures::colour(0).0);
+    assert!(
+        shown.iter().zip(first).all(|(a, b)| a.abs_diff(b) <= 8),
+        "{shown:?} is not the first frame's {first:?}"
+    );
+}
+
+/// An animated GIF is stored as it is, next to a still of its first frame:
+/// its URL is an ordinary upload's path and serves the still, which clients
+/// that know nothing of animations show, `/animated` the GIF. Its
+/// bytes count against the upload quota.
+#[sqlx::test(migrations = "./migrations")]
+async fn animated_gif_is_stored_with_a_still_of_its_first_frame(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let gif = pictures::gif(300, 300, 3);
+    let url = upload_bytes(&mut ada, "image/gif", &gif).await;
+    assert!(url.starts_with(&format!("/api/avatars/{}/", ada.user_id())));
+    let (still, animation) = animated_paths(&url);
+    assert_still(&mut ada, &still).await;
+    let (status, headers, bytes) = ada.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/gif");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(bytes, gif);
+    let used: i64 = sqlx::query_scalar("SELECT sum(consumed)::bigint FROM upload_daily_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(used, gif.len() as i64);
+    assert!(cleanup_rows(&pool).await.is_empty());
+
+    // Anyone signed in loads a current one, animation included.
+    let mut bob = signed_in(&state, "bob@example.com").await;
+    let (status, _, bytes) = bob.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, gif);
+
+    // The profile form echoes it back unchanged.
+    let res = ada
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "name": "Ada L", "avatar_url": url })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["avatar_url"], url.as_str());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn animated_webp_is_stored_with_a_still_of_its_first_frame(pool: PgPool) {
+    let mut ada = signed_in(&state(pool), "ada@example.com").await;
+    let webp = pictures::animated_webp(300, 3);
+    let url = upload_bytes(&mut ada, "image/webp", &webp).await;
+    let (_, animation) = animated_paths(&url);
+    assert_still(&mut ada, &url).await;
+    let (status, headers, bytes) = ada.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/webp");
+    assert_eq!(bytes, webp);
+}
+
+/// The limits are read from the headers: square, at most 512×512, 200
+/// frames and 2 MiB. Nothing is stored or counted for a refused upload.
+#[sqlx::test(migrations = "./migrations")]
+async fn animated_uploads_outside_the_limits_are_refused(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    for (what, gif) in [
+        ("201 frames", pictures::gif(8, 8, 201)),
+        ("larger than 512x512", pictures::gif(520, 520, 2)),
+        ("not square", pictures::gif(64, 32, 2)),
+        ("not walkable", pictures::gif(64, 64, 2)[..40].to_vec()),
+    ] {
+        let (status, body) = ada
+            .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body}");
+    }
+    let webp = pictures::animated_webp(300, 2);
+    let (status, _) = ada
+        .send_bytes(
+            Method::PUT,
+            "/api/me/avatar",
+            "image/webp",
+            webp[..200].to_vec(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a cut WebP");
+    // Past 2 MiB the route's body limit answers.
+    let mut large = pictures::gif(64, 64, 2);
+    large.resize(2 * 1024 * 1024 + 1, 0);
+    let (status, _) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", large)
+        .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let res = ada.send(Method::GET, "/api/me", None).await;
+    assert!(res.body["avatar_url"].is_null(), "{}", res.body);
+    assert!(cleanup_rows(&pool).await.is_empty());
+    let used: Option<i64> =
+        sqlx::query_scalar("SELECT sum(consumed)::bigint FROM upload_daily_usage")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(used.unwrap_or(0), 0);
+}
+
+/// A WebP frame whose picture is larger than the frame says is refused
+/// before anything is decoded: with an alpha plane the decoder would panic
+/// (a 500), without one it would decode the picture at its own size first.
+/// The same frame with a picture of its size is an ordinary upload.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_webp_frame_with_a_picture_of_another_size_is_refused(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let crafted = pictures::lossy_animated_webp(8);
+    let (status, body) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/webp", crafted)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(cleanup_rows(&pool).await.is_empty());
+
+    let sound = pictures::lossy_animated_webp(16);
+    let url = upload_bytes(&mut ada, "image/webp", &sound).await;
+    let (_, animation) = animated_paths(&url);
+    let (status, _, bytes) = ada.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, sound);
+}
+
+/// A GIF of one frame is an ordinary picture: a still, a plain URL and no
+/// animation.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_gif_of_one_frame_becomes_a_still(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let url = upload_bytes(&mut ada, "image/gif", &pictures::gif(400, 400, 1)).await;
+    assert!(!url.contains('?'), "{url}");
+    assert_still(&mut ada, &url).await;
+    let (status, _, _) = ada
+        .send_raw(Method::GET, &format!("{url}/animated"), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A replaced animated avatar is a recent one with its animation; made
+/// current again it is still animated. Clearing it deletes both objects.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_recent_animated_avatar_keeps_its_animation(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let animated = upload_bytes(&mut ada, "image/gif", &pictures::gif(64, 64, 2)).await;
+    let still = upload_avatar(&mut ada).await;
+    assert_eq!(recent_urls(&mut ada).await, std::slice::from_ref(&animated));
+    let (_, animation) = animated_paths(&animated);
+    let (status, _, _) = ada.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK, "its owner loads a recent animation");
+
+    let (still_path, _) = animated_paths(&animated);
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&still_path)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["avatar_url"], animated.as_str());
+    assert_eq!(recent_urls(&mut ada).await, std::slice::from_ref(&still));
+
+    let res = ada
+        .send(Method::PATCH, "/api/me", Some(json!({ "avatar_url": "" })))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    for key in animated_keys(&animated) {
+        assert!(state.store.head(&key).await.is_err(), "{key} deleted");
+    }
+    assert!(cleanup_rows(&pool).await.is_empty());
+}
+
+/// Removing a recent animated avatar, or pushing it out of the list,
+/// deletes its still and its animation.
+#[sqlx::test(migrations = "./migrations")]
+async fn removing_or_pushing_out_an_animated_avatar_deletes_both_objects(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let removed = upload_bytes(&mut ada, "image/gif", &pictures::gif(64, 64, 2)).await;
+    let pushed_out = upload_bytes(&mut ada, "image/gif", &pictures::gif(64, 64, 2)).await;
+    upload_avatar(&mut ada).await;
+    for key in animated_keys(&removed) {
+        assert!(state.store.head(&key).await.is_ok(), "{key} kept as recent");
+    }
+
+    let (still, _) = animated_paths(&removed);
+    let res = ada
+        .send(
+            Method::DELETE,
+            &format!("/api/me/avatars/{}", file_of(&still)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    for key in animated_keys(&removed) {
+        assert!(state.store.head(&key).await.is_err(), "{key} deleted");
+    }
+
+    // Six newer replaced ones push it out.
+    for _ in 0..6 {
+        upload_avatar(&mut ada).await;
+    }
+    assert!(!recent_urls(&mut ada).await.contains(&pushed_out));
+    for key in animated_keys(&pushed_out) {
+        assert!(state.store.head(&key).await.is_err(), "{key} deleted");
+    }
+    assert!(cleanup_rows(&pool).await.is_empty());
+}
+
+/// A recent animated avatar is its owner's alone, still and animation.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_stranger_cannot_load_a_recent_animated_avatar(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let mut bob = signed_in(&state, "bob@example.com").await;
+    let animated = upload_bytes(&mut ada, "image/gif", &pictures::gif(64, 64, 2)).await;
+    let (still, animation) = animated_paths(&animated);
+    let (status, _, _) = bob.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::OK, "current: anyone signed in");
+
+    upload_avatar(&mut ada).await;
+    for path in [&animated, &still, &animation] {
+        let (status, _, _) = bob.send_raw(Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        let (status, _, _) = ada.send_raw(Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    let mut anonymous = Client::from_state(state);
+    let (status, _, _) = anonymous.send_raw(Method::GET, &animation, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// The animation route serves only an animation: a still stored where an
+/// animation belongs is not served.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_animation_route_serves_only_animations(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let url = upload_avatar(&mut ada).await;
+    state
+        .store
+        .put(
+            &format!("{}/animated", key_of(&url)),
+            "image/png",
+            PNG.to_vec(),
+        )
+        .await
+        .unwrap();
+    let (status, _, _) = ada
+        .send_raw(Method::GET, &format!("{url}/animated"), None)
+        .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

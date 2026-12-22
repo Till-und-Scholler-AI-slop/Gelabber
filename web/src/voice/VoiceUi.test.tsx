@@ -188,6 +188,7 @@ const server = {
     "create_invites",
   ],
   members: [],
+  roles: [],
   channels: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */
@@ -376,7 +377,8 @@ describe("active media UI", () => {
               user_id: "alice",
               name: "Alice",
               username: "alice",
-              avatar_url: "/real-alice.png",
+              avatar_url:
+                "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7",
               joined_at: "",
               deactivated: false,
               role: "member",
@@ -400,7 +402,9 @@ describe("active media UI", () => {
     );
     expect(html).toContain('class="voice-room"');
     expect(html).toContain("Alice");
-    expect(html).toContain("/real-alice.png");
+    expect(html).toContain(
+      "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    );
     expect(html).toContain("Stumm");
     // One line on who is there, and a free seat instead of a card for self.
     expect(html).toContain("Alice ist da.");
@@ -474,7 +478,9 @@ describe("active media UI", () => {
       <VoiceRoom server={server} channelId="stage" channelName="Wohnzimmer" />,
     );
     expect(
-      html.match(/Rafi<span class="voice-room-self"> \(du\)<\/span>/g),
+      html.match(
+        /Rafi<\/span><\/span><span class="voice-room-self"> \(du\)<\/span>/g,
+      ),
     ).toHaveLength(1);
     expect(html).toContain("Taub");
     expect(html).not.toContain("Du bist noch nicht verbunden");

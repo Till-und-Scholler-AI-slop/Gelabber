@@ -422,6 +422,26 @@ describe("sidebar voice participant", () => {
     expect(html).toContain('<span class="speaking-bars" aria-hidden="true">');
   });
 
+  // GEL-335
+  it("draws a frame as a plain ring, which the speaking ring replaces", () => {
+    const row = {
+      ...participant,
+      member: { ...participant.member, avatar_decoration: "stars" as const },
+    };
+    const html = (speaking: string[]) => {
+      fixture.speaking = speaking;
+      return renderToStaticMarkup(
+        <ParticipantRowView
+          row={{ ...row, flags: { ...row.flags, muted: false } }}
+          server={server}
+          onOpenProfile={() => {}}
+        />,
+      );
+    };
+    expect(html([])).toContain("gel-deco-plain");
+    expect(html(["u-bob"])).not.toContain("gel-deco-plain");
+  });
+
   it("shows nobody speaking who is muted or deafened", () => {
     for (const flags of [{ muted: true }, { muted: false, deafened: true }]) {
       const html = speaker(flags);
@@ -441,6 +461,7 @@ describe("server menu", () => {
           muted={false}
           onInvite={noop}
           onNotifications={noop}
+          onEditProfile={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
           onPauseJoins={noop}
@@ -469,11 +490,13 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungseinstellungen…",
+      "Serverprofil bearbeiten",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
     ]);
     expect(entries.map((entry) => entry.danger)).toEqual([
+      false,
       false,
       false,
       false,
@@ -486,6 +509,7 @@ describe("server menu", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Benachrichtigungseinstellungen…",
+      "Serverprofil bearbeiten",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -523,6 +547,7 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungseinstellungen…",
+      "Serverprofil bearbeiten",
       "Kanal erstellen",
       "Kategorie erstellen",
       "Servereinstellungen",

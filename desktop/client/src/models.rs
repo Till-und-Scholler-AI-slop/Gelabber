@@ -67,6 +67,17 @@ where
     Ok(Option::<serde_json::Value>::deserialize(de)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
+/// A key that is there: `Some`, its value read leniently (a value this
+/// client does not know reads as `null`). A missing key stays `None`
+/// through `#[serde(default)]`.
+fn present<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    lenient_opt(de).map(Some)
+}
+
 /// A value this client cannot read is the type's default.
 fn lenient_default<'de, D, T>(de: D) -> Result<T, D::Error>
 where
@@ -74,6 +85,16 @@ where
     T: DeserializeOwned + Default,
 {
     Ok(serde_json::from_value(serde_json::Value::deserialize(de)?).unwrap_or_default())
+}
+
+/// A palette colour (GEL-82); `none`, null and a colour this client does
+/// not know read as absent.
+fn palette_opt<'de, D: Deserializer<'de>>(de: D) -> Result<Option<RoleColor>, D::Error> {
+    let name = Option::<serde_json::Value>::deserialize(de)?;
+    Ok(name
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(|name| RoleColor::PALETTE.into_iter().find(|c| c.name() == name)))
 }
 
 /// A list that may be absent and, when empty in a live event, is `{}` (see
@@ -115,15 +136,46 @@ pub struct User {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// The emoji in front of the status text (GEL-111).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
+    /// When the status ends (GEL-111): `Some(None)` never. `None`: the
+    /// server does not send the key, a v0.28 server, which knows neither
+    /// the emoji nor the end (remove in v0.30).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub status_until: Option<Option<Timestamp>>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
+    #[serde(flatten)]
+    pub card: CardStyle,
     /// The account's language, `de` or `en`.
     pub locale: String,
 }
 
 impl User {
+    /// The server takes a status emoji and an end (GEL-111); a v0.28 one
+    /// does not (remove in v0.30).
+    pub fn status_extras(&self) -> bool {
+        self.status_until.is_some()
+    }
+
+    /// The status line as others see it at `now` ([`status_line`]): none
+    /// once its end passed, before the server's sweep says so.
+    pub fn status_at(&self, now: Timestamp) -> Option<String> {
+        if self.status_until.flatten().is_some_and(|end| end <= now) {
+            return None;
+        }
+        status_line(self.status_emoji.as_deref(), self.status_text.as_deref())
+    }
+
     /// The generated username of an account whose owner has not picked one
     /// yet (GEL-269).
     pub fn username_to_pick(&self) -> Option<&str> {
@@ -169,20 +221,98 @@ pub struct PublicProfile {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
+    #[serde(flatten)]
+    pub card: CardStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
-    /// The viewer may start a direct message with them (GEL-320). `None`
-    /// from a v0.27 server, which offers it as before (remove in v0.29).
+    /// An instance operator who shows it (GEL-106). `None` from a v0.28
+    /// server (remove in v0.30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_message: Option<bool>,
+    pub operator: Option<bool>,
+    /// The viewer may start a direct message with them (GEL-320).
+    pub can_message: bool,
     /// The viewer may send them a friend request from the profile
-    /// (GEL-320). `None` from a v0.27 server (remove in v0.29).
+    /// (GEL-320).
+    pub can_friend: bool,
+    /// Since when the viewer and they are friends (GEL-102).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_friend: Option<bool>,
+    pub friends_since: Option<Timestamp>,
+    /// The servers and friends both have (GEL-102). `None` from a v0.28
+    /// server (remove in v0.30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutual_servers: Option<SharedList<MutualServer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutual_friends: Option<SharedList<FriendPerson>>,
+    /// What they show in the server the profile was asked for (GEL-94):
+    /// only there, and only while both are members. A v0.28 server sends
+    /// none (remove in v0.30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_profile: Option<ServerProfile>,
+}
+
+/// A member's own values in one server (GEL-94); a field that is `None`
+/// shows the account's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerProfile {
+    pub nickname: Option<String>,
+    /// `/api/server-avatars/{server}/{user}/{file}`.
+    pub avatar_url: Option<String>,
+    /// `/api/server-banners/{server}/{user}/{file}`.
+    pub banner_url: Option<String>,
+    pub bio: Option<String>,
+    pub pronouns: Option<String>,
+}
+
+/// `PATCH /api/servers/{id}/members/me` (GEL-94): absent = unchanged,
+/// `""` = the account's value again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerProfilePatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bio: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
+}
+
+/// The two pictures of a server profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ServerPicture {
+    Avatar,
+    Banner,
+}
+
+impl ServerPicture {
+    /// The API's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Avatar => "avatar",
+            Self::Banner => "banner",
+        }
+    }
+}
+
+/// The first entries by name, and how many come after them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SharedList<T> {
+    pub items: Vec<T>,
+    pub more: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MutualServer {
+    pub id: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -240,6 +370,18 @@ pub struct ProfilePatch {
     pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// With `status_text` and `status_until`: a v0.29 server replaces all
+    /// three when the body has one of them (GEL-111), so they go together.
+    /// `""` clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
+    /// `Some(None)`: the status does not end.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub status_until: Option<Option<Timestamp>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,6 +390,19 @@ pub struct ProfilePatch {
     pub banner_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_decoration: Option<String>,
+    /// As [`CardStyle`] names them (GEL-335).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_frame: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_tinted: Option<bool>,
+    /// [`NameFont::name`] (GEL-82).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_font: Option<String>,
+    /// [`RoleColor::name`] of a palette colour (GEL-82).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_color: Option<String>,
 }
 
 /// A sign-in provider the instance offers (`GET /api/auth/providers`).
@@ -1183,6 +1338,105 @@ impl RoleColor {
     ];
 }
 
+/// How a person's name is set (GEL-82), from the Inter files the app
+/// carries: Inter Italic at the place's own weight, weight 800, or weight
+/// 300. Without one the place's own face and weight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NameFont {
+    Italic,
+    Bold,
+    Light,
+}
+
+impl NameFont {
+    pub const ALL: [NameFont; 3] = [Self::Italic, Self::Bold, Self::Light];
+
+    /// The API's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Italic => "italic",
+            Self::Bold => "bold",
+            Self::Light => "light",
+        }
+    }
+}
+
+/// The tag of a listed server that a member chose to wear after their name
+/// (GEL-98). The server sends it only while the tag may show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerTag {
+    pub server_id: Uuid,
+    /// 2 to 4 letters or digits.
+    pub text: String,
+    /// One standard emoji before the text.
+    #[serde(default)]
+    pub emoji: Option<String>,
+}
+
+/// What a person chose to show with their name: font and colour (GEL-82)
+/// and a server's tag (GEL-98), on every payload that carries their name
+/// where it is drawn styled. An older server sends none of the fields, and
+/// a value this client does not know reads as none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonStyle {
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name_font: Option<NameFont>,
+    /// Outside servers, and on a server where no role colours the name.
+    #[serde(
+        default,
+        deserialize_with = "palette_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name_color: Option<RoleColor>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tag: Option<ServerTag>,
+}
+
+/// What someone's avatar frame is drawn from (GEL-335). A v0.28 server
+/// sends neither to friends and in DMs (remove in v0.30).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_decoration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+}
+
+impl FrameStyle {
+    /// Takes over what `profile` says now.
+    pub fn follow(&mut self, profile: &ProfileUpdate) {
+        self.avatar_decoration
+            .clone_from(&profile.avatar_decoration);
+        self.accent_color.clone_from(&profile.accent_color);
+    }
+}
+
+/// How someone's profile card is drawn (GEL-335). The names are kept as the
+/// server sent them: one this client does not know shows as none, and stays
+/// when the rest of the profile is saved. A v0.28 server sends none of the
+/// three (remove in v0.30).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardStyle {
+    /// `shimmer`, `stars` or `confetti`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
+    /// `line`, `double` or `gradient`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_frame: Option<String>,
+    /// The accent colour is mixed into the card's colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub card_tinted: bool,
+}
+
 /// A custom role (`servers/roles.rs`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServerRole {
@@ -1190,6 +1444,17 @@ pub struct ServerRole {
     pub server_id: Uuid,
     pub name: String,
     pub color: RoleColor,
+    /// The second colour of a gradient from [`Self::color`] (GEL-82);
+    /// never `color` itself, and none while `color` is none.
+    #[serde(
+        default,
+        deserialize_with = "palette_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color2: Option<RoleColor>,
+    /// One standard emoji after its holders' names (GEL-82).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub permissions: Vec<Permission>,
     pub position: i32,
     /// "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
@@ -1297,8 +1562,13 @@ pub struct Member {
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
     pub role: Role,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
@@ -1309,6 +1579,31 @@ pub struct Member {
     pub timeout_until: Option<Timestamp>,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
+    /// The member's nickname in this server (GEL-91), which everyone there
+    /// sees in place of [`Self::name`]. A v0.28 server sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
+    /// The member's picture in this server (GEL-94), shown there in place
+    /// of [`Self::avatar_url`]. A v0.28 server sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_avatar_url: Option<String>,
+}
+
+impl Member {
+    /// The name everyone in the server sees: the nickname there, else the
+    /// account's. The viewer's own nickname for them comes on top
+    /// ([`crate::State::shown_member`]).
+    pub fn server_name(&self) -> &str {
+        self.nickname.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The picture everyone in the server sees: the one there, else the
+    /// account's.
+    pub fn server_avatar(&self) -> Option<&str> {
+        self.server_avatar_url
+            .as_deref()
+            .or(self.avatar_url.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1748,17 +2043,26 @@ pub struct NewRole {
     pub name: String,
     pub color: RoleColor,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub color2: Option<RoleColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
 }
 
 /// `PATCH /api/roles/{id}`: absent = unchanged; `permissions` replaces the
-/// whole set.
+/// whole set; `""` clears `color2` and `icon`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RolePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<RoleColor>,
+    /// [`RoleColor::name`] of the gradient's second colour (GEL-82).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color2: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1800,12 +2104,12 @@ pub struct DirectMessage {
     pub blocked: bool,
     /// The newest message the user can read here (GEL-279), as they read
     /// it; the server lists the DMs newest first by it. Absent before the
-    /// first message, and from a v0.27 server (remove in v0.29).
+    /// first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<LastMessage>,
     /// While the user has it pinned to the top of their list (GEL-282);
     /// [`crate::store::dm_list_order`] puts the newest pin first. Absent
-    /// otherwise, and from a v0.27 server (remove in v0.29).
+    /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<Timestamp>,
     /// While the user has it closed (GEL-282): only a DM read by id says
@@ -1815,7 +2119,7 @@ pub struct DirectMessage {
     pub closed_at: Option<Timestamp>,
     /// Only in the list of requests to the user (GEL-318): the first
     /// message of the request that is still there. Absent once every one
-    /// was deleted, and from a v0.27 server (remove in v0.29).
+    /// was deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_message: Option<LastMessage>,
     /// Only in the list of requests to the user (GEL-318): at most two of
@@ -1857,6 +2161,10 @@ pub struct GroupMember {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
+    #[serde(flatten)]
+    pub frame: FrameStyle,
     pub joined_at: Timestamp,
     /// A deleted account (GEL-291): see [`deleted_name`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1902,6 +2210,10 @@ impl Group {
 
 /// An entry of the DM list (GEL-311): a DM with one person or a group.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a list of conversations, moved around whole; a box per DM buys nothing"
+)]
 pub enum Conversation {
     Dm(DirectMessage),
     Group(Group),
@@ -2112,6 +2424,8 @@ pub struct FriendPerson {
     pub username: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2122,9 +2436,14 @@ pub struct Friend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PresenceStatus>,
     /// The line the friend set under their name, whatever their presence;
-    /// absent when they set none, and from a server before v0.28.
+    /// absent when they set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
+    #[serde(flatten)]
+    pub frame: FrameStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2184,15 +2503,21 @@ pub struct Peer {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
+    #[serde(flatten)]
+    pub frame: FrameStyle,
     /// The account was deleted (GEL-291): `name` is empty; see
     /// [`deleted_name`]. Writing into the DM answers `peer_deleted`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     /// The peer's status text (GEL-279). Absent when none is set, when the
-    /// user blocks the peer, for a deleted account, and from a v0.27
-    /// server (remove in v0.29).
+    /// user blocks the peer, and for a deleted account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`], absent when the status text is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
 }
 
 impl Peer {
@@ -2223,8 +2548,26 @@ pub struct ProfileUpdate {
     pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[serde(flatten)]
+    pub style: PersonStyle,
+}
+
+/// What a status shows (GEL-111): the emoji in front of the text, either
+/// alone; none when both are empty.
+pub fn status_line(emoji: Option<&str>, text: Option<&str>) -> Option<String> {
+    fn part(s: Option<&str>) -> Option<&str> {
+        s.map(str::trim).filter(|s| !s.is_empty())
+    }
+    match (part(emoji), part(text)) {
+        (Some(emoji), Some(text)) => Some(format!("{emoji} {text}")),
+        (Some(one), None) | (None, Some(one)) => Some(one.to_owned()),
+        (None, None) => None,
+    }
 }
 
 // ----------------------------------------------------------------- messages
@@ -3583,15 +3926,30 @@ pub struct ListingSettings {
     /// `manage_server` only (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delisting: Option<Measure>,
+    /// The server tag (GEL-98), `Some(None)` for none. `None` from a v0.28
+    /// server, which has no tags (remove in v0.30).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tag: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_emoji: Option<String>,
 }
 
-/// `PUT /api/servers/{id}/listing`: all four fields are required.
+/// `PUT /api/servers/{id}/listing`: the first four fields are required.
+/// Without `tag` and `tag_emoji` the server tag stays; empty ones clear it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListingSettingsBody {
     pub listed: bool,
     pub description: String,
     pub language: String,
     pub join_mode: JoinMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_emoji: Option<String>,
 }
 
 /// `POST /api/directory/listings/{id}/request`: `201` new, `200` when it
@@ -3631,6 +3989,10 @@ pub struct ReportBody {
     /// Required for [`ReportReason::Other`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    /// For a person only: the server they are reported from, whose values
+    /// the report keeps too (GEL-94).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<Uuid>,
 }
 
 /// The answer of a report: `201` new, `200` the reporter's open one.
@@ -3872,6 +4234,17 @@ impl ExportStatus {
             Some(ExportState::Pending | ExportState::Running)
         )
     }
+}
+
+/// An upload the account's picture had before (GEL-332), from
+/// `GET /api/me/avatars`: newest first, at most six. Only its owner can
+/// load `url`; `file` names it for `PUT /api/me/avatar/{file}` and
+/// `DELETE /api/me/avatars/{file}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecentAvatar {
+    pub file: Uuid,
+    pub url: String,
+    pub replaced_at: Timestamp,
 }
 
 /// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
@@ -4904,9 +5277,20 @@ pub enum ServerFrame {
         native: bool,
     },
     /// Someone the account shares a DM with changed their profile
-    /// (GEL-278); applied as the member event `k: "m"` is.
+    /// (GEL-278); applied as the member event `k: "m"` is. When the
+    /// account itself changed on some device, `u` says when its status ends
+    /// (`Some(None)` never, GEL-111); a v0.28 server sends none (remove in
+    /// v0.30).
     #[serde(rename = "pf")]
-    Profile { p: ProfileUpdate },
+    Profile {
+        p: ProfileUpdate,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        u: Option<Option<Timestamp>>,
+    },
     /// An operator published or removed the notice for everyone
     /// (GEL-308): fetch `/notice` again.
     #[serde(rename = "nt")]
@@ -5063,6 +5447,15 @@ impl EventFrame {
             return None;
         }
         serde_json::from_value(self.d.as_ref()?.get("profile")?.clone()).ok()
+    }
+
+    /// The nickname (GEL-91) and the picture (GEL-94) a member event says
+    /// the member has in the event's server: from v0.29 every one says the
+    /// current ones, `null` for none. Absent, as from a v0.28 server, it is
+    /// none.
+    pub fn member_look(&self) -> (Option<String>, Option<String>) {
+        let text = |field| Some(self.d.as_ref()?.get(field)?.as_str()?.to_owned());
+        (text("nickname"), text("server_avatar_url"))
     }
 
     /// `d.k` of a server-level event: why a member left (`k` kick, `b`
@@ -5276,8 +5669,8 @@ impl PublicPages {
 mod tests {
     use super::*;
 
-    /// GEL-285: a friend carries their status text; a server that sends
-    /// none (v0.27) leaves it empty.
+    /// GEL-285: a friend carries their status text, or none when they set
+    /// none.
     #[test]
     fn a_friend_carries_their_status_text() {
         let person = serde_json::json!({
@@ -5384,6 +5777,136 @@ mod tests {
         assert_eq!((dm.server_id, dm.channel_name), (None, None));
     }
 
+    /// GEL-111: a v0.29 server always sends `status_until` in
+    /// `GET /api/me` (null without an end); a v0.28 one does not, and the
+    /// app then offers neither the emoji nor the end.
+    #[test]
+    fn status_until_tells_a_server_that_knows_the_status_extras() {
+        let me = |extra: serde_json::Value| -> User {
+            let mut user: serde_json::Value =
+                serde_json::from_str(include_str!("../tests/fixtures/me.json")).unwrap();
+            user.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(user).unwrap()
+        };
+        let old = me(serde_json::json!({"status_text": "Bin im Urlaub"}));
+        assert!(!old.status_extras());
+        assert_eq!(
+            (old.status_emoji.as_deref(), old.status_until),
+            (None, None)
+        );
+
+        let endless = me(serde_json::json!({"status_text": "x", "status_emoji": "🌴",
+                                            "status_until": null}));
+        assert!(endless.status_extras());
+        assert_eq!(endless.status_until, Some(None));
+        // Kept as it came, so a stored account reads the same again.
+        let again: User = serde_json::from_value(serde_json::to_value(&endless).unwrap()).unwrap();
+        assert_eq!(again, endless);
+
+        let end: Timestamp = "2026-12-21T23:00:00Z".parse().unwrap();
+        let ending = me(
+            serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
+                                           "status_until": "2026-12-21T23:00:00Z"}),
+        );
+        assert_eq!(ending.status_until, Some(Some(end)));
+        let before = end - chrono::Duration::seconds(1);
+        assert_eq!(
+            ending.status_at(before).as_deref(),
+            Some("🌴 Bin im Urlaub")
+        );
+        assert_eq!(ending.status_at(end), None, "ended");
+    }
+
+    /// GEL-111: the status goes as one unit with its emoji and end, `null`
+    /// for no end; a patch without it leaves the status alone.
+    #[test]
+    fn a_profile_patch_sends_the_status_as_one_unit() {
+        let end: Timestamp = "2026-12-21T23:00:00Z".parse().unwrap();
+        let status = |until| ProfilePatch {
+            status_text: Some("Bin im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
+            status_until: Some(until),
+            ..ProfilePatch::default()
+        };
+        assert_eq!(
+            serde_json::to_value(status(Some(end))).unwrap(),
+            serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
+                               "status_until": "2026-12-21T23:00:00Z"})
+        );
+        assert_eq!(
+            serde_json::to_value(status(None)).unwrap(),
+            serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
+                               "status_until": null})
+        );
+        let name = ProfilePatch {
+            name: Some("Lena".into()),
+            ..ProfilePatch::default()
+        };
+        assert_eq!(
+            serde_json::to_value(name).unwrap(),
+            serde_json::json!({"name": "Lena"})
+        );
+    }
+
+    /// GEL-111: the emoji stands in front of the text, either may be
+    /// alone, blanks count as nothing.
+    #[test]
+    fn a_status_line_puts_the_emoji_first() {
+        assert_eq!(
+            status_line(Some("🌴"), Some("Bin im Urlaub")).as_deref(),
+            Some("🌴 Bin im Urlaub")
+        );
+        assert_eq!(status_line(Some("🌴"), None).as_deref(), Some("🌴"));
+        assert_eq!(status_line(Some(" "), Some("da")).as_deref(), Some("da"));
+        assert_eq!(status_line(None, Some("  ")), None);
+    }
+
+    /// GEL-111: a friend and a DM peer carry the emoji beside the text,
+    /// none from a v0.28 server.
+    #[test]
+    fn friends_and_peers_carry_the_status_emoji() {
+        let friend: Friend = serde_json::from_value(serde_json::json!({
+            "user": {"id": Uuid::nil(), "name": "Jonas", "username": "jonas"},
+            "since": "2026-01-01T00:00:00Z", "status_text": "Urlaub", "status_emoji": "🌴"
+        }))
+        .unwrap();
+        assert_eq!(friend.status_emoji.as_deref(), Some("🌴"));
+        let peer: Peer = serde_json::from_value(serde_json::json!({
+            "id": Uuid::nil(), "name": "Jonas", "avatar_url": null, "status_text": "Urlaub"
+        }))
+        .unwrap();
+        assert_eq!(peer.status_emoji, None);
+    }
+
+    /// GEL-335: a friend and a DM peer carry what their avatar frame is
+    /// drawn from beside their person, none from a v0.28 server.
+    #[test]
+    fn friends_and_peers_carry_their_avatar_frame() {
+        let frame = FrameStyle {
+            avatar_decoration: Some("ring".into()),
+            accent_color: Some("#ff5500".into()),
+        };
+        let friend: Friend = serde_json::from_value(serde_json::json!({
+            "user": {"id": Uuid::nil(), "name": "Jonas", "username": "jonas"},
+            "since": "2026-01-01T00:00:00Z",
+            "avatar_decoration": "ring", "accent_color": "#ff5500"
+        }))
+        .unwrap();
+        assert_eq!(friend.frame, frame);
+        let peer = |extra: serde_json::Value| -> Peer {
+            let mut peer =
+                serde_json::json!({"id": Uuid::nil(), "name": "Jonas", "avatar_url": null});
+            let extra = extra.as_object().unwrap().clone();
+            peer.as_object_mut().unwrap().extend(extra);
+            serde_json::from_value(peer).unwrap()
+        };
+        let sent = serde_json::json!({"avatar_decoration": "ring", "accent_color": "#ff5500"});
+        assert_eq!(peer(sent).frame, frame);
+        assert_eq!(peer(serde_json::json!({})).frame, FrameStyle::default());
+    }
+
     /// GEL-349: a server without emoji of its own, and one with.
     #[test]
     fn a_server_tells_of_its_emoji() {
@@ -5437,8 +5960,8 @@ mod tests {
         assert!(!same_reaction(&format!("<:party:{id}>"), "\u{1f389}"));
     }
 
-    /// GEL-279: a DM names its last message and the peer's status; a v0.27
-    /// server names neither, and the DM still reads (remove in v0.29).
+    /// GEL-279: a DM names its last message and the peer's status, or
+    /// neither before the first message and without a status.
     #[test]
     fn a_dm_names_its_last_message_and_the_peers_status() {
         let with = serde_json::json!({

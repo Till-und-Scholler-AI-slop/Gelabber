@@ -1,16 +1,95 @@
 //! `users` table access and the public `User` shape.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::config::OperatorContact;
+use crate::directory::tags::ServerTag;
 use crate::error::ApiError;
 use crate::i18n::Locale;
 use crate::operator::measure::Measure;
+use crate::state::AppState;
 
 use super::{username, validate};
+
+/// SQL: the status of user `u` has not ended (GEL-111). An ended status
+/// reads as unset everywhere at once; the presence worker's sweep
+/// (`crate::profile::sweep_statuses`) clears it later and announces that.
+#[macro_export]
+macro_rules! status_live {
+    () => {
+        "(u.status_until IS NULL OR u.status_until > now())"
+    };
+}
+
+/// SQL: `status_text` and `status_emoji` of user `u`, both NULL once the
+/// status ended ([`status_live!`]). Every query that reads them selects
+/// them through this, the columns named with `$prefix` if one is given.
+#[macro_export]
+macro_rules! status_columns {
+    () => {
+        $crate::status_columns!("")
+    };
+    ($prefix:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $crate::status_live!(),
+            " THEN u.status_text END AS ",
+            $prefix,
+            "status_text, CASE WHEN ",
+            $crate::status_live!(),
+            " THEN u.status_emoji END AS ",
+            $prefix,
+            "status_emoji"
+        )
+    };
+}
+
+/// SQL: the viewer reads user `u`'s card whole, not
+/// [`reduced`](crate::auth::user::ProfileCard::reduced): it is their own, or
+/// `u` does not block them (GEL-316) and shows the card to everyone who may
+/// see it or, with `card_friends_only` (GEL-102), is their friend. `$viewer`
+/// is the SQL of the viewer's id. The one rule for every answer and frame
+/// that carries card fields; who may see a card at all is
+/// `card_visible_to_viewer`.
+#[macro_export]
+macro_rules! card_whole {
+    ($viewer:literal) => {
+        concat!(
+            "(u.id = ",
+            $viewer,
+            " OR (NOT EXISTS (SELECT 1 FROM user_blocks b \
+                              WHERE b.blocker_id = u.id AND b.blocked_id = ",
+            $viewer,
+            ") AND (NOT u.card_friends_only \
+                    OR EXISTS (SELECT 1 FROM friendships f \
+                               WHERE f.user_low = LEAST(",
+            $viewer,
+            ", u.id) AND f.user_high = GREATEST(",
+            $viewer,
+            ", u.id)))))"
+        )
+    };
+}
+
+/// SQL: the columns of [`User`] for user `u`.
+#[macro_export]
+macro_rules! user_columns {
+    () => {
+        concat!(
+            "u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, u.created_at, \
+             u.bio, u.pronouns, ",
+            $crate::status_columns!(),
+            ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+             u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, u.locale, \
+             CASE WHEN u.status_until > now() THEN u.status_until END AS status_until"
+        )
+    };
+}
 
 /// What the API returns about an account. Never carries the password hash.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
@@ -27,6 +106,10 @@ pub struct User {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub card: ProfileCard,
+    /// When the status ends (GEL-111); `None` when it never does or there
+    /// is none. Private to the account: others only see the status while
+    /// it lasts.
+    pub status_until: Option<DateTime<Utc>>,
     /// The account's language (migration 0030). Private to the account:
     /// [`PublicProfile`] and member lists do not carry it.
     pub locale: Locale,
@@ -39,6 +122,8 @@ pub struct ProfileCard {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// One standard Unicode emoji in front of the status text (GEL-111).
+    pub status_emoji: Option<String>,
     /// `#rrggbb`, lower-case.
     pub accent_color: Option<String>,
     /// `#rrggbb`, lower-case; shown when there is no banner image.
@@ -47,18 +132,42 @@ pub struct ProfileCard {
     pub banner_url: Option<String>,
     /// One of `validate::AVATAR_DECORATIONS`.
     pub avatar_decoration: Option<String>,
+    /// One of `validate::PROFILE_EFFECTS` (GEL-335).
+    pub profile_effect: Option<String>,
+    /// One of `validate::CARD_FRAMES` (GEL-335).
+    pub card_frame: Option<String>,
+    /// The card's background and border mix in `accent_color` (GEL-335).
+    pub card_tinted: bool,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
 }
 
 impl ProfileCard {
-    /// The card as someone its owner blocks reads it (GEL-316): without
-    /// the about text, pronouns, status text, banner and colours. The
-    /// avatar decoration stays, like the name and the picture.
+    /// The card as someone reads it to whom it does not show whole
+    /// ([`card_whole!`](crate::card_whole)): its owner blocks them (GEL-316)
+    /// or shows it only to friends (GEL-102). It is without the about text,
+    /// pronouns, status, banner, colours, effect and card frame. The avatar
+    /// decoration and the name style stay, like the name and the picture. The fields kept are
+    /// named here, so a new one is hidden until it is added.
     pub fn reduced(self) -> Self {
         Self {
             avatar_decoration: self.avatar_decoration,
+            name_style: self.name_style,
             ..Self::default()
         }
     }
+}
+
+/// How a person's name is drawn wherever it is styled (GEL-82). A role's
+/// colour on a server takes precedence over `name_color`; the font holds
+/// everywhere.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow, PartialEq, Eq)]
+pub struct NameStyle {
+    /// One of `validate::NAME_FONTS`.
+    pub name_font: Option<String>,
+    /// One of `servers::validate::PALETTE`.
+    pub name_color: Option<String>,
 }
 
 /// The part of a profile that member lists, message authors and the DM
@@ -71,32 +180,44 @@ pub struct ProfileSummary {
     pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
+    /// The server tag they wear (GEL-98, `worn_tag!`).
+    #[serde(default)]
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
 }
 
 impl ProfileSummary {
-    /// The summary as someone its owner blocks reads it: the fields
-    /// [`ProfileCard::reduced`] clears are empty.
+    /// The summary for the readers of [`ProfileCard::reduced`]: the fields
+    /// it clears are empty.
     pub fn reduced(self) -> Self {
         Self {
             status_text: None,
+            status_emoji: None,
             accent_color: None,
+            tag: None,
             ..self
         }
     }
-}
 
-impl From<&User> for ProfileSummary {
-    fn from(user: &User) -> Self {
+    /// Of `user`, who wears `tag` ([`tags::worn`](crate::directory::tags::worn)).
+    pub fn new(user: &User, tag: Option<ServerTag>) -> Self {
         Self {
             user_id: user.id,
             name: user.name.clone(),
             username: user.username.clone(),
             avatar_url: user.avatar_url.clone(),
             status_text: user.card.status_text.clone(),
+            status_emoji: user.card.status_emoji.clone(),
             accent_color: user.card.accent_color.clone(),
             avatar_decoration: user.card.avatar_decoration.clone(),
+            name_style: user.card.name_style.clone(),
+            tag,
         }
     }
 }
@@ -113,6 +234,9 @@ pub struct PublicProfile {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub card: ProfileCard,
+    /// The server tag they wear (GEL-98, `worn_tag!`).
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
     /// Its owner deactivated the account (GEL-287): the card labels it.
     pub deactivated: bool,
 }
@@ -137,51 +261,55 @@ macro_rules! card_visible_to_viewer {
     };
 }
 
+/// Someone's profile as one viewer reads it.
+#[derive(Debug, FromRow)]
+pub struct SeenProfile {
+    #[sqlx(flatten)]
+    pub profile: PublicProfile,
+    /// `false`: `profile.card` is reduced for this viewer.
+    pub whole: bool,
+}
+
 /// `PublicProfile` of `target` if `viewer` may see it: themselves, someone
 /// sharing a server, the peer of a DM, or a friend (#563). Otherwise `None`, so a stranger's
-/// id is indistinguishable from a missing one. Someone `target` blocks reads
-/// the reduced card ([`ProfileCard::reduced`], GEL-316).
+/// id is indistinguishable from a missing one. Whoever [`card_whole!`]
+/// leaves out reads the reduced card ([`ProfileCard::reduced`]).
 pub async fn public_profile(
-    db: &PgPool,
+    state: &AppState,
     viewer: Uuid,
     target: Uuid,
-) -> Result<Option<PublicProfile>, ApiError> {
-    #[derive(FromRow)]
-    struct Row {
-        #[sqlx(flatten)]
-        profile: PublicProfile,
-        blocks_viewer: bool,
-    }
-    let row = sqlx::query_as::<_, Row>(concat!(
-        "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, \
-                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
-                u.deactivated_at IS NOT NULL AS deactivated, \
-                EXISTS (SELECT 1 FROM user_blocks b \
-                        WHERE b.blocker_id = u.id AND b.blocked_id = $1) AS blocks_viewer \
+) -> Result<Option<SeenProfile>, ApiError> {
+    let seen = sqlx::query_as::<_, SeenProfile>(concat!(
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, ",
+        crate::status_columns!(),
+        ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+                u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, \
+                u.deactivated_at IS NOT NULL AS deactivated, ",
+        crate::worn_tag!("$3"),
+        " AS tag, ",
+        crate::card_whole!("$1"),
+        " AS whole \
          FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
         card_visible_to_viewer!()
     ))
     .bind(viewer)
     .bind(target)
-    .fetch_optional(db)
+    .bind(state.directory)
+    .fetch_optional(&state.db)
     .await?;
-    Ok(row.map(
-        |Row {
-             mut profile,
-             blocks_viewer,
-         }| {
-            if blocks_viewer {
-                profile.card = profile.card.reduced();
-            }
-            profile
-        },
-    ))
+    Ok(seen.map(|mut seen| {
+        if !seen.whole {
+            seen.profile.card = seen.profile.card.reduced();
+            seen.profile.tag = None;
+        }
+        seen
+    }))
 }
 
-/// Whether `viewer` may see `target`'s full profile card: by the rule of
-/// [`public_profile`], and `target` does not block them. Gates banner
-/// downloads, which only the card shows.
-pub async fn card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
+/// Whether `viewer` may ask `target` to be friends from their profile: by
+/// the rule of [`public_profile`], and `target` does not block them. A card
+/// for friends only (GEL-102) still takes requests.
+pub async fn reachable(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar::<_, bool>(concat!(
         "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL \
              AND NOT EXISTS (SELECT 1 FROM user_blocks b \
@@ -193,6 +321,43 @@ pub async fn card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<boo
     .bind(target)
     .fetch_one(db)
     .await?)
+}
+
+/// Whether `viewer` reads `target`'s card whole. Gates banner downloads,
+/// which only the whole card shows.
+pub async fn whole_card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar::<_, bool>(concat!(
+        "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
+        crate::card_whole!("$1"),
+        " AND ",
+        card_visible_to_viewer!(),
+        ")"
+    ))
+    .bind(viewer)
+    .bind(target)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Those of `owners` whose card `viewer` reads whole. Everyone else's is to
+/// be reduced, someone unknown included.
+pub async fn whole_cards(
+    db: &mut PgConnection,
+    viewer: Uuid,
+    owners: &[Uuid],
+) -> Result<HashSet<Uuid>, ApiError> {
+    if owners.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let whole: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT u.id FROM users u WHERE u.id = ANY($2) AND ",
+        crate::card_whole!("$1")
+    ))
+    .bind(viewer)
+    .bind(owners)
+    .fetch_all(db)
+    .await?;
+    Ok(whole.into_iter().collect())
 }
 
 /// Internal row used only by login and password changes.
@@ -247,12 +412,12 @@ pub async fn insert_in(
     locale: Locale,
 ) -> Result<User, ApiError> {
     username::claim(conn, username, None).await?;
-    sqlx::query_as::<_, User>(
-        "INSERT INTO users (email, name, password_hash, locale, username, username_chosen) \
+    sqlx::query_as::<_, User>(concat!(
+        "INSERT INTO users AS u (email, name, password_hash, locale, username, username_chosen) \
          VALUES ($1, $2, $3, $4, $5, true) \
-         RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, locale",
-    )
+         RETURNING ",
+        crate::user_columns!()
+    ))
     .bind(email)
     .bind(name)
     .bind(password_hash)
@@ -275,13 +440,13 @@ pub async fn insert_oidc(
     locale: Locale,
 ) -> Result<User, ApiError> {
     username::claim(conn, username, None).await?;
-    sqlx::query_as::<_, User>(
-        "INSERT INTO users (email, name, password_hash, email_verified_at, \
+    sqlx::query_as::<_, User>(concat!(
+        "INSERT INTO users AS u (email, name, password_hash, email_verified_at, \
              registration_pending, locale, username, username_chosen) \
          VALUES ($1, $2, NULL, now(), false, $3, $4, true) \
-         RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, locale",
-    )
+         RETURNING ",
+        crate::user_columns!()
+    ))
     .bind(email)
     .bind(name)
     .bind(locale)
@@ -536,12 +701,11 @@ pub async fn set_email(
 
 /// `None` for an unknown id and for an account under deletion.
 pub async fn by_id(db: &PgPool, id: Uuid) -> Result<Option<User>, ApiError> {
-    Ok(sqlx::query_as::<_, User>(
-        "SELECT id, email, name, username, username_chosen, avatar_url, created_at, bio, \
-             pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, \
-             locale \
-         FROM users WHERE id = $1 AND deleted_at IS NULL",
-    )
+    Ok(sqlx::query_as::<_, User>(concat!(
+        "SELECT ",
+        crate::user_columns!(),
+        " FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL"
+    ))
     .bind(id)
     .fetch_optional(db)
     .await?)
@@ -559,11 +723,26 @@ pub struct ProfilePatch {
     pub avatar_url: Option<Option<String>>,
     pub bio: Option<Option<String>>,
     pub pronouns: Option<Option<String>>,
-    pub status_text: Option<Option<String>>,
+    /// Replaces text, emoji and end together (GEL-111).
+    pub status: Option<Status>,
     pub accent_color: Option<Option<String>>,
     pub banner_color: Option<Option<String>>,
     pub banner_url: Option<Option<String>>,
     pub avatar_decoration: Option<Option<String>>,
+    pub profile_effect: Option<Option<String>>,
+    pub card_frame: Option<Option<String>>,
+    pub card_tinted: Option<bool>,
+    pub name_font: Option<Option<String>>,
+    pub name_color: Option<Option<String>>,
+}
+
+/// The status as one unit (GEL-111): its text, its emoji and when it ends.
+/// [`validate::status`] makes one; without text and emoji it has no end.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub text: Option<String>,
+    pub emoji: Option<String>,
+    pub until: Option<DateTime<Utc>>,
 }
 
 /// The updated row and the uploads this update really replaced.
@@ -589,36 +768,52 @@ pub async fn update_profile(
         &patch.avatar_url,
         &patch.bio,
         &patch.pronouns,
-        &patch.status_text,
         &patch.accent_color,
         &patch.banner_color,
         &patch.banner_url,
         &patch.avatar_decoration,
+        &patch.name_font,
+        &patch.name_color,
+        &patch.profile_effect,
+        &patch.card_frame,
     ];
-    let mut query = sqlx::query_as::<_, ProfileUpdate>(
+    let mut query = sqlx::query_as::<_, ProfileUpdate>(concat!(
         "UPDATE users u \
          SET name = COALESCE($2, u.name), \
              avatar_url = CASE WHEN $3 THEN $4 ELSE u.avatar_url END, \
              bio = CASE WHEN $5 THEN $6 ELSE u.bio END, \
              pronouns = CASE WHEN $7 THEN $8 ELSE u.pronouns END, \
-             status_text = CASE WHEN $9 THEN $10 ELSE u.status_text END, \
-             accent_color = CASE WHEN $11 THEN $12 ELSE u.accent_color END, \
-             banner_color = CASE WHEN $13 THEN $14 ELSE u.banner_color END, \
-             banner_url = CASE WHEN $15 THEN $16 ELSE u.banner_url END, \
-             avatar_decoration = CASE WHEN $17 THEN $18 ELSE u.avatar_decoration END, \
+             accent_color = CASE WHEN $9 THEN $10 ELSE u.accent_color END, \
+             banner_color = CASE WHEN $11 THEN $12 ELSE u.banner_color END, \
+             banner_url = CASE WHEN $13 THEN $14 ELSE u.banner_url END, \
+             avatar_decoration = CASE WHEN $15 THEN $16 ELSE u.avatar_decoration END, \
+             name_font = CASE WHEN $17 THEN $18 ELSE u.name_font END, \
+             name_color = CASE WHEN $19 THEN $20 ELSE u.name_color END, \
+             profile_effect = CASE WHEN $21 THEN $22 ELSE u.profile_effect END, \
+             card_frame = CASE WHEN $23 THEN $24 ELSE u.card_frame END, \
+             status_text = CASE WHEN $25 THEN $26 ELSE u.status_text END, \
+             status_emoji = CASE WHEN $25 THEN $27 ELSE u.status_emoji END, \
+             status_until = CASE WHEN $25 THEN $28 ELSE u.status_until END, \
+             card_tinted = COALESCE($29, u.card_tinted), \
              updated_at = now() \
          FROM (SELECT id, avatar_url, banner_url FROM users WHERE id = $1 FOR NO KEY UPDATE) prev \
          WHERE u.id = prev.id \
-         RETURNING u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, \
-             u.created_at, u.bio, u.pronouns, \
-             u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
-             u.locale, prev.avatar_url AS previous_avatar_url, prev.banner_url AS previous_banner_url",
-    )
+         RETURNING ",
+        crate::user_columns!(),
+        ", prev.avatar_url AS previous_avatar_url, prev.banner_url AS previous_banner_url"
+    ))
     .bind(id)
     .bind(patch.name.as_deref());
     for field in optional {
         query = query.bind(field.is_some()).bind(field.clone().flatten());
     }
+    let status = patch.status.clone().unwrap_or_default();
+    query = query
+        .bind(patch.status.is_some())
+        .bind(status.text)
+        .bind(status.emoji)
+        .bind(status.until)
+        .bind(patch.card_tinted);
     Ok(query.fetch_optional(db).await?)
 }
 

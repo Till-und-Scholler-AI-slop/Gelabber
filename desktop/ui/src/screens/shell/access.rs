@@ -839,8 +839,8 @@ fn member_row(
     }
     let mid = row.center().y;
     let av = Rect::from_min_size(pos2(row.left() + 4.0, mid - 12.0), vec2(24.0, 24.0));
-    Avatar::new(name)
-        .image(member.avatar_url.as_deref(), app.images)
+    Avatar::new(Some(member.user_id), name)
+        .image(member.server_avatar(), app.images)
         .size(AvatarSize::Px(24))
         .paint(ui, av);
     let x = av.right() + 10.0;
@@ -893,6 +893,8 @@ mod tests {
             server_id: Uuid::nil(),
             name: name.into(),
             color: gelabber_client::RoleColor::Blue,
+            color2: None,
+            icon: None,
             permissions: Vec::new(),
             position,
             hoist: false,

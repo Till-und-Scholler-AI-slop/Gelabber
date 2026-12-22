@@ -73,6 +73,9 @@ const COLOR_NAMES = new Set(
 );
 const colorName = (color: string) =>
   COLOR_NAMES.has(color) ? t(`roles.colorName.${color}` as Key) : color;
+/** A second colour or an icon (GEL-82): empty for none. */
+const orNone = (name: (value: string) => string) => (value: string) =>
+  value === "" ? t("audit.none") : name(value);
 
 const JOIN_MODES: Record<string, Key> = {
   open: "directory.joinOpen",
@@ -116,7 +119,10 @@ const secondsAsMinutes = (seconds: number) =>
 /** Every field an edit names, by its name in `changes`. */
 const FIELDS: Record<string, Field> = {
   name: { label: "audit.field.name" },
+  nickname: { label: "audit.field.nickname" },
   color: { label: "audit.field.color", name: colorName },
+  color2: { label: "audit.field.color2", name: orNone(colorName) },
+  icon: { label: "audit.field.icon", name: orNone((icon) => icon) },
   permissions: { label: "audit.field.permissions", show: "permissions" },
   hoist: { label: "audit.field.hoist" },
   mentionable: { label: "audit.field.mentionable" },
@@ -133,6 +139,8 @@ const FIELDS: Record<string, Field> = {
   description: { label: "audit.field.description" },
   language: { label: "audit.field.language" },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
+  tag: { label: "audit.field.tag" },
+  tag_emoji: { label: "audit.field.tagEmoji" },
   mention_limit: { label: "audit.field.mentionLimit" },
   blocked_name_words: { label: "audit.field.blockedNameWords", show: "set" },
   wait_minutes: {
@@ -162,6 +170,7 @@ const ACTIONS: Record<string, Action> = {
     until: "timeout_until",
   },
   "member.timeout_lift": { sentence: "audit.action.member.timeoutLift" },
+  "member.nickname_reset": { sentence: "audit.action.member.nicknameReset" },
   "member.voice_disconnect": {
     sentence: "audit.action.member.voiceDisconnect",
   },

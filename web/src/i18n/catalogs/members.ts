@@ -22,11 +22,42 @@ export const members = defineCatalog(
     // The member list and the profile card of a deactivated account (GEL-287).
     deactivated: "Deaktiviert",
 
+    // The server tag after a name (GEL-98).
+    "tag.label": "Server-Tag {tag}",
+    "tag.title": "Server-Tag {tag}: Server ansehen",
+
     "card.away": "Abwesend",
     "card.dnd": "Nicht stören",
     "card.about": "Über mich",
+    // The card shows what they set for this server (GEL-94).
+    "card.serverProfile": "Serverprofil",
     "card.copyUsername": "Benutzernamen kopieren",
     "card.copyFailed": "Kopieren nicht möglich.",
+    "card.avatar.open": "Profilbild von {name} vergrößern",
+    "card.avatar.title": "Profilbild von {name}",
+
+    // The badges of a profile card (GEL-106): name, what it means on a
+    // card, and in the settings how one gets it.
+    "badge.title": "Abzeichen",
+    "badge.hint":
+      "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf.",
+    "badge.operator": "Betreiber",
+    "badge.operator.meaning": "Betreibt diese Instanz.",
+    "badge.operator.how":
+      "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+    "badge.owner": "Server-Inhaber",
+    "badge.owner.meaning": "Inhaber dieses Servers.",
+    "badge.owner.how":
+      "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden.",
+    "badge.age": { one: "{count} Jahr dabei", other: "{count} Jahre dabei" },
+    "badge.age.meaning": {
+      one: "Das Konto ist mindestens {count} Jahr alt.",
+      other: "Das Konto ist mindestens {count} Jahre alt.",
+    },
+    "badge.age.how": {
+      one: "Für Konten, die mindestens {count} Jahr alt sind.",
+      other: "Für Konten, die mindestens {count} Jahre alt sind.",
+    },
 
     "profile.title": "Profil von {name}",
     "profile.own": "Dein Profil",
@@ -38,6 +69,10 @@ export const members = defineCatalog(
     "profile.since": "Dabei seit",
     "profile.roles": "Rollen",
     "profile.created": "Konto erstellt",
+    "profile.friendsSince": "Befreundet seit",
+    "profile.mutualServers": "Gemeinsame Server",
+    "profile.mutualFriends": "Gemeinsame Freunde",
+    "profile.mutualMore": "und {count} weitere",
     "profile.inRoom": "In {channel}",
     "profile.liveIn": "Live in {channel}",
     "profile.edit": "Profil bearbeiten",
@@ -51,6 +86,8 @@ export const members = defineCatalog(
     "moderation.ban": "Sperren",
     "moderation.timeout": "Auszeit …",
     "moderation.timeoutLift": "Auszeit aufheben",
+    // Clears the name the member gave themselves in the server (GEL-91).
+    "moderation.nicknameReset": "Spitznamen zurücksetzen",
     "moderation.menuLabel": "Aktionen für {name}",
     "moderation.kickTitle": "{name} vom Server entfernen?",
     "moderation.kickMessage":
@@ -97,11 +134,41 @@ export const members = defineCatalog(
     "row.inVoice": "In a voice channel",
     deactivated: "Deactivated",
 
+    "tag.label": "server tag {tag}",
+    "tag.title": "Server tag {tag}: view server",
+
     "card.away": "Away",
     "card.dnd": "Do not disturb",
     "card.about": "About me",
+    "card.serverProfile": "Server profile",
     "card.copyUsername": "Copy username",
     "card.copyFailed": "Could not copy.",
+    "card.avatar.open": "Enlarge {name}’s profile picture",
+    "card.avatar.title": "{name}’s profile picture",
+
+    "badge.title": "Badges",
+    "badge.hint":
+      "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.",
+    "badge.operator": "Operator",
+    "badge.operator.meaning": "Runs this instance.",
+    "badge.operator.how":
+      "For operators of this instance who turn it on under “Operations”.",
+    "badge.owner": "Server owner",
+    "badge.owner.meaning": "Owner of this server.",
+    "badge.owner.how":
+      "For the owner of a server, in profiles opened from there.",
+    "badge.age": {
+      one: "{count}-year account",
+      other: "{count}-year account",
+    },
+    "badge.age.meaning": {
+      one: "The account is at least {count} year old.",
+      other: "The account is at least {count} years old.",
+    },
+    "badge.age.how": {
+      one: "For accounts at least {count} year old.",
+      other: "For accounts at least {count} years old.",
+    },
 
     "profile.title": "{name}’s profile",
     "profile.own": "Your profile",
@@ -113,6 +180,10 @@ export const members = defineCatalog(
     "profile.since": "Member since",
     "profile.roles": "Roles",
     "profile.created": "Account created",
+    "profile.friendsSince": "Friends since",
+    "profile.mutualServers": "Mutual servers",
+    "profile.mutualFriends": "Mutual friends",
+    "profile.mutualMore": "and {count} more",
     "profile.inRoom": "In {channel}",
     "profile.liveIn": "Live in {channel}",
     "profile.edit": "Edit profile",
@@ -125,6 +196,7 @@ export const members = defineCatalog(
     "moderation.ban": "Ban",
     "moderation.timeout": "Timeout …",
     "moderation.timeoutLift": "Lift timeout",
+    "moderation.nicknameReset": "Reset nickname",
     "moderation.menuLabel": "Actions for {name}",
     "moderation.kickTitle": "Remove {name} from the server?",
     "moderation.kickMessage": "They can rejoin with a new invite link.",

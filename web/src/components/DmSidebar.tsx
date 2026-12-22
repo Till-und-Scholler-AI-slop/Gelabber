@@ -54,8 +54,10 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { usePendingRequests } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
-import { useDisplayName } from "../people/nicknames.ts";
+import { nameStyle } from "../people/nameStyle.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonEntries } from "../people/usePersonEntries.ts";
+import { StyledName } from "./StyledName.tsx";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 
 const ROW_PX = 48;
@@ -227,12 +229,12 @@ function DmList({
  *  group. */
 function DmRowTyping({ dm }: { dm: Conversation }) {
   const { ids, style } = useTypists(dm.id);
-  const nameOf = useDisplayName();
+  const shown = useShownPerson();
   if (ids.length === 0) return null;
   const people = dm.kind === "dm" ? [dm.peer] : dm.members;
   const names = ids.flatMap((id) => {
     const person = people.find((one) => one.id === id);
-    return person ? [nameOf(person)] : [];
+    return person ? [shown(person).name] : [];
   });
   return (
     <span className="dm-row-typing">
@@ -259,9 +261,12 @@ function PeerAvatar({ dm }: { dm: DirectMessage }) {
   );
   return (
     <PresenceAvatar
+      id={dm.peer.id}
       name={dm.peer.name}
       url={dm.peer.avatar_url}
       status={status}
+      decoration={dm.peer.avatar_decoration}
+      accent={dm.peer.accent_color}
     />
   );
 }
@@ -282,7 +287,13 @@ function DmRowText({ dm, name }: { dm: Conversation; name: string }) {
   return (
     <span className="dm-row-text">
       <span className="dm-row-heading">
-        <span className="dm-row-name">{name}</span>
+        <span className="dm-row-name">
+          {dm.kind === "dm" ? (
+            <StyledName style={nameStyle(dm.peer)}>{name}</StyledName>
+          ) : (
+            name
+          )}
+        </span>
         {dm.pinned_at ? (
           <span className="dm-row-pin" title={t("row.pinned")}>
             <PinIcon size={12} />

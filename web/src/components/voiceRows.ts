@@ -4,6 +4,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 
+import type { AvatarFrameFields } from "../auth/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { compareNames } from "../i18n/format.ts";
@@ -27,7 +28,11 @@ export const CROWD_AVATARS = 8;
 export type ParticipantRow = {
   kind: "participant";
   key: string;
-  member: Pick<Member, "user_id" | "name" | "avatar_url">;
+  member: Pick<
+    Member,
+    "user_id" | "name" | "avatar_url" | "server_avatar_url"
+  > &
+    AvatarFrameFields;
   flags: VoiceFlags;
   live: boolean;
 };

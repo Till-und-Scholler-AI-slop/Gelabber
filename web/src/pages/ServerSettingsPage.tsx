@@ -22,8 +22,11 @@ import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
 import {
   AvatarImageError,
+  SERVER_ICON_TARGET,
   avatarImageMessage,
-  prepareAvatar,
+  loadImage,
+  renderCrop,
+  type CropRect,
 } from "../auth/avatarImage.ts";
 import { apiErrorMessage, fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -36,6 +39,7 @@ import { Avatar } from "../components/Avatar.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
+import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
 import { ServerIconFace } from "../components/ServerIcon.tsx";
 import { tileInitials, tileTint } from "../components/initials.ts";
 import { confirmAction } from "../components/confirm.ts";
@@ -134,6 +138,7 @@ import {
   type SectionId,
 } from "./serverSettingsSections.ts";
 import "./settings.css";
+import { memberPicture } from "../people/displayName.ts";
 
 export function ServerSettingsPage() {
   const { serverId } = useParams({ from: "/workspace/s/$serverId/settings" });
@@ -613,6 +618,8 @@ function IconRow({ server }: { server: ServerDetail }) {
   const icon = useServerIcon(server.id);
   const status = useInlineStatus();
   const [removing, setRemoving] = useState(false);
+  // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
+  const [picked, setPicked] = useState<ImageBitmap | null>(null);
   const save = (image: Blob | null) => {
     status.clear();
     setRemoving(image === null);
@@ -630,17 +637,34 @@ function IconRow({ server }: { server: ServerDetail }) {
         }),
     });
   };
+  const failed = (error: unknown) => {
+    if (!(error instanceof AvatarImageError)) throw error;
+    status.show({ tone: "error", message: avatarImageMessage(error) });
+  };
   const onPick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || icon.isPending) return;
     try {
-      save(await prepareAvatar(file));
+      setPicked(await loadImage(file));
     } catch (error) {
-      if (error instanceof AvatarImageError)
-        status.show({ tone: "error", message: avatarImageMessage(error) });
-      else throw error;
+      failed(error);
     }
+  };
+  const onApply = async (crop: CropRect) => {
+    if (!picked || icon.isPending) return;
+    setPicked(null);
+    try {
+      save(await renderCrop(picked, crop, SERVER_ICON_TARGET));
+    } catch (error) {
+      failed(error);
+    } finally {
+      picked.close();
+    }
+  };
+  const onCancel = () => {
+    picked?.close();
+    setPicked(null);
   };
   return (
     <div className="settings-avatar-row">
@@ -688,6 +712,12 @@ function IconRow({ server }: { server: ServerDetail }) {
           onChange={(event) => void onPick(event)}
         />
       </div>
+      <ImageCropDialog
+        image={picked}
+        target={SERVER_ICON_TARGET}
+        onApply={(crop) => void onApply(crop)}
+        onCancel={onCancel}
+      />
     </div>
   );
 }
@@ -833,6 +863,7 @@ function InviteRow({
   return (
     <li className="server-settings-row">
       <Avatar
+        id={invite.created_by}
         name={invite.creator_name}
         url={invite.creator_avatar_url}
         decorative
@@ -1261,8 +1292,9 @@ function MembersSection({
                 </span>
               ) : null}
               <PresenceAvatar
+                id={member.user_id}
                 name={member.name}
-                url={member.avatar_url}
+                url={memberPicture(member)}
                 status={presenceOf(byServer, server.id, member.user_id)}
               />
               <div className="server-settings-row__main">
@@ -1390,7 +1422,12 @@ function BansSection({ server }: { server: ServerDetail }) {
         <ul className="server-settings-list">
           {bans.map((ban) => (
             <li key={ban.user_id} className="server-settings-row">
-              <PresenceAvatar name={ban.name} url={ban.avatar_url} status="x" />
+              <PresenceAvatar
+                id={ban.user_id}
+                name={ban.name}
+                url={ban.avatar_url}
+                status="x"
+              />
               <div className="server-settings-row__main">
                 <span className="server-settings-row__name">{ban.name}</span>
                 <span className="settings-hint">

@@ -177,6 +177,8 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "description": "",
             "language": null,
             "join_mode": "request",
+            "tag": null,
+            "tag_emoji": null,
             "delisted": false,
             "listed_at": null,
             "delisting": null,
@@ -231,7 +233,9 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "join_mode",
             "language",
             "listed",
-            "listed_at"
+            "listed_at",
+            "tag",
+            "tag_emoji"
         ]
     );
 
@@ -1596,10 +1600,15 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     let filmclub = create_server(&mut ada, "Filmclub").await;
     let privat = create_server(&mut ada, "Privat").await;
     invite_and_join(&mut ada, &mut bob, filmclub).await;
-    list(&mut ada, filmclub, "de", "Jeden Freitag ein Film.").await;
+    let tagged = json!({
+        "listed": true, "description": "Jeden Freitag ein Film.", "language": "de",
+        "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+    });
+    let res = put_listing(&mut ada, filmclub, tagged).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let snapshot = json!({
         "name": "Filmclub", "icon_url": null, "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open",
+        "language": "de", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
     });
 
     // A signed-in non-member who sees the listing reports it.
@@ -1619,7 +1628,12 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
 
     // Later edits do not change what was reported; a repeat while it is open
     // is the same report.
-    list(&mut ada, filmclub, "de", "Etwas ganz anderes.").await;
+    let edited = json!({
+        "listed": true, "description": "Etwas ganz anderes.", "language": "de",
+        "join_mode": "open", "tag": "",
+    });
+    let res = put_listing(&mut ada, filmclub, edited).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let res = report(&mut lena, filmclub, json!({ "reason": "illegal" })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["id"], id);
@@ -1633,7 +1647,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
         report_rows(&pool, filmclub).await[1].2,
         Some(json!({
             "name": "Filmclub", "icon_url": null, "description": "Etwas ganz anderes.",
-            "language": "de", "join_mode": "open",
+            "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
         }))
     );
     // A member of an unlisted server reports without a snapshot.
@@ -1719,7 +1733,7 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
 
     let snapshot = json!({
         "name": "Filmclub", "icon_url": null, "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open",
+        "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
     });
     let res = op.send(Method::GET, "/api/operator/reports", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

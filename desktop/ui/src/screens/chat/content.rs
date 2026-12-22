@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::code_tokens::{Token, TokenKind, code_tokens};
 use super::emoji::{JUMBO_MAX, emoji_len, only_emoji, title_of};
 use super::link_text::{is_masked, real_address};
-use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message};
+use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message, parse_profile_text};
 use super::mentions::Channels;
 use super::own_emoji::{self, OwnEmoji};
 use crate::icons::{self, Icon};
@@ -840,6 +840,46 @@ pub fn layout_plain(
         Some(&[]),
         Some(color),
     )
+}
+
+/// A profile's "About me" (GEL-87): [`parse_profile_text`] laid out as a
+/// message's text in `body` and `color`. It names no one, so its links and
+/// spoilers are all there is to click.
+pub fn layout_profile(
+    ui: &Ui,
+    src: &str,
+    width: f32,
+    body: TextStyle,
+    color: Color32,
+    revealed: &HashSet<usize>,
+    spoilers_shown: bool,
+) -> Laid {
+    let (names, roles, channels) = (HashMap::new(), HashMap::new(), HashMap::new());
+    let mentions = Mentions {
+        names: &names,
+        roles: &roles,
+        channels: &channels,
+        me: None,
+        everyone: false,
+        mentions: &[],
+        mention_roles: &[],
+        replied: None,
+        own: None,
+        spoilers_shown,
+    };
+    let theme = Theme::of(ui.ctx());
+    let look = Look {
+        mentions: &mentions,
+        revealed,
+        terms: &[],
+        hit: false,
+        body,
+        color,
+        hereish: false,
+        theme: &theme,
+    };
+    let blocks = parse_profile_text(src);
+    layout_blocks(ui, &blocks, width, None, &look, &Counts::default())
 }
 
 #[allow(clippy::too_many_arguments)]

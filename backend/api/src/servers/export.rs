@@ -49,6 +49,8 @@ struct Directory {
     description: String,
     language: String,
     join_mode: String,
+    tag: Option<String>,
+    tag_emoji: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -117,7 +119,7 @@ pub async fn load(
         return Ok(None);
     };
     let directory: Option<Directory> = sqlx::query_as(
-        "SELECT listed, description, language, join_mode FROM server_listings \
+        "SELECT listed, description, language, join_mode, tag, tag_emoji FROM server_listings \
          WHERE server_id = $1",
     )
     .bind(server_id)

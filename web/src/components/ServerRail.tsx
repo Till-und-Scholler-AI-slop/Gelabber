@@ -507,7 +507,12 @@ function UnreadDmTile({
         {...trigger}
       >
         {dm.kind === "dm" ? (
-          <Avatar name={dm.peer.name} url={dm.peer.avatar_url} decorative />
+          <Avatar
+            id={dm.peer.id}
+            name={dm.peer.name}
+            url={dm.peer.avatar_url}
+            decorative
+          />
         ) : (
           <GroupAvatar group={dm} viewer={viewer} />
         )}

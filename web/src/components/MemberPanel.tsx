@@ -13,12 +13,7 @@ import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
-import {
-  accessOf,
-  membersWhoSee,
-  nameColor,
-  roleListSummary,
-} from "../servers/roles.ts";
+import { accessOf, membersWhoSee, roleListSummary } from "../servers/roles.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
@@ -31,11 +26,8 @@ import {
 } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
 import { showsMuted } from "../voice/voiceStore.ts";
-import {
-  presenceOf,
-  usePresenceStore,
-  type PresenceGroup,
-} from "../ws/live.ts";
+import { statusLine } from "../profile/status.ts";
+import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { ClockIcon, CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
   groupMembers,
@@ -47,7 +39,8 @@ import {
 import { toggleMemberPanel, useMemberPanelHidden } from "./memberPanelState.ts";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
-import { RoleName } from "./RoleDot.tsx";
+import { ServerTagChip } from "./ServerTagChip.tsx";
+import { StyledName } from "./StyledName.tsx";
 import {
   LIST_ROW,
   listStop,
@@ -60,8 +53,10 @@ import { useFittedWidths } from "./sidebarWidths.ts";
 import { memberListShown } from "./sidebarLayout.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
-import { useDisplayName } from "../people/nicknames.ts";
+import { nameStyle } from "../people/nameStyle.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
+import { memberPicture } from "../people/displayName.ts";
 
 /** Header button: show or hide the member list on wide screens. */
 export function MemberPanelToggle() {
@@ -127,13 +122,18 @@ export function MemberPanel({
   // The group headings and their order are in the current language.
   const locale = useCurrentLocale();
   const roles = server.roles;
+  // By the names the rows show (GEL-91).
+  const shown = useShownPerson();
   const groups = useMemo(
     () =>
-      groupMembers(members, (id) => presenceOf(byServer, serverId, id), {
-        roles,
-      }),
+      groupMembers(
+        members,
+        (id) => presenceOf(byServer, serverId, id),
+        { roles },
+        (member) => shown({ id: member.user_id, name: member.name }).name,
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [members, byServer, serverId, roles, locale],
+    [members, byServer, serverId, roles, locale, shown],
   );
 
   return (
@@ -335,7 +335,6 @@ function MemberList({
               ) : (
                 <MemberRow
                   listed={row.member}
-                  presence={row.presence}
                   server={server}
                   me={me}
                   meUser={meUser}
@@ -376,7 +375,6 @@ function memberRowClass(row: MemberListRow<Member>): string {
 
 function MemberRow({
   listed,
-  presence,
   server,
   me,
   meUser,
@@ -389,7 +387,6 @@ function MemberRow({
   onOpenProfile,
 }: {
   listed: Member;
-  presence: PresenceGroup;
   server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
@@ -408,6 +405,11 @@ function MemberRow({
   const ts = useT(serversCatalog);
   const serverId = server.id;
   const self = listed.user_id === me;
+  // The member's own presence, not the group's: do not disturb is in
+  // "Online" and still shows its dot.
+  const status = usePresenceStore((state) =>
+    presenceOf(state.byServer, serverId, listed.user_id),
+  );
   // Only moderators get others' ends, and everyone their own (GEL-113).
   const timeout = useActiveTimeout(listed.timeout_until);
   const timeoutMark = timeout
@@ -423,13 +425,16 @@ function MemberRow({
           username: meUser.username,
           avatar_url: meUser.avatar_url,
           status_text: meUser.status_text,
+          status_emoji: meUser.status_emoji,
           accent_color: meUser.accent_color,
           avatar_decoration: meUser.avatar_decoration,
+          name_font: meUser.name_font,
+          name_color: meUser.name_color,
         }
       : listed;
-  // The viewer's nickname for them, if any (GEL-313).
+  // As the viewer sees them here (GEL-313, GEL-91).
   const person = { id: member.user_id, name: member.name };
-  const name = useDisplayName()(person);
+  const name = useShownPerson()(person).name;
   const menu = usePersonMenu(person, {
     surface: "member-list",
     server: server,
@@ -438,11 +443,14 @@ function MemberRow({
   const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
     name,
   });
+  const style = nameStyle(member, server, { offline: status === "x" });
   const deactivated = listed.deactivated ? t("deactivated") : null;
-  const label = [profileLabel, deactivated, timeoutMark]
+  const tagLabel = style.tag ? t("tag.label", { tag: style.tag.text }) : null;
+  const label = [profileLabel, tagLabel, deactivated, timeoutMark]
     .filter(Boolean)
     .join(", ");
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
+  const statusText = statusLine(member);
   const isLive = isLiveIn(live, member.user_id);
   return (
     <>
@@ -459,9 +467,10 @@ function MemberRow({
         {...menu.trigger}
       >
         <PresenceAvatar
+          id={member.user_id}
           name={member.name}
-          url={member.avatar_url}
-          status={presence}
+          url={memberPicture(member)}
+          status={status}
           size="md"
           className="member-presence-avatar"
           decoration={member.avatar_decoration}
@@ -469,7 +478,8 @@ function MemberRow({
         />
         <span className="member-description">
           <strong>
-            <RoleName color={nameColor(member, server)}>{name}</RoleName>
+            <StyledName style={style}>{name}</StyledName>
+            {style.tag ? <ServerTagChip tag={style.tag} inside /> : null}
             {owner && (
               <span className="member-owner" title={tr("owner")}>
                 <CrownIcon size={14} />
@@ -485,9 +495,9 @@ function MemberRow({
           </strong>
           {/* The group's heading says who is online; a row repeats only what
             is its own. */}
-          {member.status_text ? (
-            <span className="member-status-text" title={member.status_text}>
-              {member.status_text}
+          {statusText ? (
+            <span className="member-status-text" title={statusText}>
+              {statusText}
             </span>
           ) : null}
           {isLive ? (

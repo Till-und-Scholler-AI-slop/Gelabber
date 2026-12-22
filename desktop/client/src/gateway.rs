@@ -1210,11 +1210,27 @@ mod tests {
                     username: "ada".into(),
                     avatar_url: None,
                     status_text: Some("da".into()),
+                    // A v0.28 server sends no emoji.
+                    status_emoji: None,
                     accent_color: Some("#aabbcc".into()),
                     avatar_decoration: None,
-                }
+                    style: Default::default(),
+                },
+                u: None,
             }
         );
+        // The account's own says when the status ends.
+        for (end, read) in [
+            ("null", None),
+            (
+                r#""2026-12-21T23:00:00Z""#,
+                Some("2026-12-21T23:00:00Z".parse().unwrap()),
+            ),
+        ] {
+            let own = format!(r#"{},"u":{end}}}"#, pf.strip_suffix('}').unwrap());
+            let f: ServerFrame = serde_json::from_str(&own).unwrap();
+            assert!(matches!(f, ServerFrame::Profile { u: Some(u), .. } if u == read));
+        }
         let bad = r#"{"op":"pf","p":{"user_id":"ada","name":"Ada"}}"#;
         assert!(serde_json::from_str::<ServerFrame>(bad).is_err());
         assert_eq!(undecodable_topic(bad), None);
@@ -1682,7 +1698,8 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        // The app knows groups (GEL-311; remove in v0.29).
+        // The app knows groups, which a v0.28 server asks for (GEL-311;
+        // remove in v0.30).
         assert!(uri.ends_with("/ws?knows=groups"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.

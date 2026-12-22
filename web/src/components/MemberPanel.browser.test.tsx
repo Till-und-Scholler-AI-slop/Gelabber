@@ -3,11 +3,12 @@
 // where the theme reads it as text, else the role's dot follows the name.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
 import { formatUntil } from "../i18n/format.ts";
+import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { contrast, derivedColors, ROLE_HEX } from "../theme/model.ts";
 import { BUILTIN_THEMES } from "../theme/presets.ts";
@@ -88,13 +89,87 @@ const nameOf = (name: string) =>
     .element()
     .querySelector<HTMLElement>(`[aria-label^="Profil von ${name}"] strong`)!;
 
-afterEach(() => resetLiveStores());
+afterEach(() => {
+  resetLiveStores();
+  closeListingCard();
+});
 
 it("says a member's username on hover (GEL-269)", async () => {
   await show([member("Ada")], []);
   await expect
     .element(page.getByRole("button", { name: "Profil von Ada, Inhaber" }))
     .toHaveAttribute("title", "Profil von Ada, Inhaber · @ada");
+});
+
+// GEL-98: the tag is part of the row's name; a click on it opens the
+// server's listing card in place of the profile.
+it("shows a member's server tag, which opens its server", async () => {
+  const tag = { server_id: "s-film", text: "FILM", emoji: "🎬" };
+  await show([{ ...member("Ada"), tag }, member("Bob")], []);
+  const chip = page.getByTitle("Server-Tag FILM: Server ansehen");
+  await expect.element(chip).toHaveTextContent("🎬FILM");
+  expect(chip.elements()).toHaveLength(1);
+  await expect
+    .element(
+      page.getByRole("button", {
+        name: "Profil von Ada, Inhaber, Server-Tag FILM",
+      }),
+    )
+    .toBeVisible();
+
+  await userEvent.click(chip);
+  expect(useListingCardTarget.getState().serverId).toBe("s-film");
+  expect(page.getByRole("dialog").elements()).toHaveLength(0);
+});
+
+// GEL-111: a row's dot shows the member's own presence, not the group's,
+// and each presence has a shape of its own.
+describe("member list presence dots", () => {
+  const dotOf = (name: string) =>
+    panel()
+      .element()
+      .querySelector<HTMLElement>(
+        `[aria-label^="Profil von ${name}"] .gel-presence-dot`,
+      )!;
+
+  it("shows do not disturb inside Online, and away, offline as such", async () => {
+    applyPresence(SERVER, "Ada", "o");
+    applyPresence(SERVER, "Bob", "d");
+    applyPresence(SERVER, "Cy", "i");
+    await show([member("Ada"), member("Bob"), member("Cy"), member("Dee")], []);
+    await expect
+      .element(page.getByRole("button", { name: "Profil von Dee" }))
+      .toBeVisible();
+    expect(headings()).toEqual(["Online — 2", "Abwesend — 1", "Offline — 1"]);
+    expect(
+      ["Ada", "Bob", "Cy", "Dee"].map((name) => dotOf(name).title),
+    ).toEqual(["Online", "Nicht stören", "Abwesend", "Offline"]);
+    expect(dotOf("Bob")).toHaveClass("gel-presence-d");
+    expect(dotOf("Cy")).toHaveClass("gel-presence-i");
+    expect(dotOf("Dee")).toHaveClass("gel-presence-x");
+  });
+
+  it("draws every presence in a shape of its own; invisible as offline", async () => {
+    applyDefinition(BUILTIN_THEMES[0]!, false, { remember: false });
+    await render(
+      <div>
+        {(["o", "i", "d", "x", "v"] as const).map((status) => (
+          <span
+            key={status}
+            data-status={status}
+            className={`gel-presence-dot gel-presence-${status}`}
+          />
+        ))}
+      </div>,
+    );
+    const shape = (status: string) =>
+      getComputedStyle(document.querySelector(`[data-status="${status}"]`)!)
+        .backgroundImage;
+    const shapes = ["o", "i", "d", "x"].map(shape);
+    expect(new Set(shapes).size).toBe(4);
+    expect(shape("o")).toBe("none");
+    expect(shape("v")).toBe(shape("x"));
+  });
 });
 
 describe("member list roles", () => {
@@ -179,8 +254,8 @@ describe("member list roles", () => {
         .element(page.getByRole("button", { name: "Profil von Bob" }))
         .toBeVisible();
       const name = nameOf("Bob");
-      const text = name.querySelector<HTMLElement>(".role-name")!;
-      const dot = name.querySelector<HTMLElement>(".role-name__dot")!;
+      const text = name.querySelector<HTMLElement>(".styled-name__text")!;
+      const dot = name.querySelector<HTMLElement>(".styled-name__dot")!;
       const hex = ROLE_HEX.violet;
       const c = theme.colors;
       const reads = [
@@ -197,7 +272,7 @@ describe("member list roles", () => {
       );
       expect(getComputedStyle(dot).backgroundColor).toBe(rgb(hex));
       // Without roles a name has no colour or dot of its own.
-      expect(nameOf("Ada").querySelector(".role-name")).toBeNull();
+      expect(nameOf("Ada").querySelector(".styled-name__dot")).toBeNull();
     },
   );
 });

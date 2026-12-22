@@ -174,9 +174,14 @@ export const isMember: Check<Member> = (value): value is Member =>
   texts(value.role_ids) &&
   flag(value.deactivated) &&
   absentOr(value.status_text, textOrNull) &&
+  absentOr(value.status_emoji, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
   absentOr(value.avatar_decoration, textOrNull) &&
-  absentOr(value.timeout_until, textOrNull);
+  absentOr(value.name_font, textOrNull) &&
+  absentOr(value.name_color, textOrNull) &&
+  absentOr(value.timeout_until, textOrNull) &&
+  absentOr(value.nickname, textOrNull) &&
+  absentOr(value.server_avatar_url, textOrNull);
 
 const isInviter = (value: unknown) =>
   record(value) && text(value.id) && text(value.name);
@@ -199,6 +204,8 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   text(value.server_id) &&
   text(value.name) &&
   text(value.color) &&
+  absentOr(value.color2, textOrNull) &&
+  absentOr(value.icon, textOrNull) &&
   texts(value.permissions) &&
   count(value.position) &&
   flag(value.hoist) &&

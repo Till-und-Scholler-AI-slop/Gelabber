@@ -83,6 +83,7 @@ export function MessageToasts() {
             }}
           >
             <Avatar
+              id={toast.authorId ?? null}
               name={toast.about?.by ?? toast.author}
               url={toast.authorAvatar ?? null}
               decorative

@@ -1,0 +1,57 @@
+/* "Bild zuschneiden" (ImageCropDialog.tsx). The stage stays dark in every
+   theme, like the lightbox: the picture is what it shows. */
+.image-crop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-4);
+}
+.image-crop__stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--lr-radius-md);
+  background: rgb(0 0 0 / 0.85);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.image-crop__stage:active {
+  cursor: grabbing;
+}
+.image-crop__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* Outside the mask the picture stays visible under a veil. */
+.image-crop__mask {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px solid rgb(255 255 255 / 0.8);
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.6);
+}
+.image-crop__mask[data-shape="round"] {
+  border-radius: 50%;
+}
+/* The server icon's corner in its settings (64px), scaled to the mask. */
+.image-crop__mask[data-shape="rounded"] {
+  border-radius: calc(var(--lr-radius-lg) * 2.2 * var(--image-crop-scale));
+}
+.image-crop__zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--lr-space-3);
+}
+/* "Animiertes Profilbild" (AnimatedAvatarDialog.tsx): the picture as it
+   will be shown, uncropped, above what happens to it. */
+.animated-avatar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--lr-space-4);
+}
+.animated-avatar p {
+  margin: 0;
+}

@@ -1,8 +1,10 @@
 import type { CSSProperties } from "react";
 
 import { isUploadedBanner, safeColor } from "../auth/rules.ts";
+import type { Member, ServerProfile } from "../servers/types.ts";
 import type {
   AvatarDecoration,
+  AvatarFrameFields,
   ProfileCard,
   PublicProfile,
 } from "../auth/types.ts";
@@ -38,6 +40,17 @@ export function accentStyle(
   return color ? ({ "--profile-accent": color } as CSSProperties) : undefined;
 }
 
+/** The frame of each of `people` who has one, by id (GEL-335). */
+export function avatarFrames(
+  people: Iterable<readonly [id: string, person: AvatarFrameFields]>,
+): Map<string, AvatarFrameFields> {
+  const frames = new Map<string, AvatarFrameFields>();
+  for (const [id, { avatar_decoration, accent_color }] of people)
+    if (isDecoration(avatar_decoration))
+      frames.set(id, { avatar_decoration, accent_color: accent_color ?? null });
+  return frames;
+}
+
 /**
  * What the card's banner strip shows: the uploaded image, else the banner
  * color, else the accent color, else the theme default (`null`). Only an
@@ -64,4 +77,27 @@ export function withCard(
   userId: string,
 ): CardPerson {
   return card?.id === userId ? { ...known, ...card } : known;
+}
+
+/**
+ * `person`'s card as the server shows it (GEL-94): what they set there in
+ * place of the account's values, `null` when they set nothing. The member
+ * row knows the picture before `profile`, which their card brings, is there.
+ */
+export function inServer(
+  person: CardPerson,
+  member: Pick<Member, "nickname" | "server_avatar_url">,
+  profile: ServerProfile | null | undefined,
+): CardPerson | null {
+  const { banner_url, bio, pronouns } = profile ?? {};
+  const avatar_url = member.server_avatar_url;
+  if (![member.nickname, avatar_url, banner_url, bio, pronouns].some(Boolean))
+    return null;
+  return {
+    ...person,
+    avatar_url: avatar_url ?? person.avatar_url,
+    banner_url: banner_url ?? person.banner_url,
+    bio: bio ?? person.bio,
+    pronouns: pronouns ?? person.pronouns,
+  };
 }

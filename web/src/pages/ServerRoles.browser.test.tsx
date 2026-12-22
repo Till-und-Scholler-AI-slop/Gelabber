@@ -644,6 +644,88 @@ it("leaves a role without a colour and its dot (GEL-323)", async () => {
   );
 });
 
+it("draws a role in a gradient of two colours and back (GEL-82)", async () => {
+  await renderEditor(SERVER, "r-reg");
+  await page.getByRole("radio", { name: "Verlauf" }).click();
+  const second = page.getByRole("radiogroup", { name: "Zweite Farbe" });
+  // It starts at the palette's colour after the first, blue.
+  await expect
+    .element(second.getByRole("radio", { name: "Grün" }))
+    .toBeChecked();
+  // The first colour is not offered again.
+  await expect
+    .element(second.getByRole("radio", { name: "Blau" }))
+    .not.toBeInTheDocument();
+  await second.getByRole("radio", { name: "Violett" }).click();
+  await expect
+    .element(second.getByRole("radio", { name: "Violett" }))
+    .toBeChecked();
+  // The first colour taking the second's place ends the gradient.
+  const first = page.getByRole("radiogroup", { name: "Farbe", exact: true });
+  await first.getByRole("radio", { name: "Violett" }).click();
+  await expect
+    .element(page.getByRole("radio", { name: "Einfarbig" }))
+    .toBeChecked();
+  await expect
+    .poll(() => patches)
+    .toEqual([
+      ["r-reg", { color2: "green" }],
+      ["r-reg", { color2: "violet" }],
+      ["r-reg", { color: "violet", color2: "" }],
+    ]);
+  // A role without a colour has no gradient to offer.
+  await first.getByRole("radio", { name: "Keine Farbe" }).click();
+  await expect
+    .element(page.getByRole("radio", { name: "Verlauf" }))
+    .not.toBeInTheDocument();
+});
+
+it("clears the gradient with the colour, and undoes both (GEL-82)", async () => {
+  await renderEditor(
+    {
+      ...SERVER,
+      roles: SERVER.roles.map((r) =>
+        r.id === "r-reg" ? { ...r, color2: "teal" as const } : r,
+      ),
+    },
+    "r-reg",
+  );
+  await page.getByRole("radio", { name: "Keine Farbe" }).click();
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await expect
+    .element(page.getByRole("radio", { name: "Verlauf" }))
+    .toBeChecked();
+  await expect
+    .poll(() => patches)
+    .toEqual([
+      ["r-reg", { color: "none", color2: "" }],
+      ["r-reg", { color: "blue", color2: "teal" }],
+    ]);
+});
+
+it("gives a role a standard emoji as its icon and takes it away (GEL-82)", async () => {
+  await renderEditor(SERVER, "r-reg");
+  await page.getByRole("button", { name: "Symbol wählen" }).click();
+  const picker = page.getByRole("dialog", { name: "Rollensymbol" });
+  await picker
+    .getByRole("button", { name: "grinsendes Gesicht", exact: true })
+    .click();
+  await expect.element(picker).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("img", { name: "Stammgäste" }).first())
+    .toHaveTextContent("😀");
+  await page.getByRole("button", { name: "Symbol entfernen" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Symbol entfernen" }))
+    .not.toBeInTheDocument();
+  await expect
+    .poll(() => patches)
+    .toEqual([
+      ["r-reg", { icon: "😀" }],
+      ["r-reg", { icon: "" }],
+    ]);
+});
+
 it("filters ten roles by name, with no moving meanwhile (GEL-323)", async () => {
   const more = ["Spieler", "Gästebuch", "DJs", "Bots", "Presse", "Alumni"];
   await renderEditor(

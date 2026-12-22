@@ -19,7 +19,12 @@ function AccountLabel({ account }: { account: Account }) {
   const t = useT(shell);
   return (
     <>
-      <Avatar name={account.name} url={account.avatar_url} decorative />
+      <Avatar
+        id={account.id}
+        name={account.name}
+        url={account.avatar_url}
+        decorative
+      />
       <span className="shell-menu-label">
         {account.name}
         <small>@{account.username}</small>

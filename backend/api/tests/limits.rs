@@ -236,6 +236,37 @@ async fn avatar_uploads_count_against_the_upload_rate(pool: PgPool) {
     assert!(wait > 60 && wait <= 3600, "{body}");
 }
 
+/// A member's picture and banner in a server (GEL-94) share the window of
+/// the account's.
+#[sqlx::test]
+async fn server_profile_uploads_count_against_the_upload_rate(pool: PgPool) {
+    let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "2")]));
+    client.bootstrap().await;
+    let res = client
+        .register("ada@example.com", "test-pass-123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let server = create_server(&mut client).await;
+    let id = server["id"].as_str().unwrap();
+
+    let png = gelabber_api::image_size::fixtures::png(64, 64);
+    for (field, expected) in [
+        ("avatar", StatusCode::OK),
+        ("banner", StatusCode::OK),
+        ("avatar", StatusCode::TOO_MANY_REQUESTS),
+        ("banner", StatusCode::TOO_MANY_REQUESTS),
+    ] {
+        let path = format!("/api/servers/{id}/members/me/{field}");
+        let (status, body) = client
+            .send_bytes(Method::PUT, &path, "image/png", png.clone())
+            .await;
+        assert_eq!(status, expected, "{field}: {body}");
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(body["scope"], "uploads", "{body}");
+        }
+    }
+}
+
 #[sqlx::test]
 async fn attachment_uploads_name_the_upload_limit(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "1")]));

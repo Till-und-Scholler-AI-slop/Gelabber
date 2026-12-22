@@ -1032,6 +1032,76 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     }
 }
 
+/// GEL-91, GEL-94: a server's push shows the author as the server's members
+/// see them, by their nickname and picture there, the name also in what
+/// replaces it after a delete. A DM keeps the account's, and the private name the recipient gave
+/// the author (GEL-313) never goes into a push.
+#[sqlx::test]
+async fn a_server_push_shows_the_author_as_they_are_there(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let ada = a.user_id().to_owned();
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}/members/me"),
+            Some(json!({ "nickname": "Adi" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let png = gelabber_api::image_size::fixtures::png(64, 64);
+    let mut pictures = Vec::new();
+    for path in [
+        "/api/me/avatar".to_owned(),
+        format!("/api/servers/{server}/members/me/avatar"),
+    ] {
+        let (status, body) = a
+            .send_bytes(Method::PUT, &path, "image/png", png.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        pictures.push(body["avatar_url"].clone());
+    }
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/users/{ada}/nickname"),
+            Some(json!({ "nickname": "Schwesterherz" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+
+    let message = post(&mut a, &channel, &format!("<@{bob}> schau mal")).await;
+    let id = message["id"].as_str().unwrap();
+    let declared = browser.message(&next(&mut hits).await)["notification"].clone();
+    assert_eq!(declared["title"], "Adi hat dich erwähnt");
+    assert_eq!(declared["data"]["many_body"], "Adi: @Bob schau mal");
+    assert_eq!(declared["data"]["icon"], pictures[1]);
+    receipts_are(&pool, id, 1).await;
+    let r = a
+        .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Adi hat dich erwähnt");
+
+    post(&mut a, &dm, "hallo").await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ada");
+    assert_eq!(payload["icon"], pictures[0]);
+}
+
 #[sqlx::test]
 async fn a_gone_subscription_is_removed_and_a_logout_ends_pushes(pool: PgPool) {
     let World {
@@ -4016,33 +4086,23 @@ async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: Pg
     ] {
         subscribe(client, &Browser::new(&service, path)).await;
     }
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let users = json!({ "user_ids": [b.user_id(), c.user_id()] });
-    let created = a
-        .send_with(Method::POST, "/api/dms/groups", Some(users), knows)
-        .await;
+    let created = a.send(Method::POST, "/api/dms/groups", Some(users)).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let group = created.body["id"].as_str().unwrap().to_owned();
     let renamed = a
-        .send_with(
+        .send(
             Method::PATCH,
             &format!("/api/dms/{group}"),
             Some(json!({ "name": "Kino" })),
-            knows,
         )
         .await;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
     let added = a
-        .send_with(
+        .send(
             Method::POST,
             &format!("/api/dms/{group}/members"),
             Some(json!({ "user_ids": [d.user_id()] })),
-            knows,
         )
         .await;
     assert_eq!(added.status, StatusCode::OK, "{}", added.body);

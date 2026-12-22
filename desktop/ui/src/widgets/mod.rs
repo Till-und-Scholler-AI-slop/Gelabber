@@ -3,8 +3,10 @@
 //! avatars, badges, tooltips, modal, popover, switch, checkbox, separators.
 
 pub mod avatar;
+pub mod avatar_frame;
 pub mod badge;
 pub mod button;
+pub mod crop;
 pub mod external;
 pub mod field;
 #[cfg(test)]
@@ -22,6 +24,7 @@ pub mod tooltip;
 pub mod typing;
 
 pub use avatar::{Avatar, AvatarSize, Presence};
+pub use avatar_frame::{AvatarFrame, framed};
 pub use badge::{Badge, BadgeTone, count_badge, mention_badge};
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
 pub use field::{FieldOutput, TextField};

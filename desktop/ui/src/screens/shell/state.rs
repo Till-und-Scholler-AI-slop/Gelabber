@@ -154,6 +154,8 @@ pub enum Dialog {
     },
     /// The status of a voice channel's call (GEL-162).
     CallStatus(super::call_status::Edit),
+    /// The account's nickname in one server (GEL-91).
+    ServerProfile(Box<super::server_profile::Edit>),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
@@ -170,7 +172,7 @@ pub struct NewMessage {
     /// Who to write to (GEL-85), until everyone is known: the DM opens
     /// when exactly one person has that name.
     pub to: Option<String>,
-    /// Whom the user picked (GEL-311), from a server that knows groups.
+    /// Whom the user picked (GEL-311).
     pub pick: super::groups::Pick,
     /// The name of the group to create.
     pub name: String,

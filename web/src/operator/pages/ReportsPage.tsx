@@ -6,34 +6,35 @@
 // (GEL-131), as the message may be edited or gone by now.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Avatar } from "../../components/Avatar.tsx";
 import { CloseIcon } from "../../components/Icons.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
-import { notifyError } from "../../components/toasts.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
-import { Switch } from "../../components/ui/Switch.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
-import * as remote from "../api.ts";
+import { PreferenceSwitch } from "../PreferenceSwitch.tsx";
 import {
   conversationPath,
   formatLanguage,
   reportedServerPath,
 } from "../format.ts";
 import { usePaging } from "../paging.ts";
+import { statusLine } from "../../profile/status.ts";
 import { AppLink, Pager, RowMenuButton, ServerName } from "../parts.tsx";
-import {
-  useOperatorAction,
-  useOperatorOverview,
-  useOperatorReports,
-} from "../queries.ts";
+import { useOperatorOverview, useOperatorReports } from "../queries.ts";
 import {
   dismissRequest,
   reportMenuEntries,
@@ -210,27 +211,12 @@ function ServerFilter({
  */
 function ReportMailSwitch() {
   const t = useT(operator);
-  const overview = useOperatorOverview().data;
-  const update = useOperatorAction(remote.updatePreferences);
-  if (!overview?.mail) return null;
-  const checked = update.isPending
-    ? update.variables.report_mail
-    : overview.report_mail;
+  if (!useOperatorOverview().data?.mail) return null;
   return (
-    <Switch
-      className="operator-report-mail"
+    <PreferenceSwitch
+      preference="report_mail"
       label={t("reports.mail.label")}
       description={t("reports.mail.description")}
-      checked={checked}
-      disabled={update.isPending}
-      onChange={(event) =>
-        update.mutate(
-          { report_mail: event.target.checked },
-          {
-            onError: (error) => notifyError(error, t("reports.mail.failed")),
-          },
-        )
-      }
     />
   );
 }
@@ -341,7 +327,11 @@ function ReportTarget({ report }: { report: Report }) {
       const { author, server, channel } = report.snapshot;
       return (
         <>
-          <Person name={author.name} avatarUrl={author.avatar_url} />
+          <Person
+            id={author.id}
+            name={author.name}
+            avatarUrl={author.avatar_url}
+          />
           <span className="operator-report-place operator-muted">
             {server
               ? t("reports.place.channel", {
@@ -357,6 +347,7 @@ function ReportTarget({ report }: { report: Report }) {
       return (
         <>
           <Person
+            id={report.snapshot.id}
             name={report.snapshot.name}
             avatarUrl={report.snapshot.avatar_url}
           />
@@ -369,15 +360,17 @@ function ReportTarget({ report }: { report: Report }) {
 }
 
 function Person({
+  id,
   name,
   avatarUrl,
 }: {
+  id: string;
   name: string;
   avatarUrl: string | null;
 }) {
   return (
     <span className="operator-person">
-      <Avatar name={name} url={avatarUrl} decorative />
+      <Avatar id={id} name={name} url={avatarUrl} decorative />
       <span className="operator-server-name">{name}</span>
     </span>
   );
@@ -498,7 +491,7 @@ export function AccountSnapshot({
   const t = useT(operator);
   const rows = [
     ["reports.accountSnapshot.pronouns", snapshot.pronouns],
-    ["reports.accountSnapshot.status", snapshot.status_text],
+    ["reports.accountSnapshot.status", statusLine(snapshot)],
   ] as const;
   return (
     <div className="operator-snapshot">
@@ -519,7 +512,62 @@ export function AccountSnapshot({
           </dd>
         </div>
       </dl>
+      {snapshot.server_profile ? (
+        <ServerProfileSnapshot
+          id={snapshot.id}
+          name={snapshot.name}
+          profile={snapshot.server_profile}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** What the person showed in the server they were reported from, by the
+ * fields they had set there (GEL-94). */
+function ServerProfileSnapshot({
+  id,
+  name,
+  profile,
+}: {
+  id: string;
+  name: string;
+  profile: NonNullable<AccountReportSnapshot["server_profile"]>;
+}) {
+  const t = useT(operator);
+  const { nickname, avatar_url, banner_url, bio, pronouns } = profile;
+  const rows: [string, ReactNode][] = [];
+  if (nickname) rows.push([t("reports.serverProfile.nickname"), nickname]);
+  if (avatar_url)
+    rows.push([
+      t("reports.serverProfile.avatar"),
+      <Avatar key="avatar" id={id} name={name} url={avatar_url} size="lg" />,
+    ]);
+  if (banner_url)
+    rows.push([
+      t("reports.serverProfile.banner"),
+      t("reports.serverProfile.set"),
+    ]);
+  if (pronouns) rows.push([t("reports.accountSnapshot.pronouns"), pronouns]);
+  if (bio)
+    rows.push([
+      t("reports.accountSnapshot.bio"),
+      <Details key="bio" text={bio} />,
+    ]);
+  return (
+    <>
+      <p className="operator-snapshot-title">
+        {t("reports.serverProfile.title", { server: profile.server.name })}
+      </p>
+      <dl>
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 
@@ -623,8 +671,8 @@ function SnapshotToggle({
 }
 
 /**
- * The listing as the reporter saw it: name, description, language and join
- * mode, headed by when that was, so it does not read as the current one.
+ * The listing as the reporter saw it: name, description, language, join
+ * mode and server tag, headed by when that was, so it does not read as the current one.
  */
 export function ListingSnapshot({
   id,
@@ -660,6 +708,14 @@ export function ListingSnapshot({
           <dt>{t("reports.snapshot.joinMode")}</dt>
           <dd>{t(`reports.snapshot.join.${snapshot.join_mode}`)}</dd>
         </div>
+        {snapshot.tag ? (
+          <div>
+            <dt>{t("reports.snapshot.tag")}</dt>
+            <dd>
+              {[snapshot.tag_emoji, snapshot.tag].filter(Boolean).join(" ")}
+            </dd>
+          </div>
+        ) : null}
       </dl>
     </div>
   );

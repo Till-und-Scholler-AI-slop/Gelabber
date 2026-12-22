@@ -297,7 +297,10 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
         .send(
             Method::PATCH,
             "/api/me",
-            Some(json!({ "bio": "Kauft Konten", "pronouns": "er", "status_text": "online" })),
+            Some(json!({
+                "bio": "Kauft Konten", "pronouns": "er", "status_text": "online",
+                "status_emoji": "💰",
+            })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -310,6 +313,7 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
     let expected = json!({
         "id": tom.user_id(), "name": "Tom", "avatar_url": null,
         "bio": "Kauft Konten", "pronouns": "er", "status_text": "online",
+        "status_emoji": "💰",
     });
     assert_eq!(snapshot(&pool, &report_id).await, expected);
     let res = report(&mut ben, &path, json!({ "reason": "spam" })).await;
@@ -363,6 +367,49 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(audit, (None, Some(Uuid::parse_str(tom.user_id()).unwrap())));
+}
+
+/// GEL-94: a report from a server's card also keeps what the person showed
+/// there, as the reporter read it.
+#[sqlx::test]
+async fn a_report_from_a_server_keeps_the_server_profile(pool: PgPool) {
+    let state = operator_state(pool.clone());
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut ben = registered(&state, "ben@example.test", "Ben").await;
+    let mut kai = registered(&state, "kai@example.test", "Kai").await;
+    let abend = server_of(&mut tom, "Abend").await;
+    let still = server_of(&mut tom, "Still").await;
+    for client in [&mut ben, &mut kai] {
+        join(client, &abend.code).await;
+        join(client, &still.code).await;
+    }
+    let own = format!("/api/servers/{}/members/me", abend.id);
+    let res = tom
+        .send(
+            Method::PATCH,
+            &own,
+            Some(json!({ "nickname": "Dealer", "bio": "Kauft Konten" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let shown = res.body;
+    let path = format!("/api/users/{}/reports", tom.user_id());
+
+    let body = json!({ "reason": "spam", "server_id": abend.id });
+    let res = report(&mut ben, &path, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let kept = snapshot(&pool, res.body["id"].as_str().unwrap()).await;
+    let mut expected = shown;
+    expected["server"] = json!({ "id": abend.id, "name": "Abend" });
+    assert_eq!(kept["server_profile"], expected);
+    assert_eq!(kept["bio"], Value::Null);
+
+    // Nothing set in the server the report comes from: nothing to keep.
+    let body = json!({ "reason": "spam", "server_id": still.id });
+    let res = report(&mut kai, &path, body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let kept = snapshot(&pool, res.body["id"].as_str().unwrap()).await;
+    assert!(kept.get("server_profile").is_none(), "{kept}");
 }
 
 #[sqlx::test]

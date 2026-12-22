@@ -119,6 +119,8 @@ struct Toast {
     label: String,
     author: String,
     avatar: Option<String>,
+    /// Whose picture it has: its initials sit on their tint.
+    person: Option<Uuid>,
     mentioned: bool,
     preview: String,
     source: Source,
@@ -212,6 +214,9 @@ struct AtMessage {
 struct LiveToast {
     user: Uuid,
     voice: String,
+    /// The account's name: the picture's initials keep it under a
+    /// nickname (GEL-91).
+    account: String,
 }
 
 /// A friend or message request, or the acceptance of the account's own
@@ -233,6 +238,7 @@ struct Incoming {
     label: String,
     author: String,
     avatar: Option<String>,
+    person: Option<Uuid>,
     mentioned: bool,
     preview: String,
     source: Source,
@@ -252,6 +258,7 @@ impl MessageToasts {
                 label: "Direktnachricht".into(),
                 author: "Jonas".into(),
                 avatar: None,
+                person: None,
                 mentioned: false,
                 preview: "Hast du kurz Zeit?".into(),
                 source: Source::Message("Jonas".into()),
@@ -307,6 +314,7 @@ impl MessageToasts {
                      ring,
                      server_name,
                      channel_name,
+                     avatar_url,
                  }| {
                     if let Some(card) = old.iter().find(|t| t.key() == ring.id) {
                         return card.clone();
@@ -324,7 +332,8 @@ impl MessageToasts {
                         label: server_name,
                         preview: voice::ring_notice(name, &channel_name),
                         author: name.to_owned(),
-                        avatar: ring.from.avatar_url.clone(),
+                        avatar: avatar_url,
+                        person: Some(ring.from.id),
                         mentioned: false,
                         source: Source::Ring(ring.id),
                     };
@@ -346,6 +355,7 @@ impl MessageToasts {
             label: input.label,
             author: input.author,
             avatar: input.avatar,
+            person: input.person,
             mentioned: input.mentioned,
             preview: input.preview,
             source: input.source,
@@ -452,6 +462,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                             },
                             author: incoming.author,
                             avatar: incoming.avatar,
+                            person: incoming.person,
                             text: incoming.preview,
                             mentioned: incoming.mentioned,
                         },
@@ -542,7 +553,8 @@ fn reaction_toast(
         voice_chat,
         label,
         author,
-        avatar: notice.from.avatar_url.clone(),
+        avatar: picture_of(app, notice.channel, &notice.from),
+        person: Some(notice.from.id),
         mentioned: false,
         preview: notice.excerpt.clone(),
         source: Source::AtMessage(AtMessage {
@@ -576,7 +588,8 @@ fn reminder_toast(
         voice_chat: notice.voice_chat,
         label,
         author,
-        avatar: notice.from.avatar_url.clone(),
+        avatar: picture_of(app, notice.channel, &notice.from),
+        person: Some(notice.from.id),
         mentioned: false,
         preview,
         source: Source::AtMessage(AtMessage {
@@ -585,6 +598,14 @@ fn reminder_toast(
             name: notice.from.shown_name().to_owned(),
             reminder: true,
         }),
+    })
+}
+
+/// The picture `author` has where the notice is from (GEL-94).
+fn picture_of(app: &AppCtx, channel: Uuid, author: &gelabber_client::Author) -> Option<String> {
+    app.client.with_state(|s| {
+        let shown = s.shown_author(channel, author);
+        shown.avatar_url.map(str::to_owned)
     })
 }
 
@@ -636,6 +657,7 @@ fn request_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
                 label: rules::request_label(arrival.kind).to_owned(),
                 author: arrival.user.name.clone(),
                 avatar: arrival.user.avatar_url.clone(),
+                person: Some(arrival.user.id),
                 mentioned: false,
                 preview: rules::request_text(arrival.event, arrival.kind, &arrival.user.name),
                 source: Source::Request(RequestToast {
@@ -676,6 +698,7 @@ fn operator_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
                 label: gelabber_i18n::dms::operator_toast_label().to_owned(),
                 author: author.clone(),
                 avatar: None,
+                person: None,
                 mentioned: false,
                 preview: preview_text(
                     &crate::screens::chat::markdown::plain_text(&arrival.message.content),
@@ -778,7 +801,8 @@ fn live_toasts(
             let detail = s.detail(start.server)?;
             let voice = detail.channels.iter().find(|c| c.id == start.channel)?;
             let member = detail.members.iter().find(|m| m.user_id == start.user);
-            let author = member.map_or_else(|| shell::someone().to_owned(), |m| m.name.clone());
+            let shown = member.map(|m| s.shown_member(m));
+            let author = shown.map_or(shell::someone(), |p| p.name).to_owned();
             Some(Incoming {
                 channel: start.channel,
                 server: start.server,
@@ -787,11 +811,13 @@ fn live_toasts(
                 label: detail.server.name.clone(),
                 preview: crate::platform::notify::rules::live_text(&author, &voice.name),
                 author,
-                avatar: member.and_then(|m| m.avatar_url.clone()),
+                avatar: shown.and_then(|p| p.avatar_url).map(str::to_owned),
+                person: Some(start.user),
                 mentioned: false,
                 source: Source::Live(LiveToast {
                     user: start.user,
                     voice: voice.name.clone(),
+                    account: member.map_or_else(|| shell::someone().to_owned(), |m| m.name.clone()),
                 }),
             })
         });
@@ -886,17 +912,22 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             &message.attachments,
             message.gif.is_some(),
         );
+        // As the viewer sees them there (GEL-313, GEL-91).
+        let author = s.shown(
+            dm.is_none().then_some(server),
+            message.author.id,
+            &message.author.name,
+            message.author.avatar_url.as_deref(),
+        );
         Some(Incoming {
             channel,
             server,
             dm: dm.is_some(),
             voice_chat,
             label,
-            // The viewer's nickname for them (GEL-313).
-            author: s
-                .display_name(message.author.id, &message.author.name)
-                .to_owned(),
-            avatar: message.author.avatar_url.clone(),
+            author: author.name.to_owned(),
+            avatar: author.avatar_url.map(str::to_owned),
+            person: Some(message.author.id),
             mentioned,
             preview,
             source: Source::Message(message.author.name.clone()),
@@ -1113,13 +1144,16 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 } else {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
-                        Source::Message(account) => account,
+                        Source::Message(account) | Source::Live(LiveToast { account, .. }) => {
+                            account
+                        }
                         _ => &toast.author,
                     };
                     common::avatar(
                         ui,
                         app.images,
                         avatar,
+                        toast.person,
                         name,
                         toast.avatar.as_deref(),
                         12.0,
@@ -1364,6 +1398,7 @@ mod tests {
             label: "#allgemein".into(),
             author: "Jonas".into(),
             avatar: None,
+            person: None,
             mentioned: false,
             preview: "Hallo".into(),
             source: Source::Message("Jonas".into()),
@@ -1781,11 +1816,13 @@ mod tests {
                     label: "Wohnzimmer".into(),
                     author: "Jonas".into(),
                     avatar: None,
+                    person: Some(JONAS),
                     mentioned: false,
                     preview: "Jonas ist live in Sofa.".into(),
                     source: Source::Live(LiveToast {
                         user: JONAS,
                         voice: "Sofa".into(),
+                        account: "Jonas".into(),
                     }),
                 },
                 0.0,

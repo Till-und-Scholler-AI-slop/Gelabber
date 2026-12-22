@@ -41,6 +41,9 @@ import { OpenProfile } from "../components/messagePaneContext.ts";
 import { MessageRow } from "../components/MessageRow.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
 import type { Message } from "../messages/types.ts";
+import type { MentionMember } from "../messages/mentions.ts";
+import type { Member } from "../servers/types.ts";
+import { InServer } from "./InServer.tsx";
 import { useNicknamesBridge } from "./nicknames.ts";
 import { PanePersonPlace, type PanePlace } from "./panePlace.ts";
 import "../components/chat.css";
@@ -105,10 +108,12 @@ function Nicknames() {
 function Pane({
   place = { surface: "server-channel", server: null, mentionIn: null },
   openProfile = () => {},
+  mentionable = [{ id: BEA, name: "Bea" }],
   children,
 }: {
   place?: PanePlace;
   openProfile?: (id: string) => void;
+  mentionable?: MentionMember[];
   children: ReactNode;
 }) {
   return (
@@ -121,7 +126,7 @@ function Pane({
             { id: BEA, name: "Bea" },
             { id: CLEO, name: "Cleo" },
           ],
-          mentionable: [{ id: BEA, name: "Bea" }],
+          mentionable,
           roles: [],
           channels: [],
           me: "u1",
@@ -231,6 +236,95 @@ describe("a person in a message", () => {
     await userEvent.click(author, { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: "Erwähnen" }));
     await expect.element(screen.getByRole("combobox")).toHaveValue("@Bea ");
+  });
+});
+
+describe("a person in a server (GEL-91)", () => {
+  const nicknames = (...pairs: [string, string][]) =>
+    pairs.map(([user_id, nickname]) => ({ user_id, nickname })) as Member[];
+  // A channel of its own: a draft another test left stays with its channel.
+  const composer = (
+    <Composer
+      handle={null}
+      channelId="c2"
+      channelName="allgemein"
+      canSend
+      canSendFiles
+      mention="#"
+      author={{ id: "u1", name: "Ada", avatar_url: null }}
+      attempts={[]}
+      onSent={() => {}}
+      onShowAttempt={() => {}}
+    />
+  );
+
+  it("shows people by their nickname there, the viewer's own for them first", async () => {
+    const screen = await render(
+      <Pane>
+        <InServer
+          server={{
+            members: nicknames([BEA, "Beatrix"], [CLEO, "Patty"]),
+          }}
+        >
+          {row}
+        </InServer>
+      </Pane>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Bienchen" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "@Patty" }))
+      .toBeVisible();
+  });
+
+  it("shows the author by their picture for the server there, by the account's elsewhere (GEL-94)", async () => {
+    const id = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+    const picture = `/api/server-avatars/${id}/${BEA}/${id}`;
+    const [member] = nicknames([BEA, "Beatrix"]);
+    const screen = await render(
+      <Pane>
+        <InServer
+          server={{ members: [{ ...member!, server_avatar_url: picture }] }}
+        >
+          {row}
+        </InServer>
+      </Pane>,
+    );
+    const shown = () =>
+      screen.container.querySelector(".gel-avatar img")?.getAttribute("src");
+    // Its first load fails here and leaves the initials: read it at once.
+    expect(shown()).toBe(picture);
+    await screen.rerender(<Pane>{row}</Pane>);
+    expect(shown()).toBeUndefined();
+  });
+
+  it("finds someone by their nickname there and by their username, and mentions the account", async () => {
+    const screen = await render(
+      <Pane
+        place={{ surface: "server-channel", server: null, mentionIn: "c2" }}
+        mentionable={[{ id: CLEO, name: "Cleo", username: "cleo.k" }]}
+      >
+        <InServer server={{ members: nicknames([CLEO, "Patty"]) }}>
+          {composer}
+        </InServer>
+      </Pane>,
+    );
+    const field = screen.getByRole("combobox");
+    await userEvent.click(field);
+    await userEvent.keyboard("@pat");
+    // The suggestion shows the nickname beside the account's name.
+    await expect
+      .element(page.getByText("Patty", { exact: true }))
+      .toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("@Cleo ");
+    await userEvent.keyboard("@cleo.k");
+    await expect
+      .element(page.getByText("Patty", { exact: true }))
+      .toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("@Cleo @Cleo ");
   });
 });
 

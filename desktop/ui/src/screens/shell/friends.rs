@@ -18,7 +18,9 @@ use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::username;
-use crate::widgets::{Avatar, AvatarSize, Button, TextField, hairline_h, load_error};
+use crate::widgets::{
+    Avatar, AvatarFrame, AvatarSize, Button, TextField, framed, hairline_h, load_error,
+};
 use uuid::Uuid;
 
 /// The page body's width (`.friends-page__body`).
@@ -149,19 +151,19 @@ fn presence_label(status: PresenceStatus) -> Option<&'static str> {
     }
 }
 
-/// The line under a friend's name: `@username · presence · status text`,
-/// then where they are in a call (`place`).
+/// The line under a friend's name: `@username · presence · status`, the
+/// status's emoji in front of its text, then where they are in a call
+/// (`place`).
 fn friend_line(friend: &Friend, place: Option<&str>) -> String {
     let handle = format!("@{}", friend.user.username);
-    let status_text = friend
-        .status_text
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let status = gelabber_client::status_line(
+        friend.status_emoji.as_deref(),
+        friend.status_text.as_deref(),
+    );
     [
         Some(handle.as_str()),
         friend.status.and_then(presence_label),
-        status_text,
+        status.as_deref(),
         place,
     ]
     .into_iter()
@@ -300,8 +302,14 @@ fn empty(ui: &mut Ui, message: &str, width: f32) {
 
 /// Who a [`person_row`] shows.
 pub(crate) struct RowPerson<'a> {
+    pub id: Uuid,
     pub name: &'a str,
+    /// The name's font and colour (GEL-82); plain for a request to write
+    /// and someone blocked.
+    pub style: gelabber_client::PersonStyle,
     pub avatar_url: Option<&'a str>,
+    /// Around the avatar (GEL-335).
+    pub frame: Option<AvatarFrame>,
     /// The line under the name ("@lena · Online").
     pub under: Option<&'a str>,
     /// A third line, under `under`: a request's time and servers (GEL-318).
@@ -331,8 +339,11 @@ fn request_person_row(
 ) -> Option<Hit> {
     let under = format!("@{}", person.username);
     let person = RowPerson {
+        id: person.id,
         name: &person.name,
+        style: person.style.clone(),
         avatar_url: person.avatar_url.as_deref(),
+        frame: None,
         under: Some(&under),
         note: None,
         clickable: false,
@@ -375,12 +386,12 @@ pub(crate) fn person_row(
         }
     }
     let avatar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 18.0), Vec2::splat(36.0));
-    Avatar::new(person.name)
+    let picture = Avatar::new(Some(person.id), person.name)
         .image(person.avatar_url, app.images)
         .size(AvatarSize::Md)
         .presence(presence)
-        .ring(c.bg)
-        .paint(ui, avatar);
+        .ring(c.bg);
+    framed(ui, avatar, person.frame, c.bg, || picture.paint(ui, avatar));
     if person.clickable {
         let at = ui.interact(avatar, row.id.with("avatar"), Sense::click());
         let label = gelabber_i18n::members::profile_title(person.name);
@@ -402,10 +413,10 @@ pub(crate) fn person_row(
         right = at.left() - 8.0;
     }
     let left = avatar.right() + 12.0;
-    let name = line(
+    let styled = gelabber_client::NameStyle::personal(&person.style);
+    let name = crate::name::Name::new(ui, &styled, text::BODY.weight(600.0)).line(
         ui,
         person.name,
-        text::BODY.weight(600.0),
         c.text,
         right - left,
     );
@@ -484,8 +495,11 @@ fn friend_rows(
                 .disabled(removing),
         ];
         let person = RowPerson {
+            id: friend.user.id,
             name: &friend.user.name,
+            style: friend.user.style.clone(),
             avatar_url: friend.user.avatar_url.as_deref(),
+            frame: AvatarFrame::styled(&friend.frame),
             under: Some(&under),
             note: None,
             clickable: true,
@@ -832,8 +846,11 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
     ];
     let (text, meta) = request_lines(app, dm);
     let person = RowPerson {
+        id: dm.peer.id,
         name: dm.peer.shown_name(),
+        style: Default::default(),
         avatar_url: dm.peer.avatar_url.as_deref(),
+        frame: None,
         under: text.as_deref().or(meta.as_deref()),
         note: text.as_ref().and(meta.as_deref()),
         clickable: false,
@@ -854,7 +871,7 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
 
 /// What a request's row says under the name (GEL-318): the start of its
 /// first message, and the time of that message with the servers both are
-/// on. From a v0.27 server neither (remove in v0.29).
+/// on.
 fn request_lines(app: &AppCtx, dm: &DirectMessage) -> (Option<String>, Option<String>) {
     let first = dm.first_message.as_ref();
     let text = first.and_then(|first| {
@@ -1160,6 +1177,74 @@ mod tests {
         click_role(&mut h, Role::Button, "Alle");
         wait_for_label(&mut h, MIA_LINE);
         h.get_by_label(JONAS_LINE);
+    }
+
+    /// GEL-111: a friend's dot shows their presence by its shape: do not
+    /// disturb with its bar, away as a crescent, offline as a ring.
+    #[test]
+    fn a_friends_dot_shows_their_presence() {
+        use crate::app::testkit::drawn_dots;
+        use crate::widgets::Presence;
+        let _config = TempConfig::new("friends-dots");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [
+                    {"user": {"id": JONAS, "name": "Jonas", "username": "jonas",
+                              "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "d"},
+                    {"user": {"id": DM, "name": "Ada", "username": "ada", "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "i"},
+                    {"user": {"id": MIA, "name": "Mia", "username": "mia", "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z"}
+                ],
+                "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_for_label(&mut h, "@jonas · Nicht stören");
+        click_role(&mut h, Role::Button, "Alle");
+        wait_for_label(&mut h, "@mia");
+        wait_until_idle(&mut h);
+        let avatars = ["Profil von Jonas", "Profil von Ada", "Profil von Mia"];
+        let dots = drawn_dots(&mut h, |h| {
+            avatars
+                .iter()
+                .map(|label| h.get_by_role_and_label(Role::Button, label).rect())
+                .collect()
+        });
+        assert_eq!(
+            dots,
+            [
+                Some(Presence::Dnd),
+                Some(Presence::Away),
+                Some(Presence::Offline)
+            ]
+        );
+    }
+
+    /// GEL-111: a friend's status has its emoji in front of its text; an
+    /// emoji alone is a status too.
+    #[test]
+    fn a_friends_status_shows_its_emoji() {
+        let _config = TempConfig::new("friends-emoji");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(serde_json::json!({
+                "friends": [
+                    {"user": {"id": JONAS, "name": "Jonas", "username": "jonas",
+                              "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "o",
+                     "status_text": "Bin im Urlaub", "status_emoji": "🌴"},
+                    {"user": {"id": MIA, "name": "Mia", "username": "mia", "avatar_url": null},
+                     "since": "2026-01-01T00:00:00Z", "status": "i", "status_emoji": "🎧"}
+                ],
+                "incoming": [], "outgoing": []
+            }))),
+            _ => None,
+        });
+        let mut h = launcher(&api, "/d/friends");
+        wait_for_label(&mut h, "@jonas · Online · 🌴 Bin im Urlaub");
+        wait_for_label(&mut h, "@mia · Abwesend · 🎧");
     }
 
     /// GEL-285: the search keeps who matches, says when nobody does, and

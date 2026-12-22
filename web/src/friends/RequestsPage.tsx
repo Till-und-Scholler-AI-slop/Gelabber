@@ -73,8 +73,8 @@ function RequestRow({ request }: { request: MessageRequest }) {
   const first = request.first_message;
   const text = first ? previewLine(request, first, viewer) : "";
   // "über Atelier, Club und 2 weitere": the servers both are on.
-  const servers = (request.shared_servers ?? []).map((server) => server.name);
-  const more = (request.shared_server_count ?? servers.length) - servers.length;
+  const servers = request.shared_servers.map((server) => server.name);
+  const more = request.shared_server_count - servers.length;
   const via =
     servers.length > 0
       ? t("requests.via", {
@@ -87,7 +87,12 @@ function RequestRow({ request }: { request: MessageRequest }) {
       : null;
   return (
     <li className="friend-row request-row">
-      <Avatar name={name} url={request.peer.avatar_url} decorative />
+      <Avatar
+        id={request.peer.id}
+        name={name}
+        url={request.peer.avatar_url}
+        decorative
+      />
       <span className="friend-row__name">
         <span className="request-row__heading">
           <span>{name}</span>

@@ -6,9 +6,13 @@
 // (say.mjs theme), notification settings, the servers' own emoji (say.mjs
 // emoji), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
 // go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
-// fixture account has a data export (say.mjs export). Feedback goes back to the
-// seeded entries and threads: anything a scene added is deleted, and Tom's
-// reply is unread again. The seeded running poll has its time again.
+// fixture account has a data export (say.mjs export), a friend (say.mjs
+// friends), a look of its own for its card (say.mjs profile) or badges by age
+// and as operator (say.mjs badges); every presence mode is automatic again
+// (call.mjs away, dnd).
+// Feedback goes back to the seeded entries and threads: anything a scene
+// added is deleted, and Tom's reply is unread again. The seeded running
+// poll has its time again.
 // Run in web/: node scripts/parity/reset.mjs
 // GELABBER_PARITY_PSQL is the psql command line (default: the gnative-pg
 // container of the local stack).
@@ -46,6 +50,10 @@ delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;
 update users set locale = 'de' where id in (${people}) and locale <> 'de';
+-- The look of a card (say.mjs profile).
+update users set accent_color = null, avatar_decoration = null, profile_effect = null,
+  card_frame = null, card_tinted = false
+where id in (${people});
 delete from channel_read_state where user_id = ${lena} and channel_id not in (${allgemein}, ${polls});
 update channel_read_state r set message_id = m.id, message_at = m.created_at, created_order = m.created_order
 from (select id, created_at, created_order from messages where channel_id = ${allgemein}
@@ -78,6 +86,14 @@ values (sha256(convert_to('parity-lena-firefox', 'UTF8')), ${lena}, now() - inte
 delete from account_devices_seen where user_id in (${lena}, ${kai});
 -- A data export (say.mjs export); the trigger queues its archive key.
 delete from account_exports where user_id in (${people});
+-- Friends (say.mjs friends) and presence modes (call.mjs away, dnd).
+delete from friendships where user_low in (${people}) or user_high in (${people});
+update users set presence_mode = 'auto', presence_mode_until = null
+where id in (${people}) and presence_mode <> 'auto';
+-- Badges (say.mjs badges); Jonas' account is as old as every seeded one.
+delete from operator_preferences where user_id in (${people});
+update users set created_at = (select created_at from users where id = ${jonas})
+where id in (${people}) and created_at < '2021-01-01';
 -- Feedback (seed.mjs): Tom's problem with Lena's one reply, unread; Jonas'
 -- idea; Mira's praise, done. Anything else a scene added goes.
 delete from feedback where not ((user_id = ${tom} and kind = 'problem')

@@ -23,7 +23,8 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   in this language.
 - **Reports:** a report of a message or a person keeps a copy of the
   reported message (author, text, file names, server and channel) or of the
-  person's profile card for the operator. The copy stays after the message
+  person's profile card, with their profile in the server they were reported
+  from, for the operator. The copy stays after the message
   is edited or deleted or the account is deleted. Your privacy text should
   say so.
 - **Scheduled messages:** a message someone schedules is stored on the
@@ -54,11 +55,53 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes
   it when either of the two accounts is deleted.
+- **Earlier profile pictures:** when a person replaces a profile picture
+  they uploaded, the server keeps the old one so they can switch back. It
+  keeps up to 6 earlier pictures; a newer one pushes out the oldest, which
+  is deleted. Only the person sees them. They stay until the person removes
+  them, newer ones push them out, or the account is deleted. Removing the
+  current picture deletes it at once, and a picture given as a link is
+  never kept. The data export contains them.
+- **Name and profile style:** a person can choose a font and a colour for
+  their name, a frame for their picture and their card and an effect, each
+  from a fixed list, and whether their colour tints the card. Others see
+  them with the name, the picture or the profile, for the name also someone
+  the person blocks. They stay until the person changes them or the account
+  is deleted. The data export contains them.
+- **Profiles in a server:** a person can choose a name, a picture, a banner,
+  an "About me" text and pronouns of their own for each server they are a
+  member of. They are visible in that server, in place of the account's.
+  Someone who may not see the person's whole profile sees only the name and
+  the picture. The server stores them until the person changes or removes
+  them, and deletes them when the membership ends (leaving, being removed or
+  banned, deleting the account or the server). A moderator can reset the
+  name; the server's audit log then keeps the old name for 90 days. The data
+  export contains them.
 - **Who may send requests:** a person chooses whether members of shared
   servers may send them message requests and who may send them friend
   requests. The server stores both choices with the account until it is
   deleted. Others are not shown the choice; they only no longer get the
   button to send such a request.
+- **What a profile shows:** a person's profile shows when the account was
+  created. To people who may see the whole profile it also shows which
+  servers and which friends the two of them share, and since when they are
+  friends. These lists never name a server the viewer is not in or someone
+  who is not the viewer's friend. A person can limit this under Settings ›
+  Privacy with "Show my full profile card only to friends": everyone else
+  then sees no shared servers or friends, and no status, pronouns, "About
+  me", banner, accent colour, effect, card frame or server tag. The server
+  stores this choice with the account until it is deleted, and the data
+  export contains it.
+- **Server tags:** the owner of a server in the public directory can give
+  it a short tag. A member can choose to show the tag of one of their servers
+  after their name. **A chosen tag shows others that the person belongs to
+  that server:** everyone who sees the name in messages, in member lists or
+  on the profile sees it, also people who are not in that server. Nobody
+  shows a tag without choosing it. The server stores the choice until the
+  person changes it, their membership ends or the account is deleted, and
+  the data export contains it. While the server is not in the directory, its
+  tag shows nowhere, but the choice stays stored. Your privacy text should
+  say so.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came
@@ -67,6 +110,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   their account together with their messages. It goes when the copy itself
   is deleted, for example with the messages of the person who forwarded it.
   Your privacy text should say so.
+- **Status:** a person can show a short status text, one emoji in front
+  of it, or both, and choose when the status ends. The server stores the
+  text, the emoji and the end with the account. When the end passes, nobody
+  sees the status any more, and the server deletes all three within about
+  15 seconds. They also go when the person changes or clears the status, or
+  deletes the account. The data export contains them.
+- **Operator badge:** someone who runs the instance can show on their profile
+  that they are an operator. It is off at first. The server stores this
+  choice, and the data export contains it.
 - **Activity:** to find idle members of a voice channel, the apps tell the
   server whether the person has used the device or spoken, only as yes or
   no. In the desktop app, and in browsers with system idle detection on,

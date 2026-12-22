@@ -1,8 +1,7 @@
-//! Who may send the account message and friend requests (GEL-320): two
-//! settings the account keeps. A change on any of the account's devices
-//! arrives as the account frame `pv`, which reads them again. A v0.27
-//! server has no `/api/privacy` (404): then the settings stay unknown and
-//! the interface offers none (remove in v0.29).
+//! Who may send the account message and friend requests (GEL-320) and who
+//! sees its whole profile card (GEL-102): settings the account keeps. A
+//! change on any of the account's devices arrives as the account frame `pv`,
+//! which reads them again.
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -32,6 +31,10 @@ pub struct Privacy {
     /// Members of shared servers may send the account message requests.
     pub message_requests: bool,
     pub friend_requests: FriendRequestsFrom,
+    /// Only friends see the whole profile card. `None` from a v0.28 server,
+    /// which shows it to everyone (remove in v0.30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_friends_only: Option<bool>,
 }
 
 /// `PUT /api/privacy`: a field it does not name stays as it is.
@@ -41,6 +44,8 @@ pub struct PrivacyPatch {
     pub message_requests: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub friend_requests: Option<FriendRequestsFrom>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_friends_only: Option<bool>,
 }
 
 impl Privacy {
@@ -48,6 +53,7 @@ impl Privacy {
         Self {
             message_requests: patch.message_requests.unwrap_or(self.message_requests),
             friend_requests: patch.friend_requests.unwrap_or(self.friend_requests),
+            card_friends_only: patch.card_friends_only.or(self.card_friends_only),
         }
     }
 
@@ -63,6 +69,10 @@ impl Privacy {
                 Some(set) if set == self.friend_requests => before.friend_requests,
                 _ => self.friend_requests,
             },
+            card_friends_only: match patch.card_friends_only {
+                Some(set) if Some(set) == self.card_friends_only => before.card_friends_only,
+                _ => self.card_friends_only,
+            },
         }
     }
 }
@@ -71,14 +81,8 @@ impl Privacy {
 pub const SET_PRIVACY: &str = "set_privacy";
 
 impl Http {
-    /// `None` from a server without the settings (404, v0.27; remove in
-    /// v0.29).
-    pub async fn privacy(&self) -> Result<Option<Privacy>, ApiError> {
-        match self.get("/privacy").await {
-            Ok(privacy) => Ok(Some(privacy)),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+    pub async fn privacy(&self) -> Result<Privacy, ApiError> {
+        self.get("/privacy").await
     }
 
     /// Answers the settings as the server keeps them.
@@ -95,7 +99,7 @@ impl Client {
         self.run(
             "load_privacy",
             async move { http.privacy().await },
-            |s, privacy| s.privacy = privacy,
+            |s, privacy| s.privacy = Some(privacy),
         );
     }
 
@@ -140,7 +144,8 @@ mod tests {
             privacy,
             Privacy {
                 message_requests: false,
-                friend_requests: FriendRequestsFrom::Code
+                friend_requests: FriendRequestsFrom::Code,
+                card_friends_only: None,
             }
         );
         let patch = PrivacyPatch {
@@ -158,18 +163,22 @@ mod tests {
         let before = Privacy {
             message_requests: true,
             friend_requests: FriendRequestsFrom::Everyone,
+            card_friends_only: Some(true),
         };
         let patch = PrivacyPatch {
             message_requests: Some(false),
+            card_friends_only: Some(false),
             ..PrivacyPatch::default()
         };
         let shown = before.with(patch);
         assert!(!shown.message_requests);
+        assert_eq!(shown.card_friends_only, Some(false));
         assert_eq!(shown.undo(patch, before), before);
         // A newer value replaced it meanwhile: it stays.
         let newer = Privacy {
             message_requests: true,
             friend_requests: FriendRequestsFrom::Servers,
+            card_friends_only: Some(true),
         };
         assert_eq!(newer.undo(patch, before), newer);
     }

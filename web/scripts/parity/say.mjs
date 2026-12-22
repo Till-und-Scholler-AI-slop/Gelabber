@@ -12,8 +12,12 @@
 //   node scripts/parity/say.mjs oidc-pending   → the token of a first Google sign-in's name step
 //   node scripts/parity/say.mjs oidc-link <user> [nopassword]  (Google connected; reset.mjs undoes it)
 //   node scripts/parity/say.mjs export <user> ready   (a ready data export; reset.mjs undoes it)
+//   node scripts/parity/say.mjs friends <user> <user,…>   (friends since 1.11.2026; reset.mjs undoes it)
+//   node scripts/parity/say.mjs badges <user>   (operator badge, a five-year-old account; reset.mjs undoes it)
 //   node scripts/parity/say.mjs emoji <user> <server-key> <name>   (files/<name>.png becomes
 //                                                  the server's own emoji; reset.mjs undoes it)
+//   node scripts/parity/say.mjs profile <user> <JSON>   (PATCH /me, e.g. a frame and an accent
+//                                                  colour; reset.mjs undoes the card's look)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
 // user key) in the text becomes that user's mention token, and ":party:" (any
 // of Wohnzimmer's own emoji) its emoji token.
@@ -95,8 +99,59 @@ values ('${owner.id}', 'ready', now() - interval '2 days', 1, now() - interval '
   process.exit(0);
 }
 
+// Friendships, written straight into the database with a fixed date: the
+// fixture has none, and asking and accepting would leave notices behind.
+if (command === "friends") {
+  const one = fixture.users[who];
+  const others = (target ?? "").split(",").map((name) => fixture.users[name]);
+  if (!one || others.length === 0 || others.some((other) => !other) || words.length)
+    throw new Error("usage: say.mjs friends <user> <user,…>");
+  const rows = others.map((other) => {
+    const [low, high] = [one.id, other.id].sort();
+    for (const id of [low, high])
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
+    return `('${low}', '${high}', '2026-11-01 12:00:00+00')`;
+  });
+  const psql = (process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  execFileSync(psql[0], psql.slice(1), {
+    input: `insert into friendships (user_low, user_high, created_at) values ${rows.join(", ")}
+on conflict do nothing;`,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  process.exit(0);
+}
+
+// Every badge on the card (GEL-106): the account is over five years old and,
+// for the operator lena, the operator badge is on.
+if (command === "badges") {
+  const owner = fixture.users[who];
+  if (!owner || target !== undefined) throw new Error("usage: say.mjs badges <user>");
+  if (!/^[0-9a-f-]{36}$/.test(owner.id)) throw new Error(`not a uuid: ${owner.id}`);
+  const psql = (process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  execFileSync(psql[0], psql.slice(1), {
+    input: `
+update users set created_at = '2020-03-04 12:00:00+00' where id = '${owner.id}';
+insert into operator_preferences (user_id, profile_badge) values ('${owner.id}', true)
+on conflict (user_id) do update set profile_badge = true;
+`,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  process.exit(0);
+}
+
 const user = fixture.users[who];
-const COMMANDS = ["post", "delete", "revoke-unused", "theme", "unmute", "invite-code", "emoji"];
+const COMMANDS = [
+  "post",
+  "delete",
+  "revoke-unused",
+  "theme",
+  "profile",
+  "unmute",
+  "invite-code",
+  "emoji",
+];
 if (!user || !COMMANDS.includes(command) || !target)
   throw new Error(`usage: say.mjs ${COMMANDS.join("|")} <user> …`);
 
@@ -241,6 +296,8 @@ if (command === "post") {
     doc.active = spec;
   }
   await call("PUT", "/me/themes", doc);
+} else if (command === "profile") {
+  await call("PATCH", "/me", JSON.parse([target, ...words].join(" ")));
 } else if (command === "unmute") {
   // Back to inheriting: no level of its own, not muted.
   const server = fixture.servers[target]?.id;

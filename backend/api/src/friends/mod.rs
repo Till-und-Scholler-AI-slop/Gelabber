@@ -35,7 +35,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::auth::user::{self, User};
+use crate::auth::user::{self, NameStyle, User};
 use crate::auth::validate;
 use crate::blocks::Block;
 use crate::dms;
@@ -73,6 +73,9 @@ pub struct Person {
     pub name: String,
     pub username: String,
     pub avatar_url: Option<String>,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,6 +88,12 @@ pub struct Friend {
     /// The friend's own status text (`PATCH /api/me`); absent when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// The emoji in front of it (GEL-111); `null` when unset.
+    pub status_emoji: Option<String>,
+    /// The frame around their avatar and its colour (GEL-335). A friend
+    /// always reads the whole card.
+    pub avatar_decoration: Option<String>,
+    pub accent_color: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,6 +117,12 @@ struct Row {
     /// Selected for friends only; requests leave it out.
     #[sqlx(default)]
     status_text: Option<String>,
+    #[sqlx(default)]
+    status_emoji: Option<String>,
+    #[sqlx(default)]
+    avatar_decoration: Option<String>,
+    #[sqlx(default)]
+    accent_color: Option<String>,
 }
 
 impl From<&User> for Person {
@@ -117,6 +132,7 @@ impl From<&User> for Person {
             name: user.name.clone(),
             username: user.username.clone(),
             avatar_url: user.avatar_url.clone(),
+            name_style: user.card.name_style.clone(),
         }
     }
 }
@@ -126,13 +142,15 @@ async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<FriendList>, ApiError> {
-    let friends = sqlx::query_as::<_, Row>(
-        "SELECT u.id, u.name, u.username, u.avatar_url, u.status_text, f.created_at AS at \
+    let friends = sqlx::query_as::<_, Row>(concat!(
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, ",
+        crate::status_columns!(),
+        ", u.avatar_decoration, u.accent_color, f.created_at AS at \
          FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
-         ORDER BY lower(u.name), u.id",
-    )
+         ORDER BY lower(u.name), u.id"
+    ))
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
@@ -142,15 +160,17 @@ async fn list(
             .fetch_all(&state.db)
     };
     let incoming = pending(
-        "SELECT u.id, u.name, u.username, u.avatar_url, r.created_at AS at FROM friend_requests r \
-         JOIN users u ON u.id = r.sender_id \
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, \
+                r.created_at AS at \
+         FROM friend_requests r JOIN users u ON u.id = r.sender_id \
          WHERE r.recipient_id = $1 AND r.status = 'pending' AND u.deleted_at IS NULL \
          ORDER BY r.created_at DESC, u.id",
     )
     .await?;
     let outgoing = pending(
-        "SELECT u.id, u.name, u.username, u.avatar_url, r.created_at AS at FROM friend_requests r \
-         JOIN users u ON u.id = r.recipient_id \
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, \
+                r.created_at AS at \
+         FROM friend_requests r JOIN users u ON u.id = r.recipient_id \
          WHERE r.sender_id = $1 AND r.status = 'pending' AND u.deleted_at IS NULL \
          ORDER BY r.created_at DESC, u.id",
     )
@@ -177,6 +197,9 @@ async fn list(
                 user: row.user,
                 since: row.at,
                 status_text: row.status_text,
+                status_emoji: row.status_emoji,
+                avatar_decoration: row.avatar_decoration,
+                accent_color: row.accent_color,
             })
             .collect(),
         incoming: requests(incoming),
@@ -264,7 +287,7 @@ async fn send_request(
             }
             // Someone the sender can see; a stranger is as unknown as a
             // missing id.
-            if !user::card_visible(&state.db, user.id, id).await? {
+            if !user::reachable(&state.db, user.id, id).await? {
                 return Err(ApiError::NotFound);
             }
             (id, None, Via::Profile)
@@ -330,11 +353,12 @@ async fn send_request(
             (ApiError::NotFound, Some(field)) => refused(field, "unknown"),
             (error, _) => error,
         })?;
-    let person: Person =
-        sqlx::query_as("SELECT id, name, username, avatar_url FROM users WHERE id = $1")
-            .bind(target)
-            .fetch_one(&state.db)
-            .await?;
+    let person: Person = sqlx::query_as(
+        "SELECT id, name, username, avatar_url, name_font, name_color FROM users WHERE id = $1",
+    )
+    .bind(target)
+    .fetch_one(&state.db)
+    .await?;
     // The target hears what a push would tell them (GEL-242): a new
     // request, or that their own one was accepted by asking back.
     let news = match outcome {
@@ -344,6 +368,9 @@ async fn send_request(
     };
     let notice = news.map(|(event, _)| RequestNotice::new(event, Person::from(&user), None));
     announce(&state, user.id, target, dm, notice).await;
+    if outcome == Outcome::Friends {
+        crate::profile::publish_friendship(&state, user.id, target).await;
+    }
     if created {
         info!(user_id = %user.id, to = %target, "friend request sent");
     }
@@ -600,6 +627,7 @@ async fn accept(
     info!(user_id = %user.id, with = %sender, "friend request accepted");
     let notice = RequestNotice::new(RequestEvent::Accepted, Person::from(&user), None);
     announce(&state, user.id, sender, dm, Some(notice)).await;
+    crate::profile::publish_friendship(&state, user.id, sender).await;
     crate::push::invite(&state, sender, &user.name, Invite::FriendAccepted);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -680,6 +708,7 @@ async fn remove(
     }
     info!(user_id = %user.id, with = %friend, "friend removed");
     announce(&state, user.id, friend, false, None).await;
+    crate::profile::publish_friendship(&state, user.id, friend).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

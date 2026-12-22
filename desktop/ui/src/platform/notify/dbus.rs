@@ -473,6 +473,7 @@ mod tests {
     use super::*;
     use crate::platform::notify::Backend as _;
     use crate::platform::testing::{Daemon, private_bus};
+    use std::sync::atomic::AtomicU32;
     use zbus::blocking::Connection;
 
     /// `iiibiiay`.
@@ -495,6 +496,10 @@ mod tests {
 
     struct Fake {
         calls: Mutex<mpsc::Sender<Call>>,
+        /// The id the next new notification gets: a service never hands a
+        /// closed one's id to a new one, so a late NotificationClosed for it
+        /// cannot match the new one (GEL-714).
+        next: AtomicU32,
         /// `Inhibited`; `None`: the service has no such property.
         inhibited: Option<bool>,
     }
@@ -540,7 +545,12 @@ mod tests {
                     picture,
                 })
                 .unwrap();
-            7
+            // The specification: a replacement keeps its id.
+            if replaces == 0 {
+                self.next.fetch_add(1, Ordering::Relaxed)
+            } else {
+                replaces
+            }
         }
 
         fn close_notification(&self, id: u32) {
@@ -563,10 +573,10 @@ mod tests {
             .unwrap_or_else(|e| panic!("no answer while waiting for {what}: {e}"));
     }
 
-    /// The user clicks notification 7, after another app's notification 3,
-    /// once the backend has taken the answer to Notify, as a real click
+    /// The user clicks notification `id`, after another app's notification
+    /// 3, once the backend has taken the answer to Notify, as a real click
     /// comes after the notification is shown.
-    fn click(backend: &Backend, service: &Connection) {
+    fn click(backend: &Backend, service: &Connection, id: u32) {
         settled(backend, "the backend to take the answer to Notify");
         let emit = |member: &str, id: u32, text: &str| {
             service
@@ -574,8 +584,8 @@ mod tests {
                 .unwrap();
         };
         emit("ActionInvoked", 3, "default");
-        emit("ActivationToken", 7, "token-1");
-        emit("ActionInvoked", 7, "default");
+        emit("ActivationToken", id, "token-1");
+        emit("ActionInvoked", id, "default");
     }
 
     fn serve(address: &str, calls: mpsc::Sender<Call>) -> Connection {
@@ -595,6 +605,7 @@ mod tests {
                 PATH,
                 Fake {
                     calls: Mutex::new(calls),
+                    next: AtomicU32::new(7),
                     inhibited,
                 },
             )
@@ -652,7 +663,7 @@ mod tests {
             panic!("not a notification");
         };
         assert_eq!(replaces, 7);
-        click(&backend, &service);
+        click(&backend, &service, 7);
         assert_eq!(
             reported.recv().unwrap(),
             Report::Clicked {
@@ -671,7 +682,7 @@ mod tests {
         assert_eq!(replaces, 0);
         backend.close("gelabber:u2:", true);
         backend.close("gelabber:u1:", true);
-        assert_eq!(called.recv().unwrap(), Call::Close(7));
+        assert_eq!(called.recv().unwrap(), Call::Close(8));
         backend.clear();
         // The worker's closes are calls the service has answered once the
         // commands before Settled are done.
@@ -743,13 +754,16 @@ mod tests {
         };
         assert_eq!(replaces, 0);
         backend.close("gelabber:u1:", true);
-        assert_eq!(called.recv().unwrap(), Call::Close(7));
-        closed(7);
+        assert_eq!(called.recv().unwrap(), Call::Close(8));
+        closed(8);
         // A click after it is reported after anything the close would
         // have reported: the listener handles the signals in order.
         backend.show(notice("Anna", "und noch")).unwrap();
-        let _ = called.recv().unwrap();
-        click(&backend, &service);
+        let Call::Notify { replaces, .. } = called.recv().unwrap() else {
+            panic!("not a notification");
+        };
+        assert_eq!(replaces, 0);
+        click(&backend, &service, 9);
         assert_eq!(
             reported.recv().unwrap(),
             Report::Clicked {

@@ -2,17 +2,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
-import type { Account } from "../types.ts";
+import type { Account, OperatorOverview } from "../types.ts";
 
+const fixture = vi.hoisted(() => ({
+  overview: undefined as OperatorOverview | undefined,
+  mutate: vi.fn(),
+}));
 vi.mock("../queries.ts", () => ({
   useOperatorAccounts: () => ({ refetch: vi.fn() }),
-  useOperatorOverview: () => ({ data: undefined }),
+  useOperatorOverview: () => ({ data: fixture.overview }),
+  useOperatorAction: () => ({ isPending: false, mutate: fixture.mutate }),
   useOperatorRefresh: () => vi.fn(),
+}));
+vi.mock("../accountActions.tsx", () => ({
+  accountMenuEntries: () => [],
+  useAccountActions: () => ({}),
 }));
 
 import "../../components/ui/ui.css";
 import "../operator.css";
-import { AccountTable } from "./AccountsPage.tsx";
+import { AccountsPage, AccountTable } from "./AccountsPage.tsx";
 
 const account: Account = {
   id: "tom",
@@ -35,6 +44,30 @@ const account: Account = {
 };
 
 afterEach(() => cleanup());
+
+// GEL-106: nobody shows as an operator without having chosen to.
+it("shows the badge on the operator's profile once they switch it on", async () => {
+  fixture.overview = {
+    registration: "open",
+    mail: false,
+    mail_failing: false,
+    open_reports: 0,
+    open_feedback: 0,
+    report_mail: true,
+    profile_badge: false,
+    warnings: [],
+  };
+  await render(<AccountsPage />);
+  const badge = page.getByRole("switch", {
+    name: /Abzeichen im Profil zeigen/,
+  });
+  await expect.element(badge).not.toBeChecked();
+  await userEvent.click(badge);
+  expect(fixture.mutate).toHaveBeenCalledWith(
+    { profile_badge: true },
+    expect.anything(),
+  );
+});
 
 describe("Konten table", () => {
   // GEL-183: the status column is narrow; the deletion date stays in it

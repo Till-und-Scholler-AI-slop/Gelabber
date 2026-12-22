@@ -85,6 +85,7 @@ use crate::{
     previews::urls::{mask_spoilers, unmarked},
     servers::{
         DefaultLevel,
+        member_profile::Shown,
         permissions::{Permission, Permissions},
     },
     state::AppState,
@@ -800,15 +801,18 @@ async fn deliver(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
+    let shown = shown_person(
+        state,
+        server,
+        author,
+        &message.author.name,
+        message.author.avatar_url.as_deref(),
+    )
+    .await?;
+    let author_name = shown.name;
+    let icon = shown.icon.as_deref();
     let link = navigate(state, &path);
     let link = link.as_str();
-    // An uploaded picture only: a link to another host is left alone, so a
-    // notification never contacts one.
-    let icon = message
-        .author
-        .avatar_url
-        .as_deref()
-        .filter(|url| crate::avatars::parse_url(url).is_some());
     let named = if targets.iter().all(|t| t.hide_content) {
         String::new()
     } else {
@@ -856,7 +860,7 @@ async fn deliver(
                 let locale = target.locale;
                 let shown = Texts::of(
                     locale,
-                    &message.author.name,
+                    &author_name,
                     &place,
                     mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
                     (!target.hide_content).then(|| preview(locale, message, &named)),
@@ -1263,6 +1267,8 @@ pub struct Recalled {
     pub id: Uuid,
     pub channel_id: Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    pub author_id: Uuid,
+    /// The account name; [`send_recall`] names the author as the push did.
     pub author_name: String,
     pub mention_everyone: bool,
     /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
@@ -1280,6 +1286,7 @@ impl From<&Message> for Recalled {
             id: message.id,
             channel_id: message.channel_id,
             created_at: message.created_at,
+            author_id: message.author.id,
             author_name: message.author.name.clone(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
@@ -1357,6 +1364,10 @@ async fn send_recall(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
+    // A recall shows no picture.
+    let author_name = shown_person(state, server, message.author_id, &message.author_name, None)
+        .await?
+        .name;
     let link = navigate(state, &path);
     let link = link.as_str();
     let crowd = match server {
@@ -1382,7 +1393,7 @@ async fn send_recall(
         // Titled as the message's own push was.
         let title = Texts::of(
             locale,
-            &message.author_name,
+            &author_name,
             &place,
             mentions(
                 message.mention_everyone,
@@ -1799,6 +1810,46 @@ enum Place {
         voice: bool,
         server: Option<String>,
     },
+}
+
+/// Someone as a push shows them.
+pub(crate) struct ShownPerson {
+    pub name: String,
+    /// An uploaded picture only: a link to another host is left alone, so a
+    /// notification never contacts one.
+    pub icon: Option<String>,
+}
+
+/// How a push about something in `server` shows `user`: by their nickname
+/// (GEL-91) and picture (GEL-94) there, else by their account's `name` and
+/// `avatar_url`. A private nickname (GEL-313) never goes into a push.
+pub(crate) async fn shown_person(
+    state: &AppState,
+    server: Option<Uuid>,
+    user: Uuid,
+    name: &str,
+    avatar_url: Option<&str>,
+) -> Result<ShownPerson, ApiError> {
+    let shown: Shown = match server {
+        Some(server) => sqlx::query_as(
+            "SELECT nickname, avatar_url AS server_avatar_url FROM server_members
+             WHERE server_id=$1 AND user_id=$2",
+        )
+        .bind(server)
+        .bind(user)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or_default(),
+        None => Shown::default(),
+    };
+    Ok(ShownPerson {
+        name: shown.nickname.unwrap_or_else(|| name.to_owned()),
+        icon: shown.server_avatar_url.or_else(|| {
+            avatar_url
+                .filter(|url| crate::avatars::UploadedAvatar::parse(url).is_some())
+                .map(str::to_owned)
+        }),
+    })
 }
 
 /// Where the message was written, and where a tap leads

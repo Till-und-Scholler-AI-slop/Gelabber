@@ -18,7 +18,8 @@ import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
 import {
-  AuthorColors,
+  AuthorFrames,
+  AuthorStyles,
   BanAuthor,
   FlagsToModerators,
   OpenProfile,
@@ -27,9 +28,11 @@ import {
 import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
+import { avatarFrames } from "../components/profileStyle.ts";
 import { Redirect } from "../components/Redirect.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
+import { InServer } from "../people/InServer.tsx";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { ChannelDialog } from "../components/ServerDialogs.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
@@ -52,6 +55,7 @@ import { useSearchRequest } from "../messages/searchRequest.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { ModeratesHere } from "../messages/spoilers.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
+import { nameStyle } from "../people/nameStyle.ts";
 import { channelTag, chatHash } from "../servers/overview.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
@@ -59,16 +63,12 @@ import { useLastChannel } from "../servers/lastChannel.ts";
 import { usePreview } from "../servers/preview.ts";
 import { can, mayPin } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
-import {
-  membersWhoSee,
-  nameColor,
-  onlyRolesNote,
-  talksIn,
-} from "../servers/roles.ts";
+import { membersWhoSee, onlyRolesNote, talksIn } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 export function ChannelPage() {
   const { serverId, channelId } = useParams({
@@ -148,35 +148,37 @@ export function ChannelPage() {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
-      {channel.kind === "voice" ? (
-        <VoiceChannel
-          key={channel.id}
-          server={server}
-          channel={channel}
-          name={name}
-          pill={pill}
-        />
-      ) : (
-        <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="relative min-h-0 flex-1">
-            <div
-              data-testid="message-pane"
-              className="absolute inset-0 flex min-h-0 flex-col"
-            >
-              <TextChat
-                server={server}
-                channel={channel}
-                title={title}
-                notice={<LiveHint server={server} />}
-                actions={<MemberPanelToggle />}
-              />
+    <InServer server={server}>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {channel.kind === "voice" ? (
+          <VoiceChannel
+            key={channel.id}
+            server={server}
+            channel={channel}
+            name={name}
+            pill={pill}
+          />
+        ) : (
+          <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="relative min-h-0 flex-1">
+              <div
+                data-testid="message-pane"
+                className="absolute inset-0 flex min-h-0 flex-col"
+              >
+                <TextChat
+                  server={server}
+                  channel={channel}
+                  title={title}
+                  notice={<LiveHint server={server} />}
+                  actions={<MemberPanelToggle />}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      )}
-      <MemberPanel server={server} channel={channel} />
-    </div>
+        )}
+        <MemberPanel server={server} channel={channel} />
+      </div>
+    </InServer>
   );
 }
 
@@ -295,7 +297,7 @@ function TextChat({
         id: m.user_id,
         name: m.name,
         username: m.username,
-        avatar_url: m.avatar_url,
+        avatar_url: memberPicture(m),
       })),
     [server.members],
   );
@@ -307,7 +309,7 @@ function TextChat({
         id: m.user_id,
         name: m.name,
         username: m.username,
-        avatar_url: m.avatar_url,
+        avatar_url: memberPicture(m),
       })),
     [server, channel],
   );
@@ -365,100 +367,102 @@ function TextChat({
       }}
     />
   );
-  // Author names take their highest role's colour (GEL-321).
-  const authorColors = useMemo(
-    () =>
-      new Map(
-        server.members.flatMap((m) => {
-          const color = nameColor(m, server);
-          return color ? [[m.user_id, color] as const] : [];
-        }),
-      ),
+  // Author names take their style here (GEL-321, GEL-82).
+  const authorStyles = useMemo(
+    () => new Map(server.members.map((m) => [m.user_id, nameStyle(m, server)])),
     [server],
   );
+  const authorFrames = useMemo(
+    () => avatarFrames(server.members.map((m) => [m.user_id, m])),
+    [server.members],
+  );
   return (
-    <AuthorColors.Provider value={authorColors}>
-      <FlagsToModerators.Provider value={true}>
-        <BanAuthor.Provider
-          value={can(server, "moderate_members") ? setBanning : null}
-        >
-          <ModeratesHere.Provider value={can(server, "manage_messages")}>
-            <ServerEmojiContext.Provider value={server.emoji}>
-              <OpenProfile.Provider value={openProfile}>
-                <PanePersonPlace.Provider value={place}>
-                  <MessagePane
-                    key={channel.id}
-                    title={title}
-                    notice={notice}
-                    actions={actions}
-                    channelId={channel.id}
-                    channelName={channel.name}
-                    path={conversationPath({
-                      serverId: server.id,
-                      channelId: channel.id,
-                    })}
-                    voice={voice}
-                    canSend={canWrite}
-                    readOnlyNote={readOnlyNote}
-                    preview={preview ? { writes } : undefined}
-                    canReact={!preview && !hold && can(server, "add_reactions")}
-                    canSendFiles={
-                      !preview && !hold && can(server, "send_files")
-                    }
-                    canModerate={can(server, "manage_messages")}
-                    canPin={!preview && mayPin(server)}
-                    canMentionEveryone={can(server, "mention_everyone")}
-                    members={members}
-                    mentionable={mentionable}
-                    roles={roles}
-                    channels={channels}
-                    notify={{
-                      scope: "channel",
-                      id: channel.id,
-                      name: voice ? channel.name : `#${channel.name}`,
-                      serverId: server.id,
-                    }}
-                    start={start}
-                    wideSearch={preview ? undefined : wideSearch}
-                    footer={
-                      <TypingBar
-                        channelId={channel.id}
-                        members={server.members}
-                      />
-                    }
-                    onDraftChange={typing.onChange}
-                    onDraftStop={typing.stop}
-                  />
-                </PanePersonPlace.Provider>
-              </OpenProfile.Provider>
-            </ServerEmojiContext.Provider>
-          </ModeratesHere.Provider>
-        </BanAuthor.Provider>
-      </FlagsToModerators.Provider>
-      <ChannelDialog
-        server={server}
-        state={editing ? { mode: "edit", channel } : null}
-        onClose={() => setEditing(false)}
-      />
-      <BanDialog
-        serverId={server.id}
-        target={banning}
-        onClose={() => setBanning(null)}
-      />
-      <MemberProfileDialog
-        server={server}
-        memberId={profile?.id ?? null}
-        onClose={() => setProfile(null)}
-      />
-      {leftServer?.known ? (
-        <UserProfileDialog
-          userId={leftServer.id}
-          known={leftServer.known}
-          open
+    <AuthorStyles.Provider value={authorStyles}>
+      <AuthorFrames.Provider value={authorFrames}>
+        <FlagsToModerators.Provider value={true}>
+          <BanAuthor.Provider
+            value={can(server, "moderate_members") ? setBanning : null}
+          >
+            <ModeratesHere.Provider value={can(server, "manage_messages")}>
+              <ServerEmojiContext.Provider value={server.emoji}>
+                <OpenProfile.Provider value={openProfile}>
+                  <PanePersonPlace.Provider value={place}>
+                    <MessagePane
+                      key={channel.id}
+                      title={title}
+                      notice={notice}
+                      actions={actions}
+                      channelId={channel.id}
+                      channelName={channel.name}
+                      path={conversationPath({
+                        serverId: server.id,
+                        channelId: channel.id,
+                      })}
+                      voice={voice}
+                      canSend={canWrite}
+                      readOnlyNote={readOnlyNote}
+                      preview={preview ? { writes } : undefined}
+                      canReact={
+                        !preview && !hold && can(server, "add_reactions")
+                      }
+                      canSendFiles={
+                        !preview && !hold && can(server, "send_files")
+                      }
+                      canModerate={can(server, "manage_messages")}
+                      canPin={!preview && mayPin(server)}
+                      canMentionEveryone={can(server, "mention_everyone")}
+                      members={members}
+                      mentionable={mentionable}
+                      roles={roles}
+                      channels={channels}
+                      notify={{
+                        scope: "channel",
+                        id: channel.id,
+                        name: voice ? channel.name : `#${channel.name}`,
+                        serverId: server.id,
+                      }}
+                      start={start}
+                      wideSearch={preview ? undefined : wideSearch}
+                      footer={
+                        <TypingBar
+                          channelId={channel.id}
+                          members={server.members}
+                        />
+                      }
+                      onDraftChange={typing.onChange}
+                      onDraftStop={typing.stop}
+                    />
+                  </PanePersonPlace.Provider>
+                </OpenProfile.Provider>
+              </ServerEmojiContext.Provider>
+            </ModeratesHere.Provider>
+          </BanAuthor.Provider>
+        </FlagsToModerators.Provider>
+        <ChannelDialog
+          server={server}
+          state={editing ? { mode: "edit", channel } : null}
+          onClose={() => setEditing(false)}
+        />
+        <BanDialog
+          serverId={server.id}
+          target={banning}
+          onClose={() => setBanning(null)}
+        />
+        <MemberProfileDialog
+          server={server}
+          memberId={profile?.id ?? null}
           onClose={() => setProfile(null)}
         />
-      ) : null}
-    </AuthorColors.Provider>
+        {leftServer?.known ? (
+          <UserProfileDialog
+            userId={leftServer.id}
+            known={leftServer.known}
+            open
+            onClose={() => setProfile(null)}
+          />
+        ) : null}
+      </AuthorFrames.Provider>
+    </AuthorStyles.Provider>
   );
 }
 

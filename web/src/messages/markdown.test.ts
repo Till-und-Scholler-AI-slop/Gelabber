@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseInline,
   parseMessage,
+  parseProfileText,
   plainText,
   maskSpoilers,
   previewLinks,
@@ -10,6 +11,7 @@ import {
   type Inline,
 } from "./markdown.ts";
 import cases from "./markdown.cases.json";
+import profileCases from "./profileText.cases.json";
 import { tree } from "./markdownTree.ts";
 
 const text = (text: string): Inline => ({ type: "text", text });
@@ -613,5 +615,11 @@ describe("edges the parser has to get right", () => {
 
   it("keeps @everyone in plain text", () => {
     expect(plainText("hey @everyone")).toBe("hey @everyone");
+  });
+});
+
+describe("parseProfileText", () => {
+  it.each(profileCases)("$what", ({ source, tree: want }) => {
+    expect(tree(parseProfileText(source))).toBe(want);
   });
 });

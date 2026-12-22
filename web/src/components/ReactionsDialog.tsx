@@ -16,6 +16,7 @@ import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { nextChipIndex } from "./ui/chipKeys.ts";
 import type { Reacting, ShownReaction } from "./useReaction.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 export function ReactionsDialog({
   reaction,
@@ -68,6 +69,7 @@ function Reactors({
   const me = useSession((state) => state.user);
   const { members } = useMentions();
   const openProfile = useContext(OpenProfile);
+  const showPerson = useShownPerson();
   const people = useRef<HTMLDivElement>(null);
   return (
     <div className="lr-reactors">
@@ -133,8 +135,15 @@ function Reactors({
                   <span className="lr-reactors-gone" aria-hidden="true" />
                 ) : (
                   <Avatar
+                    id={userId}
                     name={name}
-                    url={own ? me.avatar_url : (member?.avatar_url ?? null)}
+                    url={
+                      showPerson({
+                        id: userId,
+                        name,
+                        avatar_url: own ? me.avatar_url : member?.avatar_url,
+                      }).avatarUrl
+                    }
                     decorative
                   />
                 )}

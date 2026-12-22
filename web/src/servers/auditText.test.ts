@@ -110,6 +110,23 @@ describe("an audit entry's text", () => {
     });
   });
 
+  it("names a role's second colour and icon, and their removal (GEL-82)", () => {
+    const changed = auditText(
+      entry({
+        action: "role.update",
+        target: { id: "r1", name: "Mods" },
+        changes: {
+          color2: { old: "", new: "violet" },
+          icon: { old: "🛡️", new: "" },
+        },
+      }),
+    );
+    expect(changed.changes).toEqual([
+      "Zweite Farbe: keine → Violett",
+      "Rollensymbol: 🛡️ → keine",
+    ]);
+  });
+
   it("says whose permissions changed on the server: Alle Mitglieder's", () => {
     const changed = auditText(
       entry({
@@ -133,6 +150,18 @@ describe("an audit entry's text", () => {
     expect(auditText(pruned).sentence).toBe(
       "Ada hat Bob wegen Inaktivität entfernt",
     );
+  });
+
+  it("names whose nickname a moderator reset, and the one it was (GEL-91)", () => {
+    const reset = entry({
+      action: "member.nickname_reset",
+      user: bob,
+      changes: { nickname: { old: "Bobby", new: null } },
+    });
+    expect(auditText(reset)).toEqual({
+      sentence: "Ada hat den Spitznamen von Bob zurückgesetzt",
+      changes: ["Spitzname: Bobby → keine"],
+    });
   });
 
   it("names the end of a timeout given and who lifted one", () => {
@@ -354,6 +383,20 @@ describe("an audit entry's text", () => {
         }),
       ).changes,
     ).toEqual(["Beitritt: Offen → Auf Anfrage"]);
+    expect(
+      auditText(
+        entry({
+          action: "server.listing",
+          changes: {
+            tag: { old: null, new: "FILM" },
+            tag_emoji: { old: null, new: "🎬" },
+          },
+        }),
+      ).changes,
+    ).toEqual([
+      "Server-Tag: keine → FILM",
+      "Emoji des Server-Tags: keine → 🎬",
+    ]);
     expect(
       auditText(
         entry({

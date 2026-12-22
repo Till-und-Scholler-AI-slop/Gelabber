@@ -351,9 +351,12 @@ button.dm-peer-button:hover {
   outline-offset: -2px;
 }
 .lr-message-row > .gel-avatar,
-.lr-message-avatar > .gel-avatar {
+.lr-message-avatar .gel-avatar {
   width: 36px;
   height: 36px;
+}
+.lr-message-avatar > .gel-deco {
+  --deco-avatar: 36px;
 }
 .lr-message-row > .gel-avatar,
 .lr-message-avatar {
@@ -3651,10 +3654,10 @@ button.lr-mention--role:focus-visible {
   outline: 2px solid var(--lr-accent);
   outline-offset: 1px;
 }
-.lr-mention--role.is-me .role-name {
+.lr-mention--role.is-me .styled-name__text {
   color: inherit;
 }
-.lr-mention--role.is-me .role-name__dot {
+.lr-mention--role.is-me .styled-name__dot {
   display: inline-block;
 }
 /* A channel linked in a message (GEL-338): its icon and name. */

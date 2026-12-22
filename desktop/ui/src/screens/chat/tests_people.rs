@@ -38,11 +38,10 @@ fn jonas() -> Value {
     json!({"id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null})
 }
 
-/// How Lena stands to Jonas, and the nicknames she gave (`None`: a v0.27
-/// server without them).
+/// How Lena stands to Jonas, and the nicknames she gave.
 struct World {
     friends: bool,
-    nicknames: Option<Value>,
+    nicknames: Value,
 }
 
 /// Wohnzimmer with Jonas as a member and a message of his and one of
@@ -95,7 +94,7 @@ fn api_route(sent: &Sent, world: &World, method: &str, path: &str, body: &str) -
                 json!({"friends": friends, "incoming": [], "outgoing": []}),
             ))
         }
-        ("GET", "/me/nicknames") => world.nicknames.clone().map(Reply::json),
+        ("GET", "/me/nicknames") => Some(Reply::json(world.nicknames.clone())),
         ("DELETE", p) if p == format!("/friends/{JONAS}") => {
             log();
             Some(Reply::status(204, Value::Null))
@@ -130,15 +129,14 @@ fn menu_items(h: &egui_kittest::Harness<'_, Launcher>) -> Vec<String> {
 }
 
 /// A right click on Jonas's name opens his person menu in the contract's
-/// order, without nicknames on a server that keeps none; Lena's own name
-/// offers only her profile.
+/// order; Lena's own name offers only her profile.
 #[test]
 fn a_right_click_on_the_author_opens_the_person_menu() {
     let _config = TempConfig::new("people-menu");
     let sent: Sent = Arc::default();
     let world = World {
         friends: false,
-        nicknames: None,
+        nicknames: json!([]),
     };
     let (_api, mut harness) = opened(&sent, world);
 
@@ -176,7 +174,7 @@ fn a_click_on_the_author_opens_the_profile() {
     let sent: Sent = Arc::default();
     let world = World {
         friends: false,
-        nicknames: Some(json!([])),
+        nicknames: json!([]),
     };
     let (_api, mut harness) = opened(&sent, world);
     assert!(
@@ -200,7 +198,7 @@ fn the_profile_ends_a_friendship_after_asking() {
     let sent: Sent = Arc::default();
     let world = World {
         friends: true,
-        nicknames: Some(json!([])),
+        nicknames: json!([]),
     };
     let (_api, mut harness) = opened(&sent, world);
     harness.get_by_role_and_label(Role::Link, "Jonas").click();
@@ -237,7 +235,7 @@ fn an_open_profile_offers_a_request_once_the_friendship_ends() {
         move |method: &str, path: &str, body: &str| {
             let world = World {
                 friends: friends.load(Ordering::SeqCst),
-                nicknames: Some(json!([])),
+                nicknames: json!([]),
             };
             let reply = api_route(&sent, &world, method, path, body);
             if (method, path) == ("DELETE", &format!("/friends/{JONAS}") as &str) {
@@ -288,7 +286,7 @@ fn a_nickname_names_the_author_and_a_mention_keeps_the_account_name() {
     let sent: Sent = Arc::default();
     let world = World {
         friends: true,
-        nicknames: Some(json!([{"user_id": JONAS, "nickname": "Jojo"}])),
+        nicknames: json!([{"user_id": JONAS, "nickname": "Jojo"}]),
     };
     let (_api, mut harness) = opened(&sent, world);
     wait_for(&mut harness, "the nickname", |h| {
@@ -333,7 +331,7 @@ fn a_nickname_is_set_from_the_person_menu() {
     let sent: Sent = Arc::default();
     let world = World {
         friends: true,
-        nicknames: Some(json!([])),
+        nicknames: json!([]),
     };
     let (_api, mut harness) = opened(&sent, world);
     harness
@@ -385,7 +383,8 @@ fn dm_api(content: &'static str, deleted: bool) -> FakeApi {
                 "avatar_url": null,
                 "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
                 "status_text": null, "accent_color": null, "banner_color": null,
-                "banner_url": null, "avatar_decoration": null
+                "banner_url": null, "avatar_decoration": null,
+                "can_message": false, "can_friend": false
             }))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
             ("GET", "/friends") => Some(Reply::json(
@@ -447,4 +446,40 @@ fn a_mention_of_a_deleted_account_opens_nothing() {
     harness.get_by_label(mention).click();
     harness.run_steps(4);
     assert!(harness.query_by_label_contains("Profil von").is_none());
+}
+
+/// GEL-335: a message's author has the frame of the member list in a
+/// server and of the DM's other person there; who left the server has none.
+#[test]
+fn authors_have_the_frame_of_their_member_row_or_dm() {
+    use crate::widgets::AvatarFrame;
+    let id = |text: &str| text.parse::<Uuid>().expect("an id");
+    let mut s = gelabber_client::State::default();
+    let mut detail = workspace("GET", &format!("/servers/{HOME}"))
+        .expect("the server")
+        .body;
+    detail["members"][0]["avatar_decoration"] = "ring".into();
+    detail["members"][0]["accent_color"] = "#ff5500".into();
+    let detail = serde_json::from_value(detail).expect("a server");
+    s.server_details.insert(id(HOME), detail);
+    let dm = id("00000000-0000-4000-8000-000000000200");
+    s.dms = vec![
+        serde_json::from_value(json!({
+            "id": dm, "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null,
+                     "avatar_decoration": "glow", "accent_color": null},
+        }))
+        .expect("a DM"),
+    ];
+    let in_server = super::author_frames(&s, Some(id(HOME)), id(ALLGEMEIN));
+    assert_eq!(
+        in_server.get(&id(LENA)),
+        AvatarFrame::of(Some("ring"), Some("#ff5500")).as_ref()
+    );
+    assert_eq!(in_server.get(&id(JONAS)), None);
+    let in_dm = super::author_frames(&s, None, dm);
+    assert_eq!(
+        in_dm.get(&id(JONAS)),
+        AvatarFrame::of(Some("glow"), None).as_ref()
+    );
 }

@@ -8,6 +8,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { serverNow } from "../api/client.ts";
+import { filled } from "../api/shapes.ts";
 import {
   scopeGeneration,
   stampHolds,
@@ -19,6 +20,8 @@ import {
   askForVoiceChat,
   useViewedConversation,
 } from "../components/voiceChatState.ts";
+import { shownPerson } from "../people/displayName.ts";
+import { nicknamesOf } from "../people/nicknames.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
@@ -37,7 +40,12 @@ import {
 import { conversationPath, type DmNoticeSituation } from "./notify.ts";
 import { useMessageToasts, type MessageToast } from "./toasts.ts";
 import type { MessageAuthor } from "./types.ts";
-import { channelLabel, channelOf, serverName } from "./useMessageToasts.ts";
+import {
+  channelLabel,
+  channelOf,
+  eventLooks,
+  serverName,
+} from "./useMessageToasts.ts";
 
 export type MessageNotice = {
   message: string;
@@ -51,9 +59,6 @@ export type MessageNotice = {
   /** When it came, on the server clock. */
   at: string;
 };
-
-export const filled = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0;
 
 /** The fields every notice has, or `null` without one of them. */
 export function messageNotice(
@@ -160,6 +165,11 @@ function announce<N extends MessageNotice>(
   const server = dm ? undefined : serverName(client, userId, generation, place);
   const voiceChat =
     !dm && channelOf(client, userId, generation, place)?.kind === "voice";
+  const picture = shownPerson(
+    notice.from,
+    nicknamesOf(userId),
+    eventLooks(client, userId, generation, place, dm),
+  ).avatarUrl;
   if (decision.toast)
     useMessageToasts.getState().push({
       channelId: notice.channel,
@@ -170,7 +180,8 @@ function announce<N extends MessageNotice>(
         ? `${titlePart(where)} · ${titlePart(server)}`
         : titlePart(where),
       author: kind.sentence(notice),
-      authorAvatar: notice.from.avatar_url,
+      authorId: notice.from.id,
+      authorAvatar: picture,
       preview: notice.excerpt,
       about: {
         kind: kind.name,
@@ -195,7 +206,7 @@ function announce<N extends MessageNotice>(
         kind.opensAtMessage ? notice.message : undefined,
       ),
       user: userId,
-      icon: notice.from.avatar_url,
+      icon: picture,
     },
     () => context.open(voiceChat),
   ).then((shown) => {

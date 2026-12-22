@@ -101,9 +101,16 @@ export const operator = defineCatalog(
     "reports.snapshot.joinMode": "Beitritt",
     "reports.snapshot.join.open": "Offen",
     "reports.snapshot.join.request": "Auf Anfrage",
+    "reports.snapshot.tag": "Server-Tag",
     "reports.place.channel": "Nachricht in {server} · #{channel}",
     "reports.place.dm": "Nachricht in einer Direktnachricht",
     "reports.place.account": "Profil",
+    // What the person showed in the server they were reported from (GEL-94).
+    "reports.serverProfile.title": "Serverprofil in {server}",
+    "reports.serverProfile.nickname": "Spitzname",
+    "reports.serverProfile.avatar": "Profilbild",
+    "reports.serverProfile.banner": "Banner",
+    "reports.serverProfile.set": "Eigenes Bild",
     "reports.messageSnapshot.title": "Nachricht zur Zeit der Meldung ({when})",
     "reports.messageSnapshot.sent": "Gesendet",
     "reports.messageSnapshot.edited": "bearbeitet",
@@ -119,7 +126,7 @@ export const operator = defineCatalog(
     "reports.mail.label": "Mich per Mail über neue Meldungen informieren",
     "reports.mail.description":
       "Höchstens eine Mail alle 15 Minuten. Gilt nur für dein Konto.",
-    "reports.mail.failed": "Nicht gespeichert.",
+    "preference.failed": "Nicht gespeichert.",
     "warnings.title": "Warnungen",
     "warnings.docs": "Was zu tun ist",
     "dialogs.delistTitle": "{name} aus dem Verzeichnis nehmen?",
@@ -181,6 +188,10 @@ export const operator = defineCatalog(
       "Lange nicht benutzt. Wird an diesem Tag gelöscht, wenn sich niemand anmeldet.",
     "accounts.unconfirmedHint":
       "Registriert, als dieser Server keine Mails verschickte. Meldet sich erst nach der Bestätigung wieder an.",
+    // The operator's own badge on their profile card (GEL-106).
+    "accounts.badge.label": "Abzeichen im Profil zeigen",
+    "accounts.badge.description":
+      "Wer dein ganzes Profil sieht, sieht dort das Abzeichen „Betreiber“. Gilt nur für dein Konto.",
     "accounts.mailFailing":
       "Die letzte Mail ist nicht rausgegangen. Prüfe die SMTP-Einstellungen und das Log der API (account mail failed).",
     "accounts.operator": "Betrieb",
@@ -555,9 +566,15 @@ export const operator = defineCatalog(
     "reports.snapshot.joinMode": "Joining",
     "reports.snapshot.join.open": "Open",
     "reports.snapshot.join.request": "On request",
+    "reports.snapshot.tag": "Server tag",
     "reports.place.channel": "Message in {server} · #{channel}",
     "reports.place.dm": "Message in a direct message",
     "reports.place.account": "Profile",
+    "reports.serverProfile.title": "Server profile in {server}",
+    "reports.serverProfile.nickname": "Nickname",
+    "reports.serverProfile.avatar": "Profile picture",
+    "reports.serverProfile.banner": "Banner",
+    "reports.serverProfile.set": "Own picture",
     "reports.messageSnapshot.title":
       "Message at the time of the report ({when})",
     "reports.messageSnapshot.sent": "Sent",
@@ -575,7 +592,7 @@ export const operator = defineCatalog(
     "reports.mail.label": "Mail me about new reports",
     "reports.mail.description":
       "At most one mail every 15 minutes. Only for your account.",
-    "reports.mail.failed": "Not saved.",
+    "preference.failed": "Not saved.",
     "warnings.title": "Warnings",
     "warnings.docs": "What to do",
     "dialogs.delistTitle": "Remove {name} from the directory?",
@@ -635,6 +652,9 @@ export const operator = defineCatalog(
       "Not used for a long time. Deleted on this day unless someone signs in.",
     "accounts.unconfirmedHint":
       "Registered while this server sent no email. Can sign in again only once confirmed.",
+    "accounts.badge.label": "Show badge on profile",
+    "accounts.badge.description":
+      "Whoever sees your whole profile sees the badge “Operator” there. Only for your account.",
     "accounts.mailFailing":
       "The last email didn’t go out. Check the SMTP settings and the API log (account mail failed).",
     "accounts.operator": "Operations",

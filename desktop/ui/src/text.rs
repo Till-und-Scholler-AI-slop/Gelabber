@@ -232,6 +232,9 @@ pub struct Block {
     hidden: Vec<(usize, usize)>,
     /// Characters that keep the room of a picture, and what each reads as.
     pictures: Vec<(usize, String)>,
+    /// Drawn in a gradient from the first colour to the second
+    /// ([`Self::gradient`]).
+    gradient: Option<(Color32, Color32)>,
 }
 
 impl Block {
@@ -243,7 +246,16 @@ impl Block {
             job,
             hidden: Vec::new(),
             pictures: Vec::new(),
+            gradient: None,
         }
+    }
+
+    /// Paints each glyph in a colour from `from` to `to` by its horizontal
+    /// centre across the text, left edge to right edge (a role's gradient
+    /// on a name, GEL-82). Emoji keep their own colours.
+    pub fn gradient(mut self, from: Color32, to: Color32) -> Self {
+        self.gradient = Some((from, to));
+        self
     }
 
     /// The character at `index` keeps the room of a picture that reads as
@@ -447,6 +459,10 @@ impl Block {
             .find_map(|r| r.glyphs.first())
             .map_or(0.0, |g| top + g.pos.y);
         let baseline = ((top_left.y + self.style.baseline()) * ppp).round() / ppp;
+        let galley = match self.gradient {
+            Some((from, to)) => in_gradient(&galley, from, to),
+            None => galley,
+        };
         (
             Pos2::new(x_px.floor() / ppp, baseline - first_baseline),
             galley,
@@ -478,6 +494,41 @@ impl Block {
             Pos2::new(top_left.x + right, top + line),
         ))
     }
+}
+
+/// `galley` with each glyph coloured from `from` to `to` by where its
+/// centre lies between the left edge of the first glyph and the right edge
+/// of the last; shaping and positions stay as laid out.
+fn in_gradient(galley: &Galley, from: Color32, to: Color32) -> Arc<Galley> {
+    let spans = galley.rows.iter().flat_map(|placed| {
+        let x = placed.pos.x;
+        placed
+            .row
+            .glyphs
+            .iter()
+            .map(move |g| (x + g.pos.x, x + g.max_x()))
+    });
+    let (left, right) = spans.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), (a, b)| {
+        (l.min(a), r.max(b))
+    });
+    let width = (right - left).max(1.0);
+    let mut out = galley.clone();
+    for placed in &mut out.rows {
+        let x = placed.pos.x;
+        let row = Arc::make_mut(&mut placed.row);
+        for glyph in &row.glyphs {
+            if glyph.uv_rect.is_nothing() || glyph.is_color {
+                continue;
+            }
+            let centre = x + glyph.pos.x + glyph.advance_width / 2.0;
+            let color = from.lerp_to_gamma(to, ((centre - left) / width).clamp(0.0, 1.0));
+            let first = glyph.first_vertex as usize;
+            for vertex in row.visuals.mesh.vertices.iter_mut().skip(first).take(4) {
+                vertex.color = color;
+            }
+        }
+    }
+    Arc::new(out)
 }
 
 /// One line, cut with `…` at `max_width` (`text-overflow: ellipsis`).
@@ -543,6 +594,37 @@ pub fn join(all: &mut Option<egui::Response>, one: egui::Response) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GEL-82: a gradient runs from the first glyph's left edge to the last
+    /// one's right edge, each glyph in the colour at its centre.
+    #[test]
+    fn a_gradient_colours_each_glyph_by_its_centre() {
+        let (from, to) = (Color32::from_rgb(0, 0, 255), Color32::from_rgb(255, 0, 0));
+        egui::__run_test_ui(|ui| {
+            let block = Block::single(ui, "Lena Weiß", UI, Color32::WHITE).gradient(from, to);
+            let (_, galley) = block.placed(ui.ctx(), Pos2::ZERO);
+            let row = &galley.rows[0].row;
+            let reds: Vec<u8> = row
+                .glyphs
+                .iter()
+                .filter(|g| !g.uv_rect.is_nothing())
+                .map(|g| {
+                    let corners = &row.visuals.mesh.vertices[g.first_vertex as usize..][..4];
+                    assert!(corners.iter().all(|v| v.color == corners[0].color));
+                    assert_eq!(corners[0].color.g(), 0);
+                    corners[0].color.r()
+                })
+                .collect();
+            assert!(reds.len() >= 8, "{reds:?}");
+            assert!(reds.windows(2).all(|w| w[0] < w[1]), "{reds:?}");
+            assert!(reds[0] < 32 && reds[reds.len() - 1] > 223, "{reds:?}");
+            // Without one every glyph keeps the text's colour.
+            let plain = Block::single(ui, "Lena", UI, Color32::WHITE);
+            let (_, galley) = plain.placed(ui.ctx(), Pos2::ZERO);
+            let mesh = &galley.rows[0].row.visuals.mesh;
+            assert!(mesh.vertices.iter().all(|v| v.color == Color32::WHITE));
+        });
+    }
 
     #[test]
     fn baselines_match_blink() {

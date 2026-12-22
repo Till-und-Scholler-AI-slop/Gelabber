@@ -16,8 +16,11 @@ import {
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import type { Member } from "../servers/types.ts";
+import type { NameStyle } from "../people/nameStyle.ts";
+import { StyledName } from "../components/StyledName.tsx";
 import { VoiceStateIcons } from "../components/VoiceStateIcons.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { AvatarFrame } from "../components/AvatarFrame.tsx";
 import { EyeIcon, LiveIcon, MoreIcon } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -35,12 +38,13 @@ import {
 } from "./ParticipantModeration.tsx";
 import { createLongPress } from "./stage.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import {
   usePersonEntries,
   type MenuPerson,
 } from "../people/usePersonEntries.ts";
 import "./room.css";
+import { memberPicture } from "../people/displayName.ts";
 
 /** A camera as the room shows it. */
 export type CameraTile = {
@@ -59,6 +63,7 @@ export type CameraTile = {
 export function Participant({
   id,
   member,
+  nameStyle,
   self,
   fallbackName,
   fallbackAvatar,
@@ -86,6 +91,8 @@ export function Participant({
 }: {
   id: string;
   member: Member | undefined;
+  /** How their name is drawn here (GEL-82). */
+  nameStyle: NameStyle;
   self: boolean;
   fallbackName: string;
   fallbackAvatar: string | null;
@@ -129,9 +136,9 @@ export function Participant({
   // Someone who leaves mid-press opens nothing.
   useEffect(() => press.up, [press]);
   // The viewer's nickname for them, if any (GEL-313).
-  const shown = useDisplayName();
+  const shown = useShownPerson();
   const name = member
-    ? shown({ id, name: member.name })
+    ? shown({ id, name: member.name }).name
     : self
       ? fallbackName
       : t("people.member");
@@ -233,13 +240,20 @@ export function Participant({
           disabled={!member}
           onClick={profile}
         >
-          <Avatar
-            // Initials and colour stay the account's (GEL-313).
-            name={member?.name ?? name}
-            url={member?.avatar_url ?? fallbackAvatar}
-            size="lg"
-            className={speaking ? "is-speaking" : ""}
-          />
+          <AvatarFrame
+            decoration={member?.avatar_decoration}
+            accent={member?.accent_color}
+            speaking={speaking}
+          >
+            <Avatar
+              // Initials and colour stay the account's (GEL-313).
+              id={id}
+              name={member?.name ?? name}
+              url={member ? memberPicture(member) : fallbackAvatar}
+              size="lg"
+              className={speaking ? "is-speaking" : ""}
+            />
+          </AvatarFrame>
           <span className="voice-room-connection" aria-hidden="true" />
         </button>
       )}
@@ -252,7 +266,7 @@ export function Participant({
             disabled={!member}
             onClick={profile}
           >
-            {name}
+            <StyledName style={nameStyle}>{name}</StyledName>
             {self ? (
               <span className="voice-room-self"> {t("participant.self")}</span>
             ) : null}

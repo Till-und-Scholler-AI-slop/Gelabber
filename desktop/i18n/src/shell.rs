@@ -70,6 +70,14 @@ crate::strings! {
     user_panel_sign_out = "Abmelden" | "Sign out";
     user_panel_status = "Statustext" | "Status text";
     user_panel_saving = "Speichert…" | "Saving…";
+    /// The status editor (GEL-111) of the account menu and Settings › Profil.
+    status_emoji_choose = "Status-Emoji wählen" | "Choose status emoji";
+    status_emoji_change = "Status-Emoji ändern" | "Change status emoji";
+    /// The emoji picker's title; picking the chosen emoji again removes it.
+    status_emoji_pick = "Emoji für deinen Status" | "Emoji for your status";
+    status_clear_after = "Löschen nach" | "Clear after";
+    status_clear_today = "Heute" | "Today";
+    status_clear_never = "Nicht löschen" | "Don't clear";
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
 
@@ -215,6 +223,8 @@ crate::strings! {
     server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
+    /// The dialog for the name the user goes by in this server (GEL-91).
+    server_menu_profile = "Serverprofil bearbeiten" | "Edit server profile";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
     server_menu_leave = "Server verlassen" | "Leave server";
@@ -331,6 +341,15 @@ crate::strings! {
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
     /// Ends the preview of a server as a role (GEL-110).
     preview_end = "Beenden" | "End";
+}
+
+/// "Bis 18:30": "Löschen nach" for the end a saved status keeps (web
+/// `status.end.kept`, GEL-111); `when` is formatted already.
+pub fn status_clear_kept(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Bis {when}"),
+        Locale::En => format!("Until {when}"),
+    }
 }
 
 /// "Betrieb (3 offen)": the user menu's way to the operator area while

@@ -18,6 +18,7 @@ import type { Reply } from "../messages/types.ts";
 import { useMentions } from "./mentionContext.ts";
 import { RoleMention } from "./RoleMention.tsx";
 import { PersonButton } from "../people/PersonButton.tsx";
+import { useInServer, useShownPerson } from "../people/shownPerson.ts";
 
 /** What the server stored for a message: `@everyone` / `@here` without
  * the right (or over the limit) went out as plain text, and so did a role
@@ -49,15 +50,19 @@ export function messagePing(message: {
 
 /** Draws the mentions of markdown text (`MessageContent`): names for
  * tokens, `@everyone` / `@here` highlighted only where `ping` shows they
- * reached someone, a role as a chip in its colour only where it did. */
+ * reached someone, a role as a chip in its colour only where it did.
+ * `shownName` names a person's chip where it is not their account's name:
+ * in a server, as the viewer sees them there (GEL-91). */
 export function mentionRenderer(
   members: readonly MentionMember[],
   roles: readonly MentionRole[],
   me: string | undefined,
   content: string,
   ping?: MessagePing,
+  shownName: (member: MentionMember) => string = (member) => member.name,
 ): MentionRenderer {
   const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
+  const shown = new Map(members.map((m) => [m.id.toLowerCase(), shownName(m)]));
   const roleById = new Map(roles.map((r) => [r.id.toLowerCase(), r]));
   const pinged = new Set(ping?.roles.map((id) => id.toLowerCase()));
   // Reached by name or by a role, not by `@here`.
@@ -94,7 +99,7 @@ export function mentionRenderer(
     const name = part.type === "mention" ? names.get(part.userId) : undefined;
     const label =
       part.type === "mention"
-        ? `@${name ?? translate(chat, "mention.unknown")}`
+        ? `@${shown.get(part.userId) ?? translate(chat, "mention.unknown")}`
         : `@${part.type}`;
     // A click opens their profile, a right click their menu (GEL-313).
     if (part.type === "mention" && name !== undefined && interactive)
@@ -131,17 +136,29 @@ export function useMentionRenderer(message: {
 }): MentionRenderer {
   const { members, roles, me } = useMentions();
   const { content, mentions, mention_everyone, mention_roles, reply } = message;
+  // In a server, a chip names someone as the viewer sees them there.
+  const inServer = useInServer();
+  const shown = useShownPerson();
   const replied = reply?.author?.id;
   // The renderer's words are in the language it was made in.
   const locale = useCurrentLocale();
   return useMemo(
     () =>
-      mentionRenderer(members, roles, me, content, {
-        ...messagePing({ mentions, mention_everyone, mention_roles }),
-        replied,
-      }),
+      mentionRenderer(
+        members,
+        roles,
+        me,
+        content,
+        {
+          ...messagePing({ mentions, mention_everyone, mention_roles }),
+          replied,
+        },
+        inServer ? (member) => shown(member).name : undefined,
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
     [
+      inServer,
+      shown,
       members,
       roles,
       me,

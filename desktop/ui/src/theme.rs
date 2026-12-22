@@ -391,7 +391,6 @@ impl Theme {
             })
     }
 
-    /// `--lr-tile-N` for a 1-based tone from `initials::tile_tone`/`person_tint`.
     /// A name's colour for its role (GEL-321): the role's colour where the
     /// theme reads it as text, else `None` (the name keeps its own colour
     /// and the role's dot follows it). A role without a colour gives none.
@@ -402,6 +401,43 @@ impl Theme {
         self.c.role_names[at]
     }
 
+    /// What a name's colour comes to in this theme (GEL-82): a role's
+    /// colour, or its gradient when both ends read as text, else the text
+    /// colour with the role's dot (of the first colour); the person's own
+    /// colour where it reads, else the text colour without a dot.
+    pub fn name_ink(&self, paint: gelabber_client::NamePaint) -> NameInk {
+        use gelabber_client::NamePaint;
+        let role = |fill: Option<NameFill>, color| match fill {
+            Some(fill) => NameInk {
+                fill: Some(fill),
+                dot: None,
+            },
+            None => NameInk {
+                fill: None,
+                dot: Some(color),
+            },
+        };
+        match paint {
+            NamePaint::Plain => NameInk::default(),
+            NamePaint::Role {
+                color,
+                color2: None,
+            } => role(self.role_name(color).map(NameFill::Solid), color),
+            NamePaint::Role {
+                color,
+                color2: Some(to),
+            } => {
+                let ends = self.role_name(color).zip(self.role_name(to));
+                role(ends.map(|(a, b)| NameFill::Gradient(a, b)), color)
+            }
+            NamePaint::Own(color) => NameInk {
+                fill: self.role_name(color).map(NameFill::Solid),
+                dot: None,
+            },
+        }
+    }
+
+    /// `--lr-tile-N` for a 1-based tone from `initials::tile_tone`/`person_tone`.
     pub fn tile(&self, tone: usize) -> Color32 {
         self.c.tiles[(tone.clamp(1, 8)) - 1]
     }
@@ -736,6 +772,22 @@ pub mod motion {
     pub const PRESS_SCALE: f32 = 0.97;
 }
 
+/// A name's colour in a theme ([`Theme::name_ink`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NameInk {
+    /// `None`: the place's own text colour.
+    pub fill: Option<NameFill>,
+    /// The role's dot after a name the theme cannot colour (GEL-321).
+    pub dot: Option<gelabber_client::RoleColor>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameFill {
+    Solid(Color32),
+    /// From the left edge of the name to its right edge.
+    Gradient(Color32, Color32),
+}
+
 /// `--lr-role-*` (index.css): a role's colour, the same in every theme,
 /// for dots and swatches; dots get an inset `border` ring so they stay
 /// visible on light themes. `None` for a role without a colour, which
@@ -1008,5 +1060,77 @@ mod tests {
             let theme = Theme::from_definition(preset);
             assert_eq!(theme.role_name(RoleColor::NoColor), None);
         }
+    }
+
+    /// GEL-82: a gradient only where both ends read as names, else the
+    /// text colour and the first colour's dot; a person's own colour where
+    /// it reads, else the text colour without a dot. Per preset and for a
+    /// custom theme whose surfaces fail some colours.
+    #[test]
+    fn name_inks_per_theme() {
+        use gelabber_client::{NamePaint, RoleColor};
+        let mut custom = Definition::light();
+        custom.id = "custom".into();
+        custom.colors.background = hex(0xfafafa);
+        custom.colors.panel = hex(0xffffff);
+        custom.colors.text = hex(0x111111);
+        let mut themes: Vec<Theme> = crate::screens::settings::themes::presets()
+            .into_iter()
+            .map(Theme::from_definition)
+            .collect();
+        themes.push(Theme::from_definition(custom));
+        let mut both_kinds = (false, false);
+        for theme in &themes {
+            let name = &theme.definition.id;
+            assert_eq!(theme.name_ink(NamePaint::Plain), NameInk::default());
+            for a in RoleColor::PALETTE {
+                let own = theme.name_ink(NamePaint::Own(a));
+                assert_eq!(own.dot, None, "{name}: no dot for an own colour");
+                assert_eq!(own.fill, theme.role_name(a).map(NameFill::Solid), "{name}");
+                for b in RoleColor::PALETTE.into_iter().filter(|b| *b != a) {
+                    let ink = theme.name_ink(NamePaint::Role {
+                        color: a,
+                        color2: Some(b),
+                    });
+                    match (theme.role_name(a), theme.role_name(b)) {
+                        (Some(from), Some(to)) => {
+                            // The palette's own colours, as the web's stops.
+                            assert_eq!((Some(from), Some(to)), (role_color(a), role_color(b)));
+                            assert_eq!(ink.fill, Some(NameFill::Gradient(from, to)), "{name}");
+                            assert_eq!(ink.dot, None);
+                            both_kinds.0 = true;
+                        }
+                        _ => {
+                            assert_eq!(
+                                ink,
+                                NameInk {
+                                    fill: None,
+                                    dot: Some(a)
+                                },
+                                "{name}"
+                            );
+                            both_kinds.1 = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(both_kinds, (true, true), "some theme passes, some fails");
+        // On the dark preset every gradient draws.
+        let dark = Theme::dark();
+        let blue_violet = dark.name_ink(NamePaint::Role {
+            color: RoleColor::Blue,
+            color2: Some(RoleColor::Violet),
+        });
+        assert_eq!(
+            blue_violet.fill,
+            Some(NameFill::Gradient(hex(0x6fb3d9), hex(0xb29ae6)))
+        );
+        // A light custom theme fails the pale yellow as an own colour.
+        let light = themes.last().unwrap();
+        assert_eq!(
+            light.name_ink(NamePaint::Own(RoleColor::Yellow)),
+            NameInk::default()
+        );
     }
 }

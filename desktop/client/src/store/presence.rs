@@ -14,8 +14,9 @@ pub enum MemberHeading<'a> {
     Presence(PresenceStatus),
 }
 
-/// A group of the member list: its members, each with their presence,
-/// which a role's group does not tell.
+/// A group of the member list: its members, each with their own presence,
+/// which the group does not tell: a role's group holds every presence, and
+/// Online holds do not disturb too (GEL-111).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberGroup<'a> {
     pub heading: MemberHeading<'a>,
@@ -67,7 +68,8 @@ impl State {
     /// roles shown apart, by rank, each with the online and idle members
     /// whose highest such role it is; then Online (with do not disturb),
     /// Abwesend and Offline with everyone else. Members are by name within
-    /// a group; empty groups are left out.
+    /// a group, as each is shown there ([`State::shown_member`]); empty
+    /// groups are left out.
     pub fn member_groups(&self, server: Uuid) -> Vec<MemberGroup<'_>> {
         let Some(detail) = self.server_details.get(&server) else {
             return Vec::new();
@@ -93,20 +95,21 @@ impl State {
             )
             .collect();
         for member in &detail.members {
-            let status = group_of(self.presence_of(server, member.user_id));
+            let presence = self.presence_of(server, member.user_id);
+            let status = group_of(presence);
             let role = (status != PresenceStatus::Offline)
                 .then(|| group_role(member, detail))
                 .flatten();
             let heading = role.map_or(MemberHeading::Presence(status), MemberHeading::Role);
             if let Some(group) = groups.iter_mut().find(|g| g.heading == heading) {
-                group.members.push((member, status));
+                group.members.push((member, presence));
             }
         }
         groups.retain(|g| !g.members.is_empty());
         for group in &mut groups {
             group
                 .members
-                .sort_by_cached_key(|(m, _)| collation_key(&m.name));
+                .sort_by_cached_key(|(m, _)| collation_key(self.shown_member(m).name));
         }
         groups
     }
@@ -164,24 +167,26 @@ impl State {
         users
     }
 
-    /// A display name for a user seen in `channel`'s server or DM.
+    /// The name of a user seen in `channel`'s server, DM or group, as the
+    /// reader sees it: in a server as [`State::shown_member`], elsewhere
+    /// the viewer's nickname (GEL-313) before the account's name.
     pub fn name_of(&self, channel: Uuid, user: Uuid) -> Option<String> {
         if let Some(dm) = self.dm(channel)
             && dm.peer.id == user
         {
-            return Some(dm.peer.name.clone());
+            return Some(self.display_name(user, &dm.peer.name).to_owned());
         }
         if let Some(member) = self
             .group(channel)
             .and_then(|g| g.members.iter().find(|m| m.id == user))
         {
-            return Some(member.name.clone());
+            return Some(self.display_name(user, &member.name).to_owned());
         }
         let server = self.channel(channel).and_then(|c| c.server_id);
         server
             .and_then(|s| self.server_details.get(&s))
             .and_then(|d| d.members.iter().find(|m| m.user_id == user))
-            .map(|m| m.name.clone())
+            .map(|m| self.shown_member(m).name.to_owned())
     }
 
     /// The typing bar's text (`live.ts`), "" when nobody types.
@@ -189,12 +194,10 @@ impl State {
         let names: Vec<String> = self
             .typers(channel, now)
             .into_iter()
-            .map(|u| match self.nickname(u) {
-                // The viewer's nickname for them (GEL-313).
-                Some(nickname) => nickname.to_owned(),
-                None => self
-                    .name_of(channel, u)
-                    .unwrap_or_else(|| shell::someone().into()),
+            .map(|u| {
+                self.name_of(channel, u)
+                    .or_else(|| self.nickname(u).map(str::to_owned))
+                    .unwrap_or_else(|| shell::someone().into())
             })
             .collect();
         typing_text(&names)

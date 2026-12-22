@@ -24,7 +24,12 @@ export function RingNotices() {
         inert={state === "closed"}
         className="ui-message-toast"
       >
-        <Avatar name={ring.from.name} url={ring.from.avatar_url} decorative />
+        <Avatar
+          id={ring.from.id}
+          name={ring.from.name}
+          url={ring.from.avatar_url}
+          decorative
+        />
         <div className="ui-message-toast__body">
           <span className="ui-message-toast__where">{ring.serverName}</span>
           <span id={textId} className="ui-message-toast__request">

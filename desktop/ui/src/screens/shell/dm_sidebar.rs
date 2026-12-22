@@ -23,7 +23,9 @@ use crate::screens::chat::mentions::{self, Channels};
 use crate::screens::chat::{markdown, time};
 use crate::text::{self, Block};
 use crate::theme::{Theme, mix};
-use crate::widgets::{Button, IconButton, TYPING_DOTS, count_badge, hairline_h, typing_dots};
+use crate::widgets::{
+    AvatarFrame, Button, IconButton, TYPING_DOTS, count_badge, framed, hairline_h, typing_dots,
+};
 
 const SLOT: f32 = 48.0;
 /// The centres of a row's two lines from its centre: the name's line and
@@ -98,9 +100,12 @@ pub(crate) fn second_line(
         Conversation::Dm(dm) => dm,
         Conversation::Group(group) => return SecondLine::Members(group.members.len()),
     };
-    match dm.peer.status_text.as_deref().map(str::trim) {
-        Some(status) if !status.is_empty() => SecondLine::Status(status.to_owned()),
-        _ => SecondLine::None,
+    match gelabber_client::status_line(
+        dm.peer.status_emoji.as_deref(),
+        dm.peer.status_text.as_deref(),
+    ) {
+        Some(status) => SecondLine::Status(status),
+        None => SecondLine::None,
     }
 }
 
@@ -364,16 +369,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 );
                 match conversation {
                     Conversation::Dm(dm) => {
-                        common::avatar(
-                            ui,
-                            app.images,
-                            avatar,
-                            dm.peer.shown_name(),
-                            dm.peer.avatar_url.as_deref(),
-                            12.0,
-                            fade,
-                            under,
-                        );
+                        let frame = AvatarFrame::styled(&dm.peer.frame).map(|f| f.faded(fade));
+                        framed(ui, avatar, frame, c.bg, || {
+                            common::avatar(
+                                ui,
+                                app.images,
+                                avatar,
+                                Some(dm.peer.id),
+                                dm.peer.shown_name(),
+                                dm.peer.avatar_url.as_deref(),
+                                12.0,
+                                fade,
+                                under,
+                            );
+                        });
                         // A deleted account (GEL-291) is never online.
                         if !dm.peer.deleted
                             && let Some(presence) = presence
@@ -384,8 +393,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     }
                     Conversation::Group(group) => {
                         let faces = group.others(me.unwrap_or_default()).take(2);
-                        let faces: Vec<(&str, Option<&str>)> = faces
-                            .map(|m| (m.shown_name(), m.avatar_url.as_deref()))
+                        let faces: Vec<(Uuid, &str, Option<&str>)> = faces
+                            .map(|m| (m.id, m.shown_name(), m.avatar_url.as_deref()))
                             .collect();
                         stacked_avatars(ui, app, avatar, &faces, fade, under);
                     }
@@ -463,10 +472,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     text::BODY
                 };
                 let left = avatar.right() + 10.0;
-                let name = line(
+                // A DM's person in their own style (GEL-82); a group's
+                // label, a deleted account and a muted row stay plain.
+                let name_style = match conversation {
+                    Conversation::Dm(dm) if !dm.peer.deleted && !muted => {
+                        gelabber_client::NameStyle::personal(&dm.peer.style)
+                    }
+                    _ => Default::default(),
+                };
+                let name = crate::name::Name::new(ui, &name_style, style).line(
                     ui,
                     &shown,
-                    style,
                     mix(under, color, fade.into()),
                     right - left,
                 );
@@ -529,21 +545,57 @@ pub(crate) fn stacked_avatars(
     ui: &Ui,
     app: &AppCtx,
     rect: Rect,
-    faces: &[(&str, Option<&str>)],
+    faces: &[(Uuid, &str, Option<&str>)],
     fade: f32,
     under: Color32,
 ) {
     match faces {
         [] => {}
-        [(name, url)] => common::avatar(ui, app.images, rect, name, *url, 12.0, fade, under),
-        [(first, first_url), (second, second_url), ..] => {
+        [(id, name, url)] => {
+            common::avatar(
+                ui,
+                app.images,
+                rect,
+                Some(*id),
+                name,
+                *url,
+                12.0,
+                fade,
+                under,
+            );
+        }
+        [
+            (first_id, first, first_url),
+            (second_id, second, second_url),
+            ..,
+        ] => {
             let size = rect.width() * 0.68;
             let back = Rect::from_min_size(rect.min, Vec2::splat(size));
-            common::avatar(ui, app.images, back, first, *first_url, 9.0, fade, under);
+            common::avatar(
+                ui,
+                app.images,
+                back,
+                Some(*first_id),
+                first,
+                *first_url,
+                9.0,
+                fade,
+                under,
+            );
             let front = Rect::from_min_size(rect.max - Vec2::splat(size), Vec2::splat(size));
             ui.painter()
                 .circle_filled(front.center(), size / 2.0 + 2.0, under);
-            common::avatar(ui, app.images, front, second, *second_url, 9.0, fade, under);
+            common::avatar(
+                ui,
+                app.images,
+                front,
+                Some(*second_id),
+                second,
+                *second_url,
+                9.0,
+                fade,
+                under,
+            );
         }
     }
 }
@@ -737,6 +789,45 @@ mod tests {
         assert_eq!(line_of(&empty, true), SecondLine::None);
         assert_eq!(line_of(&jonas_dm(None, None), true), SecondLine::None);
         assert_eq!(SecondLine::None.shown(), None);
+    }
+
+    /// GEL-111: a row's status has its emoji in front, the emoji alone
+    /// too, and goes when the person's status ends (their profile change).
+    #[test]
+    fn a_rows_status_shows_its_emoji_until_it_ends() {
+        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
+        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
+        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-status-emoji");
+        let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([
+                {"id": WITH_JONAS, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null,
+                          "status_text": "im Urlaub", "status_emoji": "🌴"}},
+                {"id": WITH_MARA, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": MARA, "name": "Mara", "avatar_url": null,
+                          "status_emoji": "🎧"}},
+            ]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "🌴 im Urlaub");
+        wait_for_label(&mut h, "🎧");
+        wait_for(&mut h, "the conversations' topics", |_| {
+            [WITH_JONAS, WITH_MARA]
+                .iter()
+                .all(|id| api.gateway.subscribed(id, Some(id)))
+        });
+        api.gateway.push(json!({"op": "pf", "p": {
+            "user_id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null,
+            "status_text": null, "status_emoji": null, "accent_color": null,
+            "avatar_decoration": null
+        }}));
+        wait_for(&mut h, "the ended status to go", |h| {
+            h.query_by_label("🌴 im Urlaub").is_none()
+        });
+        h.get_by_label("🎧");
     }
 
     /// GEL-279: every row is as high as before, with a second line or
@@ -984,29 +1075,6 @@ mod tests {
             has_row(h, "Jonas") && row(h, "Jonas") == first
         });
         assert_eq!(reopened(), 2);
-    }
-
-    /// GEL-282: a v0.27 server can neither pin nor close a conversation;
-    /// its menu offers neither (remove in v0.29).
-    #[test]
-    fn a_v0_27_server_offers_no_pin_and_no_close() {
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let _config = TempConfig::new("dm-pin-v027");
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": "0.27.1"
-            }))),
-            ("GET", "/dms") => Some(Reply::json(json!([jonas()]))),
-            _ => workspace(method, path),
-        });
-        let mut h = launcher(&api, "/d");
-        wait_for(&mut h, "the row", |h| has_row(h, "Jonas"));
-        h.get_by_role_and_label(egui::accesskit::Role::Link, "Jonas")
-            .click_secondary();
-        wait_for_label(&mut h, "Als gelesen markieren");
-        assert!(h.query_by_label("Anheften").is_none());
-        assert!(h.query_by_label("Unterhaltung schließen").is_none());
     }
 
     /// "Freunde" and "Anfragen" as the web draws them (friends.css

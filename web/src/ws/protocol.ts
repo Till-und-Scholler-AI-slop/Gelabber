@@ -194,7 +194,7 @@ export type AccountFrame =
   | {
       /** Group conversation `c` was created, renamed, or someone joined or
        * left it (GEL-311): read it again; a 404 means the account is no
-       * longer a member. Only a socket that said `knows=groups` gets it. */
+       * longer a member. */
       op: "group";
       c: string;
     }
@@ -294,9 +294,12 @@ export type AccountFrame =
     }
   | {
       /** Someone the account shares a DM with changed their profile
-       * (GEL-278); `p` is checked where it is applied. */
+       * (GEL-278), or the account itself did on some device: then `u` is
+       * the end of its status, `null` for none (GEL-111; a v0.28 server
+       * sends no `u`, remove in v0.30). Checked where it is applied. */
       op: "pf";
       p: unknown;
+      u?: unknown;
     }
   | {
       /** An operator published or removed the instance's notice (GEL-308):

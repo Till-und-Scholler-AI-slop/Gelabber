@@ -13,6 +13,7 @@ import {
   toggleCrowd,
   type CrowdRow,
 } from "./voiceRows.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 export function VoiceCrowdRow({
   row,
@@ -64,8 +65,9 @@ export function VoiceCrowdRow({
             {people.slice(0, CROWD_AVATARS).map((person) => (
               <Avatar
                 key={person.key}
+                id={person.member.user_id}
                 name={person.member.name}
-                url={person.member.avatar_url}
+                url={memberPicture(person.member)}
                 className={speaks(person) ? "is-speaking" : ""}
                 decorative
               />

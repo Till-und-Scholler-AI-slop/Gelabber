@@ -22,7 +22,7 @@ use crate::icons::{self, Icon};
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{Button, Popover, hairline_h, mention_badge, tooltip};
+use crate::widgets::{AvatarFrame, Button, Popover, hairline_h, mention_badge, tooltip};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -221,6 +221,9 @@ pub fn show(
                 can_manage,
                 can_settings,
                 stays: owner || previewing,
+                // A v0.28 server keeps no nickname per server (remove in
+                // v0.30), and a preview changes nothing of the account.
+                profile: app.client.keeps_server_profiles() && !previewing,
                 // Everyone but the owner (GEL-136).
                 reports: !owner && !previewing,
                 // `manage_server` or `moderate_members` (GEL-157).
@@ -1182,7 +1185,15 @@ fn person_row(
     let c = theme.c;
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     let member = detail.members.iter().find(|m| m.user_id == user);
+    // The account's name: the menu's questions and the initials.
     let name = member.map_or(shell::someone(), |m| m.name.as_str());
+    // As the viewer sees them in the server (GEL-91).
+    let (shown, picture) = app.client.with_state(|s| {
+        member.map_or((shell::someone().to_owned(), None), |m| {
+            let shown = s.shown_member(m);
+            (shown.name.to_owned(), shown.avatar_url.map(str::to_owned))
+        })
+    });
     let title = if me == Some(user) {
         shell::participant_own_profile()
     } else {
@@ -1235,7 +1246,7 @@ fn person_row(
     let speaking = seat.speaks(app);
     response.widget_info(|| {
         let label = participant_label(
-            name,
+            &shown,
             speaking,
             live,
             occupant.camera,
@@ -1244,18 +1255,19 @@ fn person_row(
         );
         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
     });
-    if speaking {
-        crate::screens::voice::look::speaking_ring(ui, &painter, avatar, true);
-    }
-    common::avatar(
+    let frame = member
+        .and_then(|m| AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref()));
+    crate::screens::voice::look::avatar(
         ui,
         app.images,
         avatar,
+        Some(user),
         name,
-        member.and_then(|m| m.avatar_url.as_deref()),
+        picture.as_deref(),
         9.0,
-        1.0,
         under,
+        frame,
+        speaking,
     );
     let mut right = watch.map_or(row.right() - 8.0, |(_, at)| at.left() - 6.0);
     let mut live_mark = None;
@@ -1289,7 +1301,7 @@ fn person_row(
     let left = avatar.right() + 8.0;
     let block = line(
         ui,
-        name,
+        &shown,
         text::UI.weight(400.0).line_height(1.5),
         if speaking { c.text } else { c.muted },
         right - left,
@@ -1437,6 +1449,8 @@ struct ServerMenu {
     can_settings: bool,
     /// No "Server verlassen": the owner's, or a preview's (GEL-110).
     stays: bool,
+    /// "Serverprofil bearbeiten" (GEL-91).
+    profile: bool,
     /// "Server melden" (GEL-136).
     reports: bool,
     /// "Beitritte pausieren…" (GEL-157).
@@ -1460,6 +1474,7 @@ fn server_menu(
     const LEAVE: u8 = 5;
     const REPORT: u8 = 6;
     const PAUSE: u8 = 7;
+    const PROFILE: u8 = 8;
     /// The entry to the settings, which counts the open flags.
     const SETTINGS: u8 = 4;
     let ServerMenu {
@@ -1468,6 +1483,7 @@ fn server_menu(
         can_manage,
         can_settings,
         stays,
+        profile,
         reports,
         pauses,
         flags,
@@ -1481,6 +1497,9 @@ fn server_menu(
         shell::row_menu_notification_settings(),
         1,
     ));
+    if profile {
+        items.push((Icon::Pencil, shell::server_menu_profile(), PROFILE));
+    }
     if can_manage {
         items.push((Icon::Plus, shell::server_menu_create_channel(), 2));
         items.push((Icon::Plus, shell::server_menu_create_category(), 3));
@@ -1555,6 +1574,7 @@ fn server_menu(
                 PAUSE => {
                     super::overlays::ask(ui.ctx(), super::overlays::Question::pause_joins(server))
                 }
+                PROFILE => super::server_profile::open(ui.ctx(), server),
                 REPORT => super::overlays::open_report(
                     ui.ctx(),
                     super::overlays::report::Target::Server {

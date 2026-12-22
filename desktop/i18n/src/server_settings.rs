@@ -153,6 +153,14 @@ crate::strings! {
     roles_color_name_indigo = "Indigo" | "Indigo";
     roles_color_name_fuchsia = "Fuchsie" | "Fuchsia";
     roles_color_none = "Keine Farbe" | "No colour";
+    /// A role's names in one colour or as a gradient (GEL-82).
+    roles_color_single = "Einfarbig" | "Single colour";
+    roles_color_gradient = "Verlauf" | "Gradient";
+    roles_color2_label = "Zweite Farbe" | "Second colour";
+    /// One standard emoji after its holders' names (GEL-82).
+    roles_icon_label = "Rollensymbol" | "Role icon";
+    roles_icon_pick = "Symbol wählen" | "Choose icon";
+    roles_icon_remove = "Symbol entfernen" | "Remove icon";
     roles_duplicate = "Rolle duplizieren" | "Duplicate role";
     roles_filter = "Rollen filtern" | "Filter roles";
     roles_locked_rank = "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern."
@@ -342,6 +350,14 @@ crate::strings! {
     directory_join_request = "Auf Anfrage" | "On request";
     directory_join_request_hint = "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an."
         | "You or anyone who may moderate members accepts requests.";
+    directory_tag = "Server-Tag" | "Server tag";
+    directory_tag_hint = "2 bis 4 Buchstaben oder Ziffern. Mitglieder können das Tag hinter ihrem Namen zeigen. Leer: kein Tag."
+        | "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.";
+    directory_tag_emoji = "Emoji für das Server-Tag" | "Emoji for the server tag";
+    directory_tag_required = "Ein Emoji allein reicht nicht. Bitte 2 bis 4 Buchstaben oder Ziffern eingeben."
+        | "An emoji alone is not enough. Please enter 2 to 4 letters or digits.";
+    directory_tag_invalid = "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen."
+        | "Please use 2 to 4 letters or digits, without spaces or special characters.";
     directory_preview = "Vorschau" | "Preview";
     directory_saving = "Speichert…" | "Saving…";
     directory_unchanged = "Keine Änderungen." | "No changes.";
@@ -435,6 +451,9 @@ crate::strings! {
         | "{actor} gave {user} a timeout until {until}";
     audit_member_timeout_lift = "{actor} hat die Auszeit von {user} aufgehoben"
         | "{actor} lifted {user}’s timeout";
+    /// A moderator took a member's nickname in the server away (GEL-91).
+    audit_member_nickname_reset = "{actor} hat den Spitznamen von {user} zurückgesetzt"
+        | "{actor} reset {user}’s nickname";
     audit_member_voice_disconnect = "{actor} hat {user} vom Sprachkanal {target} getrennt"
         | "{actor} disconnected {user} from the voice channel {target}";
     audit_member_voice_move = "{actor} hat {user} in den Sprachkanal {target} verschoben"
@@ -521,7 +540,10 @@ crate::strings! {
     audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
     /// The changed fields' labels.
     audit_field_name = "Name" | "Name";
+    audit_field_nickname = "Spitzname" | "Nickname";
     audit_field_color = "Farbe" | "Colour";
+    audit_field_color2 = "Zweite Farbe" | "Second colour";
+    audit_field_icon = "Rollensymbol" | "Role icon";
     audit_field_permissions = "Berechtigungen" | "Permissions";
     audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
     audit_field_mentionable = "Erwähnbar" | "Mentionable";
@@ -538,6 +560,8 @@ crate::strings! {
     audit_field_description = "Beschreibung" | "Description";
     audit_field_language = "Sprache" | "Language";
     audit_field_join_mode = "Beitritt" | "Joining";
+    audit_field_tag = "Server-Tag" | "Server tag";
+    audit_field_tag_emoji = "Emoji des Server-Tags" | "Server tag emoji";
     audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";
     audit_field_blocked_name_words = "Gesperrte Wörter in Namen" | "Blocked words in names";
     audit_field_wait_minutes = "Wartezeit für neue Mitglieder" | "Waiting period for new members";

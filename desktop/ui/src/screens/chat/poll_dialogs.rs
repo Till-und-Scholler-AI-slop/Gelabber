@@ -405,11 +405,11 @@ impl Voters {
                         let (folded, shown): (Vec<_>, Vec<_>) =
                             client.with_state(|s| voters.iter().partition(|v| s.blocks_user(v.id)));
                         for voter in shown {
-                            person(ui, images, voter);
+                            person(ui, client, images, channel, voter);
                         }
                         if self.unfolded {
                             for voter in folded {
-                                person(ui, images, voter);
+                                person(ui, client, images, channel, voter);
                             }
                         } else if !folded.is_empty() {
                             self.unfolded = fold(ui, folded.len() as u64);
@@ -427,7 +427,7 @@ impl Voters {
 }
 
 /// `.lr-poll-voters > li`: the avatar and the name.
-fn person(ui: &mut Ui, images: &Images, voter: &Author) {
+fn person(ui: &mut Ui, client: &Client, images: &Images, channel: Uuid, voter: &Author) {
     let c = Theme::of(ui.ctx()).c;
     let size = AvatarSize::Sm;
     let width = ui.available_width();
@@ -445,8 +445,12 @@ fn person(ui: &mut Ui, images: &Images, voter: &Author) {
         pos2(rect.left(), rect.center().y - size.px() / 2.0),
         vec2(size.px(), size.px()),
     );
-    Avatar::new(&voter.name)
-        .image(voter.avatar_url.as_deref(), images)
+    let picture = client.with_state(|s| {
+        let shown = s.shown_author(channel, voter);
+        shown.avatar_url.map(str::to_owned)
+    });
+    Avatar::new(Some(voter.id), &voter.name)
+        .image(picture.as_deref(), images)
         .size(size)
         .paint(ui, avatar);
     let at = pos2(avatar.right() + 10.0, rect.center().y - name.height() / 2.0);

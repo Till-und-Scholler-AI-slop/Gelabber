@@ -81,7 +81,7 @@ async function renderAt(address: string) {
 function friend(
   username: string,
   name: string,
-  more: Partial<Pick<Friend, "status" | "status_text">> = {},
+  more: Partial<Pick<Friend, "status" | "status_text" | "status_emoji">> = {},
 ): Friend {
   return {
     user: { id: username, name, username, avatar_url: null },
@@ -95,6 +95,23 @@ const lena = friend("lena", "Lena Berg", {
   status_text: "Bin im Urlaub",
 });
 const kai = friend("kai", "Kai Lenz", { status_text: "Bis Montag weg" });
+
+describe("a friend's row", () => {
+  it("draws their avatar's frame (GEL-335)", async () => {
+    list.current = {
+      friends: [{ ...lena, avatar_decoration: "glow" }, kai],
+      incoming: [],
+      outgoing: [],
+    };
+    await renderAt("/d/friends?tab=all");
+    const picture = (name: string) =>
+      page.getByRole("button", { name: `Profil von ${name}` }).element();
+    await expect
+      .poll(() => picture("Lena Berg").querySelector(".gel-deco-glow"))
+      .not.toBeNull();
+    expect(picture("Kai Lenz").querySelector(".gel-deco")).toBeNull();
+  });
+});
 
 const signedIn = () =>
   useSession.setState({
@@ -300,6 +317,22 @@ describe("the friend list", () => {
       .toBeVisible();
     // Offline friends still say theirs.
     await expect.element(page.getByText("@kai · Bis Montag weg")).toBeVisible();
+  });
+
+  it("puts the status emoji before the status text, or alone (GEL-111)", async () => {
+    list.current = {
+      friends: [
+        { ...lena, status_emoji: "🏖️" },
+        friend("mo", "Mo Kern", { status: "o", status_emoji: "🎧" }),
+      ],
+      incoming: [],
+      outgoing: [],
+    };
+    await renderAt("/d/friends?tab=all");
+    await expect
+      .element(page.getByText("@lena · Nicht stören · 🏖️ Bin im Urlaub"))
+      .toBeVisible();
+    await expect.element(page.getByText("@mo · Online · 🎧")).toBeVisible();
   });
 
   it("searches names and usernames in the open tab", async () => {

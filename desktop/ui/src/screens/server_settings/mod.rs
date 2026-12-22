@@ -35,11 +35,12 @@ use crate::initials::{tile_initials, tile_tone};
 use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
-use crate::screens::settings::controls::{self, Confirm, Picked, Status};
+use crate::screens::settings::controls::{self, Confirm, ImageEvent, ImageFlow, Status};
 use crate::screens::settings::ensure_workspace;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
+use crate::widgets::crop::CropTarget;
 use crate::widgets::{Avatar, Button, ButtonVariant, Presence, TextField, eased};
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
@@ -222,9 +223,8 @@ struct State {
     icon_status: Status,
     icon: Load<gelabber_client::Server>,
     icon_removing: bool,
-    picking: Option<Picked>,
-    /// The picked icon, read and cropped off the UI thread.
-    preparing: Option<controls::Prepared>,
+    /// The picked icon on its way through the crop dialog.
+    image: Option<ImageFlow>,
     /// Emoji: adding, renaming and deleting the server's own.
     emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
@@ -1124,34 +1124,25 @@ fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
 
 fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let id = detail.server.id;
-    if let Some(slot) = &s.picking {
-        let done = slot.lock().take();
-        if let Some(file) = done {
-            s.picking = None;
-            if let Some((bytes, _)) = file {
+    if let Some(flow) = s.image.take() {
+        let (next, event) = flow.step(ui.ctx());
+        s.image = next;
+        match event {
+            None => {}
+            Some(ImageEvent::Applied) => {
                 s.icon_removing = false;
                 s.icon_status.clear();
-                s.preparing = Some(controls::prepare(
-                    ui.ctx(),
-                    controls::ImageFile::Bytes(bytes),
-                    256,
-                    256,
-                ));
             }
-        }
-    }
-    if let Some(prepared) = poll(&mut s.preparing) {
-        match prepared {
-            Ok((data, kind)) => {
+            Some(ImageEvent::Ready(data, kind)) => {
                 let http = app.client.http().clone();
                 s.icon = Some(Pending::spawn(app.client, async move {
                     http.upload_server_icon(id, kind, data).await
                 }));
             }
-            Err(m) => s.icon_status.error(ui, m),
+            Some(ImageEvent::Failed(m)) => s.icon_status.error(ui, m),
         }
     }
-    let busy = s.icon.is_some() || s.preparing.is_some();
+    let busy = s.icon.is_some() || s.image.as_ref().is_some_and(ImageFlow::preparing);
     controls::row(ui, 16.0, 64.0, |ui| {
         icon_tile(ui, app, detail);
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -1164,12 +1155,12 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             )
             .clicked()
             && !busy
-            && s.picking.is_none()
+            && s.image.is_none()
         {
-            s.picking = Some(controls::pick_file(
+            s.image = Some(ImageFlow::pick(
                 ui.ctx(),
                 texts::icon_pick_label(),
-                &controls::IMAGE_FILTER,
+                CropTarget::SERVER_IMAGE,
             ));
         }
         if detail.server.icon_url.is_some()
@@ -1513,7 +1504,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                 // The creator's avatar leads the row, as in the ban rows.
                 let av =
                     Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-                Avatar::new(&inv.creator_name)
+                Avatar::new(Some(inv.created_by), &inv.creator_name)
                     .image(inv.creator_avatar_url.as_deref(), app.images)
                     .paint(ui, av);
                 let left = av.right() + 12.0;
@@ -1655,7 +1646,7 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
                 let rect = row_frame(ui);
                 let av =
                     Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-                Avatar::new(&b.name)
+                Avatar::new(Some(b.user_id), &b.name)
                     .image(b.avatar_url.as_deref(), app.images)
                     .presence(Some(Presence::Offline))
                     .paint(ui, av);
@@ -2386,6 +2377,67 @@ mod tests {
         assert_eq!(sent.lock()[1].0, "DELETE");
     }
 
+    /// GEL-91: Jonas's menu offers to reset the nickname he has in the
+    /// server, which goes to the server and leaves his account's name.
+    #[test]
+    fn a_nickname_is_reset_from_the_menu() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("nickname-reset-menu");
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path)
+                == (
+                    "DELETE",
+                    &*format!("/servers/{HOME}/members/{JONAS}/nickname"),
+                )
+            {
+                log.lock().push(path.to_owned());
+                return Some(crate::app::testkit::Reply::status(
+                    204,
+                    serde_json::Value::Null,
+                ));
+            }
+            let mut reply = inner(method, path, body)?;
+            if let Some(members) = reply.body["members"].as_array_mut() {
+                for m in members.iter_mut().filter(|m| m["user_id"] == JONAS) {
+                    m["nickname"] = json!(if log.lock().is_empty() {
+                        Some("Jo")
+                    } else {
+                        None
+                    });
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(&mut harness, "Aktionen für Jonas");
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Spitznamen zurücksetzen");
+        click_role(&mut harness, A11y::Button, "Spitznamen zurücksetzen");
+        wait_for(&mut harness, "the reset", |_| sent.lock().len() == 1);
+        let client = harness.state_mut().app().expect("app").client().clone();
+        wait_for(&mut harness, "no nickname in the detail", |_| {
+            client.with_state(|s| {
+                s.detail(HOME.parse().unwrap()).is_some_and(|d| {
+                    d.members
+                        .iter()
+                        .any(|m| m.user_id.to_string() == JONAS && m.nickname.is_none())
+                })
+            })
+        });
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Auszeit …");
+        assert!(harness.query_by_label("Spitznamen zurücksetzen").is_none());
+    }
+
     /// Back on the page, the invites are fetched again.
     #[test]
     fn a_new_visit_loads_the_lists_again() {
@@ -2642,6 +2694,12 @@ mod tests {
         // Moderation's panel: its name, the delete, the ten switches.
         harness.get_by_role_and_label(A11y::Button, "Rolle löschen");
         harness.get_by_label("Name");
+        harness
+            .query_all_by_label("Server verwalten")
+            .next()
+            .expect("Server verwalten")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_node(&mut harness, "Server verwalten", |h| {
             h.query_all_by_label("Server verwalten").next().map(id_of)
         });
@@ -2662,6 +2720,10 @@ mod tests {
             !logged(&log, "DELETE", &path).is_empty()
         });
         // The owner's panel: no delete, every switch on and fixed.
+        harness
+            .get_by_role_and_label(A11y::Button, "Inhaber")
+            .scroll_to_me();
+        harness.run_steps(4);
         click_role(&mut harness, A11y::Button, "Inhaber");
         wait_for(&mut harness, "the owner's panel", |h| {
             h.query_by_label("Rolle löschen").is_none()
@@ -2671,6 +2733,128 @@ mod tests {
             let switch = harness.query_all_by_label(label).next().expect(label);
             assert!(switch.accesskit_node().is_disabled(), "{label}");
         }
+    }
+
+    /// GEL-82: a role's colour turns into a gradient that starts with the
+    /// palette's next colour, whose swatches then pick another; an icon
+    /// comes from the emoji picker and goes with "Symbol entfernen". Each
+    /// change sends the role's whole look.
+    #[test]
+    fn a_role_takes_a_gradient_and_an_icon() {
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, click_last, launcher, wait_for, wait_for_label,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("roles-look");
+        let log = Log::default();
+        let roles_api = with_roles(log.clone());
+        let path = format!("/roles/{MODERATION}");
+        // The stand-in keeps Moderation's look as the server does: `""`
+        // clears, and the server's detail has it from then on.
+        let kept = std::sync::Arc::new(parking_lot::Mutex::new(serde_json::Map::new()));
+        let api = FakeApi::start(true, {
+            let path = path.clone();
+            move |method, at, body| {
+                let mut reply = roles_api(method, at, body)?;
+                if (method, at) == ("PATCH", path.as_str()) {
+                    let sent: serde_json::Value = serde_json::from_str(body).ok()?;
+                    for (key, value) in sent.as_object()? {
+                        let value = match value.as_str() {
+                            Some("") => serde_json::Value::Null,
+                            _ => value.clone(),
+                        };
+                        kept.lock().insert(key.clone(), value);
+                    }
+                    reply.body.as_object_mut()?.extend(kept.lock().clone());
+                } else if (method, at) == ("GET", &format!("/servers/{HOME}")) {
+                    let role = reply.body["roles"][0].as_object_mut()?;
+                    role.extend(kept.lock().clone());
+                }
+                Some(reply)
+            }
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        let sent = |n: usize| -> Option<serde_json::Value> {
+            let all = logged(&log, "PATCH", &path);
+            all.get(n).map(|body| serde_json::from_str(body).unwrap())
+        };
+        let look = |color2: &str, icon: &str| serde_json::json!({"color": "blue", "color2": color2, "icon": icon});
+        let violets = |h: &egui_kittest::Harness<'_, _>| {
+            h.query_all_by_role_and_label(A11y::RadioButton, "Violett")
+                .count()
+        };
+        assert_eq!(violets(&harness), 1, "one colour: its swatches alone");
+        click_role(&mut harness, A11y::RadioButton, "Verlauf");
+        wait_for(&mut harness, "the gradient sent", |_| sent(0).is_some());
+        assert_eq!(sent(0), Some(look("green", "")));
+        wait_for(&mut harness, "the second colour's swatches", |h| {
+            violets(h) == 2
+        });
+        // The second colour's swatches come after the first colour's.
+        click_last(&mut harness, A11y::RadioButton, "Violett");
+        wait_for(&mut harness, "the second colour sent", |_| {
+            sent(1).is_some()
+        });
+        assert_eq!(sent(1), Some(look("violet", "")));
+
+        click_role(&mut harness, A11y::Button, "Symbol wählen");
+        wait_for(&mut harness, "the picker", |h| {
+            h.query_by_role_and_label(A11y::Button, "grinsendes Gesicht")
+                .is_some()
+        });
+        click_role(&mut harness, A11y::Button, "grinsendes Gesicht");
+        wait_for(&mut harness, "the icon sent", |_| sent(2).is_some());
+        assert_eq!(sent(2), Some(look("violet", "😀")));
+        click_role(&mut harness, A11y::Button, "Symbol entfernen");
+        wait_for(&mut harness, "the icon gone", |_| sent(3).is_some());
+        assert_eq!(sent(3), Some(look("violet", "")));
+
+        click_role(&mut harness, A11y::RadioButton, "Einfarbig");
+        wait_for(&mut harness, "one colour sent", |_| sent(4).is_some());
+        assert_eq!(sent(4), Some(look("", "")));
+        wait_for(&mut harness, "the second colour gone", |h| violets(h) == 1);
+    }
+
+    /// GEL-82: against a v0.28 server the role editor offers neither a
+    /// gradient nor an icon, and a colour goes alone (remove in v0.30).
+    #[test]
+    fn a_v028_server_keeps_the_role_editor_as_it_was() {
+        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("roles-look-v028");
+        let log = Log::default();
+        let roles_api = with_roles(log.clone());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(crate::app::testkit::Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.28.2"
+                })));
+            }
+            roles_api(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        for label in ["Verlauf", "Rollensymbol", "Symbol wählen"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
+        click_role(&mut harness, A11y::RadioButton, "Grün");
+        let path = format!("/roles/{MODERATION}");
+        wait_for(&mut harness, "the colour sent", |_| {
+            !logged(&log, "PATCH", &path).is_empty()
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
+        assert_eq!(sent, serde_json::json!({"color": "green"}));
     }
 
     /// "Administrator" shows on every panel but "Alle Mitglieder". Switching it on asks first: cancelled it stays off,
@@ -3505,6 +3689,65 @@ mod tests {
                 "wait_minutes": null, "min_account_age_days": null
             })
         );
+    }
+
+    /// GEL-328: a server image picked in the chooser opens the crop
+    /// dialog first; "Anwenden" uploads it at 256×256.
+    #[test]
+    fn a_picked_server_image_uploads_once_cropped() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, raw_body, wait_for, workspace};
+        use crate::platform::files::{Choosers, set_choosers};
+        use egui_kittest::kittest::Queryable;
+        let config = crate::platform::paths::testing::TempConfig::new("server-image-crop");
+        let file = config.dir.join("icon.png");
+        image::RgbaImage::from_pixel(300, 200, image::Rgba([200, 120, 40, 255]))
+            .save(&file)
+            .expect("png");
+        let uploads: std::sync::Arc<parking_lot::Mutex<Vec<Vec<u8>>>> = Default::default();
+        let kept = uploads.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if (method, path) == ("PUT", format!("/servers/{HOME}/icon").as_str()) {
+                kept.lock().push(raw_body());
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                server["icon_url"] = "/api/server-icons/neu.jpg".into();
+                return Some(Reply::json(server));
+            }
+            workspace(method, path)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        // No chooser here: the window's own path field asks.
+        set_choosers(
+            &harness.ctx,
+            Choosers {
+                bus: None,
+                portal: false,
+                native: false,
+                osascript: "gelabber-test-no-osascript".into(),
+                zenity: "gelabber-test-no-zenity".into(),
+                kdialog: "gelabber-test-no-kdialog".into(),
+                downloads: None,
+                start: Some(config.dir.clone()),
+            },
+        );
+        click(&mut harness, "Bild hochladen");
+        wait_for(&mut harness, "the path field", |h| {
+            h.query_by_label("Dateipfad").is_some()
+        });
+        crate::screens::auth::tests::type_into(
+            &mut harness,
+            "Dateipfad",
+            &file.display().to_string(),
+        );
+        harness.key_press(egui::Key::Enter);
+        wait_for(&mut harness, "the crop dialog", |h| {
+            h.query_by_label("Bild zuschneiden").is_some()
+        });
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert!(uploads.lock().is_empty());
+        click(&mut harness, "Anwenden");
+        wait_for(&mut harness, "the upload", |_| !uploads.lock().is_empty());
+        let picture = image::load_from_memory(&uploads.lock()[0]).expect("an image");
+        assert_eq!((picture.width(), picture.height()), (256, 256));
     }
 
     /// GEL-203: Allgemein holds the server's default notification level,

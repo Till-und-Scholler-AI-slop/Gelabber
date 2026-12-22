@@ -40,6 +40,7 @@ import { IconButton } from "./ui/IconButton.tsx";
 import { Input } from "./ui/Input.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import "./channelAccess.css";
+import { memberPicture } from "../people/displayName.ts";
 
 const COPY = {
   channel: {
@@ -225,7 +226,12 @@ export function ChannelAccessMembers({
         <ul className="channel-members__list">
           {added.map((member) => (
             <li key={member.user_id} className="channel-members__row">
-              <Avatar name={member.name} url={member.avatar_url} decorative />
+              <Avatar
+                id={member.user_id}
+                name={member.name}
+                url={memberPicture(member)}
+                decorative
+              />
               <span className="channel-members__name">{member.name}</span>
               <IconButton
                 label={t("channel.removeMember", { name: member.name })}
@@ -288,7 +294,12 @@ export function ChannelAccessMembers({
                   search.current?.focus();
                 }}
               >
-                <Avatar name={member.name} url={member.avatar_url} decorative />
+                <Avatar
+                  id={member.user_id}
+                  name={member.name}
+                  url={memberPicture(member)}
+                  decorative
+                />
                 {member.name}
               </button>
             ))}
@@ -360,7 +371,12 @@ function SeenByRow({
   const tr = useT(rolesCatalog);
   return (
     <li className="channel-seen-by__row">
-      <Avatar name={member.name} url={member.avatar_url} decorative />
+      <Avatar
+        id={member.user_id}
+        name={member.name}
+        url={memberPicture(member)}
+        decorative
+      />
       <span className="channel-seen-by__name">
         {member.name}
         {mark === "owner" ? (

@@ -3,6 +3,9 @@
 // Each person is a headless Chromium with fake microphone and camera.
 // Run in web/: node scripts/parity/call.mjs [channel] [person[:muted|:camera|:live|:watch],…]
 //   default: Sofa jonas,mira:muted
+// `online` only opens the server, without joining the call: someone online
+// for the member and friend lists (GEL-111). `away` and `dnd` set that
+// presence mode first, and put it back to automatic when the call ends.
 // `watch` presses every "Zuschauen" in the room, and keeps checking once a
 // second, so a Live that starts later is watched too.
 // Cameras show one still picture (a generated y4m) and a Live a still
@@ -30,6 +33,8 @@ const people = (process.argv[3] ?? "jonas,mira:muted").split(",").map((entry) =>
     camera: flags.includes("camera"),
     live: flags.includes("live"),
     watch: flags.includes("watch"),
+    online: flags.includes("online"),
+    mode: flags.includes("dnd") ? "dnd" : flags.includes("away") ? "idle" : null,
   };
 });
 const channel = fixture.servers.home.channels[channelName];
@@ -69,6 +74,16 @@ const browser = await chromium.launch({
   ],
 });
 
+/** The account's presence mode (`PUT /api/me/presence`), for good. */
+async function setMode(context, mode) {
+  const { csrf_token } = await (await context.request.get("/api/auth/session")).json();
+  const set = await context.request.put("/api/me/presence", {
+    data: mode === "auto" ? { mode } : { mode, duration: "forever" },
+    headers: { "X-CSRF-Token": csrf_token },
+  });
+  if (!set.ok()) throw new Error(`presence ${mode}: ${set.status()}`);
+}
+
 /** Presses each "Zuschauen" on the page now and once a second from then on. */
 function watchEveryLive(page) {
   let busy = false;
@@ -103,6 +118,7 @@ for (const person of people) {
     headers: { "X-CSRF-Token": session.csrf_token },
   });
   if (!login.ok()) throw new Error(`login ${person.name}: ${login.status()}`);
+  if (person.mode) await setMode(context, person.mode);
   // getDisplayMedia answers with a canvas that keeps one picture.
   await context.addInitScript(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
@@ -126,6 +142,11 @@ for (const person of people) {
     };
   });
   const page = await context.newPage();
+  if (person.online) {
+    await page.goto(`/s/${fixture.servers.home.id}`, { waitUntil: "networkidle" });
+    console.log(`${person.name} is online${person.mode ? ` (${person.mode})` : ""}`);
+    continue;
+  }
   await page.goto(`/s/${fixture.servers.home.id}/c/${channel}`, { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "Beitreten", exact: true }).first().click();
   await page.getByRole("button", { name: /Verlassen|Auflegen/ }).first().waitFor({ timeout: 20000 });
@@ -148,6 +169,7 @@ for (const person of people) {
 }
 console.log("in the call; Ctrl+C or SIGTERM ends it");
 const stop = async () => {
+  for (const context of browser.contexts()) await setMode(context, "auto").catch(() => {});
   await browser.close();
   await rm(scratch, { recursive: true, force: true });
   process.exit(0);

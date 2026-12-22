@@ -3,6 +3,7 @@
 
 import type { EntryContext, FeedbackKind } from "../feedback/types.ts";
 import type { NoticeKind } from "../notice/notice.ts";
+import type { ServerProfile } from "../servers/types.ts";
 
 export type RegistrationMode = "open" | "invitation";
 
@@ -16,11 +17,9 @@ export type OperatorOverview = {
   open_reports: number;
   /** Feedback entries with status `open`. */
   open_feedback: number;
-  /** This operator gets a mail per new report. */
-  report_mail: boolean;
   /** What the API warned about its configuration at start (GEL-172). */
   warnings: StartupWarning[];
-};
+} & OperatorPreferences;
 
 /** A configuration warning the API logged at start. */
 export type StartupWarning = {
@@ -31,8 +30,13 @@ export type StartupWarning = {
   docs: string;
 };
 
-/** `PATCH /api/operator/preferences`. */
-export type OperatorPreferences = { report_mail: boolean };
+/** What an operator set for themselves. */
+export type OperatorPreferences = {
+  /** A mail per new report. */
+  report_mail: boolean;
+  /** The badge "Betreiber" on their profile card (GEL-106). */
+  profile_badge: boolean;
+};
 
 export type Person = { id: string; name: string };
 
@@ -242,6 +246,9 @@ export type ListingReportSnapshot = {
   /** An ISO 639-1 code from the directory's list. */
   language: string;
   join_mode: "open" | "request";
+  /** The server tag (GEL-98); reports from before it have none. */
+  tag?: string | null;
+  tag_emoji?: string | null;
 };
 
 /** A message as it was when reported, kept after an edit or deletion. */
@@ -267,6 +274,11 @@ export type AccountReportSnapshot = {
   bio: string | null;
   pronouns: string | null;
   status_text: string | null;
+  /** Absent in reports from before v0.29. */
+  status_emoji?: string | null;
+  /** What they showed in the server they were reported from (GEL-94),
+   * where that was anything. */
+  server_profile?: ServerProfile & { server: { id: string; name: string } };
 };
 
 export type ReportPage = Page & { reports: Report[] };

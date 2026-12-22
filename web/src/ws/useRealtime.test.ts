@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client.ts";
 import { takeStamp } from "../auth/scope.ts";
 import { login, logout, resetSessionForTests } from "../auth/session.ts";
+import { useSession } from "../auth/store.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   applyChannelEvent,
@@ -18,15 +19,24 @@ import {
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
 import { Gateway, type SocketLike } from "./client.ts";
-import { applyProfileChanged, parseProfileChange } from "../profile/changes.ts";
+import {
+  applyProfileChanged,
+  applyProfileFrame,
+  parseProfileChange,
+} from "../profile/changes.ts";
 import { getServer } from "../servers/api.ts";
 import { serverKeys } from "../servers/queries.ts";
+import { directoryKeys } from "../discover/queries.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { friendKeys } from "../friends/queries.ts";
+import type { FriendList } from "../friends/types.ts";
 import { profileKeys } from "../profile/queries.ts";
+import { statusDraftOf, statusLine, statusPatch } from "../profile/status.ts";
 import { resetMalformedReports } from "../api/wire.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { AccountFrame, ChatEvent } from "./protocol.ts";
+import { followSession } from "./useGateway.ts";
 import {
   ACCESS_CHANGE_QUIET_MS,
   READY_SPREAD_MS,
@@ -35,7 +45,7 @@ import {
   applyGatewayEvent,
   attachRealtimeRecovery,
   cachedServerName,
-  changedProfile,
+  changedMember,
   deletedChannel,
   isAccessChange,
   isOwnerChange,
@@ -1255,6 +1265,27 @@ it("a resync during the spread joins the waiting round", async () => {
   expect(calls.filter((path) => path.includes("/messages"))).toHaveLength(2);
 });
 
+it("reads the account again on a reconnect, for a status set meanwhile (GEL-111)", async () => {
+  const { gateway: ws, socket, sockets } = gateway();
+  const status = {
+    status_text: "Im Bus",
+    status_emoji: "🚌",
+    status_until: "2026-12-21T20:00:00Z",
+  };
+  install((url) =>
+    json(url.pathname === "/api/me" ? { ...ada, ...status } : []),
+  );
+  await login(ada.email, "password123");
+  cleanups.push(followSession(ws));
+  expect(useSession.getState().user).toEqual(ada);
+  socket.close();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1]!.emit("open");
+  await vi.waitFor(() =>
+    expect(useSession.getState().user).toMatchObject(status),
+  );
+});
+
 it("DM and topicless resync received before bridge attachment remain recoverable", async () => {
   const queryClient = client();
   const { gateway: ws, socket } = gateway();
@@ -1836,6 +1867,7 @@ describe("live profile changes (GEL-278)", () => {
     username: "bea.neu",
     avatar_url: "/api/avatars/neu.webp",
     status_text: "Im Urlaub",
+    status_emoji: "🏖️",
     accent_color: "#ff8800",
     avatar_decoration: "glow",
     ...overrides,
@@ -1949,22 +1981,37 @@ describe("live profile changes (GEL-278)", () => {
     card: queryClient.getQueryState(profileKeys.detail("user-a", 1, "user-b"))
       ?.isInvalidated,
   });
+  // In a 1:1 DM the peer's status too (GEL-111).
+  const beaNeu = {
+    id: "user-b",
+    name: "Bea Neu",
+    avatar_url: "/api/avatars/neu.webp",
+    status_text: "Im Urlaub",
+    status_emoji: "🏖️",
+    name_font: null,
+    name_color: null,
+    avatar_decoration: "glow",
+    accent_color: "#ff8800",
+    tag: null,
+  };
   const updated = {
     members: [0, 1].map(() => ({
       ...member("user-b", "Bea Neu"),
       username: "bea.neu",
       avatar_url: "/api/avatars/neu.webp",
       status_text: "Im Urlaub",
+      status_emoji: "🏖️",
       accent_color: "#ff8800",
       avatar_decoration: "glow",
+      name_font: null,
+      name_color: null,
+      tag: null,
     })),
     others: ["Ada", "Ada"],
     authors: ["Bea Neu:/api/avatars/neu.webp", "Ada:null", "Ada:null"],
     reply: "Bea Neu",
-    dms: [
-      { id: "user-b", name: "Bea Neu", avatar_url: "/api/avatars/neu.webp" },
-    ],
-    dm: { id: "user-b", name: "Bea Neu", avatar_url: "/api/avatars/neu.webp" },
+    dms: [beaNeu],
+    dm: beaNeu,
     card: true,
   };
 
@@ -2042,6 +2089,145 @@ describe("live profile changes (GEL-278)", () => {
     expect(shown(queryClient)).toEqual(updated);
   });
 
+  it("takes an ended status away everywhere on a change without one (GEL-111)", () => {
+    const queryClient = seeded();
+    applyProfileChanged(
+      queryClient,
+      "user-a",
+      1,
+      parseProfileChange(profile())!,
+    );
+    const friends = friendKeys.list("user-a", 1);
+    const bea = {
+      id: "user-b",
+      name: "Bea",
+      username: "bea",
+      avatar_url: null,
+    };
+    queryClient.setQueryData<FriendList>(friends, {
+      friends: [
+        {
+          user: bea,
+          since: "2026-11-17T10:00:00Z",
+          status_text: "Im Urlaub",
+          status_emoji: "🏖️",
+        },
+      ],
+      incoming: [],
+      outgoing: [],
+    });
+
+    applyGatewayEvent(
+      queryClient,
+      "user-a",
+      1,
+      changed(profile({ status_text: null, status_emoji: null })),
+    );
+
+    const seen = shown(queryClient);
+    for (const row of seen.members) expect(statusLine(row ?? {})).toBe("");
+    expect(statusLine(seen.dms![0]!)).toBe("");
+    expect(statusLine(seen.dm!)).toBe("");
+    const friend = queryClient.getQueryData<FriendList>(friends)!.friends[0]!;
+    expect(statusLine(friend)).toBe("");
+    expect(friend.user.name).toBe("Bea Neu");
+    expect(friend).toMatchObject({
+      avatar_decoration: "glow",
+      accent_color: "#ff8800",
+    });
+  });
+
+  describe("your own account (GEL-111)", () => {
+    // Set here to end at 18:00; it is 18:30.
+    const NOW = new Date("2026-12-21T18:30:00Z");
+    const bea = {
+      ...ada,
+      locale: "de" as const,
+      id: "user-b",
+      status_text: "Im Zug",
+      status_emoji: "🚆",
+      status_until: "2026-12-21T18:00:00Z",
+    };
+    beforeEach(() => {
+      useSession.setState({ status: "authenticated", user: bea });
+    });
+    const account = () => useSession.getState().user!;
+
+    it.each([
+      ["2026-12-21T20:00:00Z", "kept"],
+      [null, "never"],
+    ] as const)(
+      "takes a status another device set with its end %s",
+      (until, end) => {
+        const other = { status_text: "Im Bus", status_emoji: "🚌" };
+        applyProfileFrame(seeded(), "user-b", 1, {
+          p: profile({ ...other, name_font: "italic", name_color: "teal" }),
+          u: until,
+        });
+        expect(account()).toMatchObject({
+          ...other,
+          name: "Bea Neu",
+          name_font: "italic",
+          name_color: "teal",
+          status_until: until,
+        });
+        const draft = statusDraftOf(account(), NOW);
+        expect(draft).toEqual({ text: "Im Bus", emoji: "🚌", end });
+        // An edit keeps the new end, and the live status can be cleared.
+        expect(
+          statusPatch({ ...draft, text: "Im Bus 5" }, account(), NOW),
+        ).toMatchObject({ status_text: "Im Bus 5", status_until: until });
+        expect(
+          statusPatch({ ...draft, text: "", emoji: "" }, account(), NOW),
+        ).toEqual({ status_text: "", status_emoji: "", status_until: null });
+      },
+    );
+
+    it("loses its status with the end", () => {
+      const none = { status_text: null, status_emoji: null };
+      const queryClient = seeded();
+      applyProfileFrame(queryClient, "user-b", 1, {
+        p: profile(none),
+        u: null,
+      });
+      expect(account()).toMatchObject({ ...none, status_until: null });
+    });
+
+    it("stays as it is on a change that names no end", () => {
+      const queryClient = seeded();
+      applyGatewayEvent(queryClient, "user-b", 1, changed());
+      applyProfileFrame(queryClient, "user-b", 1, { p: profile() });
+      expect(account()).toBe(bea);
+    });
+  });
+
+  it("keeps the status of a DM peer the viewer blocks hidden (GEL-111)", () => {
+    const queryClient = seeded();
+    queryClient.setQueryData(dmKeys.list("user-a", 1), [
+      { ...dm, blocked: true },
+    ]);
+
+    applyProfileChanged(
+      queryClient,
+      "user-a",
+      1,
+      parseProfileChange(profile())!,
+    );
+
+    expect(shown(queryClient).dms).toEqual([
+      {
+        id: "user-b",
+        name: "Bea Neu",
+        avatar_url: "/api/avatars/neu.webp",
+        name_font: null,
+        name_color: null,
+        avatar_decoration: "glow",
+        accent_color: "#ff8800",
+        tag: null,
+      },
+    ]);
+  });
+
   it("ignores a profile it cannot read, and says so once", () => {
     resetMalformedReports();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -2068,13 +2254,120 @@ describe("live profile changes (GEL-278)", () => {
     ).toBe(true);
   });
 
+  it("carries the name's font and colour to DM peers, as none from a v0.28 server (GEL-82)", () => {
+    expect(parseProfileChange(profile())).toMatchObject({
+      name_font: null,
+      name_color: null,
+    });
+    expect(
+      parseProfileChange(profile({ name_font: "wide", name_color: "ochre" })),
+    ).toMatchObject({ name_font: null, name_color: null });
+    const queryClient = seeded();
+    applyProfileChanged(
+      queryClient,
+      "user-a",
+      1,
+      parseProfileChange(profile({ name_font: "bold", name_color: "teal" }))!,
+    );
+    const dm = queryClient.getQueryData<DirectMessage>(
+      dmKeys.detail("user-a", 1, "dm-b"),
+    );
+    expect(dm?.peer).toMatchObject({
+      name_font: "bold",
+      name_color: "teal",
+    });
+  });
+
+  it("shows and takes away a server tag where the person's name has one (GEL-98)", () => {
+    const film = { server_id: "s-film", text: "FILM", emoji: "🎬" };
+    const queryClient = seeded();
+    queryClient.setQueryData(dmKeys.list("user-a", 1), [
+      { ...dm, blocked: true },
+    ]);
+    const change = (tag: unknown) =>
+      applyGatewayEvent(queryClient, "user-a", 1, changed(profile({ tag })));
+    const tags = () => {
+      const { members: rows, dm: open, dms } = shown(queryClient);
+      return [...rows.map((row) => row?.tag), open?.tag, dms?.[0]?.tag];
+    };
+
+    change(film);
+    // Not in the list's DM, whose peer the viewer blocks.
+    expect(tags()).toEqual([film, film, film, null]);
+
+    change(null);
+    expect(tags()).toEqual([null, null, null, null]);
+
+    change(film);
+    change({ text: 7 });
+    expect(tags()).toEqual([null, null, null, null]);
+  });
+
+  it("reads the own choice of a server tag again on an own pf (GEL-98)", () => {
+    const queryClient = seeded();
+    const key = directoryKeys.tag("user-b", 1);
+    queryClient.setQueryData(key, { server_id: null, tags: [] });
+    const stale = () => queryClient.getQueryState(key)?.isInvalidated;
+
+    applyProfileFrame(queryClient, "user-b", 1, { p: profile() });
+    expect(stale()).toBe(false);
+    applyProfileFrame(queryClient, "user-b", 1, { p: profile(), u: null });
+    expect(stale()).toBe(true);
+  });
+
   it("reads the profile a member's change carries, and nothing else", () => {
     // A decoration this client does not know shows as none.
     expect(
-      changedProfile(changed(profile({ avatar_decoration: "sparkles" }))),
+      changedMember(changed(profile({ avatar_decoration: "sparkles" })))
+        ?.profile,
     ).toMatchObject({ user_id: "user-b", avatar_decoration: null });
-    expect(changedProfile(changed(profile(), { c: "channel" }))).toBeNull();
-    expect(changedProfile(changed(profile(), { t: "c" }))).toBeNull();
-    expect(changedProfile(changed(profile(), { d: { k: "a" } }))).toBeNull();
+    expect(changedMember(changed(profile(), { c: "channel" }))).toBeNull();
+    expect(changedMember(changed(profile(), { t: "c" }))).toBeNull();
+    expect(changedMember(changed(profile(), { d: { k: "a" } }))).toBeNull();
+  });
+
+  it('shows a member\'s nickname in that server alone on {"k":"m"}, and clears it on a frame without one (GEL-91)', () => {
+    const queryClient = seeded();
+    const bea = (server: string) =>
+      members(queryClient, server)?.find((row) => row.user_id === "user-b");
+    const named = (nickname: unknown) =>
+      changed(profile(), { d: { k: "m", profile: profile(), nickname } });
+
+    applyGatewayEvent(queryClient, "user-a", 1, named("Bienchen"));
+    expect([bea("s1")?.nickname, bea("s2")?.nickname ?? null]).toEqual([
+      "Bienchen",
+      null,
+    ]);
+    expect(bea("s1")).toMatchObject({ name: "Bea Neu", role_ids: ["r1"] });
+
+    applyGatewayEvent(queryClient, "user-a", 1, changed());
+    expect(bea("s1")?.nickname).toBeNull();
+
+    applyGatewayEvent(queryClient, "user-a", 1, named("Bienchen"));
+    applyGatewayEvent(queryClient, "user-a", 1, named(null));
+    expect(bea("s1")?.nickname).toBeNull();
+  });
+
+  it("shows a member's picture for that server there alone, and reads their card in it again (GEL-94)", () => {
+    const queryClient = seeded();
+    const bea = (server: string) =>
+      members(queryClient, server)?.find((row) => row.user_id === "user-b");
+    const card = profileKeys.detail("user-a", 1, "user-b", "s1");
+    queryClient.setQueryData(card, { id: "user-b" });
+    const pictured = (server_avatar_url: unknown) =>
+      changed(profile(), {
+        d: { k: "m", profile: profile(), server_avatar_url },
+      });
+
+    applyGatewayEvent(queryClient, "user-a", 1, pictured("/api/x"));
+    expect(bea("s1")).toMatchObject({
+      avatar_url: profile().avatar_url,
+      server_avatar_url: "/api/x",
+    });
+    expect(bea("s2")?.server_avatar_url ?? null).toBeNull();
+    expect(queryClient.getQueryState(card)?.isInvalidated).toBe(true);
+
+    applyGatewayEvent(queryClient, "user-a", 1, pictured(null));
+    expect(bea("s1")?.server_avatar_url).toBeNull();
   });
 });

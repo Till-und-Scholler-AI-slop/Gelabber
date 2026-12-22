@@ -40,6 +40,10 @@ pub struct ListingSettings {
     /// `null` until the owner first saved the form.
     pub language: Option<String>,
     pub join_mode: String,
+    /// The server's tag (GEL-98). It stays stored while the server is not
+    /// listed or delisted; only the owner reads it then.
+    pub tag: Option<String>,
+    pub tag_emoji: Option<String>,
     /// The operator took the server out of the directory.
     pub delisted: bool,
     /// The first time the owner listed it.
@@ -70,6 +74,7 @@ async fn load(
                 COALESCE(l.description, '') AS description, \
                 l.language, \
                 COALESCE(l.join_mode, $2) AS join_mode, \
+                l.tag, l.tag_emoji, \
                 s.delisted_at IS NOT NULL AS delisted, \
                 l.listed_at, s.delisted_reason, s.delisted_until \
          FROM servers s LEFT JOIN server_listings l ON l.server_id = s.id \
@@ -81,6 +86,11 @@ async fn load(
     .await?
     .ok_or(ApiError::NotFound)?;
     let mut settings = row.settings;
+    let shown = settings.listed && !settings.delisted;
+    if !shown && member.require_owner().is_err() {
+        settings.tag = None;
+        settings.tag_emoji = None;
+    }
     if settings.delisted && member.can(Permission::ManageServer) {
         settings.delisting = Some(Measure::new(
             row.delisted_reason,
@@ -103,8 +113,10 @@ async fn read(
     Ok(Json(load(&state, &mut conn, &member).await?))
 }
 
-/// All four fields are required. Options, so that a missing one is a field
-/// error instead of a `400`.
+/// The first four fields are required. Options, so that a missing one is a
+/// field error instead of a `400`. Without `tag` and `tag_emoji`, as from a
+/// v0.28 client, the tag stays as it is; with either, both are replaced
+/// ([`validate::tag`]).
 #[derive(Debug, Deserialize)]
 pub struct SaveBody {
     #[serde(default)]
@@ -115,6 +127,10 @@ pub struct SaveBody {
     language: Option<String>,
     #[serde(default)]
     join_mode: Option<String>,
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    tag_emoji: Option<String>,
 }
 
 /// `PUT /api/servers/{id}/listing` for the owner: saves the form and answers
@@ -138,7 +154,15 @@ async fn save(
     let description = validate::description(body.description.as_deref(), listed, &mut errors);
     let language = validate::language(body.language.as_deref(), &mut errors);
     let join_mode = validate::join_mode(body.join_mode.as_deref(), &mut errors);
+    let tag_sent = body.tag.is_some() || body.tag_emoji.is_some();
+    let tag = validate::tag(
+        body.tag.as_deref().unwrap_or_default(),
+        body.tag_emoji.as_deref().unwrap_or_default(),
+        listed,
+        &mut errors,
+    );
     finish(errors)?;
+    let (tag, tag_emoji) = tag.flatten().unzip();
     let (description, language, join_mode) = (
         description.expect("validated"),
         language.expect("validated"),
@@ -150,13 +174,15 @@ async fn save(
     let old = load(&state, &mut tx, &member).await?;
     sqlx::query(
         "INSERT INTO server_listings \
-             (server_id, listed, description, language, join_mode, listed_at) \
-         VALUES ($1, $2, $3, $4, $5, CASE WHEN $2 THEN now() END) \
+             (server_id, listed, description, language, join_mode, listed_at, tag, tag_emoji) \
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $2 THEN now() END, $7, $8) \
          ON CONFLICT (server_id) DO UPDATE SET \
              listed = EXCLUDED.listed, \
              description = EXCLUDED.description, \
              language = EXCLUDED.language, \
              join_mode = EXCLUDED.join_mode, \
+             tag = CASE WHEN $6 THEN EXCLUDED.tag ELSE server_listings.tag END, \
+             tag_emoji = CASE WHEN $6 THEN EXCLUDED.tag_emoji ELSE server_listings.tag_emoji END, \
              listed_at = COALESCE(server_listings.listed_at, EXCLUDED.listed_at), \
              updated_at = now()",
     )
@@ -165,6 +191,9 @@ async fn save(
     .bind(&description)
     .bind(language)
     .bind(join_mode.as_str())
+    .bind(tag_sent)
+    .bind(tag)
+    .bind(tag_emoji.flatten())
     .execute(&mut *tx)
     .await
     .map_err(|err| match &err {
@@ -177,7 +206,9 @@ async fn save(
         .field("listed", old.listed, settings.listed)
         .field("description", &old.description, &settings.description)
         .field("language", &old.language, &settings.language)
-        .field("join_mode", &old.join_mode, &settings.join_mode);
+        .field("join_mode", &old.join_mode, &settings.join_mode)
+        .field("tag", &old.tag, &settings.tag)
+        .field("tag_emoji", &old.tag_emoji, &settings.tag_emoji);
     audit::record(
         &mut tx,
         server_id,

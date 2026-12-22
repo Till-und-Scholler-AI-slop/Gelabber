@@ -1,6 +1,7 @@
 //! `GET` and `PUT /api/privacy` (GEL-320): whom the account takes message
-//! requests and friend requests from. The defaults are the rules from
-//! before, so nobody's account changed with them.
+//! requests and friend requests from, and who reads its full profile card
+//! (GEL-102). The defaults are the rules from before, so nobody's account
+//! changed with them.
 //!
 //! With `message_requests` off, members of a shared server cannot start a
 //! message request with the account (`crate::dms`); friends still open a
@@ -9,6 +10,10 @@
 //! either hears what a stranger or an unknown person hears, so a setting
 //! cannot be told from someone who does not exist.
 //!
+//! With `card_friends_only` on, everyone who may see the profile and is not
+//! a friend reads the reduced card (`crate::card_whole!`). Switching it sends
+//! the profile anew to all who show it, so it holds at once.
+//!
 //! A `PUT` changes only the fields it names. A change goes to the
 //! account's other sockets (`pv`), which fetch again.
 
@@ -16,7 +21,10 @@ use axum::{Router, extract::State, response::Json, routing::get};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::session::CurrentUser, error::ApiError, gateway::protocol::UserFrame, json::Body,
+    auth::{session::CurrentUser, user},
+    error::ApiError,
+    gateway::protocol::UserFrame,
+    json::Body,
     state::AppState,
 };
 
@@ -65,6 +73,7 @@ impl FriendRequestsFrom {
 pub struct Privacy {
     pub message_requests: bool,
     pub friend_requests: FriendRequestsFrom,
+    pub card_friends_only: bool,
 }
 
 /// What a `PUT` changes; a field it does not name stays as it is.
@@ -74,6 +83,8 @@ struct Change {
     message_requests: Option<bool>,
     #[serde(default)]
     friend_requests: Option<FriendRequestsFrom>,
+    #[serde(default)]
+    card_friends_only: Option<bool>,
 }
 
 async fn read(
@@ -81,7 +92,7 @@ async fn read(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Privacy>, ApiError> {
     sqlx::query_as(
-        "SELECT message_requests, friend_requests_from AS friend_requests \
+        "SELECT message_requests, friend_requests_from AS friend_requests, card_friends_only \
          FROM users WHERE id = $1",
     )
     .bind(user.id)
@@ -98,13 +109,16 @@ async fn write(
 ) -> Result<Json<Privacy>, ApiError> {
     let saved: Privacy = sqlx::query_as(
         "UPDATE users SET message_requests = COALESCE($2, message_requests), \
-                          friend_requests_from = COALESCE($3, friend_requests_from) \
+                          friend_requests_from = COALESCE($3, friend_requests_from), \
+                          card_friends_only = COALESCE($4, card_friends_only) \
          WHERE id = $1 \
-         RETURNING message_requests, friend_requests_from AS friend_requests",
+         RETURNING message_requests, friend_requests_from AS friend_requests, \
+                   card_friends_only",
     )
     .bind(user.id)
     .bind(body.message_requests)
     .bind(body.friend_requests)
+    .bind(body.card_friends_only)
     .fetch_optional(&state.db)
     .await?
     // The account went between the extractor and the update.
@@ -115,6 +129,13 @@ async fn write(
         .await
     {
         tracing::debug!(error = error.code(), "privacy not announced");
+    }
+    if body.card_friends_only.is_some() {
+        match user::by_id(&state.db, user.id).await {
+            Ok(Some(user)) => crate::profile::publish_changed(&state, &user).await,
+            Ok(None) => {}
+            Err(error) => tracing::warn!(error = error.code(), "card setting not announced"),
+        }
     }
     Ok(Json(saved))
 }

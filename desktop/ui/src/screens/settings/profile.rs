@@ -3,18 +3,46 @@
 //! pages/ProfileForm.tsx. "Sicherheit" moved to security.rs, as the web's
 //! to SecurityArea.tsx.
 
-/// `isUploadedAvatar`: an image the API stores itself.
+/// `isUploadedAvatar`: an image the API stores itself. v0.28 clients use
+/// this very check, so an animated upload's address keeps its shape
+/// (GEL-330).
 pub fn is_uploaded_avatar(url: &str) -> bool {
     uploaded(url.trim(), "/api/avatars/")
 }
 
-pub(crate) fn uploaded(url: &str, prefix: &str) -> bool {
+/// `isStoredAvatar`: an account's upload, or a member's picture in one
+/// server (`/api/server-avatars/{server}/{user}/{file}`, GEL-94).
+pub fn is_stored_avatar(url: &str) -> bool {
+    is_uploaded_avatar(url) || in_server(url.trim(), "/api/server-avatars/")
+}
+
+/// `isUploadedBanner`: an account's, or a member's in one server.
+pub(crate) fn is_uploaded_banner(url: &str) -> bool {
+    uploaded(url, "/api/banners/") || in_server(url, "/api/server-banners/")
+}
+
+/// `animatedAvatarUrl` (GEL-330): the animation of an uploaded animated
+/// avatar. The server names an animated upload's file with a version-8 UUID
+/// (`backend/api/src/avatars.rs` `UploadedAvatar`); its address serves the
+/// still, `…/animated` the animation. None for any other address.
+pub fn animated_avatar_url(url: &str) -> Option<String> {
+    let file = url.strip_prefix("/api/avatars/")?.rsplit_once('/')?.1;
+    let animated = uuid::Uuid::parse_str(file).is_ok_and(|file| file.get_version_num() == 8);
+    (animated && uploaded(url, "/api/avatars/")).then(|| format!("{url}/animated"))
+}
+
+fn uploaded(url: &str, prefix: &str) -> bool {
+    ids_after::<2>(url, prefix)
+}
+
+fn in_server(url: &str, prefix: &str) -> bool {
+    ids_after::<3>(url, prefix)
+}
+
+/// `url` is `prefix` and `N` UUIDs between slashes.
+fn ids_after<const N: usize>(url: &str, prefix: &str) -> bool {
     url.strip_prefix(prefix).is_some_and(|rest| {
-        let mut parts = rest.split('/');
-        matches!(
-            (parts.next(), parts.next(), parts.next()),
-            (Some(a), Some(b), None) if uuid::Uuid::parse_str(a).is_ok() && uuid::Uuid::parse_str(b).is_ok()
-        )
+        rest.split('/').count() == N && rest.split('/').all(|id| uuid::Uuid::parse_str(id).is_ok())
     })
 }
 
@@ -61,10 +89,49 @@ mod tests {
             "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d"
         ));
         assert!(!is_uploaded_avatar("/api/avatars/x/y"));
+        // GEL-94: a server's picture is stored here too, but the account's
+        // form does not take it for its own upload.
+        const ID: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+        let there = format!("/api/server-avatars/{ID}/{ID}/{ID}");
+        assert!(is_stored_avatar(&there) && !is_uploaded_avatar(&there));
+        assert!(!is_stored_avatar(&format!("/api/server-avatars/{ID}/{ID}")));
+        assert!(!is_stored_avatar("https://example.org/a.png"));
+        assert!(is_uploaded_banner(&format!("/api/banners/{ID}/{ID}")));
+        assert!(is_uploaded_banner(&format!(
+            "/api/server-banners/{ID}/{ID}/{ID}"
+        )));
+        assert!(!is_uploaded_banner(&there));
+        // GEL-330: the address of an animated upload passes, as it must
+        // for v0.28 clients, which have this very check.
+        let animated = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d";
+        assert!(is_uploaded_avatar(animated));
+        assert_eq!(validate_avatar_url(animated), None);
         assert_eq!(validate_avatar_url(""), None);
         assert_eq!(validate_avatar_url("https://a.example/x.png"), None);
         assert_eq!(validate_avatar_url("http://a.example"), Some("invalid"));
         assert_eq!(validate_avatar_url("https:///x"), Some("invalid"));
+    }
+
+    /// GEL-330: only an uploaded avatar whose file name is a version-8 UUID
+    /// has an animation, next to its still picture.
+    #[test]
+    fn an_animated_upload_names_its_animation() {
+        let still = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d";
+        assert_eq!(
+            animated_avatar_url(still),
+            Some(format!("{still}/animated"))
+        );
+        for other in [
+            "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d".to_owned(),
+            format!("{still}?animated"),
+            format!("{still}/animated"),
+            format!(" {still}"),
+            "/api/avatars/x/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d".to_owned(),
+            "https://cdn.example/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d".to_owned(),
+            "/api/banners/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d".to_owned(),
+        ] {
+            assert_eq!(animated_avatar_url(&other), None, "{other}");
+        }
     }
 
     /// One rule for removing the picture (GEL-101): the field empties for

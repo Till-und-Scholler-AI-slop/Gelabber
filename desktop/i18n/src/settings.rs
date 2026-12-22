@@ -40,8 +40,8 @@ crate::strings! {
     area_notifications_label = "Benachrichtigungen" | "Notifications";
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
-    area_privacy_description = "Wer dir Anfragen schicken darf und welchen Domains du vertraust."
-        | "Who may send you requests and which domains you trust.";
+    area_privacy_description = "Wer dir Anfragen schicken darf, wer dein ganzes Profil sieht und welchen Domains du vertraust."
+        | "Who may send you requests, who sees your full profile and which domains you trust.";
     area_advanced_label = "Erweitert" | "Advanced";
     area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
@@ -70,7 +70,7 @@ crate::strings! {
     advanced_account_id_copy = "Konto-ID kopieren" | "Copy account ID";
 
     /// Who may send the account requests (GEL-320), kept in the account.
-    privacy_requests_title = "Nachrichten- und Freundschaftsanfragen" | "Message and friend requests";
+    privacy_requests_title = "Anfragen und Profil" | "Requests and profile";
     privacy_requests_messages = "Nachrichtenanfragen von Mitgliedern gemeinsamer Server"
         | "Message requests from members of shared servers";
     privacy_requests_messages_hint = "Aus: Nur Freunde können dir eine neue Direktnachricht schreiben. Bestehende Unterhaltungen und Anfragen bleiben."
@@ -82,6 +82,11 @@ crate::strings! {
     privacy_requests_friends_servers = "Mitgliedern gemeinsamer Server" | "Members of shared servers";
     privacy_requests_friends_code = "Nur mit meinem Freundescode" | "Only with my friend code";
     privacy_requests_friends_none = "Niemandem" | "Nobody";
+    /// Who sees the whole profile card (GEL-102).
+    privacy_card_friends_only = "Vollständige Profilkarte nur Freunden zeigen"
+        | "Show my full profile card only to friends";
+    privacy_card_friends_only_hint = "Alle anderen sehen weiter deinen Namen, dein Bild, ob du online bist, deine Rollen und seit wann es dein Konto gibt. Status, Pronomen, „Über mich“, Banner, Akzentfarbe und gemeinsame Server und Freunde sehen sie nicht."
+        | "Everyone else still sees your name, your picture, whether you are online, your roles and when your account was created. They do not see your status, pronouns, “About me”, banner, accent colour or the servers and friends you share.";
     privacy_requests_failed = "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
         | "The setting could not be saved. Try again.";
 
@@ -142,6 +147,9 @@ crate::strings! {
     profile_uploading = "Lädt hoch…" | "Uploading…";
     profile_removing = "Entfernt…" | "Removing…";
     profile_pick_label = "Avatar-Bild auswählen" | "Choose avatar picture";
+    /// Beside the picture's and the banner's upload buttons: a file dropped
+    /// on the page uploads too (GEL-326).
+    profile_drop_hint = "oder Bild hierher ziehen" | "or drop an image here";
     profile_name = "Name" | "Name";
     profile_username_hint = "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert."
         | "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.";
@@ -154,6 +162,10 @@ crate::strings! {
     profile_saving = "Speichern…" | "Saving…";
     profile_picture = "Profilbild" | "Profile picture";
     profile_picture_saved = "Profilbild gespeichert." | "Profile picture saved.";
+    /// The earlier uploads under the picture (GEL-332).
+    profile_recent = "Frühere Bilder" | "Earlier pictures";
+    profile_recent_hint = "Nur du siehst diese Bilder." | "Only you can see these pictures.";
+    profile_recent_not_removed = "Bild nicht entfernt." | "Picture not removed.";
     /// The avatar URL field's placeholder.
     profile_avatar_url_placeholder = "https://…" | "https://…";
     /// A picked or dropped picture that is too large (web auth avatarImage).
@@ -162,6 +174,16 @@ crate::strings! {
     /// Gelabber reading it instead of a browser).
     image_unreadable = "Dieses Bild kann Gelabber nicht lesen. PNG, JPEG, WebP oder GIF gehen."
         | "Gelabber can’t read this image. PNG, JPEG, WebP or GIF work.";
+    /// An animated GIF or WebP picked as the avatar (GEL-330): within the
+    /// server's limits it uploads as it is, outside them its first frame
+    /// can be cropped instead.
+    animated_avatar_title = "Animiertes Bild" | "Animated picture";
+    animated_avatar_fits = "Animierte Bilder werden nicht zugeschnitten, sondern so verwendet, wie sie sind. Deshalb müssen sie quadratisch sein."
+        | "Animated pictures are not cropped but used as they are, so they must be square.";
+    animated_avatar_upload = "Hochladen" | "Upload";
+    animated_avatar_outside = "Dieses animierte Bild passt nicht. Animierte Bilder müssen quadratisch sein und dürfen höchstens 512 × 512 Pixel, 2 MB und 200 Einzelbilder haben. Du kannst stattdessen das erste Bild verwenden und zuschneiden."
+        | "This animated picture doesn’t fit. Animated pictures must be square and at most 512 × 512 pixels, 2 MB and 200 frames. You can use its first frame instead and crop it.";
+    animated_avatar_first_frame = "Erstes Bild verwenden" | "Use first frame";
 
     /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
     security_signed_in_as = "Angemeldet als <b>{email}</b>" | "Signed in as <b>{email}</b>";
@@ -217,6 +239,45 @@ crate::strings! {
     card_decoration_glow = "Leuchten" | "Glow";
     card_decoration_rainbow = "Regenbogen" | "Rainbow";
     card_decoration_stars = "Sterne" | "Stars";
+    /// How one's card is drawn (GEL-335).
+    card_effect = "Effekt" | "Effect";
+    card_effect_none = "Keiner" | "None";
+    card_effect_shimmer = "Schimmer" | "Shimmer";
+    card_effect_stars = "Sterne" | "Stars";
+    card_effect_confetti = "Konfetti" | "Confetti";
+    card_effect_hint = "Läuft einmal, wenn jemand dein Profil öffnet."
+        | "Plays once when someone opens your profile.";
+    card_frame = "Kartenrahmen" | "Card frame";
+    card_frame_none = "Keiner" | "None";
+    card_frame_line = "Linie" | "Line";
+    card_frame_double = "Doppellinie" | "Double line";
+    card_frame_gradient = "Verlauf" | "Gradient";
+    card_tint = "Karte einfärben" | "Colour my card";
+    card_tint_hint = "Mischt deine Akzentfarbe in Hintergrund und Rand."
+        | "Mixes your accent colour into background and border.";
+    card_tint_no_accent = "Wirkt erst, wenn du oben eine Akzentfarbe gewählt hast."
+        | "Has no effect until you choose an accent colour above.";
+    /// How one's name is drawn (GEL-82).
+    card_name_font = "Schrift des Namens" | "Name font";
+    card_name_font_standard = "Standard" | "Standard";
+    card_name_font_italic = "Kursiv" | "Italic";
+    card_name_font_bold = "Kräftig" | "Bold";
+    card_name_font_light = "Leicht" | "Light";
+    card_name_color = "Farbe des Namens" | "Name colour";
+    card_name_color_none = "Keine" | "None";
+    card_name_color_hint = "Auf Servern gilt die Farbe deiner höchsten Rolle."
+        | "On servers, the colour of your highest role applies.";
+    card_name_preview = "Vorschau" | "Preview";
+    /// The server tag after the account's name (GEL-98).
+    card_tag_title = "Server-Tag" | "Server tag";
+    card_tag_label = "Tag hinter deinem Namen" | "Tag after your name";
+    card_tag_hint = "Es steht in Nachrichten, in der Mitgliederliste und in deinem Profil. Alle, die deinen Namen dort sehen, sehen damit auch, dass du zu diesem Server gehörst."
+        | "It shows in messages, in the member list and on your profile. Everyone who sees your name there also sees that you belong to this server.";
+    card_tag_none = "Kein Tag" | "No tag";
+    card_tag_hidden = "Zurzeit nicht sichtbar" | "Not visible at the moment";
+    card_tag_hidden_hint = "Der Server deines Tags steht gerade nicht im Verzeichnis oder hat kein Tag mehr. Das Tag erscheint wieder, sobald sich das ändert."
+        | "The server of your tag is not in the directory at the moment or no longer has a tag. Your tag shows again once that changes.";
+    card_tag_failed = "Die Auswahl konnte nicht gespeichert werden." | "The choice couldn’t be saved.";
     card_pronouns = "Pronomen" | "Pronouns";
     card_pronouns_placeholder = "z. B. sie/ihr" | "e.g. she/her";
     card_status = "Statustext" | "Status text";
@@ -623,6 +684,22 @@ pub fn media_trouble_codec_not_possible(codec: &str) -> String {
 
 /// `uploadQuota.used`: today's uploads, the daily limit and the local clock
 /// time it resets at.
+/// "Früheres Bild {n} verwenden", an earlier picture's accessible name.
+pub fn profile_recent_use(n: usize) -> String {
+    match get() {
+        Locale::De => format!("Früheres Bild {n} verwenden"),
+        Locale::En => format!("Use earlier picture {n}"),
+    }
+}
+
+/// "Früheres Bild {n} entfernen", its "Entfernen" button's accessible name.
+pub fn profile_recent_remove(n: usize) -> String {
+    match get() {
+        Locale::De => format!("Früheres Bild {n} entfernen"),
+        Locale::En => format!("Remove earlier picture {n}"),
+    }
+}
+
 pub fn upload_quota_used(used: &str, limit: &str, time: &str) -> String {
     match get() {
         Locale::De => {

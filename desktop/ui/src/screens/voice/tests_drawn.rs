@@ -511,7 +511,9 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
         id,
         name: name.into(),
         account: name.into(),
+        name_style: Default::default(),
         avatar: None,
+        frame: None,
         me,
         member: true,
         muted: false,
@@ -2583,4 +2585,46 @@ fn a_narrow_stage_header_has_one_view_menu() {
     h.run_steps(4);
     assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_none());
     assert_eq!(expanded(&h), Some(false));
+}
+
+/// GEL-335: everywhere in the room someone's avatar has their frame, and
+/// while they speak only the speaking ring.
+#[test]
+fn the_speaking_ring_takes_the_frames_place() {
+    type Place = fn(&mut Ui, &mut AppCtx, Rect, &Person);
+    let places: [(&str, Place); 5] = [
+        ("card", |ui, app, rect, p| {
+            tile::card(ui, app, rect, SERVER, p)
+        }),
+        ("chip", |ui, app, rect, p| {
+            tile::chip(ui, app, rect, SERVER, p)
+        }),
+        ("strip", |ui, app, rect, p| {
+            tile::strip_person(ui, app, rect, SERVER, p, false, 1.0, false);
+        }),
+        ("seat", |ui, app, rect, p| {
+            tile::seat_row(ui, app, rect, SERVER, p);
+        }),
+        ("tile", |ui, app, rect, p| {
+            tile::person_tile(ui, app, rect, SERVER, p, false);
+        }),
+    ];
+    for (place, draw) in places {
+        let shapes = |framed: bool, speaking: bool| {
+            let mut jonas = person(JONAS, "Jonas", false);
+            jonas.speaking = speaking;
+            if framed {
+                jonas.frame = crate::widgets::AvatarFrame::of(Some("stars"), Some("#ff5500"));
+            }
+            let (client, call) = offline();
+            let mut h = harness(client, call, move |ui, app| {
+                let rect = Rect::from_min_size(pos2(40.0, 40.0), vec2(240.0, 160.0));
+                draw(ui, app, rect, &jonas);
+            });
+            h.run_steps(2);
+            h.output().shapes.len()
+        };
+        assert!(shapes(true, false) > shapes(false, false), "{place}");
+        assert_eq!(shapes(true, true), shapes(false, true), "{place}");
+    }
 }

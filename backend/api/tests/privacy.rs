@@ -79,25 +79,25 @@ async fn the_settings_start_open_and_a_put_changes_only_what_it_names(pool: PgPo
     let mut ada = person(&state, "ada@example.com", "Ada").await;
     assert_eq!(
         privacy(&mut ada).await,
-        json!({ "message_requests": true, "friend_requests": "everyone" })
+        json!({ "message_requests": true, "friend_requests": "everyone", "card_friends_only": false })
     );
 
     let res = change(&mut ada, json!({ "message_requests": false })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body,
-        json!({ "message_requests": false, "friend_requests": "everyone" })
+        json!({ "message_requests": false, "friend_requests": "everyone", "card_friends_only": false })
     );
     let res = change(&mut ada, json!({ "friend_requests": "servers" })).await;
     assert_eq!(
         res.body,
-        json!({ "message_requests": false, "friend_requests": "servers" })
+        json!({ "message_requests": false, "friend_requests": "servers", "card_friends_only": false })
     );
     let res = change(&mut ada, json!({ "friend_requests": "friends" })).await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.body);
     assert_eq!(
         privacy(&mut ada).await,
-        json!({ "message_requests": false, "friend_requests": "servers" })
+        json!({ "message_requests": false, "friend_requests": "servers", "card_friends_only": false })
     );
 }
 

@@ -18,6 +18,7 @@ pub mod reminder;
 pub mod report;
 pub mod saved;
 pub mod scheduled;
+mod shared;
 pub mod switcher;
 
 use std::sync::Arc;
@@ -29,7 +30,9 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
+use crate::screens::chat::attachments::Lightbox;
 use crate::screens::chat::{self, ChatRequest};
+use crate::screens::settings::profile::animated_avatar_url;
 
 pub use confirm::{ConfirmAction, Question, open_link};
 pub use inbox::InboxView;
@@ -47,6 +50,8 @@ pub enum Overlay {
     Scheduled(scheduled::ScheduledDialog),
     Saved(saved::SavedDialog),
     Reminder(reminder::ReminderDialog),
+    /// The listing behind a server tag (GEL-98).
+    Listing(Uuid),
 }
 
 #[derive(Default)]
@@ -55,6 +60,8 @@ struct OverlayState {
     account: Option<Uuid>,
     overlay: Option<Overlay>,
     question: Option<Question>,
+    /// A profile's picture shown large over everything (GEL-332).
+    avatar: Option<Lightbox>,
     toasts: message_toasts::MessageToasts,
     /// The route the open dialogs belong to.
     route: Option<Route>,
@@ -104,6 +111,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
             | Some(super::state::Dialog::Category { server: id, .. }) => server == Some(*id),
             Some(super::state::Dialog::Invite(invite)) => server == Some(invite.server),
             Some(super::state::Dialog::CallStatus(edit)) => server == Some(edit.server),
+            Some(super::state::Dialog::ServerProfile(edit)) => server == Some(edit.server),
             Some(super::state::Dialog::NewMessage(_)) => dms,
             // A group's dialog stays on its page (GEL-311).
             Some(super::state::Dialog::Group(group)) => *route == Route::Dm(group.group),
@@ -212,6 +220,13 @@ pub fn open_user(ctx: &egui::Context, user: Uuid) {
     open(ctx, Overlay::User(profile::UserDialog::new(user)));
 }
 
+/// `openListingCard`: `server`'s listing, in place of the overlay whose
+/// server tag was clicked (a profile).
+pub fn open_listing(ctx: &egui::Context, server: Uuid) {
+    crate::screens::discover::load_card(ctx, server);
+    open(ctx, Overlay::Listing(server));
+}
+
 /// `openNotificationSettings`.
 pub fn open_notifications(ctx: &egui::Context, target: Target) {
     open(ctx, Overlay::Notify(notify::NotifyDialog::new(target)));
@@ -239,6 +254,18 @@ pub fn ask(ctx: &egui::Context, question: Question) {
     let mut s = state.lock();
     s.question = Some(question);
     s.opened = ctx.cumulative_frame_nr();
+    ctx.request_repaint();
+}
+
+/// Shows the uploaded avatar at `url` large, as the chat's image viewer
+/// does, over the profile it was clicked in (GEL-332); an animated one
+/// plays there (GEL-330).
+pub fn open_avatar(ctx: &egui::Context, url: &str, name: &str) {
+    let name = name.to_owned();
+    shared(ctx).lock().avatar = Some(match animated_avatar_url(url) {
+        Some(animation) => Lightbox::animated_avatar(animation, name),
+        None => Lightbox::single(url.to_owned(), name),
+    });
     ctx.request_repaint();
 }
 
@@ -354,10 +381,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let state = shared(&ctx);
     message_toasts::collect(&ctx, app, &mut state.lock().toasts);
 
-    let (mut overlay, mut question) = {
+    let (mut overlay, mut question, mut avatar) = {
         let mut s = state.lock();
-        (s.overlay.take(), s.question.take())
+        (s.overlay.take(), s.question.take(), s.avatar.take())
     };
+    // The picture over a profile takes Esc; the dialog under it stays.
+    let avatar_escape =
+        avatar.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     // The question on top gets Esc and Enter; the overlay under it none.
     let escape =
         question.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
@@ -373,13 +403,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
         Some(Overlay::Saved(d)) => saved::show(ui, app, d),
         Some(Overlay::Reminder(d)) => reminder::show(&ctx, app, d),
+        Some(Overlay::Listing(server)) => crate::screens::discover::card(&ctx, app, *server),
         None => false,
     };
     let answered = match &mut question {
         Some(q) => confirm::show(ui, app, q, escape),
         None => false,
     };
+    if avatar_escape {
+        avatar = None;
+    } else {
+        chat::attachments::show_lightbox(&ctx, app, &mut avatar);
+    }
     let mut s = state.lock();
+    if s.avatar.is_none() {
+        s.avatar = avatar;
+    }
     if keep && s.overlay.is_none() {
         s.overlay = overlay;
     }

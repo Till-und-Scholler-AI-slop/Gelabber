@@ -57,9 +57,9 @@ pub struct Context {
     pub moderate: bool,
     /// Their timeout runs: "Auszeit aufheben".
     pub timed_out: bool,
-    /// The server keeps nicknames (a v0.27 server does not; remove in
-    /// v0.29).
-    pub nicknames: bool,
+    /// They have a nickname in the server (GEL-91): "Spitznamen
+    /// zurücksetzen". None on a v0.28 server, which keeps none.
+    pub server_nickname: bool,
 }
 
 /// What an entry does.
@@ -79,6 +79,7 @@ pub enum Act {
     Report,
     Timeout,
     LiftTimeout,
+    ResetNickname,
     Kick,
     Ban,
 }
@@ -100,6 +101,7 @@ impl Act {
             Self::Report => members::profile_report(),
             Self::Timeout => members::moderation_timeout(),
             Self::LiftTimeout => members::moderation_timeout_lift(),
+            Self::ResetNickname => members::moderation_nickname_reset(),
             Self::Kick => members::moderation_kick(),
             Self::Ban => members::moderation_ban(),
         }
@@ -114,7 +116,7 @@ impl Act {
             Self::Accept => Icon::Check,
             Self::Withdraw | Self::Unfriend => Icon::Close,
             Self::SetNickname => Icon::Pencil,
-            Self::RemoveNickname => Icon::Trash,
+            Self::RemoveNickname | Self::ResetNickname => Icon::Trash,
             Self::Block | Self::Unblock | Self::Ban => Icon::Ban,
             Self::Report => Icon::Flag,
             Self::Timeout | Self::LiftTimeout => Icon::Clock,
@@ -160,13 +162,11 @@ pub fn person_menu_entries(cx: &Context) -> Vec<Entry> {
             Relation::Friend => Act::Unfriend,
         }));
     }
-    if cx.nicknames {
-        if cx.relation == Some(Relation::Friend) && !cx.blocked {
-            out.push(Entry::Act(Act::SetNickname));
-        }
-        if cx.nickname {
-            out.push(Entry::Act(Act::RemoveNickname));
-        }
+    if cx.relation == Some(Relation::Friend) && !cx.blocked {
+        out.push(Entry::Act(Act::SetNickname));
+    }
+    if cx.nickname {
+        out.push(Entry::Act(Act::RemoveNickname));
     }
     out.push(Entry::Act(if cx.blocked {
         Act::Unblock
@@ -179,6 +179,9 @@ pub fn person_menu_entries(cx: &Context) -> Vec<Entry> {
         out.push(Entry::Act(Act::Timeout));
         if cx.timed_out {
             out.push(Entry::Act(Act::LiftTimeout));
+        }
+        if cx.server_nickname {
+            out.push(Entry::Act(Act::ResetNickname));
         }
         out.push(Entry::Act(Act::Kick));
         out.push(Entry::Act(Act::Ban));
@@ -250,6 +253,7 @@ pub fn context(ctx: &Egui, app: &AppCtx, person: &Person) -> Context {
         });
         let timed_out = member
             .is_some_and(|(_, m)| crate::timeout::active(ctx, m.timeout_until, now).is_some());
+        let server_nickname = member.is_some_and(|(_, m)| m.nickname.is_some());
         Context {
             own: me == Some(person.user),
             deleted: person.deleted,
@@ -260,7 +264,7 @@ pub fn context(ctx: &Egui, app: &AppCtx, person: &Person) -> Context {
             can_write: person.write_in.is_some(),
             moderate,
             timed_out,
-            nicknames: s.nicknames_supported(),
+            server_nickname,
         }
     })
 }
@@ -310,6 +314,7 @@ pub fn run(ctx: &Egui, app: &mut AppCtx, person: &Person, act: Act) {
             overlays::report::Target::Account {
                 id: user,
                 name: name.to_owned(),
+                server: person.server,
             },
         ),
         Act::Timeout | Act::Kick | Act::Ban => {
@@ -325,6 +330,11 @@ pub fn run(ctx: &Egui, app: &mut AppCtx, person: &Person, act: Act) {
         Act::LiftTimeout => {
             if let Some(server) = person.server {
                 client.lift_timeout(server, user);
+            }
+        }
+        Act::ResetNickname => {
+            if let Some(server) = person.server {
+                client.reset_server_nickname(server, user);
             }
         }
     }
@@ -345,7 +355,7 @@ mod tests {
             can_write: false,
             moderate: false,
             timed_out: false,
-            nicknames: true,
+            server_nickname: false,
         }
     }
 
@@ -425,20 +435,6 @@ mod tests {
         assert_eq!(
             acts(&ended),
             [Profile, Message, AddFriend, RemoveNickname, Block, Report].map(Some)
-        );
-    }
-
-    #[test]
-    fn a_v0_27_server_offers_no_nicknames() {
-        let old = Context {
-            relation: Some(Relation::Friend),
-            nickname: true,
-            nicknames: false,
-            ..cx(Surface::Dm)
-        };
-        assert_eq!(
-            acts(&old),
-            [Profile, Message, Unfriend, Block, Report].map(Some)
         );
     }
 
@@ -530,5 +526,68 @@ mod tests {
             ..cx(Surface::DmRow)
         };
         assert!(!acts(&in_dm).contains(&Some(Kick)));
+    }
+
+    /// GEL-91: a moderator who may give the member a timeout resets the
+    /// nickname they have in the server; nobody resets one that is not
+    /// there (as on a v0.28 server, which keeps none), and nobody without
+    /// the moderation or outside the server.
+    #[test]
+    fn a_moderator_resets_a_nickname_the_member_has() {
+        let named = Context {
+            moderate: true,
+            server_nickname: true,
+            ..cx(Surface::MemberList)
+        };
+        assert_eq!(
+            acts(&named)[5..],
+            [
+                None,
+                Some(Timeout),
+                Some(ResetNickname),
+                Some(Kick),
+                Some(Ban)
+            ]
+        );
+        let timed_out = Context {
+            timed_out: true,
+            ..named
+        };
+        assert_eq!(
+            acts(&timed_out)[6..],
+            [
+                Some(Timeout),
+                Some(LiftTimeout),
+                Some(ResetNickname),
+                Some(Kick),
+                Some(Ban)
+            ]
+        );
+        for (cx, why) in [
+            (
+                Context {
+                    server_nickname: false,
+                    ..named
+                },
+                "no nickname",
+            ),
+            (
+                Context {
+                    moderate: false,
+                    ..named
+                },
+                "no moderation of them",
+            ),
+            (Context { own: true, ..named }, "oneself"),
+            (
+                Context {
+                    surface: Surface::DmRow,
+                    ..named
+                },
+                "outside the server",
+            ),
+        ] {
+            assert!(!acts(&cx).contains(&Some(ResetNickname)), "{why}");
+        }
     }
 }

@@ -1420,6 +1420,8 @@ fn full_card() -> Value {
     json!({
         "bio": "Über mich", "pronouns": "sie/ihr", "status_text": "Im Urlaub",
         "accent_color": "#3366ff", "banner_color": "#112233", "avatar_decoration": "rainbow",
+        "name_font": "light", "name_color": "coral",
+        "profile_effect": "stars", "card_frame": "double", "card_tinted": true,
     })
 }
 
@@ -1503,12 +1505,17 @@ async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
         "accent_color",
         "banner_color",
         "banner_url",
+        "profile_effect",
+        "card_frame",
     ] {
         assert_eq!(reduced[field], Value::Null, "{field}: {reduced}");
     }
+    assert_eq!(reduced["card_tinted"], false, "{reduced}");
     assert_eq!(reduced["name"], "Ada", "{reduced}");
     assert_eq!(reduced["username"], whole["username"], "{reduced}");
     assert_eq!(reduced["avatar_decoration"], "rainbow", "{reduced}");
+    assert_eq!(reduced["name_font"], "light", "{reduced}");
+    assert_eq!(reduced["name_color"], "coral", "{reduced}");
     assert_eq!(reduced["created_at"], whole["created_at"], "{reduced}");
     let (status, _, _) = w.bob.send_raw(Method::GET, &banner, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the banner is the card's");
@@ -1516,9 +1523,13 @@ async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
     assert_eq!(row["status_text"], Value::Null, "{row}");
     assert_eq!(row["accent_color"], Value::Null, "{row}");
     assert_eq!(row["avatar_decoration"], "rainbow", "{row}");
+    assert_eq!(row["name_font"], "light", "{row}");
+    assert_eq!(row["name_color"], "coral", "{row}");
     assert_eq!(row["name"], "Ada", "{row}");
     let peer = dm_peer(&mut w.bob, &ada).await;
     assert!(peer.get("status_text").is_none(), "{peer}");
+    assert_eq!(peer["name_font"], "light", "{peer}");
+    assert_eq!(peer["name_color"], "coral", "{peer}");
     assert_eq!(peer["name"], "Ada", "{peer}");
 
     // Nothing is hidden from Ada.
@@ -1602,6 +1613,8 @@ async fn the_one_blocked_sees_the_blocker_offline_and_reduced_live(pool: PgPool)
     assert_eq!(pf["p"]["accent_color"], Value::Null, "{pf}");
     assert_eq!(pf["p"]["name"], "Ada", "{pf}");
     assert_eq!(pf["p"]["avatar_decoration"], "rainbow", "{pf}");
+    assert_eq!(pf["p"]["name_font"], "light", "{pf}");
+    assert_eq!(pf["p"]["name_color"], "coral", "{pf}");
 
     // What Ada changes now reaches Bob the same way.
     let res = w

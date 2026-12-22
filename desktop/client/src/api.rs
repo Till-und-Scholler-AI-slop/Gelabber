@@ -550,14 +550,40 @@ impl Http {
             .await
     }
 
+    /// `GET /api/me/avatars` (GEL-332). A v0.28 server has no such route
+    /// and keeps none: its 404 is an empty list (remove in v0.30).
+    pub async fn recent_avatars(&self) -> Result<Vec<RecentAvatar>> {
+        match self.get("/me/avatars").await {
+            Err(error) if error.status() == Some(404) => Ok(Vec::new()),
+            other => other,
+        }
+    }
+
+    /// `PUT /api/me/avatar/{file}`: a recent upload becomes the picture
+    /// again, and the one it replaces joins the recent ones.
+    pub async fn use_recent_avatar(&self, file: Uuid) -> Result<User> {
+        self.send_empty(Method::PUT, &format!("/me/avatar/{file}"))
+            .await
+    }
+
+    /// `DELETE /api/me/avatars/{file}` (`204`): the recent upload is
+    /// deleted for good.
+    pub async fn remove_recent_avatar(&self, file: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/me/avatars/{file}"))
+            .await
+    }
+
     /// Raw PNG/JPEG/WebP, at most 960×320 and 1 MiB.
     pub async fn upload_banner(&self, content_type: &str, data: Vec<u8>) -> Result<User> {
         self.send_bytes(Method::PUT, "/me/banner", content_type, data)
             .await
     }
 
-    pub async fn user_profile(&self, user: Uuid) -> Result<PublicProfile> {
-        self.get(&format!("/users/{user}")).await
+    /// `server`: with what `user` shows there (GEL-94). A v0.28 server
+    /// ignores it (remove in v0.30).
+    pub async fn user_profile(&self, user: Uuid, server: Option<Uuid>) -> Result<PublicProfile> {
+        let query = server.map_or_else(String::new, |server| format!("?server={server}"));
+        self.get(&format!("/users/{user}{query}")).await
     }
 
     pub async fn themes(&self) -> Result<ThemeDocument> {
@@ -813,6 +839,57 @@ impl Http {
         self.send_empty(
             Method::DELETE,
             &format!("/servers/{server}/members/{user}/timeout"),
+        )
+        .await
+    }
+
+    /// The caller's own texts in `server`: the nickname (GEL-91), "Über
+    /// mich" and the pronouns (GEL-94). Answers all the server keeps.
+    pub async fn set_server_texts(
+        &self,
+        server: Uuid,
+        texts: &ServerProfilePatch,
+    ) -> Result<ServerProfile> {
+        self.send(
+            Method::PATCH,
+            &format!("/servers/{server}/members/me"),
+            texts,
+        )
+        .await
+    }
+
+    /// The caller's own picture or banner in `server` (GEL-94), under the
+    /// rules of [`Self::upload_avatar`] and [`Self::upload_banner`]; a
+    /// still.
+    pub async fn upload_server_picture(
+        &self,
+        server: Uuid,
+        picture: ServerPicture,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<ServerProfile> {
+        let path = format!("/servers/{server}/members/me/{}", picture.name());
+        self.send_bytes(Method::PUT, &path, content_type, data)
+            .await
+    }
+
+    /// The account's picture or banner shows in `server` again; also
+    /// answers when none was set there.
+    pub async fn remove_server_picture(
+        &self,
+        server: Uuid,
+        picture: ServerPicture,
+    ) -> Result<ServerProfile> {
+        let path = format!("/servers/{server}/members/me/{}", picture.name());
+        self.send_empty(Method::DELETE, &path).await
+    }
+
+    /// A moderator takes `user`'s nickname in `server` away (GEL-91); also
+    /// answers when none was set.
+    pub async fn reset_server_nickname(&self, server: Uuid, user: Uuid) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/members/{user}/nickname"),
         )
         .await
     }
@@ -1986,6 +2063,12 @@ impl Http {
         self.get(&format!("/directory/listings{qs}")).await
     }
 
+    /// One listing, as the search shows it: what a server tag opens
+    /// (GEL-98). 404 when the caller may not see it.
+    pub async fn listing(&self, server: Uuid) -> Result<Listing> {
+        self.get(&format!("/directory/listings/{server}")).await
+    }
+
     /// An open server: the caller becomes a member; the answer is the list
     /// row. Also `200` when already a member.
     pub async fn join_listing(&self, server: Uuid) -> Result<Server> {
@@ -2445,6 +2528,53 @@ mod tests {
         .to_string()
     }
 
+    /// The server tag's own routes (GEL-98); 404 is a server without them.
+    #[test]
+    fn a_server_tag_is_read_chosen_and_opened() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            let choices = r#"{"server_id":"00000000-0000-0000-0000-000000000001","tags":[{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"text":"FILM","emoji":null}]}"#;
+            let listing = r#"{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"description":"Filme.","language":"de","member_count":3,"join_mode":"open","member":false,"request":null}"#;
+            match line {
+                l if l.starts_with("PUT /api/me/server-tag") => ("200 OK", choices.to_owned()),
+                l if l.starts_with("GET /api/directory/listings/") => {
+                    ("200 OK", listing.to_owned())
+                }
+                _ => (
+                    "404 Not Found",
+                    r#"{"error":{"code":"not_found","message":"Not found."}}"#.to_owned(),
+                ),
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let film = Uuid::from_u128(1);
+        runtime.block_on(async {
+            assert_eq!(http.server_tags().await.unwrap(), None);
+            let chosen = http.set_server_tag(Some(film)).await.unwrap();
+            assert_eq!(chosen.worn().unwrap().text, "FILM");
+            http.set_server_tag(None).await.unwrap();
+            assert_eq!(http.listing(film).await.unwrap().name, "Filmclub");
+        });
+        assert_eq!(
+            *seen.lock(),
+            [
+                ("GET /api/me/server-tag HTTP/1.1".to_owned(), String::new()),
+                (
+                    "PUT /api/me/server-tag HTTP/1.1".to_owned(),
+                    format!(r#"{{"server_id":"{film}"}}"#)
+                ),
+                (
+                    "PUT /api/me/server-tag HTTP/1.1".to_owned(),
+                    r#"{"server_id":null}"#.to_owned()
+                ),
+                (
+                    format!("GET /api/directory/listings/{film} HTTP/1.1"),
+                    String::new()
+                ),
+            ]
+        );
+    }
+
     /// The search's query, as the web's `listingsPath` writes it.
     #[test]
     fn the_search_leaves_out_what_is_not_set() {
@@ -2585,6 +2715,7 @@ mod tests {
             let report = ReportBody {
                 reason: ReportReason::Other,
                 details: Some("Werbung".into()),
+                server_id: None,
             };
             assert_eq!(
                 http.report_listing(server, &report).await.unwrap().id,
@@ -2621,6 +2752,8 @@ mod tests {
                 description: "Filme.".into(),
                 language: "de".into(),
                 join_mode: JoinMode::Open,
+                tag: Some("FILM".into()),
+                tag_emoji: Some(String::new()),
             };
             let saved = http.put_listing_settings(server, &form).await.unwrap();
             assert_eq!(saved.join_mode, JoinMode::Open);
@@ -2672,7 +2805,7 @@ mod tests {
             (format!("GET /api/servers/{s}/listing"), ""),
             (
                 format!("PUT /api/servers/{s}/listing"),
-                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open"}"#,
+                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":""}"#,
             ),
             (format!("GET /api/servers/{s}/join-requests"), ""),
             (
@@ -2845,6 +2978,84 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
+    }
+
+    /// One's own texts in a server are a PATCH of those that changed
+    /// (GEL-91, GEL-94), one's pictures there a PUT of the bytes and a
+    /// DELETE, each answering all that is kept; a moderator's reset of a
+    /// nickname is a DELETE of someone's.
+    #[test]
+    fn a_server_profile_is_written_in_parts() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.contains("/members/me") {
+                let kept = r#"{"nickname":"Lenchen","avatar_url":"/a","banner_url":null,
+                               "bio":null,"pronouns":"sie/ihr"}"#;
+                ("200 OK", kept.to_owned())
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        runtime.block_on(async {
+            let texts = ServerProfilePatch {
+                nickname: Some("Lenchen".into()),
+                bio: Some(String::new()),
+                pronouns: None,
+            };
+            let kept = http.set_server_texts(server, &texts).await.unwrap();
+            assert_eq!(kept.nickname.as_deref(), Some("Lenchen"));
+            assert_eq!(kept.pronouns.as_deref(), Some("sie/ihr"));
+            let picture = http
+                .upload_server_picture(server, ServerPicture::Avatar, "image/png", b"png".into())
+                .await;
+            assert_eq!(picture.unwrap().avatar_url.as_deref(), Some("/a"));
+            http.remove_server_picture(server, ServerPicture::Banner)
+                .await
+                .unwrap();
+            http.reset_server_nickname(server, ada).await.unwrap();
+        });
+        let me = "/api/servers/00000000-0000-0000-0000-000000000001/members/me";
+        let expected = [
+            (format!("PATCH {me}"), r#"{"nickname":"Lenchen","bio":""}"#),
+            (format!("PUT {me}/avatar"), "png"),
+            (format!("DELETE {me}/banner"), ""),
+            (
+                "DELETE /api/servers/00000000-0000-0000-0000-000000000001/members/\
+                 00000000-0000-0000-0000-000000000004/nickname"
+                    .to_owned(),
+                "",
+            ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, want_body, "{line}");
+        }
+    }
+
+    /// GEL-91: a nickname the server turns down names its field.
+    #[test]
+    fn a_refused_server_nickname_names_the_field() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, _) = fake_api(|_| {
+            (
+                "422 Unprocessable Entity",
+                r#"{"error":"validation_failed","fields":{"nickname":"reserved"}}"#.to_owned(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let texts = ServerProfilePatch {
+            nickname: Some("Lena (Operator)".into()),
+            ..ServerProfilePatch::default()
+        };
+        let refused = runtime
+            .block_on(http.set_server_texts(Uuid::from_u128(1), &texts))
+            .unwrap_err();
+        assert_eq!(refused.code(), "validation_failed");
+        assert_eq!(refused.field("nickname"), Some("reserved"));
     }
 
     /// A bulk ban or kick (GEL-121) sends every id, the trimmed reason and,

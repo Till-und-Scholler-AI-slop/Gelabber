@@ -178,6 +178,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
                     avatar: p.avatar_url.clone(),
                     username: None,
                     nickname: None,
+                    account: None,
                 })
             });
             let me = me.map(|me| Member::person(me.id, &me.name));

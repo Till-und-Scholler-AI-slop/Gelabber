@@ -39,6 +39,7 @@ vi.mock("../profile/queries.ts", () => ({
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
+  useRouter: () => ({}),
 }));
 // Static markup never opens a popover: show the role picker's content.
 vi.mock("./ui/Popover.tsx", () => ({
@@ -49,6 +50,7 @@ vi.mock("./ui/Popover.tsx", () => ({
   ),
 }));
 
+import { InServer } from "../people/InServer.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 
 const created_at = "2026-09-13T00:00:00Z";
@@ -136,7 +138,11 @@ function server(permissions: Permission[]): ServerDetail {
   };
 }
 
-function render(memberId: string, permissions: Permission[] = []) {
+function render(
+  memberId: string,
+  permissions: Permission[] = [],
+  detail: ServerDetail = server(permissions),
+) {
   const client = new QueryClient();
   client.setQueryData(friendKeys.list(fixture.user.id, scopeGeneration()), {
     friends: [],
@@ -145,14 +151,24 @@ function render(memberId: string, permissions: Permission[] = []) {
   });
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemberProfileDialog
-        server={server(permissions)}
-        memberId={memberId}
-        onClose={() => {}}
-      />
+      <InServer server={detail}>
+        <MemberProfileDialog
+          server={detail}
+          memberId={memberId}
+          onClose={() => {}}
+        />
+      </InServer>
     </QueryClientProvider>,
   );
 }
+
+/** The card's name lines, in order, without their markup. */
+const identity = (html: string) =>
+  [
+    ...(
+      html.match(/<div class="profile-card__identity">(.*?)<\/div>/)?.[1] ?? ""
+    ).matchAll(/>([^<]+)</g),
+  ].map((match) => match[1]);
 
 /** The details as term and description, without their markup. */
 const details = (html: string) =>
@@ -162,6 +178,144 @@ const details = (html: string) =>
       match[2]!.replace(/(<[^>]+>)+/g, " ").trim(),
     ]),
   );
+
+describe("member profile in a server (GEL-91)", () => {
+  afterEach(() => {
+    fixture.card = undefined;
+  });
+
+  const named = (nickname: string | null) => {
+    const detail = server([]);
+    detail.members = detail.members.map((one) =>
+      one.user_id === "mira" ? { ...one, nickname } : one,
+    );
+    return detail;
+  };
+
+  it("shows the member's nickname large, then the account's name and the username", () => {
+    fixture.user = user("max", "Max");
+    const html = render("mira", [], named("Mimi"));
+    expect(identity(html)).toEqual(["Mimi", "Mira", "@mira"]);
+    expect(html).toContain("Profil von Mimi");
+  });
+
+  it("shows the account's name alone without a nickname", () => {
+    fixture.user = user("max", "Max");
+    expect(identity(render("mira", [], named(null)))).toEqual([
+      "Mira",
+      "@mira",
+    ]);
+  });
+
+  it("shows what the member set for the server and says so, the rest from the account (GEL-94)", () => {
+    fixture.user = user("max", "Max");
+    const id = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+    const picture = `/api/server-avatars/${id}/${id}/${id}`;
+    const banner = `/api/server-banners/${id}/${id}/${id}`;
+    const detail = named(null);
+    detail.members = detail.members.map((one) =>
+      one.user_id === "mira"
+        ? { ...one, avatar_url: "/konto.webp", server_avatar_url: picture }
+        : one,
+    );
+    fixture.card = {
+      id: "mira",
+      name: "Mira",
+      username: "mira",
+      avatar_url: "/konto.webp",
+      bio: "Über das Konto",
+      pronouns: "sie/ihr",
+      created_at,
+      deactivated: false,
+      can_message: true,
+      can_friend: true,
+      tag: { server_id: "kino", text: "KINO", emoji: null },
+      server_profile: {
+        nickname: null,
+        avatar_url: picture,
+        banner_url: banner,
+        bio: "Heilt im Raid",
+        pronouns: null,
+      },
+    };
+    const html = render("mira", [], detail);
+    expect(html).toContain(`src="${picture}"`);
+    expect(html).toContain(`src="${banner}"`);
+    expect(html).toContain("Heilt im Raid");
+    expect(html).toContain("sie/ihr");
+    expect(html).toContain("Serverprofil");
+    // The tag is the account's everywhere (GEL-98).
+    expect(html).toContain("KINO");
+    expect(html).not.toContain("Über das Konto");
+    expect(html).not.toContain("/konto.webp");
+  });
+
+  it("does not say so while nothing is set", () => {
+    fixture.user = user("max", "Max");
+    expect(render("mira", [], named(null))).not.toContain("Serverprofil");
+  });
+
+  it("shows one's own nickname on one's own card", () => {
+    fixture.user = user("mira", "Mira");
+    expect(identity(render("mira", [], named("Mimi")))).toEqual([
+      "Mimi",
+      "Mira",
+      "@mira",
+    ]);
+  });
+});
+
+describe("badges in a server's profile (GEL-106)", () => {
+  afterEach(() => {
+    fixture.card = undefined;
+  });
+  const badges = (html: string) =>
+    [...html.matchAll(/role="img" aria-label="([^":]+): /g)].map(
+      (match) => match[1],
+    );
+  const card = (id: string, more: Partial<PublicProfile> = {}) => ({
+    id,
+    name: id,
+    username: id,
+    avatar_url: null,
+    created_at: "2000-03-04T00:00:00Z",
+    deactivated: false,
+    can_message: true,
+    can_friend: true,
+    ...more,
+  });
+
+  it("shows the operator, the server's owner and the account's age", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = card("lena", { operator: true });
+    expect(badges(render("lena"))).toEqual([
+      "Betreiber",
+      "Server-Inhaber",
+      "5 Jahre dabei",
+    ]);
+    // Before the profile is there, and from a v0.28 server (remove in v0.30).
+    fixture.card = undefined;
+    expect(badges(render("lena"))).toEqual(["Server-Inhaber"]);
+    fixture.card = card("mira");
+    expect(badges(render("mira"))).toEqual(["5 Jahre dabei"]);
+  });
+
+  it("shows one's own, and none for a deactivated account", () => {
+    fixture.user = {
+      ...user("lena", "Lena"),
+      created_at: "2000-03-04T00:00:00Z",
+    };
+    fixture.card = card("lena", { operator: true });
+    expect(badges(render("lena"))).toEqual([
+      "Betreiber",
+      "Server-Inhaber",
+      "5 Jahre dabei",
+    ]);
+    fixture.user = user("max", "Max");
+    fixture.card = card("lena", { operator: false, deactivated: true });
+    expect(badges(render("lena"))).toEqual([]);
+  });
+});
 
 describe("member profile, roles and account (GEL-88)", () => {
   afterEach(() => {
@@ -190,6 +344,30 @@ describe("member profile, roles and account (GEL-88)", () => {
     const rows = details(html);
     expect(rows["Rollen"]).toBe("Moderation Stammgäste");
     expect(rows["Konto erstellt"]).toBe("04.03.2025");
+  });
+
+  it("shows since when they are friends, and what both share (GEL-102)", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = {
+      id: "mira",
+      name: "Mira",
+      username: "mira",
+      avatar_url: null,
+      created_at: "2025-03-04T00:00:00Z",
+      deactivated: false,
+      can_message: true,
+      can_friend: false,
+      friends_since: "2026-11-05T12:00:00Z",
+      mutual_servers: {
+        items: [{ id: "s1", name: "Wohnzimmer", icon_url: null }],
+        more: 0,
+      },
+      mutual_friends: { items: [], more: 0 },
+    };
+    const html = render("mira");
+    expect(details(html)["Befreundet seit"]).toBe("05.11.2026");
+    expect(html).toContain("<h4>Gemeinsame Server</h4>");
+    expect(html).not.toContain("Gemeinsame Freunde");
   });
 
   it("leaves Rollen out for a member without roles", () => {
@@ -277,9 +455,9 @@ describe("member profile, what their settings allow", () => {
     ...allowed,
   });
   const actions = (html: string) =>
-    [...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]+)<\/button>/g)].map(
-      (m) => m[1],
-    );
+    [
+      ...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]+)<\/button>/g),
+    ].map((m) => m[1]);
 
   it("offers Nachricht senden only when they may be written to", () => {
     fixture.user = user("max", "Max");

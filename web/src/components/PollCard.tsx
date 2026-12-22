@@ -29,6 +29,7 @@ import { CheckIcon } from "./Icons.tsx";
 import { LoadError } from "./LoadError.tsx";
 import { Modal } from "./Modal.tsx";
 import { personName } from "./personName.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 function timeLeft(minutes: number): string {
   if (minutes === 0) return translate(chat, "poll.ended");
@@ -265,11 +266,17 @@ function PollVoters({ message, answer }: { message: Message; answer: number }) {
 }
 
 function VoterList({ voters }: { voters: MessageAuthor[] }) {
+  const shown = useShownPerson();
   return (
     <ul className="lr-poll-voters">
       {voters.map((voter) => (
         <li key={voter.id}>
-          <Avatar name={voter.name} url={voter.avatar_url} decorative />
+          <Avatar
+            id={voter.id}
+            name={voter.name}
+            url={shown(voter).avatarUrl}
+            decorative
+          />
           <span>{personName(voter)}</span>
         </li>
       ))}

@@ -182,6 +182,7 @@ export function SwitchIcon({
   if (entry.kind === "dm")
     return (
       <PresenceAvatar
+        id={entry.peerId ?? null}
         name={entry.label}
         url={entry.avatar ?? null}
         status={status ?? "x"}

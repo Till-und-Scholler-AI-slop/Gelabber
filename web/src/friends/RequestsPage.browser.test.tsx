@@ -153,12 +153,12 @@ describe("a request in the list", () => {
     expect(alone).not.toContain("weitere");
   });
 
-  it("shows the name alone without messages or from an older server", async () => {
+  it("shows the name alone without messages or shared servers", async () => {
     vi.mocked(listRequests).mockResolvedValue([
       request({
         first_message: undefined,
-        shared_servers: undefined,
-        shared_server_count: undefined,
+        shared_servers: [],
+        shared_server_count: 0,
       }),
     ]);
     await renderAt("/d/requests");

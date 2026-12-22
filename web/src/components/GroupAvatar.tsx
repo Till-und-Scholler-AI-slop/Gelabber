@@ -32,6 +32,7 @@ export function GroupAvatar({
       {shown.map((member) => (
         <Avatar
           key={member.id}
+          id={member.id}
           name={personName(member)}
           url={member.avatar_url}
           decorative

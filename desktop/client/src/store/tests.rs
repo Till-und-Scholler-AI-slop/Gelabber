@@ -1772,8 +1772,11 @@ fn the_rail_shows_unread_dms_newest_first() {
             id: id(channel + 100),
             name: format!("peer {channel}"),
             avatar_url: None,
+            style: Default::default(),
+            frame: Default::default(),
             deleted: false,
             status_text: None,
+            status_emoji: None,
         },
         request: None,
         blocked: false,
@@ -1912,7 +1915,7 @@ fn collation_ignores_case_and_umlauts() {
 /// A state with Lena signed in (id 5) and one loaded server (id 1,
 /// owner id 9) with a text channel (100), Jonas (id 1) and Kai (id 3)
 /// as members, and a history of both.
-fn workspace() -> State {
+pub(super) fn workspace() -> State {
     let mut s = State::default();
     let mut me: User = serde_json::from_str(include_str!("../../tests/fixtures/me.json")).unwrap();
     me.id = id(5);
@@ -1958,7 +1961,7 @@ fn workspace() -> State {
     s
 }
 
-fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Value) -> EventFrame {
+pub(super) fn server_event(t: EventKind, user: Option<Uuid>, d: serde_json::Value) -> EventFrame {
     EventFrame {
         t,
         s: id(1),
@@ -2116,6 +2119,63 @@ fn a_leave_drops_the_member_and_is_no_removal() {
     assert!(s.server_details.contains_key(&id(1)));
 }
 
+/// GEL-111: a profile change brings the status emoji to the member row,
+/// the DM with them (not while I block them) and the friend list.
+#[test]
+fn a_profile_change_carries_the_status_emoji() {
+    let mut s = workspace();
+    let (jonas, kai) = (id(1), id(3));
+    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
+        serde_json::from_value(serde_json::json!({
+            "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "peer": {"id": peer, "name": name, "avatar_url": null},
+        }))
+        .unwrap()
+    };
+    s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
+    s.blocks = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id": kai, "name": "Kai", "avatar_url": null, "created_at": "2026-01-01T00:00:00Z"}
+        ]))
+        .unwrap(),
+    );
+    s.friends = Some(
+        serde_json::from_value(serde_json::json!({"friends": [
+            {"user": {"id": jonas, "name": "Jonas", "username": "jonas"},
+             "since": "2026-01-01T00:00:00Z", "status": "o"}
+        ]}))
+        .unwrap(),
+    );
+    let profile = |user: Uuid, name: &str, text: Option<&str>, emoji: Option<&str>| ProfileUpdate {
+        user_id: user,
+        name: name.into(),
+        username: name.to_lowercase(),
+        avatar_url: None,
+        status_text: text.map(Into::into),
+        status_emoji: emoji.map(Into::into),
+        accent_color: None,
+        avatar_decoration: None,
+        style: Default::default(),
+    };
+    s.apply_profile(&profile(jonas, "Jonas", Some("Urlaub"), Some("🌴")));
+    s.apply_profile(&profile(kai, "Kai", Some("Urlaub"), Some("🌴")));
+    let members = &s.server_details[&id(1)].members;
+    assert_eq!(members[0].status_emoji.as_deref(), Some("🌴"));
+    assert_eq!(members[1].status_emoji.as_deref(), Some("🌴"));
+    let peer = &s.dm(id(200)).unwrap().peer;
+    assert_eq!(
+        (peer.status_text.as_deref(), peer.status_emoji.as_deref()),
+        (Some("Urlaub"), Some("🌴"))
+    );
+    let blocked = &s.dm(id(201)).unwrap().peer;
+    assert_eq!(
+        (&blocked.status_text, &blocked.status_emoji),
+        (&None, &None)
+    );
+    let friend = &s.friends.as_ref().unwrap().friends[0];
+    assert_eq!(friend.status_emoji.as_deref(), Some("🌴"));
+}
+
 /// `k: "m"` (GEL-278): a member's new profile reaches their member row
 /// (role, roles and join date kept), their messages and the replies
 /// quoting them, the DM with them, and their full card is read again.
@@ -2151,11 +2211,12 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
             "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
             "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
+            "can_message": true, "can_friend": true,
         }))
         .unwrap()
     };
-    s.profiles.insert(jonas, card(jonas, "Jonas"));
-    s.profiles.insert(kai, card(kai, "Kai"));
+    s.profiles.insert((jonas, None), card(jonas, "Jonas"));
+    s.profiles.insert((kai, None), card(kai, "Kai"));
     let changed = server_event(
         EventKind::E,
         Some(jonas),
@@ -2196,8 +2257,14 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     );
     assert_eq!(s.dm(id(201)).unwrap().peer.name, "Kai");
     assert_eq!(s.dm(id(202)).unwrap().peer.name, "Jonas B.");
-    assert!(!s.profiles.contains_key(&jonas));
-    assert!(s.profiles.contains_key(&kai));
+    let card = &s.profiles[&(jonas, None)];
+    assert_eq!(card.name, "Jonas B.");
+    assert_eq!(card.username, "jonas.b");
+    assert_eq!(card.avatar_url.as_deref(), Some("/a/jonas.png"));
+    assert_eq!(card.status_text.as_deref(), Some("unterwegs"));
+    assert_eq!(card.accent_color.as_deref(), Some("#336699"));
+    assert_eq!(card.avatar_decoration.as_deref(), Some("sterne"));
+    assert_eq!(s.profiles[&(kai, None)].name, "Kai");
 
     // The same update from another server or from `pf`.
     let before = (
@@ -2221,6 +2288,97 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     ));
     assert_eq!(s.server_details[&id(1)].members[1].name, "Kai");
     assert_eq!(s.server_details[&id(1)].members[1].avatar_url, None);
+
+    // GEL-82: the name style goes along to the member row, the DMs and
+    // the friend list; clearing it reaches them too.
+    let friend: FriendList = serde_json::from_value(serde_json::json!({
+        "friends": [{"user": {"id": jonas, "name": "Jonas", "username": "jonas"},
+                     "since": "2026-10-01T00:00:00Z"}]
+    }))
+    .unwrap();
+    s.friends = Some(friend);
+    let styled = |style: serde_json::Value| {
+        let mut profile = serde_json::json!({
+            "user_id": jonas, "name": "Jonas B.", "username": "jonas.b",
+            "avatar_url": "/a/jonas.png", "status_text": "unterwegs",
+            "accent_color": "#336699", "avatar_decoration": "sterne"});
+        profile
+            .as_object_mut()
+            .unwrap()
+            .extend(style.as_object().unwrap().clone());
+        server_event(
+            EventKind::E,
+            Some(jonas),
+            serde_json::json!({"k": "m", "profile": profile}),
+        )
+    };
+    let italic_teal = PersonStyle {
+        name_font: Some(NameFont::Italic),
+        name_color: Some(RoleColor::Teal),
+        tag: Some(ServerTag {
+            server_id: id(9),
+            text: "FILM".into(),
+            emoji: Some("🎬".into()),
+        }),
+    };
+    for (event, style) in [
+        (
+            styled(
+                serde_json::json!({"name_font": "italic", "name_color": "teal",
+                "tag": {"server_id": id(9), "text": "FILM", "emoji": "🎬"}}),
+            ),
+            italic_teal.clone(),
+        ),
+        (styled(serde_json::json!({})), PersonStyle::default()),
+    ] {
+        s.apply_event(&event);
+        assert_eq!(s.server_details[&id(1)].members[0].style, style);
+        assert_eq!(s.dm(id(200)).unwrap().peer.style, style);
+        assert_eq!(s.friends.as_ref().unwrap().friends[0].user.style, style);
+        assert_eq!(s.dm(id(201)).unwrap().peer.style, PersonStyle::default());
+    }
+    // GEL-335: and so does the frame around their avatar.
+    let frame = FrameStyle {
+        avatar_decoration: Some("sterne".into()),
+        accent_color: Some("#336699".into()),
+    };
+    assert_eq!(s.dm(id(200)).unwrap().peer.frame, frame);
+    assert_eq!(s.friends.as_ref().unwrap().friends[0].frame, frame);
+    assert_eq!(s.dm(id(201)).unwrap().peer.frame, FrameStyle::default());
+
+    // GEL-98: someone I block shows no server tag in our DM.
+    s.blocks = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id": jonas, "name": "Jonas", "avatar_url": null,
+            "created_at": "2026-10-01T00:00:00Z",
+        }]))
+        .unwrap(),
+    );
+    s.apply_event(&styled(serde_json::json!({
+        "tag": {"server_id": id(9), "text": "FILM", "emoji": null}
+    })));
+    assert_eq!(s.dm(id(200)).unwrap().peer.style.tag, None);
+}
+
+/// My own name in a DM shows the tag I wear, which only the choice knows
+/// (GEL-98); one that does not show at the moment is none.
+#[test]
+fn my_own_style_has_the_tag_i_wear() {
+    let mut s = workspace();
+    let tag = |s: &State| s.my_style().and_then(|style| style.tag);
+    assert!(s.me().is_some());
+    assert_eq!(tag(&s), None);
+    for (tags, shown) in [
+        (
+            serde_json::json!([{"server_id": id(9), "name": "Filmclub", "text": "FILM"}]),
+            Some("FILM"),
+        ),
+        (serde_json::json!([]), None),
+    ] {
+        let choices = serde_json::json!({"server_id": id(9), "tags": tags});
+        s.server_tags = Some(serde_json::from_value(choices).unwrap());
+        assert_eq!(tag(&s).map(|t| t.text).as_deref(), shown);
+    }
 }
 
 /// `k: "a"` with `channel_deleted` (GEL-278): the channel leaves the
@@ -2324,7 +2482,11 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
             ),
             (
                 "Online".to_owned(),
-                vec![("Cy".to_owned(), online), ("Eve".to_owned(), online)]
+                vec![
+                    ("Cy".to_owned(), online),
+                    // Do not disturb is listed under Online, with its own dot.
+                    ("Eve".to_owned(), PresenceStatus::Dnd)
+                ]
             ),
             (
                 "Offline".to_owned(),

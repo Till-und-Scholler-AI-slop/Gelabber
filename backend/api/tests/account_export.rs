@@ -198,6 +198,20 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     Authenticator::turn_on(&mut ada, PASSWORD).await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let ada_id = uuid(ada.user_id());
+    // A status with its emoji and end (GEL-111).
+    let status_until = DateTime::from_timestamp(Utc::now().timestamp() + 3600, 0).unwrap();
+    let res = ada
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({
+                "status_text": "Im Zug", "status_emoji": "🚆",
+                "status_until": status_until.to_rfc3339(),
+                "profile_effect": "shimmer", "card_frame": "gradient", "card_tinted": true,
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     sqlx::query(
         "INSERT INTO user_passkeys (id, user_id, credential_id, name, credential) \
          VALUES (gen_random_uuid(), $1, '\\x01', 'MacBook', '{\"cred\": \"secret\"}')",
@@ -206,6 +220,12 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     .execute(&pool)
     .await
     .unwrap();
+    // Her badge as an operator (GEL-106).
+    sqlx::query("INSERT INTO operator_preferences (user_id, profile_badge) VALUES ($1, true)")
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO gif_favourites (user_id, slug, gif) VALUES \
          ($1, 'hammer', '{\"slug\": \"hammer\", \"title\": \"Hammer\"}')",
@@ -245,7 +265,40 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // The name she goes by there (GEL-91).
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server_id}/members/me"),
+            Some(json!({ "nickname": "Ada im Team", "bio": "Plant", "pronouns": "sie" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // And the picture and banner she shows there (GEL-94).
+    for field in ["avatar", "banner"] {
+        let (status, body) = ada
+            .send_bytes(
+                Method::PUT,
+                &format!("/api/servers/{server_id}/members/me/{field}"),
+                "image/png",
+                PNG.to_vec(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
 
+    // The first picture, replaced by the second, is a recent avatar.
+    let (uploaded, earlier) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(uploaded, StatusCode::OK);
+    let earlier = earlier["avatar_url"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('/')
+        .unwrap()
+        .1
+        .to_owned();
     let (uploaded, _) = ada
         .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
         .await;
@@ -356,7 +409,10 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         .send(
             Method::PUT,
             "/api/privacy",
-            Some(json!({ "message_requests": false, "friend_requests": "code" })),
+            Some(
+                json!({ "message_requests": false, "friend_requests": "code",
+                         "card_friends_only": true }),
+            ),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -392,11 +448,17 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     let server_file = format!("messages/servers/{server_id}/{channel_id}.json");
     let dm_file = format!("messages/dms/{dm}.json");
     let attachment_path = format!("files/{file_id}/_sub_cat.png");
+    let recent_path = format!("profile/recent-avatars/{earlier}.png");
+    let server_pictures =
+        ["avatar", "banner"].map(|field| format!("profile/servers/{server_id}/{field}.png"));
     let names: Vec<&str> = entries.keys().map(String::as_str).collect();
     let mut expected = vec![
         "README.txt",
         "account.json",
         "profile/avatar.png",
+        recent_path.as_str(),
+        server_pictures[0].as_str(),
+        server_pictures[1].as_str(),
         server_file.as_str(),
         attachment_path.as_str(),
         dm_file.as_str(),
@@ -421,6 +483,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
 
     assert!(String::from_utf8_lossy(&entries["README.txt"]).starts_with("Gelabber-Datenexport"));
     assert_eq!(entries["profile/avatar.png"], PNG);
+    assert_eq!(entries[&recent_path], PNG);
     assert_eq!(entries[&attachment_path], PNG);
 
     let account = json_entry(&entries, "account.json");
@@ -435,10 +498,26 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["live_notices"], true);
     assert_eq!(account["message_requests"], false, "{account}");
     assert_eq!(account["friend_requests_from"], "code", "{account}");
+    assert_eq!(account["card_friends_only"], true, "{account}");
+    assert_eq!(account["operator_badge"], true, "{account}");
     assert_eq!(account["typing_style"], "dots");
+    assert_eq!(account["status_text"], "Im Zug", "{account}");
+    assert_eq!(account["status_emoji"], "🚆", "{account}");
+    assert_eq!(account["profile_effect"], "shimmer", "{account}");
+    assert_eq!(account["card_frame"], "gradient", "{account}");
+    assert_eq!(account["card_tinted"], true, "{account}");
+    let until: DateTime<Utc> = account["status_until"].as_str().unwrap().parse().unwrap();
+    assert_eq!(until, status_until);
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);
     assert_eq!(account["servers"][0]["id"], server_id.as_str());
     assert_eq!(account["servers"][0]["owner"], false);
+    assert_eq!(account["servers"][0]["name"], "Team");
+    assert_eq!(account["servers"][0]["nickname"], "Ada im Team");
+    assert_eq!(account["servers"][0]["bio"], "Plant");
+    assert_eq!(account["servers"][0]["pronouns"], "sie");
+    for picture in &server_pictures {
+        assert_eq!(entries[picture], PNG);
+    }
     assert_eq!(account["friends"][0]["id"], bob.user_id());
     assert_eq!(account["friends"][0]["name"], "Bob");
     assert!(
@@ -465,6 +544,10 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(account["blocks"][0]["id"], cleo.user_id());
     assert_eq!(account["blocks"][0]["name"], "Cleo");
+    let recent = account["recent_avatars"].as_array().unwrap();
+    assert_eq!(recent.len(), 1, "{account}");
+    assert_eq!(recent[0]["file"], earlier.as_str());
+    assert!(recent[0]["replaced_at"].is_string(), "{account}");
     let nicknames = account["nicknames"].as_array().unwrap();
     assert_eq!(nicknames.len(), 1, "{account}");
     assert_eq!(nicknames[0]["id"], bob.user_id());
@@ -544,6 +627,54 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             "views": [{ "channel_id": channel_id, "seen_at": seen_at }],
         })
     );
+}
+
+/// An animated avatar goes with its still (GEL-330): `{name}.png` and
+/// `{name}-animated.gif`, current and recent alike.
+#[sqlx::test]
+async fn the_archive_holds_both_objects_of_animated_avatars(pool: PgPool) {
+    let state = without_worker(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let ada_id = uuid(ada.user_id());
+    let gif = common::pictures::gif(64, 64, 2);
+    let mut files = Vec::new();
+    for _ in 0..2 {
+        let (status, body) = ada
+            .send_bytes(Method::PUT, "/api/me/avatar", "image/gif", gif.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let url = body["avatar_url"].as_str().unwrap();
+        let avatar = gelabber_api::avatars::UploadedAvatar::parse(url).unwrap();
+        assert!(avatar.animated(), "{url}");
+        files.push(avatar.file.to_string());
+    }
+    let earlier = &files[0];
+
+    request_parts(&mut ada, json!({})).await;
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let still = |name: &str| {
+        let bytes = entries
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} missing"));
+        image::load_from_memory(bytes)
+            .unwrap()
+            .into_rgba8()
+            .dimensions()
+    };
+    assert_eq!(still("profile/avatar.png"), (256, 256));
+    assert_eq!(
+        still(&format!("profile/recent-avatars/{earlier}.png")),
+        (256, 256)
+    );
+    assert_eq!(entries["profile/avatar-animated.gif"], gif);
+    assert_eq!(
+        entries[&format!("profile/recent-avatars/{earlier}-animated.gif")],
+        gif
+    );
+    let account = json_entry(&entries, "account.json");
+    assert_eq!(account["recent_avatars"][0]["file"], earlier.as_str());
+    assert_eq!(account["recent_avatars"][0]["animated"], true);
 }
 
 #[sqlx::test]
@@ -1441,18 +1572,11 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
     let cara = signed_up(&state, "cara@example.com", "Cara").await;
     ada.befriend(bob.user_id()).await;
     ada.befriend(cara.user_id()).await;
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let created = ada
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": [bob.user_id(), cara.user_id()], "name": "Kino" })),
-            knows,
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1461,11 +1585,10 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
     post(&mut ada, &group, json!({ "forward_of": asked })).await;
     post(&mut bob, &group, json!({ "content": "Gern" })).await;
     let left = bob
-        .send_with(
+        .send(
             Method::DELETE,
             &format!("/api/dms/{group}/members/me"),
             None,
-            knows,
         )
         .await;
     assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
@@ -1518,19 +1641,12 @@ async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
     for friend in [bob.user_id(), cara.user_id(), dave.user_id()] {
         ada.befriend(friend).await;
     }
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let user_ids = [bob.user_id(), cara.user_id(), dave.user_id()];
     let created = ada
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": user_ids, "name": "Kino" })),
-            knows,
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1543,7 +1659,7 @@ async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
             format!("/api/dms/{group}/members/me"),
         ),
     ] {
-        let res = client.send_with(method, &path, None, knows).await;
+        let res = client.send(method, &path, None).await;
         assert!(res.status.is_success(), "{}", res.body);
     }
 

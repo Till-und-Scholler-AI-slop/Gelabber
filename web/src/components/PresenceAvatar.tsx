@@ -1,11 +1,12 @@
 import type { OwnPresence } from "../presence/mode.ts";
 import type { AvatarDecoration } from "../auth/types.ts";
-import { Avatar, type AvatarSize } from "./Avatar.tsx";
+import { Avatar, type AvatarAnimate, type AvatarSize } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 
 export function PresenceAvatar({
+  id,
   name,
   url,
   status,
@@ -14,7 +15,10 @@ export function PresenceAvatar({
   decoration,
   accent,
   decorative = false,
+  animate,
 }: {
+  /** The account id; see `Avatar`. */
+  id: string | null;
   name: string;
   url: string | null;
   /** `v`: you, invisible (#590); only your own avatar shows it. */
@@ -25,12 +29,20 @@ export function PresenceAvatar({
   accent?: string | null | undefined;
   /** The name is written right next to it: only the dot is read out. */
   decorative?: boolean;
+  animate?: AvatarAnimate;
 }) {
   const t = useT(shell);
   return (
     <span className={`gel-presence-avatar ${className}`}>
       <AvatarFrame decoration={decoration} accent={accent}>
-        <Avatar name={name} url={url} size={size} decorative={decorative} />
+        <Avatar
+          id={id}
+          name={name}
+          url={url}
+          size={size}
+          decorative={decorative}
+          animate={animate}
+        />
       </AvatarFrame>
       <span
         className={`gel-presence-dot gel-presence-${status}`}

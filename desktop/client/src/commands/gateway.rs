@@ -92,7 +92,9 @@ impl Client {
                     s.live_previews_missed();
                 });
                 let this = self.clone();
-                self.spawn(async move { this.reload_presence_mode().await });
+                self.spawn(async move {
+                    tokio::join!(this.reload_presence_mode(), this.reload_account());
+                });
                 // Before the call is joined again (GEL-198).
                 let presence = self.inner.local.lock().presence.set_connected(true);
                 self.send_frame(presence);
@@ -109,14 +111,8 @@ impl Client {
                 self.flush_outbox();
             }
             GatewayEvent::Event(event) => {
-                // A v0.27 server lists no last messages; its rows show none
-                // (remove in v0.29).
-                let lists_last = self
-                    .http()
-                    .server_version()
-                    .is_none_or(|v| crate::version::at_least(&v, 0, 28));
                 let (removed, created, closed, reread_dms) = self.write(|s| {
-                    let reread_dms = lists_last && s.patch_dm_list(&event);
+                    let reread_dms = s.patch_dm_list(&event);
                     // The channel on screen was deleted (GEL-278); one the
                     // user lost access to is not.
                     let closed = event
@@ -155,6 +151,13 @@ impl Client {
                     self.notify(Notice::Info(
                         gelabber_i18n::servers::channel_deleted().into(),
                     ));
+                }
+                if event.c.is_none()
+                    && event.t == EventKind::E
+                    && event.kind() == Some("m")
+                    && let Some(profile) = event.profile()
+                {
+                    self.reread_profile(profile.user_id);
                 }
                 // Ownership moved (`k: "o"`): the caller's role and rights
                 // may have too.
@@ -328,7 +331,19 @@ impl Client {
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
-            ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
+            ServerFrame::Profile { p, u } => {
+                // Only the account's own profile has an end of the status.
+                if u.is_some() {
+                    self.load_server_tags();
+                }
+                self.write(|s| {
+                    s.apply_profile(&p);
+                    if let Some(until) = u {
+                        s.apply_own_status(&p, until);
+                    }
+                });
+                self.reread_profile(p.user_id);
+            }
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),

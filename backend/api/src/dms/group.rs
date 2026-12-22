@@ -12,25 +12,24 @@
 //!
 //! Renaming, adding and leaving each write a line (`messages::system`), and
 //! every member's sockets hear of the change with the `group` frame, the
-//! leaver's too. A client that does not know groups (`crate::knows`) gets
-//! `404` from every route here.
+//! leaver's too.
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection};
 use tracing::info;
 use uuid::Uuid;
 
 use super::{LastMessage, LastRow};
 use crate::auth::session::CurrentUser;
-use crate::auth::user::User;
+use crate::auth::user::{NameStyle, User};
+use crate::directory::tags::ServerTag;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{Recheck, delivery};
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::messages::system::{Named, SystemMessage};
 use crate::path::Id;
 use crate::servers::channel::ChannelKind;
@@ -71,6 +70,18 @@ pub struct Member {
     /// The account was deleted; absent otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub name_style: NameStyle,
+    /// The frame around their avatar (GEL-335), which everyone sees.
+    pub avatar_decoration: Option<String>,
+    /// What the frame is drawn in; `null` too when the caller reads the
+    /// reduced card (`card_whole!`).
+    pub accent_color: Option<String>,
+    /// The server tag they wear (GEL-98), for whoever reads their card
+    /// whole; the messages show it.
+    #[sqlx(json(nullable))]
+    pub tag: Option<ServerTag>,
 }
 
 #[derive(FromRow)]
@@ -92,7 +103,7 @@ struct MemberRow {
 
 /// The caller's groups, or only `only`, in no particular order.
 pub(super) async fn load(
-    db: &PgPool,
+    state: &AppState,
     user_id: Uuid,
     only: Option<Uuid>,
 ) -> Result<Vec<Group>, ApiError> {
@@ -105,17 +116,26 @@ pub(super) async fn load(
     ))
     .bind(user_id)
     .bind(only)
-    .fetch_all(db)
+    .fetch_all(&state.db)
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let members = sqlx::query_as::<_, MemberRow>(
+    let members = sqlx::query_as::<_, MemberRow>(concat!(
         "SELECT g.channel_id, u.id, u.name, u.avatar_url, g.joined_at, \
-                u.deleted_at IS NOT NULL AS deleted \
+                u.deleted_at IS NOT NULL AS deleted, u.name_font, u.name_color, \
+                u.avatar_decoration, CASE WHEN ",
+        crate::card_whole!("$2"),
+        " THEN u.accent_color END AS accent_color, CASE WHEN ",
+        crate::card_whole!("$2"),
+        " THEN ",
+        crate::worn_tag!("$3"),
+        " END AS tag \
          FROM channel_members g JOIN users u ON u.id = g.user_id \
          WHERE g.channel_id = ANY($1) ORDER BY g.joined_at, u.id",
-    )
+    ))
     .bind(&ids)
-    .fetch_all(db)
+    .bind(user_id)
+    .bind(state.directory)
+    .fetch_all(&state.db)
     .await?;
     Ok(rows
         .into_iter()
@@ -137,11 +157,11 @@ pub(super) async fn load(
 
 /// Group `channel_id` as its member `user_id` sees it; `404` otherwise.
 pub(super) async fn load_one(
-    db: &PgPool,
+    state: &AppState,
     channel_id: Uuid,
     user_id: Uuid,
 ) -> Result<Group, ApiError> {
-    load(db, user_id, Some(channel_id))
+    load(state, user_id, Some(channel_id))
         .await?
         .pop()
         .ok_or(ApiError::NotFound)
@@ -160,10 +180,8 @@ pub(super) struct CreateBody {
 pub(super) async fn create(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Body(body): Body<CreateBody>,
 ) -> Result<(StatusCode, Json<Group>), ApiError> {
-    knows.require_groups()?;
     let mut errors = FieldErrors::new();
     let others = people(&body.user_ids, 2, &user, &mut errors);
     let name = group_name(body.name.as_deref(), &mut errors);
@@ -186,7 +204,7 @@ pub(super) async fn create(
     tx.commit().await?;
     delivery::wake(&state);
     info!(%channel_id, user_id = %user.id, members = members.len(), "group created");
-    let group = load_one(&state.db, channel_id, user.id).await?;
+    let group = load_one(&state, channel_id, user.id).await?;
     Ok((StatusCode::CREATED, Json(group)))
 }
 
@@ -201,11 +219,9 @@ pub(super) struct RenameBody {
 pub(super) async fn rename(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
     Body(body): Body<RenameBody>,
 ) -> Result<Json<Group>, ApiError> {
-    knows.require_groups()?;
     let mut errors = FieldErrors::new();
     let name = group_name(body.name.as_deref(), &mut errors);
     crate::servers::validate::finish(errors)?;
@@ -235,7 +251,7 @@ pub(super) async fn rename(
         delivery::wake(&state);
         info!(%channel_id, user_id = %user.id, "group renamed");
     }
-    Ok(Json(load_one(&state.db, channel_id, user.id).await?))
+    Ok(Json(load_one(&state, channel_id, user.id).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,11 +265,9 @@ pub(super) struct AddBody {
 pub(super) async fn add(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
     Body(body): Body<AddBody>,
 ) -> Result<Json<Group>, ApiError> {
-    knows.require_groups()?;
     let mut errors = FieldErrors::new();
     let added = people(&body.user_ids, 1, &user, &mut errors);
     crate::servers::validate::finish(errors)?;
@@ -282,17 +296,15 @@ pub(super) async fn add(
     tx.commit().await?;
     delivery::wake(&state);
     info!(%channel_id, user_id = %user.id, added = added.len(), "group members added");
-    Ok(Json(load_one(&state.db, channel_id, user.id).await?))
+    Ok(Json(load_one(&state, channel_id, user.id).await?))
 }
 
 /// `DELETE /api/dms/{id}/members/me`: the caller leaves the group.
 pub(super) async fn leave(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<StatusCode, ApiError> {
-    knows.require_groups()?;
     let mut tx = state.db.begin().await?;
     let left = leave_in(&mut tx, channel_id, user.id, Some(named(&user))).await?;
     tx.commit().await?;

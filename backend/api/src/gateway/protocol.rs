@@ -777,7 +777,6 @@ pub enum ServerFrame {
     /// Group `c` changed for the account (GEL-311): created, renamed,
     /// someone added or gone, or the account left it. The client reads the
     /// group again, and a `404` tells it that it is no longer a member.
-    /// Only for a socket that said `knows=groups` (`crate::knows`).
     #[serde(rename = "group")]
     Group { c: Uuid },
     #[serde(rename = "h")]
@@ -1005,9 +1004,18 @@ pub enum ServerFrame {
     Notifiers { front: Vec<Uuid>, native: bool },
     /// A DM peer's profile changed (GEL-278): clients patch the DM list,
     /// message authors and member rows of that user. Only to the sockets of
-    /// accounts that share a DM with them.
+    /// accounts that share a DM with them, and to that user's own, which
+    /// alone get `u`, when the status ends (GEL-111; `null`: never).
     #[serde(rename = "pf")]
-    Profile { p: ProfileSummary },
+    Profile {
+        p: ProfileSummary,
+        #[serde(
+            default,
+            deserialize_with = "crate::profile::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        u: Option<Option<DateTime<Utc>>>,
+    },
     /// The operators' notice changed (GEL-308): fetch `/api/notice` again.
     /// To every socket of every account.
     #[serde(rename = "nt")]
@@ -1090,8 +1098,9 @@ pub struct BlockChange {
 impl BlockChange {
     /// Updates `blockers`, whom the socket's account is blocked by, and
     /// returns the frames that show `u` anew: its presence on each of `at`
-    /// and its profile. They still pass [`ServerFrame::for_user`], so after
-    /// a block they read offline and reduced.
+    /// and its profile. They still pass [`ServerFrame::for_user`] and
+    /// [`ServerFrame::reduce_card`], so after a block they read offline and
+    /// reduced.
     pub fn apply(self, blockers: &mut HashSet<Uuid>) -> Vec<ServerFrame> {
         if self.on {
             blockers.insert(self.u);
@@ -1103,7 +1112,7 @@ impl BlockChange {
             .iter()
             .map(|s| ServerFrame::presence(*s, self.u, self.st))
             .collect();
-        frames.push(ServerFrame::Profile { p: self.p });
+        frames.push(ServerFrame::Profile { p: self.p, u: None });
         frames
     }
 }
@@ -1360,13 +1369,13 @@ impl ServerFrame {
                 .unwrap_or_default();
             *d = Arc::new(cut);
         }
-        HistoryCut::Quoted(frame)
+        HistoryCut::Quoted(Box::new(frame))
     }
 
     /// The frame as `user` may read it, whom `blockers` block (GEL-316):
-    /// each of them reads offline, is left out of presence snapshots, and
-    /// has the reduced summary ([`ProfileSummary::reduced`]) in `pf` and in
-    /// a server event's profile or member row. A message event names under
+    /// each of them reads offline and is left out of presence snapshots.
+    /// What of a profile `user` may read is [`Self::reduce_card`]'s part. A
+    /// message event names under
     /// [`HIDDEN_MENTIONS`] whom it mentions without showing it to others
     /// (GEL-43): that list never goes out, and `user`, when on it, reads
     /// themselves among the `mentions`, in their stored (ascending) order.
@@ -1492,40 +1501,40 @@ impl ServerFrame {
                     snap: Some(snap),
                 }
             }
-            Self::Profile { p } if blockers.contains(&p.user_id) => {
-                Self::Profile { p: p.reduced() }
-            }
-            Self::Event {
-                t,
-                s,
-                c,
-                n,
-                ep,
-                i,
-                d: Some(mut d),
-                r,
-            } => {
-                for key in ["profile", "member"] {
-                    let blocker = d[key]["user_id"]
-                        .as_str()
-                        .and_then(|id| id.parse().ok())
-                        .is_some_and(|id| blockers.contains(&id));
-                    if blocker {
-                        reduce_summary(&mut Arc::make_mut(&mut d)[key]);
+            frame => frame,
+        }
+    }
+
+    /// Whose card fields the frame carries: a changed profile (`pf`), or the
+    /// profile or member row of a server event.
+    pub fn card_owner(&self) -> Option<Uuid> {
+        match self {
+            Self::Profile { p, .. } => Some(p.user_id),
+            Self::Event { d: Some(d), .. } => CARD_KEYS
+                .iter()
+                .find_map(|key| d[*key]["user_id"].as_str()?.parse().ok()),
+            _ => None,
+        }
+    }
+
+    /// Reduces the card fields for a reader who does not see
+    /// [`Self::card_owner`]'s card whole
+    /// ([`whole_cards`](crate::auth::user::whole_cards)). The socket's task
+    /// asks for each such frame as it sends it, so a block, a friendship and
+    /// the setting (GEL-102) hold from their commit on, for replayed events
+    /// too.
+    pub fn reduce_card(&mut self) {
+        match self {
+            Self::Profile { p, .. } => *p = p.clone().reduced(),
+            Self::Event { d: Some(d), .. } => {
+                let delta = Arc::make_mut(d);
+                for key in CARD_KEYS {
+                    if delta[key].is_object() {
+                        reduce_summary(&mut delta[key]);
                     }
                 }
-                Self::Event {
-                    t,
-                    s,
-                    c,
-                    n,
-                    ep,
-                    i,
-                    d: Some(d),
-                    r,
-                }
             }
-            frame => frame,
+            _ => {}
         }
     }
 
@@ -1594,6 +1603,8 @@ impl ServerFrame {
         serde_json::to_string(self)
     }
 }
+
+const CARD_KEYS: [&str; 2] = ["profile", "member"];
 
 /// `row`, a profile summary or a member row of an event, with the fields
 /// [`ProfileSummary::reduced`] clears emptied.
@@ -1721,7 +1732,15 @@ pub enum UserFrame {
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
     #[serde(rename = "pf")]
-    Profile { p: ProfileSummary },
+    Profile {
+        p: ProfileSummary,
+        #[serde(
+            default,
+            deserialize_with = "crate::profile::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        u: Option<Option<DateTime<Utc>>>,
+    },
     /// A take-over's notice. `n` is its stamp (Redis `TIME`, µs): a socket
     /// whose seat took the call over at `n` or later keeps it. It stays
     /// between API processes; sockets get [`ServerFrame::VoiceMoved`].
@@ -1784,7 +1803,7 @@ impl UserFrame {
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
             UserFrame::OperatorMessage { m } => ServerFrame::OperatorMessage { m },
             UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
-            UserFrame::Profile { p } => ServerFrame::Profile { p },
+            UserFrame::Profile { p, u } => ServerFrame::Profile { p, u },
             UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
             UserFrame::VoiceRemoved { s, c, to, r } => ServerFrame::VoiceRemoved { s, c, to, r },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
@@ -1835,7 +1854,7 @@ pub enum HistoryCut {
     /// Nothing: it is about a message written before the cut.
     Hidden,
     /// This copy, which quotes such a message as unavailable.
-    Quoted(ServerFrame),
+    Quoted(Box<ServerFrame>),
 }
 
 /// What to send a reconnecting client that last saw `client_n`.
@@ -1976,11 +1995,13 @@ mod tests {
         assert!(json.starts_with(r#"{"op":"e","t":"c""#));
     }
 
-    /// GEL-316: whom the reader is blocked by reads offline, leaves the
-    /// snapshot and has the reduced summary in `pf`, in the profile event
-    /// and in the member row of a join; everyone else is untouched.
+    /// GEL-316, GEL-102: whom the reader is blocked by reads offline and
+    /// leaves the snapshot; whose card the reader does not see whole has the
+    /// reduced summary in `pf`, in the profile event and in the member row
+    /// of a join. Everyone else is untouched. Their nickname in the server
+    /// (GEL-91) stays.
     #[test]
-    fn frames_about_a_blocker_read_offline_and_reduced() {
+    fn frames_about_a_blocker_read_offline_and_hidden_cards_reduced() {
         let (reader, blocker, other, s) = (
             Uuid::from_u128(1),
             Uuid::from_u128(2),
@@ -1989,7 +2010,11 @@ mod tests {
         );
         let blockers = HashSet::from([blocker]);
         let read = |frame: ServerFrame| {
-            serde_json::to_value(frame.for_user(reader, &blockers).unwrap()).unwrap()
+            let mut frame = frame.for_user(reader, &blockers).unwrap();
+            if frame.card_owner() == Some(blocker) {
+                frame.reduce_card();
+            }
+            serde_json::to_value(frame).unwrap()
         };
         let summary = |user: Uuid| ProfileSummary {
             user_id: user,
@@ -1997,13 +2022,25 @@ mod tests {
             username: "ada".into(),
             avatar_url: Some("/a.png".into()),
             status_text: Some("Im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: Some("rainbow".into()),
+            name_style: crate::auth::user::NameStyle {
+                name_font: Some("italic".into()),
+                name_color: Some("teal".into()),
+            },
+            tag: Some(crate::directory::tags::ServerTag {
+                server_id: s,
+                text: "FILM".into(),
+                emoji: None,
+            }),
         };
         let reduced = |user: Uuid| {
             serde_json::json!({
                 "user_id": user, "name": "Ada", "username": "ada", "avatar_url": "/a.png",
-                "status_text": null, "accent_color": null, "avatar_decoration": "rainbow",
+                "status_text": null, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": "rainbow",
+                "name_font": "italic", "name_color": "teal", "tag": null,
             })
         };
         let event = |d: serde_json::Value| {
@@ -2037,28 +2074,37 @@ mod tests {
         );
         assert_eq!(
             read(ServerFrame::Profile {
-                p: summary(blocker)
+                p: summary(blocker),
+                u: None,
             })["p"],
             reduced(blocker)
         );
         assert_eq!(
-            read(ServerFrame::Profile { p: summary(other) })["p"],
+            read(ServerFrame::Profile {
+                p: summary(other),
+                u: None
+            })["p"],
             serde_json::to_value(summary(other)).unwrap()
         );
-        let changed = |u| event(serde_json::json!({ "k": "m", "profile": summary(u) }));
+        let changed =
+            |u| event(serde_json::json!({ "k": "m", "profile": summary(u), "nickname": "Adi" }));
         assert_eq!(read(changed(blocker))["d"]["profile"], reduced(blocker));
+        assert_eq!(read(changed(blocker))["d"]["nickname"], "Adi");
         assert_eq!(
             read(changed(other))["d"]["profile"]["status_text"],
             "Im Urlaub"
         );
+        assert_eq!(read(changed(other))["d"]["profile"]["status_emoji"], "🌴");
         let joined = |u| {
             let mut member = serde_json::to_value(summary(u)).unwrap();
+            member["nickname"] = "Adi".into();
             member["joined_at"] = "2026-12-01T00:00:00Z".into();
             member["role"] = "member".into();
             event(serde_json::json!({ "k": "j", "member": member }))
         };
         let row = read(joined(blocker))["d"]["member"].clone();
         let mut want = reduced(blocker);
+        want["nickname"] = "Adi".into();
         want["joined_at"] = "2026-12-01T00:00:00Z".into();
         want["role"] = "member".into();
         assert_eq!(row, want);
@@ -2565,11 +2611,12 @@ mod tests {
                             name: "Tom".into(),
                             username: "tom".into(),
                             avatar_url: None,
+                            name_style: Default::default(),
                         },
                         None,
                     )),
                 },
-                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":null}}}"#,
+                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":null,"name_font":null,"name_color":null}}}"#,
             ),
             (
                 super::UserFrame::MessageRequests { n: None },
@@ -2584,11 +2631,15 @@ mod tests {
                             name: "Tom".into(),
                             username: "tom".into(),
                             avatar_url: Some("/avatars/t.png".into()),
+                            name_style: crate::auth::user::NameStyle {
+                                name_font: Some("bold".into()),
+                                name_color: None,
+                            },
                         },
                         Some(s),
                     )),
                 },
-                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
+                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png","name_font":"bold","name_color":null},"c":"00000000-0000-0000-0000-000000000001"}}"#,
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
@@ -2683,7 +2734,8 @@ mod tests {
     }
 
     /// A DM peer's profile survives Redis and reaches the socket as `pf`,
-    /// with every field present (`null` when unset).
+    /// with every field present (`null` when unset); the account's own has
+    /// the status's end too, `null` for never.
     #[test]
     fn profile_frame_wire_format() {
         let p = crate::auth::user::ProfileSummary {
@@ -2692,18 +2744,36 @@ mod tests {
             username: "ada".into(),
             avatar_url: None,
             status_text: Some("Im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: None,
+            name_style: crate::auth::user::NameStyle {
+                name_font: None,
+                name_color: Some("violet".into()),
+            },
+            tag: Some(crate::directory::tags::ServerTag {
+                server_id: Uuid::from_u128(2),
+                text: "FILM".into(),
+                emoji: Some("🎬".into()),
+            }),
         };
-        let frame = super::UserFrame::Profile { p };
-        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null}}"##;
-        let raw = serde_json::to_string(&frame).unwrap();
-        assert_eq!(raw, wire);
-        assert_eq!(
-            serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
-            frame
-        );
-        assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        let end = DateTime::parse_from_rfc3339("2026-12-21T23:00:00Z").unwrap();
+        let peer = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","status_emoji":"🌴","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet","tag":{"server_id":"00000000-0000-0000-0000-000000000002","text":"FILM","emoji":"🎬"}}}"##;
+        for (u, extra) in [
+            (None, ""),
+            (Some(None), r#","u":null"#),
+            (Some(Some(end.to_utc())), r#","u":"2026-12-21T23:00:00Z""#),
+        ] {
+            let wire = format!("{}{extra}}}", peer.strip_suffix('}').unwrap());
+            let frame = super::UserFrame::Profile { p: p.clone(), u };
+            let raw = serde_json::to_string(&frame).unwrap();
+            assert_eq!(raw, wire);
+            assert_eq!(
+                serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+                frame
+            );
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        }
     }
 
     /// A changed notice survives Redis and reaches every socket as `nt`,

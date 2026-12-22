@@ -60,7 +60,7 @@ import { copyLink } from "./copyLink.ts";
 import { rowBell } from "./notificationActions.ts";
 import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
-import { useDisplayName } from "../people/nicknames.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import {
   HOVER_ACTIONS,
@@ -85,6 +85,7 @@ import {
 } from "../servers/queries.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
+import { AvatarFrame } from "./AvatarFrame.tsx";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -126,6 +127,7 @@ import {
   type CategoryDialogState,
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
+import { ServerProfileDialog } from "./ServerProfileDialog.tsx";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -142,6 +144,7 @@ import {
   type ParticipantRow,
   type SidebarRow,
 } from "./voiceRows.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
@@ -165,7 +168,8 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 
 /**
  * The entries of the server menu: invite for those who may, notifications,
- * creating channels and categories for those who may, the settings (or the
+ * the user's own name in the server (GEL-91, not from a preview), creating
+ * channels and categories for those who may, the settings (or the
  * member list) with the open flags for their moderators, pausing joins for
  * moderators (GEL-157), and for everyone but the owner reporting the server
  * and, last and red, leaving.
@@ -175,6 +179,7 @@ export function ServerMenuItems({
   muted,
   onInvite,
   onNotifications,
+  onEditProfile,
   onCreateChannel,
   onCreateCategory,
   onPauseJoins,
@@ -185,6 +190,7 @@ export function ServerMenuItems({
   muted: boolean;
   onInvite: () => void;
   onNotifications: () => void;
+  onEditProfile: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
   onPauseJoins: () => void;
@@ -215,6 +221,16 @@ export function ServerMenuItems({
         {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
         {t("rowMenu.notificationSettings")}
       </button>
+      {preview ? null : (
+        <button
+          type="button"
+          className="shell-menu-item"
+          onClick={onEditProfile}
+        >
+          <PencilIcon size={16} />
+          {t("serverMenu.editProfile")}
+        </button>
+      )}
       {can(server, "manage_channels") ? (
         <>
           <button
@@ -305,6 +321,7 @@ export function ChannelSidebar({
     useState<CategoryDialogState | null>(null);
   const [inviting, setInviting] = useState(false);
   const [pausing, setPausing] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
@@ -357,6 +374,7 @@ export function ChannelSidebar({
                   }),
                 )
               }
+              onEditProfile={() => fromDrawer(() => setEditingProfile(true))}
               onCreateChannel={() =>
                 fromDrawer(() =>
                   setChannelDialog({
@@ -454,6 +472,11 @@ export function ChannelSidebar({
                 serverId={server.id}
                 open={pausing}
                 onClose={() => setPausing(false)}
+              />
+              <ServerProfileDialog
+                server={server}
+                open={editingProfile}
+                onClose={() => setEditingProfile(false)}
               />
               <CallStatusDialog
                 serverId={server.id}
@@ -1148,7 +1171,7 @@ export function ParticipantRowView({
   const menu = useRowMenu();
   if (!offer && menu.open) menu.close();
   // The viewer's nickname for them, if any (GEL-313).
-  const shown = useDisplayName();
+  const shown = useShownPerson();
   const roving = useRovingRow(true, stop, true);
   const openProfile = () => onOpenProfile(member.user_id);
   const person = live
@@ -1176,13 +1199,21 @@ export function ParticipantRowView({
       {...(offer ? menu.hold : {})}
       {...ROW_ITEM}
     >
-      <Avatar
-        name={member.name}
-        url={member.avatar_url}
-        className={speaking ? "is-speaking" : ""}
-      />
+      <AvatarFrame
+        decoration={member.avatar_decoration}
+        accent={member.accent_color}
+        small
+        speaking={speaking}
+      >
+        <Avatar
+          id={member.user_id}
+          name={member.name}
+          url={memberPicture(member)}
+          className={speaking ? "is-speaking" : ""}
+        />
+      </AvatarFrame>
       <span className="sidebar-participant-name">
-        {shown({ id: member.user_id, name: member.name })}
+        {shown({ id: member.user_id, name: member.name }).name}
       </span>
       {/* The avatar ring alone is colour: the bars say it in shape, and
           in words for screen readers. A speaker icon would read as "in
@@ -1265,7 +1296,7 @@ export function ParticipantRowView({
           open={menu.open}
           onClose={menu.close}
           anchor={menu.anchor}
-          label={member.name}
+          label={shown({ id: member.user_id, name: member.name }).name}
           intro={
             held && preview ? (
               <img className="live-preview-intro" src={preview} alt="" />

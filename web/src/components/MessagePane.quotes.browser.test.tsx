@@ -93,7 +93,7 @@ async function pane(dm = false) {
           path="/s/s1/c/c1"
           canSend
           canReact
-          peer={dm ? { name: "Bea", avatar_url: null } : undefined}
+          peer={dm ? { id: "u2", name: "Bea", avatar_url: null } : undefined}
         />
       </div>
     </QueryClientProvider>,

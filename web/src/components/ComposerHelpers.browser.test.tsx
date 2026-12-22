@@ -194,7 +194,8 @@ describe("the mention list", () => {
       "@lena.b",
       undefined,
     ]);
-    expect(rows[0].querySelector("img")?.getAttribute("src")).toBe(picture);
+    // A linked picture is drawn into a canvas (Avatar.tsx, GEL-330).
+    expect(rows[0].querySelector(".gel-avatar canvas")).not.toBeNull();
     expect(rows[1].querySelector(".gel-avatar")?.textContent).toBe("L");
     // A row keeps the height the list's limit counts on.
     expect(rows.map((row) => row.getBoundingClientRect().height)).toEqual([

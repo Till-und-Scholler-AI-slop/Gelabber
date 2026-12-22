@@ -481,17 +481,21 @@ async fn view(state: &AppState, server_id: Uuid, safety: Safety) -> Result<Safet
     let flagged_members = if safety.blocked_name_words.is_empty() {
         Vec::new()
     } else {
-        let members: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT m.user_id, u.name FROM server_members m JOIN users u ON u.id = m.user_id \
+        // The account name and the nickname in the server (GEL-91): either
+        // can show a blocked word.
+        let members: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT m.user_id, u.name, m.nickname FROM server_members m \
+             JOIN users u ON u.id = m.user_id \
              WHERE m.server_id = $1 ORDER BY m.joined_at, m.user_id",
         )
         .bind(server_id)
         .fetch_all(&state.db)
         .await?;
+        let blocked = |name: &str| name_blocked(&safety.blocked_name_words, name);
         members
             .into_iter()
-            .filter(|(_, name)| name_blocked(&safety.blocked_name_words, name))
-            .map(|(id, _)| id)
+            .filter(|(_, name, nickname)| blocked(name) || nickname.as_deref().is_some_and(blocked))
+            .map(|(id, _, _)| id)
             .collect()
     };
     Ok(SafetyView {
