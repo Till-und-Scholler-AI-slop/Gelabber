@@ -2,7 +2,7 @@
 // Most of it is told by the server itself; that the settings were opened and
 // that the list was hidden is kept in this browser, per account.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -42,6 +42,13 @@ export const useKeptSteps = create<KeptState>()(
 
 export type FirstStep = "invite" | "picture" | "channel" | "settings";
 
+/** Whether the reader owns the server and it is new. */
+const offered = (
+  server: Pick<ServerDetail, "role" | "created_at">,
+  now: number,
+): boolean =>
+  server.role === "owner" && now - Date.parse(server.created_at) < SHOWN_MS;
+
 /**
  * The steps and whether each is done; `null` for anyone but the owner, once
  * the server is 30 days old, and when the owner hid the list or has done
@@ -55,8 +62,7 @@ export function firstSteps(
   kept: Kept | undefined,
   now: number,
 ): { step: FirstStep; done: boolean }[] | null {
-  if (server.role !== "owner" || kept?.hidden) return null;
-  if (now - Date.parse(server.created_at) >= SHOWN_MS) return null;
+  if (kept?.hidden || !offered(server, now)) return null;
   const steps = [
     { step: "invite", done: server.members.length > 1 },
     { step: "picture", done: Boolean(server.icon_url) },
@@ -81,4 +87,15 @@ export function useFirstSteps(server: ServerDetail) {
     hidden: kept?.hidden === true,
     hide: () => keep(userId, server.id, { hidden: true }),
   };
+}
+
+/** The settings page is open for this server: one step done. */
+export function useSettingsOpened(server: ServerDetail): void {
+  const userId = useUserId();
+  const keep = useKeptSteps((s) => s.keep);
+  const [now] = useState(() => Date.now());
+  const counts = offered(server, now);
+  useEffect(() => {
+    if (counts) keep(userId, server.id, { openedSettings: true });
+  }, [counts, keep, server.id, userId]);
 }

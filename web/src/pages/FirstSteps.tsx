@@ -53,15 +53,17 @@ export function FirstSteps({ server }: { server: ServerDetail }) {
                 <button
                   type="button"
                   className={`overview-step ${done ? "is-done" : ""}`}
+                  aria-label={
+                    done
+                      ? `${t(LABEL[step])} ${t("firstSteps.done")}`
+                      : undefined
+                  }
                   onClick={start[step]}
                 >
                   <span className="overview-step__tick" aria-hidden="true">
                     {done ? <CheckIcon size={12} /> : null}
                   </span>
                   {t(LABEL[step])}
-                  {done ? (
-                    <span className="sr-only">{t("firstSteps.done")}</span>
-                  ) : null}
                 </button>
               </li>
             ))}

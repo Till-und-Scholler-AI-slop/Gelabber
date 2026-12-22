@@ -823,7 +823,12 @@ it("uploads a picked server image only once its crop is applied (GEL-328)", asyn
 
 it("ticks the owner's first step once the settings were open (GEL-115)", async () => {
   useKeptSteps.setState({ byUser: {} });
-  await open({ ...SERVER, role: "owner", owner_id: "u1" });
+  await open({
+    ...SERVER,
+    role: "owner",
+    owner_id: "u1",
+    created_at: new Date().toISOString(),
+  });
   await expect
     .poll(() => useKeptSteps.getState().byUser.u1?.s1?.openedSettings)
     .toBe(true);

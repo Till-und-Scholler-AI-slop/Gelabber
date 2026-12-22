@@ -62,17 +62,20 @@ impl Step {
     }
 }
 
+/// Whether the reader owns the server and it is new.
+fn offered(detail: &ServerDetail, now: DateTime<Utc>) -> bool {
+    let server = &detail.server;
+    server.role == Role::Owner && now - server.created_at < TimeDelta::days(SHOWN_DAYS)
+}
+
 /// The steps and whether each is done; `None` for anyone but the owner,
 /// once the server is 30 days old, and when the owner hid the list or has
 /// done everything on it.
 fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<[(Step, bool); 4]> {
-    let server = &detail.server;
-    if server.role != Role::Owner
-        || kept.hidden
-        || now - server.created_at >= TimeDelta::days(SHOWN_DAYS)
-    {
+    if kept.hidden || !offered(detail, now) {
         return None;
     }
+    let server = &detail.server;
     // The channels a server starts with are as old as the server.
     let created = detail
         .channels
@@ -240,9 +243,9 @@ fn keep(ctx: &egui::Context, app: &AppCtx, detail: &ServerDetail, set: impl FnOn
     });
 }
 
-/// The owner has the server's settings open: one step done.
+/// The server's settings are open: one step done.
 pub fn settings_opened(ctx: &egui::Context, app: &AppCtx, detail: &ServerDetail) {
-    if detail.server.role == Role::Owner {
+    if offered(detail, Utc::now()) {
         keep(ctx, app, detail, |kept| kept.opened_settings = true);
     }
 }

@@ -79,7 +79,7 @@ import {
 } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
-import { useKeptSteps } from "../servers/firstSteps.ts";
+import { useSettingsOpened } from "../servers/firstSteps.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import {
   inviteCodes,
@@ -308,13 +308,7 @@ function Settings({ server }: { server: ServerDetail }) {
     (id) => !previewed || id !== "gefahrenzone",
   );
   const shows = (id: SectionId) => sections.includes(id);
-  // One of the owner's first steps (GEL-115).
-  const reader = useUserId();
-  const keep = useKeptSteps((s) => s.keep);
-  const owner = server.role === "owner";
-  useEffect(() => {
-    if (owner) keep(reader, server.id, { openedSettings: true });
-  }, [owner, keep, reader, server.id]);
+  useSettingsOpened(server);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
   const [current, jump] = useCurrentSection(sections, scroller, nav);

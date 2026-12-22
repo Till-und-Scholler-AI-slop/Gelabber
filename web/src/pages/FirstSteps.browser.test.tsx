@@ -106,7 +106,7 @@ it("leads from each step to where it is done", async () => {
 it("ticks what is done, and goes once everything is", async () => {
   const show = await open(NEW);
   await expect.element(step("Leute einladen")).toBeVisible();
-  await expect.element(list.getByText("Erledigt")).not.toBeInTheDocument();
+  await expect.element(step("Erledigt")).not.toBeInTheDocument();
   await show(DONE);
   for (const name of [
     "Leute einladen Erledigt",
