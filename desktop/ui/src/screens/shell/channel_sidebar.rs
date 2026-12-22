@@ -322,7 +322,7 @@ pub fn show(
                 // A preview changes nothing of the account.
                 profile: !previewing,
                 chooses: super::role_choice::offered(app, server),
-                rules: matches!(detail.rules, Some(Some(_))),
+                rules: detail.rules.is_some(),
                 // Everyone but the owner (GEL-136).
                 reports: !owner && !previewing,
                 // `manage_server` or `moderate_members` (GEL-157).
@@ -2265,6 +2265,8 @@ mod tests {
             "id": id('a', 0), "name": "Wohnzimmer", "owner_id": id('d', 1), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "owner",
             "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": categories, "channels": channels, "members": [], "emoji": []
         }))

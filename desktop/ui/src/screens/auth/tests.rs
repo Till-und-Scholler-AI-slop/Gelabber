@@ -2253,17 +2253,6 @@ fn a_paused_server_says_so_without_a_session() {
     assert!(!painted(&harness, "Spieleabend"));
 }
 
-/// A v0.29 server has no public preview: registration comes first.
-/// remove in v0.31
-#[test]
-fn an_older_server_leads_a_signed_out_invite_to_registration() {
-    let _config = TempConfig::new("auth-invite-signed-out-v029");
-    let (_api, mut harness) = signed_out_invite(|| Reply::error(404, "not_found"));
-    wait_for_path(&mut harness, "/register");
-    let back = Some("/invite/k7xm2pqrstuv".to_owned());
-    assert_eq!(way_back(&mut harness).1, back);
-}
-
 /// Before sign-in: "Deutsch · English" under the card (GEL-246).
 mod language_switch {
     use std::sync::{Arc, Mutex};

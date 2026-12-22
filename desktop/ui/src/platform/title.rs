@@ -181,6 +181,8 @@ mod tests {
             "id": server, "name": "Lerngruppe", "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": at, "role": "member",
             "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "permissions": [], "member_permissions": [], "blocked": false,
             "categories": [], "members": [], "roles": [],
             "channels": [{

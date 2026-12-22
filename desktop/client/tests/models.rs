@@ -133,21 +133,18 @@ fn servers_channels_members_invites() {
     let created: ServerDetail = round_trip("server_create");
     assert_eq!(created.categories.len(), 2);
     let _: ServerDetail = round_trip("server_detail");
-    // The text on the overview (GEL-156): none, one, and a v0.29 server's
-    // detail without the key (remove in v0.31).
+    // The text on the overview (GEL-156): none and one.
     let mut detail = fixture("server_detail");
-    detail.as_object_mut().unwrap().remove("welcome");
-    let welcome = |detail: &serde_json::Value| -> Option<Option<Welcome>> {
+    let welcome = |detail: &serde_json::Value| -> Option<Welcome> {
         let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
         read.welcome
     };
-    assert_eq!(welcome(&detail), None);
     detail["welcome"] = serde_json::Value::Null;
-    assert_eq!(welcome(&detail), Some(None));
+    assert_eq!(welcome(&detail), None);
     detail["welcome"] = serde_json::json!({
         "text": "Hallo", "updated_at": "2026-12-22T10:00:00Z"
     });
-    assert_eq!(welcome(&detail).flatten().unwrap().text, "Hallo");
+    assert_eq!(welcome(&detail).unwrap().text, "Hallo");
     // A channel's topic (GEL-186): a v0.30 server's channels have no such
     // key (remove in v0.32).
     let topic = |detail: &serde_json::Value| {
@@ -167,16 +164,14 @@ fn servers_channels_members_invites() {
     let kept = Some(Some("Was **ansteht**".to_owned()));
     assert_eq!(topic(&detail), (true, kept));
     // Likewise its rules (GEL-160).
-    detail.as_object_mut().unwrap().remove("rules");
-    let rules = |detail: &serde_json::Value| -> Option<Option<Rules>> {
+    let rules = |detail: &serde_json::Value| -> Option<Rules> {
         let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
         read.rules
     };
-    assert_eq!(rules(&detail), None);
     detail["rules"] = serde_json::Value::Null;
-    assert_eq!(rules(&detail), Some(None));
+    assert_eq!(rules(&detail), None);
     detail["rules"] = serde_json::json!({"text": "Kein Spam", "required": true, "version": 2});
-    assert_eq!(rules(&detail).flatten().unwrap().version, 2);
+    assert_eq!(rules(&detail).unwrap().version, 2);
     let _: Invite = round_trip("invite");
     let _: Vec<Invite> = round_trip("invites");
     let preview: InvitePreview = round_trip("invite_preview");
@@ -439,20 +434,18 @@ fn a_server_names_its_default_notification_level() {
     );
 }
 
-/// GEL-130: a server says what its banner and description are, "" for no
-/// description; a v0.29 server (the recorded one) names neither.
+/// GEL-130: a server says what its banner and description are.
 #[test]
 fn a_server_names_its_banner_and_description() {
     let mut server = fixture("servers")[0].clone();
-    let old: Server = serde_json::from_value(server.clone()).unwrap();
-    assert_eq!((&old.banner_url, &old.description), (&None, &None));
     server["banner_url"] = Value::Null;
-    server["description"] = "".into();
-    let new: Server = serde_json::from_value(server).unwrap();
-    assert_eq!(
-        (new.banner_url, new.description),
-        (None, Some(String::new()))
-    );
+    let plain: Server = serde_json::from_value(server.clone()).unwrap();
+    assert_eq!((plain.banner_url, plain.description.as_str()), (None, ""));
+    server["banner_url"] = "/b.webp".into();
+    server["description"] = "Filme.".into();
+    let named: Server = serde_json::from_value(server).unwrap();
+    assert_eq!(named.banner_url.as_deref(), Some("/b.webp"));
+    assert_eq!(named.description, "Filme.");
 }
 
 /// GEL-157: what holds a member back ends at its end; a timeout wins over
@@ -646,7 +639,7 @@ fn an_invite_names_its_creator() {
     assert_eq!(invite.creator_avatar_url.as_deref(), Some("/a.png"));
 }
 
-/// GEL-127; a v0.29 server names no roles (remove in v0.31).
+/// GEL-127.
 #[test]
 fn an_invite_names_the_roles_it_gives() {
     let mut row = fixture("invite");
@@ -1213,7 +1206,7 @@ fn name_styles_and_role_gradients() {
         "id": "00000000-0000-0000-0000-0000000000d1",
         "server_id": "00000000-0000-0000-0000-0000000000a1", "name": "Mods",
         "color": "blue", "permissions": [], "position": 0, "hoist": false,
-        "mentionable": false, "created_at": "2026-01-01T00:00:00Z"
+        "mentionable": false, "self_assignable": false, "created_at": "2026-01-01T00:00:00Z"
     });
     let plain: ServerRole = serde_json::from_value(role.clone()).unwrap();
     assert_eq!((plain.color2, plain.icon.as_deref()), (None, None));
@@ -2007,23 +2000,18 @@ fn directory_listings_settings_requests_and_reports() {
     let status = json!({"enabled": true, "languages": [
         {"code": "de", "name": "Deutsch", "listings": 3},
         {"code": "uk", "name": "Українська", "listings": 0},
-    ]});
+    ], "topics": [{"key": "music", "listings": 2}]});
     let read: DirectoryStatus = serde_json::from_value(status.clone()).unwrap();
     assert!(read.enabled);
     assert_eq!(read.languages[1].name, "Українська");
     assert_eq!(serde_json::to_value(&read).unwrap(), status);
-    // Topics (GEL-168): a v0.29 server names none (remove in v0.31).
-    assert!(read.topics.is_empty());
-    let mut topical = status.clone();
-    topical["topics"] = json!([{"key": "music", "listings": 2}]);
-    let read: DirectoryStatus = serde_json::from_value(topical.clone()).unwrap();
+    // Topics (GEL-168).
     assert_eq!(
         (read.topics[0].key.as_str(), read.topics[0].listings),
         ("music", 2)
     );
-    assert_eq!(serde_json::to_value(&read).unwrap(), topical);
     let off: DirectoryStatus =
-        serde_json::from_value(json!({"enabled": false, "languages": []})).unwrap();
+        serde_json::from_value(json!({"enabled": false, "languages": [], "topics": []})).unwrap();
     assert!(!off.enabled && off.languages.is_empty());
 
     let filmclub = json!({
@@ -2032,6 +2020,8 @@ fn directory_listings_settings_requests_and_reports() {
         "icon_url": null,
         "description": "Jeden Freitag ein Film.",
         "language": "de",
+        "topic": "music",
+        "message_required": false,
         "member_count": 2,
         "join_mode": "open",
         "member": false,
@@ -2044,6 +2034,8 @@ fn directory_listings_settings_requests_and_reports() {
         "icon_url": "/api/server-icons/00000000-0000-0000-0000-000000000002/a.png",
         "description": "Kleine Dinge, große Geduld.",
         "language": "de",
+        "topic": "tech",
+        "message_required": false,
         "member_count": 48,
         "join_mode": "request",
         "member": false,
@@ -2059,11 +2051,7 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(read.listings[1].request, Some(RequestState::Declined));
     assert!(read.listings[1].retry_at.is_some());
     assert_eq!(serde_json::to_value(&read).unwrap(), page);
-    assert_eq!(read.listings[0].topic, None);
-    let mut topical = filmclub.clone();
-    topical["topic"] = json!("music");
-    let listing: Listing = serde_json::from_value(topical).unwrap();
-    assert_eq!(listing.topic.as_deref(), Some("music"));
+    assert_eq!(read.listings[0].topic, "music");
     // A row this client cannot read costs only that row; the last page
     // has no next offset.
     let mut odd = filmclub.clone();
@@ -2084,40 +2072,29 @@ fn directory_listings_settings_requests_and_reports() {
 
     // The form: the defaults of a server without a row, and a saved one.
     let fresh = json!({"listed": false, "description": "", "language": null,
-        "join_mode": "request", "delisted": false, "listed_at": null});
+        "join_mode": "request", "delisted": false, "listed_at": null,
+        "message_required": false});
     let read: ListingSettings = serde_json::from_value(fresh.clone()).unwrap();
     assert_eq!((read.language, read.join_mode), (None, JoinMode::Request));
+    assert_eq!(read.topic, None);
     round(&fresh);
     let saved = json!({"listed": true, "description": "Gemütliche Abende mit Freunden.",
-        "language": "de", "join_mode": "open", "delisted": true,
-        "listed_at": "2026-11-10T10:00:00Z"});
+        "language": "de", "topic": "art", "join_mode": "open", "delisted": true,
+        "listed_at": "2026-11-10T10:00:00Z", "message_required": false});
     let read: ListingSettings = serde_json::from_value(saved.clone()).unwrap();
     assert!(read.listed && read.delisted);
     // Without a `delisting` there is none to name.
     assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
-    // A v0.29 server says nothing of what a request has to say (GEL-150).
-    assert_eq!(read.message_required, None);
+    // The topic (GEL-168), and what a request has to say (GEL-150).
+    assert_eq!(read.topic.as_deref(), Some("art"));
+    assert_eq!((read.request_prompt, read.message_required), (None, false));
     let mut asking = saved.clone();
-    asking["request_prompt"] = Value::Null;
-    asking["message_required"] = json!(false);
-    let read: ListingSettings = serde_json::from_value(asking.clone()).unwrap();
-    assert_eq!(
-        (read.request_prompt, read.message_required),
-        (None, Some(false))
-    );
     asking["request_prompt"] = json!("Was baust du?");
+    asking["message_required"] = json!(true);
     let read: ListingSettings = serde_json::from_value(asking).unwrap();
     assert_eq!(read.request_prompt.as_deref(), Some("Was baust du?"));
-    // Nor of a topic (GEL-168); a newer one that none is picked.
-    assert_eq!(read.topic, None);
-    for (value, expected) in [(Value::Null, None), (json!("art"), Some("art"))] {
-        let mut topical = saved.clone();
-        topical["topic"] = value;
-        let read: ListingSettings = serde_json::from_value(topical.clone()).unwrap();
-        assert_eq!(read.topic.as_ref().map(Option::as_deref), Some(expected));
-        assert_eq!(serde_json::to_value(&read).unwrap(), topical);
-    }
+    assert!(read.message_required);
     let mut tagged = saved.clone();
     tagged["tag"] = Value::Null;
     tagged["tag_emoji"] = Value::Null;
@@ -2146,7 +2123,7 @@ fn directory_listings_settings_requests_and_reports() {
         listed: true,
         description: "Gemütliche Abende mit Freunden.".into(),
         language: "de".into(),
-        topic: None,
+        topic: "tech".into(),
         join_mode: JoinMode::Request,
         tag: None,
         tag_emoji: None,
@@ -2156,7 +2133,7 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
         json!({"listed": true, "description": "Gemütliche Abende mit Freunden.",
-            "language": "de", "join_mode": "request"})
+            "language": "de", "topic": "tech", "join_mode": "request"})
     );
 
     let answer: RequestAnswer = serde_json::from_value(json!({"request": "pending"})).unwrap();

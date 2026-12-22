@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, click_role, launcher, lena, wait_for, wait_for_label, wait_for_path,
+    FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -32,17 +32,13 @@ fn own() -> Own {
     ]))
 }
 
-/// A server of `version` whose directory is on with `listing`, or off
-/// without one.
-fn api(version: &'static str, own: &Own, listing: Option<Value>) -> FakeApi {
+/// A server whose directory is on with `listing`, or off without one.
+fn api(own: &Own, listing: Option<Value>) -> FakeApi {
     let own = own.clone();
     FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
-        ("GET", "/auth/session") => Some(Reply::json(json!({
-            "user": lena(), "csrf_token": "csrf", "operator": false, "server_version": version
-        }))),
         ("GET", "/directory") => Some(Reply::json(json!({
             "enabled": listing.is_some(),
-            "languages": [{"code": "de", "name": "Deutsch", "listings": 1}]
+            "languages": [{"code": "de", "name": "Deutsch", "listings": 1}], "topics": []
         }))),
         ("GET", "/directory/listings") => Some(Reply::json(
             json!({"listings": [listing.clone()?], "next_offset": null}),
@@ -64,7 +60,7 @@ fn api(version: &'static str, own: &Own, listing: Option<Value>) -> FakeApi {
 fn garten(prompt: Value, required: bool) -> Value {
     json!({
         "server_id": GARTEN, "name": "Garten", "icon_url": null, "description": "Beete.",
-        "language": "de", "member_count": 3, "join_mode": "request", "member": false,
+        "language": "de", "topic": "other", "member_count": 3, "join_mode": "request", "member": false,
         "request": null, "retry_at": null,
         "request_prompt": prompt, "message_required": required
     })
@@ -79,7 +75,7 @@ fn shown(h: &Harness, label: &str) -> bool {
 #[test]
 fn own_requests_are_listed_and_withdrawn() {
     let _config = TempConfig::new("own-requests");
-    let api = api("0.30.0", &own(), None);
+    let api = api(&own(), None);
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     click_role(&mut h, Role::Button, "Server hinzufügen");
     click_role(&mut h, Role::Link, "Deine Beitrittsanfragen");
@@ -111,7 +107,7 @@ fn own_requests_are_listed_and_withdrawn() {
 #[test]
 fn without_a_request_there_is_no_way_to_them() {
     let _config = TempConfig::new("own-requests-none");
-    let api = api("0.30.0", &Own::default(), None);
+    let api = api(&Own::default(), None);
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     click_role(&mut h, Role::Button, "Server hinzufügen");
     wait_for(&mut h, "the read", |_| {
@@ -124,27 +120,18 @@ fn without_a_request_there_is_no_way_to_them() {
     wait_for_label(&mut h, "Du hast keine Beitrittsanfragen.");
 }
 
-/// Entdecken leads to them; a v0.29 server has none, so there is neither a
-/// way nor a page (remove in v0.31).
+/// Entdecken leads to them.
 #[test]
 fn discover_leads_to_the_own_requests() {
     let _config = TempConfig::new("own-requests-discover");
-    let new = api("0.30.0", &own(), Some(garten(Value::Null, false)));
-    let mut h = launcher(&new, "/discover");
+    let api = api(&own(), Some(garten(Value::Null, false)));
+    let mut h = launcher(&api, "/discover");
     click_role(&mut h, Role::Button, "Deine Anfragen");
     wait_for_path(&mut h, "/join-requests");
     wait_for_label(&mut h, "Filmclub");
     // The directory's languages stay beside them and lead back.
     click_role(&mut h, Role::Button, "Deutsch");
     wait_for_path(&mut h, "/discover?lang=de");
-
-    let old = api("0.29.4", &own(), Some(garten(Value::Null, false)));
-    let mut h = launcher(&old, "/discover");
-    wait_for_label(&mut h, "Mehr zu Garten");
-    assert!(!shown(&h, "Deine Anfragen"));
-    let mut h = launcher(&old, "/join-requests");
-    wait_for_label(&mut h, "Zur Startseite");
-    assert!(!old.saw("GET /users/me/join-requests"));
 }
 
 /// A decline pops up with when to ask again and leads to the own requests,
@@ -153,7 +140,7 @@ fn discover_leads_to_the_own_requests() {
 fn a_decline_pops_up_and_leads_to_the_own_requests() {
     let _config = TempConfig::new("own-requests-declined");
     let own = own();
-    let api = api("0.30.0", &own, None);
+    let api = api(&own, None);
     let decline = |server: &str, name: &str| {
         api.gateway.push(json!({
             "op": "jd", "s": server, "n": name, "u": "2026-12-29T10:00:00Z"
@@ -189,7 +176,7 @@ fn a_decline_pops_up_and_leads_to_the_own_requests() {
 fn a_request_answers_the_servers_question() {
     let _config = TempConfig::new("own-requests-question");
     let question = "Was baust du an, und wie lange schon? Erzähl uns gern auch, was dich zu uns führt und wann du Zeit hast.";
-    let api = api("0.30.0", &own(), Some(garten(json!(question), true)));
+    let api = api(&own(), Some(garten(json!(question), true)));
     let mut h = launcher(&api, "/discover");
     click_role(&mut h, Role::Button, "Beitritt anfragen");
     wait_for_label(&mut h, "Anfrage an Garten");

@@ -394,10 +394,7 @@ fn settings_tab(
         let toggle = (role.id, Toggle::Mentionable);
         write_toggle(app, r, server, toggle, !mentionable, Some(mentionable));
     }
-    // A v0.29 server has neither (remove in v0.31).
-    if super::self_assignable_roles(app) {
-        picked_by_members(ui, app, r, server, role, locked);
-    }
+    picked_by_members(ui, app, r, server, role, locked);
     ui.add_space(16.0);
     if role.self_assignable && !locked {
         lock_note(ui, role.id, Lock::SelfAssignable);

@@ -516,7 +516,7 @@ Only while `GET /api/directory` answers `enabled: true` (a failed read hides it,
 | Example | 2 servers at 1280×800: add button y 193..237, tile y 249..293 |
 | Native | `screens/shell/rail.rs` `discover_tile`; the status lives in `screens/discover` (`enabled`) |
 
-The page's sidebar filters by language and, from v0.30 on (GEL-168), by topic: under "SPRACHE" and, 8px lower, "THEMA", each "Alle" and what has listings, one at a time; both and the search live in the address (`?q=&lang=&topic=`), and a topic the client does not know shows all. The column scrolls. A row's meta line reads "Deutsch · Musik · 48 Mitglieder". Against a v0.29 server the native app leaves the topics out (remove in v0.31).
+The page's sidebar filters by language and, from v0.30 on (GEL-168), by topic: under "SPRACHE" and, 8px lower, "THEMA", each "Alle" and what has listings, one at a time; both and the search live in the address (`?q=&lang=&topic=`), and a topic the client does not know shows all. The column scrolls. A row's meta line reads "Deutsch · Musik · 48 Mitglieder".
 
 While strangers can find a server there, each of its members reads one quiet line, "In Entdecken gelistet · Beitritt offen" or "… · Beitritt auf Anfrage" (`ServerDetail.directory_join_mode`), in `--lr-type-meta`, `--lr-muted`: on the overview 10px under the greeting (`.overview-listed`) and above the entries of the server menu with a rule under it (`.shell-row-menu-intro`). It cannot be dismissed and goes with the listing.
 
@@ -532,7 +532,6 @@ the directory is off, too; the directory's sidebar is beside it only while it is
 | Rows | as Entdecken's: tile 56, name, "Angefragt am 20. Dezember 2026" (meta); declined also "Nicht angenommen. Du kannst ab dem 29. Dezember 2026 wieder anfragen."; waiting: secondary md **"Zurückziehen"** |
 | Empty, failed | "Du hast keine Beitrittsanfragen." / LoadError "Deine Anfragen konnten nicht geladen werden." |
 | Request dialog | the message field's label is the server's question, over as many lines as it takes; without one "Nachricht (optional)", or "Nachricht" where the server requires a message. Under a question that needs no answer the hint is "Optional, bis zu 300 Zeichen." |
-| Native | only with a server from v0.30 on (`version::own_join_requests`, remove in v0.31) |
 
 ---------------------------------------------------------------------------------
 

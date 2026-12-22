@@ -331,7 +331,7 @@ mod tests {
                         "code": "neuerlink222", "server_id": HOME, "created_by": HOME,
                         "created_at": "2026-12-01T12:00:00Z", "expires_at": null,
                         "max_uses": null, "uses": 0,
-                        "creator_name": "Lena", "creator_avatar_url": null
+                        "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                     })))
                 }
                 ("GET", at) if at == format!("/servers/{HOME}") => {

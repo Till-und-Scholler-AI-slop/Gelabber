@@ -108,8 +108,8 @@ pub fn show(
     gap: f32,
 ) -> f32 {
     match &detail.welcome {
-        Some(Some(welcome)) => block(ui, app, detail, welcome, (left, y + gap, width)),
-        Some(None) if !offered && detail.server.can(Permission::ManageServer) => {
+        Some(welcome) => block(ui, app, detail, welcome, (left, y + gap, width)),
+        None if !offered && detail.server.can(Permission::ManageServer) => {
             let label = servers::welcome_text_add();
             let button = || Button::new(label).small().ghost().icon(Icon::Pencil);
             let size = vec2(button().natural_width(ui), 32.0);

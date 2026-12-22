@@ -657,15 +657,6 @@ pub fn english_account(method: &str, path: &str) -> Option<Reply> {
     account(&user, method, path)
 }
 
-/// Lena's session on a v0.29 server, for the parts it lacks.
-pub fn v029_session(method: &str, path: &str) -> Option<Reply> {
-    ((method, path) == ("GET", "/auth/session")).then(|| {
-        Reply::json(json!({
-            "user": lena(), "csrf_token": "csrf", "operator": false, "server_version": "0.29.0",
-        }))
-    })
-}
-
 /// A layout (GEL-142) with a voice channel only Moderation sees.
 pub fn film_night() -> Value {
     json!({
@@ -715,6 +706,8 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "create_invites", "manage_channels", "join_voice"],
         "default_notify_level": "all", "afk_timeout_s": 900,
+        "description": "", "join_approval": false, "join_message_required": false,
+        "role_choice": false, "needs_rules": false,
         "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {
@@ -1243,6 +1236,16 @@ pub fn click_last(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Ro
     click_node(harness, label, |h| {
         h.query_all_by_label(label)
             .rfind(|n| n.accesskit_node().role() == role)
+            .map(id_of)
+    });
+}
+
+/// Clicks the one "Speichern" of a server's settings that has something to
+/// save: each form there has its own.
+pub fn click_save(harness: &mut Harness<'_, Launcher>) {
+    click_node(harness, "the save", |h| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Speichern")
+            .find(|n| !n.accesskit_node().is_disabled())
             .map(id_of)
     });
 }

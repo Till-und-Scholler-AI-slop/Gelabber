@@ -6,7 +6,7 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, NewChannel, OpState, ServerDetail, StarterLayout, version,
+    Invite, NewChannel, OpState, ServerDetail, StarterLayout,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -390,7 +390,6 @@ fn add_server(
     if *step == AddStep::Create {
         structure.load(app);
     }
-    let templates = version::server_templates(app.client.http().server_version().as_deref());
     let mut close = false;
     let output = Modal::new("add-server", title)
         .dirty(
@@ -418,11 +417,7 @@ fn add_server(
                         if create.clicked() {
                             *step = AddStep::Create;
                         }
-                        let hint = if templates {
-                            servers::join_hint()
-                        } else {
-                            servers::join_hint_invites()
-                        };
+                        let hint = servers::join_hint();
                         if choice(ui, Icon::Link, servers::join_title(), hint).clicked() {
                             *step = AddStep::Join;
                         }
@@ -743,15 +738,9 @@ impl InviteError {
     }
 }
 
-/// [`parse_invite`] on the instance the app is signed in to. A v0.29 server
-/// has no template links (remove in v0.31).
+/// [`parse_invite`] on the instance the app is signed in to.
 pub fn read_link(http: &gelabber_client::Http, input: &str) -> Result<Linked, InviteError> {
-    let linked = parse_invite(input, &http.invite_link("x"))?;
-    let templates = version::server_templates(http.server_version().as_deref());
-    match linked {
-        Linked::Template(_) if !templates => Err(InviteError::Invalid),
-        linked => Ok(linked),
-    }
+    parse_invite(input, &http.invite_link("x"))
 }
 
 /// `parseInvite`: a full link, a link without scheme, `/invite/<code>` or
@@ -1127,7 +1116,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             // Where new members need approval (GEL-153).
             let approval = app.client.with_state(|st| {
                 let server = st.server(s.server);
-                server.is_some_and(|server| server.join_approval == Some(true))
+                server.is_some_and(|server| server.join_approval)
             });
             if approval && matches!(&s.invite, Some((invite, _)) if !invite.admits_directly) {
                 let note = servers::invite_leads_to_request();
@@ -2392,7 +2381,7 @@ mod tests {
             "code": code, "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": "2026-01-01T00:00:00Z", "expires_at": null,
             "max_uses": null, "uses": 0,
-            "creator_name": "Lena", "creator_avatar_url": null
+            "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         }))
         .expect("invite")
     }
@@ -2484,7 +2473,7 @@ mod tests {
                     "code": code, "server_id": HOME, "created_by": HOME,
                     "created_at": "2026-01-01T00:00:00Z", "expires_at": null,
                     "max_uses": null, "uses": 0,
-                    "creator_name": "Lena", "creator_avatar_url": null
+                    "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
             if method == "DELETE" && path.starts_with("/invites/") {
@@ -2536,7 +2525,7 @@ mod tests {
             "code": code, "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": created, "expires_at": expires,
             "max_uses": max_uses, "uses": 0,
-            "creator_name": "Lena", "creator_avatar_url": null
+            "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         }))
         .expect("invite")
     }
@@ -2624,7 +2613,7 @@ mod tests {
 
         FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/directory") => Some(Reply::json(
-                serde_json::json!({"enabled": on, "languages": []}),
+                serde_json::json!({"enabled": on, "languages": [], "topics": []}),
             )),
             _ => None,
         })
@@ -2796,7 +2785,7 @@ mod tests {
             "created_at": made.to_rfc3339(),
             "expires_at": (made + chrono::Duration::hours(168)).to_rfc3339(),
             "max_uses": null, "uses": 3,
-            "creator_name": "Lena", "creator_avatar_url": null
+            "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         })
     }
 
@@ -2821,7 +2810,7 @@ mod tests {
                     "created_at": "2026-01-01T00:00:00Z",
                     "expires_at": "2026-01-08T00:00:00Z",
                     "max_uses": null, "uses": 0,
-                    "creator_name": "Lena", "creator_avatar_url": null
+                    "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
             if method == "DELETE" && path.starts_with("/invites/") {

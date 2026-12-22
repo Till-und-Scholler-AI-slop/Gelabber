@@ -168,7 +168,7 @@ impl Client {
             async move { http.ask_rules_again(server).await },
             move |s, rules| {
                 if let Some(detail) = s.server_details.get_mut(&server) {
-                    detail.rules = Some(Some(rules));
+                    detail.rules = Some(rules);
                 }
             },
         );
@@ -248,23 +248,17 @@ impl Client {
     }
 
     /// The listing form saved the server's description (GEL-130) and what a
-    /// request to join is asked (GEL-153). A v0.29 server keeps them with
-    /// the listing (remove in v0.31).
+    /// request to join is asked (GEL-153).
     pub fn listing_saved(&self, id: Uuid, settings: &ListingSettings) {
         self.write(|s| {
             let listed = s.servers.iter_mut().find(|v| v.id == id);
             let detail = s.server_details.get_mut(&id).map(|d| &mut d.server);
             for server in listed.into_iter().chain(detail) {
-                if let Some(text) = &mut server.description {
-                    text.clone_from(&settings.description);
-                }
-                if server.join_approval.is_some() {
-                    let required = settings.message_required;
-                    server
-                        .join_request_prompt
-                        .clone_from(&settings.request_prompt);
-                    server.join_message_required = required.unwrap_or_default();
-                }
+                server.description.clone_from(&settings.description);
+                server
+                    .join_request_prompt
+                    .clone_from(&settings.request_prompt);
+                server.join_message_required = settings.message_required;
             }
         });
     }

@@ -90,12 +90,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         s.load = load(app, s);
     }
     if let Some(result) = poll(&mut s.load) {
-        // A v0.29 server shows nothing without a session: registration
-        // comes first there. remove in v0.31
-        if !signed_in && matches!(&result, Err(error) if error.status() == Some(404)) {
-            app.nav.replace(&back_here("/register", &s.code));
-            return;
-        }
         let result = result.map_err(|e| Failure::from_api(&e));
         // A failed refresh leaves what is shown, unless the link is dead.
         let refreshing = matches!(s.preview, Some(Ok(_)));
@@ -363,8 +357,7 @@ fn request(ui: &mut Ui, app: &AppCtx, s: &mut State, server: &str, approval: &In
 }
 
 /// `InviteServer`: the banner and the tile on its lower edge, "Einladung
-/// zu", the name, the description, members and expiry. A v0.29 server sends
-/// neither banner nor description.
+/// zu", the name, the description, members and expiry.
 fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
