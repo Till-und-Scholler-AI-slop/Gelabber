@@ -1024,6 +1024,14 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     .await;
     let res = ada
         .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/invites"),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = ada
+        .send(
             Method::PUT,
             &format!("/api/servers/{server_id}/safety"),
             Some(json!({ "mention_limit": 10, "blocked_name_words": ["spam"] })),
@@ -1040,6 +1048,16 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .filter(|name| name.starts_with("servers/"))
         .collect();
     assert_eq!(servers, [&name]);
+
+    // Her own links name the roles they give (GEL-127).
+    let account = json_entry(&entries, "account.json");
+    assert_eq!(account["invites"][0]["roles"], json!([]));
+    assert_eq!(
+        account["invites"][1]["roles"],
+        json!([{ "id": role, "name": "Moderation" }]),
+        "{}",
+        account["invites"]
+    );
 
     let server = json_entry(&entries, &name);
     assert_eq!(server["name"], "Team");

@@ -87,6 +87,7 @@ pub enum Action {
     ChannelCreate,
     ChannelUpdate,
     ChannelDelete,
+    /// An invite made; the changes name the `roles` it gives (GEL-127).
     InviteCreate,
     InviteRevoke,
     /// The name or the base role's permissions.

@@ -14,9 +14,15 @@
 //! creator may always revoke their own. Every member may list their own
 //! links that still work, so a dialog can offer one again instead of
 //! making another.
+//!
+//! A link may carry custom roles (GEL-127) that whoever joins through it
+//! gets with the membership. Putting one on a link takes what giving it to a
+//! member takes ([`roles::require_may_give`]), and never works for a role
+//! with `administrator`. Every join asks again what the link's creator may
+//! give ([`give_roles`]).
 
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
@@ -25,7 +31,7 @@ use chrono::{DateTime, Duration, Utc};
 use gelabber_shared::ticket::ALPHABET;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use tracing::info;
 use uuid::Uuid;
 
@@ -38,12 +44,13 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use super::ServerView;
-use super::audit::{self, Action, Entry};
+use super::audit::{self, Action, Changes, Entry};
 use super::icon;
 use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
 use super::permissions::Permission;
+use super::roles::{self, Role};
 use super::safety::Safety;
 use super::validate;
 
@@ -93,7 +100,7 @@ pub struct Invite {
     pub uses: i32,
 }
 
-/// An invite as the API answers it: the row and who made it.
+/// An invite as the API answers it: the row, who made it and its roles.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
 pub struct InviteView {
     #[serde(flatten)]
@@ -101,6 +108,9 @@ pub struct InviteView {
     pub invite: Invite,
     pub creator_name: String,
     pub creator_avatar_url: Option<String>,
+    /// The roles on the link, by position; also one that a join skips now
+    /// ([`give_roles`]).
+    pub role_ids: Vec<Uuid>,
 }
 
 impl Invite {
@@ -117,6 +127,14 @@ pub struct CreateInviteBody {
     pub max_uses: Option<i64>,
     /// Omit for a link that never expires.
     pub expires_in_hours: Option<i64>,
+    /// The custom roles the link gives (GEL-127); omit for none.
+    pub role_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OwnInvitesParams {
+    /// `true`: the client knows links with roles.
+    roles: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -165,15 +183,20 @@ async fn list_invites(
 
 /// The caller's own links that still work, newest first. Any member: the
 /// invite dialog offers one of them again instead of making a new link.
+/// Links with roles come only with `?roles=true`: a v0.29 client would offer
+/// one as an ordinary link (remove in v0.31).
 async fn list_own_invites(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    Query(params): Query<OwnInvitesParams>,
 ) -> Result<Json<Vec<InviteView>>, ApiError> {
     membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(
-        usable_invites(&state.db, server_id, Some(user.id)).await?,
-    ))
+    let mut invites = usable_invites(&state.db, server_id, Some(user.id)).await?;
+    if params.roles.as_deref() != Some("true") {
+        invites.retain(|invite| invite.role_ids.is_empty());
+    }
+    Ok(Json(invites))
 }
 
 /// The server's links that can still be redeemed, newest first; only those
@@ -189,7 +212,11 @@ async fn usable_invites(
     // out of the settings page or offered again.
     let invites = sqlx::query_as::<_, InviteView>(
         "SELECT i.code, i.server_id, i.created_by, i.created_at, i.expires_at, i.max_uses, \
-                i.uses, u.name AS creator_name, u.avatar_url AS creator_avatar_url \
+                i.uses, u.name AS creator_name, u.avatar_url AS creator_avatar_url, \
+                ARRAY(SELECT ir.role_id FROM invite_roles ir \
+                        JOIN server_roles r ON r.id = ir.role_id \
+                       WHERE ir.invite_code = i.code \
+                       ORDER BY r.position, r.id) AS role_ids \
          FROM invites i JOIN users u ON u.id = i.created_by \
          WHERE i.server_id = $1 \
            AND ($2::uuid IS NULL OR i.created_by = $2) \
@@ -210,23 +237,38 @@ async fn create_invite(
     Id(server_id): Id,
     Body(body): Body<CreateInviteBody>,
 ) -> Result<Response, ApiError> {
-    let member = membership::load(&state.db, server_id, user.id).await?;
+    // Shared: the roles checked here still exist, with these flags, when the
+    // link is stored.
+    let mut tx = membership::lock_server(&state.db, server_id, false).await?;
+    let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::CreateInvites)?;
+    let raw_roles = body.role_ids.unwrap_or_default();
+    if !raw_roles.is_empty() {
+        member.require(Permission::ManageServer)?;
+    }
 
     let mut errors = FieldErrors::new();
     let max_uses = validate::max_uses(body.max_uses, &mut errors);
     let expires_in = validate::expires_in_hours(body.expires_in_hours, &mut errors);
+    let role_ids = validate::role_ids(&raw_roles, "role_ids", &mut errors);
     validate::finish(errors)?;
     let max_uses = max_uses.expect("validated");
     let expires_at = expires_in
         .expect("validated")
         .map(|hours| Utc::now() + Duration::hours(hours));
+    let role_ids = role_ids.expect("validated");
+    roles::check_roles(&mut tx, server_id, &role_ids, "role_ids").await?;
+    let mut given = roles::list(&mut *tx, server_id).await?;
+    given.retain(|role| role_ids.contains(&role.id));
+    if !given.is_empty() {
+        require_may_attach(&member, &given.iter().collect::<Vec<_>>())?;
+    }
+    let role_ids: Vec<Uuid> = given.iter().map(|role| role.id).collect();
 
     // A primary-key collision on a 12-char code is astronomically unlikely;
     // retrying a couple of times keeps it from ever being a user-facing error.
     for _ in 0..3 {
         let code = generate_code();
-        let mut tx = state.db.begin().await?;
         let inserted = sqlx::query_as::<_, Invite>(
             "INSERT INTO invites (code, server_id, created_by, expires_at, max_uses) \
              VALUES ($1, $2, $3, $4, $5) \
@@ -240,27 +282,92 @@ async fn create_invite(
         .bind(max_uses)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(invite) = inserted {
-            audit::record(
-                &mut tx,
-                server_id,
-                user.id,
-                Entry::new(Action::InviteCreate).named(&invite.code),
+        let Some(invite) = inserted else { continue };
+        let mut entry = Entry::new(Action::InviteCreate).named(&invite.code);
+        if !given.is_empty() {
+            sqlx::query(
+                "INSERT INTO invite_roles (invite_code, role_id) SELECT $1, unnest($2::uuid[])",
             )
+            .bind(&invite.code)
+            .bind(&role_ids)
+            .execute(&mut *tx)
             .await?;
-            tx.commit().await?;
-            info!(server_id = %server_id, user_id = %user.id, "invite created");
-            let view = InviteView {
-                invite,
-                creator_name: user.name,
-                creator_avatar_url: user.avatar_url,
-            };
-            return Ok((StatusCode::CREATED, Json(view)).into_response());
+            let names: Vec<&str> = given.iter().map(|role| role.name.as_str()).collect();
+            entry = entry.changes(Changes::default().field("roles", Vec::new(), names));
         }
+        audit::record(&mut tx, server_id, user.id, entry).await?;
+        tx.commit().await?;
+        info!(server_id = %server_id, user_id = %user.id, roles = role_ids.len(), "invite created");
+        let view = InviteView {
+            invite,
+            creator_name: user.name,
+            creator_avatar_url: user.avatar_url,
+            role_ids,
+        };
+        return Ok((StatusCode::CREATED, Json(view)).into_response());
     }
     Err(ApiError::Internal(
         "could not allocate a unique invite code".to_owned(),
     ))
+}
+
+/// Whether `creator` may put `roles` on a link: `403 forbidden` without
+/// `manage_server`, `422 role_ids administrator` for a role with that flag,
+/// which not even the owner gives by a link, then
+/// [`roles::require_may_give`].
+fn require_may_attach(creator: &Membership, roles: &[&Role]) -> Result<(), ApiError> {
+    creator.require(Permission::ManageServer)?;
+    if roles
+        .iter()
+        .any(|role| role.permissions.contains(Permission::Administrator))
+    {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "role_ids",
+            "administrator",
+        )])));
+    }
+    roles::require_may_give(creator, roles)
+}
+
+/// Gives `user_id`, who just became a member, the roles on `invite`: those
+/// its creator may still put on a link now ([`require_may_attach`]). The
+/// others are skipped, and all of them once the creator left. Run it on the
+/// transaction that inserts the membership, under the exclusive server
+/// lock.
+pub(crate) async fn give_roles(
+    db: &mut PgConnection,
+    invite: &Invite,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let on_link: Vec<Uuid> =
+        sqlx::query_scalar("SELECT role_id FROM invite_roles WHERE invite_code = $1")
+            .bind(&invite.code)
+            .fetch_all(&mut *db)
+            .await?;
+    if on_link.is_empty() {
+        return Ok(());
+    }
+    let creator = match membership::load(&mut *db, invite.server_id, invite.created_by).await {
+        Ok(creator) => creator,
+        Err(ApiError::NotFound) => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    let given: Vec<Uuid> = roles::list(&mut *db, invite.server_id)
+        .await?
+        .iter()
+        .filter(|role| on_link.contains(&role.id) && require_may_attach(&creator, &[role]).is_ok())
+        .map(|role| role.id)
+        .collect();
+    sqlx::query(
+        "INSERT INTO server_member_roles (server_id, user_id, role_id) \
+         SELECT $1, $2, unnest($3::uuid[])",
+    )
+    .bind(invite.server_id)
+    .bind(user_id)
+    .bind(&given)
+    .execute(&mut *db)
+    .await?;
+    Ok(())
 }
 
 async fn revoke_invite(
@@ -448,6 +555,7 @@ async fn join(
             created_by: invite.created_by,
         };
         joins::insert_member(&mut tx, invite.server_id, user.id, &via).await?;
+        give_roles(&mut tx, &invite, user.id).await?;
         sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1")
             .bind(&invite.code)
             .execute(&mut *tx)
