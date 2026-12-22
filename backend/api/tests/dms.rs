@@ -747,13 +747,17 @@ async fn a_message_the_closer_does_not_read_leaves_the_dm_closed(pool: PgPool) {
 async fn pin_close_and_reopen_tell_the_own_sockets(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let (addr, _) = common::serve_ws(pool).await;
-    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
-    let channel = dm["id"].as_str().unwrap().to_owned();
     let mut ada_ws = common::ws::connect(addr, &ada).await;
     let mut bob_ws = common::ws::connect(addr, &bob).await;
     common::ws::registered(&mut ada_ws).await;
     common::ws::registered(&mut bob_ws).await;
+    let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
+    let channel = dm["id"].as_str().unwrap().to_owned();
     let is_dm = |frame: &Value| frame["op"] == "dm" && frame["c"] == channel.as_str();
+    // Opening tells both sides with the same frame, some time after the
+    // response: take it here, or it passes for one of the changes below.
+    common::ws::until(&mut ada_ws, is_dm).await;
+    common::ws::until(&mut bob_ws, is_dm).await;
 
     dm_action(&mut ada, Method::PUT, &channel, "pin").await;
     common::ws::until(&mut ada_ws, is_dm).await;

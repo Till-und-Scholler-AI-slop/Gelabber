@@ -147,6 +147,7 @@ impl Client {
         body: NotificationSettingBody,
         done: Option<Notice>,
     ) {
+        let op = self.begin(op);
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
@@ -171,7 +172,7 @@ impl Client {
                     SettingTarget::Channel(id) => http.set_channel_notifications(id, &body).await,
                 }
             };
-            if this.op(op, work).await.is_some() {
+            if this.op(&op, work).await.is_some() {
                 if let Some(done) = done {
                     this.notify(done);
                 }

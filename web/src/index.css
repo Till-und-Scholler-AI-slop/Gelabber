@@ -1490,6 +1490,17 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   height: 34px;
   padding: 0 3px 7px 8px;
 }
+/* Between the pinned channels and those without a category (GEL-182). */
+.sidebar-divider {
+  margin: 0;
+  padding: 4px 8px 8px;
+  border: 0;
+}
+.sidebar-divider::before {
+  content: "";
+  display: block;
+  border-top: 1px solid var(--lr-border);
+}
 .channel-row {
   position: relative;
   display: flex;

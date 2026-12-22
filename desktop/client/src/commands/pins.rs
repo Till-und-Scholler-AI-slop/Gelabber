@@ -26,10 +26,10 @@ impl Client {
     /// Pins the message or takes its pin away, then reads the list again.
     /// Op key `pin:{message}` or `unpin:{message}`.
     pub fn set_pin(&self, channel: Uuid, message: Uuid, on: bool) {
+        let op = self.begin(format!("{}:{message}", if on { "pin" } else { "unpin" }));
         let this = self.clone();
         self.spawn(async move {
-            let key = format!("{}:{message}", if on { "pin" } else { "unpin" });
-            this.op(&key, this.http().set_pin(channel, message, on))
+            this.op(&op, this.http().set_pin(channel, message, on))
                 .await;
             // Also after a failure: the list here may be what was wrong.
             this.load_pins(channel);

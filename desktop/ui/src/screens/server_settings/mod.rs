@@ -4057,7 +4057,7 @@ mod tests {
         });
         click(&mut harness, "Entfernen");
         wait_for(&mut harness, "no banner", |h| {
-            h.query_by_label("Entfernen").is_none()
+            h.query_by_label("Entfernen").is_none() && log.lock().len() > 1
         });
         let expected = [("PUT banner", "960x320"), ("DELETE banner", "")];
         assert_eq!(*log.lock(), expected.map(|(a, b)| (a.into(), b.into())));

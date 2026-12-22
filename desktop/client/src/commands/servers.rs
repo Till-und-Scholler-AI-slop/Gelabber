@@ -21,9 +21,10 @@ impl Client {
     ) {
         let name = name.to_owned();
         let template = template.map(str::to_owned);
+        let op = self.begin("create_server");
+        let epoch = op.epoch;
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
             let http = this.http().clone();
             // In the list before the operation is done: the dialog then opens
             // the newest server there.
@@ -38,7 +39,7 @@ impl Client {
                 });
                 Ok(id)
             };
-            if let Some(id) = this.op("create_server", work).await {
+            if let Some(id) = this.op(&op, work).await {
                 // Now that the state has it.
                 this.sync_topics();
                 if let Some((data, kind)) = picture {
@@ -56,11 +57,12 @@ impl Client {
 
     /// Op key `join`; refetches the list.
     pub fn join_invite(&self, code: &str) {
+        let op = self.begin("join");
         let this = self.clone();
         let code = code.to_owned();
         self.spawn(async move {
             let http = this.http().clone();
-            if this.op("join", http.join_invite(&code)).await.is_some() {
+            if this.op(&op, http.join_invite(&code)).await.is_some() {
                 this.reload_servers().await;
                 this.reload_unread().await;
             }
@@ -144,14 +146,13 @@ impl Client {
     /// owner asked everyone again since, the server is read again and so
     /// shows the newer ones. Op key `accept_rules:<server>`.
     pub fn accept_rules(&self, server: Uuid, version: i32) {
+        let op = self.begin(format!("accept_rules:{server}"));
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
-            let key = format!("accept_rules:{server}");
             let http = this.http().clone();
-            let accepted = this.op(&key, http.accept_rules(server, version)).await;
+            let accepted = this.op(&op, http.accept_rules(server, version)).await;
             if accepted.is_some() {
-                this.write_in(epoch, |s| rules_accepted(s, server));
+                this.write_in(op.epoch, |s| rules_accepted(s, server));
             } else {
                 let _ = this.reload_server(server).await;
             }
@@ -292,9 +293,7 @@ impl Client {
         } else {
             format!("leave:{id}")
         };
-        // Pending at once: the shell reads an earlier failure of this key
-        // as this request's end and would offer the server again.
-        self.write(|s| s.ops.insert(key.clone(), OpState::Pending));
+        let op = self.begin(key);
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
@@ -305,7 +304,7 @@ impl Client {
                     http.leave_server(id).await
                 }
             };
-            if this.op(&key, work).await.is_some() {
+            if this.op(&op, work).await.is_some() {
                 this.write(|s| s.forget_server(id));
                 this.sync_topics();
             }
@@ -321,9 +320,9 @@ impl Client {
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
         let this = self.clone();
-        let op = op.into();
+        let op = self.begin(op);
         self.spawn(async move {
-            if this.op(&op, work).await.is_some() || this.failed_on_stale_ids(&op) {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_ids(&op.key) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -565,6 +564,7 @@ impl Client {
         op: String,
         work: impl Future<Output = Result<T, ApiError>> + Send + 'static,
     ) {
+        let op = self.begin(op);
         let this = self.clone();
         self.spawn(async move {
             this.op(&op, work).await;
@@ -619,15 +619,13 @@ impl Client {
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
     {
-        // Pending before the task runs: the panel reads a state left by an
-        // earlier write of the same key as this one's answer otherwise.
-        self.write(|s| s.ops.insert(op.clone(), OpState::Pending));
+        let op = self.begin(op);
         let this = self.clone();
         self.spawn(async move {
             if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
                 let _ = this.reload_server(server).await;
-            } else if this.failed_on_stale_ids(&op) {
+            } else if this.failed_on_stale_ids(&op.key) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -760,10 +758,11 @@ impl Client {
         if under_way {
             return;
         }
+        let op = self.begin(format!("choose_role:{role}"));
+        let epoch = op.epoch;
         let http = self.http().clone();
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
             let work = async {
                 let mut sending = chosen;
                 loop {
@@ -794,11 +793,7 @@ impl Client {
                     }
                 }
             };
-            if this
-                .op(&format!("choose_role:{role}"), work)
-                .await
-                .is_some()
-            {
+            if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
             }
             let _ = this.reload_server(server).await;

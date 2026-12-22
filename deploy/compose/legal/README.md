@@ -137,8 +137,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   has which role, so a choice can say something about the person. The server
   stores it until the person hands the role back, someone who manages the
   server takes it, the role is deleted or the membership ends. The audit log
-  does not record the choice, and the data export does not contain a person's
-  roles.
+  does not record the choice. The data export contains a person's roles on
+  each server, also those someone gave them, and says which of them members
+  can pick.
 - **What an invite link shows:** everyone who has a working invite link sees
   the server's name, picture, banner, description and number of members,
   also without an account. It names no members and not who made the link.

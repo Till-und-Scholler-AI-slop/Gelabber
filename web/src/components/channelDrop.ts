@@ -9,28 +9,44 @@ import {
   type ChannelPlace,
   type ListMove,
 } from "../servers/channelMoves.ts";
+import type { PinMove } from "../servers/listOptions.ts";
 import { isPendingId } from "../servers/pendingId.ts";
+import { pinnedEnd } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import type { SidebarRow } from "./voiceRows.ts";
 
 /** A row of the list with the heights it lies between. */
 export type PlacedRow = { row: SidebarRow; start: number; end: number };
 
+/** What can be dragged: a channel or category in the order for everyone, or
+ * a pinned channel in the user's own (GEL-182). */
+export type Movable = { kind: ListMove["kind"] | PinMove["kind"]; id: string };
+
 /** The height of the line that marks the drop, and its move. */
-export type ListDrop = { top: number; move: ListMove };
+export type ListDrop = { top: number; move: ListMove | PinMove };
 
 /** The nearest place to `y` for the dragged row; `null` where that is its
- * own. */
+ * own. The pinned channels keep to themselves: they go nowhere else, and
+ * nothing else goes there. `unseen` are the channels the user pinned or
+ * hid. */
 export function dropAt(
   server: ServerDetail,
   rows: readonly PlacedRow[],
-  dragged: { kind: ListMove["kind"]; id: string },
+  dragged: Movable,
   y: number,
+  unseen?: ReadonlySet<string>,
 ): ListDrop | null {
+  const end = pinnedEnd(rows.map(({ row }) => row));
+  const pinned = rows.slice(0, end);
+  const inPinned = end > 0 && y < pinned.at(-1)!.end;
+  if (inPinned !== (dragged.kind === "pin")) return null;
+  const shared = rows.slice(end);
   const places =
-    dragged.kind === "category"
-      ? categoryDrops(server, rows, dragged.id)
-      : channelDrops(server, rows, dragged.id);
+    dragged.kind === "pin"
+      ? pinDrops(pinned, dragged.id)
+      : dragged.kind === "category"
+        ? categoryDrops(server, shared, dragged.id)
+        : channelDrops(server, shared, dragged.id, unseen);
   let nearest: { distance: number; drop: ListDrop | null } | null = null;
   for (const { from, to, move } of places) {
     const distance = Math.max(from - y, y - to, 0);
@@ -41,7 +57,27 @@ export function dropAt(
 }
 
 /** A place in the list; without a move it is the dragged row's own. */
-type Place = { from: number; to: number; move: ListMove | null };
+type Place = { from: number; to: number; move: ListMove | PinMove | null };
+
+/** The gaps between the pinned channels, below their heading. */
+function pinDrops(rows: readonly PlacedRow[], id: string): Place[] {
+  const blocks = rows.flatMap(({ row, start }, index) =>
+    row.kind === "channel"
+      ? [{ id: row.channel.id, start, end: blockEnd(rows, index) }]
+      : [],
+  );
+  const own = blocks.findIndex((block) => block.id === id);
+  if (own < 0) return [];
+  return [null, ...blocks].flatMap((before, index): Place[] => {
+    // The gaps above and below it are its own.
+    if (index === own + 1) return [];
+    if (index === own)
+      return [{ from: blocks[own]!.start, to: blocks[own]!.end, move: null }];
+    const from = before?.end ?? blocks[0]!.start;
+    const after = before?.id ?? null;
+    return [{ from, to: from, move: { kind: "pin", id, after } }];
+  });
+}
 
 function categoryDrops(
   server: ServerDetail,
@@ -73,10 +109,11 @@ function channelDrops(
   server: ServerDetail,
   rows: readonly PlacedRow[],
   id: string,
+  unseen: ReadonlySet<string> | undefined,
 ): Place[] {
   const moved = server.channels.find((channel) => channel.id === id);
   if (!moved) return [];
-  const gaps = gapsFor(server, moved);
+  const gaps = gapsFor(server, moved, unseen);
   const own = ownGap(gaps, server, moved);
   return gaps.flatMap((gap, index): Place[] => {
     if (index === own) {
@@ -88,7 +125,7 @@ function channelDrops(
     const tops = gap.map((place) => topOf(server, rows, moved, place));
     const from = tops.find((top) => top !== null);
     if (from === undefined || from === null) return [];
-    const to = placeIn(gap, moved.category_id);
+    const to = placeIn(gap, moved.category_id, index < own);
     return [{ from, to: from, move: { kind: "channel", id, to } }];
   });
 }
@@ -126,7 +163,7 @@ function topOf(
   }
   const category = categoryShowing(server, moved.kind, place);
   if (category === null) {
-    if (moved.kind === "text") return 0;
+    if (moved.kind === "text") return rows[0]?.start ?? 0;
     const heading = rows.find(({ row }) => row.kind === "section");
     if (heading) return heading.end;
     const first = rows.find(({ row }) => row.kind === "category");

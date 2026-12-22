@@ -251,7 +251,15 @@ export function useNotificationSettingsBridge(): void {
  * running: a badge comes back when its mute runs out. */
 export function useMuteClock(): number {
   const { data } = useReadState();
-  const timed = (data ?? []).some((row) => row.muted && row.muted_until);
+  return useClockFor(data);
+}
+
+function useClockFor(
+  mutes:
+    | readonly { muted?: boolean; muted_until?: string | null }[]
+    | undefined,
+): number {
+  const timed = (mutes ?? []).some((row) => row.muted && row.muted_until);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!timed) return;
@@ -272,6 +280,27 @@ export function useChannelMute(
   return row && isMuted(row, now)
     ? { muted_until: row.muted_until ?? null }
     : null;
+}
+
+/** The ids of the `channels` muted right now by themselves or through their
+ * category, whatever their server's mute (GEL-182). */
+export function useMutedChannels(
+  channels: readonly { id: string; category_id: string | null }[],
+): string[] {
+  const { data } = useNotificationSettings();
+  const now = useClockFor(data);
+  return channels
+    .filter(({ id, category_id }) => {
+      const own = settingOf(data, "channel", id);
+      return (
+        isMuted(own, now) ||
+        // A level of its own takes a channel out of its category's mute.
+        (own.level === null &&
+          category_id !== null &&
+          isMuted(settingOf(data, "category", category_id), now))
+      );
+    })
+    .map(({ id }) => id);
 }
 
 /** The conversation's own level; null while it follows its server. */

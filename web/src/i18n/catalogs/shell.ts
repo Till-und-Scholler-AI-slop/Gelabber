@@ -372,6 +372,14 @@ export const shell = defineCatalog(
     "rail.mentionsBelowOver99": "Mehr als 99 Erwähnungen weiter unten",
     "rail.position": "Position {position} von {count}",
     "rail.notSaved": "Anordnung nicht gespeichert.",
+    // What each member arranges for themselves (GEL-182).
+    "channels.pinned": "Angeheftet",
+    "channels.allHidden":
+      "Alle Kanäle sind stumm und ausgeblendet. Im Servermenü blendest du sie wieder ein.",
+    "serverMenu.hideMuted": "Stumme Kanäle ausblenden",
+    "serverMenu.avatarsOnly": "Teilnehmer nur als Avatare",
+    "rowMenu.pinChannel": "Kanal anheften",
+    "rowMenu.unpinChannel": "Lösen",
     "channels.position": "Position {position} von {count}",
     "channels.positionIn": "Position {position} von {count} in {category}",
     "channels.positionLoose": "Position {position} von {count} ohne Kategorie",
@@ -810,6 +818,13 @@ export const shell = defineCatalog(
     "rail.mentionsBelowOver99": "More than 99 mentions further down",
     "rail.position": "Position {position} of {count}",
     "rail.notSaved": "Arrangement not saved.",
+    "channels.pinned": "Pinned",
+    "channels.allHidden":
+      "All channels are muted and hidden. Show them again in the server menu.",
+    "serverMenu.hideMuted": "Hide muted channels",
+    "serverMenu.avatarsOnly": "Show people as avatars only",
+    "rowMenu.pinChannel": "Pin channel",
+    "rowMenu.unpinChannel": "Unpin",
     "channels.position": "Position {position} of {count}",
     "channels.positionIn": "Position {position} of {count} in {category}",
     "channels.positionLoose":

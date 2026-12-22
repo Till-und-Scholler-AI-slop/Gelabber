@@ -1,5 +1,6 @@
-// A busy voice channel in the channel list (GEL-165): overlapping avatars
-// and "+n" in one row, which opens the names and folds them again.
+// A voice channel's people in one row of the channel list, where they are
+// many (GEL-165) or the user wants avatars only (GEL-182): overlapping
+// avatars and "+n", which open the names and fold them again.
 
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -14,6 +15,7 @@ import {
   type CrowdRow,
 } from "./voiceRows.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 export function VoiceCrowdRow({
   row,
@@ -29,7 +31,10 @@ export function VoiceCrowdRow({
 }) {
   const t = useT(shell);
   const users = useSpeakingUsers(serverId, row.channelId);
-  const { people, open } = row;
+  const shown = useShownPerson();
+  const { people, open, named } = row;
+  const nameOf = ({ member }: (typeof people)[number]) =>
+    shown({ id: member.user_id, name: member.name }).name;
   const speaks = ({ member, flags }: (typeof people)[number]) =>
     users[member.user_id] === true && !silenced(flags);
   const count = t("rail.callCount", { count: people.length });
@@ -42,7 +47,7 @@ export function VoiceCrowdRow({
       className="sidebar-participant sidebar-crowd"
       title={t(open ? "participants.fold" : "participants.open")}
       aria-label={[
-        count,
+        named && !open ? `${count}: ${people.map(nameOf).join(", ")}` : count,
         speaking > 0 ? t("participants.speaking", { count: speaking }) : null,
         live ? "Live" /* i18n-ok */ : null,
       ]
@@ -70,13 +75,17 @@ export function VoiceCrowdRow({
                 url={memberPicture(person.member)}
                 className={speaks(person) ? "is-speaking" : ""}
                 decorative
+                title={named ? nameOf(person) : undefined}
               />
             ))}
-            <span
-              className={`gel-avatar sidebar-crowd-more${hidden.some(speaks) ? " is-speaking" : ""}`}
-            >
-              +{hidden.length}
-            </span>
+            {hidden.length > 0 ? (
+              <span
+                className={`gel-avatar sidebar-crowd-more${hidden.some(speaks) ? " is-speaking" : ""}`}
+                title={named ? hidden.map(nameOf).join(", ") : undefined}
+              >
+                +{hidden.length}
+              </span>
+            ) : null}
           </span>
           {live ? (
             <span className="sidebar-participant-live">
