@@ -9,8 +9,8 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 
 # Runs while no other test does: its bound of 100 ms is the requirement
 # itself, and with a test on every core it measures those tests instead.
-# CI runs it in a step of its own; this covers every other run (the pre-push
-# hook, the queue's merge gate, a run by hand).
+# CI runs it in a step of its own; this covers every other run, such as
+# one by hand.
 [[profile.default.overrides]]
 filter = "binary_id(gelabber-api::integration) and test(=gateway::typing_broadcasts_fast_and_clears_on_stop)"
 threads-required = "num-test-threads"
