@@ -47,7 +47,8 @@ export type RequestNotice =
       channelId: string;
     };
 
-function person(value: unknown): FriendPerson | null {
+/** Who a notice's frame names; `null` for anything else. */
+export function person(value: unknown): FriendPerson | null {
   if (value === null || typeof value !== "object") return null;
   const { id, name, username, avatar_url } = value as Record<string, unknown>;
   if (typeof id !== "string" || !id || typeof name !== "string") return null;

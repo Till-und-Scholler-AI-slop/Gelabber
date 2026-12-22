@@ -23,6 +23,7 @@ import {
   HashIcon,
   SearchIcon,
   SpeakerIcon,
+  UserPlusIcon,
 } from "../components/Icons.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
@@ -41,8 +42,10 @@ import {
   useWhenReady,
 } from "../components/useEmojiConversion.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { buttonClass } from "../components/ui/buttonClass.ts";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
+import { useOpenJoinRequests } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -60,7 +63,7 @@ import {
   type MentionMember,
   type MentionRole,
 } from "../messages/mentions.ts";
-import { messagePreview } from "../messages/notify.ts";
+import { JOIN_REQUESTS_FRAGMENT, messagePreview } from "../messages/notify.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
@@ -145,6 +148,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
           <div className="community-overview__body">
             <div className="overview-main">
               <ReportNotices />
+              <JoinRequestsCard server={server} />
               <Greeting server={server} missed={missed} />
               <FirstSteps server={server} />
               <Calls server={server} />
@@ -238,6 +242,38 @@ function Alone({ server }: { server: ServerDetail }) {
         onClose={() => setInviting(false)}
       />
     </div>
+  );
+}
+
+/** Requests to join that wait for the viewer's answer, with the way to
+ * their queue (GEL-146). */
+export function JoinRequestsCard({ server }: { server: ServerDetail }) {
+  const t = useT(servers);
+  const heading = useId();
+  const open = useOpenJoinRequests(server);
+  if (open === 0) return null;
+  return (
+    <section className="overview-calls" aria-labelledby={heading}>
+      <h2 id={heading} className="overview-heading">
+        {t("overview.joinRequests")}
+      </h2>
+      <div className="overview-calls__list">
+        <div className="overview-call">
+          <UserPlusIcon size={16} className="overview-requests__icon" />
+          <span className="overview-requests__text">
+            {t("overview.joinRequestsWaiting", { count: open })}
+          </span>
+          <Link
+            to="/s/$serverId/settings"
+            params={{ serverId: server.id }}
+            hash={JOIN_REQUESTS_FRAGMENT}
+            className={buttonClass({ size: "sm" })}
+          >
+            {t("overview.joinRequestsOpen")}
+          </Link>
+        </div>
+      </div>
+    </section>
   );
 }
 

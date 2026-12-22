@@ -88,3 +88,22 @@ export type JoinRequest = {
   message: string;
   created_at: string;
 };
+
+type JoinPerson = { id: string; name: string; avatar_url: string | null };
+
+/** An answered request (GEL-146), kept for 30 days without its message. */
+export type JoinDecision = {
+  id: number;
+  user: JoinPerson;
+  decision: "accepted" | "declined";
+  /** Who answered; `null` once that account is gone. */
+  by: JoinPerson | null;
+  decided_at: string;
+};
+
+/** `GET /api/servers/{id}/join-requests/history`: the newest first, 50 at a
+ * time; `next` is the `before` of the next page, `null` on the last. */
+export type JoinHistoryPage = {
+  entries: JoinDecision[];
+  next: number | null;
+};

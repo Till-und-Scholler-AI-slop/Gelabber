@@ -76,6 +76,7 @@ function RequestJoinForm({
       <p className="discover-request-lead">
         {t("request.lead", { name: listing.name })}
       </p>
+      <p className="discover-request-note">{t("request.moderators")}</p>
       <Field
         id="discover-request-message"
         label={t("request.message")}

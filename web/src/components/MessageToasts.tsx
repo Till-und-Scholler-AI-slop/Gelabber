@@ -7,6 +7,7 @@ import {
   type RequestNotice,
 } from "../friends/notices.ts";
 import { useAcceptDmRequest, useAcceptFriend } from "../friends/queries.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
 import { useVoice } from "../voice/session.ts";
@@ -94,6 +95,20 @@ export function MessageToasts() {
                 label={toast.channelLabel}
                 request={toast.request}
                 dismiss={() => dismiss(toast.id)}
+              />
+            ) : toast.joinRequests ? (
+              <NoticeBody
+                id={toast.id}
+                label={toast.channelLabel}
+                text={toast.preview}
+                onOpen={() => {
+                  dismiss(toast.id);
+                  void navigate({
+                    to: "/s/$serverId/settings",
+                    params: { serverId: toast.serverId },
+                    hash: JOIN_REQUESTS_FRAGMENT,
+                  });
+                }}
               />
             ) : (
               <button
@@ -199,42 +214,68 @@ function RequestToastBody({
   request: RequestNotice;
   dismiss: () => void;
 }) {
-  const t = useT(friends);
   const navigate = useNavigate();
   const acceptFriend = useAcceptFriend();
   const acceptMessage = useAcceptDmRequest();
+  return (
+    <NoticeBody
+      id={id}
+      label={label}
+      text={requestText(request)}
+      onAccept={
+        request.event === "incoming"
+          ? () => {
+              dismiss();
+              if (request.kind === "friend")
+                acceptFriend.mutate(request.user.id);
+              else acceptMessage.mutate(request.channelId);
+            }
+          : undefined
+      }
+      onOpen={() => {
+        dismiss();
+        void navigate({ to: requestPath(request) });
+      }}
+    />
+  );
+}
+
+/** A notice that is no message: what happened, and buttons to accept it,
+ * where that is possible, and to view it. */
+function NoticeBody({
+  id,
+  label,
+  text,
+  onAccept,
+  onOpen,
+}: {
+  id: number;
+  label: string;
+  text: string;
+  onAccept?: () => void;
+  onOpen: () => void;
+}) {
+  const t = useT(friends);
   // The buttons' names say what they do; this says what to.
   const textId = `request-toast-${id}`;
   return (
     <div className="ui-message-toast__body">
       <span className="ui-message-toast__where">{label}</span>
       <span id={textId} className="ui-message-toast__request">
-        {requestText(request)}
+        {text}
       </span>
       <div className="ui-message-toast__actions">
-        {request.event === "incoming" ? (
+        {onAccept ? (
           <Button
             size="sm"
             variant="primary"
             aria-describedby={textId}
-            onClick={() => {
-              dismiss();
-              if (request.kind === "friend")
-                acceptFriend.mutate(request.user.id);
-              else acceptMessage.mutate(request.channelId);
-            }}
+            onClick={onAccept}
           >
             {t("action.accept")}
           </Button>
         ) : null}
-        <Button
-          size="sm"
-          aria-describedby={textId}
-          onClick={() => {
-            dismiss();
-            void navigate({ to: requestPath(request) });
-          }}
-        >
+        <Button size="sm" aria-describedby={textId} onClick={onOpen}>
           {t("requests.open")}
         </Button>
       </div>

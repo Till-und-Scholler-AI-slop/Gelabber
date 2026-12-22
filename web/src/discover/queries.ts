@@ -4,6 +4,7 @@
 
 import {
   keepPreviousData,
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -26,6 +27,7 @@ import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { listServers } from "../servers/api.ts";
+import { can } from "../servers/permissions.ts";
 import { rememberJoinedServer, serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
@@ -73,6 +75,15 @@ export const directoryKeys = {
       generation,
       "directory",
       "requestCount",
+      serverId,
+    ] as const,
+  requestHistory: (userId: string, generation: number, serverId: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "directory",
+      "requestHistory",
       serverId,
     ] as const,
 };
@@ -305,17 +316,32 @@ export function useJoinRequests(serverId: string, enabled: boolean) {
   });
 }
 
-/** How many requests wait in a server's queue: read with the queue, then
- * kept current by the `jq` frame. */
-export function useJoinRequestCount(serverId: string, enabled: boolean) {
+/** How many requests wait in a server's queue, for those who answer them;
+ * 0 for everyone else. The gateway says it on connecting and after every
+ * change (`jq`), so nothing is asked for here. */
+export function useOpenJoinRequests(
+  server: Pick<Server, "id" | "role" | "permissions">,
+): number {
   const userId = useUserId();
   const generation = scopeGeneration();
-  return useQuery({
-    queryKey: directoryKeys.requestCount(userId, generation, serverId),
-    queryFn: async ({ signal }) =>
-      (await remote.listJoinRequests(serverId, signal)).length,
-    enabled: userId.length > 0 && enabled,
-    staleTime: STALE_MS,
+  const { data } = useQuery<number>({
+    queryKey: directoryKeys.requestCount(userId, generation, server.id),
+    queryFn: skipToken,
+  });
+  return can(server, "moderate_members") ? (data ?? 0) : 0;
+}
+
+/** The answered requests of a server, fifty a page. */
+export function useJoinHistory(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useInfiniteQuery({
+    queryKey: directoryKeys.requestHistory(userId, generation, serverId),
+    queryFn: ({ pageParam, signal }) =>
+      remote.listJoinHistory(serverId, pageParam, signal),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: userId.length > 0,
   });
 }
 
@@ -331,6 +357,12 @@ export function useDirectoryBridge(): void {
   useEffect(() => {
     if (!userId) return;
     const stamp = { userId, generation };
+    // The counts come once per connection: they outlast a rail tile that is
+    // scrolled out of view.
+    client.setQueryDefaults(
+      [...directoryKeys.all(userId, generation), "requestCount"],
+      { gcTime: Infinity },
+    );
     return getGateway().onAccount(
       (frame) => void applyDirectoryFrame(client, stamp, frame),
     );
@@ -357,9 +389,14 @@ export async function applyDirectoryFrame(
       directoryKeys.requestCount(userId, generation, frame.s),
       frame.n,
     );
-    await client.invalidateQueries({
-      queryKey: directoryKeys.requests(userId, generation, frame.s),
-    });
+    await Promise.all([
+      client.invalidateQueries({
+        queryKey: directoryKeys.requests(userId, generation, frame.s),
+      }),
+      client.invalidateQueries({
+        queryKey: directoryKeys.requestHistory(userId, generation, frame.s),
+      }),
+    ]);
   }
 }
 
@@ -407,6 +444,20 @@ export function useAnswerJoinRequest(serverId: string) {
   });
 }
 
+/** "Alle ablehnen": the requests of `userIds`, which are those on screen;
+ * ones that came in since stay. */
+export function useDeclineJoinRequests(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (userIds: readonly string[]) =>
+      remote.declineJoinRequests(serverId, userIds),
+    onMutate: () => takeStamp(),
+    onSettled: (_answer, _error, _userIds, stamp) => {
+      if (stampHolds(stamp)) settleJoinRequest(client, stamp, serverId, false);
+    },
+  });
+}
+
 function dropRequest(
   client: QueryClient,
   stamp: { userId: string; generation: number },
@@ -442,6 +493,9 @@ export function settleJoinRequest(
   const { userId, generation } = stamp;
   void client.invalidateQueries({
     queryKey: directoryKeys.requests(userId, generation, serverId),
+  });
+  void client.invalidateQueries({
+    queryKey: directoryKeys.requestHistory(userId, generation, serverId),
   });
   if (accepted)
     void client.invalidateQueries({

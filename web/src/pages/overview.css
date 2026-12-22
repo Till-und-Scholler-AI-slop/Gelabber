@@ -309,6 +309,17 @@
   }
 }
 
+/* Join requests that wait (GEL-146), in the calls' card. */
+.overview-requests__icon {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+.overview-requests__text {
+  flex: 1;
+  min-width: 0;
+  font: var(--lr-type-ui);
+}
+
 /* Lives: flat cards (GEL-75), the picture small on the left, two side by
    side where there is room. */
 .overview-streams {

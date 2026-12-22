@@ -1,14 +1,9 @@
 // The server settings section "Verzeichnis" (discovery, v0.10): the owner's
-// listing form with a preview, and the join requests, which the owner and
-// `moderate_members` answer, or ban the account that asked (GEL-121).
+// listing form with a preview. The join requests are in JoinRequests.tsx.
 
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { ApiError } from "../api/client.ts";
-import { apiErrorMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
-import { Avatar } from "../components/Avatar.tsx";
-import { BanDialog } from "../components/MemberActions.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MeasureDetails } from "../components/MeasureDetails.tsx";
@@ -24,9 +19,6 @@ import { Switch } from "../components/ui/Switch.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
-  useAnswerJoinRequest,
-  useDropJoinRequest,
-  useJoinRequests,
   useListingSettings,
   useSaveListingSettings,
 } from "../discover/queries.ts";
@@ -39,14 +31,12 @@ import {
 import type {
   DirectoryLanguage,
   JoinMode,
-  JoinRequest,
   Listing,
   ListingSettings,
 } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { formatFromNow } from "../i18n/format.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { DiscoverRow } from "./DiscoverPage.tsx";
 import { FormActions } from "./FormActions.tsx";
@@ -357,137 +347,5 @@ function ListingForm({
         }}
       />
     </form>
-  );
-}
-
-/** "Beitrittsanfragen": the owner's and `moderate_members`'. */
-export function JoinRequestQueue({ server }: { server: ServerDetail }) {
-  const t = useT(serverSettings);
-  const headingId = useId();
-  const {
-    data: requests,
-    isPending,
-    error,
-    isFetching,
-    refetch,
-  } = useJoinRequests(server.id, true);
-  const tc = useT(common);
-  const answer = useAnswerJoinRequest(server.id);
-  const dropRequest = useDropJoinRequest(server.id);
-  const [banning, setBanning] = useState<JoinRequest | null>(null);
-  const status = useInlineStatus();
-  // When the section opened: "vor 2 Stunden" needs no live clock. A request
-  // that came in since is clamped to it, never "in 5 Minuten".
-  const [now] = useState(Date.now);
-  const respond = (request: JoinRequest, accept: boolean) => {
-    status.clear();
-    answer.mutate(
-      { userId: request.user_id, accept },
-      {
-        onError: (failure) =>
-          status.show({
-            tone: "error",
-            message:
-              failure instanceof ApiError
-                ? apiErrorMessage(failure)
-                : tc("notSaved"),
-          }),
-      },
-    );
-  };
-  const busy = (request: JoinRequest, accept: boolean) =>
-    answer.isPending &&
-    answer.variables?.userId === request.user_id &&
-    answer.variables.accept === accept;
-
-  return (
-    <div className="server-directory-requests">
-      <div className="server-directory-requests__head">
-        <h3 id={headingId}>{t("joinRequests.title")}</h3>
-        <InlineStatus status={status.status} />
-      </div>
-      {isPending ? (
-        <p className="settings-hint">{t("joinRequests.loading")}</p>
-      ) : error ? (
-        <LoadError
-          message={t("joinRequests.loadFailed")}
-          pending={isFetching}
-          onRetry={() => void refetch()}
-        />
-      ) : requests.length === 0 ? (
-        <p className="settings-hint">{t("joinRequests.empty")}</p>
-      ) : (
-        <ul className="server-settings-list" aria-labelledby={headingId}>
-          {requests.map((request) => (
-            <li key={request.user_id} className="server-settings-row">
-              <Avatar
-                id={request.user_id}
-                name={request.name}
-                url={request.avatar_url}
-              />
-              <div className="server-settings-row__main">
-                <span className="server-settings-row__name">
-                  <span id={`${headingId}-${request.user_id}`}>
-                    {request.name}
-                  </span>
-                  <span className="server-directory-requests__when">
-                    {" · "}
-                    <time dateTime={request.created_at}>
-                      {formatFromNow(
-                        Math.min(Date.parse(request.created_at), now),
-                        now,
-                      )}
-                    </time>
-                  </span>
-                </span>
-                {request.message ? (
-                  <span className="server-directory-requests__message">
-                    {request.message}
-                  </span>
-                ) : null}
-              </div>
-              <div className="server-settings-row__actions">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  aria-describedby={`${headingId}-${request.user_id}`}
-                  disabled={answer.isPending}
-                  pending={busy(request, true)}
-                  pendingLabel={t("joinRequests.accept")}
-                  onClick={() => respond(request, true)}
-                >
-                  {t("joinRequests.accept")}
-                </Button>
-                <Button
-                  size="sm"
-                  aria-describedby={`${headingId}-${request.user_id}`}
-                  disabled={answer.isPending}
-                  pending={busy(request, false)}
-                  pendingLabel={t("joinRequests.decline")}
-                  onClick={() => respond(request, false)}
-                >
-                  {t("joinRequests.decline")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger-outline"
-                  aria-describedby={`${headingId}-${request.user_id}`}
-                  disabled={answer.isPending}
-                  onClick={() => setBanning(request)}
-                >
-                  {t("joinRequests.ban")}
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <BanDialog
-        serverId={server.id}
-        target={banning && { id: banning.user_id, name: banning.name }}
-        onClose={() => setBanning(null)}
-        onBanned={dropRequest}
-      />
-    </div>
   );
 }

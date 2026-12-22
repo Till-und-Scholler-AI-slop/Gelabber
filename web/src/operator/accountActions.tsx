@@ -12,6 +12,7 @@ import { useSession } from "../auth/store.ts";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
+import { useMessagePerson } from "../dms/useMessagePerson.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
 import {
   SendOfficialMessageDialog,
@@ -21,12 +22,7 @@ import { DeleteAccountDialog, type DeleteTarget } from "./OwnershipDialogs.tsx";
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
 import { useOperatorOverview, useOperatorRefresh } from "./queries.ts";
-import {
-  askThenRun,
-  measureFields,
-  measureInput,
-  useMessagePerson,
-} from "./serverActions.tsx";
+import { askThenRun, measureFields, measureInput } from "./serverActions.tsx";
 import type { Account, Person } from "./types.ts";
 
 export type AccountTarget = Pick<

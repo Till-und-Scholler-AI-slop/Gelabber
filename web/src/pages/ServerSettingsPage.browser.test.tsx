@@ -138,6 +138,25 @@ it("opened without an origin, the page closes to the server's last channel", asy
   await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
 });
 
+it("goes to a section linked to while the page is open (GEL-146)", async () => {
+  const router = await open(
+    { ...SERVER, permissions: ["moderate_members"] },
+    true,
+  );
+  const heading = page.getByRole("heading", { name: "Verzeichnis" });
+  await expect.element(heading).toBeVisible();
+  // Twice: the reader may have scrolled on in between.
+  for (let time = 0; time < 2; time += 1) {
+    await router.navigate({
+      to: "/s/$serverId/settings",
+      params: { serverId: "s1" },
+      hash: "server-settings-verzeichnis",
+    });
+    await expect.element(heading).toHaveFocus();
+    (document.activeElement as HTMLElement).blur();
+  }
+});
+
 it("filters the members as one types into the search (GEL-166)", async () => {
   const member = (user_id: string, name: string) => ({
     user_id,

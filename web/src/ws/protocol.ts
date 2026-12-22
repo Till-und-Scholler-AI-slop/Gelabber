@@ -225,10 +225,14 @@ export type AccountFrame =
       s: string;
     }
   | {
-      /** The pending join requests of server `s` changed; `n` are open. */
+      /** The pending join requests of server `s` changed; `n` are open.
+       * On connecting it comes for every server whose requests the account
+       * answers. `w` announces new ones (GEL-146,
+       * discover/joinNotices.ts). */
       op: "jq";
       s: string;
       n: number;
+      w?: unknown;
     }
   | {
       /** The open flags of server `s` changed (GEL-136); `n` are open.

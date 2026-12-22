@@ -4,7 +4,12 @@
 // Open to every member; `serverSettingsSections` says who sees which
 // section and row; transfer and deletion need the owner.
 
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import {
+  useNavigate,
+  useParams,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import {
   useContext,
   useEffect,
@@ -67,7 +72,7 @@ import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
   useDirectoryStatus,
-  useJoinRequestCount,
+  useOpenJoinRequests,
 } from "../discover/queries.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
@@ -130,7 +135,8 @@ import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { FormActions } from "./FormActions.tsx";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
-import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { JoinRequestQueue } from "./JoinRequests.tsx";
+import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
@@ -303,6 +309,16 @@ function useCurrentSection(
     jumped.current = { id, scrollTop: element.scrollTop };
     setCurrent(id);
   };
+
+  // A link to a section while the page is open already, as the server
+  // menu's "Beitrittsanfragen" (GEL-146): the page stays, so go there.
+  const router = useRouter();
+  useEffect(() =>
+    router.subscribe("onResolved", ({ toLocation, pathChanged }) => {
+      const id = sections.find((entry) => sectionId(entry) === toLocation.hash);
+      if (id && !pathChanged) jump(id);
+    }),
+  );
   return [current, jump] as const;
 }
 
@@ -321,8 +337,7 @@ function Settings({ server }: { server: ServerDetail }) {
   const nav = useRef<HTMLElement>(null);
   const unsaved = useUnsavedForms();
   const [current, jump] = useCurrentSection(sections, scroller, nav);
-  // Only read here: the queue in the section loads it, `jq` keeps it current.
-  const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const requestCount = useOpenJoinRequests(server);
   const tr = useT(reports);
   // Read with the list in its section, like the requests.
   const flagCount = useFlagCount(server, false);
@@ -406,8 +421,11 @@ function Settings({ server }: { server: ServerDetail }) {
                   languages={directory.languages}
                 />
               ) : (
-                // Switched off by the operator: only a note (GEL-219).
-                <Section id="verzeichnis" hint={t("directory.off")} />
+                // Switched off by the operator (GEL-219): no listing, but
+                // requests from before are still answered.
+                <Section id="verzeichnis" hint={t("directory.off")}>
+                  <JoinRequestQueue server={server} />
+                </Section>
               )
             ) : null}
             {shows("gemeldet") ? (

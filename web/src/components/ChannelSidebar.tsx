@@ -32,6 +32,8 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { useHasDraft } from "../messages/drafts.ts";
+import { useOpenJoinRequests } from "../discover/queries.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
@@ -110,6 +112,7 @@ import {
   PhoneIcon,
   PlusIcon,
   SpeakerIcon,
+  UserPlusIcon,
   UsersIcon,
 } from "./Icons.tsx";
 import { UserPanel } from "./UserPanel.tsx";
@@ -174,8 +177,8 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
  * the user's own name in the server (GEL-91, not from a preview), the roles
  * members choose themselves (GEL-163, where there are any), creating
  * channels and categories for those who may, the settings (or the
- * member list) with the open flags for their moderators, pausing joins for
- * moderators (GEL-157), and for everyone but the owner reporting the server
+ * member list) with the open flags for their moderators, the join requests
+ * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for everyone but the owner reporting the server
  * and, last and red, leaving.
  */
 export function ServerMenuItems({
@@ -206,6 +209,7 @@ export function ServerMenuItems({
   const t = useT(shell);
   const tr = useT(reports);
   const flags = useFlagCount(server);
+  const joinRequests = useOpenJoinRequests(server);
   const manageServer = can(server, "manage_server");
   // A role preview shows the server as a member, but the user stays who
   // they are: the owner cannot leave, and nothing leaves from a preview
@@ -285,6 +289,17 @@ export function ServerMenuItems({
           </Badge>
         ) : null}
       </Link>
+      {joinRequests > 0 ? (
+        <Link
+          to="/s/$serverId/settings"
+          params={{ serverId: server.id }}
+          hash={JOIN_REQUESTS_FRAGMENT}
+          className="shell-menu-item"
+        >
+          <UserPlusIcon size={16} />
+          {t("serverMenu.joinRequests", { count: joinRequests })}
+        </Link>
+      ) : null}
       {mayPauseJoins(server) ? (
         <button
           type="button"

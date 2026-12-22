@@ -62,6 +62,7 @@ vi.mock("@tanstack/react-router", () => ({
   useBlocker: () => {},
   useNavigate: () => vi.fn(),
   useParams: () => ({ serverId: "s1" }),
+  useRouter: () => ({ subscribe: () => () => {} }),
   useRouterState: () => undefined,
 }));
 vi.mock("../servers/knownChannels.ts", () => ({
@@ -126,7 +127,8 @@ vi.mock("../discover/queries.ts", () => {
       isPending: false,
       error: null,
     }),
-    useJoinRequestCount: () => ({ data: fixture.requestCount }),
+    useOpenJoinRequests: () => fixture.requestCount ?? 0,
+    useDeclineJoinRequests: mutation,
     useSaveListingSettings: mutation,
     useAnswerJoinRequest: mutation,
     useDropJoinRequest: () => vi.fn(),
@@ -1349,7 +1351,7 @@ describe("server settings Verzeichnis", () => {
   });
 
   // GEL-219: the section stayed away, and nobody knew why.
-  it("only says so where the instance switched the directory off", () => {
+  it("says so where the instance switched the directory off, and keeps the requests (GEL-146)", () => {
     fixture.directory = { enabled: false, languages: [] };
     const html = owner();
     expect(anchors(html)).toContain("Verzeichnis");
@@ -1357,7 +1359,7 @@ describe("server settings Verzeichnis", () => {
       "Verzeichnis Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
     );
     expect(html).not.toContain("Im Verzeichnis zeigen");
-    expect(html).not.toContain("Kai");
+    expect(html).toContain("Kai");
     setLocale("en", { persist: false });
     expect(text(owner())).toContain(
       "The directory is switched off on this instance.",
@@ -1451,20 +1453,20 @@ describe("server settings Verzeichnis", () => {
     expect(body).not.toContain("Bis ");
   });
 
-  it("lists the requests with Annehmen, Ablehnen and Sperren (GEL-121)", () => {
+  it("lists the requests with Annehmen, Ablehnen, Rückfrage stellen and Sperren (GEL-121, GEL-146)", () => {
     const html = owner();
     expect(html).toContain(">Beitrittsanfragen</h3>");
     const queue = text(html.slice(html.indexOf(">Beitrittsanfragen<")));
     expect(queue).toMatch(
-      /^>Beitrittsanfragen K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Sperren/,
+      /^>Beitrittsanfragen Offen Verlauf K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Rückfrage stellen Sperren/,
     );
-    expect(html).toContain(`<time dateTime="${created_at}">`);
+    expect(html).toContain(`<time dateTime="${created_at}"`);
     // Each button names whose request it answers.
     const id = html.match(/<span id="([^"]+)">Kai<\/span>/)?.[1];
     expect(id).toBeTruthy();
     expect(
       html.match(new RegExp(`aria-describedby="${id}"`, "g")),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 
   it("says when no request waits", () => {

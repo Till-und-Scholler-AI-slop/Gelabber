@@ -80,7 +80,7 @@ async fn deliver(
     else {
         return Ok(());
     };
-    // `JOIN_REQUESTS_FRAGMENT` in web/src/discover/joinNotices.ts.
+    // `JOIN_REQUESTS_FRAGMENT` in web/src/messages/notify.ts.
     let path = format!("/s/{server}/settings#server-settings-verzeichnis");
     let link = navigate(state, &path);
     let (link, path) = (link.as_str(), path.as_str());

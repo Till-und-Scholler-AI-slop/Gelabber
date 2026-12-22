@@ -557,6 +557,31 @@ export const serverSettings = defineCatalog(
     "joinRequests.accept": "Annehmen",
     "joinRequests.decline": "Ablehnen",
     "joinRequests.ban": "Sperren",
+    "joinRequests.ask": "Rückfrage stellen",
+    "joinRequests.view": "Anzeigen",
+    "joinRequests.open": "Offen",
+    "joinRequests.history": "Verlauf",
+    "joinRequests.declineAll": "Alle ablehnen",
+    "joinRequests.declineAllTitle": {
+      one: "{count} Anfrage ablehnen?",
+      other: "{count} Anfragen ablehnen?",
+    },
+    "joinRequests.declineAllMessage":
+      "Wer abgelehnt wird, kann erst nach 7 Tagen wieder anfragen. Anfragen, die inzwischen dazugekommen sind, bleiben offen.",
+    "joinRequests.historyHint":
+      "Entschiedene Anfragen bleiben 30 Tage im Verlauf.",
+    "joinRequests.historyLoading": "Lade den Verlauf…",
+    "joinRequests.historyFailed": "Der Verlauf konnte nicht geladen werden.",
+    "joinRequests.historyEmpty":
+      "In den letzten 30 Tagen wurde keine Anfrage entschieden.",
+    "joinRequests.historyMoreFailed":
+      "Weitere Einträge konnten nicht geladen werden.",
+    "joinRequests.more": "Mehr laden",
+    "joinRequests.loadingMore": "Lädt…",
+    "joinRequests.accepted": "Angenommen",
+    "joinRequests.acceptedBy": "Angenommen von {name}",
+    "joinRequests.declined": "Abgelehnt",
+    "joinRequests.declinedBy": "Abgelehnt von {name}",
     "joinRequests.count": {
       one: "{count} offene Anfrage",
       other: "{count} offene Anfragen",
@@ -1111,6 +1136,29 @@ export const serverSettings = defineCatalog(
     "joinRequests.accept": "Accept",
     "joinRequests.decline": "Decline",
     "joinRequests.ban": "Ban",
+    "joinRequests.ask": "Ask a question",
+    "joinRequests.view": "Show",
+    "joinRequests.open": "Open",
+    "joinRequests.history": "History",
+    "joinRequests.declineAll": "Decline all",
+    "joinRequests.declineAllTitle": {
+      one: "Decline {count} request?",
+      other: "Decline {count} requests?",
+    },
+    "joinRequests.declineAllMessage":
+      "Anyone declined can ask again only after 7 days. Requests that came in meanwhile stay open.",
+    "joinRequests.historyHint":
+      "Decided requests stay in the history for 30 days.",
+    "joinRequests.historyLoading": "Loading the history…",
+    "joinRequests.historyFailed": "The history couldn’t be loaded.",
+    "joinRequests.historyEmpty": "No request was decided in the last 30 days.",
+    "joinRequests.historyMoreFailed": "More entries couldn’t be loaded.",
+    "joinRequests.more": "Load more",
+    "joinRequests.loadingMore": "Loading…",
+    "joinRequests.accepted": "Accepted",
+    "joinRequests.acceptedBy": "Accepted by {name}",
+    "joinRequests.declined": "Declined",
+    "joinRequests.declinedBy": "Declined by {name}",
     "joinRequests.count": {
       one: "{count} open request",
       other: "{count} open requests",

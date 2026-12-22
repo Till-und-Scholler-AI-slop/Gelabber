@@ -24,7 +24,10 @@ import {
 import { createPortal } from "react-dom";
 
 import { useUserId } from "../auth/scope.ts";
-import { useDirectoryStatus } from "../discover/queries.ts";
+import {
+  useDirectoryStatus,
+  useOpenJoinRequests,
+} from "../discover/queries.ts";
 import { lastDmStillListed } from "../dms/open.ts";
 import { prefetchDms, useDms } from "../dms/queries.ts";
 import { usePendingRequestCount } from "../friends/queries.ts";
@@ -62,6 +65,7 @@ import {
   LiveIcon,
   PlusIcon,
   SpeakerIcon,
+  UserPlusIcon,
 } from "./Icons.tsx";
 import { AddServerDialog } from "./ServerDialogs.tsx";
 import { Avatar } from "./Avatar.tsx";
@@ -950,6 +954,7 @@ function useTileInfo(server: Server) {
   const userId = useUserId();
   const muted = useServerMuted(server.id);
   const badge = useBadge({ serverId: server.id });
+  const joinRequests = useOpenJoinRequests(server);
   const byUser = useLastChannel((s) => s.byUser);
   const seats = useVoiceRoster((s) => s.byServer[server.id]);
   const live = useVoiceRoster((s) => s.live[server.id]);
@@ -1047,6 +1052,9 @@ function useTileInfo(server: Server) {
     callLines,
     moreCalls,
     summary,
+    joinRequests,
+    joinRequestsText:
+      joinRequests > 0 ? t("rail.joinRequests", { count: joinRequests }) : null,
     target,
     leads,
     to,
@@ -1096,6 +1104,7 @@ function ServerTip({
       <strong>{server.name}</strong>
       <CallLines lines={info.callLines} more={info.moreCalls} />
       {info.summary ? <span>{info.summary}</span> : null}
+      {info.joinRequestsText ? <span>{info.joinRequestsText}</span> : null}
       {/* Where a click leads: the quietest line. */}
       <span className="server-tile-tip-target">{info.to}</span>
     </div>
@@ -1127,6 +1136,8 @@ function ServerTile({
     rosterLoaded,
     callLines,
     moreCalls,
+    joinRequests,
+    joinRequestsText,
     target,
     leads,
   } = useTileInfo(server);
@@ -1171,6 +1182,7 @@ function ServerTile({
     marker === "own" || callLines.length === 0 ? label : null,
     ...callLines.map((line) => line.text),
     moreCalls,
+    joinRequestsText,
     leads,
   ]
     .filter((part) => part !== null)
@@ -1241,6 +1253,14 @@ function ServerTile({
         <span className="server-tile-news" aria-hidden="true" />
       ) : null}
       <UnreadBadge id={unreadId} serverId={server.id} rail showDot={false} />
+      {/* Requests to join wait for an answer (GEL-146): not a message, so
+          neither in the count's colour nor in its corner. */}
+      {joinRequests > 0 ? (
+        <span className="server-tile-requests" aria-hidden="true">
+          <UserPlusIcon size={11} />
+          {joinRequests > 9 ? "9+" : joinRequests}
+        </span>
+      ) : null}
       <span id={aboutId} className="sr-only">
         {about}
       </span>

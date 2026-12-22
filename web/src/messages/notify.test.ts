@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   conversationPath,
   isConversationPath,
+  joinRequestsPath,
   isDmTopic,
   createNotificationDedupe,
   createNotificationPacing,
@@ -223,6 +224,10 @@ describe("message toast rules", () => {
     const ring = `${conversationPath(false, "srv-1", "v-1")}#ring`;
     expect(isConversationPath(ring)).toBe(true);
     expect(voiceChatTarget(ring)).toBe(null);
+    // New join requests lead to their queue (GEL-146).
+    const queue = joinRequestsPath("srv-1");
+    expect(queue).toBe("/s/srv-1/settings#server-settings-verzeichnis");
+    expect(isConversationPath(queue)).toBe(true);
     // The running app goes to the page and asks for the chat itself.
     expect(voiceChatTarget(voiceChat)).toEqual({
       page: "/s/srv-1/c/v-1",
@@ -254,6 +259,8 @@ describe("message toast rules", () => {
       "/",
       "/settings",
       "/s/srv-1",
+      "/s/srv-1/settings",
+      "/s/srv-1/settings#other",
       "/s/srv-1/c/c-1/extra",
       "/d/dm-1?next=/x",
       "/d/dm-1?m=m-1&next=/x",

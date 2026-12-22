@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Badge } from "../messages/notifyLevel.ts";
+import { directoryKeys } from "../discover/queries.ts";
 import { reportKeys } from "../reports/queries.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
@@ -547,6 +548,25 @@ describe("server menu", () => {
       items({ ...server, role, permissions: [] }).map((entry) => entry.text);
     expect(texts("member")).toContain("Server melden");
     expect(texts("owner")).not.toContain("Server melden");
+  });
+
+  it("leads to the join requests that wait, for who answers them (GEL-146)", () => {
+    const client = new QueryClient();
+    const count = directoryKeys.requestCount("", 0, "s1");
+    client.setQueryData(count, 2);
+    const moderator: ServerDetail = {
+      ...server,
+      role: "member",
+      permissions: ["moderate_members"],
+    };
+    expect(menu(moderator, client)).toMatch(
+      /hash="server-settings-verzeichnis"[^>]*>.*?Beitrittsanfragen \(2\)/,
+    );
+    expect(menu({ ...moderator, permissions: [] }, client)).not.toContain(
+      "Beitrittsanfragen",
+    );
+    client.setQueryData(count, 0);
+    expect(menu(moderator, client)).not.toContain("Beitrittsanfragen");
   });
 
   it("counts the open flags beside the settings for their moderators (GEL-136)", () => {
