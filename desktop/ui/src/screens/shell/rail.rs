@@ -651,11 +651,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     open: true,
                 } = row
                 {
-                    let row = Rect::from_min_size(
-                        pos2(area.left(), tile_at(area, i).top() - (ROW - TILE) / 2.0),
-                        Vec2::new(area.width(), ROW),
-                    );
-                    folders::panel(ui, &theme, look, servers.len(), row);
+                    let top = tile_at(area, i).top() - (ROW - TILE) / 2.0;
+                    let at = Rect::from_x_y_ranges(area.x_range(), top..=top + ROW);
+                    folders::panel(ui, &theme, look, servers.len(), at);
                 }
             }
             for (i, row) in rows.iter().enumerate() {
@@ -1590,7 +1588,7 @@ fn news_pill(painter: &egui::Painter, theme: &Theme, left: f32, center_y: f32) {
 
 #[cfg(test)]
 mod tests {
-    mod folders;
+    mod tests_folders;
 
     use super::HEADER;
     use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
