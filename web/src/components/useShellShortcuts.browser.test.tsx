@@ -82,10 +82,11 @@ const USER = "u1";
 
 beforeEach(() => {
   useSession.setState({ user: { id: USER } as never });
+  // It is kept in the storage, which test files share.
+  useLastSettingsArea.setState({ byUser: {} });
 });
 afterEach(() => {
   useVoice.setState({ ...IDLE_VOICE }, true);
-  useLastSettingsArea.setState({ byUser: {} });
   document.documentElement.removeAttribute("data-kino");
 });
 

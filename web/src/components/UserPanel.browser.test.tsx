@@ -122,6 +122,8 @@ beforeEach(() => {
       locale: "de",
     },
   });
+  // It is kept in the storage, which test files share.
+  useLastSettingsArea.setState({ byUser: {} });
 });
 afterEach(() => {
   useConfirm.setState({ pending: null });
@@ -145,7 +147,6 @@ describe("the gear", () => {
     useVoice.setState({ status: "joined" });
     await expect.element(gear).toHaveAttribute("href", "#audio");
     useVoice.setState({ status: "idle" });
-    useLastSettingsArea.setState({ byUser: {} });
   });
 });
 
