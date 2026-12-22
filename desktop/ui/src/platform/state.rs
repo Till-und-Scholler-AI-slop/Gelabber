@@ -1,6 +1,7 @@
 //! What the web keeps in localStorage per account and this app keeps in
 //! `native-state.json`: the last place, channel and DM (servers/lastPlace.ts,
-//! lastChannel.ts, dms/lastDm.ts), unsent texts for a week
+//! lastChannel.ts, dms/lastDm.ts), the places opened last
+//! (servers/recentPlaces.ts), unsent texts for a week
 //! (messages/drafts.ts), the messages not sent yet (GEL-306), the window's
 //! size and position, and the sidebars' widths and the folded channel list
 //! (components/sidebarLayout.ts), and the call a crash or an update restart
@@ -47,6 +48,8 @@ pub struct Account {
     pub channels: HashMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub first_steps: HashMap<Uuid, Kept>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -247,6 +250,7 @@ impl From<&Memory> for Account {
             }),
             channels: m.channels.clone(),
             dm: m.dm,
+            recent: m.recent.clone(),
             first_steps: m.first_steps.clone(),
             collapsed_welcome: m.collapsed_welcome.clone(),
             drafts: HashMap::new(),
@@ -265,6 +269,7 @@ impl Account {
             }),
             channels: self.channels.clone(),
             dm: self.dm,
+            recent: self.recent.clone(),
             first_steps: self.first_steps.clone(),
             collapsed_welcome: self.collapsed_welcome.clone(),
         }
@@ -276,6 +281,7 @@ impl Account {
         self.place = places.place;
         self.channels = places.channels;
         self.dm = places.dm;
+        self.recent = places.recent;
         self.first_steps = places.first_steps;
         self.collapsed_welcome = places.collapsed_welcome;
     }
@@ -322,6 +328,7 @@ mod tests {
             place: Some(Place::Server(s)),
             channels: HashMap::from([(s, c)]),
             dm: Some(d),
+            recent: vec![d, c],
             first_steps: HashMap::from([(
                 s,
                 Kept {
@@ -340,6 +347,7 @@ mod tests {
         assert_eq!(again.place, Some(Place::Server(s)));
         assert_eq!(again.channels.get(&s), Some(&c));
         assert_eq!(again.dm, Some(d));
+        assert_eq!(again.recent, [d, c]);
         assert_eq!(again.first_steps, memory.first_steps);
         assert_eq!(again.collapsed_welcome, memory.collapsed_welcome);
     }

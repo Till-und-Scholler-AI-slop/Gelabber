@@ -1196,12 +1196,7 @@ function ServerTile({
   // A role preview of the server (GEL-110) changes nothing: no invite and
   // no leaving, as in the channel list's menu.
   const previewed = usePreview(server.id) !== null;
-  // On a phone the menu opens from the drawer: it goes first, so the dialog
-  // is not stacked on top of it (as in ChannelSidebar).
-  const fromDrawer = (open: () => void) => {
-    if (drawer.open) void drawer.hide().then(open);
-    else open();
-  };
+  const fromDrawer = drawer.closeFirst;
   // Its menu (mark read, mute, notifications) takes the tooltip's place;
   // the tooltip also ends when the finger leaves.
   const menu = useRowMenu(onTipEnd);

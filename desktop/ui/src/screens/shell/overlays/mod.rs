@@ -176,8 +176,8 @@ pub fn open(ctx: &egui::Context, overlay: Overlay) {
     ctx.request_repaint();
 }
 
-/// The quick switcher, from a control that stands for Strg+K (the
-/// overview's "Springen zu …").
+/// The quick switcher, from a control that stands for Strg+K ("Springen
+/// zu …" in the sidebars' headers and the overview).
 pub fn open_switcher(ctx: &egui::Context) {
     crate::widgets::set_keyboard_focus(ctx, false);
     open(ctx, Overlay::Switcher(switcher::Switcher::default()));

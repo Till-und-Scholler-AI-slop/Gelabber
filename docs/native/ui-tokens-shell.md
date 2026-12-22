@@ -540,10 +540,11 @@ header 52 → "Übersicht" link → channel list (flex 1, min-height 156) → us
 | Server name `h2` | `600 15px / 1.3` (line box 19.5), letter-spacing −0.01em (−0.15px), `--lr-text`, single line, ellipsis |
 | Muted mark | only when the server is muted: `BellOffIcon` 15px, `--lr-muted`, title "Stummgeschaltet" |
 | Chevron | `ChevronIcon` 16px, `--lr-muted`, pushed right (`margin-left:auto`); rotates 180° while the menu is open (120ms) |
+| Quick switcher button | v0.31 (GEL-196): as the invite button, left of it, `SearchIcon` 16px; title "Springen zu …" |
 | Invite button | `.shell-icon-button` 30×34, radius 7, `--lr-muted`; hover bg `--lr-hover` + `--lr-text`; icon `LinkIcon` 16px; title "Einladen" |
 | Banner | v0.30 (GEL-130), only when the server has one: the picture covers the header under black 60 %, name and icons are `#fff` in every theme (at least 4.5:1 on a white picture); hover bg black 35 % |
 
-Geometry at 1280×800 (header content is 51 tall above the 1px border): menu button x 72..249, y 6.5..44.5; invite button x 251..281, y 8.5..42.5.
+Geometry at 1280×800 (header content is 51 tall above the 1px border): menu button x 72..217, y 6.5..44.5; quick switcher button x 219..249 and invite button x 251..281, y 8.5..42.5.
 
 Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css:4-50`):
 
@@ -679,8 +680,10 @@ Text in a 34px channel row: line box 21 at y+6.5; glyph box (16.94px) at y+8.53.
   message + button "Erneut versuchen" / "Wird geladen…" (36 tall, padding 0 12,
   border 1px `--lr-border`, radius 5, 600).
 - DMs (`components/DmSidebar.tsx`, `index.css:974-1022`): header "Direktnachrichten"
-  (600 15px/1.3) with padding 0 8px 0 16px and a 32×32 ghost icon button
-  (`PlusIcon` 18, title "Neue Nachricht", radius 5, `--lr-muted`, hover `--lr-hover`).
+  (600 15px/1.3) with padding 0 8px 0 16px (ellipsis where the column
+  is narrow) and, 2px apart, two 32×32 ghost icon buttons (radius 5, `--lr-muted`, hover
+  `--lr-hover`): `SearchIcon` 18, title "Springen zu …" (v0.31, GEL-196), opens the
+  quick switcher; `PlusIcon` 18, title "Neue Nachricht".
   List padding-top 8; DM row 44 tall in a 48 slot, padding 0 10, gap 10, radius 7,
   14px, `--lr-muted`; 32px avatar with presence dot; hover bg `--lr-hover` + text;
   active `--lr-selected` + text, BUT hover wins over active for DM rows (rule order
@@ -927,7 +930,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |
 | Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Direktnachrichten konnten nicht geladen werden. |
-| DM sidebar | Direktnachrichten, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
+| DM sidebar | Direktnachrichten, Springen zu …, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
 | Header | Suchen, In dieser Unterhaltung suchen, Auf diesem Server suchen, In allen Direktnachrichten suchen, Wörter oder eine Phrase in Anführungszeichen, Strg F, Benachrichtigungen, Stummgeschaltet, `Benachrichtigungen für <x>`, `… (stumm)`, Mitgliederliste, Mitgliederliste einblenden, Mitgliederliste ausblenden, Live, Zuschauen, Zum Kanal |
 | Member panel | Mitglieder, Online, Abwesend, Offline, ` — ` (em dash between label and count), ` · Du`, `Profil von <Name>`, Live, `Live in <channel>`, einem Sprachkanal, Im Sprachkanal, `In <ch>`, `Stumm in <ch>`, `Taub in <ch>`, Stumm, Taub |
 | User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Tastenkürzel, Hilfe, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |

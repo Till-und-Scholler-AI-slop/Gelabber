@@ -90,6 +90,12 @@ export function useNavigationDrawer() {
       else history.replace(href, closedState(state), QUIET);
     });
   }, [history]);
+  // For a dialog opened from the drawer: the drawer goes first, so the
+  // dialog is not stacked on top of it.
+  const closeFirst = (open: () => void) => {
+    if (over === undefined) open();
+    else void hide().then(open);
+  };
   return {
     open: over !== undefined,
     /** Link state for a server picked in the open drawer: the drawer stays
@@ -98,5 +104,6 @@ export function useNavigationDrawer() {
     keepOpen: over === undefined ? undefined : { navigationDrawer: over },
     show,
     hide,
+    closeFirst,
   };
 }

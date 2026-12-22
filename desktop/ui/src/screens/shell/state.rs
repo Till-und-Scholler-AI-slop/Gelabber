@@ -32,11 +32,28 @@ pub struct Memory {
     /// server → the channel last open in it.
     pub channels: HashMap<Uuid, Uuid>,
     pub dm: Option<Uuid>,
+    /// The channels and DMs opened last, newest first (recentPlaces.ts,
+    /// GEL-196). One that is gone stays: who reads the list skips it.
+    pub recent: Vec<Uuid>,
     /// What "Erste Schritte" keeps, by server (GEL-115).
     pub first_steps: HashMap<Uuid, super::first_steps::Kept>,
     /// server → the `updated_at` of the welcome text collapsed there
     /// (GEL-156).
     pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
+}
+
+/// The most places [`Memory::recent`] keeps.
+const RECENT_KEPT: usize = 20;
+
+impl Memory {
+    /// `channel` is open now: a server's channel or a DM.
+    pub fn visit(&mut self, channel: Uuid) {
+        if self.recent.first() != Some(&channel) {
+            self.recent.retain(|id| *id != channel);
+            self.recent.insert(0, channel);
+            self.recent.truncate(RECENT_KEPT);
+        }
+    }
 }
 
 /// The step of the "Server hinzufügen" dialog.

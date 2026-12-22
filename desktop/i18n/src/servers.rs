@@ -176,8 +176,6 @@ crate::strings! {
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
     /// The "@" on a "Verpasst" card.
     overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";
-    /// The header's search field look-alike, which opens the quick switcher.
-    overview_search = "Springen zu …" | "Jump to …";
     overview_missed = "Verpasst" | "Missed";
     overview_shared = "Geteilt" | "Shared";
     /// A "Verpasst" card: mark the channel read.

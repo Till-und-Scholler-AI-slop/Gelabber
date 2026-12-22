@@ -1068,7 +1068,7 @@ impl Grace {
 /// is handed on or gone.
 enum ServerStep {
     /// "Server übergeben", as in the server's settings.
-    Transfer(Uuid, transfer::Dialog),
+    Transfer(Uuid, Box<transfer::Dialog>),
     /// "Server löschen" once its name is typed.
     Delete {
         server: OwnedServer,
@@ -1256,7 +1256,10 @@ fn owned_dialog(
                     .inner;
                 match clicked {
                     Some(0) => {
-                        step = Some(ServerStep::Transfer(server.id, transfer::Dialog::search()));
+                        step = Some(ServerStep::Transfer(
+                            server.id,
+                            Box::new(transfer::Dialog::search()),
+                        ));
                     }
                     Some(_) => {
                         step = Some(ServerStep::Delete {

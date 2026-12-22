@@ -151,13 +151,17 @@ pub fn show(
         _ => Ink::of(&theme),
     };
 
-    // Header: menu button (name + chevron) and, for those who may, the
-    // invite button; without it the menu button takes its place.
+    // Header: menu button (name + chevron), the quick switcher's (GEL-196)
+    // and, for those who may, the invite button; without it the others move
+    // up.
     let menu_open = state::with(ui.ctx(), |s| s.server_menu);
     let invite_w = if can_invite { 30.0 + 2.0 } else { 0.0 };
     let button = Rect::from_min_max(
         pos2(rect.left() + 8.0, rect.top() + 6.5),
-        pos2(rect.right() - 1.0 - 6.0 - invite_w, rect.top() + 44.5),
+        pos2(
+            rect.right() - 1.0 - 6.0 - invite_w - 32.0,
+            rect.top() + 44.5,
+        ),
     );
     let response = common::click(ui, button, Id::unique(("server-menu", server)))
         .on_hover_text(&detail.server.name);
@@ -214,6 +218,24 @@ pub fn show(
     }
     if response.clicked() {
         state::with(ui.ctx(), |s| s.server_menu = !s.server_menu);
+    }
+    let search = Rect::from_min_size(
+        pos2(button.right() + 2.0, rect.top() + 8.5),
+        Vec2::new(30.0, 34.0),
+    );
+    if icon_button(
+        ui,
+        search,
+        Icon::Search,
+        16.0,
+        shell::switcher_open(),
+        Id::unique("switcher-button"),
+        true,
+        ink,
+    )
+    .clicked()
+    {
+        super::overlays::open_switcher(ui.ctx());
     }
     let invite = Rect::from_min_size(
         pos2(rect.right() - 1.0 - 6.0 - 30.0, rect.top() + 8.5),

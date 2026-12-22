@@ -134,7 +134,25 @@ describe("quick switcher entries", () => {
     expect(entries.map((item) => item.id)).toEqual(["server:s1"]);
   });
 
-  // GEL-225: after what is unread, before what is read; found by its words.
+  it("leaves out the server whose overview is open", () => {
+    const entries = switchEntries({
+      servers: [server],
+      details: [server],
+      dms: [dm],
+      badges: new Map([["allgemein", { count: 2, dot: true }]]),
+      current: "s1",
+      unread: true,
+      viewer: "me",
+    });
+    expect(entries.map((item) => item.id)).toEqual([
+      "action:markEverythingRead",
+      "dm:d1",
+      "channel:allgemein",
+      "channel:wohnzimmer",
+    ]);
+  });
+
+  // GEL-225: before what is unread; found by its words.
   it("offers marking everything read while something is unread", () => {
     const of = (unread: boolean) =>
       switchEntries({
@@ -146,17 +164,21 @@ describe("quick switcher entries", () => {
         unread,
         viewer: "me",
       });
-    expect(rankEntries(of(true), "").map((item) => item.label)).toEqual([
+    const listed = (query: string) =>
+      switcherResults(of(true), query, [], "https://gelabber.example");
+    expect(listed("").map((item) => item.label)).toEqual([
+      "Alles als gelesen markieren",
       "wohnzimmer",
       "Spieleabend",
-      "Alles als gelesen markieren",
       "Mia",
       "allgemein",
     ]);
-    expect(rankEntries(of(true), "gelesen")[0]).toMatchObject({
+    expect(listed("gelesen")[0]).toMatchObject({
       kind: "action",
       target: { kind: "markEverythingRead" },
     });
+    for (const prefix of ["#", "!", "*", "@"])
+      expect(listed(prefix).map((item) => item.kind)).not.toContain("action");
     expect(of(false).map((item) => item.kind)).not.toContain("action");
   });
 });
@@ -204,6 +226,109 @@ describe("quick switcher matching", () => {
   });
 });
 
+// GEL-196.
+describe("recent places in the quick switcher", () => {
+  const list = (
+    entries: readonly SwitchEntry[],
+    recent: readonly string[],
+    query = "",
+  ) =>
+    switcherResults(entries, query, recent, "https://gelabber.example").map(
+      (item) => item.label,
+    );
+  const action: SwitchEntry = {
+    ...entry("Alles als gelesen markieren"),
+    kind: "action",
+    target: { kind: "markEverythingRead" },
+  };
+
+  it("lead when nothing is unread, the last one first, then the rest", () => {
+    const entries = ["a", "b", "c", "d"].map((label) => entry(label));
+    expect(list(entries, ["d", "gone", "b"])).toEqual(["d", "b", "a", "c"]);
+  });
+
+  it("follow what is unread, which is listed once", () => {
+    const entries = [
+      action,
+      entry("a"),
+      entry("b", { count: 0, dot: true }),
+      entry("c"),
+      entry("d", { count: 1, dot: true }),
+    ];
+    expect(list(entries, ["b", "c"])).toEqual([
+      "Alles als gelesen markieren",
+      "d",
+      "b",
+      "c",
+      "a",
+    ]);
+  });
+
+  it("lead when only muted places have something unread", () => {
+    expect(list([action, entry("a"), entry("b")], ["b"])).toEqual([
+      "b",
+      "Alles als gelesen markieren",
+      "a",
+    ]);
+  });
+
+  it("are at most eight", () => {
+    const labels = Array.from({ length: 10 }, (_, n) => `c${n}`);
+    const newestFirst = [...labels].reverse();
+    expect(
+      list(
+        labels.map((label) => entry(label)),
+        newestFirst,
+      ),
+    ).toEqual([...newestFirst.slice(0, 8), "c0", "c1"]);
+  });
+
+  it("do not change what a typed word finds first", () => {
+    expect(list([entry("spiele"), entry("sport")], ["sport"], "sp")).toEqual([
+      "spiele",
+      "sport",
+    ]);
+  });
+});
+
+describe("a prefix in the quick switcher", () => {
+  const entries: SwitchEntry[] = [
+    { ...entry("Musikfreunde"), kind: "dm" },
+    entry("musik"),
+    entry("ankündigungen", { count: 0, dot: true }),
+    entry("spiele"),
+    { ...entry("Musikzimmer"), kind: "voice" },
+    { ...entry("Musikverein"), kind: "server" },
+  ];
+  const list = (query: string, recent: readonly string[] = []) =>
+    switcherResults(entries, query, recent, "https://gelabber.example").map(
+      (item) => item.label,
+    );
+
+  it("narrows the results to its kind", () => {
+    expect(list("#mus")).toEqual(["musik"]);
+    expect(list("!mus")).toEqual(["Musikzimmer"]);
+    expect(list("*mus")).toEqual(["Musikverein"]);
+    expect(list("@mus")).toEqual(["Musikfreunde"]);
+    expect(list("mus")).toHaveLength(4);
+    expect(list("*spiele")).toEqual([]);
+  });
+
+  it("alone lists its kind, unread and recent first", () => {
+    expect(list("#", ["Musikzimmer", "spiele"])).toEqual([
+      "ankündigungen",
+      "spiele",
+      "musik",
+    ]);
+    expect(list("! ")).toEqual(["Musikzimmer"]);
+  });
+
+  it("counts only as the first character", () => {
+    expect(list("mus#")).toEqual([]);
+    expect(list(" !mus")).toEqual([]);
+  });
+});
+
 describe("an invite in the quick switcher", () => {
   const origin = "https://gelabber.example";
   const code = "wartungsraum";
@@ -211,6 +336,7 @@ describe("an invite in the quick switcher", () => {
     switcherResults(
       labels.map((label) => entry(label)),
       query,
+      [],
       origin,
     );
 

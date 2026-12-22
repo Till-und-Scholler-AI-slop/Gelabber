@@ -2243,7 +2243,7 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }
@@ -2300,7 +2300,7 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }

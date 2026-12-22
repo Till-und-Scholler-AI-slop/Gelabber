@@ -13,6 +13,7 @@ import { OPERATOR_PAGES } from "./operator/areas.ts";
 import { SETTINGS_AREAS } from "./pages/settingsAreas.ts";
 import { settingsOrigin } from "./pages/settingsClose.ts";
 import { router, signedInTarget, validateAuthSearch } from "./routes.tsx";
+import { useRecentPlaces } from "./servers/recentPlaces.ts";
 import { queryClient, setQueryScope } from "./queryClient.ts";
 
 /** What a route's guard gets of the address: its query and hash. */
@@ -399,6 +400,38 @@ describe("settings origin", () => {
         hashChanged: false,
       } as never);
     expect(settingsOrigin()).toBe("/d/abc");
+  });
+});
+
+describe("recent places", () => {
+  it("records the conversations opened, not overviews or settings (GEL-196)", () => {
+    const [first, second] = [
+      "00000000-0000-4000-8000-0000000000c1",
+      "00000000-0000-4000-8000-0000000000d1",
+    ];
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "u1", name: "Ada", email: "ada@example.org" } as never,
+    });
+    try {
+      for (const path of [
+        `/s/s1/c/${first}`,
+        `/d/${second}`,
+        "/s/s1",
+        "/settings/audio",
+      ])
+        router.emit({
+          type: "onResolved",
+          fromLocation: undefined,
+          toLocation: { pathname: path, href: path },
+          pathChanged: true,
+          hrefChanged: true,
+          hashChanged: false,
+        } as never);
+    } finally {
+      useSession.setState({ status: "anonymous", user: null });
+    }
+    expect(useRecentPlaces.getState().byUser).toEqual({ u1: [second, first] });
   });
 });
 

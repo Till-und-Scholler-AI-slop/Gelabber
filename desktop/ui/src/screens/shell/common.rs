@@ -405,7 +405,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
         let mut order = Vec::new();
-        for _ in 0..10 {
+        for _ in 0..11 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
             order.push(focused_label(&harness).unwrap_or_default());
@@ -419,6 +419,7 @@ mod tests {
                 "Wohnzimmer",
                 "Server hinzufügen",
                 "Wohnzimmer",
+                "Springen zu …",
                 "Leute einladen",
                 "Übersicht",
                 "allgemein",
@@ -482,7 +483,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
         // Through the skip link, the rail's three stops and the sidebar's.
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }

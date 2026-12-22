@@ -179,6 +179,12 @@
   appearance: none;
   display: none;
 }
+/* 6px under the field, as a form field's hint. */
+.shell-picker-field-hint {
+  margin-top: -2px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
 .shell-picker-list {
   max-height: min(360px, calc(var(--lr-100dvh) * 0.55));
   margin: 0 calc(-1 * var(--lr-space-2));

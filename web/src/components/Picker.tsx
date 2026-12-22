@@ -32,6 +32,7 @@ export type PickerOption<T> = {
 export function Picker<T>({
   label,
   placeholder,
+  hint,
   query,
   onQuery,
   options,
@@ -42,6 +43,8 @@ export function Picker<T>({
 }: {
   label: string;
   placeholder: string;
+  /** A line under the field: what else it understands. */
+  hint?: string;
   query: string;
   onQuery: (query: string) => void;
   options: readonly PickerOption<T>[];
@@ -90,6 +93,7 @@ export function Picker<T>({
         aria-activedescendant={
           activeOption ? optionId(activeOption) : undefined
         }
+        aria-describedby={hint ? `${id}-hint` : undefined}
         aria-busy={busy || undefined}
         autoComplete="off"
         spellCheck={false}
@@ -113,6 +117,11 @@ export function Picker<T>({
           }
         }}
       />
+      {hint ? (
+        <p id={`${id}-hint`} className="shell-picker-field-hint">
+          {hint}
+        </p>
+      ) : null}
       {options.length > 0 ? (
         <ul
           id={listId}
