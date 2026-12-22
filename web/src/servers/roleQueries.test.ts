@@ -56,6 +56,8 @@ const role = (
   position,
   hoist: false,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at,
 });
 const member = (user_id: string, role_ids: string[] = []): Member => ({
@@ -89,6 +91,13 @@ const listItem: Server = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -108,6 +117,9 @@ const detail: ServerDetail = {
   members: [member("lena"), member("jonas", ["r-mod"]), member("mira")],
   roles: [moderation, regulars],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 
 const json = (body: unknown, status = 200) =>

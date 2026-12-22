@@ -34,6 +34,13 @@ const NEW: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",
@@ -52,6 +59,9 @@ const NEW: ServerDetail = {
   members: [{ user_id: "u1", name: "Ada" } as Member],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 const DONE: ServerDetail = {
   ...NEW,

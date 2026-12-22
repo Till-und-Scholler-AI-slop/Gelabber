@@ -418,6 +418,9 @@ function toListItem(detail: ServerDetail): Server {
     afk_timeout_s,
     system_channel_id,
     role_choice,
+    join_approval,
+    join_request_prompt,
+    join_message_required,
     needs_rules,
     rail_folder,
   } = detail;
@@ -441,6 +444,9 @@ function toListItem(detail: ServerDetail): Server {
     afk_timeout_s,
     system_channel_id,
     role_choice,
+    join_approval,
+    join_request_prompt,
+    join_message_required,
     needs_rules,
     rail_folder,
   };
@@ -2574,6 +2580,8 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
                 Math.max(-1, ...detail.roles.map((role) => role.position)) + 1,
               hoist: input.hoist ?? false,
               mentionable: input.mentionable ?? false,
+              self_assignable: false,
+              description: null,
               created_at: now(),
             },
           ],

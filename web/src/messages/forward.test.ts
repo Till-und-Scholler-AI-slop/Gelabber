@@ -23,6 +23,13 @@ const server = (more: Partial<ServerDetail>): ServerDetail => ({
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u2",
@@ -39,6 +46,9 @@ const server = (more: Partial<ServerDetail>): ServerDetail => ({
   members: [],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
   ...more,
 });
 const dm = (id: string, more: Partial<DirectMessage> = {}): DirectMessage => ({

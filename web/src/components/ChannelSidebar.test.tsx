@@ -102,6 +102,13 @@ const server: ServerDetail = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -122,6 +129,9 @@ const server: ServerDetail = {
   members: [],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 
 function wrap(node: ReactNode) {
@@ -548,6 +558,8 @@ describe("server menu", () => {
       position: 0,
       hoist: false,
       mentionable: false,
+      self_assignable: false,
+      description: null,
       created_at: "2026-12-01T00:00:00Z",
     };
     const texts = (role: ServerDetail["role"], self_assignable: boolean) =>

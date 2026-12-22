@@ -86,6 +86,9 @@ const server = {
   })),
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
   channels: [],
   categories: [],
 } as unknown as ServerDetail;

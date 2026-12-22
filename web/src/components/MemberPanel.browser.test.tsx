@@ -52,6 +52,8 @@ const role = (
   position,
   hoist,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at: at,
 });
 
@@ -71,6 +73,9 @@ function server(members: Member[], roles: ServerRole[]): ServerDetail {
     members,
     roles,
     emoji: [],
+    welcome: null,
+    directory_join_mode: null,
+    rules: null,
   } as unknown as ServerDetail;
 }
 
