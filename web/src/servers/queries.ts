@@ -1404,6 +1404,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         role_ids: [],
         user_limit: null,
         audio_quality: "standard",
+        topic: input.topic || null,
         member_ids: [],
         send_limited: false,
         send_role_ids: [],
@@ -1459,6 +1460,7 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
   if (patch.user_limit !== undefined) next.user_limit = patch.user_limit;
   if (patch.audio_quality !== undefined)
     next.audio_quality = patch.audio_quality;
+  if (patch.topic !== undefined) next.topic = patch.topic || null;
   return { ...next, ...patchAccess(ch, ch, patch) };
 }
 
@@ -1516,6 +1518,8 @@ function unpatchChannel(
     ch.audio_quality === ours.audio_quality
   )
     next.audio_quality = was.audio_quality;
+  if (patch.topic !== undefined && ch.topic === ours.topic)
+    next.topic = was.topic;
   if (
     (patch.limited !== undefined ||
       patch.role_ids !== undefined ||

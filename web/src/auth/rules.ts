@@ -436,6 +436,7 @@ type FieldName =
   | "details"
   | "reason"
   | "description"
+  | "topic"
   | "welcome_text"
   | "rules_text"
   | "language"
@@ -499,6 +500,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   details: "fieldLabel.details",
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
+  topic: "fieldLabel.topic",
   welcome_text: "fieldLabel.welcomeText",
   rules_text: "fieldLabel.rulesText",
   tag: "fieldLabel.tag",

@@ -97,6 +97,8 @@ export function channelRequest(
     members: readonly Pick<Member, "user_id">[];
     /** A voice channel's settings that changed (GEL-158). */
     voice?: Pick<UpdateChannelInput, "user_limit" | "audio_quality"> | null;
+    /** The topic (GEL-186) where it changed, empty for none. */
+    topic?: string;
   },
 ):
   | { mode: "edit"; id: string; patch: UpdateChannelInput }
@@ -112,6 +114,7 @@ export function channelRequest(
       member_ids: see.members,
     }),
     ...(talk && { send_limited: talk.limited, send_role_ids: talk.roles }),
+    ...(form.topic !== undefined && { topic: form.topic }),
   };
   const category_id = form.categoryId || null;
   if (editing)

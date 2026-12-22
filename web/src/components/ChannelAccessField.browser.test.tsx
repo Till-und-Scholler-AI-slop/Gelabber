@@ -12,6 +12,7 @@ import type {
   ServerDetail,
   ServerRole,
 } from "../servers/types.ts";
+import "../index.css";
 
 const fixture = vi.hoisted(() => ({
   updates: [] as unknown[],

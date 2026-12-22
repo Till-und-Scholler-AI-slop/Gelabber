@@ -162,6 +162,9 @@ export type Channel = {
   user_limit: number | null;
   /** "standard" in a text channel. */
   audio_quality: ChannelAudioQuality;
+  /** What the channel is for (GEL-186), in a message's wire form; `null` for
+   * none. Absent from a v0.30 server, which knows none (remove in v0.32). */
+  topic?: string | null;
 };
 
 export type Member = Pick<
@@ -380,6 +383,8 @@ export type CreateChannelInput = {
    * absent: everyone who sees it. */
   send_limited?: boolean;
   send_role_ids?: string[];
+  /** Empty for none. */
+  topic?: string;
 };
 
 export type CreateCategoryInput = {
@@ -423,6 +428,8 @@ export type UpdateChannelInput = {
   /** Voice channels only (GEL-158); `null` lifts the limit. */
   user_limit?: number | null;
   audio_quality?: ChannelAudioQuality;
+  /** Empty for none. */
+  topic?: string;
 };
 
 export type UpdateServerInput = {

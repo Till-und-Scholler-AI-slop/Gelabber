@@ -36,6 +36,8 @@ vi.mock("../components/MessagePane.tsx", async () => {
   const { BanAuthor } = await import("../components/messagePaneContext.ts");
   return {
     MessagePane: (props: {
+      title: ReactNode;
+      about?: ReactNode;
       channelName: string;
       canSend: boolean;
       readOnlyNote?: string;
@@ -46,6 +48,8 @@ vi.mock("../components/MessagePane.tsx", async () => {
       const banAuthor = useContext(BanAuthor);
       return (
         <>
+          <header>{props.title}</header>
+          {props.about}
           <p>Kanal {props.channelName}</p>
           <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
           {props.canSend ? (
@@ -304,6 +308,28 @@ describe("a channel that goes away while it is open", () => {
 
     await expect.element(page.getByText("Kanal zweiter")).toBeVisible();
     expect(useToasts.getState().toasts).toEqual([]);
+  });
+});
+
+describe("a channel's topic (GEL-186)", () => {
+  const line = () => page.getByTitle("Ganzes Thema anzeigen");
+
+  it("shows in the header and follows a change by someone else", async () => {
+    await mount("zweiter");
+    await expect.element(page.getByText("zweiter").first()).toBeVisible();
+    expect(line().query()).toBeNull();
+
+    served = server(["allgemein", "zweiter"]);
+    served.channels[1]!.topic = "Was **ansteht**\nund wann";
+    socket.frame({ op: "e", t: "e", s: "s1", n: 1, d: { k: "a" } });
+    await expect.poll(() => line().query()?.textContent).toBe("Was ansteht");
+    const details = page.getByRole("region", { name: "Thema" });
+    expect(details.element().textContent).toContain("und wann");
+
+    served = server(["allgemein", "zweiter"]);
+    served.channels[1]!.topic = null;
+    socket.frame({ op: "e", t: "e", s: "s1", n: 2, d: { k: "a" } });
+    await expect.element(line()).not.toBeInTheDocument();
   });
 });
 

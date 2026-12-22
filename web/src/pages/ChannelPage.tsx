@@ -18,6 +18,10 @@ import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
 import { BanDialog } from "../components/MemberActions.tsx";
 import {
+  ChannelTopicDetails,
+  ChannelTopicLine,
+} from "../components/ChannelTopic.tsx";
+import {
   AuthorFrames,
   AuthorStyles,
   BanAuthor,
@@ -140,9 +144,15 @@ export function ChannelPage() {
     </div>
   );
   const pill = <LiveHint server={server} variant="pill" />;
+  // The room's header holds the call's facts: a voice channel's topic is in
+  // its chat's header.
+  const topic = channel.topic ? (
+    <ChannelTopicLine key={channel.id} topic={channel.topic} />
+  ) : null;
   const title = (
     <>
       {name}
+      {topic}
       {pill}
     </>
   );
@@ -156,6 +166,7 @@ export function ChannelPage() {
             server={server}
             channel={channel}
             name={name}
+            topic={topic}
             pill={pill}
           />
         ) : (
@@ -187,11 +198,13 @@ function VoiceChannel({
   server,
   channel,
   name,
+  topic,
   pill,
 }: {
   server: ServerDetail;
   channel: Channel;
   name: ReactNode;
+  topic: ReactNode;
   pill: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
@@ -246,7 +259,12 @@ function VoiceChannel({
         <TextChat
           server={server}
           channel={channel}
-          title={title}
+          title={
+            <>
+              {title}
+              {topic}
+            </>
+          }
           notice={null}
           actions={actions}
         />
@@ -394,6 +412,11 @@ function TextChat({
                       actions={actions}
                       channelId={channel.id}
                       channelName={channel.name}
+                      about={
+                        channel.topic ? (
+                          <ChannelTopicDetails topic={channel.topic} />
+                        ) : null
+                      }
                       path={conversationPath({
                         serverId: server.id,
                         channelId: channel.id,

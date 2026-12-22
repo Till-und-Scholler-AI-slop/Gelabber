@@ -5,7 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import type {
@@ -436,5 +436,113 @@ describe("editing a channel", () => {
         category_id: "cat",
       }),
     );
+  });
+});
+
+describe("the topic (GEL-186)", () => {
+  const known = (id: string, topic: string | null): Channel => ({
+    ...channel(id, null, null),
+    topic,
+  });
+  const PLAN = "0190f7a2-0000-7000-8000-00000000000a";
+  const plan: Channel = { ...known(PLAN, null), name: "plan" };
+  const field = (screen: Screen) =>
+    screen.getByRole("combobox", { name: "Thema" });
+  const edit = async (topic: string | null) => {
+    const onClose = vi.fn();
+    const chat = known("chat", topic);
+    fixture.updateChannel.mockResolvedValue(chat);
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([chat, plan])}
+        state={{ mode: "edit", channel: chat }}
+        onClose={onClose}
+      />,
+    );
+    return { screen, onClose };
+  };
+
+  it("shows channels by name and sends a changed topic with their ids", async () => {
+    const { screen } = await edit(`Siehe <#${PLAN}>`);
+    await expect.element(field(screen)).toHaveValue("Siehe #plan");
+    await userEvent.fill(field(screen), "**Alles** aus #plan\nund mehr ");
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "chat",
+        category_id: null,
+        topic: `**Alles** aus <#${PLAN}>\nund mehr`,
+      }),
+    );
+  });
+
+  it("clears the topic with an empty field", async () => {
+    const { screen } = await edit("Alt");
+    await userEvent.clear(field(screen));
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "chat",
+        category_id: null,
+        topic: "",
+      }),
+    );
+  });
+
+  it("stays out of a change of something else", async () => {
+    const { screen } = await edit("Alt");
+    await userEvent.fill(screen.getByLabelText("Name"), "neu");
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "neu",
+        category_id: null,
+      }),
+    );
+  });
+
+  it("takes at most 1024 characters", async () => {
+    await page.viewport(1000, 1200);
+    const { screen, onClose } = await edit(null);
+    await userEvent.fill(field(screen), "x".repeat(1025));
+    await expect
+      .element(screen.getByText("1025 / 1024 Zeichen"))
+      .toHaveClass("ui-field-error");
+    await save(screen);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+
+  it("goes with a new channel", async () => {
+    fixture.createChannel.mockResolvedValue(known("neu", "Worum es geht"));
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([])}
+        state={{ mode: "create", categoryId: null }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(screen.getByLabelText("Name"), "neu");
+    await userEvent.fill(field(screen), "Worum es geht");
+    await save(screen, "Erstellen");
+    await vi.waitFor(() =>
+      expect(fixture.createChannel).toHaveBeenCalledExactlyOnceWith(
+        "s1",
+        expect.objectContaining({ name: "neu", topic: "Worum es geht" }),
+      ),
+    );
+  });
+
+  // remove in v0.32
+  it("is not offered on a v0.30 server, which knows none", async () => {
+    const { screen } = await open(
+      <ChannelDialog
+        server={server(channels)}
+        state={{ mode: "create", categoryId: null }}
+        onClose={() => {}}
+      />,
+    );
+    await expect.element(screen.getByLabelText("Name")).toBeVisible();
+    expect(field(screen).query()).toBeNull();
   });
 });
