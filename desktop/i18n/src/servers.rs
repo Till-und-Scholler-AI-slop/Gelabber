@@ -163,6 +163,10 @@ crate::strings! {
     overview_watch_short = "Zuschauen" | "Watch";
     /// The own stream's name and the own messages' author.
     overview_you = "Du" | "You";
+    /// The requests to join that wait for an answer, and the way to them
+    /// (GEL-146).
+    overview_join_requests = "Beitrittsanfragen" | "Join requests";
+    overview_join_requests_open = "Ansehen" | "View";
     /// "Im Anruf": who sits in which voice channel.
     overview_calls = "Im Anruf" | "In a call";
     /// A voice channel's row in "Im Anruf": into that call.
@@ -612,6 +616,22 @@ pub fn join_open_foreign(host: &str) -> String {
     match get() {
         Locale::De => format!("{host} im Browser öffnen"),
         Locale::En => format!("Open {host} in browser"),
+    }
+}
+
+/// `overview.joinRequestsWaiting`.
+pub fn overview_join_requests_waiting(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Person möchte beitreten"),
+            format!("{count} Personen möchten beitreten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} person wants to join"),
+            format!("{count} people want to join"),
+        ),
     }
 }
 

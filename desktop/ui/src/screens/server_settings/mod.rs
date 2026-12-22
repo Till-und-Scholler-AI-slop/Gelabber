@@ -11,6 +11,7 @@ mod flags;
 mod form_actions;
 mod hierarchy;
 pub(crate) use hierarchy::link_roles;
+mod join_requests;
 mod members;
 mod prune;
 pub(crate) mod roles;
@@ -159,6 +160,12 @@ const SECTIONS: [(&str, Text); 11] = [
     ("protokoll", texts::section_audit),
     ("gefahrenzone", texts::section_danger),
 ];
+
+/// The section an address names with `fragment`.
+fn section_named(fragment: &str) -> Option<&'static str> {
+    let name = fragment.strip_prefix("server-settings-")?;
+    SECTIONS.iter().map(|(id, _)| *id).find(|id| *id == name)
+}
 
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
@@ -523,10 +530,12 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     s.shown_in = frame;
     if s.fragment != *fragment {
         s.fragment.clone_from(fragment);
-        s.from_address = SECTIONS
-            .iter()
-            .map(|(id, _)| *id)
-            .find(|id| fragment.strip_prefix("server-settings-") == Some(*id));
+        s.from_address = section_named(fragment);
+    }
+    // A link followed again, such as the popup's to the requests to join
+    // (GEL-146): the address already names the section.
+    if let Some(id) = app.nav.take_part().as_deref().and_then(section_named) {
+        s.from_address = Some(id);
     }
     // "Beenden" of a preview chose a role to come back to (GEL-110).
     if let Some(role) = ctx.data_mut(|d| d.remove_temp::<(Uuid, Option<Uuid>)>(role_asked()))
@@ -570,8 +579,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         app,
         &mut s.directory,
         &detail,
-        directory_on && shows("verzeichnis"),
-        owner,
+        shows("verzeichnis"),
+        owner && directory_on,
     );
     if banned && shows("sperren") {
         reload_bans(app, &mut s, server);
@@ -740,23 +749,24 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             section(&mut col, "sicherheit", texts::section_safety(), None, st);
             safety::section(&mut col, app, &mut st.safety, server);
         }
-        if shows("verzeichnis") && directory_on {
-            section(
+        if shows("verzeichnis") {
+            // Switched off by the operator: a note in place of the listing
+            // (GEL-219). Requests from before still wait.
+            let hint = if directory_on {
+                owner.then(texts::directory_hint)
+            } else {
+                Some(texts::directory_off())
+            };
+            let title = texts::section_directory();
+            section(&mut col, "verzeichnis", title, hint, st);
+            let listing = owner && directory_on;
+            directory::section(
                 &mut col,
-                "verzeichnis",
-                texts::section_directory(),
-                owner.then(texts::directory_hint),
-                st,
-            );
-            directory::section(&mut col, app, &mut st.directory, &detail, &languages, owner);
-        } else if shows("verzeichnis") {
-            // Switched off by the operator: only a note (GEL-219).
-            section(
-                &mut col,
-                "verzeichnis",
-                texts::section_directory(),
-                Some(texts::directory_off()),
-                st,
+                app,
+                &mut st.directory,
+                &detail,
+                &languages,
+                listing,
             );
         }
         if shows("gemeldet") {

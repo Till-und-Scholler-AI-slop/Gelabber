@@ -1094,7 +1094,14 @@ mod tests {
         assert_eq!(serde_json::to_string(&f).unwrap(), jn);
         let jq = r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000001","n":3}"#;
         let f: ServerFrame = serde_json::from_str(jq).unwrap();
-        assert_eq!(f, ServerFrame::JoinRequests { s: id(1), n: 3 });
+        assert_eq!(
+            f,
+            ServerFrame::JoinRequests {
+                s: id(1),
+                n: 3,
+                w: None
+            }
+        );
         assert_eq!(serde_json::to_string(&f).unwrap(), jq);
         // A count is required: without it the frame is not readable.
         assert!(

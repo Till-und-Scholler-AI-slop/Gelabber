@@ -43,6 +43,8 @@ mod tests_groups;
 #[cfg(test)]
 mod tests_join;
 #[cfg(test)]
+mod tests_join_requests;
+#[cfg(test)]
 mod tests_narrow;
 #[cfg(test)]
 mod tests_new_server;

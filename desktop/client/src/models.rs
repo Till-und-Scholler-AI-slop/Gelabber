@@ -1056,6 +1056,12 @@ impl Server {
         self.permissions.contains(&permission)
     }
 
+    /// Whether the caller answers the requests to join: the owner and
+    /// `moderate_members`.
+    pub fn answers_join_requests(&self) -> bool {
+        self.role == Role::Owner || self.can(Permission::ModerateMembers)
+    }
+
     /// Whether the caller sees and answers the flags of messages here
     /// (GEL-136): the owner, `moderate_members` or `manage_messages`.
     pub fn moderates_flags(&self) -> bool {
@@ -4095,6 +4101,48 @@ pub struct JoinRequest {
     pub created_at: Timestamp,
 }
 
+/// New requests to join a server (`jq` with `w`, GEL-146), at most one
+/// notice per server in a few minutes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinRequestNotice {
+    /// How many are new.
+    pub n: u32,
+    /// Who asked, when it is one person.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub u: Option<FriendPerson>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinDecision {
+    Accepted,
+    Declined,
+}
+
+/// A request to join that was answered in the last 30 days (GEL-146).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DecidedJoinRequest {
+    pub id: i64,
+    pub user: AuditPerson,
+    pub decision: JoinDecision,
+    /// Who answered; `None` once their account is gone.
+    pub by: Option<AuditPerson>,
+    pub decided_at: Timestamp,
+}
+
+/// `GET …/join-requests/history`: a page, newest first; `next` is the
+/// `before` of the following one.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct JoinHistoryPage {
+    #[serde(deserialize_with = "lenient_list")]
+    pub entries: Vec<DecidedJoinRequest>,
+    pub next: Option<i64>,
+}
+
 /// The reasons of a report: operator's `POST /api/servers/{id}/reports`,
 /// `/api/messages/{id}/reports` and `/api/users/{id}/reports`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -5330,10 +5378,21 @@ pub enum ServerFrame {
     /// A request to join `s` was accepted: the account is a member now.
     #[serde(rename = "jn")]
     Joined { s: Uuid },
-    /// The pending requests of `s` changed; `n` is their number now. Only
-    /// the owner and holders of `moderate_members` get it.
+    /// The pending requests of `s` changed; `n` is their number now, and
+    /// `w` announces new ones (GEL-146). Only the owner and holders of
+    /// `moderate_members` get it, with each server's number once the socket
+    /// opens.
     #[serde(rename = "jq")]
-    JoinRequests { s: Uuid, n: i64 },
+    JoinRequests {
+        s: Uuid,
+        n: i64,
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        w: Option<JoinRequestNotice>,
+    },
     /// The open flags of `s` changed (GEL-136); `n` is their number now.
     /// Only the server's flag moderators get it.
     #[serde(rename = "fl")]

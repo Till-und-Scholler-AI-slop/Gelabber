@@ -313,7 +313,12 @@ impl Client {
                 let this = self.clone();
                 self.spawn(async move { this.joined(s).await });
             }
-            ServerFrame::JoinRequests { s, n } => self.write(|st| st.set_join_requests(s, n)),
+            ServerFrame::JoinRequests { s, n, w } => self.write(|st| {
+                st.set_join_requests(s, n);
+                if let Some(notice) = w {
+                    st.join_requests_arrived.push((s, notice));
+                }
+            }),
             ServerFrame::Flags { s, n } => self.write(|st| st.set_flags(s, n)),
             ServerFrame::ReportHandled { n } => self.report_handled(n),
             ServerFrame::Friends { n } => self.friends_changed(n),

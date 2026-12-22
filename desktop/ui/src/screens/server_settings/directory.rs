@@ -1,30 +1,28 @@
 //! Server settings "Verzeichnis" (web pages/ServerDirectory.tsx,
 //! serverDirectory.css, #520): the owner's listing form with its preview
-//! as Entdecken shows the row, then the join requests, which the owner and
-//! `moderate_members` answer. The pending count follows `jq`
-//! (`State::join_requests`).
+//! as Entdecken shows the row, then the join requests (join_requests.rs).
 
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
-    ApiError, DirectoryLanguage, JoinMode, JoinRequest, Listing, ListingSettings,
-    ListingSettingsBody, ServerDetail,
+    ApiError, DirectoryLanguage, JoinMode, Listing, ListingSettings, ListingSettingsBody,
+    ServerDetail,
 };
-use gelabber_i18n::{common, members as moderation, server_settings as texts};
+use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
 use super::Load;
+use super::join_requests::JoinRequests;
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, failure_message};
+use crate::rules::{Failure, FormErrors};
 use crate::screens::auth::form_error;
 use crate::screens::measure;
-use crate::screens::settings::controls::{self, Confirm, Status};
-use crate::screens::shell::overlays::confirm::Moderation;
+use crate::screens::settings::controls::{self, Status};
 use crate::screens::shell::status_editor;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Avatar, Button, InlineStatus, Switch, TextField, snap};
+use crate::widgets::{Button, InlineStatus, Switch, TextField, snap};
 
 /// `DESCRIPTION_MAX` of web/src/discover/rules.ts.
 pub(super) const DESCRIPTION_MAX: usize = 300;
@@ -41,18 +39,6 @@ const FIELDS: [&str; 6] = [
     "tag",
     "tag_emoji",
 ];
-
-/// An answer to a request on its way.
-type Answer = Pending<Result<(), ApiError>>;
-
-/// What a moderator does with a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reply {
-    Accept,
-    Decline,
-    /// Bans the account, which also deletes its request (GEL-121).
-    Ban,
-}
 
 /// The listing form's draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,19 +146,7 @@ pub(super) struct Directory {
     errors: FormErrors,
     save: Load<ListingSettings>,
     status: Status,
-    requests: Option<Result<Vec<JoinRequest>, ApiError>>,
-    requests_load: Load<Vec<JoinRequest>>,
-    /// The `jq` changes last seen for this server.
-    seen: Option<u64>,
-    /// The pending requests: from the queue just read, or the last `jq`.
-    count: Option<i64>,
-    /// An answer in flight: whose request, and which.
-    answer: Option<(Uuid, Reply, Answer)>,
-    /// Whose request the ban question is about.
-    banning: Option<Uuid>,
-    queue_status: Status,
-    /// When the section opened: "vor 2 Stunden" needs no live clock.
-    opened_at: Option<chrono::DateTime<chrono::Utc>>,
+    requests: JoinRequests,
 }
 
 impl Directory {
@@ -186,7 +160,7 @@ impl Directory {
 
     /// The open requests for the anchor's badge, when there are any.
     pub(super) fn pending(&self) -> Option<u64> {
-        self.count.filter(|n| *n > 0).map(|n| n as u64)
+        self.requests.pending()
     }
 }
 
@@ -194,13 +168,6 @@ fn reload_settings(app: &AppCtx, d: &mut Directory, server: Uuid) {
     let http = app.client.http().clone();
     d.settings_load = Some(Pending::spawn(app.client, async move {
         http.listing_settings(server).await
-    }));
-}
-
-fn reload_requests(app: &AppCtx, d: &mut Directory, server: Uuid) {
-    let http = app.client.http().clone();
-    d.requests_load = Some(Pending::spawn(app.client, async move {
-        http.join_requests(server).await
     }));
 }
 
@@ -219,38 +186,11 @@ pub(super) fn poll_loads(
     if !shown {
         return false;
     }
-    if d.opened_at.is_none() {
-        d.opened_at = Some(chrono::Utc::now());
-    }
     if owner && d.settings.is_none() && d.settings_load.is_none() {
         reload_settings(app, d, server);
     }
-    if d.requests.is_none() && d.requests_load.is_none() {
-        reload_requests(app, d, server);
-    }
-    // `jq`: the count changed, so the queue reads itself again.
-    let frame = app
-        .client
-        .with_state(|s| s.join_requests.get(&server).copied());
-    if let Some(frame) = frame
-        && d.seen != Some(frame.changes)
-    {
-        let first = d.seen.is_none();
-        d.seen = Some(frame.changes);
-        d.count = Some(frame.pending);
-        if !first || d.requests.is_some() {
-            reload_requests(app, d, server);
-        }
-    }
     if let Some(result) = poll(&mut d.settings_load) {
         d.settings = Some(result);
-    }
-    if let Some(result) = poll(&mut d.requests_load) {
-        // The queue just read is the newest count, too.
-        if let Ok(list) = &result {
-            d.count = Some(list.len() as i64);
-        }
-        d.requests = Some(result);
     }
     if let Some(result) = poll(&mut d.save) {
         match result {
@@ -263,59 +203,11 @@ pub(super) fn poll_loads(
             Err(e) => d.errors.from_failure(&Failure::from_api(&e), &FIELDS),
         }
     }
-    // The ban question of a request: the same as a member's ban.
-    if let Some(user) = d.banning
-        && let Some((yes, moderation)) =
-            controls::answer_moderation(ui.ctx(), &format!("request-ban:{user}"))
-    {
-        d.banning = None;
-        if yes {
-            d.queue_status.clear();
-            let http = app.client.http().clone();
-            let pending = Pending::spawn(app.client, async move {
-                let delete = moderation.delete.unwrap_or_default();
-                http.ban(server, user, Some(&moderation.reason), delete)
-                    .await
-            });
-            d.answer = Some((user, Reply::Ban, pending));
-        }
-    }
-    let mut banned = false;
-    let answered = d
-        .answer
-        .as_mut()
-        .and_then(|(user, reply, pending)| pending.take().map(|result| (*user, *reply, result)));
-    if let Some((user, reply, result)) = answered {
-        d.answer = None;
-        match result {
-            Ok(()) => {
-                // Off the list before the buttons come back.
-                if let Some(Ok(list)) = &mut d.requests {
-                    list.retain(|r| r.user_id != user);
-                    d.count = Some(list.len() as i64);
-                }
-                match reply {
-                    Reply::Accept => app.client.refresh_server(server),
-                    Reply::Ban => banned = true,
-                    Reply::Decline => {}
-                }
-            }
-            Err(e) => d.queue_status.error(
-                ui,
-                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
-            ),
-        }
-        reload_requests(app, d, server);
-    }
-    if d.settings_load.is_some()
-        || d.requests_load.is_some()
-        || d.save.is_some()
-        || d.answer.is_some()
-    {
+    if d.settings_load.is_some() || d.save.is_some() {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
-    banned
+    d.requests.poll(ui, app, server)
 }
 
 /// The section's body under its heading: the owner's form, then the queue.
@@ -334,7 +226,7 @@ pub(super) fn section(
         // 14px gap.
         ui.add_space(14.0 + 12.0);
     }
-    queue(ui, app, d, detail);
+    d.requests.section(ui, app, detail.server.id);
 }
 
 /// `ListingSettingsPanel`.
@@ -705,170 +597,6 @@ fn listed_switch(ui: &mut Ui, on: &mut bool) -> bool {
     changed
 }
 
-/// `JoinRequestQueue`: "Beitrittsanfragen" with its status line, then the
-/// rows with Annehmen and Ablehnen.
-fn queue(ui: &mut Ui, app: &mut AppCtx, d: &mut Directory, detail: &ServerDetail) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let server = detail.server.id;
-    let width = ui.available_width();
-    controls::row(ui, 12.0, layout_unit(text::UI.line_px()), |ui| {
-        let title = texts::join_requests_title();
-        let block = Block::single(ui, title, text::UI.weight(600.0), c.text);
-        let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
-        block.paint(ui.painter(), rect.min);
-        crate::widgets::announce(&response, egui::Role::Heading, title);
-        if let Some((m, t)) = d.queue_status.current(ui) {
-            ui.add(InlineStatus::new(Some(&m), t));
-        }
-    });
-    ui.add_space(10.0);
-    let list = match &d.requests {
-        None => {
-            controls::hint(ui, texts::join_requests_loading());
-            return;
-        }
-        Some(Err(_)) => {
-            let pending = d.requests_load.is_some();
-            if crate::widgets::load_error(ui, texts::join_requests_load_failed(), pending)
-                && !pending
-            {
-                reload_requests(app, d, server);
-            }
-            return;
-        }
-        Some(Ok(list)) if list.is_empty() => {
-            controls::hint(ui, texts::join_requests_empty());
-            return;
-        }
-        Some(Ok(list)) => list.clone(),
-    };
-    let now = d.opened_at.unwrap_or_else(chrono::Utc::now);
-    let top = ui.cursor().min;
-    crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
-    ui.add_space(1.0);
-    let busy = d.answer.as_ref().map(|(user, reply, _)| (*user, *reply));
-    for request in &list {
-        let user = request.user_id;
-        match request_row(ui, app, request, now, busy, width) {
-            Some(Reply::Ban) => {
-                d.banning = Some(user);
-                controls::ask(
-                    ui.ctx(),
-                    Confirm::moderation(
-                        &format!("request-ban:{user}"),
-                        moderation::moderation_ban_title(&request.name),
-                        Some(moderation::moderation_ban_message()),
-                        moderation::moderation_ban(),
-                        Moderation::ban(),
-                    ),
-                );
-            }
-            Some(reply) => {
-                d.queue_status.clear();
-                let http = app.client.http().clone();
-                let pending = Pending::spawn(app.client, async move {
-                    if reply == Reply::Accept {
-                        http.accept_join_request(server, user).await
-                    } else {
-                        http.decline_join_request(server, user).await
-                    }
-                });
-                d.answer = Some((user, reply, pending));
-            }
-            None => {}
-        }
-    }
-}
-
-/// One request: avatar, "Kai · vor 2 Stunden" and the message, then
-/// Annehmen, Ablehnen and Sperren (GEL-121). The one pressed.
-fn request_row(
-    ui: &mut Ui,
-    app: &AppCtx,
-    request: &JoinRequest,
-    now: chrono::DateTime<chrono::Utc>,
-    busy: Option<(Uuid, Reply)>,
-    width: f32,
-) -> Option<Reply> {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let accept_label = texts::join_requests_accept();
-    let decline_label = texts::join_requests_decline();
-    let ban_label = moderation::moderation_ban();
-    let pending = |reply: Reply| busy == Some((request.user_id, reply));
-    let accept = Button::new(accept_label)
-        .small()
-        .primary()
-        .disabled(busy.is_some())
-        .pending(pending(Reply::Accept).then_some(accept_label));
-    let decline = Button::new(decline_label)
-        .small()
-        .disabled(busy.is_some())
-        .pending(pending(Reply::Decline).then_some(decline_label));
-    let ban = Button::new(ban_label)
-        .small()
-        .variant(crate::widgets::ButtonVariant::DangerOutline)
-        .disabled(busy.is_some())
-        .pending(pending(Reply::Ban).then_some(ban_label));
-    let actions_w =
-        accept.natural_width(ui) + 8.0 + decline.natural_width(ui) + 8.0 + ban.natural_width(ui);
-    let text_w = (width - 32.0 - 12.0 - 12.0 - actions_w).max(40.0);
-    // A request that came in since the section opened is clamped to it.
-    let at = request.created_at.min(now);
-    let when = crate::screens::chat::time::format_from_now(at, now);
-    let name = Block::single(ui, &request.name, text::UI, c.text);
-    let when = Block::single(ui, &format!(" · {when}"), text::UI.weight(400.0), c.muted);
-    let message = (!request.message.is_empty())
-        .then(|| Block::wrapped(ui, &request.message, text::BODY, c.muted, text_w));
-    let name_h = layout_unit(name.height());
-    let text_h = name_h + message.as_ref().map_or(0.0, |m| 2.0 + m.height());
-    let inner = text_h.max(32.0);
-    let height = (8.0 + inner + 8.0).max(56.0) + 1.0;
-    let left = ui.cursor().min.x;
-    let top = ui.cursor().min.y;
-    let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
-    let mid = top + (height - 1.0) / 2.0;
-    let painter = ui.painter().clone();
-    crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    Avatar::new(Some(request.user_id), &request.name)
-        .image(request.avatar_url.as_deref(), app.images)
-        .paint(
-            ui,
-            Rect::from_min_size(pos2(left, mid - 16.0), vec2(32.0, 32.0)),
-        );
-    let x = left + 32.0 + 12.0;
-    let mut y = mid - text_h / 2.0;
-    let clip = Rect::from_min_size(pos2(x, top), vec2(text_w, height));
-    name.paint(&painter.with_clip_rect(clip), pos2(x, y));
-    when.paint(&painter.with_clip_rect(clip), pos2(x + name.width(), y));
-    y += name_h + 2.0;
-    if let Some(message) = &message {
-        message.paint(&painter, pos2(x, y));
-    }
-    let mut x = left + width - actions_w;
-    let mut place = |button: Button<'_>| {
-        let w = button.natural_width(ui);
-        let at = Rect::from_min_size(pos2(x, mid - 16.0), vec2(w, 32.0));
-        x += w + 8.0;
-        let response = ui.put(at, button.width(w));
-        // `aria-describedby` the person's name.
-        let name = request.name.clone();
-        ui.ctx()
-            .accesskit_node_builder(response.id, |node| node.set_description(name));
-        response.clicked()
-    };
-    let pressed = [
-        (place(accept), Reply::Accept),
-        (place(decline), Reply::Decline),
-        (place(ban), Reply::Ban),
-    ];
-    ui.allocate_rect(rect, Sense::hover());
-    pressed
-        .into_iter()
-        .find_map(|(clicked, reply)| clicked.then_some(reply))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1104,7 +832,9 @@ mod tests {
         assert!(save_button(&harness).accesskit_node().is_disabled());
         click_role(&mut harness, Role::Switch, "Im Verzeichnis zeigen");
         wait_until_idle(&mut harness);
-        click_role(&mut harness, Role::RadioButton, "Offen");
+        // The listing's, before the queue's "Offen".
+        let open = harness.query_all_by_role_and_label(Role::RadioButton, "Offen");
+        open.into_iter().next().expect("Offen").click();
         wait_until_idle(&mut harness);
         // An open server offers Beitreten in the preview.
         harness.get_by_role_and_label(Role::Button, "Beitreten");
@@ -1292,9 +1022,10 @@ mod tests {
     }
 
     /// GEL-219: switched off by the operator, Verzeichnis stays in the
-    /// anchor row for the owner and only says so; nothing is loaded.
+    /// anchor row for the owner and says so in place of the listing; the
+    /// requests that wait can still be answered (GEL-146).
     #[test]
-    fn a_switched_off_directory_only_says_so() {
+    fn a_switched_off_directory_leaves_the_requests() {
         let _config = TempConfig::new("directory-off");
         let stand = Stand {
             directory: Some(false),
@@ -1310,7 +1041,7 @@ mod tests {
         harness.get_by_label("Das Verzeichnis ist auf dieser Instanz ausgeschaltet.");
         assert!(harness.query_by_label("Im Verzeichnis zeigen").is_none());
         assert!(!api.saw(&format!("GET /servers/{HOME}/listing")));
-        assert!(!api.saw(&format!("GET /servers/{HOME}/join-requests")));
+        harness.get_by_role_and_label(Role::Button, "Annehmen");
     }
 
     /// Someone who may moderate members answers the requests but has no
@@ -1379,7 +1110,7 @@ mod tests {
 
     /// Without the right, or while the status is not known (its check
     /// failed), there is no section; switched off, see
-    /// `a_switched_off_directory_only_says_so`.
+    /// `a_switched_off_directory_leaves_the_requests`.
     #[test]
     fn the_section_is_for_the_owner_and_moderators_once_answered() {
         let _config = TempConfig::new("directory-gated");

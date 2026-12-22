@@ -33,6 +33,8 @@ crate::strings! {
     actions_declined = "Nicht angenommen" | "Not accepted";
     actions_open = "Öffnen" | "Open";
     request_title = "Beitritt anfragen" | "Request to join";
+    request_moderators = "Bis zur Entscheidung können die Moderatoren des Servers dein Profil sehen und dir schreiben."
+        | "Until they decide, the server’s moderators can see your profile and message you.";
     request_message = "Nachricht (optional)" | "Message (optional)";
     request_message_hint = "Bis zu 300 Zeichen." | "Up to 300 characters.";
     request_submit = "Anfrage senden" | "Send request";
@@ -179,6 +181,30 @@ pub fn toasts_joined(name: &str) -> String {
     match get() {
         Locale::De => format!("Du bist jetzt Mitglied von {name}."),
         Locale::En => format!("You are now a member of {name}."),
+    }
+}
+
+/// `joinNotice.one`: a new request to join, for who answers it (GEL-146).
+pub fn join_notice_one(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} möchte beitreten"),
+        Locale::En => format!("{name} wants to join"),
+    }
+}
+
+/// `joinNotice.many`.
+pub fn join_notice_many(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} neue Beitrittsanfrage"),
+            format!("{count} neue Beitrittsanfragen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} new request to join"),
+            format!("{count} new requests to join"),
+        ),
     }
 }
 
