@@ -27,6 +27,7 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
 }));
 
 import { AddServerDialog } from "./ServerDialogs.tsx";
+import { useConfirm } from "./confirm.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 
 const CREATED: ServerDetail = {
@@ -66,8 +67,10 @@ beforeEach(() => {
   fixture.createServer.mockResolvedValue(CREATED);
 });
 
-/** The dialog at its create form, with a name and a cropped picture. */
-async function enter() {
+const crop = page.getByRole("dialog", { name: "Bild zuschneiden" });
+
+/** The dialog at its create form with a name, the crop dialog over it. */
+async function pick() {
   await render(
     <QueryClientProvider client={client}>
       <AddServerDialog open onClose={onClose} />
@@ -82,15 +85,28 @@ async function enter() {
     page.getByLabelText("Serverbild auswählen"),
     new File([await canvas.convertToBlob()], "bild.png", { type: "image/png" }),
   );
-  await page
-    .getByRole("dialog", { name: "Bild zuschneiden" })
-    .getByRole("button", { name: "Anwenden" })
-    .click();
+  await expect.element(crop).toBeVisible();
+  return choice;
+}
+
+/** The form with a name and a cropped picture. */
+async function enter() {
+  const choice = await pick();
+  await crop.getByRole("button", { name: "Anwenden" }).click();
   // "Entfernen" is there as long as a picture is.
   const picture = page.getByRole("button", { name: "Entfernen" });
   await expect.element(picture).toBeVisible();
   return { choice, picture };
 }
+
+it("closes only the crop dialog on Escape", async () => {
+  await pick();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(crop).not.toBeInTheDocument();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("Werkstatt");
+  expect(useConfirm.getState().pending).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+});
 
 const create = () =>
   page.getByRole("button", { name: "Erstellen", exact: true }).click();

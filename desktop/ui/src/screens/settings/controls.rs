@@ -1536,6 +1536,11 @@ impl ImageFlow {
         self
     }
 
+    /// Its dialog is open: the crop, or the question about an animation.
+    pub fn shows_dialog(&self) -> bool {
+        matches!(self.step, Step::Animated(_) | Step::Cropping(_))
+    }
+
     /// Applied, and the body is being rendered.
     pub fn preparing(&self) -> bool {
         matches!(self.step, Step::Preparing(_))

@@ -48,9 +48,9 @@ fn new_server(id: &str) -> Value {
     detail
 }
 
-/// The app at Wohnzimmer with "Server erstellen" filled in: a name and a
-/// cropped picture. `icon` answers the picture's upload.
-fn filled(
+/// The app at Wohnzimmer with a name in "Server erstellen" and the crop
+/// dialog open over it. `icon` answers the picture's upload.
+fn cropping(
     config: &TempConfig,
     icon: impl Fn() -> Reply + Send + Sync + 'static,
 ) -> (Harness, FakeApi, Writes) {
@@ -91,10 +91,41 @@ fn filled(
         picture.flow = Some(ImageFlow::open(&ctx, ImageFile::Path(file), target));
     });
     wait_for_label(&mut h, "Bild zuschneiden");
+    (h, api, writes)
+}
+
+/// [`cropping`] with the crop applied.
+fn filled(
+    config: &TempConfig,
+    icon: impl Fn() -> Reply + Send + Sync + 'static,
+) -> (Harness, FakeApi, Writes) {
+    let (mut h, api, writes) = cropping(config, icon);
     click(&mut h, "Anwenden");
     // "Entfernen" is there as long as a picture is.
     wait_for_label(&mut h, "Entfernen");
     (h, api, writes)
+}
+
+/// Esc in the crop dialog closes that one alone; the next one is the
+/// dialog's under it, which asks about the typed name.
+#[test]
+fn esc_in_the_crop_dialog_keeps_the_new_server() {
+    const QUESTION: &str = "Änderungen verwerfen?";
+    let config = TempConfig::new("new-server-crop-esc");
+    let (mut h, _api, writes) = cropping(&config, || Reply::error(403, "forbidden"));
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label(QUESTION).is_none());
+    assert!(h.query_by_label("Bild zuschneiden").is_none());
+    let name = h.get_by_role_and_label(Role::TextInput, "Name");
+    assert_eq!(name.accesskit_node().value().as_deref(), Some("Werkstatt"));
+
+    h.key_press(Key::Escape);
+    wait_for_label(&mut h, QUESTION);
+    click_role(&mut h, Role::Button, "Verwerfen");
+    wait_until_idle(&mut h);
+    assert!(state::with(&h.ctx, |s| s.dialog.is_none()));
+    assert!(writes.lock().is_empty());
 }
 
 /// "Zurück" to the choices and forward again keeps the name and the

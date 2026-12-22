@@ -334,10 +334,9 @@ fn add_server(
         }
     }
     let mut close = false;
-    // Esc in the crop dialog over this one is that one's.
-    let covered = picture.flow.is_some();
     let output = Modal::new("add-server", title)
         .dirty(!name.is_empty() || !code.is_empty() || picture.picked.is_some())
+        .covered(picture.flow.as_ref().is_some_and(ImageFlow::shows_dialog))
         .show(
             &ctx,
             |ui| {
@@ -459,7 +458,7 @@ fn add_server(
             Some(ImageEvent::Failed(message)) => picture.error = Some(message),
         }
     }
-    !(close || (output.close_requested && !covered))
+    !(close || output.close_requested)
 }
 
 /// "Serverbild (optional)": the tile as the rail will show it, the way to
