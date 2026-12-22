@@ -10,6 +10,7 @@ import {
 import { strongInfo } from "../voice/deepFilterNet.ts";
 import { openCallSettings } from "../voice/callBar.ts";
 import { MicrophoneSettings } from "../voice/QuickCallSettings.tsx";
+import { useInstallation } from "../pwa/install.ts";
 import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { useSilentMic } from "../voice/silentMic.ts";
@@ -613,5 +614,61 @@ describe("the call bar in a server that allows less", () => {
     // Pressing push-to-talk does not make it the user's choice.
     await userEvent.click(mode.getByRole("radio", { name: "Push-to-Talk" }));
     expect(useMediaSettings.getState().voiceInput).toBe("activity");
+  });
+});
+
+// GEL-352: a phone's browser shares no screen, and the call bar says so.
+describe("Live gehen where the browser shares no screen", () => {
+  const live = () => page.getByRole("button", { name: /^Live gehen/ });
+  const mute = () => page.getByRole("button", { name: "Stummschalten" });
+  const sheet = () => page.getByRole("dialog", { name: "Live gehen" });
+
+  beforeEach(() => {
+    Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", {
+      value: undefined,
+      configurable: true,
+    });
+    useVoice.setState({
+      ...IDLE_VOICE,
+      status: "joined",
+      serverId: "s",
+      channelId: "c",
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator.mediaDevices, "getDisplayMedia");
+    useInstallation.setState(useInstallation.getInitialState(), true);
+    useVoice.setState({ ...IDLE_VOICE });
+  });
+
+  it("is unavailable on a phone and a press says where it works, whatever the rights", async () => {
+    useInstallation.setState({ mobile: true, secure: true });
+    await render(<Bar />);
+    await expect
+      .element(live())
+      .toHaveAccessibleName("Live gehen, nur am Computer");
+    await expect.element(live()).toHaveAttribute("aria-disabled", "true");
+    live().element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(
+        sheet().getByText(
+          "Live gehen geht nur am Computer: in der Desktop-App oder in einem Browser dort.",
+        ),
+      )
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => sheet().query()).toBeNull();
+    await expect.element(live()).toHaveFocus();
+  });
+
+  it.each([
+    ["a computer", { mobile: false, secure: true }],
+    ["a phone on a page without HTTPS", { mobile: true, secure: false }],
+  ])("is not there on %s", async (_, device) => {
+    useInstallation.setState(device);
+    await render(<Bar />);
+    await expect.element(mute()).toBeVisible();
+    expect(live().query()).toBeNull();
   });
 });
