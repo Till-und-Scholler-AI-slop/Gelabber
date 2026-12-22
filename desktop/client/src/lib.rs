@@ -52,8 +52,8 @@ pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
-    PendingMessage, SendError, SendStatus, Session, SessionEnd, State, StatusRights, StoredSend,
-    Undo, View, VoiceCall, VoiceOccupant, VoiceSelf,
+    PendingMessage, ProfileOf, SendError, SendStatus, Session, SessionEnd, State, StatusRights,
+    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, profile_op,
 };
 pub use voice::Voice;
 

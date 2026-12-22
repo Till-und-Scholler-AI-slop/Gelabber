@@ -144,6 +144,7 @@ import {
   type ParticipantRow,
   type SidebarRow,
 } from "./voiceRows.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
@@ -1207,7 +1208,7 @@ export function ParticipantRowView({
         <Avatar
           id={member.user_id}
           name={member.name}
-          url={member.avatar_url}
+          url={memberPicture(member)}
           className={speaking ? "is-speaking" : ""}
         />
       </AvatarFrame>

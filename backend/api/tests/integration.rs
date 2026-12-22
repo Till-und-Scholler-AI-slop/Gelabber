@@ -79,6 +79,7 @@ mod server_audit;
 mod server_emoji;
 mod server_icons;
 mod server_nicknames;
+mod server_profiles;
 mod server_tags;
 mod servers;
 mod session_lifetime;

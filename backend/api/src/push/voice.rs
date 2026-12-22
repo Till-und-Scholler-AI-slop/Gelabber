@@ -37,7 +37,7 @@ use uuid::Uuid;
 
 use super::{
     APPLE_ENDPOINT, Extras, Held, Kind, MAX_RECIPIENTS, Payload, Push, Recalling, Target,
-    close_shown, keep_receipts, navigate, own_targets, send, settle, shown_name,
+    close_shown, keep_receipts, navigate, own_targets, send, settle, shown_person,
 };
 use crate::{
     auth::user::User,
@@ -215,8 +215,9 @@ async fn deliver(
             .into_iter()
             .map(|entry| entry.u),
     );
-    let name = shown_name(state, Some(server), who, name).await?;
-    let name = name.as_str();
+    // This push shows no picture.
+    let shown = shown_person(state, Some(server), who, name, None).await?;
+    let name = shown.name.as_str();
     // Where a tap leads, and the tag: the voice channel, as the pages' own
     // notice (`conversationPath`).
     let path = format!("/s/{server}/c/{channel}");
@@ -334,17 +335,21 @@ async fn deliver_ring(
     else {
         return Ok(());
     };
-    let name = shown_name(state, Some(server), from.id, &from.name).await?;
-    let name = name.as_str();
+    let shown = shown_person(
+        state,
+        Some(server),
+        from.id,
+        &from.name,
+        from.avatar_url.as_deref(),
+    )
+    .await?;
+    let icon = shown.icon.as_deref();
+    let name = shown.name.as_str();
     // `RING_FRAGMENT` in web/src/messages/notify.ts: the page joins the
     // call, as long as the ring is open.
     let path = format!("/s/{server}/c/{channel}#ring");
     let link = navigate(state, &path);
     let (link, path) = (link.as_str(), path.as_str());
-    let icon = from
-        .avatar_url
-        .as_deref()
-        .filter(|url| crate::avatars::UploadedAvatar::parse(url).is_some());
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let (title, body) = if target.hide_content {

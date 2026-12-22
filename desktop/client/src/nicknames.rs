@@ -3,6 +3,9 @@
 //! devices arrives as the account frame `nn`, which reads the list again.
 //! A v0.27 server has no `/api/me/nicknames` (404): then nobody has one and
 //! the interface offers none (remove in v0.29).
+//!
+//! Also how someone is shown inside a server ([`State::shown`]): by the
+//! nickname (GEL-91) and the picture (GEL-94) they have there.
 
 use std::collections::HashMap;
 
@@ -10,7 +13,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::Member;
+use crate::models::{Author, Member, ServerProfile};
 use crate::store::{Notice, OpState, State};
 use crate::{ApiError, Client, Http, Lenient};
 
@@ -58,7 +61,8 @@ impl State {
     /// `user` as shown in `server`, or outside servers with `None`; `name`
     /// and `avatar_url` are the account's as the caller holds them (a
     /// message's author, a voice seat). In a server whose member list has
-    /// them, as [`Self::shown_member`]; someone who left shows by `name`.
+    /// them, as [`Self::shown_member`]; someone who left shows as the caller
+    /// holds them.
     pub fn shown<'a>(
         &'a self,
         server: Option<Uuid>,
@@ -69,21 +73,26 @@ impl State {
         let member = server
             .and_then(|server| self.server_details.get(&server))
             .and_then(|detail| detail.members.iter().find(|m| m.user_id == user));
-        self.person(
-            user,
-            member.and_then(|m| m.nickname.as_deref()),
-            name,
-            avatar_url,
+        self.person(user, member, name, avatar_url)
+    }
+
+    /// `author` of something in `channel`, as [`Self::shown`] where it is.
+    pub fn shown_author<'a>(&'a self, channel: Uuid, author: &'a Author) -> Shown<'a> {
+        self.shown(
+            self.channel(channel).and_then(|c| c.server_id),
+            author.id,
+            author.shown_name(),
+            author.avatar_url.as_deref(),
         )
     }
 
     /// A member as shown in their server: the viewer's nickname for them
     /// (GEL-313), else their nickname there (GEL-91), else the account's
-    /// name.
+    /// name; their picture there (GEL-94), else the account's.
     pub fn shown_member<'a>(&'a self, member: &'a Member) -> Shown<'a> {
         self.person(
             member.user_id,
-            member.nickname.as_deref(),
+            Some(member),
             &member.name,
             member.avatar_url.as_deref(),
         )
@@ -92,29 +101,57 @@ impl State {
     fn person<'a>(
         &'a self,
         user: Uuid,
-        server_nickname: Option<&'a str>,
+        member: Option<&'a Member>,
         name: &'a str,
         avatar_url: Option<&'a str>,
     ) -> Shown<'a> {
+        let nickname = member.and_then(|m| m.nickname.as_deref());
         Shown {
-            name: self.display_name(user, server_nickname.unwrap_or(name)),
-            avatar_url,
+            name: self.display_name(user, nickname.unwrap_or(name)),
+            avatar_url: member
+                .and_then(|m| m.server_avatar_url.as_deref())
+                .or(avatar_url),
         }
+    }
+
+    fn member_mut(&mut self, server: Uuid, user: Uuid) -> Option<&mut Member> {
+        let detail = self.server_details.get_mut(&server)?;
+        detail.members.iter_mut().find(|m| m.user_id == user)
     }
 
     /// `user`'s nickname in `server` as the server last said it (GEL-91).
     pub fn set_server_nickname(&mut self, server: Uuid, user: Uuid, nickname: Option<String>) {
-        let Some(detail) = self.server_details.get_mut(&server) else {
-            return;
-        };
-        if let Some(member) = detail.members.iter_mut().find(|m| m.user_id == user) {
+        if let Some(member) = self.member_mut(server, user) {
             member.nickname = nickname;
+        }
+    }
+
+    /// `user`'s nickname and picture in `server` (GEL-94), as the server
+    /// last said them.
+    pub(crate) fn set_server_look(
+        &mut self,
+        server: Uuid,
+        user: Uuid,
+        nickname: Option<String>,
+        avatar_url: Option<String>,
+    ) {
+        if let Some(member) = self.member_mut(server, user) {
+            member.nickname = nickname;
+            member.server_avatar_url = avatar_url;
+        }
+    }
+
+    /// `user`'s whole profile in `server` as a write of it answered
+    /// (GEL-94).
+    pub(crate) fn keep_server_profile(&mut self, server: Uuid, user: Uuid, kept: ServerProfile) {
+        self.set_server_look(server, user, kept.nickname.clone(), kept.avatar_url.clone());
+        if let Some(card) = self.profiles.get_mut(&(user, Some(server))) {
+            card.server_profile = Some(kept);
         }
     }
 }
 
-/// Someone as the interface shows them: the name, and the picture through
-/// the same place, so a picture per server (GEL-94) changes no call site.
+/// Someone as the interface shows them: the name and the picture.
 /// Initials without a picture still come from the account's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown<'a> {

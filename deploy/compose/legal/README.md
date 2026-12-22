@@ -23,7 +23,8 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   in this language.
 - **Reports:** a report of a message or a person keeps a copy of the
   reported message (author, text, file names, server and channel) or of the
-  person's profile card for the operator. The copy stays after the message
+  person's profile card, with their profile in the server they were reported
+  from, for the operator. The copy stays after the message
   is edited or deleted or the account is deleted. Your privacy text should
   say so.
 - **Scheduled messages:** a message someone schedules is stored on the
@@ -65,12 +66,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   each from a fixed list. Everyone who sees the name sees them, also
   someone the person blocks. They stay until the person changes them or the
   account is deleted. The data export contains them.
-- **Names in a server:** a person can choose a name of their own for each
-  server they are a member of. Every member of that server sees it there in
-  place of the account name. The server stores it until the person changes
-  or removes it, or their membership ends (leaving, being removed or banned,
-  deleting the account). A moderator can reset it; the server's audit log
-  then keeps the old name for 90 days.
+- **Profiles in a server:** a person can choose a name, a picture, a banner,
+  an "About me" text and pronouns of their own for each server they are a
+  member of. They are visible in that server, in place of the account's.
+  Someone who may not see the person's whole profile sees only the name and
+  the picture. The server stores them until the person changes or removes
+  them, and deletes them when the membership ends (leaving, being removed or
+  banned, deleting the account or the server). A moderator can reset the
+  name; the server's audit log then keeps the old name for 90 days. The data
+  export contains them.
 - **Who may send requests:** a person chooses whether members of shared
   servers may send them message requests and who may send them friend
   requests. The server stores both choices with the account until it is

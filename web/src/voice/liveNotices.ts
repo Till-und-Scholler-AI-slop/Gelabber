@@ -27,6 +27,7 @@ import type { SigEvent, VoiceEntry } from "../ws/protocol.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { liveSentence } from "./roomSummary.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 /** One notice per person and server in this long (GEL-235), a Live in
  * another voice channel of that server too. The server holds its push
@@ -346,7 +347,7 @@ export function createLiveNotices(
         channelLabel: server.name,
         author,
         authorId: start.userId,
-        authorAvatar: member?.avatar_url ?? null,
+        authorAvatar: member ? memberPicture(member) : null,
         mentioned: false,
         preview: text,
         live: { userId: start.userId, voice: voice.name },

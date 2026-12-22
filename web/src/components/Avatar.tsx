@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { animatedAvatarUrl, isUploadedAvatar } from "../auth/avatarUrl.ts";
+import { animatedAvatarUrl, isStoredAvatar } from "../auth/avatarUrl.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
@@ -48,7 +48,7 @@ type Picture =
   | { kind: "initials" };
 
 function sourceOf(url: string): Source {
-  return isUploadedAvatar(url)
+  return isStoredAvatar(url)
     ? { kind: "uploaded", still: url, animated: animatedAvatarUrl(url) }
     : { kind: "link", src: url };
 }

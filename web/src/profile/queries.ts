@@ -17,22 +17,39 @@ import type { PublicProfile } from "../auth/types.ts";
 export const profileKeys = {
   all: (userId: string, generation: number) =>
     ["user", userId, generation, "profile"] as const,
-  detail: (userId: string, generation: number, id: string) =>
-    ["user", userId, generation, "profile", id] as const,
+  /** `id`'s card, as it shows in `server` (GEL-94); without one it matches
+   * the card everywhere. */
+  detail: (userId: string, generation: number, id: string, server?: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "profile",
+      id,
+      ...(server === undefined ? [] : [server]),
+    ] as const,
 };
 
 /** Short: an opened card should show what the person set a moment ago. */
 const STALE_MS = 15_000;
 
-export const getProfile = (id: string, signal?: AbortSignal) =>
-  api<PublicProfile>(`/users/${encodeURIComponent(id)}`, { signal });
+/** With `server`, the card also holds what the person shows there. */
+export const getProfile = (id: string, server?: string, signal?: AbortSignal) =>
+  api<PublicProfile>(
+    `/users/${encodeURIComponent(id)}${server === undefined ? "" : `?server=${encodeURIComponent(server)}`}`,
+    { signal },
+  );
 
-export function useUserProfile(id: string | null, enabled = true) {
+export function useUserProfile(
+  id: string | null,
+  enabled = true,
+  server?: string,
+) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
-    queryKey: profileKeys.detail(userId, generation, id ?? ""),
-    queryFn: ({ signal }) => getProfile(id ?? "", signal),
+    queryKey: profileKeys.detail(userId, generation, id ?? "", server),
+    queryFn: ({ signal }) => getProfile(id ?? "", server, signal),
     enabled: userId.length > 0 && Boolean(id) && enabled,
     staleTime: STALE_MS,
     retry: (count, error) =>

@@ -39,6 +39,7 @@ vi.mock("../profile/queries.ts", () => ({
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
+  useRouter: () => ({}),
 }));
 // Static markup never opens a popover: show the role picker's content.
 vi.mock("./ui/Popover.tsx", () => ({
@@ -179,6 +180,10 @@ const details = (html: string) =>
   );
 
 describe("member profile in a server (GEL-91)", () => {
+  afterEach(() => {
+    fixture.card = undefined;
+  });
+
   const named = (nickname: string | null) => {
     const detail = server([]);
     detail.members = detail.members.map((one) =>
@@ -200,6 +205,54 @@ describe("member profile in a server (GEL-91)", () => {
       "Mira",
       "@mira",
     ]);
+  });
+
+  it("shows what the member set for the server and says so, the rest from the account (GEL-94)", () => {
+    fixture.user = user("max", "Max");
+    const id = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+    const picture = `/api/server-avatars/${id}/${id}/${id}`;
+    const banner = `/api/server-banners/${id}/${id}/${id}`;
+    const detail = named(null);
+    detail.members = detail.members.map((one) =>
+      one.user_id === "mira"
+        ? { ...one, avatar_url: "/konto.webp", server_avatar_url: picture }
+        : one,
+    );
+    fixture.card = {
+      id: "mira",
+      name: "Mira",
+      username: "mira",
+      avatar_url: "/konto.webp",
+      bio: "Über das Konto",
+      pronouns: "sie/ihr",
+      created_at,
+      deactivated: false,
+      can_message: true,
+      can_friend: true,
+      tag: { server_id: "kino", text: "KINO", emoji: null },
+      server_profile: {
+        nickname: null,
+        avatar_url: picture,
+        banner_url: banner,
+        bio: "Heilt im Raid",
+        pronouns: null,
+      },
+    };
+    const html = render("mira", [], detail);
+    expect(html).toContain(`src="${picture}"`);
+    expect(html).toContain(`src="${banner}"`);
+    expect(html).toContain("Heilt im Raid");
+    expect(html).toContain("sie/ihr");
+    expect(html).toContain("Serverprofil");
+    // The tag is the account's everywhere (GEL-98).
+    expect(html).toContain("KINO");
+    expect(html).not.toContain("Über das Konto");
+    expect(html).not.toContain("/konto.webp");
+  });
+
+  it("does not say so while nothing is set", () => {
+    fixture.user = user("max", "Max");
+    expect(render("mira", [], named(null))).not.toContain("Serverprofil");
   });
 
   it("shows one's own nickname on one's own card", () => {

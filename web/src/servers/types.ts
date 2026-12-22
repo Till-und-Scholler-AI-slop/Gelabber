@@ -155,7 +155,24 @@ export type Member = Pick<
   /** The name the member gave themselves in this server (GEL-91); null
    * for none. A v0.28 server leaves it out: none (remove in v0.30). */
   nickname?: string | null;
+  /** The picture the member uploaded for this server (GEL-94); null for
+   * none, which shows `avatar_url`. A v0.28 server leaves it out: none
+   * (remove in v0.30). `memberPicture` reads both. */
+  server_avatar_url?: string | null;
 };
+
+/** What a member shows in one server in place of their account's values
+ * (GEL-91, GEL-94); null for the account's. */
+export type ServerProfile = {
+  nickname: string | null;
+  avatar_url: string | null;
+  banner_url: string | null;
+  bio: string | null;
+  pronouns: string | null;
+};
+
+/** The parts of a server profile that member rows carry. */
+export type ServerLook = Pick<Member, "nickname" | "server_avatar_url">;
 
 /** The twelve colours a role can show (GEL-323). */
 export type PaletteColor =

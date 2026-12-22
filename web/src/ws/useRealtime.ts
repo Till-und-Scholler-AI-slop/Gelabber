@@ -11,6 +11,7 @@ import { scopeGeneration, stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { notify } from "../components/toasts.ts";
+import { filled } from "../api/shapes.ts";
 import { listDms } from "../dms/api.ts";
 import { applyGroupFrame } from "../dms/groupQueries.ts";
 import { dmKeys } from "../dms/queries.ts";
@@ -26,13 +27,18 @@ import {
 import {
   applyChannelDeleted,
   applyMemberJoined,
-  applyMemberNickname,
   applyMemberRemoved,
+  applyServerLook,
   forgetServer,
   markServerBlocked,
   refetchOnAccessChange,
 } from "../servers/queries.ts";
-import type { Member, Server, ServerDetail } from "../servers/types.ts";
+import type {
+  Member,
+  Server,
+  ServerDetail,
+  ServerLook,
+} from "../servers/types.ts";
 import {
   applyProfileChanged,
   applyProfileFrame,
@@ -511,15 +517,15 @@ export function joinedMember(event: ChatEvent): Member | null {
   };
 }
 
-/** A member's change: their profile, and their nickname in the event's
- * server (GEL-91). */
-export type MemberChange = { profile: ProfileChange; nickname: string | null };
+/** A member's change: their profile, and what they show in the event's
+ * server (GEL-91, GEL-94). */
+export type MemberChange = { profile: ProfileChange; look: ServerLook };
 
 /**
  * What a member's change (`t: "e"`, `d: {"k": "m", "profile": …,
- * "nickname": …}`, GEL-278, GEL-91) carries, or `null` for any other event
- * or a profile this client cannot show. It always carries the nickname
- * they have now: without one, they have none.
+ * "nickname": …, "server_avatar_url": …}`, GEL-278, GEL-91, GEL-94) carries,
+ * or `null` for any other event or a profile this client cannot show. It
+ * always carries what they have now: without a value, they have none.
  */
 export function changedMember(event: ChatEvent): MemberChange | null {
   if (event.t !== "e" || event.c || !event.i) return null;
@@ -533,10 +539,13 @@ export function changedMember(event: ChatEvent): MemberChange | null {
     reportMalformed("profile", raw);
     return null;
   }
-  const nickname = "nickname" in d ? d.nickname : null;
+  const { nickname, server_avatar_url } = d as Record<string, unknown>;
   return {
     profile,
-    nickname: typeof nickname === "string" && nickname !== "" ? nickname : null,
+    look: {
+      nickname: filled(nickname) ? nickname : null,
+      server_avatar_url: filled(server_avatar_url) ? server_avatar_url : null,
+    },
   };
 }
 
@@ -620,13 +629,13 @@ export function applyGatewayEvent(
   const member = changedMember(event);
   if (member) {
     applyProfileChanged(client, userId, generation, member.profile);
-    applyMemberNickname(
+    applyServerLook(
       client,
       userId,
       generation,
       event.s,
       member.profile.user_id,
-      member.nickname,
+      member.look,
     );
     return null;
   }

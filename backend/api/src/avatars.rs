@@ -147,7 +147,7 @@ impl ImageKind {
     }
 
     /// Width and height an image of this kind may declare.
-    fn max_size(self) -> (u32, u32) {
+    pub(crate) fn max_size(self) -> (u32, u32) {
         match self {
             Self::Avatar => (AVATAR_MAX_EDGE, AVATAR_MAX_EDGE),
             Self::Banner => (BANNER_MAX_WIDTH, BANNER_MAX_HEIGHT),
@@ -187,6 +187,22 @@ impl ImageKind {
             Self::Avatar => "PNG, JPEG, WebP or GIF",
             Self::Banner => "PNG, JPEG or WebP",
         }
+    }
+
+    /// The type of an upload of a still image of this kind, or why it is
+    /// refused. A small file can declare a huge canvas (decompression bomb);
+    /// only what the header proves to be within the client's size passes.
+    pub(crate) fn checked(self, bytes: &[u8]) -> Result<&'static str, ApiError> {
+        let content_type = sniff(bytes).ok_or_else(|| {
+            ApiError::BadRequest(format!("image must be {}", self.accepted_types()))
+        })?;
+        if !self.fits(bytes) {
+            let (width, height) = self.max_size();
+            return Err(ApiError::BadRequest(format!(
+                "image must be at most {width}x{height} pixels"
+            )));
+        }
+        Ok(content_type)
     }
 
     fn patch(self, url: String) -> ProfilePatch {
@@ -276,16 +292,7 @@ async fn upload(
     user_id: Uuid,
     body: Bytes,
 ) -> Result<Json<User>, ApiError> {
-    let content_type = sniff(&body)
-        .ok_or_else(|| ApiError::BadRequest(format!("image must be {}", kind.accepted_types())))?;
-    // A small file can declare a huge canvas (decompression bomb); only
-    // what the header proves to be within the client's size is stored.
-    if !kind.fits(&body) {
-        let (width, height) = kind.max_size();
-        return Err(ApiError::BadRequest(format!(
-            "image must be at most {width}x{height} pixels"
-        )));
-    }
+    let content_type = kind.checked(&body)?;
     consume_quota(state, user_id, body.len()).await?;
     let file = Uuid::new_v4();
     let objects = vec![(kind.object_key(user_id, file), content_type, body.to_vec())];
@@ -300,7 +307,11 @@ async fn upload(
 
 /// The bytes count against the daily upload quota before anything is
 /// stored, so a denied upload leaves nothing behind.
-async fn consume_quota(state: &AppState, user_id: Uuid, len: usize) -> Result<(), ApiError> {
+pub(crate) async fn consume_quota(
+    state: &AppState,
+    user_id: Uuid,
+    len: usize,
+) -> Result<(), ApiError> {
     limits::consume_upload_quota(state, &mut *state.db.acquire().await?, user_id, len as i64).await
 }
 
@@ -312,6 +323,20 @@ async fn store(
     objects: Vec<(String, &'static str, Vec<u8>)>,
     patch: ProfilePatch,
 ) -> Result<Json<User>, ApiError> {
+    let keys = put_pending(state, objects).await?;
+    match save_profile(state, user_id, &patch, NewImage::Upload(&keys)).await? {
+        Some(updated) => Ok(Json(updated)),
+        None => Err(ApiError::Unauthenticated),
+    }
+}
+
+/// Stores a new upload's objects (key, type, bytes), each with a pending
+/// cleanup, and returns their keys. The transaction that shows them takes
+/// the cleanups back ([`withdraw_pending`]).
+pub(crate) async fn put_pending(
+    state: &AppState,
+    objects: Vec<(String, &'static str, Vec<u8>)>,
+) -> Result<Vec<String>, ApiError> {
     let keys: Vec<String> = objects.iter().map(|(key, _, _)| key.clone()).collect();
     // Durable intent first: if the request dies after a PUT (client abort,
     // crash, failed update), the cleanup worker removes the objects.
@@ -334,9 +359,28 @@ async fn store(
             .await
             .map_err(store_internal)?;
     }
-    match save_profile(state, user_id, &patch, NewImage::Upload(&keys)).await? {
-        Some(updated) => Ok(Json(updated)),
-        None => Err(ApiError::Unauthenticated),
+    Ok(keys)
+}
+
+/// Takes back the pending cleanups of an upload in the transaction that
+/// shows it, or fails when the worker has started on one.
+pub(crate) async fn withdraw_pending(
+    conn: &mut PgConnection,
+    keys: &[String],
+) -> Result<(), ApiError> {
+    // `attempts = 0`: the worker has not started deleting it. The claim
+    // statement in `attachments::cleanup::delete_pending` increments
+    // `attempts` and nothing ever resets it, so a row the worker has claimed
+    // once can never be withdrawn here.
+    let kept = sqlx::query("DELETE FROM storage_cleanup WHERE object_key = ANY($1) AND attempts=0")
+        .bind(keys)
+        .execute(conn)
+        .await?
+        .rows_affected();
+    if kept == keys.len() as u64 {
+        Ok(())
+    } else {
+        Err(ApiError::Internal("image upload expired".into()))
     }
 }
 
@@ -376,20 +420,7 @@ pub async fn save_profile(
     let staged = async {
         let mut tx = state.db.begin().await?;
         if let NewImage::Upload(keys) = new {
-            // `attempts = 0`: the worker has not started deleting it. The
-            // claim statement in `attachments::cleanup::delete_pending`
-            // increments `attempts` and nothing ever resets it, so a row
-            // the worker has claimed once can never be withdrawn here.
-            let kept = sqlx::query(
-                "DELETE FROM storage_cleanup WHERE object_key = ANY($1) AND attempts=0",
-            )
-            .bind(keys)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if kept != keys.len() as u64 {
-                return Err(ApiError::Internal("avatar upload expired".into()));
-            }
+            withdraw_pending(&mut tx, keys).await?;
         }
         if let Some(username) = &patch.username {
             username::change(&mut tx, user_id, username).await?;

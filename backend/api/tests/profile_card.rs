@@ -514,8 +514,8 @@ async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws 
 }
 
 /// A profile change (GEL-278) reaches every server the person is in as one
-/// `{"k": "m", "profile": …, "nickname": …}`, with their nickname in that
-/// server (GEL-91), and every DM peer as `pf`; a stranger hears neither.
+/// `{"k": "m", "profile": …, "nickname": …, "server_avatar_url": …}`, with
+/// their nickname (GEL-91) and picture (GEL-94) in that server, and every DM peer as `pf`; a stranger hears neither.
 #[sqlx::test(migrations = "./migrations")]
 async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
@@ -539,6 +539,15 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (status, shown) = ada
+        .send_bytes(
+            Method::PUT,
+            &format!("/api/servers/{joined}/members/me/avatar"),
+            "image/png",
+            PNG.to_vec(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
     ada.befriend(dan.user_id()).await;
     let res = dan
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": ada_id })))
@@ -564,9 +573,14 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
         "avatar_decoration": "rainbow", "name_font": "bold", "name_color": "teal",
         "tag": null,
     });
-    for (ws, server, nickname) in [
-        (&mut bob_ws, &own, Value::Null),
-        (&mut cara_ws, &joined, json!("Ada bei Cara")),
+    for (ws, server, nickname, avatar) in [
+        (&mut bob_ws, &own, Value::Null, &Value::Null),
+        (
+            &mut cara_ws,
+            &joined,
+            json!("Ada bei Cara"),
+            &shown["avatar_url"],
+        ),
     ] {
         let frame = ws::until(ws, |f| f["op"] == "e" && f.get("c").is_none()).await;
         assert_eq!(frame["t"], "e", "{frame}");
@@ -574,7 +588,7 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
         assert_eq!(frame["i"], ada_id.as_str(), "{frame}");
         assert_eq!(
             frame["d"],
-            json!({ "k": "m", "profile": profile, "nickname": nickname }),
+            json!({ "k": "m", "profile": profile, "nickname": nickname, "server_avatar_url": avatar }),
             "{frame}"
         );
         let sid = server.parse().unwrap();

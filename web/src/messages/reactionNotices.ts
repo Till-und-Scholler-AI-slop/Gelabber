@@ -7,10 +7,10 @@
 // switches, do not disturb, the conversation on screen and the account's
 // choice to hide what notifications say.
 
+import { filled } from "../api/shapes.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import {
-  filled,
   messageNotice,
   useMessageNotices,
   type MessageNotice,

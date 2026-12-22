@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { AVATAR_TARGET } from "../auth/avatarImage.ts";
-import { animatedAvatarUrl, isUploadedAvatar } from "../auth/avatarUrl.ts";
+import { animatedAvatarUrl, isStoredAvatar } from "../auth/avatarUrl.ts";
 import { safeColor } from "../auth/rules.ts";
 import type { ProfileCard as CardFields } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
@@ -26,6 +26,7 @@ import { accentStyle, bannerOf } from "./profileStyle.ts";
 import { ServerTagChip } from "./ServerTagChip.tsx";
 import { StyledName } from "./StyledName.tsx";
 import { notify } from "./toasts.ts";
+import { Badge } from "./ui/Badge.tsx";
 import { CopyIconButton } from "./ui/CopyButton.tsx";
 import "./profileCard.css";
 
@@ -55,6 +56,7 @@ export function ProfileCardView({
   nameStyle: style = nameStyle(person),
   presence,
   badges = [],
+  serverProfile = false,
   preview = false,
   onLeave,
   children,
@@ -71,6 +73,9 @@ export function ProfileCardView({
   nameStyle?: NameStyle;
   /** What `badgesOf` says of them (GEL-106). */
   badges?: readonly ProfileBadge[];
+  /** `person` shows values they set for the server it is open in (GEL-94):
+   * the card says so. */
+  serverProfile?: boolean;
   /** Of a form not saved yet: nothing to copy, and its effect rests. */
   preview?: boolean;
   /** A server tag was clicked (GEL-98): the dialog the card is on closes
@@ -98,7 +103,7 @@ export function ProfileCardView({
   const [enlarged, setEnlarged] = useState(false);
   const reducedMotion = useReducedMotion();
   const opens =
-    !preview && person.avatar_url && isUploadedAvatar(person.avatar_url)
+    !preview && person.avatar_url && isStoredAvatar(person.avatar_url)
       ? person.avatar_url
       : null;
   // Up to 512 pixels, as uploaded: the viewer measures it once loaded.
@@ -188,6 +193,11 @@ export function ProfileCardView({
         />
       ) : null}
       <div className="profile-card__body">
+        {serverProfile ? (
+          <Badge className="profile-card__server">
+            {t("card.serverProfile")}
+          </Badge>
+        ) : null}
         <div className="profile-card__identity">
           <h3>
             <StyledName style={style}>{shownName ?? person.name}</StyledName>

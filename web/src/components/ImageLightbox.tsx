@@ -26,6 +26,7 @@ import { hasTabs, imageActions, type Copied } from "./imageActions.ts";
 import { formatFull, formatWhen } from "./messageTime.ts";
 import { personName } from "./personName.ts";
 import { ERROR_MS, INFO_MS } from "./toasts.ts";
+import { useShownPerson } from "../people/shownPerson.ts";
 
 export type LightboxImage = {
   id: string;
@@ -92,6 +93,7 @@ export function ImageLightbox({
 }) {
   const t = useT(common);
   const tc = useT(chat);
+  const shown = useShownPerson();
   const images = gallery && gallery.length > 0 ? gallery : [image];
   const [index, setIndex] = useState(() =>
     Math.max(
@@ -543,7 +545,7 @@ export function ImageLightbox({
           <Avatar
             id={from.author.id}
             name={personName(from.author)}
-            url={from.author.avatar_url}
+            url={shown(from.author).avatarUrl}
             size="md"
             decorative
           />

@@ -1032,12 +1032,12 @@ async fn a_channel_push_names_its_server_and_carries_the_authors_picture(pool: P
     }
 }
 
-/// GEL-91: a server's push names the author as the server's members see
-/// them, by their nickname there, also in what replaces it after a delete.
-/// A DM keeps the account name, and the private name the recipient gave
+/// GEL-91, GEL-94: a server's push shows the author as the server's members
+/// see them, by their nickname and picture there, the name also in what
+/// replaces it after a delete. A DM keeps the account's, and the private name the recipient gave
 /// the author (GEL-313) never goes into a push.
 #[sqlx::test]
-async fn a_server_push_names_the_author_by_their_nickname_there(pool: PgPool) {
+async fn a_server_push_shows_the_author_as_they_are_there(pool: PgPool) {
     let World {
         mut a,
         mut b,
@@ -1060,6 +1060,18 @@ async fn a_server_push_names_the_author_by_their_nickname_there(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let png = gelabber_api::image_size::fixtures::png(64, 64);
+    let mut pictures = Vec::new();
+    for path in [
+        "/api/me/avatar".to_owned(),
+        format!("/api/servers/{server}/members/me/avatar"),
+    ] {
+        let (status, body) = a
+            .send_bytes(Method::PUT, &path, "image/png", png.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        pictures.push(body["avatar_url"].clone());
+    }
     let r = b
         .send(
             Method::PUT,
@@ -1074,6 +1086,7 @@ async fn a_server_push_names_the_author_by_their_nickname_there(pool: PgPool) {
     let declared = browser.message(&next(&mut hits).await)["notification"].clone();
     assert_eq!(declared["title"], "Adi hat dich erwähnt");
     assert_eq!(declared["data"]["many_body"], "Adi: @Bob schau mal");
+    assert_eq!(declared["data"]["icon"], pictures[1]);
     receipts_are(&pool, id, 1).await;
     let r = a
         .send(Method::DELETE, &format!("/api/messages/{id}"), None)
@@ -1086,6 +1099,7 @@ async fn a_server_push_names_the_author_by_their_nickname_there(pool: PgPool) {
     post(&mut a, &dm, "hallo").await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["title"], "Ada");
+    assert_eq!(payload["icon"], pictures[0]);
 }
 
 #[sqlx::test]

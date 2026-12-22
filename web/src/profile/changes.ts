@@ -84,8 +84,8 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
  * Shows `profile` wherever it is cached: the person's member rows, their
  * messages and replies, the DM with them and their row in the friend list.
  * The same profile comes from every shared server and from `pf`; applying
- * it again changes nothing. Their
- * full card holds more than the frame carries; it is read again, and so is
+ * it again changes nothing. Their full card, in every server it was opened
+ * in, holds more than the frame carries; it is read again, and so is
  * whether a server's blocked words flag their new name (GEL-154).
  */
 export function applyProfileChanged(
@@ -100,7 +100,6 @@ export function applyProfileChanged(
   applyFriendProfile(client, userId, generation, profile);
   void client.invalidateQueries({
     queryKey: profileKeys.detail(userId, generation, profile.user_id),
-    exact: true,
   });
   void client.invalidateQueries({
     queryKey: serverKeys.safety(userId, generation),

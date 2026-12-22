@@ -3,6 +3,7 @@
 
 import type { EntryContext, FeedbackKind } from "../feedback/types.ts";
 import type { NoticeKind } from "../notice/notice.ts";
+import type { ServerProfile } from "../servers/types.ts";
 
 export type RegistrationMode = "open" | "invitation";
 
@@ -275,6 +276,9 @@ export type AccountReportSnapshot = {
   status_text: string | null;
   /** Absent in reports from before v0.29. */
   status_emoji?: string | null;
+  /** What they showed in the server they were reported from (GEL-94),
+   * where that was anything. */
+  server_profile?: ServerProfile & { server: { id: string; name: string } };
 };
 
 export type ReportPage = Page & { reports: Report[] };

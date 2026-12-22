@@ -82,7 +82,11 @@ pub(super) fn show(
         let shown = s
             .find_message(id)
             .map(|m| reactions::displayed(&m.reactions, me, &votes, own.list));
-        let avatar = s.me().and_then(|user| user.avatar_url.clone());
+        let avatar = s.me().and_then(|user| {
+            s.shown(conv.server, user.id, &user.name, user.avatar_url.as_deref())
+                .avatar_url
+                .map(str::to_owned)
+        });
         (shown.unwrap_or_default(), avatar)
     });
     // The emoji shown may lose its last reaction meanwhile.

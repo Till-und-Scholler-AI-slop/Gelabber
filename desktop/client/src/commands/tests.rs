@@ -1504,7 +1504,7 @@ fn rereads_after(changed: GatewayEvent) {
         stream.write_all((head + &body).as_bytes()).unwrap();
     };
 
-    client.load_profile(jonas);
+    client.load_profile(jonas, None);
     let first = next();
     client.on_gateway(changed);
     answer(first, Some("Baut Brücken aus Holz."));
@@ -1516,7 +1516,10 @@ fn rereads_after(changed: GatewayEvent) {
         assert!(Instant::now() < done, "the second answer");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(client.with_state(|s| s.profiles[&jonas].bio.clone()), None);
+    assert_eq!(
+        client.with_state(|s| s.profiles[&(jonas, None)].bio.clone()),
+        None
+    );
 }
 
 /// GEL-111: a status set on another device while this one was offline

@@ -31,6 +31,8 @@ crate::strings! {
 
     profile_own = "Dein Profil" | "Your profile";
     profile_server = "Server" | "Server";
+    /// On the card: it shows values set for this server (GEL-94).
+    card_server_profile = "Serverprofil" | "Server profile";
     profile_membership = "Mitgliedschaft" | "Membership";
     profile_owner = "Inhaber" | "Owner";
     profile_member = "Mitglied" | "Member";

@@ -840,7 +840,7 @@ fn member_row(
     let mid = row.center().y;
     let av = Rect::from_min_size(pos2(row.left() + 4.0, mid - 12.0), vec2(24.0, 24.0));
     Avatar::new(Some(member.user_id), name)
-        .image(member.avatar_url.as_deref(), app.images)
+        .image(member.server_avatar(), app.images)
         .size(AvatarSize::Px(24))
         .paint(ui, av);
     let x = av.right() + 10.0;

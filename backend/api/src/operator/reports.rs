@@ -38,6 +38,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::messages::{self, Author, Message, MessagingChannel};
 use crate::path::Id;
+use crate::servers::member_profile::{self, ServerProfile};
 use crate::servers::membership;
 use crate::state::AppState;
 
@@ -319,10 +320,21 @@ struct AccountSnapshot {
     pronouns: Option<String>,
     status_text: Option<String>,
     status_emoji: Option<String>,
+    /// What the person showed in the server they were reported from
+    /// (GEL-94), if anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_profile: Option<SnapshotServerProfile>,
 }
 
-impl From<PublicProfile> for AccountSnapshot {
-    fn from(profile: PublicProfile) -> Self {
+#[derive(Debug, Serialize)]
+struct SnapshotServerProfile {
+    server: SnapshotServer,
+    #[serde(flatten)]
+    profile: ServerProfile,
+}
+
+impl AccountSnapshot {
+    fn new(profile: PublicProfile, server_profile: Option<SnapshotServerProfile>) -> Self {
         Self {
             id: profile.id,
             name: profile.name,
@@ -331,6 +343,7 @@ impl From<PublicProfile> for AccountSnapshot {
             pronouns: profile.card.pronouns,
             status_text: profile.card.status_text,
             status_emoji: profile.card.status_emoji,
+            server_profile,
         }
     }
 }
@@ -392,6 +405,15 @@ pub(crate) async fn message_snapshot(
     )
 }
 
+/// A report's body with the server the reported person's card was open in.
+#[derive(Debug, Deserialize)]
+struct AccountBody {
+    #[serde(flatten)]
+    report: CreateBody,
+    #[serde(default)]
+    server_id: Option<Uuid>,
+}
+
 /// `POST /api/users/{id}/reports`: like the server route, for someone else
 /// whose profile card the caller may see (`404` otherwise,
 /// [`public_profile`]). The report keeps an [`AccountSnapshot`].
@@ -399,26 +421,55 @@ async fn report_account(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(account_id): Id,
-    Body(body): Body<CreateBody>,
+    Body(body): Body<AccountBody>,
 ) -> Result<(StatusCode, Json<Filed>), ApiError> {
-    let profile = public_profile(&state, user.id, account_id)
+    let seen = public_profile(&state, user.id, account_id)
         .await?
-        .ok_or(ApiError::NotFound)?
-        .profile;
+        .ok_or(ApiError::NotFound)?;
     rate_limit(&state, user.id)?;
     if account_id == user.id {
         return Err(reported_self());
     }
-    let snapshot =
-        serde_json::to_value(AccountSnapshot::from(profile)).expect("a snapshot is plain JSON");
+    let shown = match body.server_id {
+        Some(server) => shown_in(&state, user.id, account_id, server, seen.whole).await?,
+        None => None,
+    };
+    let snapshot = serde_json::to_value(AccountSnapshot::new(seen.profile, shown))
+        .expect("a snapshot is plain JSON");
     submit(
         &state,
         Target::Account(account_id),
         user.id,
-        body,
+        body.report,
         Some(snapshot),
     )
     .await
+}
+
+/// What `reporter` saw of `account` in `server` beyond the account's own
+/// values; `None` when the person set nothing there.
+async fn shown_in(
+    state: &AppState,
+    reporter: Uuid,
+    account: Uuid,
+    server: Uuid,
+    whole: bool,
+) -> Result<Option<SnapshotServerProfile>, ApiError> {
+    let mut conn = state.db.acquire().await?;
+    let profile = member_profile::seen(&mut conn, reporter, account, server, whole)
+        .await?
+        .filter(|profile| *profile != ServerProfile::default());
+    let Some(profile) = profile else {
+        return Ok(None);
+    };
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM servers WHERE id = $1")
+        .bind(server)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(name.map(|name| SnapshotServerProfile {
+        server: SnapshotServer { id: server, name },
+        profile,
+    }))
 }
 
 /// Files the report and answers it: `201` when new, `200` with the

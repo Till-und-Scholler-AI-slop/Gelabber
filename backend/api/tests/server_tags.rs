@@ -440,6 +440,13 @@ async fn open_clients_hear_of_every_change_of_a_worn_tag(pool: PgPool) {
         mark(&pool, column, &film, false).await;
         hears!(worn("Kino"));
     }
+    // A change of what Bob shows in a server (GEL-94) keeps the tag.
+    let own_profile = format!("/api/servers/{home}/members/me");
+    let named = json!({ "nickname": "Bobby" });
+    let res = bob.send(Method::PATCH, &own_profile, Some(named)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let event = ws::until(&mut socket, |f| f["d"]["nickname"] == "Bobby").await;
+    assert_eq!(event["d"]["profile"]["tag"], worn("Kino"));
     let leave = format!("/api/servers/{film}/leave");
     bob.send(Method::POST, &leave, None).await;
     hears!(Value::Null);

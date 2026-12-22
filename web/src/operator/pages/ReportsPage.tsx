@@ -6,7 +6,13 @@
 // (GEL-131), as the message may be edited or gone by now.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Avatar } from "../../components/Avatar.tsx";
 import { CloseIcon } from "../../components/Icons.tsx";
@@ -506,7 +512,62 @@ export function AccountSnapshot({
           </dd>
         </div>
       </dl>
+      {snapshot.server_profile ? (
+        <ServerProfileSnapshot
+          id={snapshot.id}
+          name={snapshot.name}
+          profile={snapshot.server_profile}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** What the person showed in the server they were reported from, by the
+ * fields they had set there (GEL-94). */
+function ServerProfileSnapshot({
+  id,
+  name,
+  profile,
+}: {
+  id: string;
+  name: string;
+  profile: NonNullable<AccountReportSnapshot["server_profile"]>;
+}) {
+  const t = useT(operator);
+  const { nickname, avatar_url, banner_url, bio, pronouns } = profile;
+  const rows: [string, ReactNode][] = [];
+  if (nickname) rows.push([t("reports.serverProfile.nickname"), nickname]);
+  if (avatar_url)
+    rows.push([
+      t("reports.serverProfile.avatar"),
+      <Avatar key="avatar" id={id} name={name} url={avatar_url} size="lg" />,
+    ]);
+  if (banner_url)
+    rows.push([
+      t("reports.serverProfile.banner"),
+      t("reports.serverProfile.set"),
+    ]);
+  if (pronouns) rows.push([t("reports.accountSnapshot.pronouns"), pronouns]);
+  if (bio)
+    rows.push([
+      t("reports.accountSnapshot.bio"),
+      <Details key="bio" text={bio} />,
+    ]);
+  return (
+    <>
+      <p className="operator-snapshot-title">
+        {t("reports.serverProfile.title", { server: profile.server.name })}
+      </p>
+      <dl>
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 

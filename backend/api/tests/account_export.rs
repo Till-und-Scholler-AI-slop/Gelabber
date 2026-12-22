@@ -270,10 +270,22 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}/members/me"),
-            Some(json!({ "nickname": "Ada im Team" })),
+            Some(json!({ "nickname": "Ada im Team", "bio": "Plant", "pronouns": "sie" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // And the picture and banner she shows there (GEL-94).
+    for field in ["avatar", "banner"] {
+        let (status, body) = ada
+            .send_bytes(
+                Method::PUT,
+                &format!("/api/servers/{server_id}/members/me/{field}"),
+                "image/png",
+                PNG.to_vec(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
 
     // The first picture, replaced by the second, is a recent avatar.
     let (uploaded, earlier) = ada
@@ -437,12 +449,16 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     let dm_file = format!("messages/dms/{dm}.json");
     let attachment_path = format!("files/{file_id}/_sub_cat.png");
     let recent_path = format!("profile/recent-avatars/{earlier}.png");
+    let server_pictures =
+        ["avatar", "banner"].map(|field| format!("profile/servers/{server_id}/{field}.png"));
     let names: Vec<&str> = entries.keys().map(String::as_str).collect();
     let mut expected = vec![
         "README.txt",
         "account.json",
         "profile/avatar.png",
         recent_path.as_str(),
+        server_pictures[0].as_str(),
+        server_pictures[1].as_str(),
         server_file.as_str(),
         attachment_path.as_str(),
         dm_file.as_str(),
@@ -497,6 +513,11 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["servers"][0]["owner"], false);
     assert_eq!(account["servers"][0]["name"], "Team");
     assert_eq!(account["servers"][0]["nickname"], "Ada im Team");
+    assert_eq!(account["servers"][0]["bio"], "Plant");
+    assert_eq!(account["servers"][0]["pronouns"], "sie");
+    for picture in &server_pictures {
+        assert_eq!(entries[picture], PNG);
+    }
     assert_eq!(account["friends"][0]["id"], bob.user_id());
     assert_eq!(account["friends"][0]["name"], "Bob");
     assert!(

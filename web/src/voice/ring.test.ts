@@ -10,6 +10,14 @@ const server = {
     { id: "lounge", name: "Lounge", kind: "voice" },
     { id: "bar", name: "Bar", kind: "voice" },
   ],
+  members: [
+    {
+      user_id: "ada",
+      name: "Ada",
+      avatar_url: null,
+      server_avatar_url: "/api/server-avatars/srv/ada/f",
+    },
+  ],
 } as unknown as ServerDetail;
 
 const ada = { id: "ada", name: "Ada", avatar_url: null };
@@ -66,6 +74,10 @@ describe("a ring into a voice channel", () => {
     const { deps, rings } = setup();
     await rings.handle(ring("r1"));
     expect(notices()).toEqual(["Ada → Lounge"]);
+    // By the caller's picture in that server (GEL-94).
+    expect(useRings.getState().rings[0]?.from.avatar_url).toBe(
+      "/api/server-avatars/srv/ada/f",
+    );
     expect(deps.sound).toHaveBeenCalledOnce();
     expect(deps.notify.mock.calls[0]?.[0]).toMatchObject({
       title: "Ada · Runde",

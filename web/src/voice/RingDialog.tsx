@@ -23,6 +23,7 @@ import { voice } from "../i18n/catalogs/voice.ts";
 import { ringCandidates, ringMember } from "../servers/api.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
 import { EMPTY_OCCUPANCY, useVoiceRoster } from "./roster.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 type RingDialogProps = {
   server: ServerDetail;
@@ -128,7 +129,7 @@ function RingPicker({ server, channelId }: RingDialogProps) {
             <Avatar
               id={member.user_id}
               name={member.name}
-              url={member.avatar_url}
+              url={memberPicture(member)}
               decorative
             />
           ),

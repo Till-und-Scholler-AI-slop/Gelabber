@@ -69,6 +69,7 @@ import { dismissSilentMic, useSilentMic } from "../voice/silentMic.ts";
 import { InServer } from "../people/InServer.tsx";
 import { useShownPerson } from "../people/shownPerson.ts";
 import "../voice/room.css";
+import { memberPicture } from "../people/displayName.ts";
 
 /** Active sessions stay controllable independently of the currently open
  * route: one bar at the bottom edge, after the sidebar on wide workspaces
@@ -557,12 +558,13 @@ function CallPeople({
         id === self
           ? showsMuted(voice) || voice.deafened
           : flags.muted || flags.deafened;
-      const account = members.get(id)?.name ?? t("people.someone");
+      const member = members.get(id);
+      const account = member?.name ?? t("people.someone");
       return {
         id,
         name: shownPerson({ id, name: account }).name,
         initials: account,
-        url: members.get(id)?.avatar_url ?? null,
+        url: member ? memberPicture(member) : null,
         speaking: speaking[id] === true && !silenced,
       };
     })

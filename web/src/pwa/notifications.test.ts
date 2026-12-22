@@ -663,6 +663,17 @@ describe("what a message's notification says and shows", () => {
     );
   });
 
+  it("shows the picture the author has in the server (GEL-94)", async () => {
+    pageApi();
+    const { active } = screen();
+    const load = picture({ bytes: new Uint8Array([1]), type: "image/png" });
+    const icon =
+      "/api/server-avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/2b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+    await showMessageNotification({ ...message, icon }, vi.fn());
+    expect(load).toHaveBeenCalledOnce();
+    expect(active.showNotification.mock.calls[0][1].icon).toMatch(/^data:/);
+  });
+
   it("loads nothing but an uploaded picture of this server", async () => {
     pageApi();
     const { active } = screen();
