@@ -15,8 +15,9 @@
 //! 1. its messages, 500 per batch (their attachments go to
 //!    `storage_cleanup` through the `attachment_cleanup` trigger, reactions
 //!    on them and their previews cascade). With `deletion_keep_messages`
-//!    only those nobody else reads (`sender_only`): the rest stays for the
-//!    others, under the tombstone of step 4;
+//!    only those nobody else reads (`sender_only`) and the lines that they
+//!    joined a server (GEL-138), which hold their name: the rest stays for
+//!    the others, under the tombstone of step 4;
 //! 2. its DM channels whose other side is gone or under deletion too, and
 //!    message requests, with both sides' messages; the peer is told the way
 //!    a new DM is announced (`op: "dm"`), so its list reloads without it. A
@@ -507,14 +508,16 @@ async fn delete_due(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
 /// tombstone. `false` when another process holds it or it is purged
 /// already.
 pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
-    // 1. Messages: all of them, or with `keep` those nobody else reads.
+    // 1. Messages: all of them, or with `keep` those nobody else reads and
+    // the lines that they joined.
     loop {
         let Some((mut tx, keep)) = begin(state, user_id).await? else {
             return Ok(false);
         };
         let removed = sqlx::query(
             "DELETE FROM messages WHERE id IN \
-                 (SELECT id FROM messages WHERE author_id = $1 AND (NOT $3 OR sender_only) \
+                 (SELECT id FROM messages WHERE author_id = $1 \
+                    AND (NOT $3 OR sender_only OR system->>'kind' = 'member_joined') \
                   LIMIT $2)",
         )
         .bind(user_id)

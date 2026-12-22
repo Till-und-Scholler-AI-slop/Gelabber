@@ -73,6 +73,9 @@ export type Server = {
   afk_channel_id: string | null;
   /** After how many seconds without input or speech (`AFK_TIMES`). */
   afk_timeout_s: number;
+  /** The text channel where a line says who joined (GEL-138), also for who
+   * cannot see it; null for none. */
+  system_channel_id: string | null;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -341,6 +344,8 @@ export type UpdateServerInput = {
   /** Empty for none. */
   afk_channel_id?: string;
   afk_timeout_s?: number;
+  /** Empty for none. */
+  system_channel_id?: string;
 };
 
 export type CreateInviteInput = {

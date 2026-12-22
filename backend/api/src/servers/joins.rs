@@ -2,6 +2,10 @@
 //! [`insert_member`], so none can leave the source out. Only moderators read
 //! it (`GET /api/servers/{id}/members/joins`): who invited whom stays out of
 //! the server detail and the join event that every member gets.
+//!
+//! The server also says in a text channel of its choice that they joined
+//! (GEL-138): one [`SystemMessage::MemberJoined`] by the new member, who can
+//! neither edit it nor is notified by it, nor is anyone else.
 
 use axum::Router;
 use axum::extract::State;
@@ -13,10 +17,16 @@ use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::error::ApiError;
+use crate::gateway::delivery;
+use crate::messages::{self, system::SystemMessage};
 use crate::path::Id;
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
+
+/// Most lines a server gets within a minute: a raid does not fill the
+/// channel.
+const LINES_PER_MINUTE: i64 = 10;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/servers/{id}/members/joins", get(list_joins))
@@ -57,13 +67,16 @@ impl JoinedVia {
     }
 }
 
-/// Adds `user_id` to the server with how they came in.
+/// Adds `user_id` to the server with how they came in, and the line that
+/// they joined, unless they created it. The caller holds the server's row
+/// exclusively and wakes the delivery after the commit
+/// ([`super::publish_joined`]).
 pub async fn insert_member(
     conn: &mut PgConnection,
     server_id: Uuid,
     user_id: Uuid,
     joined: &JoinedVia,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
     let (code, inviter) = match joined {
         JoinedVia::Invite { code, created_by } => (Some(code.as_str()), Some(*created_by)),
         JoinedVia::Directory | JoinedVia::Request | JoinedVia::Created => (None, None),
@@ -77,9 +90,44 @@ pub async fn insert_member(
     .bind(joined.via())
     .bind(code)
     .bind(inviter)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    if *joined == JoinedVia::Created {
+        return Ok(());
+    }
+    write_line(conn, server_id, user_id).await
+}
+
+/// Says in the server's channel for it that `user_id` joined. Not when a
+/// line about them in this server is less than 24 hours old, nor when the
+/// server got [`LINES_PER_MINUTE`] in the last minute.
+async fn write_line(
+    conn: &mut PgConnection,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let line: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT s.system_channel_id, u.name FROM servers s JOIN users u ON u.id = $2 \
+         WHERE s.id = $1 AND s.system_channel_id IS NOT NULL \
+           AND NOT EXISTS (SELECT 1 FROM messages m JOIN channels c ON c.id = m.channel_id \
+                WHERE c.server_id = s.id AND m.author_id = u.id \
+                  AND m.system->>'kind' = 'member_joined' \
+                  AND m.created_at > now() - interval '24 hours') \
+           AND (SELECT count(*) FROM messages m JOIN channels c ON c.id = m.channel_id \
+                WHERE c.server_id = s.id AND m.system->>'kind' = 'member_joined' \
+                  AND m.created_at > now() - interval '1 minute') < $3",
+    )
+    .bind(server_id)
+    .bind(user_id)
+    .bind(LINES_PER_MINUTE)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((channel_id, name)) = line else {
+        return Ok(());
+    };
+    delivery::lock_channel(&mut *conn, channel_id).await?;
+    let line = SystemMessage::MemberJoined { name };
+    messages::write_line(conn, server_id, channel_id, user_id, &line).await
 }
 
 /// One member's entry in the moderators' list.

@@ -932,6 +932,15 @@ pub struct Server {
     pub afk_channel_id: Option<Uuid>,
     /// After how many seconds without input or speech ([`AFK_TIMES`]).
     pub afk_timeout_s: u32,
+    /// The text channel where a line says who joined (GEL-138), also for
+    /// who cannot see it; `Some(None)` for none. `None` from a v0.29
+    /// server, which writes no such lines (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub system_channel_id: Option<Option<Uuid>>,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -1983,6 +1992,9 @@ pub struct ServerPatch {
     pub afk_channel_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub afk_timeout_s: Option<u32>,
+    /// `Some("")` for none (GEL-138).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_channel_id: Option<String>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -2875,6 +2887,11 @@ impl SystemMessage {
         Some((question, winners.collect()))
     }
 
+    /// The message's author joined the server (GEL-138).
+    pub fn member_joined(&self) -> bool {
+        self.kind == "member_joined"
+    }
+
     /// The lines of a group (GEL-311): renamed, people added, someone
     /// left. `None` for another kind, or one whose `params` do not read.
     pub fn group_line(&self) -> Option<GroupLine> {
@@ -3019,6 +3036,10 @@ pub struct Reply {
     /// The original is a poll, its question the excerpt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_poll: bool,
+    /// The original is the line that its author joined the server
+    /// (GEL-138).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

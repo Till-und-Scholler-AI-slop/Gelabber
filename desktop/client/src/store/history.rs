@@ -76,6 +76,7 @@ impl ChannelMessages {
                     voice_ms: None,
                     has_gif: false,
                     has_poll: false,
+                    joined: false,
                 };
             }
         }

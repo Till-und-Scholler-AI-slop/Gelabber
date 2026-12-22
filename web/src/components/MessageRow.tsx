@@ -873,7 +873,20 @@ function MessageRowContent({
         {...menuHandlers}
       >
         <span className="lr-message-system-icon">
-          {message.system.kind.startsWith("group_") ? (
+          {message.system.kind === "member_joined" ? (
+            <PersonButton
+              person={message.author}
+              known={message.author}
+              picture
+              className="flex"
+            >
+              <Avatar
+                id={message.author.id}
+                name={message.author.name}
+                url={author.avatarUrl}
+              />
+            </PersonButton>
+          ) : message.system.kind.startsWith("group_") ? (
             <UsersIcon size={14} />
           ) : (
             <PollIcon size={14} />
@@ -1377,23 +1390,25 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
         </button>
       </p>
     );
-  const summary = reply.has_poll
-    ? pollLine(reply.excerpt ?? "")
-    : (reply.excerpt &&
-        readableMentions(
-          plainText(reply.excerpt),
-          members,
-          roles,
-          channels,
-          serverEmoji,
-        )) ||
-      (reply.has_gif
-        ? "GIF" // i18n-ok
-        : reply.voice_ms !== undefined
-          ? voiceExcerpt(reply.voice_ms)
-          : reply.has_attachment
-            ? t("row.replyAttachment")
-            : "");
+  const summary = reply.joined
+    ? t("row.replyJoined")
+    : reply.has_poll
+      ? pollLine(reply.excerpt ?? "")
+      : (reply.excerpt &&
+          readableMentions(
+            plainText(reply.excerpt),
+            members,
+            roles,
+            channels,
+            serverEmoji,
+          )) ||
+        (reply.has_gif
+          ? "GIF" // i18n-ok
+          : reply.voice_ms !== undefined
+            ? voiceExcerpt(reply.voice_ms)
+            : reply.has_attachment
+              ? t("row.replyAttachment")
+              : "");
   return (
     <button
       type="button"

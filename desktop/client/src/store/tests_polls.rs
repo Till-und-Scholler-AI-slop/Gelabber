@@ -104,6 +104,7 @@ fn a_reply_quotes_the_question_as_it_is_written() {
         voice_ms: None,
         has_gif: false,
         has_poll: true,
+        joined: false,
     });
     s.apply_message(reply);
     s.apply_event(&event(&poll(2, [1, 0], 1, None)));

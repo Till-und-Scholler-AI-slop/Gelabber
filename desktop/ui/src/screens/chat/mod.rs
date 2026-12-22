@@ -1754,6 +1754,8 @@ mod tests_helpers;
 #[cfg(test)]
 mod tests_images;
 #[cfg(test)]
+mod tests_joins;
+#[cfg(test)]
 mod tests_jumps;
 #[cfg(test)]
 mod tests_links;

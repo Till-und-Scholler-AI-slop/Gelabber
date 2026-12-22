@@ -555,6 +555,7 @@ mod tests {
                 default_notify_level: crate::servers::DefaultLevel::All,
                 afk_channel_id: None,
                 afk_timeout_s: 900,
+                system_channel_id: None,
             },
             user,
         )

@@ -38,6 +38,8 @@ pub const PAD_X: f32 = 20.0;
 /// The voice chat's narrow column: 16, as on the web (design review F12).
 pub const PAD_X_COLUMN: f32 = 16.0;
 const AVATAR: f32 = 36.0;
+/// The one of who joined, before the line that says so (GEL-138).
+const SYSTEM_AVATAR: f32 = 20.0;
 
 /// Text column x: the padding, avatar 36, gap 12.
 pub fn column_x(pad_x: f32) -> f32 {
@@ -507,7 +509,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     };
     let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
     if msg.system.is_some() {
-        let line = system::Line::layout(ui, msg, cx.names, &when, column);
+        let line = system::Line::layout(ui, msg, cx.author_shown(), cx.names, &when, column);
         stack.add(0.0, line.height(), 0.0);
         out.system = Some(line);
     } else if head {
@@ -540,12 +542,16 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .map(|a| cx.reply_author.unwrap_or(a.shown_name()).to_owned())
                     .unwrap_or_default();
                 let excerpt = r.excerpt.as_deref();
-                let question = excerpt.filter(|_| r.has_poll).map(polls::summary);
+                let known = if r.joined {
+                    Some(texts::row_reply_joined().to_owned())
+                } else {
+                    excerpt.filter(|_| r.has_poll).map(polls::summary)
+                };
                 let written = excerpt.filter(|e| !e.is_empty()).map(|e| {
                     let text = super::markdown::plain_text(e);
                     mentions::readable(&text, cx.names, cx.channels)
                 });
-                let summary = question.or(written).unwrap_or_else(|| {
+                let summary = known.or(written).unwrap_or_else(|| {
                     if r.has_gif {
                         "GIF".into()
                     } else if let Some(millis) = r.voice_ms {
@@ -1362,11 +1368,30 @@ pub fn paint(
             pos2(rect.left() + cx.pad_x, top),
             vec2(AVATAR, line.line_height()),
         );
-        icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+        let joined = msg.system.as_ref().is_some_and(|s| s.member_joined());
+        let avatar = Rect::from_center_size(mark.center(), Vec2::splat(SYSTEM_AVATAR));
+        if joined {
+            paint_avatar(
+                ui,
+                cx.images,
+                avatar,
+                Some(msg.author.id),
+                msg.author.shown_name(),
+                cx.author_avatar(),
+                8.0,
+            );
+        } else {
+            icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+        }
         if line.paint(ui, msg, pos2(x, top), id, &mut text)
             && let Some(reply) = &msg.reply
         {
             actions.push(RowAction::JumpTo(reply.id));
+        }
+        if !msg.author.deleted
+            && let Some(name) = line.name_rect(pos2(x, top))
+        {
+            actions.extend(author_links(ui, cx, id, avatar, name));
         }
     }
     if let Some((y, card)) = &layout.poll

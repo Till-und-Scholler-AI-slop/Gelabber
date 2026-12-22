@@ -106,6 +106,8 @@ if (existing.some((s) => s.name === "Wohnzimmer")) {
 // Wohnzimmer: Lena's server, everyone joins.
 const home = await lena.call("POST", "/servers", { name: "Wohnzimmer" });
 const homeDetail = await lena.call("GET", `/servers/${home.id}`);
+// The scenes show the same history on every run: without a line per join.
+await lena.call("PATCH", `/servers/${home.id}`, { system_channel_id: "" });
 const general = homeDetail.channels.find((c) => c.kind === "text");
 const textCat = await lena.call("POST", `/servers/${home.id}/categories`, { name: "Plaudern" });
 // A new server comes with a "Sprachkanäle" category; Sofa and Kino join it
@@ -129,6 +131,7 @@ for (const p of [jonas, mira, tom, ada])
 
 // Spieleabend: Jonas' server, Lena and Tom join.
 const evening = await jonas.call("POST", "/servers", { name: "Spieleabend" });
+await jonas.call("PATCH", `/servers/${evening.id}`, { system_channel_id: "" });
 const eveningInvite = await jonas.call("POST", `/servers/${evening.id}/invites`, {});
 for (const p of [lena, tom])
   await p.call("POST", `/invites/${eveningInvite.code}/join`);

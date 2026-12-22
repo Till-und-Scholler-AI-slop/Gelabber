@@ -1,6 +1,6 @@
 //! The AFK channel (GEL-198): a server moves members who are idle in one of
 //! its voice channels into a voice channel of its choice, where nobody
-//! speaks ([`Membership::talks_in`]).
+//! speaks ([`Membership::talks_in`](super::membership::Membership::talks_in)).
 //!
 //! Idle is a member without input or speech on any of their devices for the
 //! server's time. The clients say so (`op: "p"`, `a`), so a false report can
@@ -11,32 +11,15 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::channel::ChannelKind;
-use super::membership::{self, Membership};
+use super::membership;
 use super::voice_moderation;
 use crate::error::ApiError;
 use crate::gateway::protocol::RemovalReason;
 use crate::state::{AppState, Worker};
 
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(15);
-
-/// Whether `channel_id` can be the AFK channel: a voice channel of the
-/// server that `member` sees.
-pub(super) async fn takes_idle(
-    db: &mut PgConnection,
-    member: &Membership,
-    channel_id: Uuid,
-) -> Result<bool, ApiError> {
-    Ok(
-        voice_moderation::channels(db, member.server.id, &[channel_id])
-            .await?
-            .iter()
-            .any(|channel| channel.kind == ChannelKind::Voice && member.sees(channel)),
-    )
-}
 
 /// Moves whoever is idle in a voice seat of this process. Several processes
 /// and repeated passes move nobody twice ([`crate::gateway::Gateway`]'s

@@ -61,6 +61,7 @@ const server = (id: string, name: string): Server => ({
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id,
   name,
   owner_id: ME,

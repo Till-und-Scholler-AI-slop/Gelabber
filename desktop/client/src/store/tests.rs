@@ -78,6 +78,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         voice_ms: None,
         has_gif: false,
         has_poll: false,
+        joined: false,
     });
     c.upsert(reply);
     let mut edit = message(1, 10, 3);
@@ -1955,6 +1956,7 @@ pub(super) fn workspace() -> State {
         voice_ms: None,
         has_gif: false,
         has_poll: false,
+        joined: false,
     });
     reply.author.id = id(3);
     history.upsert(reply);

@@ -36,6 +36,13 @@ export const serverSettings = defineCatalog(
     "afk.hidden": "Ein Kanal, den du nicht siehst",
     "afk.timeLabel": "Zeit bis AFK",
     "afk.minutes": "{minutes} Minuten",
+    "welcome.label": "Willkommensnachrichten",
+    "welcome.hint":
+      "Tritt jemand bei, steht das als Zeile im gewählten Textkanal. Benachrichtigt wird niemand.",
+    "welcome.noChannel": "Dafür braucht der Server einen Textkanal.",
+    "welcome.channelLabel": "Kanal für Willkommensnachrichten",
+    "welcome.limited":
+      "Dieser Kanal ist auf Rollen beschränkt: Neue Mitglieder sehen die Zeile nicht.",
     "icon.upload": "Bild hochladen",
     "icon.uploading": "Lädt hoch…",
     "icon.removing": "Entfernt…",
@@ -607,6 +614,13 @@ export const serverSettings = defineCatalog(
     "afk.hidden": "A channel you can’t see",
     "afk.timeLabel": "Time until AFK",
     "afk.minutes": "{minutes} minutes",
+    "welcome.label": "Welcome messages",
+    "welcome.hint":
+      "When someone joins, a line in the chosen text channel says so. Nobody is notified.",
+    "welcome.noChannel": "The server needs a text channel for this.",
+    "welcome.channelLabel": "Channel for welcome messages",
+    "welcome.limited":
+      "This channel is limited to roles: new members can’t see the line.",
     "icon.upload": "Upload picture",
     "icon.uploading": "Uploading…",
     "icon.removing": "Removing…",

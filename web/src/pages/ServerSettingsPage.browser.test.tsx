@@ -31,6 +31,7 @@ const SERVER: ServerDetail = {
   default_notify_level: "all",
   afk_channel_id: null,
   afk_timeout_s: 900,
+  system_channel_id: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -722,6 +723,7 @@ it("sets the AFK channel and the time at once (GEL-198)", async () => {
     ],
     afk_channel_id: null,
     afk_timeout_s: 900,
+    system_channel_id: null,
   };
   const sent: unknown[] = [];
   vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
@@ -747,6 +749,51 @@ it("sets the AFK channel and the time at once (GEL-198)", async () => {
   await expect
     .poll(() => sent)
     .toEqual([{ afk_channel_id: "c3" }, { afk_timeout_s: 300 }]);
+});
+
+it("switches the welcome messages on and off and picks their channel (GEL-138)", async () => {
+  const text = (id: string, name: string, limited = false) =>
+    ({ id, name, kind: "text", limited }) as Channel;
+  const server: ServerDetail = {
+    ...SERVER,
+    role: "owner",
+    channels: [
+      text("c1", "team", true),
+      text("c2", "allgemein"),
+      { ...text("c3", "Sofa"), kind: "voice" },
+    ],
+  };
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return new Response("{}", { status: 404 });
+    const body = JSON.parse(String(init.body)) as { system_channel_id: string };
+    sent.push(body.system_channel_id);
+    server.system_channel_id = body.system_channel_id || null;
+    return Response.json(server);
+  });
+  await open(server);
+  const lines = page.getByRole("switch", { name: /^Willkommensnachrichten/ });
+  const channel = page.getByLabelText("Kanal für Willkommensnachrichten");
+  const note = page.getByText("Neue Mitglieder sehen die Zeile nicht", {
+    exact: false,
+  });
+  await expect.element(lines).not.toBeChecked();
+  await expect.element(channel).not.toBeInTheDocument();
+
+  // On with the first channel that new members see.
+  await lines.click();
+  await expect.element(channel).toHaveValue("c2");
+  const names = [...channel.element().querySelectorAll("option")].map(
+    (option) => option.textContent,
+  );
+  expect(names).toEqual(["team", "allgemein"]);
+  await expect.element(note).not.toBeInTheDocument();
+
+  await channel.selectOptions("team");
+  await expect.element(note).toBeVisible();
+  await lines.click();
+  await expect.element(channel).not.toBeInTheDocument();
+  await expect.poll(() => sent).toEqual(["c2", "c1", ""]);
 });
 
 it("uploads a picked server image only once its crop is applied (GEL-328)", async () => {

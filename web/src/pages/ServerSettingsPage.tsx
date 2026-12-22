@@ -59,6 +59,7 @@ import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
+import { Switch } from "../components/ui/Switch.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
@@ -516,6 +517,7 @@ function NameSection({ server }: { server: ServerDetail }) {
       </form>
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
+      <WelcomeSettings server={server} />
     </Section>
   );
 }
@@ -603,6 +605,51 @@ function AfkSettings({ server }: { server: ServerDetail }) {
           ))}
         </Select>
       </FormField>
+    </div>
+  );
+}
+
+/** Whether a line in a text channel says who joined, and which channel
+ * (GEL-138); both apply at once. */
+function WelcomeSettings({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const update = useUpdateServer(server.id);
+  const channelId = useId();
+  const current = server.system_channel_id;
+  const channels = server.channels.filter((c) => c.kind === "text");
+  const chosen = channels.find((c) => c.id === current);
+  // Switched on, it starts with a channel that new members see.
+  const first = channels.find((c) => !c.limited) ?? channels[0];
+  const hint = chosen?.limited ? t("welcome.limited") : undefined;
+  const choose = (id: string) => update.mutate({ system_channel_id: id });
+  return (
+    <div className="settings-form">
+      <Switch
+        label={t("welcome.label")}
+        description={t(first ? "welcome.hint" : "welcome.noChannel")}
+        checked={current !== null}
+        disabled={current === null && !first}
+        onChange={(event) =>
+          choose(event.target.checked && first ? first.id : "")
+        }
+      />
+      {current === null ? null : (
+        <FormField id={channelId} label={t("welcome.channelLabel")} hint={hint}>
+          <Select
+            id={channelId}
+            value={current}
+            aria-describedby={fieldDescription(channelId, { hint })}
+            onChange={(event) => choose(event.target.value)}
+          >
+            {chosen ? null : <option value={current}>{t("afk.hidden")}</option>}
+            {channels.map((channel) => (
+              <option key={channel.id} value={channel.id}>
+                {channel.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      )}
     </div>
   );
 }

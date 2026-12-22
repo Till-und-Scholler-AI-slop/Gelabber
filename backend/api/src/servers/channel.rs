@@ -1231,7 +1231,7 @@ async fn delete_channel(
         .await;
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
     access::publish_channel_deleted(&state, server_id, channel_id).await;
-    if member.is_afk_channel(channel_id) {
+    if member.is_afk_channel(channel_id) || member.server.system_channel_id == Some(channel_id) {
         // The delete cleared the setting (`ON DELETE SET NULL`).
         access::publish_changed(&state, server_id).await;
     }

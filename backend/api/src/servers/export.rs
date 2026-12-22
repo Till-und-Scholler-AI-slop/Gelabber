@@ -33,6 +33,7 @@ struct Settings {
     default_notify_level: DefaultLevel,
     afk_channel_id: Option<Uuid>,
     afk_timeout_s: i32,
+    system_channel_id: Option<Uuid>,
     /// What every member may do ("Alle Mitglieder").
     member_permissions: Permissions,
     mention_limit: Option<u8>,
@@ -136,6 +137,7 @@ pub async fn load(
             default_notify_level: server.default_notify_level,
             afk_channel_id: server.afk_channel_id,
             afk_timeout_s: server.afk_timeout_s,
+            system_channel_id: server.system_channel_id,
             member_permissions: server.member_permissions,
             mention_limit: safety.mention_limit,
             blocked_name_words: safety.blocked_name_words,
