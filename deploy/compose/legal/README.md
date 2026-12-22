@@ -51,6 +51,18 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   time of a reminder if they set one. It stores no copy of the message. The
   entry stays until the person removes it or their account is deleted, also
   when the message itself is deleted.
+- **Recent conversations on the person's device:** the installed web app keeps
+  the last 50 messages of the 20 conversations a person opened last in the
+  browser's storage (IndexedDB) on their own device, so that they show at
+  once and stay readable without a connection. With them it keeps the names
+  of their servers, channels and direct messages and of the people in those
+  messages. It keeps no files or pictures, no message requests and no
+  messages of people they block. The app deletes them when the person signs
+  out, their session or account ends or they lose access to the
+  conversation, and when it next opens after 30 days without use. In a
+  browser tab this is off until the person turns it on; the switch is under
+  Settings › Privacy, and turning it off deletes everything at once. The
+  server stores nothing for this, and the data export does not change.
 - **Nicknames for friends:** a person can store a name of their own for a
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes
