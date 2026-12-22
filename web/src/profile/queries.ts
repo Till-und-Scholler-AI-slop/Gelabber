@@ -90,6 +90,5 @@ export function useRecentAvatars(userId: string) {
   return useQuery({
     queryKey: recentAvatarsKey(userId, scopeGeneration()),
     queryFn: ({ signal }) => getRecentAvatars(signal),
-    retry: false,
   });
 }

@@ -13,7 +13,7 @@ export type ServerTag = {
 };
 
 /** The tag an answer or a frame carries, or `null` for none and for a shape
- * this client cannot show. A v0.28 server sends none (remove in v0.30). */
+ * this client cannot show. */
 export function serverTag(value: unknown): ServerTag | null {
   if (!record(value) || !text(value.server_id) || !text(value.text))
     return null;

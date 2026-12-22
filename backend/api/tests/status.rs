@@ -135,7 +135,7 @@ async fn the_status_is_replaced_as_one_unit(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
 
-    // A v0.29 server always names the end, unset or not.
+    // The answer always names the end, unset or not.
     let me = get(&mut ada, "/api/me").await;
     assert_eq!(me.get("status_until"), Some(&Value::Null), "{me}");
     assert_eq!(me.get("status_emoji"), Some(&Value::Null), "{me}");
@@ -161,7 +161,7 @@ async fn the_status_is_replaced_as_one_unit(pool: PgPool) {
     assert_eq!(res.body["status_emoji"], "❤️", "{}", res.body);
     assert_eq!(res.body["status_text"], "Im Zug", "{}", res.body);
 
-    // A v0.28 client sends only the text: the emoji and the end go.
+    // With only the text sent, the emoji and the end go.
     let res = patch_me(&mut ada, json!({ "status_text": "Nur Text" })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(

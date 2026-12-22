@@ -34,6 +34,8 @@ const member = (user_id: string, name: string) => ({
   name,
   username: user_id,
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: "2026-09-13T00:00:00Z",
   deactivated: false,
   role: "member",
@@ -115,7 +117,12 @@ describe("at the Live badge of the channel list", () => {
           row={{
             kind: "participant",
             key: `p-${userId}`,
-            member: { user_id: userId, name: "Jonas", avatar_url: null },
+            member: {
+              user_id: userId,
+              name: "Jonas",
+              avatar_url: null,
+              server_avatar_url: null,
+            },
             flags: { muted: false, deafened: false, channelId: "sofa" },
             live: true,
           }}

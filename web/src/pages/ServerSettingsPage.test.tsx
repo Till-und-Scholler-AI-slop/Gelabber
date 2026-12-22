@@ -169,6 +169,8 @@ const role = (
   server_id: "s1",
   name,
   color,
+  color2: null,
+  icon: null,
   permissions,
   position,
   hoist: false,
@@ -184,6 +186,8 @@ const member = (
   name,
   username: name.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
@@ -1305,6 +1309,8 @@ describe("server settings Verzeichnis", () => {
     delisted: false,
     delisting: null,
     listed_at: created_at,
+    tag: null,
+    tag_emoji: null,
     ...overrides,
   });
   const kai: JoinRequest = {

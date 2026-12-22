@@ -1896,6 +1896,8 @@ describe("live profile changes (GEL-278)", () => {
     avatar_decoration: null,
     role_ids: ["r1"],
     role: "owner",
+    nickname: null,
+    server_avatar_url: null,
   });
   const message = (id: string, author: string, name: string): Message => ({
     ...rows(1)[0]!,
@@ -2254,7 +2256,7 @@ describe("live profile changes (GEL-278)", () => {
     ).toBe(true);
   });
 
-  it("carries the name's font and colour to DM peers, as none from a v0.28 server (GEL-82)", () => {
+  it("carries the name's font and colour to DM peers, as none when absent or unknown (GEL-82)", () => {
     expect(parseProfileChange(profile())).toMatchObject({
       name_font: null,
       name_color: null,

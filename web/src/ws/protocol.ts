@@ -314,8 +314,8 @@ export type AccountFrame =
   | {
       /** Someone the account shares a DM with changed their profile
        * (GEL-278), or the account itself did on some device: then `u` is
-       * the end of its status, `null` for none (GEL-111; a v0.28 server
-       * sends no `u`, remove in v0.30). Checked where it is applied. */
+       * the end of its status, `null` for none (GEL-111). Checked where it is
+       * applied. */
       op: "pf";
       p: unknown;
       u?: unknown;

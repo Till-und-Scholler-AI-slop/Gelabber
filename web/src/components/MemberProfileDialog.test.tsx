@@ -14,6 +14,15 @@ import type {
   ServerRole,
 } from "../servers/types.ts";
 
+/** What a profile says of someone who shares nothing with the viewer. */
+const NOTHING_SHARED = {
+  friends_since: null,
+  mutual_servers: { items: [], more: 0 },
+  mutual_friends: { items: [], more: 0 },
+  operator: false,
+  server_profile: null,
+} satisfies Partial<PublicProfile>;
+
 const fixture = vi.hoisted(() => ({
   user: null as unknown as User,
   card: undefined as PublicProfile | undefined,
@@ -64,6 +73,8 @@ const role = (
   server_id: "s1",
   name,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions,
   position,
   hoist: false,
@@ -79,6 +90,8 @@ const member = (
   name,
   username: name.toLowerCase(),
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: created_at,
   deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
@@ -220,6 +233,7 @@ describe("member profile in a server (GEL-91)", () => {
         : one,
     );
     fixture.card = {
+      ...NOTHING_SHARED,
       id: "mira",
       name: "Mira",
       username: "mira",
@@ -275,6 +289,7 @@ describe("badges in a server's profile (GEL-106)", () => {
       (match) => match[1],
     );
   const card = (id: string, more: Partial<PublicProfile> = {}) => ({
+    ...NOTHING_SHARED,
     id,
     name: id,
     username: id,
@@ -294,7 +309,7 @@ describe("badges in a server's profile (GEL-106)", () => {
       "Server-Inhaber",
       "5 Jahre dabei",
     ]);
-    // Before the profile is there, and from a v0.28 server (remove in v0.30).
+    // Before the profile is there.
     fixture.card = undefined;
     expect(badges(render("lena"))).toEqual(["Server-Inhaber"]);
     fixture.card = card("mira");
@@ -327,6 +342,7 @@ describe("member profile, roles and account (GEL-88)", () => {
   it("shows the member's roles as chips in position order, and when the account was made", () => {
     fixture.user = user("max", "Max");
     fixture.card = {
+      ...NOTHING_SHARED,
       id: "mira",
       name: "Mira",
       username: "mira",
@@ -350,6 +366,7 @@ describe("member profile, roles and account (GEL-88)", () => {
   it("shows since when they are friends, and what both share (GEL-102)", () => {
     fixture.user = user("max", "Max");
     fixture.card = {
+      ...NOTHING_SHARED,
       id: "mira",
       name: "Mira",
       username: "mira",
@@ -424,6 +441,7 @@ describe("member profile, roles and account (GEL-88)", () => {
     setLocale("en");
     fixture.user = user("max", "Max");
     fixture.card = {
+      ...NOTHING_SHARED,
       id: "mira",
       name: "Mira",
       username: "mira",
@@ -447,6 +465,7 @@ describe("member profile, what their settings allow", () => {
     fixture.card = undefined;
   });
   const mira = (allowed: { can_message: boolean; can_friend: boolean }) => ({
+    ...NOTHING_SHARED,
     id: "mira",
     name: "Mira",
     username: "mira",

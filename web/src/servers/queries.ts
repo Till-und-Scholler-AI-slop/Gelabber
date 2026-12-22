@@ -1788,12 +1788,12 @@ export function applyServerLook(
   generation: number,
   serverId: string,
   memberId: string,
-  look: ServerLook,
+  look: Partial<ServerLook>,
 ): void {
   const differs = (member: Member) =>
     member.user_id === memberId &&
     (Object.keys(look) as (keyof ServerLook)[]).some(
-      (part) => (member[part] ?? null) !== (look[part] ?? null),
+      (part) => member[part] !== look[part],
     );
   patchDetail(client, ownerId, generation, serverId, (detail) =>
     detail.members.some(differs)
@@ -2438,6 +2438,8 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
               server_id: serverId,
               name: input.name.trim(),
               color: input.color,
+              color2: null,
+              icon: null,
               permissions: input.permissions ?? [],
               position:
                 Math.max(-1, ...detail.roles.map((role) => role.position)) + 1,

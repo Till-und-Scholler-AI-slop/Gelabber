@@ -86,6 +86,7 @@ function withParticipants(
       user_id: userId,
       name: translate(shell, "someone"),
       avatar_url: null,
+      server_avatar_url: null,
     };
     const list = byChannel.get(flags.channelId) ?? [];
     list.push({

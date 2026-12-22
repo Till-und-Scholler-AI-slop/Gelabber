@@ -389,7 +389,12 @@ describe("channel row", () => {
 const participant = {
   kind: "participant" as const,
   key: "p-u-bob",
-  member: { user_id: "u-bob", name: "Bob", avatar_url: null },
+  member: {
+    user_id: "u-bob",
+    name: "Bob",
+    avatar_url: null,
+    server_avatar_url: null,
+  },
   flags: { channelId: "voice", muted: true, deafened: false },
   live: false,
 };
@@ -535,6 +540,8 @@ describe("server menu", () => {
       server_id: "s1",
       name: "Spiele",
       color: "blue",
+      color2: null,
+      icon: null,
       permissions: [],
       position: 0,
       hoist: false,

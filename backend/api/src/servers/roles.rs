@@ -15,8 +15,8 @@
 //!
 //! A role may have a second colour, drawn as a gradient with the first, and
 //! an icon, one standard emoji (GEL-82). A body that changes `color` without
-//! naming `color2`, as a v0.28 client sends, drops a second colour that no
-//! longer goes with the new one instead of failing.
+//! naming `color2` drops a second colour that no longer goes with the new
+//! one instead of failing.
 //!
 //! A copy of a role (GEL-323) takes its colours, icon, description, flags,
 //! `hoist`, `mentionable`, `self_assignable` and channel access, not its
@@ -410,7 +410,7 @@ async fn update_role(
     {
         errors.insert("color2", "invalid");
     }
-    // A v0.28 client changes the colour without knowing the gradient.
+    // The colour alone: a gradient it breaks goes instead of failing the edit.
     let color2 = color2.or_else(|| {
         current
             .color2

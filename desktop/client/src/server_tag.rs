@@ -1,9 +1,8 @@
 //! Which server tag the account wears after its name (GEL-98). Saving it,
 //! on any device, and a change of the tag by its server arrive as the
-//! account's own profile frame `pf`, which reads the choice again. A v0.28
-//! server, and one whose directory is off, has no `/api/me/server-tag`
-//! (404): then the choice stays unknown and the interface offers none (for
-//! v0.28, remove in v0.30).
+//! account's own profile frame `pf`, which reads the choice again. A server
+//! whose directory is off answers `/api/me/server-tag` with 404: then the
+//! choice stays unknown and the interface offers none.
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -47,7 +46,7 @@ impl ServerTagChoices {
 pub const SET_SERVER_TAG: &str = "set_server_tag";
 
 impl Http {
-    /// `None` from a server without the choice (404).
+    /// `None` from a server whose directory is off (404).
     pub async fn server_tags(&self) -> Result<Option<ServerTagChoices>, ApiError> {
         match self.get("/me/server-tag").await {
             Ok(choices) => Ok(Some(choices)),

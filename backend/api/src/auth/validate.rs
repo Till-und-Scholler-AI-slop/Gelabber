@@ -834,7 +834,7 @@ mod tests {
                 ..Status::default()
             })
         );
-        // A body with only the text (a v0.28 client) clears emoji and end.
+        // A body with only the text clears emoji and end.
         assert_eq!(
             status_of(Some("Im Zug"), None, None).0,
             Some(Status {

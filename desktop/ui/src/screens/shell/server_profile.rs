@@ -20,7 +20,7 @@ use crate::images::{ImageState, Images};
 use crate::rules::{self, Failure, FormErrors, field_message};
 use crate::screens::auth::{focus_invalid, form_error};
 use crate::screens::settings::bio::{BioField, BioState};
-use crate::screens::settings::card::{PRONOUNS_MAX, bio_max, validate_text};
+use crate::screens::settings::card::{BIO_MAX, PRONOUNS_MAX, validate_text};
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::screens::settings::profile::is_uploaded_banner;
 use crate::screens::settings::settled;
@@ -75,8 +75,7 @@ impl Edit {
     /// when there is nothing to save.
     fn save(&mut self, app: &AppCtx, profile: &ServerProfile) -> bool {
         let patch = changes(&self.typed, profile);
-        let max = bio_max(app.client.http().server_version().as_deref());
-        let refused = refusals(&patch, max);
+        let refused = refusals(&patch);
         if !refused.is_empty() {
             self.errors.set_fields(refused);
             return false;
@@ -250,7 +249,7 @@ fn form(ui: &mut Ui, app: &AppCtx, edit: &mut Edit, me: &User, profile: &ServerP
         id: "bio",
         user: me.id,
         placeholder: me.bio.as_deref(),
-        max: bio_max(app.client.http().server_version().as_deref()),
+        max: BIO_MAX,
         error: edit.errors.field("bio"),
     }
     .show(ui, app.images, &mut edit.bio, &mut bio);
@@ -311,12 +310,12 @@ fn changes(typed: &ServerProfilePatch, saved: &ServerProfile) -> ServerProfilePa
 }
 
 /// Why the server would refuse a text, at its field.
-fn refusals(patch: &ServerProfilePatch, bio_max: usize) -> Vec<(&'static str, String)> {
+fn refusals(patch: &ServerProfilePatch) -> Vec<(&'static str, String)> {
     let text = |value: &Option<String>, max, lines| validate_text(value.as_deref()?, max, lines);
     let nickname = patch.nickname.as_deref().filter(|name| !name.is_empty());
     [
         ("nickname", nickname.and_then(rules::validate_name)),
-        ("bio", text(&patch.bio, bio_max, true)),
+        ("bio", text(&patch.bio, BIO_MAX, true)),
         ("pronouns", text(&patch.pronouns, PRONOUNS_MAX, false)),
     ]
     .into_iter()
@@ -468,14 +467,6 @@ mod tests {
     const ENTRY: &str = "Serverprofil bearbeiten";
     const PICTURE: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
 
-    /// Lena's session on a server of `version`.
-    fn session(version: &str) -> Reply {
-        Reply::json(json!({
-            "user": lena(), "csrf_token": "csrf", "operator": false,
-            "server_version": version
-        }))
-    }
-
     /// The writes the server took: `METHOD …/members/me…` and the body.
     type Writes = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
@@ -495,6 +486,9 @@ mod tests {
                 card["deactivated"] = false.into();
                 card["can_message"] = false.into();
                 card["can_friend"] = false.into();
+                card["operator"] = false.into();
+                card["mutual_servers"] = json!({"items": [], "more": 0});
+                card["mutual_friends"] = json!({"items": [], "more": 0});
                 if query() == format!("server={HOME}") {
                     card["server_profile"] = kept.lock().clone();
                 }
@@ -595,24 +589,6 @@ mod tests {
             let of = |m: &&gelabber_client::Member| m.user_id.to_string() == LENA;
             detail.members.iter().find(of).unwrap().clone()
         })
-    }
-
-    /// A v0.28 server keeps no profile per server, so its menu does not
-    /// offer one; a v0.29 server's does (remove in v0.30).
-    #[test]
-    fn only_a_server_that_keeps_profiles_offers_the_server_profile() {
-        for (version, offered) in [("0.28.0", false), ("0.29.0", true)] {
-            let _config = TempConfig::new("server-profile-version");
-            let api = FakeApi::start(true, move |method, path, _| {
-                if (method, path) == ("GET", "/auth/session") {
-                    return Some(session(version));
-                }
-                workspace(method, path)
-            });
-            let mut h = launcher(&api, &format!("/s/{HOME}"));
-            menu(&mut h);
-            assert_eq!(h.query_by_label(ENTRY).is_some(), offered, "{version}");
-        }
     }
 
     /// GEL-91, GEL-94: the texts save together and only as far as they

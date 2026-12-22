@@ -3046,43 +3046,6 @@ mod tests {
         wait_for(&mut harness, "the second colour gone", |h| violets(h) == 1);
     }
 
-    /// GEL-82: against a v0.28 server the role editor offers neither a
-    /// gradient nor an icon, and a colour goes alone (remove in v0.30).
-    #[test]
-    fn a_v028_server_keeps_the_role_editor_as_it_was() {
-        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
-        use egui::accesskit::Role as A11y;
-        use egui_kittest::kittest::Queryable;
-        let _config = crate::platform::paths::testing::TempConfig::new("roles-look-v028");
-        let log = Log::default();
-        let roles_api = with_roles(log.clone());
-        let api = FakeApi::start(true, move |method, path, body| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(crate::app::testkit::Reply::json(serde_json::json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.28.2"
-                })));
-            }
-            roles_api(method, path, body)
-        });
-        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        harness.set_size(egui::vec2(1280.0, 2400.0));
-        wait_for_label(&mut harness, "Neue Rolle");
-        click_role(&mut harness, A11y::Link, "Rollen");
-        harness.run_steps(4);
-        for label in ["Verlauf", "Rollensymbol", "Symbol wählen"] {
-            assert!(harness.query_by_label(label).is_none(), "{label}");
-        }
-        click_role(&mut harness, A11y::RadioButton, "Grün");
-        let path = format!("/roles/{MODERATION}");
-        wait_for(&mut harness, "the colour sent", |_| {
-            !logged(&log, "PATCH", &path).is_empty()
-        });
-        let sent: serde_json::Value =
-            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
-        assert_eq!(sent, serde_json::json!({"color": "green"}));
-    }
-
     /// "Administrator" shows on every panel but "Alle Mitglieder". Switching it on asks first: cancelled it stays off,
     /// confirmed it saves with the role's own flags, and every other switch
     /// shows on and fixed as included (GEL-319).

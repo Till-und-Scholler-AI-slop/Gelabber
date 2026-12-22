@@ -23,10 +23,9 @@ const NAME_X: f32 = 1.0 + 5.0 + PICTURE + 8.0;
 const NAME_RIGHT: f32 = 11.0 + 1.0;
 
 /// The two lists of someone's profile, friends by the viewer's nicknames.
-#[derive(Default)]
 pub struct Shared {
-    servers: Option<SharedList<MutualServer>>,
-    friends: Option<SharedList<(FriendPerson, String)>>,
+    servers: SharedList<MutualServer>,
+    friends: SharedList<(FriendPerson, String)>,
 }
 
 /// An entry that was pressed.
@@ -44,10 +43,10 @@ impl Shared {
         };
         Self {
             servers: profile.mutual_servers.clone(),
-            friends: profile.mutual_friends.as_ref().map(|list| SharedList {
-                items: list.items.iter().map(named).collect(),
-                more: list.more,
-            }),
+            friends: SharedList {
+                items: profile.mutual_friends.items.iter().map(named).collect(),
+                more: profile.mutual_friends.more,
+            },
         }
     }
 
@@ -78,15 +77,10 @@ impl Shared {
     }
 }
 
-fn section<T>(
-    ui: &mut Ui,
-    title: &str,
-    list: &Option<SharedList<T>>,
-    mut entry: impl FnMut(&mut Ui, &T),
-) {
-    let Some(list) = list.as_ref().filter(|list| !list.items.is_empty()) else {
+fn section<T>(ui: &mut Ui, title: &str, list: &SharedList<T>, mut entry: impl FnMut(&mut Ui, &T)) {
+    if list.items.is_empty() {
         return;
-    };
+    }
     let muted = Theme::of(ui.ctx()).c.muted;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;

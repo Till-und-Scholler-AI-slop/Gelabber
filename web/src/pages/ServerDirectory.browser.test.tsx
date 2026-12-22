@@ -189,13 +189,6 @@ it("needs a topic once the server is listed (GEL-168)", async () => {
     .toEqual([expect.objectContaining({ listed: true, topic: "music" })]);
 });
 
-it("hides the tag on a v0.28 server, which has none", async () => {
-  stored = { ...stored, tag: undefined, tag_emoji: undefined };
-  await show();
-  await expect.element(listed()).toBeVisible();
-  await expect.element(tag()).not.toBeInTheDocument();
-});
-
 it("resets the listing to what is saved, without a question (GEL-134)", async () => {
   await show();
   const about = page.getByRole("textbox", { name: "Beschreibung" });

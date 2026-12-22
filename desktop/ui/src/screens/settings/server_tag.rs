@@ -141,7 +141,7 @@ mod tests {
     }
 
     /// Profil with `kept` as the server's `/me/server-tag` (null: 404, as
-    /// from a v0.28 server); its writes, the first refused, go to `puts`.
+    /// while the directory is off); its writes, the first refused, go to `puts`.
     fn profile(kept: Value, puts: Arc<Mutex<Vec<String>>>) -> (FakeApi, Harness) {
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
             ("GET", "/me/server-tag") if !kept.is_null() => Some(Reply::json(kept.clone())),
@@ -196,8 +196,8 @@ mod tests {
     }
 
     /// A chosen tag that does not show keeps the choice, with the reason;
-    /// without any tag, and on a v0.28 server (remove in v0.30), there is
-    /// nothing to choose.
+    /// without any tag, and while the directory is off, there is nothing
+    /// to choose.
     #[test]
     fn the_choice_shows_only_where_there_is_one() {
         for (kept, shown) in [
