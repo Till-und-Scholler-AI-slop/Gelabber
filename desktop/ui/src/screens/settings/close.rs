@@ -45,7 +45,8 @@ pub(crate) fn target(nav: &Nav, fallback: &str) -> String {
     nav.settings_origin().unwrap_or_else(|| fallback.to_owned())
 }
 
-/// Closes server settings. They have no "discard?" question to ask first.
+/// Closes server settings. Unsaved forms there are asked about first
+/// ([`Nav::set_unsaved`]).
 pub(crate) fn server_settings(ctx: &egui::Context, app: &mut AppCtx, server: Uuid) {
     let to = target(app.nav, &server_fallback(ctx, app, server));
     app.nav.navigate(&to);

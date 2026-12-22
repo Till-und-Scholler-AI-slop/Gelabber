@@ -1,17 +1,19 @@
 //! A server an operator blocked (servers/BlockedServerNotice.tsx, #517):
 //! its page says so and offers the one thing still possible there,
 //! leaving it (members) or deleting it (the owner), through the server
-//! settings' confirmations.
+//! settings' questions.
 
-use egui::{Rect, Ui, pos2};
+use egui::{Id, Rect, Ui, pos2};
 use gelabber_client::{Role, Server};
 use gelabber_i18n::{auth, server_settings as texts};
 
 use crate::app::AppCtx;
 use crate::screens::auth::layout;
 use crate::screens::measure;
+use crate::screens::server_settings::typed_name::{DeleteAnswer, DeleteDialog};
 use crate::screens::settings::controls::{self, Confirm};
 use crate::theme::{Theme, space};
+use crate::widgets::field::mounted;
 use crate::widgets::{Button, ButtonVariant};
 
 /// The list entry of `server` when the list marks it blocked.
@@ -23,18 +25,31 @@ pub fn blocked(app: &AppCtx, server: uuid::Uuid) -> Option<Server> {
 /// The notice in the page column: `.lr-auth-card mx-auto my-10 w-full
 /// max-w-sm` with the server's name, the reason and the action.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, page: Rect, server: &Server) {
-    let key = format!("blocked-drop:{}", server.id);
+    let ctx = ui.ctx().clone();
+    let key = format!("blocked-leave:{}", server.id);
+    let deleting = Id::unique(("gelabber-blocked-delete", server.id));
     let owner = server.role == Role::Owner;
-    if let Some(true) = controls::answer(ui.ctx(), &key) {
+    if mounted(&ctx, deleting.with("mounted")) {
+        ctx.data_mut(|d| d.remove::<DeleteDialog>(deleting));
+    }
+    let mut dialog = ctx.data(|d| d.get_temp::<DeleteDialog>(deleting));
+    let deletion = dialog
+        .as_mut()
+        .map(|dialog| dialog.show(&ctx, server.id, &server.name, None));
+    let leave = controls::answer(&ctx, &key) == Some(true);
+    if leave || deletion == Some(DeleteAnswer::Confirmed) {
         // Optimistic, as in the settings: the server is already off the rail.
-        super::leave_server(ui.ctx(), app.client, server.id);
-        if owner {
-            app.client.delete_server(server.id);
-        } else {
+        super::leave_server(&ctx, app.client, server.id);
+        if leave {
             app.client.leave_server(server.id);
+        } else {
+            app.client.delete_server(server.id);
         }
         app.nav.replace("/");
         return;
+    }
+    if deletion == Some(DeleteAnswer::Cancelled) {
+        dialog = None;
     }
     let width = page.width().min(384.0);
     let min = pos2(page.center().x - width / 2.0, page.top() + space::S10);
@@ -60,22 +75,26 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, page: Rect, server: &Server) {
             )
             .clicked()
         {
-            let confirm = if owner {
-                Confirm::danger(
-                    &key,
-                    texts::danger_delete_title(&server.name),
-                    Some(texts::danger_delete_message()),
-                    texts::danger_delete(),
-                )
+            if owner {
+                dialog = Some(DeleteDialog::default());
             } else {
-                Confirm::danger(
-                    &key,
-                    texts::danger_leave_title(&server.name),
-                    None,
-                    texts::danger_leave_confirm(),
-                )
-            };
-            controls::ask(ui.ctx(), confirm);
+                controls::ask(
+                    ui.ctx(),
+                    Confirm::danger(
+                        &key,
+                        texts::danger_leave_title(&server.name),
+                        None,
+                        texts::danger_leave_confirm(),
+                    ),
+                );
+            }
+        }
+    });
+    ctx.data_mut(|d| {
+        if let Some(dialog) = dialog {
+            d.insert_temp(deleting, dialog);
+        } else {
+            d.remove::<DeleteDialog>(deleting);
         }
     });
     controls::show_confirm(ui.ctx());
@@ -120,8 +139,8 @@ mod tests {
         })
     }
 
-    /// The server's page is the notice; the owner deletes it after the
-    /// settings' confirmation.
+    /// The server's page is the notice; the owner deletes it once its
+    /// name is typed, as in the settings.
     #[test]
     fn a_blocked_server_opens_to_its_notice() {
         let _config = TempConfig::new("blocked-owner");
@@ -131,6 +150,15 @@ mod tests {
         assert!(harness.query_by_label("Server verlassen").is_none());
         click_role(&mut harness, Role::Button, "Server löschen");
         wait_for_label(&mut harness, "Server „Wohnzimmer“ endgültig löschen?");
+        let name = "Name des Servers zur Bestätigung";
+        wait_for(&mut harness, "the name field's focus", |h| {
+            h.query_by_role_and_label(Role::TextInput, name)
+                .is_some_and(|n| n.is_focused())
+        });
+        harness
+            .get_by_role_and_label(Role::TextInput, name)
+            .type_text("Wohnzimmer");
+        harness.run_steps(2);
         click_last(&mut harness, Role::Button, "Server löschen");
         let delete = format!("DELETE /servers/{HOME}");
         wait_for(&mut harness, "the delete", |_| api.saw(&delete));

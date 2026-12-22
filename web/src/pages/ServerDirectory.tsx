@@ -13,7 +13,6 @@ import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { StandardEmojiButton } from "../components/StandardEmojiButton.tsx";
-import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
@@ -50,6 +49,7 @@ import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatFromNow } from "../i18n/format.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { DiscoverRow } from "./DiscoverPage.tsx";
+import { FormActions } from "./FormActions.tsx";
 import "./serverDirectory.css";
 
 /** The listing form: the owner's alone. */
@@ -120,11 +120,14 @@ function ListingForm({
   const tc = useT(common);
   const ids = useId();
   const formRef = useRef<HTMLFormElement>(null);
-  const [form, setForm] = useState(() => formOf(settings));
-  const { errors, clearField, setFields, fromError } = useFormErrors(formRef);
+  const saved = formOf(settings);
+  // What was edited; `null` follows what the server holds.
+  const [draft, setDraft] = useState<Form | null>(null);
+  const form = draft ?? saved;
+  const { errors, clear, clearField, setFields, fromError } =
+    useFormErrors(formRef);
   const save = useSaveListingSettings(server.id);
   const status = useInlineStatus();
-  const saved = formOf(settings);
   // Only a listed server has a tag (GEL-98). A v0.28 server has none to set
   // (remove in v0.30).
   const offersTag = form.listed && settings.tag !== undefined;
@@ -135,8 +138,6 @@ function ListingForm({
     form.join_mode !== saved.join_mode ||
     (offersTag &&
       (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji));
-  const unchanged = !dirty && !save.isPending && !status.status;
-  const unchangedId = `${ids}-unchanged`;
   const descriptionId = `${ids}-description`;
   const countId = `${ids}-count`;
   const languageId = `${ids}-language`;
@@ -144,7 +145,7 @@ function ListingForm({
   const length = Array.from(form.description.trim()).length;
 
   const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
-    setForm((current) => ({ ...current, [field]: value }));
+    setDraft((current) => ({ ...(current ?? saved), [field]: value }));
     clearField(field);
     if (field === "listed") clearField("description");
   };
@@ -182,7 +183,10 @@ function ListingForm({
           : {}),
       },
       {
-        onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
+        onSuccess: () => {
+          setDraft((current) => (current === draft ? null : current));
+          status.show({ tone: "success", message: tc("saved") });
+        },
         onError: fromError,
       },
     );
@@ -343,22 +347,15 @@ function ListingForm({
         </ul>
       </div>
       <FormError message={errors.form} reference={errors.reference} />
-      <div className="settings-actions">
-        <SubmitButton
-          pending={save.isPending}
-          pendingLabel={t("directory.saving")}
-          disabled={!dirty}
-          aria-describedby={unchanged ? unchangedId : undefined}
-        >
-          {tc("save")}
-        </SubmitButton>
-        {unchanged ? (
-          <span id={unchangedId} className="settings-hint">
-            {t("directory.unchanged")}
-          </span>
-        ) : null}
-        <InlineStatus status={status.status} />
-      </div>
+      <FormActions
+        dirty={dirty}
+        pending={save.isPending}
+        status={status.status}
+        onReset={() => {
+          setDraft(null);
+          clear();
+        }}
+      />
     </form>
   );
 }

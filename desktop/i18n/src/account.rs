@@ -89,10 +89,6 @@ crate::strings! {
     delete_messages_keep = "Meine Nachrichten für andere behalten, ohne meinen Namen"
         | "Keep my messages for others, without my name";
     delete_messages_delete = "Meine Nachrichten auch löschen" | "Delete my messages too";
-    /// GEL-291: deleting an owned server from the deletion dialog, which
-    /// asks for its name first.
-    delete_owned_name = "Name des Servers" | "Server name";
-    delete_owned_name_wrong = "Der Name stimmt nicht." | "That is not the server’s name.";
     delete_confirm_export_hint = "Exportiere deine Daten vorher, wenn du sie behalten willst."
         | "Export your data first if you want to keep it.";
     delete_password = "Passwort" | "Password";
@@ -212,14 +208,6 @@ pub fn delete_confirm_lead_grace(date: &str) -> String {
         Locale::En => format!(
             "Until {date} your account is only deactivated, and everything stays. Sign in before then to restore it. After that your memberships, friends, files and reactions are deleted. Your messages stay without your name or are deleted, as you choose below. In direct messages the other person keeps their own messages."
         ),
-    }
-}
-
-/// GEL-291: the hint under the name field of an owned server's deletion.
-pub fn delete_owned_name_hint(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Gib „{name}“ ein, um das Löschen zu bestätigen."),
-        Locale::En => format!("Type “{name}” to confirm."),
     }
 }
 

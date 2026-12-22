@@ -25,6 +25,8 @@ crate::strings! {
         | "Messages you haven’t sent yet will be lost.";
     logout_loses_edit = "Deine offene Bearbeitung geht verloren."
         | "Your open edit will be lost.";
+    logout_loses_settings = "Deine ungespeicherten Änderungen in den Servereinstellungen gehen verloren."
+        | "Your unsaved changes in the server settings will be lost.";
     logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
     logout_confirm = "Abmelden" | "Sign out";
 

@@ -1,12 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
+  Outlet,
   RouterProvider,
+  type RouterHistory,
 } from "@tanstack/react-router";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -18,6 +22,7 @@ import { directoryKeys } from "../discover/queries.ts";
 import { useKeptSteps } from "../servers/firstSteps.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
+import { useLeaveFromMenu } from "../servers/leave.ts";
 import type {
   Channel,
   Member,
@@ -25,6 +30,9 @@ import type {
   ServerDetail,
   ServerRole,
 } from "../servers/types.ts";
+import { getGateway } from "../ws/client.ts";
+import type { ErrFrame } from "../ws/protocol.ts";
+import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
 
@@ -66,8 +74,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The settings page of `server` at `/s/s1/settings`, as u1 sees it. */
-async function open(server: ServerDetail, directory = false) {
+/** The settings page of `server` at `/s/s1/settings`, as u1 sees it, in
+ * `layout`. */
+async function open(
+  server: ServerDetail,
+  directory = false,
+  history: RouterHistory = createMemoryHistory({
+    initialEntries: ["/s/s1/settings"],
+  }),
+  layout: () => ReactNode = () => <Outlet />,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -81,6 +97,7 @@ async function open(server: ServerDetail, directory = false) {
   const workspace = createRoute({
     getParentRoute: () => root,
     id: "workspace",
+    component: layout,
   });
   const router = createRouter({
     routeTree: root.addChildren([
@@ -95,9 +112,14 @@ async function open(server: ServerDetail, directory = false) {
           path: "/s/$serverId/c/$channelId",
           component: () => <p>Kanal</p>,
         }),
+        createRoute({
+          getParentRoute: () => workspace,
+          path: "/",
+          component: () => <p>Start</p>,
+        }),
       ]),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/s/s1/settings"] }),
+    history,
   });
   await render(
     <QueryClientProvider client={client}>
@@ -832,4 +854,260 @@ it("ticks the owner's first step once the settings were open (GEL-115)", async (
   await expect
     .poll(() => useKeptSteps.getState().byUser.u1?.s1?.openedSettings)
     .toBe(true);
+});
+
+// GEL-134: unsaved forms, and the server's name before it is gone.
+
+const nameField = () =>
+  page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("textbox", { name: "Servername" });
+const question = () =>
+  page.getByRole("alertdialog", { name: "Änderungen verwerfen?" });
+const closeSettings = () =>
+  page.getByRole("button", { name: "Einstellungen schließen" }).click();
+
+it("asks before it leaves with an unsaved name", async () => {
+  stubApi(() => undefined);
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  await nameField().fill("Küche");
+
+  await closeSettings();
+  await question().getByRole("button", { name: "Abbrechen" }).click();
+  await expect.element(question()).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/s/s1/settings");
+  await expect.element(nameField()).toHaveValue("Küche");
+
+  await closeSettings();
+  await question().getByRole("button", { name: "Verwerfen" }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+it("asks once for several unsaved forms", async () => {
+  stubSafety(() => [200, {}]);
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  await expect.element(limitField()).toHaveValue("20");
+  await nameField().fill("Küche");
+  await limitField().fill("30");
+
+  await closeSettings();
+  await question().getByRole("button", { name: "Verwerfen" }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+  await expect.element(question()).not.toBeInTheDocument();
+});
+
+it("has the browser ask before the tab closes on an unsaved name", async () => {
+  stubApi(() => undefined);
+  // A tab of its own, so the test's own page stays where it is.
+  const frame = document.createElement("iframe");
+  const loaded = new Promise((resolve) => (frame.onload = resolve));
+  frame.src = "/inter-license.txt";
+  document.body.append(frame);
+  await loaded;
+  const tab = frame.contentWindow!;
+  tab.history.replaceState(null, "", "/s/s1/settings");
+  const history = createBrowserHistory({ window: tab });
+  const closing = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    tab.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    await open({ ...SERVER, permissions: ["manage_server"] }, false, history);
+    await expect.element(nameField()).toHaveValue("Wohnzimmer");
+    expect(closing()).toBe(false);
+    await nameField().fill("Küche");
+    await expect.poll(closing).toBe(true);
+    await page.getByRole("button", { name: "Zurücksetzen" }).click();
+    await expect.poll(closing).toBe(false);
+  } finally {
+    history.destroy();
+    frame.remove();
+  }
+});
+
+it("resets a form to the saved values, and then leaves without a question", async () => {
+  stubSafety(() => [200, {}]);
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  const reset = page.getByRole("button", { name: "Zurücksetzen" });
+  await expect.element(limitField()).toHaveValue("20");
+  await expect.element(reset).not.toBeInTheDocument();
+
+  await nameField().fill("Küche");
+  await reset.click();
+  await expect.element(nameField()).toHaveValue("Wohnzimmer");
+  await limitField().fill("3");
+  await reset.click();
+  await expect.element(limitField()).toHaveValue("20");
+  await expect.element(reset).not.toBeInTheDocument();
+
+  await closeSettings();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+it("has nothing unsaved once the name is saved", async () => {
+  const manager = { ...SERVER, permissions: ["manage_server" as const] };
+  stubApi(({ method, path, body }) =>
+    method === "PATCH" && path === "/api/servers/s1"
+      ? [200, { ...manager, ...(body as object) }]
+      : undefined,
+  );
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open(manager);
+  await nameField().fill("Küche");
+  await page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("button", { name: "Speichern" })
+    .click();
+  await expect
+    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .not.toBeInTheDocument();
+  await expect.element(nameField()).toHaveValue("Küche");
+
+  await closeSettings();
+  await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+const owned = (): ServerDetail => ({
+  ...moderated([]),
+  role: "owner",
+  owner_id: "u1",
+});
+const confirmName = () =>
+  page.getByRole("textbox", { name: "Name des Servers zur Bestätigung" });
+
+/** Home, without a question about the unsaved name on the way. */
+async function goesHome(router: Awaited<ReturnType<typeof open>>) {
+  await expect.element(page.getByText("Start")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  await expect.element(question()).not.toBeInTheDocument();
+}
+
+/** The page with an unsaved name, and the gateway's word to it. */
+async function openWithGateway() {
+  stubApi(() => undefined);
+  const listeners: ((err: ErrFrame) => void)[] = [];
+  const onErr = vi
+    .spyOn(getGateway(), "onErr")
+    .mockImplementation((listener) => {
+      listeners.push(listener);
+      return () => undefined;
+    });
+  onTestFinished(() => onErr.mockRestore());
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    false,
+    undefined,
+    () => {
+      useRealtimeBridge("s1");
+      return <Outlet />;
+    },
+  );
+  await nameField().fill("Küche");
+  return {
+    router,
+    say: (e: string) => listeners.at(-1)!({ op: "err", e, s: "s1" }),
+  };
+}
+
+it.each(["kicked", "banned", "server_blocked"])(
+  "goes home from an unsaved name when the gateway says %s",
+  async (e) => {
+    const { router, say } = await openWithGateway();
+    say(e);
+    await goesHome(router);
+  },
+);
+
+it("takes an open question along when the user is removed", async () => {
+  const { router, say } = await openWithGateway();
+  await closeSettings();
+  await expect.element(question()).toBeVisible();
+  say("kicked");
+  await goesHome(router);
+});
+
+it("asks only whether to leave the server, from its menu", async () => {
+  stubApi(() => [204, null]);
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    false,
+    undefined,
+    () => {
+      const leave = useLeaveFromMenu();
+      return (
+        <>
+          <button type="button" onClick={() => void leave(SERVER)}>
+            Menü: Server verlassen
+          </button>
+          <Outlet />
+        </>
+      );
+    },
+  );
+  await nameField().fill("Küche");
+
+  await page.getByRole("button", { name: "Menü: Server verlassen" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Server „Wohnzimmer“ verlassen?" })
+    .getByRole("button", { name: "Verlassen" })
+    .click();
+  await goesHome(router);
+});
+
+it("deletes the server only once its exact name is typed", async () => {
+  const writes = stubApi(({ method }) =>
+    method === "DELETE" ? [204, null] : undefined,
+  );
+  const router = await open(owned());
+  // Unsaved edits go with the server: no second question.
+  await nameField().fill("Küche");
+  await page.getByRole("button", { name: "Server löschen" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Server „Wohnzimmer“ endgültig löschen?",
+  });
+  const submit = dialog.getByRole("button", { name: "Server löschen" });
+  await expect.element(submit).toBeDisabled();
+  await confirmName().fill("wohnzimmer");
+  await expect.element(submit).toBeDisabled();
+  await confirmName().fill(" Wohnzimmer ");
+  await submit.click();
+
+  await expect
+    .poll(() => writes.filter((call) => call.method === "DELETE"))
+    .toEqual([expect.objectContaining({ path: "/api/servers/s1" })]);
+  await expect.poll(() => router.state.location.pathname).toBe("/");
+});
+
+it("hands the server to the member searched for, once its name is typed", async () => {
+  const writes = stubApi(({ path }) =>
+    path.endsWith("/transfer") ? [204, null] : undefined,
+  );
+  await open(owned());
+  await page.getByRole("button", { name: "Übergeben…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Server übergeben" });
+  const submit = dialog.getByRole("button", { name: "Übergeben" });
+  // The name alone does not do: nobody is chosen yet.
+  await confirmName().fill("Wohnzimmer");
+  await expect.element(submit).toBeDisabled();
+
+  await dialog
+    .getByRole("combobox", { name: "Neuen Inhaber suchen" })
+    .fill("jon");
+  await expect
+    .element(dialog.getByRole("option", { name: /Tom/ }))
+    .not.toBeInTheDocument();
+  await dialog.getByRole("option", { name: /Jonas/ }).click();
+  await expect.element(dialog.getByText("@jonas")).toBeVisible();
+  await submit.click();
+
+  await expect
+    .poll(() => writes.map(({ path, body }) => ({ path, body })))
+    .toContainEqual({
+      path: "/api/servers/s1/transfer",
+      body: { user_id: "u2" },
+    });
 });

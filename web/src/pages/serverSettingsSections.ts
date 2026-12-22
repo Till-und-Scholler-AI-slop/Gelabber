@@ -60,9 +60,18 @@ export function dangerRows(server: Pick<Server, "role">): DangerRow[] {
   return server.role === "owner" ? ["transfer", "delete"] : ["leave"];
 }
 
-/** Who the server can be handed to: every member but the owner. */
+/** Whether the server can be handed to `member`: not to its owner, nor to a
+ * deactivated account, which the API refuses. */
+export function canReceive(
+  server: Pick<ServerDetail, "owner_id">,
+  member: Pick<Member, "user_id" | "deactivated">,
+): boolean {
+  return member.user_id !== server.owner_id && !member.deactivated;
+}
+
+/** Who the server can be handed to. */
 export function transferCandidates(
   server: Pick<ServerDetail, "owner_id" | "members">,
 ): Member[] {
-  return server.members.filter((member) => member.user_id !== server.owner_id);
+  return server.members.filter((member) => canReceive(server, member));
 }

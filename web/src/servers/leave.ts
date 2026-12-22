@@ -62,7 +62,7 @@ export function useLeaveFromMenu(): (server: {
       },
       goHome: () => {
         forget(userId, server.id);
-        void router.navigate({ to: "/", replace: true });
+        void router.navigate({ to: "/", replace: true, ignoreBlocker: true });
       },
     });
 }

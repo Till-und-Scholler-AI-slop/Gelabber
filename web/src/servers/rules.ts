@@ -18,6 +18,12 @@ export function validateName(raw: string): FieldCode | null {
   return null;
 }
 
+/** Whether `typed` is the server's `name`, which deleting it and handing it
+ * on ask for: as it is, capitals included, but for spaces at both ends. */
+export function namesServer(typed: string, name: string): boolean {
+  return typed.trim() === name.trim();
+}
+
 export const EMOJI_NAME_MAX = 32;
 /** How many emoji of its own a server holds (GEL-349). */
 export const SERVER_EMOJI_MAX = 50;

@@ -5,7 +5,7 @@
 //! The same answer names the members whose name holds a blocked word,
 //! which Mitglieder marks for `manage_server` and `moderate_members`.
 
-use egui::{Ui, pos2};
+use egui::Ui;
 use gelabber_client::{ApiError, ServerSafety, ServerSafetyBody};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
@@ -17,8 +17,8 @@ use crate::screens::settings::controls::{self, Status};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, space};
+use crate::widgets::TextField;
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Button, InlineStatus, TextField};
 
 /// `.settings-form`: max-width 560.
 const FORM_WIDTH: f32 = 560.0;
@@ -134,6 +134,11 @@ impl Safety {
             Some(Ok(safety)) => &safety.flagged_members,
             _ => &[],
         }
+    }
+
+    /// Whether the form holds something unsaved.
+    pub(super) fn unsaved(&self) -> bool {
+        self.form.is_some()
     }
 }
 
@@ -279,34 +284,16 @@ fn form(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
 
     form_error(ui, &s.errors);
     let dirty = form != saved;
-    let mut submit = field.submitted;
-    controls::row(ui, 12.0, 36.0, |ui| {
-        submit |= ui
-            .add(
-                Button::new(common::save())
-                    .primary()
-                    .disabled(!dirty)
-                    .pending(saving.then_some(texts::general_saving())),
-            )
-            .clicked();
-        let status = s.status.current(ui);
-        if !dirty && !saving && status.is_none() {
-            controls::paint(
-                ui,
-                pos2(ui.cursor().min.x, ui.max_rect().center().y - 9.0),
-                texts::general_unchanged(),
-                controls::HINT,
-                c.muted,
-            );
-        }
-        if let Some((m, t)) = status {
-            ui.add(InlineStatus::new(Some(&m), t));
-        }
-    });
+    let pressed = super::form_actions::show(ui, dirty, saving, &mut s.status);
     if edited {
         s.status.clear();
     }
-    if submit && dirty && !saving {
+    if pressed.reset {
+        s.errors = FormErrors::default();
+        s.form = None;
+        return;
+    }
+    if (field.submitted || pressed.save) && dirty && !saving {
         match body(&form) {
             Ok(body) => {
                 s.status.clear();

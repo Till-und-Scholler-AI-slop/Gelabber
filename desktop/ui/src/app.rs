@@ -9,7 +9,7 @@ mod session;
 
 pub use accounts::{AccountChange, change_account, origin};
 
-pub use navigation::{Location, Nav, is_invite_redirect, safe_redirect, with_query};
+pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
 pub use session::{Session, SessionStatus, account_locale};
 
@@ -162,6 +162,10 @@ impl GelabberApp {
 
     pub fn nav(&self) -> &Nav {
         &self.nav
+    }
+
+    pub(crate) fn nav_mut(&mut self) -> &mut Nav {
+        &mut self.nav
     }
 
     /// For the desktop platform (notifications, sign-in, tray).
@@ -727,6 +731,10 @@ impl eframe::App for GelabberApp {
             screens::voice::video::sweep_gpu(render_state);
         }
         self.frame(ui);
+        // After every kind of frame, also one with a notice in place of the
+        // pages: what no page holds must not hold the window.
+        self.nav.settle_unsaved();
+        screens::server_settings::settle_leave_question(ui.ctx(), &self.nav);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

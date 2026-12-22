@@ -25,6 +25,7 @@ crate::strings! {
     general_name_label = "Servername" | "Server name";
     general_saving = "Speichert…" | "Saving…";
     general_unchanged = "Keine Änderungen." | "No changes.";
+    general_reset = "Zurücksetzen" | "Reset";
     /// The server's default notification level (GEL-203); its two choices
     /// are the notification dialog's level names.
     general_notify_label = "Standard-Benachrichtigungen" | "Default notifications";
@@ -313,8 +314,12 @@ crate::strings! {
     transfer_member = "Neuer Inhaber" | "New owner";
     transfer_submit = "Übergeben" | "Transfer";
     transfer_pending = "Wird übergeben…" | "Transferring…";
-    transfer_confirm_message = "Du kannst das nicht selbst rückgängig machen."
-        | "You can’t undo this yourself.";
+    transfer_message = "Du bleibst Mitglied und behältst deine Rollen. Löschen und übergeben kann den Server dann nur noch der neue Inhaber. Du kannst das nicht selbst rückgängig machen."
+        | "You stay a member and keep your roles. Only the new owner can then delete the server or transfer it. You can’t undo this yourself.";
+    transfer_search = "Neuen Inhaber suchen" | "Search for the new owner";
+    transfer_change = "Ändern" | "Change";
+    /// Typed before a server is deleted or handed on (GEL-134).
+    confirm_name_label = "Name des Servers zur Bestätigung" | "Server name to confirm";
 
     // Inaktive Mitglieder entfernen (web serverSettings prune.*, GEL-126).
     prune_open = "Inaktive Mitglieder entfernen…" | "Remove inactive members…";
@@ -368,8 +373,6 @@ crate::strings! {
     directory_tag_invalid = "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen."
         | "Please use 2 to 4 letters or digits, without spaces or special characters.";
     directory_preview = "Vorschau" | "Preview";
-    directory_saving = "Speichert…" | "Saving…";
-    directory_unchanged = "Keine Änderungen." | "No changes.";
     join_requests_title = "Beitrittsanfragen" | "Join requests";
     join_requests_loading = "Lade Anfragen…" | "Loading requests…";
     join_requests_load_failed = "Die Anfragen konnten nicht geladen werden."
@@ -1041,11 +1044,11 @@ pub fn prune_confirm_title(count: u64) -> String {
     }
 }
 
-/// "„{server}“ an {name} übergeben?"
-pub fn transfer_confirm_title(server: &str, name: &str) -> String {
+/// The hint under `confirm_name_label`: the name as it has to be typed.
+pub fn confirm_name_hint(name: &str) -> String {
     match get() {
-        Locale::De => format!("„{server}“ an {name} übergeben?"),
-        Locale::En => format!("Transfer “{server}” to {name}?"),
+        Locale::De => format!("Gib „{name}“ ein, um zu bestätigen."),
+        Locale::En => format!("Type “{name}” to confirm."),
     }
 }
 

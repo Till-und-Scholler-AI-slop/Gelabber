@@ -88,6 +88,7 @@ export const members = defineCatalog(
     "moderation.timeoutLift": "Auszeit aufheben",
     // Clears the name the member gave themselves in the server (GEL-91).
     "moderation.nicknameReset": "Spitznamen zurücksetzen",
+    "moderation.transfer": "Besitz übertragen",
     "moderation.menuLabel": "Aktionen für {name}",
     "moderation.kickTitle": "{name} vom Server entfernen?",
     "moderation.kickMessage":
@@ -197,6 +198,7 @@ export const members = defineCatalog(
     "moderation.timeout": "Timeout …",
     "moderation.timeoutLift": "Lift timeout",
     "moderation.nicknameReset": "Reset nickname",
+    "moderation.transfer": "Transfer ownership",
     "moderation.menuLabel": "Actions for {name}",
     "moderation.kickTitle": "Remove {name} from the server?",
     "moderation.kickMessage": "They can rejoin with a new invite link.",

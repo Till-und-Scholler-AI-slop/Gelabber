@@ -68,6 +68,27 @@ export function visibleMembers(
   return kept;
 }
 
+/** The members whose account name, nickname in the server, username or
+ * nickname from the viewer holds `query`, by name: the choice of a new
+ * owner. A leading "@" asks for the username. */
+export function membersNamed(
+  members: readonly Member[],
+  query: string,
+  nicknames: ReadonlyMap<string, string>,
+): Member[] {
+  const needle = query.trim().toLocaleLowerCase();
+  return members
+    .filter((member) =>
+      [
+        member.name,
+        member.nickname,
+        nicknames.get(member.user_id),
+        `@${member.username}`,
+      ].some((name) => name?.toLocaleLowerCase().includes(needle)),
+    )
+    .sort(byName);
+}
+
 /** The invite codes current members joined with, each once, sorted: the
  * choices of the invite filter. */
 export function inviteCodes(

@@ -113,7 +113,8 @@ pub(super) fn reach(ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail, role: 
             .small()
             .variant(ButtonVariant::Outline),
     );
-    if preview.clicked() {
+    // Starting already shows a member's settings, without the forms.
+    if preview.clicked() && !app.nav.holds_preview(detail.server.id, role) {
         crate::screens::shell::preview::start(ui.ctx(), app, detail.server.id, role);
     }
     ui.add_space(16.0);

@@ -122,6 +122,8 @@ impl GelabberApp {
         }
         self.workspace = None;
         self.ended = None;
+        // The switch asked about them (user_panel.rs `losses`).
+        self.nav.set_unsaved(false);
         match (change, cookie) {
             (AccountChange::Switch(to), Some(_)) => {
                 self.switching = Some(to);
