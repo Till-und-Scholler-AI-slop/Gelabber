@@ -127,7 +127,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         | "member_permissions"
         | "default_notify_level"
         | "afk"
-        | "system_channel" => servers::error_server_not_saved(),
+        | "system_channel"
+        | "welcome_text" => servers::error_server_not_saved(),
         "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
@@ -193,6 +194,7 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
     match kind {
         // Only "Freund hinzufügen" sends a code or a username.
         "friend_send" => &["code", "username"],
+        "welcome_text" => &["welcome_text"],
         _ => &[],
     }
 }

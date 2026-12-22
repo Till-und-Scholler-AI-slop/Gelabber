@@ -20,9 +20,9 @@ crate::strings! {
     section_bans = "Sperren" | "Bans";
     section_danger = "Gefahrenzone" | "Danger zone";
 
-    general_hint = "Bild und Banner gelten sofort, Namen und Beschreibung übernimmst du mit Speichern."
-        | "The picture and banner apply at once; the name and description apply when you save.";
-    /// Of a v0.29 server, which has no banner or description of its own
+    general_hint = "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern."
+        | "The picture and banner apply at once; the name, description and welcome text apply when you save.";
+    /// Of a v0.29 server, which has no banner, description or welcome text of its own
     /// (remove in v0.31).
     general_hint_v029 = "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern."
         | "A new picture applies at once; the name applies when you save.";
@@ -43,6 +43,11 @@ crate::strings! {
     afk_none = "Keiner" | "None";
     afk_hidden = "Ein Kanal, den du nicht siehst" | "A channel you can’t see";
     afk_time_label = "Zeit bis AFK" | "Time until AFK";
+    /// The text on top of the overview (GEL-156).
+    welcome_text_label = "Willkommenstext" | "Welcome text";
+    welcome_text_hint = "Steht für alle Mitglieder oben in der Übersicht. Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten."
+        | "Shown to every member at the top of the overview. Formatting, links, #channels and emoji work as in messages.";
+    welcome_text_preview = "Vorschau" | "Preview";
     /// The lines that say who joined (GEL-138).
     welcome_label = "Willkommensnachrichten" | "Welcome messages";
     welcome_hint = "Tritt jemand bei, steht das als Zeile im gewählten Textkanal. Benachrichtigt wird niemand."
@@ -1152,6 +1157,19 @@ pub fn confirm_name_hint(name: &str) -> String {
         Locale::De => format!("Gib „{name}“ ein, um zu bestätigen."),
         Locale::En => format!("Type “{name}” to confirm."),
     }
+}
+
+/// "Willkommenstext geändert": a change the audit log keeps no values of.
+pub fn audit_changed(label: &str) -> String {
+    match get() {
+        Locale::De => format!("{label} geändert"),
+        Locale::En => format!("{label} changed"),
+    }
+}
+
+/// The welcome text's length (GEL-156), unformatted, as on the profile.
+pub fn welcome_text_count(length: usize, max: usize) -> String {
+    directory_description_count(length, max)
 }
 
 /// `directory.descriptionCount`: "31 / 300 Zeichen"; counts stay

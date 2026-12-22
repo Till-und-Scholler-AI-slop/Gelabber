@@ -1,6 +1,6 @@
 //! The server's front door, `/s/{id}` (pages/CommunityOverview.tsx,
 //! overview.css, GEL-69, GEL-75): the "Übersicht" bar with "Springen zu …",
-//! a greeting, who is in which call with the way in, who is live, what was
+//! a greeting, the server's welcome text (GEL-156), who is in which call with the way in, who is live, what was
 //! missed per text channel and voice channel chat (GEL-512) and what was
 //! shared, under the notices of the user's handled reports (GEL-136). Who
 //! is online stays the member panel's.
@@ -23,6 +23,7 @@ use uuid::Uuid;
 use super::common::{self, line, paint_mid};
 use super::first_steps::FirstSteps;
 use super::state::{self, Missed, SharedFiles};
+use super::welcome;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
@@ -268,6 +269,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
             }
+            y = welcome::show(ui, app, &detail, steps.shown(), (left, y, left_w), GAP);
             y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
                 y = calls_block(ui, app, &theme, server, (left, y + GAP, left_w), &rooms);

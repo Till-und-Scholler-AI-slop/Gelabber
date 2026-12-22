@@ -179,6 +179,29 @@ await lena.call("PUT", `/channels/${g}/read`, {});
 // them, so no other scene shows that server as unread.
 const eveningDetail = await jonas.call("GET", `/servers/${evening.id}`);
 const polls = eveningDetail.channels.find((c) => c.kind === "text").id;
+await jonas.call("PATCH", `/servers/${evening.id}`, {
+  welcome_text: [
+    "# Willkommen beim Spieleabend",
+    `Wir spielen **jeden Freitag ab 20 Uhr**. Was gespielt wird, stimmen wir in <#${polls}> ab.`,
+    "",
+    "## So läuft es",
+    "1. Bis Donnerstag abstimmen",
+    "2. Freitag *pünktlich* in den Sprachkanal kommen",
+    "3. Das Spiel vorher installieren und [die Regeln](https://example.org/regeln) lesen",
+    "",
+    "## Was wir spielen",
+    "- Koop-Spiele zu viert",
+    "- Brettspiele am virtuellen Tisch",
+    "- Quizrunden, wenn jemand Fragen vorbereitet",
+    "",
+    "## Damit es Spaß macht",
+    "- Sag ab, wenn du nicht kannst, sonst warten alle",
+    "- Erklär neuen Leuten die Regeln, bevor es losgeht",
+    "- Stell dein Mikrofon stumm, während du isst",
+    "",
+    "> Neu dabei? Sag einfach Hallo, Mitspieler findest du immer.",
+  ].join("\n"),
+});
 const poll = (client, question, answers, multiple = false) =>
   client.call("POST", `/channels/${polls}/messages`, {
     poll: { question, answers, multiple, duration_hours: 168 },

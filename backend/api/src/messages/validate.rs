@@ -28,11 +28,24 @@ pub enum Cursor {
 /// Trimmed message text. Empty is allowed — a message may be attachment-only
 /// or a GIF — so each handler decides when empty is `required`.
 pub fn content_optional(raw: &str, errors: &mut FieldErrors) -> Option<String> {
+    text("content", raw, errors)
+}
+
+/// Text written like a message in another `field`, by the same rules.
+pub fn text(field: &'static str, raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let value = normalise(raw);
-    if value.is_empty() {
-        return Some(String::new());
-    }
-    check_content(&value, errors)
+    let code = if value.chars().count() > CONTENT_MAX {
+        "too_long"
+    } else if value
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        "invalid"
+    } else {
+        return Some(value);
+    };
+    errors.insert(field, code);
+    None
 }
 
 fn normalise(raw: &str) -> String {
@@ -40,21 +53,6 @@ fn normalise(raw: &str) -> String {
         .replace('\r', "\n")
         .trim()
         .to_owned()
-}
-
-fn check_content(value: &str, errors: &mut FieldErrors) -> Option<String> {
-    if value.chars().count() > CONTENT_MAX {
-        errors.insert("content", "too_long");
-        return None;
-    }
-    if value
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        errors.insert("content", "invalid");
-        return None;
-    }
-    Some(value.to_owned())
 }
 
 pub fn limit(raw: Option<i64>, errors: &mut FieldErrors) -> Option<i64> {

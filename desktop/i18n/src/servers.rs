@@ -165,6 +165,12 @@ crate::strings! {
     first_steps_settings = "Einstellungen öffnen" | "Open the settings";
     first_steps_done = "Erledigt" | "Done";
     first_steps_hide = "Ausblenden" | "Hide";
+    /// The server's welcome text (GEL-156), also as one of the first steps.
+    welcome_text_add = "Willkommenstext hinzufügen" | "Add a welcome text";
+    welcome_text_collapse = "Einklappen" | "Collapse";
+    welcome_text_expand = "Willkommenstext anzeigen" | "Show the welcome text";
+    welcome_text_more = "Mehr anzeigen" | "Show more";
+    welcome_text_less = "Weniger anzeigen" | "Show less";
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
     /// The "@" on a "Verpasst" card.
     overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";

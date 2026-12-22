@@ -90,6 +90,12 @@
       "user": "lena"
     },
     {
+      "name": "server-overview-welcome",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "click": "Mehr anzeigen" }, { "wait": 300 }]
+    },
+    {
       "name": "channel-polls",
       "path": "/s/{evening}",
       "user": "lena",

@@ -56,6 +56,7 @@ const NEW: ServerDetail = {
 const DONE: ServerDetail = {
   ...NEW,
   icon_url: "/api/server-icons/1",
+  welcome: { text: "Hallo", updated_at: created_at },
   channels: [...NEW.channels, channel("spiele", moment(5000))],
   members: [...NEW.members, { user_id: "u2" } as Member],
 };
@@ -90,6 +91,13 @@ it("leads from each step to where it is done", async () => {
     params: { serverId: "s1" },
     hash: "server-settings-allgemein",
   });
+  navigate.mockClear();
+  await step("Willkommenstext hinzufügen").click();
+  expect(navigate).toHaveBeenLastCalledWith({
+    to: "/s/$serverId/settings",
+    params: { serverId: "s1" },
+    hash: "server-settings-allgemein",
+  });
   await step("Einstellungen öffnen").click();
   expect(navigate).toHaveBeenLastCalledWith({
     to: "/s/$serverId/settings",
@@ -114,6 +122,7 @@ it("ticks what is done, and goes once everything is", async () => {
   for (const name of [
     "Leute einladen Erledigt",
     "Serverbild festlegen Erledigt",
+    "Willkommenstext hinzufügen Erledigt",
     "Kanal erstellen Erledigt",
   ])
     await expect.element(step(name)).toBeVisible();

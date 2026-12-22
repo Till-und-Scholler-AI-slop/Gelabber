@@ -233,6 +233,10 @@ const isServerEmoji = (value: unknown) =>
   textOrNull(value.uploader_id) &&
   text(value.created_at);
 
+const isWelcomeOrNull = (value: unknown) =>
+  value === null ||
+  (record(value) && text(value.text) && text(value.updated_at));
+
 export const isServerDetail: Check<ServerDetail> = (
   value,
 ): value is ServerDetail =>
@@ -241,7 +245,8 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
-  listOf((value as Fields).emoji, isServerEmoji);
+  listOf((value as Fields).emoji, isServerEmoji) &&
+  absentOr((value as Fields).welcome, isWelcomeOrNull);
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 

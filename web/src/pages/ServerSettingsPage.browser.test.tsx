@@ -59,6 +59,8 @@ const SERVER: ServerDetail = {
   emoji: [],
 };
 
+const LOUNGE = "0190f6b2-0000-7000-8000-0000000000c1";
+
 beforeEach(() => {
   recordSettingsOrigin("/login", "/login");
   useLastChannel.setState({ byUser: {} });
@@ -838,6 +840,76 @@ it("switches the welcome messages on and off and picks their channel (GEL-138)",
   await expect.poll(() => sent).toEqual(["c2", "c1", ""]);
 });
 
+it("writes the welcome text with a preview, saves and removes it (GEL-156)", async () => {
+  const server: ServerDetail = {
+    ...SERVER,
+    role: "owner",
+    channels: [
+      {
+        id: LOUNGE,
+        name: "lounge",
+        kind: "text",
+        category_id: null,
+      } as Channel,
+    ],
+  };
+  const sent: string[] = [];
+  stubApi(({ method, path, body }) => {
+    if (method !== "PATCH" || path !== "/api/servers/s1") return undefined;
+    const { welcome_text } = body as { welcome_text: string };
+    sent.push(welcome_text);
+    server.welcome = welcome_text
+      ? { text: welcome_text, updated_at: `2026-12-22T10:00:0${sent.length}Z` }
+      : null;
+    return [200, server];
+  });
+  await open(server);
+  const form = page.getByRole("region", { name: "Allgemein" });
+  const field = form.getByRole("combobox", { name: "Willkommenstext" });
+  const save = form.getByRole("button", { name: "Speichern" });
+  await field.fill("**Hallo** @Tom, schau in #lounge");
+  const preview = () => document.querySelector(".welcome-text__preview");
+  await expect
+    .poll(() => preview()?.querySelector("strong")?.textContent)
+    .toBe("Hallo");
+  expect(preview()?.textContent).toContain("@Tom, schau in");
+  await expect.element(form.getByText(/^\d+ \/ 2000 Zeichen$/)).toBeVisible();
+
+  await save.last().click();
+  await expect
+    .poll(() => sent)
+    .toEqual([`**Hallo** @Tom, schau in <#${LOUNGE}>`]);
+  await expect.element(field).toHaveValue("**Hallo** @Tom, schau in #lounge");
+  await expect
+    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .not.toBeInTheDocument();
+
+  await field.fill("");
+  await save.last().click();
+  await expect.poll(() => sent.at(-1)).toBe("");
+  await expect.poll(preview).toBeNull();
+});
+
+it("does not send a welcome text over 2000 characters (GEL-156)", async () => {
+  const sent: unknown[] = [];
+  stubApi(({ method, body }) => {
+    if (method === "PATCH") sent.push(body);
+    return undefined;
+  });
+  await open({ ...SERVER, permissions: ["manage_server"] });
+  const form = page.getByRole("region", { name: "Allgemein" });
+  const field = form.getByRole("combobox", { name: "Willkommenstext" });
+  await field.fill("a".repeat(2001));
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect.element(form.getByText("2001 / 2000 Zeichen")).toBeVisible();
+  await form.getByRole("button", { name: "Speichern" }).last().click();
+  await expect.element(field).toHaveFocus();
+  expect(sent).toEqual([]);
+
+  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect.element(field).toHaveValue("");
+});
+
 it("uploads a picked server image only once its crop is applied (GEL-328)", async () => {
   const writes = stubApi(({ method, path }) =>
     method === "PUT" && path === "/api/servers/s1/icon"
@@ -905,10 +977,12 @@ const descriptionField = () =>
   page
     .getByRole("region", { name: "Allgemein" })
     .getByRole("textbox", { name: "Beschreibung" });
+// The first of two: the other saves the welcome text (GEL-156).
 const saveGeneral = () =>
   page
     .getByRole("region", { name: "Allgemein" })
     .getByRole("button", { name: "Speichern" })
+    .first()
     .click();
 
 it("saves the description alone, in one line (GEL-130)", async () => {
@@ -1095,6 +1169,7 @@ it("has nothing unsaved once the name is saved", async () => {
   await page
     .getByRole("region", { name: "Allgemein" })
     .getByRole("button", { name: "Speichern" })
+    .first()
     .click();
   await expect
     .element(page.getByRole("button", { name: "Zurücksetzen" }))

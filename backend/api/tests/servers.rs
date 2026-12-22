@@ -2360,6 +2360,83 @@ async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
     );
 }
 
+/// The welcome text (GEL-156): written with `manage_server` by a message's
+/// rules, read by every member with the detail, announced to open clients,
+/// and logged without its content. Its time moves only with the text.
+#[sqlx::test]
+async fn a_welcome_text_reaches_every_member(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    let res = owner
+        .register("owner@example.com", "test-pass-123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = Client::with_state(state.clone());
+    member.bootstrap().await;
+    let res = member
+        .register("member@example.com", "test-pass-123", "Bob")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let path = format!("/api/servers/{id}");
+    let write = |text: &str| Some(json!({ "welcome_text": text }));
+
+    let detail = member.send(Method::GET, &path, None).await;
+    assert_eq!(detail.body["welcome"], Value::Null, "{}", detail.body);
+    let res = member.send(Method::PATCH, &path, write("Hallo")).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    for (text, code) in [
+        ("ä".repeat(2001), "too_long"),
+        ("a\u{0}b".into(), "invalid"),
+    ] {
+        let res = owner.send(Method::PATCH, &path, write(&text)).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["welcome_text"], code, "{}", res.body);
+    }
+    let longest = "ä".repeat(2000);
+    let res = owner.send(Method::PATCH, &path, write(&longest)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["welcome"]["text"], json!(longest));
+
+    let mut ws = ws::connect(addr, &member).await;
+    ws::send(&mut ws, json!({ "op": "s", "s": id })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    let res = owner
+        .send(Method::PATCH, &path, write("  # Hallo\r\n**alle**\n"))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let first = res.body["welcome"].clone();
+    assert_eq!(first["text"], "# Hallo\n**alle**");
+    assert!(first["updated_at"].is_string(), "{first}");
+    until(&mut ws, |f| f["d"]["k"] == "a").await;
+    let detail = member.send(Method::GET, &path, None).await;
+    assert_eq!(detail.body["welcome"], first);
+
+    // The same text again, and another setting, leave its time alone.
+    for patch in [
+        json!({ "welcome_text": "# Hallo\n**alle**" }),
+        json!({ "name": "Crew" }),
+        json!({}),
+    ] {
+        let res = owner.send(Method::PATCH, &path, Some(patch)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["welcome"], first);
+    }
+    let res = owner.send(Method::PATCH, &path, write("Neu")).await;
+    assert_ne!(res.body["welcome"]["updated_at"], first["updated_at"]);
+    let res = owner.send(Method::PATCH, &path, write("  \n")).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["welcome"], Value::Null);
+
+    let log = crate::server_audit::entries(&mut owner, &id, "server").await;
+    let changes: Vec<&Value> = log.iter().map(|entry| &entry["changes"]).collect();
+    let text = json!({ "welcome_text": { "old": null, "new": null } });
+    let name = json!({ "name": { "old": "Team", "new": "Crew" } });
+    assert_eq!(changes, [&text, &text, &name, &text, &text], "{log:?}");
+}
+
 /// The migration that brings the default level (GEL-203) keeps what push did
 /// before: a server with more than 50 members starts at "mentions", any
 /// other at "all".

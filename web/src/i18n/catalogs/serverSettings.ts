@@ -22,13 +22,18 @@ export const serverSettings = defineCatalog(
     "section.danger": "Gefahrenzone",
 
     "general.hint":
-      "Bild und Banner gelten sofort, Namen und Beschreibung übernimmst du mit Speichern.",
+      "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern.",
     "general.nameLabel": "Servername",
     "general.descriptionHint":
       "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto.",
     "general.saving": "Speichert…",
     "general.unchanged": "Keine Änderungen.",
     "general.reset": "Zurücksetzen",
+    "welcomeText.label": "Willkommenstext",
+    "welcomeText.hint":
+      "Steht für alle Mitglieder oben in der Übersicht. Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten.",
+    "welcomeText.count": "{length} / {max} Zeichen",
+    "welcomeText.preview": "Vorschau",
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
@@ -423,6 +428,7 @@ export const serverSettings = defineCatalog(
     "audit.on": "an",
     "audit.off": "aus",
     "audit.none": "keine",
+    "audit.changed": "{label} geändert",
     "audit.unknown": "{actor} hat etwas geändert",
     "audit.action.member.kick": "{actor} hat {user} vom Server entfernt",
     "audit.action.member.ban": "{actor} hat {user} gesperrt",
@@ -690,13 +696,18 @@ export const serverSettings = defineCatalog(
     "section.danger": "Danger zone",
 
     "general.hint":
-      "The picture and banner apply at once; the name and description apply when you save.",
+      "The picture and banner apply at once; the name, description and welcome text apply when you save.",
     "general.nameLabel": "Server name",
     "general.descriptionHint":
       "Anyone with an invite link sees the description, even without an account.",
     "general.saving": "Saving…",
     "general.unchanged": "No changes.",
     "general.reset": "Reset",
+    "welcomeText.label": "Welcome text",
+    "welcomeText.hint":
+      "Shown to every member at the top of the overview. Formatting, links, #channels and emoji work as in messages.",
+    "welcomeText.count": "{length} / {max} characters",
+    "welcomeText.preview": "Preview",
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
@@ -1076,6 +1087,7 @@ export const serverSettings = defineCatalog(
     "audit.on": "on",
     "audit.off": "off",
     "audit.none": "none",
+    "audit.changed": "{label} changed",
     "audit.unknown": "{actor} changed something",
     "audit.action.member.kick": "{actor} removed {user} from the server",
     "audit.action.member.ban": "{actor} banned {user}",

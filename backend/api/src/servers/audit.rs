@@ -286,6 +286,20 @@ impl Changes {
         self
     }
 
+    /// A field whose content the log leaves out: it only says that it
+    /// `changed`.
+    pub fn unnamed(self, field: &str, changed: bool) -> Self {
+        if !changed {
+            return self;
+        }
+        let mut changes = self.0;
+        changes.insert(
+            field.to_owned(),
+            serde_json::json!({ "old": null, "new": null }),
+        );
+        Self(changes)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

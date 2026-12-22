@@ -43,7 +43,8 @@ export const useKeptSteps = create<KeptState>()(
   ),
 );
 
-export type FirstStep = "invite" | "picture" | "channel" | "settings";
+export type FirstStep =
+  "invite" | "picture" | "welcome" | "channel" | "settings";
 
 /** Whether the reader owns the server and it is new. */
 const offered = (
@@ -60,7 +61,7 @@ const offered = (
 export function firstSteps(
   server: Pick<
     ServerDetail,
-    "role" | "created_at" | "members" | "icon_url" | "channels"
+    "role" | "created_at" | "members" | "icon_url" | "welcome" | "channels"
   >,
   kept: Kept | undefined,
   now: number,
@@ -69,6 +70,7 @@ export function firstSteps(
   const steps = [
     { step: "invite", done: server.members.length > 1 },
     { step: "picture", done: Boolean(server.icon_url) },
+    { step: "welcome", done: Boolean(server.welcome) },
     {
       step: "channel",
       done: server.channels.some(

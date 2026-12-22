@@ -35,7 +35,7 @@ use crate::widgets::Popover;
 use crate::widgets::tooltip::{Side, Tooltip};
 
 /// `CONTENT_MAX` (messages/rules.ts).
-pub(super) const CONTENT_MAX: i64 = 2000;
+pub(crate) const CONTENT_MAX: i64 = 2000;
 const DRAFT: TextStyle = TextStyle::new(14.5, 400.0, 22.0 / 14.5);
 /// The row's padding around the draft and its buttons.
 const ROW_PAD: f32 = 5.0 + 5.0;

@@ -3,7 +3,7 @@ use crate::http::ApiError;
 use crate::models::{
     CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole,
     NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch, ServerPicture,
-    ServerProfile, ServerProfilePatch,
+    ServerProfile, ServerProfilePatch, UpdatedServer,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -111,6 +111,16 @@ impl Client {
         self.server_update(format!("system_channel:{id}"), id, patch);
     }
 
+    /// The text on top of the overview (GEL-156), "" for none. Op key
+    /// `welcome_text:<id>`.
+    pub fn set_welcome_text(&self, id: Uuid, text: String) {
+        let patch = ServerPatch {
+            welcome_text: Some(text),
+            ..Default::default()
+        };
+        self.server_update(format!("welcome_text:{id}"), id, patch);
+    }
+
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
     /// `member_permissions:<id>:<seq>`; see
@@ -132,8 +142,8 @@ impl Client {
             if this.epoch() != epoch {
                 return;
             }
-            let result = result.map(|server| {
-                this.write_in(epoch, |s| apply_server(s, id, server));
+            let result = result.map(|answer| {
+                this.write_in(epoch, |s| apply_update(s, id, answer));
             });
             this.member_permissions_answered(id, seq, result);
         });
@@ -203,7 +213,7 @@ impl Client {
         self.run(
             op,
             async move { http.update_server(id, &patch).await },
-            move |s, server| apply_server(s, id, server),
+            move |s, answer| apply_update(s, id, answer),
         );
     }
 
@@ -843,5 +853,13 @@ fn apply_server(s: &mut State, id: Uuid, server: Server) {
     }
     if let Some(detail) = s.server_details.get_mut(&id) {
         detail.server = server;
+    }
+}
+
+/// [`apply_server`] for what a [`ServerPatch`] answers.
+fn apply_update(s: &mut State, id: Uuid, answer: UpdatedServer) {
+    apply_server(s, id, answer.server);
+    if let Some(detail) = s.server_details.get_mut(&id) {
+        detail.welcome = answer.welcome;
     }
 }

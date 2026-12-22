@@ -152,6 +152,7 @@ import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { TemplatePanel } from "./ServerTemplate.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
+import { WelcomeText } from "./WelcomeText.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
 import {
   dangerRows,
@@ -603,6 +604,7 @@ function GeneralSection({ server }: { server: ServerDetail }) {
           }}
         />
       </form>
+      <WelcomeText server={server} />
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
       <WelcomeSettings server={server} />

@@ -31,6 +31,7 @@ pub mod safety;
 pub mod template;
 pub mod validate;
 pub mod voice_moderation;
+pub mod welcome;
 
 use axum::Router;
 use axum::extract::State;
@@ -50,6 +51,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
+use crate::messages;
 use crate::notifications;
 use crate::operator::measure::Measure;
 use crate::path::Id;
@@ -61,6 +63,7 @@ use self::image::ServerImage;
 use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{Permission, Permissions};
+use self::welcome::Welcome;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -257,6 +260,17 @@ pub struct ServerDetail {
     pub roles: Vec<roles::Role>,
     /// The server's own emoji (GEL-349), by name.
     pub emoji: Vec<emoji::Emoji>,
+    /// The text at the top of the overview (GEL-156).
+    pub welcome: Option<Welcome>,
+}
+
+/// What `PATCH /api/servers/{id}` answers: the server with the settings that
+/// only its detail carries.
+#[derive(Debug, Serialize)]
+struct UpdatedServer {
+    #[serde(flatten)]
+    server: ServerView,
+    welcome: Option<Welcome>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -288,6 +302,8 @@ pub struct UpdateServerBody {
     pub afk_timeout_s: Option<i32>,
     /// A text channel of the server, or empty for none.
     pub system_channel_id: Option<String>,
+    /// The text at the top of the overview (GEL-156), or empty for none.
+    pub welcome_text: Option<String>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -399,12 +415,13 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji, welcome) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(state, server_id, member.user_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
+        welcome::load(db, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
@@ -440,6 +457,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         members,
         roles,
         emoji,
+        welcome,
     })
 }
 
@@ -613,7 +631,7 @@ async fn update_server(
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
     Body(body): Body<UpdateServerBody>,
-) -> Result<Json<ServerView>, ApiError> {
+) -> Result<Json<UpdatedServer>, ApiError> {
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::ManageServer)?;
@@ -664,6 +682,9 @@ async fn update_server(
     {
         errors.insert("system_channel_id", "invalid");
     }
+    let welcome_text = body
+        .welcome_text
+        .and_then(|raw| messages::validate::text("welcome_text", &raw, &mut errors));
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
@@ -676,8 +697,12 @@ async fn update_server(
         && afk_channel.is_none()
         && afk_timeout.is_none()
         && system_channel.is_none()
+        && welcome_text.is_none()
     {
-        return Ok(Json(member.into()));
+        return Ok(Json(UpdatedServer {
+            server: member.into(),
+            welcome: welcome::load(&mut *tx, server_id).await?,
+        }));
     }
 
     // Only the base role's flags change access; a rename alone does not.
@@ -726,6 +751,10 @@ async fn update_server(
         // connection in it ends, and the next ticket has no microphone.
         crate::media::revoke_channel(&state.redis, channel).await?;
     }
+    let welcome_changed = match &welcome_text {
+        Some(text) => welcome::store(&mut tx, server_id, text).await?,
+        None => false,
+    };
     let changes = Changes::default()
         .field("name", &member.server.name, &server.name)
         .field(
@@ -757,7 +786,8 @@ async fn update_server(
             "system_channel",
             channel::channel_name(&mut tx, member.server.system_channel_id).await?,
             channel::channel_name(&mut tx, server.system_channel_id).await?,
-        );
+        )
+        .unnamed("welcome_text", welcome_changed);
     audit::record(
         &mut tx,
         server_id,
@@ -765,6 +795,7 @@ async fn update_server(
         Entry::new(Action::ServerUpdate).changes(changes),
     )
     .await?;
+    let welcome = welcome::load(&mut *tx, server_id).await?;
     tx.commit().await?;
     if before.is_some() || afk_moved {
         access::announce(&state, server_id).await;
@@ -774,7 +805,10 @@ async fn update_server(
     if server.default_notify_level != member.server.default_notify_level {
         notifications::settings::announce_server_default(&state, server_id);
     }
-    Ok(Json(Membership { server, ..member }.into()))
+    Ok(Json(UpdatedServer {
+        server: Membership { server, ..member }.into(),
+        welcome,
+    }))
 }
 
 /// Owner only. Members, categories, channels and invites go with it. A

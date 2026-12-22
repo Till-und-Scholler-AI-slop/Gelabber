@@ -1166,6 +1166,33 @@ pub struct ServerDetail {
     /// The server's own emoji (GEL-349), by name.
     #[serde(deserialize_with = "lenient_list")]
     pub emoji: Vec<ServerEmoji>,
+    /// The text on top of the overview (GEL-156); `Some(None)` for none.
+    /// `None` from a v0.29 server, which has no such text (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub welcome: Option<Option<Welcome>>,
+}
+
+/// The answer to a [`ServerPatch`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct UpdatedServer {
+    #[serde(flatten)]
+    pub server: Server,
+    /// As [`ServerDetail::welcome`].
+    #[serde(default, deserialize_with = "present")]
+    pub welcome: Option<Option<Welcome>>,
+}
+
+/// What a server's owner wrote for its overview (GEL-156), in the
+/// formatting of messages.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub text: String,
+    /// When the text last changed: who collapsed it sees the new one.
+    pub updated_at: Timestamp,
 }
 
 /// A server's own emoji (GEL-349).
@@ -2186,6 +2213,9 @@ pub struct ServerPatch {
     /// `Some("")` for none (GEL-138).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_channel_id: Option<String>,
+    /// `Some("")` for none (GEL-156).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub welcome_text: Option<String>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.

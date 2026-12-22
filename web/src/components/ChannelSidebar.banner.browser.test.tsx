@@ -7,7 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -43,6 +43,11 @@ const SERVER: ServerDetail = {
 };
 
 beforeEach(() => {
+  // No fade from the theme before: the first picture has the final colours.
+  const still = document.createElement("style");
+  still.textContent = "* { transition: none !important; }";
+  document.head.append(still);
+  onTestFinished(() => still.remove());
   useSession.setState({
     status: "authenticated",
     user: {
@@ -122,33 +127,29 @@ async function drawn() {
   return { background: colors[0]!, lightest };
 }
 
-it("keeps the name readable over a white banner in every theme", async () => {
-  const canvas = new OffscreenCanvas(960, 320);
-  const context = canvas.getContext("2d")!;
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, 960, 320);
-  const banner_url = URL.createObjectURL(await canvas.convertToBlob());
-  await mount({ ...SERVER, banner_url });
-  for (const theme of BUILTIN_THEMES) {
+it.each(BUILTIN_THEMES)(
+  "keeps the name readable over a white banner in $id",
+  async (theme) => {
+    const canvas = new OffscreenCanvas(960, 320);
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, 960, 320);
+    const banner_url = URL.createObjectURL(await canvas.convertToBlob());
+    onTestFinished(() => URL.revokeObjectURL(banner_url));
+    const banner = new Image();
+    banner.src = banner_url;
+    await banner.decode();
     applyDefinition(theme, false, { remember: false });
-    // The colours fade over from the theme before.
-    await expect
-      .poll(async () => {
-        const { background, lightest } = await drawn();
-        return lightest === "#ffffff"
-          ? contrast(lightest, background)
-          : theme.id;
-      })
-      .toBeGreaterThanOrEqual(4.5);
-  }
-  URL.revokeObjectURL(banner_url);
-});
+    await mount({ ...SERVER, banner_url });
+    const { background, lightest } = await drawn();
+    expect(lightest).toBe("#ffffff");
+    expect(contrast(lightest, background)).toBeGreaterThanOrEqual(4.5);
+  },
+);
 
 it("leaves the header of a server without a banner as it was", async () => {
   const theme = BUILTIN_THEMES.find(({ id }) => id === "light")!;
   applyDefinition(theme, false, { remember: false });
   await mount({ ...SERVER, banner_url: null });
-  await expect
-    .poll(async () => (await drawn()).background)
-    .toBe(theme.colors.panel.toLowerCase());
+  expect((await drawn()).background).toBe(theme.colors.panel.toLowerCase());
 });

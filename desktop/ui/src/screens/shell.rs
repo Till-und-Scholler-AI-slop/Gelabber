@@ -52,12 +52,15 @@ mod tests_new_server;
 mod tests_role_choice;
 #[cfg(test)]
 mod tests_server_tags;
+#[cfg(test)]
+mod tests_welcome;
 pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;
 pub mod username_prompt;
 pub mod version_notice;
 mod voice_crowd;
+pub mod welcome;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};

@@ -32,6 +32,7 @@ use common::{Client, SESSION, authenticator};
 use gelabber_api::attachments::cleanup;
 use gelabber_api::auth::two_factor::{key::TotpKey, totp};
 use gelabber_api::directory::tags;
+use gelabber_api::state::AppState;
 
 const PASSWORD: &str = "correct horse";
 
@@ -684,6 +685,14 @@ fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {key} = {value} in {list}"))
 }
 
+/// The test announces the queued tag itself: no app's worker may take it
+/// first.
+fn state(pool: &PgPool) -> AppState {
+    let mut state = common::state(pool.clone());
+    state.workers.server_tags = None;
+    state
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool) {
     let (tag, last, token) = previous_release_with_rows(&pool).await;
@@ -703,6 +712,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // Ada's session from before the upgrade still holds. GIFs are on only
     // with a key; listing the favourites asks Klipy nothing.
     let mut adas_server = common::state_with(pool.clone(), &[("KLIPY_API_KEY", "unused")]);
+    adas_server.workers.server_tags = None;
     adas_server.directory = true;
     adas_server.operators = Arc::new(HashSet::from(["ada@example.test".to_owned()]));
     let mut ada = Client::from_state(adas_server);
@@ -771,7 +781,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert!(passkey["last_used_at"].is_string(), "{passkey}");
     // The secret opens with the key it was sealed with: her app's code
     // signs her in on another device.
-    let mut with_key = common::state(pool.clone());
+    let mut with_key = state(&pool);
     authenticator::available(&mut with_key);
     let mut laptop = Client::from_state(with_key);
     laptop.bootstrap().await;
@@ -789,7 +799,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(res.body["user"]["id"], ADA, "{}", res.body);
 
     // Bob signs in with his password.
-    let mut bob = Client::new(pool.clone());
+    let mut bob = Client::from_state(state(&pool));
     bob.bootstrap().await;
     let res = bob.login("bob@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -831,7 +841,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         res.body
     );
     // Dora's account is disabled for a month, and she hears why.
-    let mut dora = Client::new(pool.clone());
+    let mut dora = Client::from_state(state(&pool));
     dora.bootstrap().await;
     let res = dora.login("dora@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
@@ -839,7 +849,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(res.body["reason"], "Spam", "{}", res.body);
     assert!(res.body["until"].is_string(), "{}", res.body);
     // Gus's account waits for its deletion; signing in restores it.
-    let mut gus = Client::new(pool.clone());
+    let mut gus = Client::from_state(state(&pool));
     gus.bootstrap().await;
     let res = gus.login("gus@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
@@ -928,6 +938,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(server["afk_timeout_s"], 1800, "{server}");
     // Nobody chose a channel for the lines about who joined (GEL-138).
     assert_eq!(server["system_channel_id"], Value::Null, "{server}");
+    assert_eq!(server["welcome"], Value::Null, "{server}");
     // The category is the role's, and new channels in it take that over.
     let category = find(&server["categories"], "id", CATEGORY);
     assert_eq!(category["limited"], true, "{category}");
@@ -1438,7 +1449,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     );
 
     // The link to her new address, opened in her mail, still moves her there.
-    let mut mail = Client::new(pool.clone());
+    let mut mail = Client::from_state(state(&pool));
     mail.bootstrap().await;
     let body = json!({ "token": EMAIL_TOKEN });
     let res = mail

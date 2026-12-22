@@ -760,7 +760,7 @@ impl Http {
         self.url(&format!("/template/{code}"))
     }
 
-    pub async fn update_server(&self, id: Uuid, patch: &ServerPatch) -> Result<Server> {
+    pub async fn update_server(&self, id: Uuid, patch: &ServerPatch) -> Result<UpdatedServer> {
         self.send(Method::PATCH, &format!("/servers/{id}"), patch)
             .await
     }
