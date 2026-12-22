@@ -134,6 +134,8 @@
   flex-direction: column;
   gap: 2px;
   min-width: 180px;
+  max-height: calc(var(--lr-100dvh) - 16px);
+  overflow-y: auto;
   padding: var(--lr-space-2);
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-lg);
@@ -151,6 +153,8 @@
 .shell-submenu.is-inline {
   position: static;
   min-width: 0;
+  max-height: none;
+  overflow: visible;
   padding: 0 0 0 28px;
   border: 0;
   background: none;

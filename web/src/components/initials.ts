@@ -1,3 +1,8 @@
+import type { CSSProperties } from "react";
+
+import { paletteColor, roleColorVar } from "../servers/roles.ts";
+import type { RailFolder } from "../servers/types.ts";
+
 /** Up to two initials for the avatar fallback; `?` when the name is blank. */
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -33,6 +38,15 @@ export function tileTone(id: string): number {
 /** The tint from `tileTone` as a CSS value (`var(--lr-tile-N)`). */
 export function tileTint(id: string): string {
   return `var(--lr-tile-${tileTone(id)})`;
+}
+
+/** The colour of a folder on the rail, for index.css; without one the
+ * folder is neutral there. */
+export function folderTint({ color }: RailFolder): CSSProperties {
+  const known = paletteColor(color);
+  return known
+    ? ({ "--rail-folder": roleColorVar(known) } as CSSProperties)
+    : {};
 }
 
 /**

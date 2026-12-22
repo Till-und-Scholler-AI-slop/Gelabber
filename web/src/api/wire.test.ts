@@ -351,13 +351,15 @@ describe("everything a server sends, filled in", () => {
     const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
     expect(isServerDetail({ ...full, ...banner })).toBe(true);
     expect(isServerDetail({ ...full, description: null })).toBe(false);
-    // The place in the account's order (GEL-189): none from a v0.30 server.
-    for (const [place, ok] of [
+    // The folder on the account's rail (GEL-192): none from a v0.30 server.
+    for (const [folder, ok] of [
       [null, true],
-      [3, true],
-      ["3", false],
+      [{ id: "f1", name: null, color: null }, true],
+      [{ id: "f1", name: "Spiele", color: "teal" }, true],
+      [{ id: "f1", name: "Spiele" }, false],
+      ["f1", false],
     ])
-      expect(isServerDetail({ ...full, rail_position: place })).toBe(ok);
+      expect(isServerDetail({ ...full, rail_folder: folder })).toBe(ok);
     // The directory (GEL-168): none from a v0.29 server.
     for (const mode of [null, "open", "request"])
       expect(isServerDetail({ ...full, directory_join_mode: mode })).toBe(true);

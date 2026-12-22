@@ -25,6 +25,7 @@ import {
   ChevronIcon,
   CloseIcon,
   EyeIcon,
+  FolderIcon,
   GearIcon,
   LinkIcon,
   PencilIcon,
@@ -35,6 +36,7 @@ import {
   TrashIcon,
   UsersIcon,
 } from "./Icons.tsx";
+import { RoleDot } from "./RoleDot.tsx";
 import { confirmedActions } from "./confirmedActions.ts";
 import { useNotificationActions } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -67,6 +69,7 @@ const ICONS = {
   "arrow-down": ArrowDownIcon,
   pin: PinIcon,
   close: CloseIcon,
+  folder: FolderIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
@@ -298,6 +301,7 @@ function Entry({
         ) : (
           <span className="shell-menu-icon-space" aria-hidden="true" />
         )}
+        {entry.swatch ? <RoleDot color={entry.swatch} /> : null}
         <span className="shell-menu-label">{entry.label}</span>
       </button>
     );

@@ -51,6 +51,26 @@ import {
 } from "../servers/queries.ts";
 import { useLeaveFromMenu } from "../servers/leave.ts";
 import { usePreview } from "../servers/preview.ts";
+import {
+  closedFolders,
+  toggleFolder,
+  useClosedFolders,
+} from "../servers/closedFolders.ts";
+import {
+  arranged,
+  folderIn,
+  folderLabel,
+  folderOf,
+  grouped,
+  movedTo,
+  railRows,
+  relabelled,
+  takenOut,
+  ungrouped,
+  type RailGroup,
+  type RailLayout,
+  type RailRow,
+} from "../servers/railLayout.ts";
 import type { Server } from "../servers/types.ts";
 import { railCallLines, railCalls, railMarker } from "../voice/railCalls.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
@@ -70,7 +90,7 @@ import {
 import { AddServerDialog } from "./ServerDialogs.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { ServerIconFace } from "./ServerIcon.tsx";
-import { tileInitials, tileTint } from "./initials.ts";
+import { folderTint, tileInitials, tileTint } from "./initials.ts";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
 import { toggleInbox } from "./inboxView.ts";
 import { isMac, keyNames } from "./shellShortcuts.ts";
@@ -79,8 +99,10 @@ import { outOfView } from "./railEdges.ts";
 import { NotificationRowMenu } from "./RowMenu.tsx";
 import { useMarkEverythingRead } from "./confirmedActions.ts";
 import { notifyError } from "./toasts.ts";
-import { serverEntries } from "./rowMenuEntries.ts";
-import { useRailOrder, type TileOrder } from "./railOrder.ts";
+import { serverEntries, type FolderChoices } from "./rowMenuEntries.ts";
+import { newFolder, useRailOrder, type TileOrder } from "./railOrder.ts";
+import { FolderTile, FolderTip } from "./RailFolder.tsx";
+import { RailFolderDialog, type RailFolderAsk } from "./RailFolderDialog.tsx";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
 import { useRowMenu } from "./rowMenuTrigger.ts";
 import { TIP_GRACE_MS, TIP_WARM_MS, tipDelay } from "./tooltipTiming.ts";
@@ -669,7 +691,24 @@ export function ServerList({
   const t = useT(shell);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
-  // The tooltip is about a server: its content follows what happens there.
+  const userId = useUserId();
+  const closed = useClosedFolders((state) => closedFolders(state, userId));
+  const rows = useMemo(() => railRows(servers, closed), [servers, closed]);
+  const groups = rows.flatMap((row) => ("group" in row ? [row.group] : []));
+  // The open server's row, or that of the closed folder it is in.
+  const activeRow =
+    groups.find(
+      ({ open, servers: inside }) =>
+        !open && inside.some((server) => server.id === activeId),
+    )?.folder.id ?? activeId;
+  const [ask, setAsk] = useState<RailFolderAsk | null>(null);
+  const drawer = useNavigationDrawer();
+  const askNext = (next: RailFolderAsk) => {
+    // As ServerTile's `fromDrawer`.
+    if (drawer.open) void drawer.hide().then(() => setAsk(next));
+    else setAsk(next);
+  };
+  // The tooltip is about a row: its content follows what happens there.
   const { tip, show, hide } = useRailTip<string>();
   // The visible part of the list, for the "Neue Erwähnung" pills.
   const [view, setView] = useState({ top: 0, height: 0 });
@@ -693,40 +732,59 @@ export function ServerList({
     [measure],
   );
   const rowsRef = useRef<HTMLDivElement | null>(null);
-  const order = useRailOrder(servers, ROW_PX, (index) => {
+  const order = useRailOrder(servers, rows, ROW_PX, (id, layout) => {
     // The tooltip hangs where the tile was.
     hide("once");
+    const index = railRows(arranged(servers, layout), closed).findIndex(
+      (row) => row.id === (rowIn(layout, id) ?? id),
+    );
     virtualizer.scrollToIndex(index);
   });
+  /** The closed folder that hides the server `id` in `layout`. */
+  const rowIn = (layout: RailLayout, id: string) => {
+    const folder = folderOf(layout, id)?.id;
+    return folder && closed.includes(folder) ? folder : null;
+  };
   const { draggedIndex, dropGap, placed } = order;
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: servers.length,
+    count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_PX,
-    getItemKey: (index) => servers[index]?.id ?? index,
+    getItemKey: (index) => rows[index]?.id ?? index,
     overscan: 6,
     // A dragged tile stays in the page however far the list scrolls: the
     // browser reports the drag's end on it.
     rangeExtractor: (range) => {
-      const rows = defaultRangeExtractor(range);
-      return draggedIndex < 0 || rows.includes(draggedIndex)
-        ? rows
-        : [...rows, draggedIndex].sort((a, b) => a - b);
+      const shown = defaultRangeExtractor(range);
+      return draggedIndex < 0 || shown.includes(draggedIndex)
+        ? shown
+        : [...shown, draggedIndex].sort((a, b) => a - b);
     },
   });
   const items = virtualizer.getVirtualItems();
-  // One Tab stop for the whole list; ↑ and ↓ move between the servers.
+  // One Tab stop for the whole list; ↑ and ↓ move between the tiles.
   const stop = listStop(
-    items.flatMap((item) => servers[item.index]?.id ?? []),
+    items.flatMap((item) => rows[item.index]?.id ?? []),
     focused,
-    activeId,
+    activeRow,
   );
   const mentioned = useMentionedServers();
   const liveServers = useLiveServers(servers);
   const reducedMotion = useReducedMotion();
+  /** The mentions a tile counts: a closed folder's are its servers'. */
+  const mentionsOn = (row: RailRow | undefined): number => {
+    if (!row) return 0;
+    if ("server" in row) return mentioned.get(row.id) ?? 0;
+    return row.group.open
+      ? 0
+      : row.group.servers.reduce(
+          (sum, server) => sum + (mentioned.get(server.id) ?? 0),
+          0,
+        );
+  };
   const listView = {
-    count: servers.length,
+    count: rows.length,
     rowPx: ROW_PX,
     tilePx: TILE_PX,
     padPx: LIST_PAD_PX,
@@ -735,28 +793,24 @@ export function ServerList({
   };
   const mentions = outOfView({
     ...listView,
-    flagged: (index) => mentioned.has(servers[index]?.id ?? ""),
+    flagged: (index) => mentionsOn(rows[index]) > 0,
   });
   const lives = outOfView({
     ...listView,
-    flagged: (index) => liveServers.has(servers[index]?.id ?? ""),
+    flagged: (index) => liveServers.has(rows[index]?.id ?? ""),
   });
-  // Activated from a band: the server to focus once the list has its tile
-  // (the button goes once that server is in view, and its focus with it),
-  // and whether a scroll there is under way.
+  // The row to focus once the list has its tile: activated from a band,
+  // whose button goes once that row is in view, and its focus with it, or
+  // in place of a tile that went into or out of a folder. And whether a
+  // band's scroll is under way.
   const focusNext = useRef<string | null>(null);
   const revealing = useRef(false);
   const focusRevealed = () => {
     if (focusNext.current === null) return;
-    const index = servers.findIndex(
-      (server) => server.id === focusNext.current,
-    );
-    if (index < 0) {
-      focusNext.current = null;
-      return;
-    }
+    const index = rows.findIndex((row) => row.id === focusNext.current);
+    if (index < 0) return;
     const tile = scrollRef.current?.querySelector<HTMLElement>(
-      `[data-index="${index}"] a`,
+      `[data-index="${index}"] [data-row-item]`,
     );
     if (!tile) return;
     focusNext.current = null;
@@ -766,7 +820,7 @@ export function ServerList({
   useEffect(focusRevealed);
   const reveal = (index: number, button: HTMLElement) => {
     if (document.activeElement === button)
-      focusNext.current = servers[index]?.id ?? null;
+      focusNext.current = rows[index]?.id ?? null;
     revealing.current = true;
     virtualizer.scrollToIndex(index, {
       align: "center",
@@ -798,7 +852,7 @@ export function ServerList({
     const mention = mentions[edge][0];
     if (live === undefined && mention === undefined) return null;
     const count = mentions[edge].reduce(
-      (sum, index) => sum + (mentioned.get(servers[index]?.id ?? "") ?? 0),
+      (sum, index) => sum + mentionsOn(rows[index]),
       0,
     );
     const up = edge === "above";
@@ -837,9 +891,35 @@ export function ServerList({
       </div>
     );
   };
-  const tipServer = tip
-    ? servers.find((server) => server.id === tip.about)
-    : undefined;
+  const tipRow = tip ? rows.find((row) => row.id === tip.about) : undefined;
+  /** Puts the server into a folder; behind a closed one, the folder takes
+   * the focus. */
+  const addTo = (id: string, folder: string) => {
+    order.move(id, (layout) => {
+      const next = movedTo(layout, id, { folder, before: null });
+      focusNext.current = rowIn(next, id);
+      return next;
+    });
+  };
+  const choicesOf = (server: Server, inside: string | null): FolderChoices => ({
+    others: groups
+      .filter(({ folder }) => folder.id !== inside)
+      .map(({ folder, servers: held }) => ({
+        id: folder.id,
+        label: folderLabel(folder, held),
+      })),
+    add: (folder) => addTo(server.id, folder),
+    create: () => askNext({ create: server }),
+    remove:
+      inside === null
+        ? null
+        : () => order.move(server.id, (layout) => takenOut(layout, server.id)),
+  });
+  const ungroup = ({ folder }: RailGroup) =>
+    order.change((layout) => {
+      focusNext.current = folderIn(layout, folder.id)?.servers[0] ?? null;
+      return ungrouped(layout, folder.id);
+    });
   return (
     <div className="server-rail-list">
       {/* A mention or a Live on a server that scrolled out of view
@@ -860,7 +940,10 @@ export function ServerList({
         <div
           ref={rowsRef}
           role="list"
-          style={{ height: virtualizer.getTotalSize() }}
+          style={{
+            height:
+              virtualizer.getTotalSize() + (order.dropRoom ? ROW_PX / 2 : 0),
+          }}
           className="relative w-full"
           onKeyDown={(event) => {
             if (tip && railTipEscape(event)) {
@@ -870,38 +953,88 @@ export function ServerList({
             moveWithinList(event);
           }}
         >
-          {items.map((row) => {
-            const server = servers[row.index];
-            if (!server) return null;
+          {rows.map((row, index) =>
+            "group" in row && row.group.open ? (
+              <div
+                key={row.id}
+                className="server-folder-panel"
+                style={{
+                  ...folderTint(row.group.folder),
+                  top: index * ROW_PX,
+                  height: (row.group.servers.length + 1) * ROW_PX - 8,
+                }}
+                aria-hidden="true"
+              />
+            ) : null,
+          )}
+          {items.map((item) => {
+            const row = rows[item.index];
+            if (!row) return null;
+            const tile = {
+              tabStop: row.id === stop,
+              onTip: (element: HTMLElement, keyboard: boolean) =>
+                show(element, row.id, keyboard),
+              onTipEnd: () => hide("soon"),
+            };
+            const moving = order.tile(item.index);
             return (
               <div
-                key={row.key}
-                data-index={row.index}
+                key={item.key}
+                data-index={item.index}
                 role="listitem"
-                aria-setsize={servers.length}
-                aria-posinset={row.index + 1}
+                aria-setsize={rows.length}
+                aria-posinset={item.index + 1}
                 className="server-rail-row"
-                style={{ top: row.start, height: row.size }}
-                onFocus={() => setFocused(server.id)}
+                style={{ top: item.start, height: item.size }}
+                onFocus={() => setFocused(row.id)}
                 {...LIST_ROW}
               >
-                <ServerTile
-                  server={server}
-                  active={server.id === activeId}
-                  tabStop={server.id === stop}
-                  onTip={(element, keyboard) =>
-                    show(element, server.id, keyboard)
-                  }
-                  onTipEnd={() => hide("soon")}
-                  order={order.tile(row.index)}
-                />
+                {"server" in row ? (
+                  <ServerTile
+                    {...tile}
+                    server={row.server}
+                    active={row.id === activeId}
+                    folder={
+                      groups.find(({ folder }) => folder.id === row.folder) ??
+                      null
+                    }
+                    order={moving}
+                    folders={
+                      servers.length > 1
+                        ? choicesOf(row.server, row.folder)
+                        : null
+                    }
+                  />
+                ) : moving ? (
+                  <FolderTile
+                    {...tile}
+                    group={row.group}
+                    activeId={activeId}
+                    onToggle={() =>
+                      toggleFolder(
+                        userId,
+                        row.id,
+                        groups.map(({ folder }) => folder.id),
+                      )
+                    }
+                    order={moving}
+                    menuActions={{
+                      rename: () => askNext({ rename: row.group.folder }),
+                      setColor: (color) =>
+                        void order.change((layout) =>
+                          relabelled(layout, row.id, { color }),
+                        ),
+                      ungroup: () => void ungroup(row.group),
+                    }}
+                  />
+                ) : null}
               </div>
             );
           })}
           {dropGap === null ? null : (
             <div
-              className="server-rail-drop"
-              style={{ top: dropGap * ROW_PX }}
+              className={`server-rail-drop${dropGap.inFolder ? " is-in-folder" : ""}`}
+              style={{ top: dropGap.row * ROW_PX }}
               aria-hidden="true"
             />
           )}
@@ -909,22 +1042,39 @@ export function ServerList({
         {/* The name, who is talking, what is new and where the tile leads,
             beside it on hover and keyboard focus. Screen readers get the
             same from the tile itself. */}
-        {tip && tipServer ? (
-          <ServerTip server={tipServer} top={tip.top} left={tip.left} />
+        {tip && tipRow ? (
+          "server" in tipRow ? (
+            <ServerTip server={tipRow.server} top={tip.top} left={tip.left} />
+          ) : (
+            <FolderTip group={tipRow.group} top={tip.top} left={tip.left} />
+          )
         ) : null}
       </div>
       {band("below")}
-      {/* Where the server moved last went (GEL-189). */}
+      {/* Where the tile moved last went (GEL-189). */}
       <div role="status" className="sr-only">
         {placed.moves > 0 ? (
-          <span key={placed.moves}>
-            {t("rail.position", {
-              position: placed.position,
-              count: servers.length,
-            })}
-          </span>
+          <span key={placed.moves}>{placed.text}</span>
         ) : null}
       </div>
+      {createPortal(
+        <RailFolderDialog
+          ask={ask}
+          servers={servers}
+          onClose={() => setAsk(null)}
+          onCreate={(name, ids) => {
+            const [first] = ids;
+            if (first)
+              order.move(first, (layout) =>
+                grouped(layout, newFolder(name), ids),
+              );
+          }}
+          onRename={(folder, name) =>
+            order.change((layout) => relabelled(layout, folder, { name }))
+          }
+        />,
+        document.body,
+      )}
     </div>
   );
 }
@@ -1154,10 +1304,16 @@ function ServerTile({
   tabStop,
   onTip,
   onTipEnd,
+  folder,
   order,
+  folders,
 }: {
   server: Server;
   active: boolean;
+  /** The open folder it stands in. */
+  folder: RailGroup | null;
+  /** What it does with the rail's folders, `null` with no other server. */
+  folders: FolderChoices | null;
   tabStop: boolean;
   onTip: (element: HTMLElement, keyboard: boolean) => void;
   onTipEnd: () => void;
@@ -1218,6 +1374,10 @@ function ServerTile({
     ...callLines.map((line) => line.text),
     moreCalls,
     joinRequestsText,
+    folder &&
+      t("railFolder.inside", {
+        folder: folderLabel(folder.folder, folder.servers),
+      }),
     leads,
   ]
     .filter((part) => part !== null)
@@ -1260,6 +1420,7 @@ function ServerTile({
         muted ? "is-muted" : "",
         badge.count > 0 || badge.dot ? "is-unread" : "",
         order?.dragged ? "is-dragged" : "",
+        order?.target ? "is-target" : "",
       ].join(" ")}
       style={{ "--server-tile": tileTint(server.id) } as CSSProperties}
       {...trigger}
@@ -1344,7 +1505,7 @@ function ServerTile({
                       setInviting(true);
                     }),
                   leave: () => fromDrawer(() => void leave(server)),
-                  moves: order?.moves ?? null,
+                  rail: order && { moves: order.moves, folders },
                 })
           }
         />

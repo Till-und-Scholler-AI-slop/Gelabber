@@ -180,7 +180,7 @@ describe("ws protocol", () => {
       { op: "nn" },
       // Who may send the account requests changed (GEL-320).
       { op: "pv" },
-      // The account's servers have another order (GEL-189).
+      // The account arranged its servers anew (GEL-189, GEL-192).
       { op: "so" },
       // A scheduled message was added, sent or failed (GEL-96).
       { op: "sc" },

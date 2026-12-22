@@ -610,7 +610,7 @@ struct SessionRow {
 /// One of `servers` in `account.json`: a membership, with the nickname
 /// (GEL-91), the about text and the pronouns (GEL-94) the person chose
 /// there. Its pictures are files of their own. The list is in the order the
-/// person gave their servers (GEL-189).
+/// person gave their servers (GEL-189), each with its folder (GEL-192).
 #[derive(Serialize, FromRow)]
 struct ServerRow {
     id: Uuid,
@@ -624,6 +624,7 @@ struct ServerRow {
     /// (GEL-160); `null` for who never had to.
     rules_accepted_version: Option<i32>,
     rules_accepted_at: Option<DateTime<Utc>>,
+    rail_folder: Option<sqlx::types::Json<crate::servers::rail::RailFolder>>,
     #[serde(skip)]
     avatar_url: Option<String>,
     #[serde(skip)]
@@ -921,10 +922,11 @@ impl Archive {
                         m.bio, m.pronouns, m.avatar_url, m.banner_url, \
                         CASE WHEN m.rules_accepted_at IS NOT NULL \
                              THEN m.rules_accepted_version END AS rules_accepted_version, \
-                        m.rules_accepted_at \
-                 FROM server_members m JOIN servers s ON s.id = m.server_id \
+                        m.rules_accepted_at, ",
+                crate::servers::rail::rail_folder!(),
+                " FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY ",
-                crate::servers::order::rail_order!()
+                crate::servers::rail::rail_order!()
             ))
             .bind(user_id)
             .fetch_all(&db),

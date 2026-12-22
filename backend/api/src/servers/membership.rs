@@ -22,7 +22,7 @@ use super::safety::JoinsPause;
 /// roles' flags, their rank among the roles, whether an operator blocked
 /// the server, the end of the caller's timeout and of their waiting period
 /// while each runs, whether they still choose their roles after joining and
-/// have the server's rules to accept, the place they gave the server, and the server's pause of joins while it is active (the database clock
+/// have the server's rules to accept, the folder they put the server in, and the server's pause of joins while it is active (the database clock
 /// decides).
 macro_rules! membership_columns {
     () => {
@@ -41,8 +41,9 @@ macro_rules! membership_columns {
          (SELECT t.until FROM server_timeouts t \
            WHERE t.server_id = m.server_id AND t.user_id = m.user_id AND t.until > now()) \
              AS timeout_until, \
-         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, m.role_choice, \
-         m.rail_position, \
+         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, m.role_choice, ",
+            $crate::servers::rail::rail_folder!(),
+            ", \
          server_member_needs_rules(m.server_id, m.user_id) AS needs_rules, \
          (SELECT p.until FROM server_joins_pauses p WHERE p.server_id = s.id) \
              AS joins_pause_until, \
@@ -93,9 +94,8 @@ pub struct Membership {
     /// The server requires its rules to be accepted and the caller has not
     /// (GEL-160, [`super::rules`]). Never for the owner.
     pub needs_rules: bool,
-    /// Where the caller put the server on their rail (GEL-189,
-    /// [`super::order`]); `None` while they gave it no place.
-    pub rail_position: Option<i32>,
+    /// The folder the caller put the server in on their rail (GEL-192).
+    pub rail_folder: Option<sqlx::types::Json<super::rail::RailFolder>>,
     /// The server's active pause of joins: its end ...
     pub joins_pause_until: Option<DateTime<Utc>>,
     /// ... and whether it covers DMs; `None` without an active pause. Read
@@ -181,7 +181,7 @@ impl Membership {
             waiting_until: None,
             role_choice: false,
             needs_rules: false,
-            rail_position: None,
+            rail_folder: None,
             joins_pause_until: None,
             joins_pause_dms: None,
         }

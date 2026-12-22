@@ -125,6 +125,12 @@ const isJoinsPauseOrNull = (value: unknown) =>
 const isServerLevel = (value: unknown) =>
   value === "all" || value === "mentions";
 
+const isRailFolder = (value: unknown) =>
+  record(value) &&
+  text(value.id) &&
+  textOrNull(value.name) &&
+  textOrNull(value.color);
+
 export const isServer: Check<Server> = (value): value is Server =>
   record(value) &&
   text(value.id) &&
@@ -148,8 +154,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   absentOr(value.role_choice, flag) &&
   absentOr(value.needs_rules, flag) &&
   absentOr(
-    value.rail_position,
-    (position) => position === null || count(position),
+    value.rail_folder,
+    (folder) => folder === null || isRailFolder(folder),
   );
 
 const isCategory: Check<Category> = (value): value is Category =>
