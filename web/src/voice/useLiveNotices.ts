@@ -23,7 +23,7 @@ import {
 import { useMessageToasts } from "../messages/toasts.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { showMessageNotification } from "../pwa/notifications.ts";
-import { ensureServer, readDefaultLevel } from "../servers/queries.ts";
+import { ensureServer, readPlace } from "../servers/queries.ts";
 import { getGateway } from "../ws/client.ts";
 import { playLiveSound } from "./callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
@@ -83,10 +83,7 @@ export function useLiveNotices(): void {
         setting: (serverId, channelId) =>
           liveNoticeSetting(
             client.getQueryData<NotificationSetting[]>(settingsKey(stamp)),
-            {
-              id: serverId,
-              defaultLevel: readDefaultLevel(client, stamp, serverId),
-            },
+            readPlace(client, stamp, serverId, channelId),
             channelId,
             // Unknown yet: on, as an account starts.
             client.getQueryData<NotificationPrivacy>(privacyKey(stamp))

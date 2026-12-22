@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatUntil } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import type { NotificationSetting } from "../messages/notificationSettings.ts";
-import type { Server } from "../servers/types.ts";
+import type { NotifyLevel } from "../messages/notifyLevel.ts";
+import type { Server, ServerDetail } from "../servers/types.ts";
 import {
   LEVELS,
   MUTES,
@@ -20,6 +21,13 @@ import type { NotificationTarget } from "./notificationTarget.ts";
 const cache = vi.hoisted(() => ({
   settings: [] as NotificationSetting[],
   servers: [] as Partial<Server>[],
+  detail: undefined as ServerDetail | undefined,
+  unread: [] as {
+    channel_id: string;
+    server_id: string;
+    unread_count: number;
+  }[],
+  markRead: vi.fn(),
   change: vi.fn(),
   liveNotices: true,
 }));
@@ -30,8 +38,8 @@ vi.mock("../messages/notificationSettings.ts", async (original) => ({
   useMuteClock: () => 0,
 }));
 vi.mock("../messages/readState.ts", () => ({
-  useReadState: () => ({ data: [] }),
-  useMarkManyRead: () => vi.fn(),
+  useReadState: () => ({ data: cache.unread }),
+  useMarkManyRead: () => cache.markRead,
 }));
 vi.mock("../messages/notificationPrivacy.ts", () => ({
   useNotificationPrivacy: () => ({
@@ -40,6 +48,7 @@ vi.mock("../messages/notificationPrivacy.ts", () => ({
 }));
 vi.mock("../servers/queries.ts", () => ({
   useServers: () => ({ data: cache.servers }),
+  useRawServer: () => ({ data: cache.detail }),
 }));
 
 /** The actions of `target` with what the caches hold. */
@@ -180,6 +189,8 @@ describe("a server's default level (GEL-203)", () => {
     suppress_everyone: false,
   });
 
+  const follows = (level: NotifyLevel) => ({ level, from: "server" as const });
+
   beforeEach(() => {
     cache.settings = [];
     cache.servers = [{ id: "s1", default_notify_level: "mentions" }];
@@ -196,7 +207,7 @@ describe("a server's default level (GEL-203)", () => {
   });
 
   it("checks the server default while nothing is chosen, and All once it is", () => {
-    expect(actionsFor(server).inherited).toBe("mentions");
+    expect(actionsFor(server).inherited).toEqual(follows("mentions"));
     expect(actionsFor(server).isLevel(null)).toBe(true);
     expect(actionsFor(server).isLevel("mentions")).toBe(false);
 
@@ -206,19 +217,119 @@ describe("a server's default level (GEL-203)", () => {
   });
 
   it("names what a level that follows stands for, as menus and notices show it", () => {
-    expect(levelHint(server, null, "mentions")).toBe(
+    expect(levelHint(server, null, follows("mentions"))).toBe(
       "Server-Standard: Nur @Erwähnungen",
     );
-    expect(levelHint(channel, null, "all")).toBe(
+    expect(levelHint(channel, null, follows("all"))).toBe(
       "Wie der Server (Alle Nachrichten)",
     );
-    expect(levelHint(server, "all", "mentions")).toBe("Alle Nachrichten");
+    expect(levelHint(server, "all", follows("mentions"))).toBe(
+      "Alle Nachrichten",
+    );
   });
 
   it("gives a channel the server's own level, else its default", () => {
-    expect(actionsFor(channel).inherited).toBe("mentions");
+    expect(actionsFor(channel).inherited).toEqual(follows("mentions"));
     cache.settings = [serverSetting("all")];
-    expect(actionsFor(channel).inherited).toBe("all");
+    expect(actionsFor(channel).inherited).toEqual(follows("all"));
+  });
+});
+
+describe("a category (GEL-171)", () => {
+  const category: NotificationTarget = {
+    scope: "category",
+    id: "k1",
+    name: "Planung",
+    serverId: "s1",
+  };
+  const inside: NotificationTarget = {
+    scope: "channel",
+    id: "c1",
+    name: "#termine",
+    serverId: "s1",
+  };
+  const setting = (
+    scope: NotificationSetting["scope"],
+    id: string,
+    change: Partial<NotificationSetting>,
+  ): NotificationSetting => ({
+    scope,
+    id,
+    level: null,
+    muted: false,
+    muted_until: null,
+    voice: false,
+    live: null,
+    suppress_everyone: false,
+    ...change,
+  });
+
+  beforeEach(() => {
+    cache.settings = [];
+    cache.unread = [];
+    cache.servers = [
+      { id: "s1", name: "Wohnzimmer", default_notify_level: "mentions" },
+    ];
+    cache.detail = {
+      categories: [{ id: "k1", name: "Planung" }],
+      channels: [
+        { id: "c1", category_id: "k1" },
+        { id: "c2", category_id: null },
+      ],
+    } as unknown as ServerDetail;
+    cache.change.mockReset();
+    cache.markRead.mockReset();
+  });
+  afterEach(() => {
+    cache.detail = undefined;
+    cache.unread = [];
+  });
+
+  it("gives its channels its level before the server's, and follows the server itself", () => {
+    cache.settings = [setting("server", "s1", { level: "all" })];
+    expect(actionsFor(inside).inherited).toEqual({
+      level: "all",
+      from: "server",
+    });
+    cache.settings.push(setting("category", "k1", { level: "none" }));
+    expect(actionsFor(inside).inherited).toEqual({
+      level: "none",
+      from: "category",
+    });
+    expect(actionsFor({ ...inside, id: "c2" }).inherited.from).toBe("server");
+    expect(actionsFor(category).inherited).toEqual({
+      level: "all",
+      from: "server",
+    });
+  });
+
+  it("mutes its channels, except those with a level of their own", () => {
+    cache.settings = [setting("category", "k1", { level: "all", muted: true })];
+    const actions = actionsFor(inside);
+    expect(actions.mutedAbove).toMatchObject({
+      scope: "category",
+      name: "Planung",
+    });
+    void actions.unmuteAbove();
+    expect(cache.change).toHaveBeenCalledExactlyOnceWith("category", "k1", {
+      level: "all",
+      muted: false,
+    });
+    cache.settings.push(setting("channel", "c1", { level: "mentions" }));
+    expect(actionsFor(inside).mutedAbove).toBeNull();
+    // A muted server silences the category and its channels first.
+    cache.settings.push(setting("server", "s1", { muted: true }));
+    expect(actionsFor(inside).mutedAbove?.scope).toBe("server");
+    expect(actionsFor(category).mutedAbove?.scope).toBe("server");
+  });
+
+  it("is marked read as a whole, and only when a channel in it is unread", () => {
+    cache.unread = [{ channel_id: "c2", server_id: "s1", unread_count: 1 }];
+    expect(actionsFor(category).unread).toBe(false);
+    cache.unread.push({ channel_id: "c1", server_id: "s1", unread_count: 1 });
+    expect(actionsFor(category).unread).toBe(true);
+    void actionsFor(category).markRead();
+    expect(cache.markRead).toHaveBeenCalledExactlyOnceWith({ category: "k1" });
   });
 });
 

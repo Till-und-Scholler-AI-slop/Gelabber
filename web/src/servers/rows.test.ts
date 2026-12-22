@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 
-import { buildRows, channelOrder, pickChannel, sidebarRows } from "./rows.ts";
+import {
+  buildRows,
+  channelOrder,
+  foldRows,
+  pickChannel,
+  sidebarRows,
+} from "./rows.ts";
 import type { Category, Channel, ServerDetail } from "./types.ts";
 
 const server: ServerDetail = {
@@ -229,5 +235,41 @@ describe("sidebar order", () => {
         ]);
       },
     );
+  });
+
+  it("leaves of a folded category only the channels that stay (GEL-171)", () => {
+    const named: ServerDetail = {
+      ...withLooseVoice,
+      categories: [
+        category("cat-rooms", "Sprachkanäle"),
+        category("cat-text", "Text"),
+      ],
+      channels: [
+        channel("zocken", null, "Zocken", "voice"),
+        channel("ruhe", "cat-rooms", "Ruhe", "voice"),
+        channel("dev", "cat-text", "dev", "text"),
+        channel("ops", "cat-text", "ops", "text"),
+      ],
+    };
+    const keys = (collapsed: string[], stay: string[] = []) =>
+      foldRows(sidebarRows(named), collapsed, new Set(stay)).map(
+        (row) => row.key,
+      );
+    expect(keys(["cat-text"], ["ops"])).toEqual([
+      "cat-rooms",
+      "zocken",
+      "ruhe",
+      "cat-text",
+      "ops",
+    ]);
+    // The uncategorised rooms listed in it fold with it.
+    expect(keys(["cat-rooms"])).toEqual([
+      "cat-rooms",
+      "cat-text",
+      "dev",
+      "ops",
+    ]);
+    // The order behind shortcuts and lists keeps every channel.
+    expect(channelOrder(named)).toHaveLength(4);
   });
 });

@@ -798,18 +798,28 @@ export function useChangeTemplate(serverId: string) {
   });
 }
 
-/** What a member without their own setting for a server gets (GEL-203),
- * as the cached list says; the list is read again when it changes. */
-export function readDefaultLevel(
+/** What a channel's notifications follow in its server
+ * (notificationSettings.ts `InServer`), as far as cached: the level a member
+ * without their own setting gets (GEL-203), from the list, which is read
+ * again when it changes, and the channel's category, from the detail. */
+export function readPlace(
   client: QueryClient,
   stamp: { userId: string; generation: number },
   serverId: string,
-): ServerNotifyLevel {
-  return (
-    client
-      .getQueryData<Server[]>(serverKeys.list(stamp.userId, stamp.generation))
-      ?.find((server) => server.id === serverId)?.default_notify_level ?? "all"
-  );
+  channelId: string,
+): { id: string; defaultLevel: ServerNotifyLevel; categoryId: string | null } {
+  const { userId, generation } = stamp;
+  const server = client
+    .getQueryData<Server[]>(serverKeys.list(userId, generation))
+    ?.find((row) => row.id === serverId);
+  const channel = client
+    .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, serverId))
+    ?.channels.find((row) => row.id === channelId);
+  return {
+    id: serverId,
+    defaultLevel: server?.default_notify_level ?? "all",
+    categoryId: channel?.category_id ?? null,
+  };
 }
 
 /** The cached detail, if any — the freshest state including optimistic writes. */

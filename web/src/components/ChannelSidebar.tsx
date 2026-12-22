@@ -5,6 +5,8 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { unreadEdges, type EdgeHint } from "./unreadEdges.ts";
 import { openNotificationSettings } from "./notificationTarget.ts";
 import {
+  useCategoriesSupported,
+  useCategorySetting,
   useChannelMute,
   useOwnLevel,
   useServerMuted,
@@ -79,6 +81,11 @@ import {
   ROW_ITEM,
   useRovingRow,
 } from "./rowKeys.ts";
+import {
+  collapsedIn,
+  toggleCategory,
+  useCollapsedCategories,
+} from "../servers/collapsedCategories.ts";
 import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
@@ -358,7 +365,7 @@ export function ChannelSidebar({
     s.serverId === server.id ? s.channelId : null,
   );
   const live = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
-  const rows = useSidebarRows(server);
+  const rows = useSidebarRows(server, activeChannelId);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(
     null,
   );
@@ -505,6 +512,9 @@ export function ChannelSidebar({
             }),
           )
         }
+        onCategoryNotifications={(category) =>
+          fromDrawer(() => openNotificationSettings(categoryTarget(category)))
+        }
       />
 
       <UserPanel contextId={server.id} />
@@ -567,12 +577,18 @@ type RowMenu =
   | { kind: "channel"; channel: Channel }
   | { kind: "category"; category: Category };
 
+const categoryTarget = (category: Category) => ({
+  scope: "category" as const,
+  id: category.id,
+  name: category.name,
+  serverId: category.server_id,
+});
+
 /** Rows the arrow keys stop at: those with a link or a button. */
-function navigable(row: SidebarRow, manageChannels: boolean): boolean {
+function navigable(row: SidebarRow): boolean {
   if (row.kind === "participant" || row.kind === "crowd") return true;
   if (row.kind === "channel") return !isPendingId(row.channel.id);
-  if (row.kind === "category")
-    return manageChannels && !isPendingId(row.category.id);
+  if (row.kind === "category") return !isPendingId(row.category.id);
   return false;
 }
 
@@ -589,6 +605,7 @@ export function ChannelList({
   onOpenProfile,
   onSetStatus,
   onChannelNotifications,
+  onCategoryNotifications,
 }: {
   server: ServerDetail;
   rows: SidebarRow[];
@@ -604,11 +621,16 @@ export function ChannelList({
   onSetStatus: (channel: Channel) => void;
   /** The notification dialog of a text channel, from its menu. */
   onChannelNotifications: (channel: Channel) => void;
+  /** The notification dialog of a category, from its menu (GEL-171). */
+  onCategoryNotifications: (category: Category) => void;
 }) {
   const t = useT(shell);
   const seats = useVoiceRoster((s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY);
   const calls = useVoiceRoster((s) => s.calls[server.id]);
   const self = useUserId();
+  const collapsed = useCollapsedCategories((s) =>
+    collapsedIn(s, self, server.id),
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   // The visible span of the list, for the bars at its edges.
   const [view, setView] = useState({ top: 0, bottom: 0 });
@@ -665,14 +687,14 @@ export function ChannelList({
   const hasChannel = rows.some((row) => row.kind === "channel");
   // The key hint is read once, on the list's first row, not on every Tab
   // stop.
-  const hintKey = rows.find((row) => navigable(row, manageChannels))?.key;
+  const hintKey = rows.find((row) => navigable(row))?.key;
   // The list is one Tab stop; ↑ and ↓ move between its rows.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const items = virtualizer.getVirtualItems();
   const stop = listStop(
     items.flatMap((item) => {
       const row = rows[item.index];
-      return row && navigable(row, manageChannels) ? [row.key] : [];
+      return row && navigable(row) ? [row.key] : [];
     }),
     focusedKey,
     activeChannelId,
@@ -838,13 +860,22 @@ export function ChannelList({
                   setFocusedKey(row.key);
                 }}
                 style={{ top: item.start, height: item.size }}
-                {...(navigable(row, manageChannels) ? LIST_ROW : {})}
+                {...(navigable(row) ? LIST_ROW : {})}
               >
                 {row.kind === "section" ? (
                   <h3 className="sidebar-section-heading">{row.label}</h3>
                 ) : row.kind === "category" ? (
                   <CategoryRow
                     category={row.category}
+                    collapsed={collapsed.includes(row.category.id)}
+                    onToggle={() =>
+                      toggleCategory(
+                        self,
+                        server.id,
+                        row.category.id,
+                        server.categories,
+                      )
+                    }
                     manage={manageChannels}
                     coarse={touch}
                     stop={row.key === stop}
@@ -948,6 +979,7 @@ export function ChannelList({
             onEditChannel={onEditChannel}
             onDeleteChannel={(channel) => void removeChannel(channel)}
             onNotifications={onChannelNotifications}
+            onCategoryNotifications={onCategoryNotifications}
             status={
               menu.kind === "channel" && menu.channel.kind === "voice"
                 ? statusRights(server, menu.channel.id, seats, calls, self)
@@ -1036,6 +1068,7 @@ function SidebarRowMenu({
   onEditChannel,
   onDeleteChannel,
   onNotifications,
+  onCategoryNotifications,
   status,
   onSetStatus,
   onOpen,
@@ -1051,6 +1084,7 @@ function SidebarRowMenu({
   onEditChannel: (channel: Channel) => void;
   onDeleteChannel: (channel: Channel) => void;
   onNotifications: (channel: Channel) => void;
+  onCategoryNotifications: (category: Category) => void;
   /** What the user may do with the voice channel's status. */
   status: ReturnType<typeof statusRights> | null;
   onSetStatus: (channel: Channel) => void;
@@ -1061,15 +1095,11 @@ function SidebarRowMenu({
 }) {
   const t = useT(shell);
   const tv = useT(voiceCatalog);
+  const categoriesSupported = useCategoriesSupported((s) => s.supported);
   if (menu.kind === "category") {
     const { category } = menu;
-    return (
-      <RowMenu
-        open
-        onClose={onClose}
-        anchor={anchor}
-        label={t("rowMenu.categoryLabel", { name: category.name })}
-        entries={[
+    const managing: MenuEntry[] = manage
+      ? [
           {
             kind: "item",
             label: t("rowMenu.createChannelHere"),
@@ -1090,7 +1120,28 @@ function SidebarRowMenu({
             danger: true,
             onSelect: () => onDeleteCategory(category),
           },
-        ]}
+        ]
+      : [];
+    const label = t("rowMenu.categoryLabel", { name: category.name });
+    // A v0.30 server knows no category settings (remove in v0.32).
+    if (!categoriesSupported)
+      return (
+        <RowMenu
+          open
+          onClose={onClose}
+          anchor={anchor}
+          label={label}
+          entries={managing}
+        />
+      );
+    return (
+      <NotificationRowMenu
+        target={categoryTarget(category)}
+        label={label}
+        anchor={anchor}
+        onClose={onClose}
+        extra={managing}
+        onSettings={() => onCategoryNotifications(category)}
       />
     );
   }
@@ -1387,8 +1438,11 @@ export function ParticipantRowView({
   );
 }
 
+/** A category: its name folds its channels away and back (GEL-171). */
 function CategoryRow({
   category,
+  collapsed,
+  onToggle,
   manage,
   coarse,
   stop,
@@ -1398,6 +1452,8 @@ function CategoryRow({
   onMenu,
 }: {
   category: Category;
+  collapsed: boolean;
+  onToggle: () => void;
   manage: boolean;
   coarse: boolean;
   stop: boolean;
@@ -1409,7 +1465,12 @@ function CategoryRow({
 }) {
   const t = useT(shell);
   const pending = isPendingId(category.id);
-  const actions = manage && !pending;
+  // On a v0.30 server only who manages channels has a menu here (remove in
+  // v0.32).
+  const supported = useCategoriesSupported((s) => s.supported);
+  const actions = !pending && (manage || supported);
+  const { mute, level } = useCategorySetting(category.id);
+  const bell = useRowBell(rowBell(mute, level));
   const roving = useRovingRow(actions, stop);
   const hold = useHoldMenu(actions ? onMenu : undefined);
   return (
@@ -1419,43 +1480,61 @@ function CategoryRow({
         pending ? "opacity-50" : "",
         menuOpen ? "is-menu-open" : "",
       ].join(" ")}
-      {...hold}
       {...roving.keys}
       {...(actions ? rowMenuKeys(onMenu, roving.keys.onKeyDown) : {})}
     >
-      <h3 className="sidebar-category-name">{category.name}</h3>
+      <h3 className="sidebar-category-heading">
+        <button
+          type="button"
+          className="sidebar-category-toggle"
+          aria-expanded={!collapsed}
+          aria-describedby={
+            [hintId, bell.describedBy].filter(Boolean).join(" ") || undefined
+          }
+          disabled={pending}
+          tabIndex={roving.tabIndex(0)}
+          {...hold}
+          {...bell.focus}
+          onClick={onToggle}
+          {...ROW_ITEM}
+        >
+          <ChevronIcon size={12} className="sidebar-category-chevron" />
+          <span className="sidebar-category-name">{category.name}</span>
+          {bell.icon}
+        </button>
+      </h3>
       {!actions ? null : coarse ? (
         <span className={TOUCH_ACTIONS}>
           <IconButton
             label={t("category.actionsLabel", { name: category.name })}
             onClick={(event) => onMenu(event.currentTarget)}
             small
-            describedBy={hintId}
-            tabIndex={roving.tabIndex(0)}
+            expanded={menuOpen}
+            tabIndex={roving.tabIndex(1)}
           >
             <MoreIcon size={18} />
           </IconButton>
         </span>
       ) : (
-        // The row's only way in from the keyboard: these stay focusable
-        // (only faded) while out of sight. Renaming and deleting are in the
-        // menu.
+        // These stay focusable (only faded) while out of sight. Renaming
+        // and deleting are in the menu.
         <span className={HOVER_ACTIONS}>
-          <IconButton
-            label={t("category.createChannelLabel", { name: category.name })}
-            onClick={onAdd}
-            small
-            describedBy={hintId}
-            tabIndex={roving.tabIndex(0)}
-          >
-            <PlusIcon size={14} />
-          </IconButton>
+          {manage ? (
+            <IconButton
+              label={t("category.createChannelLabel", { name: category.name })}
+              onClick={onAdd}
+              small
+              tabIndex={roving.tabIndex(1)}
+            >
+              <PlusIcon size={14} />
+            </IconButton>
+          ) : null}
           <IconButton
             label={t("category.actionsLabel", { name: category.name })}
             onClick={(event) => onMenu(event.currentTarget)}
             small
             expanded={menuOpen}
-            tabIndex={roving.tabIndex(1)}
+            tabIndex={roving.tabIndex(manage ? 2 : 1)}
           >
             <MoreIcon size={14} />
           </IconButton>

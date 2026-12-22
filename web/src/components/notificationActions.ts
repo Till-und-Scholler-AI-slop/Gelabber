@@ -1,4 +1,4 @@
-// What can be done with the notifications of a server or conversation,
+// What can be done with the notifications of a server, category or conversation,
 // shared by its row menu (RowMenu.tsx) and the notification dialog: mark it
 // read, mute it for a while, pick its level, a server's Live notices. Each
 // call saves at once.
@@ -18,7 +18,7 @@ import {
 } from "../messages/notificationSettings.ts";
 import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
-import { useServers } from "../servers/queries.ts";
+import { useRawServer, useServers } from "../servers/queries.ts";
 import { liveWanted } from "../voice/liveNotices.ts";
 import {
   minutesUntil,
@@ -90,20 +90,26 @@ export const LEVELS: { level: NotifyLevel; label: string; hint: string }[] = [
 export const levelName = (level: NotifyLevel) =>
   LEVELS.find((row) => row.level === level)!.label;
 
+/** The level a target without its own gets, and what gives it: a channel's
+ * category where that has a level (GEL-171), else the server. */
+export type Inherited = { level: NotifyLevel; from: "category" | "server" };
+
 /** The level choice `null` stands for, named with what it means: a
- * channel's "Wie der Server (…)", a server's default (GEL-203). Direct
- * messages inherit nothing. */
+ * channel's "Wie die Kategorie (…)" or "Wie der Server (…)", a server's
+ * default (GEL-203). Direct messages inherit nothing. */
 export function inheritLabel(
   target: NotificationTarget,
-  inherited: NotifyLevel,
+  inherited: Inherited,
 ): string | null {
   const key = target.serverId
-    ? "level.inherit"
+    ? inherited.from === "category"
+      ? "level.inheritCategory"
+      : "level.inherit"
     : target.scope === "server" && !target.allDms
       ? "level.serverDefault"
       : null;
   return key
-    ? translate(notifications, key, { level: levelName(inherited) })
+    ? translate(notifications, key, { level: levelName(inherited.level) })
     : null;
 }
 
@@ -112,7 +118,7 @@ export function inheritLabel(
 export function levelHint(
   target: NotificationTarget,
   level: NotifyLevel | null,
-  inherited: NotifyLevel,
+  inherited: Inherited,
 ): string {
   return (
     (level === null ? inheritLabel(target, inherited) : null) ??
@@ -145,6 +151,15 @@ export type Snapshot = Pick<
   "level" | "muted" | "muted_until"
 >;
 
+/** What lies above a target and whose mute silences it too: its server
+ * (GEL-199), or a channel's category (GEL-171). */
+export type MutedAbove = {
+  scope: "category" | "server";
+  id: string;
+  name: string;
+  own: Snapshot;
+};
+
 /** The change that puts `snapshot` back at `now`: a mute keeps the end it
  * had, and one whose end has passed is not put back. The voice push stays
  * as it is. */
@@ -158,6 +173,12 @@ export function restoring(snapshot: Snapshot, now: number): SettingChange {
       : {}),
   };
 }
+
+const snapshotOf = ({ level, muted, muted_until }: Snapshot): Snapshot => ({
+  level,
+  muted,
+  muted_until,
+});
 
 export function useNotificationActions(target: NotificationTarget) {
   const { data: settings } = useNotificationSettings();
@@ -173,6 +194,14 @@ export function useNotificationActions(target: NotificationTarget) {
       : {};
   const server = target.serverId
     ? settingOf(settings, "server", target.serverId)
+    : null;
+  const { data: detail } = useRawServer(target.serverId);
+  const categoryId =
+    target.scope === "channel"
+      ? detail?.channels.find((row) => row.id === target.id)?.category_id
+      : null;
+  const category = categoryId
+    ? settingOf(settings, "category", categoryId)
     : null;
   // The server's own default (GEL-203), from the list the rail keeps.
   const serverId =
@@ -191,7 +220,33 @@ export function useNotificationActions(target: NotificationTarget) {
       ...runningMute,
       ...extra,
     });
-  const serverMuted = server ? isMuted(server, now) : false;
+  // The server first: while it is muted, lifting the category's mute would
+  // change nothing you notice.
+  const mutedAbove: MutedAbove | null =
+    server && isMuted(server, now)
+      ? {
+          scope: "server",
+          id: server.id,
+          name: servers?.find((row) => row.id === server.id)?.name ?? "",
+          own: snapshotOf(server),
+        }
+      : category && own.level === null && isMuted(category, now)
+        ? {
+            scope: "category",
+            id: category.id,
+            name:
+              detail?.categories.find((row) => row.id === category.id)?.name ??
+              "",
+            own: snapshotOf(category),
+          }
+        : null;
+  const inside = new Set(
+    target.scope === "category"
+      ? detail?.channels
+          .filter((row) => row.category_id === target.id)
+          .map((row) => row.id)
+      : [],
+  );
   return {
     own,
     muted: isMuted(own, now),
@@ -203,36 +258,29 @@ export function useNotificationActions(target: NotificationTarget) {
           ? row.server_id === null
           : target.scope === "server"
             ? row.server_id === target.id
-            : row.channel_id === target.id),
+            : target.scope === "category"
+              ? inside.has(row.channel_id)
+              : row.channel_id === target.id),
     ),
-    serverMuted,
-    /** The channel's server while its mute silences the channel (GEL-199). */
-    mutedServer:
-      server && serverMuted
-        ? {
-            name:
-              servers?.find((row) => row.id === target.serverId)?.name ?? "",
-            own: {
-              level: server.level,
-              muted: server.muted,
-              muted_until: server.muted_until,
-            },
-          }
-        : null,
-    unmuteServer: () =>
-      target.serverId && server
-        ? change("server", target.serverId, {
-            level: server.level,
+    mutedAbove,
+    unmuteAbove: () =>
+      mutedAbove
+        ? change(mutedAbove.scope, mutedAbove.id, {
+            level: mutedAbove.own.level,
             muted: false,
           })
         : Promise.resolve(),
-    restoreServer: (snapshot: Snapshot) =>
-      target.serverId
-        ? change("server", target.serverId, restoring(snapshot, serverNow()))
-        : Promise.resolve(),
-    /** What `null` means: for a channel "Wie der Server", the server's own
-     * level or its default; for a server its default. */
-    inherited: server?.level ?? serverDefault,
+    restoreAbove: ({ scope, id, own }: MutedAbove) =>
+      change(scope, id, restoring(own, serverNow())),
+    /** What `null` means: for a channel its category's level, where it has
+     * one, or "Wie der Server", the server's own level or its default; for a
+     * category likewise the server's; for a server its default. */
+    inherited: (category?.level
+      ? { level: category.level, from: "category" }
+      : {
+          level: server?.level ?? serverDefault,
+          from: "server",
+        }) as Inherited,
     /** Whether a level choice is the one set; `null` inherits. A direct
      * message has nothing to inherit, so `null` is "all" there. */
     isLevel: (level: NotifyLevel | null) =>
@@ -279,7 +327,9 @@ export function useNotificationActions(target: NotificationTarget) {
           ? { all: "dms" }
           : target.scope === "server"
             ? { server: target.id }
-            : { channel: target.id },
+            : target.scope === "category"
+              ? { category: target.id }
+              : { channel: target.id },
       ),
     openSettings: () => openNotificationSettings(target),
   };

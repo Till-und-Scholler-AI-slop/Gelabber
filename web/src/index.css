@@ -1342,7 +1342,39 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   align-items: flex-end;
   justify-content: space-between;
   gap: 5px;
-  padding: 0 3px 5px 8px;
+  padding-right: 3px;
+}
+.sidebar-category-row > .sidebar-row-actions {
+  margin-bottom: 5px;
+}
+.sidebar-category-heading {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+}
+/* The whole row folds the category, not only the name. */
+.sidebar-category-toggle {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 0 0 7px 8px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-category-toggle:hover {
+  color: var(--lr-text);
+}
+.sidebar-category-chevron {
+  flex-shrink: 0;
+  margin-bottom: 1px;
+  transition: rotate var(--lr-dur-fast) var(--lr-ease);
+}
+.sidebar-category-toggle[aria-expanded="false"] > .sidebar-category-chevron {
+  rotate: -90deg;
 }
 /* Categories and the automatic voice group read alike: 11px caps on the
    same inset. */
@@ -1354,13 +1386,10 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   white-space: nowrap;
   font: var(--lr-type-caps);
   letter-spacing: 0.06em;
-  color: var(--lr-muted);
   text-transform: uppercase;
 }
-.sidebar-category-name {
-  margin-bottom: 2px;
-}
 .sidebar-section-heading {
+  color: var(--lr-muted);
   display: flex;
   align-items: flex-end;
   height: 34px;
@@ -2857,7 +2886,13 @@ html[data-reduced-motion="true"] *::after {
   }
   .sidebar-category-row {
     align-items: center;
+  }
+  .sidebar-category-toggle {
+    align-items: center;
     padding-bottom: 0;
+  }
+  .sidebar-category-chevron {
+    margin-bottom: 0;
   }
   .sidebar-participant {
     height: 40px;

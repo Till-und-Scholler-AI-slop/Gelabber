@@ -112,6 +112,7 @@ async function mount({
           onOpenProfile={noop}
           onSetStatus={noop}
           onChannelNotifications={noop}
+          onCategoryNotifications={noop}
         />
         <Outlet />
         <p style={{ position: "fixed", right: 0, bottom: 0 }}>abseits</p>

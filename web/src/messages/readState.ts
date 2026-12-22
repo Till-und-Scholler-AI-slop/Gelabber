@@ -46,7 +46,7 @@ export type ReadState = {
   mention_count: number;
   /** Effective notification level of the conversation (notifyLevel.ts). */
   level?: "all" | "mentions" | "none";
-  /** A mute of the conversation or its server; see `muted_until`. */
+  /** A mute of the conversation, its category or its server; see `muted_until`. */
   muted?: boolean;
   /** When that mute ends; null while muted: until turned back on. */
   muted_until?: string | null;
@@ -65,6 +65,11 @@ export const listReadState = (signal?: AbortSignal) =>
  * answer is the rows that moved. */
 export const markServerRead = (serverId: string) =>
   api<unknown>(`/servers/${serverId}/read`, { method: "PUT" }).then(readRows);
+/** The channels of a category the member sees (GEL-171), likewise. */
+export const markCategoryRead = (categoryId: string) =>
+  api<unknown>(`/categories/${categoryId}/read`, { method: "PUT" }).then(
+    readRows,
+  );
 /** One conversation up to its newest message, wherever the view is. */
 export const markChannelRead = (channelId: string) =>
   api<unknown>(`/channels/${channelId}/read`, { method: "PUT", body: {} }).then(
@@ -435,23 +440,29 @@ function previousPositions(
   });
 }
 
-/** "Als gelesen markieren" for a server, a conversation, or everything /
+/** "Als gelesen markieren" for a server, a category, a conversation, or everything /
  * all DMs. Ends the unread hold of what it read; resolves to its undo. */
 export function useMarkManyRead() {
   const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
   return async (
-    what: { server: string } | { channel: string } | { all: "all" | "dms" },
+    what:
+      | { server: string }
+      | { category: string }
+      | { channel: string }
+      | { all: "all" | "dms" },
   ): Promise<UndoRead> => {
     const stamp = { userId, generation };
     const before = client.getQueryData<ReadState[]>(readKey(stamp)) ?? [];
     const rows =
       "server" in what
         ? await markServerRead(what.server)
-        : "channel" in what
-          ? [await markChannelRead(what.channel)]
-          : await markAllRead(what.all);
+        : "category" in what
+          ? await markCategoryRead(what.category)
+          : "channel" in what
+            ? [await markChannelRead(what.channel)]
+            : await markAllRead(what.all);
     await applyAnswer(client, stamp, rows);
     for (const row of rows) releaseUnreadHold(row.channel_id);
     const positions = previousPositions(before, rows);

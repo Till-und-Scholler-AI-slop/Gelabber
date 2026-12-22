@@ -10,7 +10,7 @@ import { conversationName } from "../dms/group.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
 import { knownChannels } from "../servers/knownChannels.ts";
-import { readDefaultLevel, serverKeys } from "../servers/queries.ts";
+import { readPlace, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
@@ -346,8 +346,8 @@ export function createMessageNotices(
       return;
     const dm = isDmTopic(event.s, event.c);
     // Level and mute of the conversation (#242), from the unread rows.
-    // A conversation too new for a row yet follows its own setting and
-    // its server's, as the row would (#276).
+    // A conversation too new for a row yet follows its own setting, its
+    // category's and its server's, as the row would (#276).
     const row =
       client
         .getQueryData<ReadState[]>(readKey({ userId, generation }))
@@ -357,16 +357,7 @@ export function createMessageNotices(
           settingsKey({ userId, generation }),
         ),
         event.c,
-        dm
-          ? null
-          : {
-              id: event.s,
-              defaultLevel: readDefaultLevel(
-                client,
-                { userId, generation },
-                event.s,
-              ),
-            },
+        dm ? null : readPlace(client, { userId, generation }, event.s, event.c),
         deps.serverNow(),
       );
     // Where `@everyone` and `@here` are ignored, only a personal mention

@@ -151,6 +151,7 @@ function list({
       onOpenProfile={noop}
       onSetStatus={noop}
       onChannelNotifications={noop}
+      onCategoryNotifications={noop}
     />,
   );
 }

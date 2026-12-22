@@ -1,8 +1,9 @@
-// Notification level and mute of a server, a channel or a DM (issue #242),
+// Notification level and mute of a server, a category (GEL-171), a channel or
+// a DM (issue #242),
 // and a server's voice push and Live notices, opened by the bell in its
 // header or from its row menu (RowMenu.tsx), which has the quick choices.
 // A server's also ignores `@everyone` and `@here` on request and lists its
-// channels with a setting of their own (GEL-207). Every choice is saved at
+// categories and channels with a setting of their own (GEL-207). Every choice is saved at
 // once.
 import { useState } from "react";
 
@@ -24,7 +25,7 @@ import {
 import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
 import { useRawServer } from "../servers/queries.ts";
 import { channelTag } from "../servers/overview.ts";
-import { channelOrder } from "../servers/rows.ts";
+import { sidebarRows } from "../servers/rows.ts";
 import {
   LEVELS,
   MUTES,
@@ -32,6 +33,7 @@ import {
   levelHint,
   mutedLine,
   useNotificationActions,
+  type Inherited,
 } from "./notificationActions.ts";
 import {
   openNotificationSettings,
@@ -138,8 +140,20 @@ export function NotificationSettingsForm({
           </div>
         )}
         <p className="ui-hint">
-          {target.dm ? t("dialog.muteHint.dm") : t("dialog.muteHint.channel")}
-          {actions.serverMuted ? ` ${t("dialog.serverMuted")}` : ""}
+          {t(
+            target.dm
+              ? "dialog.muteHint.dm"
+              : target.scope === "category"
+                ? "dialog.muteHint.category"
+                : "dialog.muteHint.channel",
+          )}
+          {actions.mutedAbove
+            ? ` ${t(
+                actions.mutedAbove.scope === "server"
+                  ? "dialog.serverMuted"
+                  : "dialog.categoryMuted",
+              )}`
+            : ""}
         </p>
       </section>
       {target.dm ? null : (
@@ -218,9 +232,9 @@ export function NotificationSettingsForm({
         </section>
       ) : null}
       {ownServer ? (
-        <OwnChannelSettings
+        <OwnSettings
           serverId={target.id}
-          serverLevel={actions.own.level ?? actions.inherited}
+          serverLevel={actions.own.level ?? actions.inherited.level}
           saving={saving}
           save={save}
         />
@@ -240,18 +254,18 @@ export function NotificationSettingsForm({
   );
 }
 
-/** The server's channels that have a setting of their own (GEL-207), in
- * the sidebar's order, each with what it is set to and a way back to the
- * server's. Channels the member does not see are not in the server's
- * detail, and so not listed. */
-function OwnChannelSettings({
+/** The server's categories (GEL-171) and channels that have a setting of
+ * their own (GEL-207), in the sidebar's order, each with what it is set to
+ * and a way back to what is above it. Those the member does not see are not
+ * in the server's detail, and so not listed. */
+function OwnSettings({
   serverId,
   serverLevel,
   saving,
   save,
 }: {
   serverId: string;
-  /** What a channel without its own level gets. */
+  /** What a category, or a channel outside one, gets without its own. */
   serverLevel: NotifyLevel;
   saving: boolean;
   save: (next: Promise<unknown>) => Promise<void>;
@@ -264,12 +278,27 @@ function OwnChannelSettings({
   if (!server) return null;
   const own = new Map(
     (settings ?? [])
-      .filter((row) => row.scope === "channel")
+      .filter((row) => row.scope !== "server")
       .map((row) => [row.id, row]),
   );
-  const rows = channelOrder(server).flatMap((channel) => {
-    const setting = own.get(channel.id);
-    return setting ? [{ channel, setting }] : [];
+  const rows = sidebarRows(server).flatMap((row) => {
+    const place =
+      row.kind === "category"
+        ? { id: row.category.id, name: row.category.name, category: null }
+        : row.kind === "channel"
+          ? {
+              id: row.channel.id,
+              name: channelTag(row.channel),
+              category: row.channel.category_id,
+            }
+          : null;
+    const setting = place && own.get(place.id);
+    if (!setting) return [];
+    const above = place.category ? own.get(place.category)?.level : null;
+    const inherited: Inherited = above
+      ? { level: above, from: "category" }
+      : { level: serverLevel, from: "server" };
+    return [{ name: place.name, setting, inherited }];
   });
   return (
     <section aria-labelledby="notify-channels" className="flex flex-col gap-2">
@@ -280,17 +309,17 @@ function OwnChannelSettings({
         <p className="ui-hint">{t("channels.none")}</p>
       ) : (
         <ul className="notify-channels">
-          {rows.map(({ channel, setting }) => {
-            const name = channelTag(channel);
+          {rows.map(({ name, setting, inherited }) => {
+            const { scope, id } = setting;
             return (
-              <li key={channel.id} className="notify-channel">
+              <li key={id} className="notify-channel">
                 <div className="flex min-w-0 flex-col">
                   <span className="notify-channel-name">{name}</span>
                   <span className="ui-hint">
                     {levelHint(
-                      { scope: "channel", id: channel.id, name, serverId },
+                      { scope, id, name, serverId },
                       setting.level,
-                      serverLevel,
+                      inherited,
                     )}
                   </span>
                   {isMuted(setting, now) ? (
@@ -305,12 +334,7 @@ function OwnChannelSettings({
                   disabled={saving}
                   aria-label={t("channels.resetLabel", { name })}
                   onClick={() =>
-                    void save(
-                      change("channel", channel.id, {
-                        level: null,
-                        muted: false,
-                      }),
-                    )
+                    void save(change(scope, id, { level: null, muted: false }))
                   }
                 >
                   {t("channels.reset")}

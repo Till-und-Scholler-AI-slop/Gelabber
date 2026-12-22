@@ -9,8 +9,20 @@ import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { compareNames } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { unreadKind } from "../messages/notifyLevel.ts";
+import { useBadges } from "../messages/useBadge.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import { sidebarRows, type Row, type SectionRow } from "../servers/rows.ts";
+import { useUserId } from "../auth/scope.ts";
+import {
+  collapsedIn,
+  useCollapsedCategories,
+} from "../servers/collapsedCategories.ts";
+import {
+  foldRows,
+  sidebarRows,
+  type Row,
+  type SectionRow,
+} from "../servers/rows.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
@@ -20,6 +32,7 @@ import {
   type ServerCalls,
   type VoiceFlags,
 } from "../voice/roster.ts";
+import { useVoice } from "../voice/session.ts";
 
 /** Up to this many people a voice channel lists by name, and this many
  * avatars its compact row shows. */
@@ -122,8 +135,28 @@ function withParticipants(
   });
 }
 
-/** The channel list's rows, with who sits in each voice channel. */
-export function useSidebarRows(server: ServerDetail): SidebarRow[] {
+/**
+ * The channel list's rows, with who sits in each voice channel. A folded
+ * category keeps the channels someone still looks for there: those with a
+ * badge, the open one, the own call's and voice channels with people.
+ */
+export function useSidebarRows(
+  server: ServerDetail,
+  activeChannelId?: string,
+): SidebarRow[] {
+  const userId = useUserId();
+  const collapsed = useCollapsedCategories((s) =>
+    collapsedIn(s, userId, server.id),
+  );
+  const callChannelId = useVoice((s) => s.channelId);
+  const badges = useBadges();
+  // As one string: the badges are a new map each time.
+  const unread = server.channels
+    .flatMap(({ id }) => {
+      const badge = badges.get(id);
+      return badge && unreadKind(badge) ? [id] : [];
+    })
+    .join(" ");
   const live = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
   const occupancy = useVoiceRoster(
     (s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY,
@@ -136,7 +169,15 @@ export function useSidebarRows(server: ServerDetail): SidebarRow[] {
   return useMemo(
     () =>
       withParticipants(
-        sidebarRows(server),
+        foldRows(
+          sidebarRows(server),
+          collapsed,
+          new Set([
+            ...unread.split(" "),
+            ...Object.values(occupancy).map((flags) => flags.channelId),
+            ...[activeChannelId, callChannelId].filter((id) => id != null),
+          ]),
+        ),
         server,
         occupancy,
         live,
@@ -145,6 +186,18 @@ export function useSidebarRows(server: ServerDetail): SidebarRow[] {
         open,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [server, occupancy, live, calls, compact, open, locale],
+    [
+      server,
+      collapsed,
+      unread,
+      activeChannelId,
+      callChannelId,
+      occupancy,
+      live,
+      calls,
+      compact,
+      open,
+      locale,
+    ],
   );
 }
