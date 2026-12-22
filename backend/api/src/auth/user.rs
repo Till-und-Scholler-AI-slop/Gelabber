@@ -84,8 +84,8 @@ macro_rules! user_columns {
             "u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, u.created_at, \
              u.bio, u.pronouns, ",
             $crate::status_columns!(),
-            ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, \
-             u.name_color, u.locale, \
+            ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+             u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, u.locale, \
              CASE WHEN u.status_until > now() THEN u.status_until END AS status_until"
         )
     };
@@ -132,6 +132,12 @@ pub struct ProfileCard {
     pub banner_url: Option<String>,
     /// One of `validate::AVATAR_DECORATIONS`.
     pub avatar_decoration: Option<String>,
+    /// One of `validate::PROFILE_EFFECTS` (GEL-335).
+    pub profile_effect: Option<String>,
+    /// One of `validate::CARD_FRAMES` (GEL-335).
+    pub card_frame: Option<String>,
+    /// The card's background and border mix in `accent_color` (GEL-335).
+    pub card_tinted: bool,
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub name_style: NameStyle,
@@ -141,8 +147,8 @@ impl ProfileCard {
     /// The card as someone reads it to whom it does not show whole
     /// ([`card_whole!`](crate::card_whole)): its owner blocks them (GEL-316)
     /// or shows it only to friends (GEL-102). It is without the about text,
-    /// pronouns, status, banner and colours. The avatar decoration and the
-    /// name style stay, like the name and the picture. The fields kept are
+    /// pronouns, status, banner, colours, effect and card frame. The avatar
+    /// decoration and the name style stay, like the name and the picture. The fields kept are
     /// named here, so a new one is hidden until it is added.
     pub fn reduced(self) -> Self {
         Self {
@@ -276,7 +282,8 @@ pub async fn public_profile(
     let seen = sqlx::query_as::<_, SeenProfile>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, ",
         crate::status_columns!(),
-        ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
+        ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+                u.profile_effect, u.card_frame, u.card_tinted, u.name_font, u.name_color, \
                 u.deactivated_at IS NOT NULL AS deactivated, ",
         crate::worn_tag!("$3"),
         " AS tag, ",
@@ -722,6 +729,9 @@ pub struct ProfilePatch {
     pub banner_color: Option<Option<String>>,
     pub banner_url: Option<Option<String>>,
     pub avatar_decoration: Option<Option<String>>,
+    pub profile_effect: Option<Option<String>>,
+    pub card_frame: Option<Option<String>>,
+    pub card_tinted: Option<bool>,
     pub name_font: Option<Option<String>>,
     pub name_color: Option<Option<String>>,
 }
@@ -764,6 +774,8 @@ pub async fn update_profile(
         &patch.avatar_decoration,
         &patch.name_font,
         &patch.name_color,
+        &patch.profile_effect,
+        &patch.card_frame,
     ];
     let mut query = sqlx::query_as::<_, ProfileUpdate>(concat!(
         "UPDATE users u \
@@ -777,9 +789,12 @@ pub async fn update_profile(
              avatar_decoration = CASE WHEN $15 THEN $16 ELSE u.avatar_decoration END, \
              name_font = CASE WHEN $17 THEN $18 ELSE u.name_font END, \
              name_color = CASE WHEN $19 THEN $20 ELSE u.name_color END, \
-             status_text = CASE WHEN $21 THEN $22 ELSE u.status_text END, \
-             status_emoji = CASE WHEN $21 THEN $23 ELSE u.status_emoji END, \
-             status_until = CASE WHEN $21 THEN $24 ELSE u.status_until END, \
+             profile_effect = CASE WHEN $21 THEN $22 ELSE u.profile_effect END, \
+             card_frame = CASE WHEN $23 THEN $24 ELSE u.card_frame END, \
+             status_text = CASE WHEN $25 THEN $26 ELSE u.status_text END, \
+             status_emoji = CASE WHEN $25 THEN $27 ELSE u.status_emoji END, \
+             status_until = CASE WHEN $25 THEN $28 ELSE u.status_until END, \
+             card_tinted = COALESCE($29, u.card_tinted), \
              updated_at = now() \
          FROM (SELECT id, avatar_url, banner_url FROM users WHERE id = $1 FOR NO KEY UPDATE) prev \
          WHERE u.id = prev.id \
@@ -797,7 +812,8 @@ pub async fn update_profile(
         .bind(patch.status.is_some())
         .bind(status.text)
         .bind(status.emoji)
-        .bind(status.until);
+        .bind(status.until)
+        .bind(patch.card_tinted);
     Ok(query.fetch_optional(db).await?)
 }
 

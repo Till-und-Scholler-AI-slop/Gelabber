@@ -18,7 +18,9 @@ use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::username;
-use crate::widgets::{Avatar, AvatarSize, Button, TextField, hairline_h, load_error};
+use crate::widgets::{
+    Avatar, AvatarFrame, AvatarSize, Button, TextField, framed, hairline_h, load_error,
+};
 use uuid::Uuid;
 
 /// The page body's width (`.friends-page__body`).
@@ -306,6 +308,8 @@ pub(crate) struct RowPerson<'a> {
     /// and someone blocked.
     pub style: gelabber_client::PersonStyle,
     pub avatar_url: Option<&'a str>,
+    /// Around the avatar (GEL-335).
+    pub frame: Option<AvatarFrame>,
     /// The line under the name ("@lena · Online").
     pub under: Option<&'a str>,
     /// A third line, under `under`: a request's time and servers (GEL-318).
@@ -339,6 +343,7 @@ fn request_person_row(
         name: &person.name,
         style: person.style.clone(),
         avatar_url: person.avatar_url.as_deref(),
+        frame: None,
         under: Some(&under),
         note: None,
         clickable: false,
@@ -381,12 +386,12 @@ pub(crate) fn person_row(
         }
     }
     let avatar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 18.0), Vec2::splat(36.0));
-    Avatar::new(Some(person.id), person.name)
+    let picture = Avatar::new(Some(person.id), person.name)
         .image(person.avatar_url, app.images)
         .size(AvatarSize::Md)
         .presence(presence)
-        .ring(c.bg)
-        .paint(ui, avatar);
+        .ring(c.bg);
+    framed(ui, avatar, person.frame, c.bg, || picture.paint(ui, avatar));
     if person.clickable {
         let at = ui.interact(avatar, row.id.with("avatar"), Sense::click());
         let label = gelabber_i18n::members::profile_title(person.name);
@@ -494,6 +499,7 @@ fn friend_rows(
             name: &friend.user.name,
             style: friend.user.style.clone(),
             avatar_url: friend.user.avatar_url.as_deref(),
+            frame: AvatarFrame::styled(&friend.frame),
             under: Some(&under),
             note: None,
             clickable: true,
@@ -844,6 +850,7 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
         name: dm.peer.shown_name(),
         style: Default::default(),
         avatar_url: dm.peer.avatar_url.as_deref(),
+        frame: None,
         under: text.as_deref().or(meta.as_deref()),
         note: text.as_ref().and(meta.as_deref()),
         clickable: false,

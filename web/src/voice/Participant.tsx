@@ -20,6 +20,7 @@ import type { NameStyle } from "../people/nameStyle.ts";
 import { StyledName } from "../components/StyledName.tsx";
 import { VoiceStateIcons } from "../components/VoiceStateIcons.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { AvatarFrame } from "../components/AvatarFrame.tsx";
 import { EyeIcon, LiveIcon, MoreIcon } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -238,14 +239,20 @@ export function Participant({
           disabled={!member}
           onClick={profile}
         >
-          <Avatar
-            // Initials and colour stay the account's (GEL-313).
-            id={id}
-            name={member?.name ?? name}
-            url={member?.avatar_url ?? fallbackAvatar}
-            size="lg"
-            className={speaking ? "is-speaking" : ""}
-          />
+          <AvatarFrame
+            decoration={member?.avatar_decoration}
+            accent={member?.accent_color}
+            speaking={speaking}
+          >
+            <Avatar
+              // Initials and colour stay the account's (GEL-313).
+              id={id}
+              name={member?.name ?? name}
+              url={member?.avatar_url ?? fallbackAvatar}
+              size="lg"
+              className={speaking ? "is-speaking" : ""}
+            />
+          </AvatarFrame>
           <span className="voice-room-connection" aria-hidden="true" />
         </button>
       )}

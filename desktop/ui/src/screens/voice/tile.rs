@@ -23,7 +23,7 @@ use crate::screens::shell::person_menu;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Popover, snap};
+use crate::widgets::{Popover, framed, snap};
 
 /// The participant menu of `user` is open, anchored at this rect.
 fn menu_id() -> Id {
@@ -547,6 +547,7 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         p.avatar.as_deref(),
         20.0,
         c.surface,
+        p.frame,
         p.speaking,
     );
     // The connection dot: 15px at 2 % from the corner, 2px surface ring.
@@ -713,6 +714,7 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         p.avatar.as_deref(),
         13.0,
         c.surface,
+        p.frame,
         p.speaking,
     );
     avatar_button(ui, avatar, id.with("avatar"), server, p);
@@ -820,6 +822,7 @@ pub fn strip_person(
         p.avatar.as_deref(),
         15.0,
         fill,
+        p.frame,
         p.speaking,
     );
     if kino {
@@ -961,6 +964,7 @@ pub fn seat_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Per
         p.avatar.as_deref(),
         14.0,
         c.bg,
+        p.frame,
         p.speaking,
     );
     avatar_button(ui, avatar, room_avatar_id(p.id), server, p);
@@ -1107,17 +1111,20 @@ pub fn person_tile(
             Stroke::new(3.0, c.speaking),
         );
     }
-    common::avatar(
-        ui,
-        app.images,
-        avatar,
-        Some(p.id),
-        &p.account,
-        p.avatar.as_deref(),
-        (diameter * 0.38).round(),
-        1.0,
-        c.surface,
-    );
+    let frame = p.frame.filter(|_| !p.speaking);
+    framed(ui, avatar, frame, c.surface, || {
+        common::avatar(
+            ui,
+            app.images,
+            avatar,
+            Some(p.id),
+            &p.account,
+            p.avatar.as_deref(),
+            (diameter * 0.38).round(),
+            1.0,
+            c.surface,
+        );
+    });
     let ty = avatar.bottom() + gap;
     let name_at = pos2(cx - name.width() / 2.0, ty);
     name.paint(&clip, name_at);

@@ -1421,6 +1421,7 @@ fn full_card() -> Value {
         "bio": "Über mich", "pronouns": "sie/ihr", "status_text": "Im Urlaub",
         "accent_color": "#3366ff", "banner_color": "#112233", "avatar_decoration": "rainbow",
         "name_font": "light", "name_color": "coral",
+        "profile_effect": "stars", "card_frame": "double", "card_tinted": true,
     })
 }
 
@@ -1504,9 +1505,12 @@ async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
         "accent_color",
         "banner_color",
         "banner_url",
+        "profile_effect",
+        "card_frame",
     ] {
         assert_eq!(reduced[field], Value::Null, "{field}: {reduced}");
     }
+    assert_eq!(reduced["card_tinted"], false, "{reduced}");
     assert_eq!(reduced["name"], "Ada", "{reduced}");
     assert_eq!(reduced["username"], whole["username"], "{reduced}");
     assert_eq!(reduced["avatar_decoration"], "rainbow", "{reduced}");

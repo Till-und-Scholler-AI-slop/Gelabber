@@ -36,8 +36,8 @@ pub fn at_least(version: &str, major: u64, minor: u64) -> bool {
 }
 
 /// Whether the server that named `version` takes name styles, role
-/// gradients and role icons (GEL-82): v0.29 on, or one that named none
-/// yet. Remove in v0.30.
+/// gradients and role icons (GEL-82), and a card's effect, frame and tint
+/// (GEL-335): v0.29 on, or one that named none yet. Remove in v0.30.
 pub fn name_styles(version: Option<&str>) -> bool {
     version.is_none_or(|v| at_least(v, 0, 29))
 }

@@ -18,7 +18,7 @@ use crate::icons::{self, Icon};
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::{hairline_h, hairline_v};
+use crate::widgets::{AvatarFrame, framed, hairline_h, hairline_v};
 
 struct Entry {
     id: Uuid,
@@ -35,6 +35,8 @@ struct Entry {
     shown: String,
     username: String,
     avatar: Option<String>,
+    /// Around the avatar (GEL-335).
+    frame: Option<AvatarFrame>,
     status: Option<String>,
     voice: Option<(String, bool, bool)>,
     live: bool,
@@ -208,6 +210,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                                 || m.role == gelabber_client::Role::Owner,
                             shown: shown.name.to_owned(),
                             avatar: shown.avatar_url.map(str::to_owned),
+                            frame: match own {
+                                Some(u) => AvatarFrame::of(
+                                    u.avatar_decoration.as_deref(),
+                                    u.accent_color.as_deref(),
+                                ),
+                                None => AvatarFrame::of(
+                                    m.avatar_decoration.as_deref(),
+                                    m.accent_color.as_deref(),
+                                ),
+                            },
                             name,
                             username: own
                                 .map_or_else(|| m.username.clone(), |u| u.username.clone()),
@@ -398,17 +410,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         pos2(row.left() + 6.0, row.center().y - 16.0),
                         Vec2::splat(32.0),
                     );
-                    common::avatar(
-                        ui,
-                        app.images,
-                        avatar,
-                        Some(e.id),
-                        &e.name,
-                        e.avatar.as_deref(),
-                        13.0,
-                        if offline { 0.55 } else { 1.0 },
-                        under,
-                    );
+                    let opacity = if offline { 0.55 } else { 1.0 };
+                    let frame = e.frame.map(|f| f.faded(opacity));
+                    framed(ui, avatar, frame, c.bg, || {
+                        common::avatar(
+                            ui,
+                            app.images,
+                            avatar,
+                            Some(e.id),
+                            &e.name,
+                            e.avatar.as_deref(),
+                            13.0,
+                            opacity,
+                            under,
+                        );
+                    });
                     common::presence_dot(
                         ui.painter(),
                         &theme,
@@ -810,7 +826,8 @@ mod tests {
     }
 
     /// GEL-111: each row's dot shows the member's own presence, also where
-    /// the group says otherwise: do not disturb is listed under Online.
+    /// the group says otherwise: do not disturb is listed under Online. A
+    /// frame around the avatar leaves the dot in sight (GEL-335).
     #[test]
     fn a_rows_dot_shows_the_members_own_presence() {
         use crate::app::testkit::{
@@ -826,12 +843,16 @@ mod tests {
             let mut reply = workspace(method, path)?;
             if (method, path) == ("GET", &format!("/servers/{HOME}")) {
                 let members = reply.body["members"].as_array_mut()?;
-                for (user, name) in [(JONAS, "Jonas"), (MIA, "Mia"), (KAI, "Kai")] {
+                for (user, name, frame) in [
+                    (JONAS, "Jonas", "ring"),
+                    (MIA, "Mia", "stars"),
+                    (KAI, "Kai", "rainbow"),
+                ] {
                     members.push(serde_json::json!({
                         "user_id": user, "name": name, "username": name.to_lowercase(),
                         "deactivated": false, "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
-                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "accent_color": "#ff5500", "avatar_decoration": frame, "role": "member",
                         "role_ids": []
                     }));
                 }
@@ -889,6 +910,7 @@ mod tests {
             shown: "Rafi".into(),
             username: "rafi".into(),
             avatar: None,
+            frame: None,
             status: Some("Viben".into()),
             voice: Some(("Lernen 1 a bubensahne".into(), false, false)),
             live,

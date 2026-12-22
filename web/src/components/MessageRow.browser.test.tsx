@@ -55,6 +55,7 @@ import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import {
   AttemptActionsContext,
+  AuthorFrames,
   AuthorStyles,
   BanAuthor,
   ConversationPath,
@@ -63,6 +64,7 @@ import {
 import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { avatarFrames } from "./profileStyle.ts";
 import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
@@ -1597,6 +1599,26 @@ describe("the author's name style (GEL-321, GEL-82)", () => {
     expect(name?.textContent).toBe("Ada");
     expect(name?.querySelector(".styled-name__dot")).toBeNull();
     expect(name?.querySelector("[role=img]")).toBeNull();
+  });
+});
+
+describe("the author's avatar frame (GEL-335)", () => {
+  it("is drawn around the picture, which keeps its size", async () => {
+    const frames = avatarFrames([
+      ["u1", { avatar_decoration: "ring", accent_color: "#00aa88" }],
+    ]);
+    const screen = await render(
+      <AuthorFrames.Provider value={frames}>
+        {rowElement(message, () => {})}
+      </AuthorFrames.Provider>,
+    );
+    const avatar = () => screen.container.querySelector(".gel-avatar")!;
+    expect(avatar().closest(".gel-deco-ring")).not.toBeNull();
+    const framed = avatar().getBoundingClientRect().width;
+    // An author who left the server is in no list of people.
+    await screen.rerender(rowElement(message, () => {}));
+    expect(avatar().closest(".gel-deco")).toBeNull();
+    expect(avatar().getBoundingClientRect().width).toBe(framed);
   });
 });
 

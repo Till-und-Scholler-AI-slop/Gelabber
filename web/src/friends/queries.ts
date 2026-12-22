@@ -289,6 +289,8 @@ export function applyFriendProfile(
             },
             status_text: profile.status_text ?? undefined,
             status_emoji: profile.status_emoji,
+            avatar_decoration: profile.avatar_decoration,
+            accent_color: profile.accent_color,
           }
         : friend,
     ),

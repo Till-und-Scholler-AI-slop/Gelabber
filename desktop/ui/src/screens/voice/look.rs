@@ -12,6 +12,7 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::shell::common;
 use crate::theme::{Theme, corner};
+use crate::widgets::{AvatarFrame, framed};
 
 /// Video background and the pills over pictures (theme-independent).
 pub const VIDEO_BG: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x0e);
@@ -103,7 +104,8 @@ pub fn picture_speaking_edge(ui: &Ui, painter: &Painter, rect: Rect, radius: f32
 }
 
 /// An avatar circle: picture or initials (`font` px) on the person's
-/// tint, with the speaking ring when `speaking`.
+/// tint, with the speaking ring when `speaking`, which takes the place of
+/// their own `frame` (GEL-335).
 #[allow(clippy::too_many_arguments)]
 pub fn avatar(
     ui: &Ui,
@@ -114,13 +116,16 @@ pub fn avatar(
     url: Option<&str>,
     font: f32,
     under: Color32,
+    frame: Option<AvatarFrame>,
     speaking: bool,
 ) {
     let painter = ui.painter().clone();
     if speaking {
         speaking_ring(ui, &painter, rect, true);
     }
-    common::avatar(ui, images, rect, id, name, url, font, 1.0, under);
+    framed(ui, rect, frame.filter(|_| !speaking), under, || {
+        common::avatar(ui, images, rect, id, name, url, font, 1.0, under);
+    });
 }
 
 /// The voice state from `min` (`VoiceStateIcons`), `size` square with 2

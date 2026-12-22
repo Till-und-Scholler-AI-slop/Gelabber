@@ -265,6 +265,8 @@ function PeerAvatar({ dm }: { dm: DirectMessage }) {
       name={dm.peer.name}
       url={dm.peer.avatar_url}
       status={status}
+      decoration={dm.peer.avatar_decoration}
+      accent={dm.peer.accent_color}
     />
   );
 }

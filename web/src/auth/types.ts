@@ -5,6 +5,12 @@ import type { PaletteColor } from "../servers/types.ts";
 
 export type AvatarDecoration = "ring" | "glow" | "rainbow" | "stars";
 
+/** What the card draws once behind its text when it opens (GEL-335). */
+export type ProfileEffect = "shimmer" | "stars" | "confetti";
+
+/** The card's own frame (GEL-335). */
+export type CardFrame = "line" | "double" | "gradient";
+
 /** How a person's name is set (GEL-82): Inter italic, weight 800 or 300.
  * None keeps the place's own face. */
 export type NameFont = "italic" | "bold" | "light";
@@ -38,7 +44,19 @@ export type ProfileCard = {
   /** An uploaded banner (`/api/banners/…`). */
   banner_url?: string | null;
   avatar_decoration?: AvatarDecoration | null;
+  /** This and the next two (GEL-335) are absent from a v0.28 server: none
+   * (remove in v0.30). */
+  profile_effect?: ProfileEffect | null;
+  card_frame?: CardFrame | null;
+  /** The accent colour is mixed into the card's colours. */
+  card_tinted?: boolean;
 } & PersonNameStyle;
+
+/** What an avatar's frame is drawn from. */
+export type AvatarFrameFields = Pick<
+  ProfileCard,
+  "avatar_decoration" | "accent_color"
+>;
 
 export type User = ProfileCard & {
   id: string;
@@ -147,6 +165,9 @@ export type ProfilePatch = {
   /** Only `""` (remove) or the current upload. */
   banner_url?: string;
   avatar_decoration?: AvatarDecoration | "";
+  profile_effect?: ProfileEffect | "";
+  card_frame?: CardFrame | "";
+  card_tinted?: boolean;
   name_font?: NameFont | "";
   name_color?: PaletteColor | "";
 };

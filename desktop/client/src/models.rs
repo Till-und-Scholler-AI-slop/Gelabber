@@ -154,6 +154,8 @@ pub struct User {
     pub avatar_decoration: Option<String>,
     #[serde(flatten)]
     pub style: PersonStyle,
+    #[serde(flatten)]
+    pub card: CardStyle,
     /// The account's language, `de` or `en`.
     pub locale: String,
 }
@@ -228,6 +230,8 @@ pub struct PublicProfile {
     pub avatar_decoration: Option<String>,
     #[serde(flatten)]
     pub style: PersonStyle,
+    #[serde(flatten)]
+    pub card: CardStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
     /// An instance operator who shows it (GEL-106). `None` from a v0.28
@@ -342,6 +346,13 @@ pub struct ProfilePatch {
     pub banner_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_decoration: Option<String>,
+    /// As [`CardStyle`] names them (GEL-335).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_frame: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_tinted: Option<bool>,
     /// [`NameFont::name`] (GEL-82).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_font: Option<String>,
@@ -1346,6 +1357,42 @@ pub struct PersonStyle {
     pub tag: Option<ServerTag>,
 }
 
+/// What someone's avatar frame is drawn from (GEL-335). A v0.28 server
+/// sends neither to friends and in DMs (remove in v0.30).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_decoration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+}
+
+impl FrameStyle {
+    /// Takes over what `profile` says now.
+    pub fn follow(&mut self, profile: &ProfileUpdate) {
+        self.avatar_decoration
+            .clone_from(&profile.avatar_decoration);
+        self.accent_color.clone_from(&profile.accent_color);
+    }
+}
+
+/// How someone's profile card is drawn (GEL-335). The names are kept as the
+/// server sent them: one this client does not know shows as none, and stays
+/// when the rest of the profile is saved. A v0.28 server sends none of the
+/// three (remove in v0.30).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardStyle {
+    /// `shimmer`, `stars` or `confetti`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
+    /// `line`, `double` or `gradient`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_frame: Option<String>,
+    /// The accent colour is mixed into the card's colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub card_tinted: bool,
+}
+
 /// A custom role (`servers/roles.rs`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServerRole {
@@ -2060,6 +2107,8 @@ pub struct GroupMember {
     pub avatar_url: Option<String>,
     #[serde(flatten)]
     pub style: PersonStyle,
+    #[serde(flatten)]
+    pub frame: FrameStyle,
     pub joined_at: Timestamp,
     /// A deleted account (GEL-291): see [`deleted_name`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2337,6 +2386,8 @@ pub struct Friend {
     /// As [`User::status_emoji`]; none from a v0.28 server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
+    #[serde(flatten)]
+    pub frame: FrameStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2398,6 +2449,8 @@ pub struct Peer {
     pub avatar_url: Option<String>,
     #[serde(flatten)]
     pub style: PersonStyle,
+    #[serde(flatten)]
+    pub frame: FrameStyle,
     /// The account was deleted (GEL-291): `name` is empty; see
     /// [`deleted_name`]. Writing into the DM answers `peer_deleted`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -5768,6 +5821,33 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(peer.status_emoji, None);
+    }
+
+    /// GEL-335: a friend and a DM peer carry what their avatar frame is
+    /// drawn from beside their person, none from a v0.28 server.
+    #[test]
+    fn friends_and_peers_carry_their_avatar_frame() {
+        let frame = FrameStyle {
+            avatar_decoration: Some("ring".into()),
+            accent_color: Some("#ff5500".into()),
+        };
+        let friend: Friend = serde_json::from_value(serde_json::json!({
+            "user": {"id": Uuid::nil(), "name": "Jonas", "username": "jonas"},
+            "since": "2026-01-01T00:00:00Z",
+            "avatar_decoration": "ring", "accent_color": "#ff5500"
+        }))
+        .unwrap();
+        assert_eq!(friend.frame, frame);
+        let peer = |extra: serde_json::Value| -> Peer {
+            let mut peer =
+                serde_json::json!({"id": Uuid::nil(), "name": "Jonas", "avatar_url": null});
+            let extra = extra.as_object().unwrap().clone();
+            peer.as_object_mut().unwrap().extend(extra);
+            serde_json::from_value(peer).unwrap()
+        };
+        let sent = serde_json::json!({"avatar_decoration": "ring", "accent_color": "#ff5500"});
+        assert_eq!(peer(sent).frame, frame);
+        assert_eq!(peer(serde_json::json!({})).frame, FrameStyle::default());
     }
 
     /// GEL-349: a server without emoji of its own, and one with.

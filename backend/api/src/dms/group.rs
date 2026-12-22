@@ -75,6 +75,11 @@ pub struct Member {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub name_style: NameStyle,
+    /// The frame around their avatar (GEL-335), which everyone sees.
+    pub avatar_decoration: Option<String>,
+    /// What the frame is drawn in; `null` too when the caller reads the
+    /// reduced card (`card_whole!`).
+    pub accent_color: Option<String>,
     /// The server tag they wear (GEL-98), for whoever reads their card
     /// whole; the messages show it.
     #[sqlx(json(nullable))]
@@ -118,7 +123,10 @@ pub(super) async fn load(
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let members = sqlx::query_as::<_, MemberRow>(concat!(
         "SELECT g.channel_id, u.id, u.name, u.avatar_url, g.joined_at, \
-                u.deleted_at IS NOT NULL AS deleted, u.name_font, u.name_color, CASE WHEN ",
+                u.deleted_at IS NOT NULL AS deleted, u.name_font, u.name_color, \
+                u.avatar_decoration, CASE WHEN ",
+        crate::card_whole!("$2"),
+        " THEN u.accent_color END AS accent_color, CASE WHEN ",
         crate::card_whole!("$2"),
         " THEN ",
         crate::worn_tag!("$3"),

@@ -190,6 +190,36 @@ describe("profile card", () => {
     );
     expect(html).toBe("<span>avatar</span>");
   });
+
+  // GEL-335
+  it("draws the effect and the card's frame it knows, and none of a newer server", () => {
+    const drawn = (person: object) =>
+      renderToStaticMarkup(
+        <ProfileCardView
+          id="u1"
+          person={{ name: "Ada", avatar_url: null, ...person }}
+        />,
+      );
+    const html = drawn({ profile_effect: "stars", card_frame: "double" });
+    expect(html).toContain('class="profile-card profile-card--double"');
+    expect(html).toContain("card-effect--stars");
+    const newer = drawn({ profile_effect: "fireworks", card_frame: "lace" });
+    expect(newer).toBe(drawn({}));
+  });
+
+  it("draws any frame of a small avatar as a plain ring, and none while its person speaks", () => {
+    const frame = (props: { small?: boolean; speaking?: boolean }) =>
+      renderToStaticMarkup(
+        <AvatarFrame decoration="rainbow" accent="#00aa88" {...props}>
+          <span>avatar</span>
+        </AvatarFrame>,
+      );
+    expect(frame({})).toContain('class="gel-deco gel-deco-rainbow"');
+    expect(frame({ small: true })).toContain('class="gel-deco gel-deco-plain"');
+    expect(frame({ small: true, speaking: true })).toContain(
+      'class="gel-deco"',
+    );
+  });
 });
 
 describe("profile card in English", () => {

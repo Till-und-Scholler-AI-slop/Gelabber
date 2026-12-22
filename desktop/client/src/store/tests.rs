@@ -1773,6 +1773,7 @@ fn the_rail_shows_unread_dms_newest_first() {
             name: format!("peer {channel}"),
             avatar_url: None,
             style: Default::default(),
+            frame: Default::default(),
             deleted: false,
             status_text: None,
             status_emoji: None,
@@ -2335,6 +2336,14 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         assert_eq!(s.friends.as_ref().unwrap().friends[0].user.style, style);
         assert_eq!(s.dm(id(201)).unwrap().peer.style, PersonStyle::default());
     }
+    // GEL-335: and so does the frame around their avatar.
+    let frame = FrameStyle {
+        avatar_decoration: Some("sterne".into()),
+        accent_color: Some("#336699".into()),
+    };
+    assert_eq!(s.dm(id(200)).unwrap().peer.frame, frame);
+    assert_eq!(s.friends.as_ref().unwrap().friends[0].frame, frame);
+    assert_eq!(s.dm(id(201)).unwrap().peer.frame, FrameStyle::default());
 
     // GEL-98: someone I block shows no server tag in our DM.
     s.blocks = Some(

@@ -20,8 +20,6 @@ import {
   formatWholeBytes,
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
-import { nameFont } from "../people/nameStyle.ts";
-import { paletteColor } from "../servers/roles.ts";
 import type { PaletteColor } from "../servers/types.ts";
 import {
   openStatusDraft,
@@ -34,8 +32,10 @@ import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
 import type {
   AvatarDecoration,
+  CardFrame,
   NameFont,
   ProfileCard,
+  ProfileEffect,
   ProfilePatch,
   User,
 } from "./types.ts";
@@ -210,6 +210,9 @@ export type CardForm = {
   accent_color: string;
   banner_color: string;
   avatar_decoration: AvatarDecoration | "";
+  profile_effect: ProfileEffect | "";
+  card_frame: CardFrame | "";
+  card_tinted: boolean;
   name_font: NameFont | "";
   name_color: PaletteColor | "";
 };
@@ -223,6 +226,8 @@ const CARD_FIELDS = [
   "accent_color",
   "banner_color",
   "avatar_decoration",
+  "profile_effect",
+  "card_frame",
   "name_font",
   "name_color",
 ] as const;
@@ -238,6 +243,9 @@ export function cardFormOf(card: SavedCard, now = new Date()): CardForm {
     accent_color: card.accent_color ?? "",
     banner_color: card.banner_color ?? "",
     avatar_decoration: card.avatar_decoration ?? "",
+    profile_effect: card.profile_effect ?? "",
+    card_frame: card.card_frame ?? "",
+    card_tinted: card.card_tinted ?? false,
     name_font: card.name_font ?? "",
     name_color: card.name_color ?? "",
   };
@@ -269,6 +277,8 @@ export function profileCardPatch(
       Object.assign(patch, { [field]: value });
     }
   }
+  if (form.card_tinted !== (saved.card_tinted ?? false))
+    patch.card_tinted = form.card_tinted;
   return patch;
 }
 
@@ -372,7 +382,9 @@ export function validateProfileFields(
   return codes;
 }
 
-/** Field codes for the card form; empty when everything is acceptable. */
+/** Field codes for the card form; empty when everything is acceptable. What
+ * is picked from a list is not checked: the form offers only what the server
+ * takes, and a value of a newer server stays as it is. */
 export function validateCardForm(
   form: CardForm,
 ): Partial<Record<CardField, FieldCode>> {
@@ -385,16 +397,6 @@ export function validateCardForm(
     ["banner_color", validateColor(form.banner_color)],
   ];
   for (const [field, code] of checks) if (code) codes[field] = code;
-  if (
-    form.avatar_decoration !== "" &&
-    !AVATAR_DECORATIONS.includes(form.avatar_decoration)
-  ) {
-    codes.avatar_decoration = "invalid";
-  }
-  if (form.name_font !== "" && !nameFont(form.name_font))
-    codes.name_font = "invalid";
-  if (form.name_color !== "" && !paletteColor(form.name_color))
-    codes.name_color = "invalid";
   return codes;
 }
 
@@ -414,6 +416,9 @@ type FieldName =
   | "banner_color"
   | "banner_url"
   | "avatar_decoration"
+  | "profile_effect"
+  | "card_frame"
+  | "card_tinted"
   | "name_font"
   | "name_color"
   | "kind"
@@ -470,6 +475,9 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   banner_color: "fieldLabel.bannerColor",
   banner_url: "fieldLabel.bannerUrl",
   avatar_decoration: "fieldLabel.avatarDecoration",
+  profile_effect: "fieldLabel.profileEffect",
+  card_frame: "fieldLabel.cardFrame",
+  card_tinted: "fieldLabel.cardTinted",
   name_font: "fieldLabel.nameFont",
   name_color: "fieldLabel.nameColor",
   kind: "fieldLabel.kind",

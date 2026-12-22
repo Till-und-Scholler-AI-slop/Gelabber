@@ -903,6 +903,7 @@ impl State {
                             name: m.name.clone(),
                             avatar_url: m.avatar_url.clone(),
                             style: m.style.clone(),
+                            frame: m.frame.clone(),
                             deleted: m.deleted,
                             status_text: None,
                             status_emoji: None,
@@ -1283,6 +1284,7 @@ impl State {
                     member.name.clone_from(&profile.name);
                     member.avatar_url.clone_from(&profile.avatar_url);
                     member.style.clone_from(&profile.style);
+                    member.frame.follow(profile);
                 }
                 None
             }
@@ -1295,6 +1297,7 @@ impl State {
                 if blocked {
                     dm.peer.style.tag = None;
                 }
+                dm.peer.frame.follow(profile);
                 if !dm.peer.deleted && !blocked {
                     dm.peer.status_text.clone_from(&profile.status_text);
                     dm.peer.status_emoji.clone_from(&profile.status_emoji);
@@ -1302,6 +1305,9 @@ impl State {
             }
         }
         if let Some(list) = &mut self.friends {
+            for friend in list.friends.iter_mut().filter(|f| f.user.id == user) {
+                friend.frame.follow(profile);
+            }
             let people = list.friends.iter_mut().map(|f| &mut f.user);
             let asked = list.incoming.iter_mut().chain(&mut list.outgoing);
             for person in people.chain(asked.map(|r| &mut r.user)) {

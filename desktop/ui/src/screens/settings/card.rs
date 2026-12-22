@@ -4,15 +4,14 @@
 
 use std::collections::HashSet;
 
-use egui::{
-    Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
-};
+use egui::{Color32, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::badges::{Badge, BadgeFacts};
-use gelabber_client::{NameFont, ProfilePatch, RoleColor, User};
+use gelabber_client::{CardStyle, NameFont, ProfilePatch, RoleColor, User};
 use gelabber_i18n::{auth, common, settings as texts};
 use uuid::Uuid;
 
 use super::badges;
+use super::card_style;
 use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
     avatar_field_after_removal, is_uploaded_avatar, uploaded, validate_avatar_url,
@@ -36,7 +35,8 @@ use crate::username;
 use crate::widgets::crop::CropTarget;
 use crate::widgets::field::layout_unit;
 use crate::widgets::{
-    Avatar, AvatarSize, Button, IconButton, InlineStatus, Presence, StatusTone, TextField, eased,
+    Avatar, AvatarFrame, AvatarSize, Button, IconButton, InlineStatus, Presence, StatusTone,
+    TextField, eased, framed,
 };
 
 /// "Über mich": 300 characters, counted as typed with their marks.
@@ -89,6 +89,8 @@ pub struct CardPerson {
     pub status: Option<String>,
     pub bio: Option<String>,
     pub avatar_decoration: Option<String>,
+    /// Its effect, its frame and its tint (GEL-335).
+    pub style: CardStyle,
     /// Deactivated by its owner (GEL-287): said in place of the presence.
     pub deactivated: bool,
     /// The name shown in place of the account's: the viewer's nickname
@@ -165,6 +167,7 @@ pub struct LaidCard<'a> {
     deactivated: Option<Rect>,
     status: Option<Block>,
     about: Option<Laid>,
+    preview: bool,
 }
 
 /// Lays out the card `width` wide. `presence` adds the dot and the presence
@@ -253,10 +256,17 @@ pub fn lay_card<'a>(
         deactivated,
         status,
         about,
+        preview: false,
     }
 }
 
 impl LaidCard<'_> {
+    /// Of a form not saved yet: its effect rests.
+    pub fn preview(mut self) -> Self {
+        self.preview = true;
+        self
+    }
+
     /// Paints the card with its top-left at `min`; "About me" is selectable
     /// and its links and spoilers take clicks.
     pub fn paint(self, ui: &mut Ui, images: &Images, min: Pos2) -> PaintedCard {
@@ -275,28 +285,37 @@ impl LaidCard<'_> {
             deactivated,
             status,
             about,
+            preview,
         } = self;
         let theme = Theme::of(ui.ctx());
         let c = &theme.c;
         let inner_w = width - 2.0 - 36.0;
         let rect = Rect::from_min_size(min, vec2(width, height));
         let painter = ui.painter().clone();
+        let accent = safe_color(person.accent_color.as_deref());
+        let ink = theme.name_ink(person.name_style.paint).fill;
+        let tint = accent.filter(|_| person.style.card_tinted);
+        let surface = card_style::surface(&theme, tint, ink);
+        // A frame lies in the border's place, which then shows nothing.
+        let frame = person.style.card_frame.as_deref();
+        let has_frame = card_style::has_frame(frame);
+        let inside = rect.shrink(1.0);
+        let (face, round) = if has_frame { (inside, 13) } else { (rect, 14) };
         painter.rect(
-            rect,
-            corner(14.0),
-            c.panel,
+            face,
+            corner(f32::from(round)),
+            surface.background,
             Stroke::NONE,
             StrokeKind::Inside,
         );
         // Banner: the image, else banner colour, else accent, else the mix.
-        let banner = Rect::from_min_size(rect.min, vec2(width, 1.0 + 96.0));
-        let accent = safe_color(person.accent_color.as_deref());
+        let banner = Rect::from_min_max(face.min, pos2(face.right(), rect.top() + 1.0 + 96.0));
         let fill = safe_color(person.banner_color.as_deref())
             .or(accent)
-            .unwrap_or_else(|| mix(c.panel, c.accent, 0.65));
+            .unwrap_or_else(|| mix(surface.background, c.accent, 0.65));
         let banner_radius = egui::CornerRadius {
-            nw: 14,
-            ne: 14,
+            nw: round,
+            ne: round,
             sw: 0,
             se: 0,
         };
@@ -320,32 +339,44 @@ impl LaidCard<'_> {
                 painter.rect_filled(banner, banner_radius, fill);
             }
         }
-        painter.rect_stroke(
-            rect,
-            corner(14.0),
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        );
+        // The effect runs once when the card opens, never under reduced
+        // motion, and takes no clicks.
+        let decor = accent.unwrap_or(c.accent);
+        let effect = person.style.profile_effect.as_deref();
+        let still = preview || super::prefs::get(ui.ctx()).reduced_motion;
+        let opened = effect.filter(|_| !still).map(|effect| {
+            let id = ui.scope_id().with(("card-effect", person.id, effect));
+            card_style::open_for(ui, id)
+        });
+        if card_style::paint_effect(&painter, inside, effect, decor, opened) {
+            ui.ctx().request_repaint();
+        }
+        if !has_frame {
+            painter.rect_stroke(
+                rect,
+                corner(14.0),
+                Stroke::new(1.0, surface.border),
+                StrokeKind::Inside,
+            );
+        }
         // Avatar: a 72px panel disc at (18, 60) holding the 64px avatar.
         let disc = Rect::from_min_size(
             pos2(rect.left() + 1.0 + 18.0, rect.top() + 1.0 + 60.0),
             vec2(72.0, 72.0),
         );
-        painter.circle_filled(disc.center(), 36.0, c.panel);
+        painter.circle_filled(disc.center(), 36.0, surface.background);
         let av = disc.shrink(4.0);
-        paint_decorated(
-            ui,
-            images,
-            av,
-            person.id,
-            &person.name,
-            person.avatar_url.as_deref(),
+        let avatar = Avatar::new(person.id, &person.name)
+            .image(person.avatar_url.as_deref(), images)
+            .size(AvatarSize::Lg)
+            .presence(presence)
+            .ring(surface.background)
+            .open(true);
+        let around = AvatarFrame::of(
             person.avatar_decoration.as_deref(),
-            accent,
-            c.panel,
-            presence,
-            true,
+            person.accent_color.as_deref(),
         );
+        framed(ui, av, around, surface.background, || avatar.paint(ui, av));
         let x = rect.left() + 1.0 + 18.0;
         let mut y = rect.top() + 1.0 + 96.0 + 46.0;
         let username = username.map(|line| line.translate(vec2(x, y)));
@@ -371,11 +402,9 @@ impl LaidCard<'_> {
             painter.rect_filled(box_rect, corner(8.0), c.surface);
             let bar =
                 Rect::from_min_max(box_rect.min, pos2(box_rect.left() + 3.0, box_rect.bottom()));
-            painter.with_clip_rect(bar).rect_filled(
-                box_rect,
-                corner(8.0),
-                accent.unwrap_or(c.accent),
-            );
+            painter
+                .with_clip_rect(bar)
+                .rect_filled(box_rect, corner(8.0), decor);
             b.paint(&painter, pos2(x + 13.0, y + 8.0));
             y += box_rect.height();
         }
@@ -392,6 +421,7 @@ impl LaidCard<'_> {
                 _ => None,
             };
         }
+        card_style::paint_frame(&painter, inside, frame, decor, surface.background);
         PaintedCard {
             avatar: av,
             username,
@@ -400,128 +430,6 @@ impl LaidCard<'_> {
             bio,
             tag: tag.map(|tag| tag.server()),
         }
-    }
-}
-
-/// An avatar in `rect` with its decoration around it; `gap` is the surface
-/// the gap rings show (`--lr-bg` where the avatar sits). `open`: on the
-/// profile card, where an animated picture plays (GEL-330).
-#[allow(clippy::too_many_arguments)]
-pub fn paint_decorated(
-    ui: &Ui,
-    images: &Images,
-    rect: Rect,
-    id: Option<Uuid>,
-    name: &str,
-    url: Option<&str>,
-    decoration: Option<&str>,
-    accent: Option<Color32>,
-    gap: Color32,
-    presence: Option<Presence>,
-    open: bool,
-) {
-    let theme = Theme::of(ui.ctx());
-    let color = accent.unwrap_or(theme.c.accent);
-    let r = rect.width() / 2.0;
-    let center = rect.center();
-    let painter = ui.painter();
-    match decoration {
-        Some("ring") => {
-            painter.circle_filled(center, r + 4.0, color);
-            painter.circle_filled(center, r + 2.0, gap);
-        }
-        Some("glow") => {
-            for i in 0..8 {
-                let t = i as f32 / 8.0;
-                let alpha = 0.55 * (1.0 - t) * 0.16;
-                painter.circle_filled(center, r + 3.0 + 10.0 * t, color.gamma_multiply(alpha));
-            }
-            painter.circle_filled(center, r + 2.0, color);
-        }
-        Some("rainbow") => {
-            const STOPS: [u32; 7] = [
-                0xff5f6d, 0xffc371, 0xf9f871, 0x5ee7a1, 0x4fb3ff, 0xa07cff, 0xff5f6d,
-            ];
-            let outer = r + 3.0;
-            let n = 72;
-            let mut mesh = egui::Mesh::default();
-            for i in 0..n {
-                let a0 = i as f32 / n as f32;
-                let a1 = (i + 1) as f32 / n as f32;
-                let col = |t: f32| {
-                    let seg = (t * 6.0).min(5.999);
-                    let k = seg.floor() as usize;
-                    crate::widgets::lerp(hex(STOPS[k]), hex(STOPS[k + 1]), seg - k as f32)
-                };
-                // Conic gradients start at 12 o'clock and run clockwise.
-                let p = |t: f32| {
-                    let ang = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                    center + vec2(ang.cos(), ang.sin()) * outer
-                };
-                let base = mesh.vertices.len() as u32;
-                mesh.colored_vertex(center, col(a0));
-                mesh.colored_vertex(p(a0), col(a0));
-                mesh.colored_vertex(p(a1), col(a1));
-                mesh.add_triangle(base, base + 1, base + 2);
-            }
-            painter.add(Shape::mesh(mesh));
-            painter.circle_filled(center, r + 1.5, gap);
-        }
-        Some("stars") => {
-            painter.circle_filled(center, r + 3.5, color);
-            painter.circle_filled(center, r + 2.0, gap);
-        }
-        _ => {}
-    }
-    let avatar = Avatar::new(id, name)
-        .image(url, images)
-        .size(AvatarSize::Px(rect.width().round() as u16))
-        .presence(presence)
-        .ring(gap)
-        .open(open);
-    avatar.paint(ui, rect);
-    if decoration == Some("stars") {
-        let big = (rect.width() * 0.36).max(10.0);
-        let small = (rect.width() * 0.24).max(8.0);
-        // `top -14%; right -10%` and `bottom -6%; left -12%`, glyph boxes.
-        let a = pos2(
-            rect.right() + rect.width() * 0.10 - big * 0.42,
-            rect.top() - rect.width() * 0.14 + big * 0.5,
-        );
-        let b = pos2(
-            rect.left() - rect.width() * 0.12 + small * 0.42,
-            rect.bottom() + rect.width() * 0.06 - small * 0.5,
-        );
-        star(painter, a, big * 0.36, color, gap);
-        star(painter, b, small * 0.36, color, gap);
-    }
-}
-
-/// "✦": a four-pointed star with a thin halo in the surface colour.
-fn star(painter: &Painter, center: Pos2, r: f32, color: Color32, halo: Color32) {
-    let points = |r: f32| -> Vec<Pos2> {
-        (0..8)
-            .map(|i| {
-                let ang = i as f32 * std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
-                let rr = if i % 2 == 0 { r } else { r * 0.3 };
-                center + vec2(ang.cos(), ang.sin()) * rr
-            })
-            .collect()
-    };
-    for (pts, col) in [
-        (points(r + 1.0), halo.gamma_multiply(0.6)),
-        (points(r), color),
-    ] {
-        // Concave: a fan of triangles from the centre.
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(center, col);
-        for p in &pts {
-            mesh.colored_vertex(*p, col);
-        }
-        for i in 0..pts.len() as u32 {
-            mesh.add_triangle(0, 1 + i, 1 + (i + 1) % pts.len() as u32);
-        }
-        painter.add(Shape::mesh(mesh));
     }
 }
 
@@ -541,6 +449,8 @@ struct Form {
     accent_color: String,
     banner_color: String,
     avatar_decoration: String,
+    /// "Effekt", "Kartenrahmen" and "Karte einfärben" (GEL-335).
+    card: CardStyle,
     /// "Schrift des Namens" and "Farbe des Namens" (GEL-82).
     style: gelabber_client::PersonStyle,
 }
@@ -557,6 +467,7 @@ impl Form {
             accent_color: u.accent_color.clone().unwrap_or_default(),
             banner_color: u.banner_color.clone().unwrap_or_default(),
             avatar_decoration: u.avatar_decoration.clone().unwrap_or_default(),
+            card: u.card.clone(),
             style: u.style.clone(),
         }
     }
@@ -592,6 +503,21 @@ impl Form {
             &loaded.avatar_decoration,
             &saved.avatar_decoration,
         );
+        field(
+            &mut self.card.profile_effect,
+            &loaded.card.profile_effect,
+            &saved.card.profile_effect,
+        );
+        field(
+            &mut self.card.card_frame,
+            &loaded.card.card_frame,
+            &saved.card.card_frame,
+        );
+        field(
+            &mut self.card.card_tinted,
+            &loaded.card.card_tinted,
+            &saved.card.card_tinted,
+        );
         field(&mut self.style, &loaded.style, &saved.style);
     }
 
@@ -613,6 +539,16 @@ impl Form {
             accent_color: differ(lower(&self.accent_color), &saved.accent_color),
             banner_color: differ(lower(&self.banner_color), &saved.banner_color),
             avatar_decoration: differ(norm(&self.avatar_decoration), &saved.avatar_decoration),
+            profile_effect: differ(
+                self.card.profile_effect.clone().unwrap_or_default(),
+                &saved.card.profile_effect,
+            ),
+            card_frame: differ(
+                self.card.card_frame.clone().unwrap_or_default(),
+                &saved.card.card_frame,
+            ),
+            card_tinted: (self.card.card_tinted != saved.card.card_tinted)
+                .then_some(self.card.card_tinted),
             // `""` clears.
             name_font: (self.style.name_font != saved.style.name_font)
                 .then(|| self.style.name_font.map_or("", NameFont::name).to_owned()),
@@ -1241,6 +1177,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         let grid_top = ui.cursor().min;
         let options: Vec<&str> = std::iter::once("").chain(DECORATIONS).collect();
         let rows = (options.len() as f32 / cols).ceil();
+        // One of a newer server shows as none, and stays until another is
+        // picked.
+        let picked = DECORATIONS
+            .into_iter()
+            .find(|d| *d == form.avatar_decoration)
+            .unwrap_or_default();
         for (i, deco) in options.iter().enumerate() {
             let col = (i as f32) % cols;
             let row = (i as f32 / cols).floor();
@@ -1252,7 +1194,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             let frame = crate::widgets::snap(ui.ctx(), rect);
             let id = Id::unique(("gelabber-deco", *deco));
             let response = ui.interact(rect, id, Sense::click());
-            let checked = form.avatar_decoration == *deco;
+            let checked = picked == *deco;
             let fill = eased(
                 ui.ctx(),
                 id,
@@ -1280,19 +1222,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                 pos2(rect.center().x - 18.0, rect.top() + 13.0),
                 vec2(36.0, 36.0),
             );
-            paint_decorated(
-                ui,
-                app.images,
-                av,
-                Some(user.id),
-                &preview_name,
-                preview_avatar.as_deref(),
-                Some(deco).filter(|d| !d.is_empty()).copied(),
-                safe_color(Some(&form.accent_color)),
-                c.bg,
-                None,
-                false,
-            );
+            let avatar = Avatar::new(Some(user.id), &preview_name)
+                .image(preview_avatar.as_deref(), app.images)
+                .size(AvatarSize::Md);
+            let around = AvatarFrame::of(Some(deco), Some(&form.accent_color));
+            framed(ui, av, around, c.bg, || avatar.paint(ui, av));
             let label = Block::single(
                 ui,
                 decoration_label(deco),
@@ -1317,9 +1251,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ));
         ui.add_space(20.0);
 
-        // A server before v0.29 takes neither (remove in v0.30).
+        // A server before v0.29 takes none of these (remove in v0.30).
         let version = app.client.http().server_version();
         if gelabber_client::version::name_styles(version.as_deref()) {
+            let accented = safe_color(Some(&form.accent_color)).is_some();
+            if card_style_fields(ui, &mut form.card, accented) {
+                s.saved = false;
+            }
+            ui.add_space(20.0);
             if name_style_fields(ui, &mut form.style, &preview_name) {
                 s.saved = false;
             }
@@ -1522,6 +1461,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ),
         bio: Some(form.bio.clone()),
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
+        style: form.card.clone(),
         deactivated: false,
         nickname: None,
         name_style: gelabber_client::NameStyle::personal(&form.style),
@@ -1537,7 +1477,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .badges(app.client.http().server_now()),
     };
     let x = top.x + form_w + 40.0;
-    let card = lay_card(ui, 320.0, &person, None, &s.revealed);
+    let card = lay_card(ui, 320.0, &person, None, &s.revealed).preview();
     // Sticky inside the editor: it stops where the form ends.
     let y = top
         .y
@@ -1573,6 +1513,69 @@ fn drop_mark(theme: &Theme, block: Rect) -> Shape {
         StrokeKind::Inside,
     )
     .into()
+}
+
+/// "Effekt", "Kartenrahmen" and "Karte einfärben" (GEL-335), whose switch
+/// says when there is no accent colour to mix in. Returns whether a choice
+/// changed.
+fn card_style_fields(ui: &mut Ui, style: &mut CardStyle, accented: bool) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let mut changed = false;
+    let mut pick = |ui: &mut Ui,
+                    id: &str,
+                    (heading, none): (&str, &'static str),
+                    known: &[card_style::Choice],
+                    value: &mut Option<String>| {
+        controls::paint(ui, ui.cursor().min, heading, text::UI, c.text);
+        ui.add_space(layout_unit(text::UI.line_px()) + 8.0);
+        let labels: Vec<&str> = std::iter::once(none)
+            .chain(known.iter().map(|(_, label)| label()))
+            .collect();
+        // One of a newer server shows as none.
+        let at = known
+            .iter()
+            .position(|(name, _)| Some(*name) == value.as_deref())
+            .map_or(0, |i| i + 1);
+        if let Some(i) = controls::chips(ui, id, &labels, at, 32.0, None)
+            && i != at
+        {
+            *value = i.checked_sub(1).map(|i| known[i].0.to_owned());
+            changed = true;
+        }
+    };
+    pick(
+        ui,
+        "profile-effect",
+        (texts::card_effect(), texts::card_effect_none()),
+        &card_style::EFFECTS,
+        &mut style.profile_effect,
+    );
+    ui.add_space(8.0);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::card_effect_hint(), text::META, c.muted, w);
+    ui.add_space(16.0);
+    pick(
+        ui,
+        "card-frame",
+        (texts::card_frame(), texts::card_frame_none()),
+        &card_style::FRAMES,
+        &mut style.card_frame,
+    );
+    ui.add_space(8.0);
+    let hint = if accented {
+        texts::card_tint_hint()
+    } else {
+        texts::card_tint_no_accent()
+    };
+    changed |= controls::switch_row(
+        ui,
+        "card-tint",
+        texts::card_tint(),
+        Some(hint),
+        &mut style.card_tinted,
+        false,
+    );
+    changed
 }
 
 /// "Schrift des Namens" and "Farbe des Namens" (GEL-82), the hint that a
@@ -2322,7 +2325,7 @@ mod tests {
         let (api, _) = profile_api(serde_json::json!({ "bio": "Hallo Welt" }));
         let mut harness = launcher(&api, "/settings/profile");
         // The whole page in the window.
-        harness.set_size(egui::vec2(1280.0, 1600.0));
+        harness.set_size(egui::vec2(1280.0, 2400.0));
         wait_for(&mut harness, "the bio", |h| {
             area_text(h, "Über mich") == "Hallo Welt"
         });
@@ -2686,6 +2689,113 @@ mod tests {
         });
         for label in ["Kursiv", "Türkis", "Vorschau: Lena"] {
             assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
+        // GEL-335: nor an effect, a card frame or a tint.
+        for label in ["Schimmer", "Doppellinie", "Karte einfärben"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
+    }
+
+    /// GEL-335: "Effekt", "Kartenrahmen" and "Karte einfärben" wait for the
+    /// save bar; an effect of a newer server shows as none and is not sent.
+    #[test]
+    fn the_look_of_the_card_saves_and_keeps_an_unknown_effect() {
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("profile-card-look");
+        let (api, patches) = profile_api(serde_json::json!({ "profile_effect": "fireworks" }));
+        let mut harness = launcher(&api, "/settings/profile");
+        harness.set_size(egui::vec2(1280.0, 2400.0));
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Doppellinie").is_some()
+        });
+        assert!(crate::screens::auth::tests::painted(
+            &harness,
+            "Wirkt erst, wenn du oben eine Akzentfarbe gewählt hast."
+        ));
+        click(&mut harness, "Doppellinie");
+        // Row and switch both carry the label.
+        harness
+            .get_all_by_role_and_label(Role::Switch, "Karte einfärben")
+            .next()
+            .expect("the switch")
+            .click();
+        harness.step();
+        assert!(patches.lock().is_empty(), "they wait for the save bar");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({ "card_frame": "double", "card_tinted": true })]
+        );
+        click(&mut harness, "Schimmer");
+        wait_for(&mut harness, "the save bar again", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for(&mut harness, "the second save", |_| {
+            patches.lock().len() == 2
+        });
+        assert_eq!(
+            patches.lock()[1],
+            serde_json::json!({ "profile_effect": "shimmer" })
+        );
+    }
+
+    /// A card with `effect` as the profile dialog shows it, half a second a
+    /// step.
+    fn effect_card(
+        effect: &'static str,
+        reduced_motion: bool,
+    ) -> egui_kittest::Harness<'static, ()> {
+        let person = super::CardPerson {
+            name: "Lena".into(),
+            style: gelabber_client::CardStyle {
+                profile_effect: Some(effect.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(340.0, 400.0))
+            .with_step_dt(0.5)
+            .with_max_steps(1)
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                crate::screens::settings::prefs::update(ui.ctx(), |p| {
+                    p.reduced_motion = reduced_motion;
+                });
+                let laid = super::lay_card(ui, 320.0, &person, None, &Default::default());
+                laid.paint(ui, crate::images::tests::none(), egui::pos2(10.0, 10.0));
+            })
+    }
+
+    /// GEL-335: an effect runs for three seconds after the card opened, then
+    /// rests as the picture reduced motion shows from the start.
+    #[test]
+    fn an_effect_plays_once_and_rests() {
+        for effect in ["shimmer", "stars", "confetti"] {
+            let _config = TempConfig::new("card-effect");
+            let mut still = effect_card(effect, true);
+            still.run_steps(3);
+            let rest = still.output().shapes.clone();
+            still.step();
+            assert!(
+                still.output().shapes == rest,
+                "{effect} under reduced motion"
+            );
+
+            let mut harness = effect_card(effect, false);
+            harness.step();
+            assert!(harness.output().shapes != rest, "{effect} moves");
+            harness.run_steps(6);
+            for _ in 0..4 {
+                harness.step();
+                assert!(harness.output().shapes == rest, "{effect} rests");
+            }
         }
     }
 

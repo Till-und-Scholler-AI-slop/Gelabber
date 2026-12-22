@@ -305,6 +305,8 @@ function FriendRow({
           name={user.name}
           url={user.avatar_url}
           status={status}
+          decoration={friend.avatar_decoration}
+          accent={friend.accent_color}
         />
       </button>
       <PersonName user={user}>

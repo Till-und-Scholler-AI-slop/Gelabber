@@ -58,6 +58,9 @@ pub struct UpdateMeBody {
     /// `PUT /api/me/banner`.
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    pub profile_effect: Option<String>,
+    pub card_frame: Option<String>,
+    pub card_tinted: Option<bool>,
     pub name_font: Option<String>,
     pub name_color: Option<String>,
 }
@@ -120,6 +123,13 @@ async fn update_me(
         avatar_decoration: body
             .avatar_decoration
             .and_then(|raw| validate::avatar_decoration(&raw, &mut errors)),
+        profile_effect: body
+            .profile_effect
+            .and_then(|raw| validate::profile_effect(&raw, &mut errors)),
+        card_frame: body
+            .card_frame
+            .and_then(|raw| validate::card_frame(&raw, &mut errors)),
+        card_tinted: body.card_tinted,
         name_font: body
             .name_font
             .and_then(|raw| validate::name_font(&raw, &mut errors)),

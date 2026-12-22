@@ -239,6 +239,24 @@ crate::strings! {
     card_decoration_glow = "Leuchten" | "Glow";
     card_decoration_rainbow = "Regenbogen" | "Rainbow";
     card_decoration_stars = "Sterne" | "Stars";
+    /// How one's card is drawn (GEL-335).
+    card_effect = "Effekt" | "Effect";
+    card_effect_none = "Keiner" | "None";
+    card_effect_shimmer = "Schimmer" | "Shimmer";
+    card_effect_stars = "Sterne" | "Stars";
+    card_effect_confetti = "Konfetti" | "Confetti";
+    card_effect_hint = "Läuft einmal, wenn jemand dein Profil öffnet."
+        | "Plays once when someone opens your profile.";
+    card_frame = "Kartenrahmen" | "Card frame";
+    card_frame_none = "Keiner" | "None";
+    card_frame_line = "Linie" | "Line";
+    card_frame_double = "Doppellinie" | "Double line";
+    card_frame_gradient = "Verlauf" | "Gradient";
+    card_tint = "Karte einfärben" | "Colour my card";
+    card_tint_hint = "Mischt deine Akzentfarbe in Hintergrund und Rand."
+        | "Mixes your accent colour into background and border.";
+    card_tint_no_accent = "Wirkt erst, wenn du oben eine Akzentfarbe gewählt hast."
+        | "Has no effect until you choose an accent colour above.";
     /// How one's name is drawn (GEL-82).
     card_name_font = "Schrift des Namens" | "Name font";
     card_name_font_standard = "Standard" | "Standard";

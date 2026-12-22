@@ -260,6 +260,37 @@ describe("profile settings", () => {
     await expect.element(bio).toHaveValue("a😀cb");
   });
 
+  it("saves the effect, the card's frame and its tint, which needs an accent colour (GEL-335)", async () => {
+    const { form } = await renderForm({
+      ...ADA,
+      profile_effect: "fireworks" as never,
+      card_frame: "line",
+    });
+    const effects = form.getByRole("group", { name: "Effekt" });
+    // One of a newer server shows as none.
+    await expect
+      .element(effects.getByRole("radio", { name: "Keiner" }))
+      .toBeChecked();
+    await userEvent.click(effects.getByText("Konfetti"));
+    await userEvent.click(
+      form.getByRole("group", { name: "Kartenrahmen" }).getByText("Verlauf"),
+    );
+    const tint = form.getByRole("switch", { name: /Karte einfärben/ });
+    await expect
+      .element(tint)
+      .toHaveAccessibleName(/Wirkt erst, wenn du oben eine Akzentfarbe/);
+    await userEvent.click(tint);
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
+    expect(session.patches).toEqual([
+      {
+        profile_effect: "confetti",
+        card_frame: "gradient",
+        card_tinted: true,
+      },
+    ]);
+  });
+
   it("saves the name's font and colour, shown in the preview (GEL-82)", async () => {
     const { preview, form } = await renderForm({
       ...ADA,

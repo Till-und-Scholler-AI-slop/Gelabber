@@ -66,6 +66,7 @@ import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
+import { AvatarFrame } from "./AvatarFrame.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
 import { FileSummary } from "./FileSummary.tsx";
@@ -123,6 +124,7 @@ import {
 import { plainText } from "../messages/markdown.ts";
 import {
   AttemptActionsContext,
+  AuthorFrames,
   AuthorStyles,
   BanAuthor,
   ConversationPath,
@@ -318,6 +320,7 @@ function MessageRowContent({
   const whoId = `${id}who`;
   const authorStyle =
     useContext(AuthorStyles).get(message.author.id) ?? PLAIN_NAME;
+  const frame = useContext(AuthorFrames).get(message.author.id);
   // What goes out (a forward, a report) keeps the account's name; what
   // the viewer reads shows the author as the viewer sees them: by their
   // nickname for them (GEL-313) or the server's (GEL-91), today's for an
@@ -1003,11 +1006,16 @@ function MessageRowContent({
         picture
         className="lr-message-avatar"
       >
-        <Avatar
-          id={message.author.id}
-          name={message.author.name}
-          url={author.avatarUrl}
-        />
+        <AvatarFrame
+          decoration={frame?.avatar_decoration}
+          accent={frame?.accent_color}
+        >
+          <Avatar
+            id={message.author.id}
+            name={message.author.name}
+            url={author.avatarUrl}
+          />
+        </AvatarFrame>
       </PersonButton>
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}

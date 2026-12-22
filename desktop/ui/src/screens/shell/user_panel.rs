@@ -22,7 +22,9 @@ use crate::platform::accounts::{self, Account, Accounts};
 use crate::platform::update::{self, Notice, Offer, SetupAsk};
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::{Button, InlineStatus, Popover, StatusTone, external, hairline_h};
+use crate::widgets::{
+    AvatarFrame, Button, InlineStatus, Popover, StatusTone, external, framed, hairline_h,
+};
 
 /// The status editor's text field.
 const STATUS_FIELD: &str = "user-status-text";
@@ -80,7 +82,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     }
 
     let now = chrono::Utc::now();
-    let (id, name, avatar_url, shown_status, status_end, presence, mode) =
+    let (id, name, avatar_url, frame, shown_status, status_end, presence, mode) =
         app.client.with_state(|s| {
             let me = s.me();
             let id = me.map(|m| m.id);
@@ -94,6 +96,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
                 id,
                 me.map(|m| m.name.clone()),
                 me.and_then(|m| m.avatar_url.clone()),
+                me.and_then(|m| {
+                    AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref())
+                }),
                 me.and_then(|m| m.status_at(now)),
                 me.and_then(|m| m.status_until.flatten()),
                 presence,
@@ -206,17 +211,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     } else {
         c.panel
     };
-    common::avatar(
-        ui,
-        app.images,
-        avatar,
-        id,
-        &name,
-        avatar_url.as_deref(),
-        14.0,
-        1.0,
-        under,
-    );
+    framed(ui, avatar, frame, c.bg, || {
+        common::avatar(
+            ui,
+            app.images,
+            avatar,
+            id,
+            &name,
+            avatar_url.as_deref(),
+            14.0,
+            1.0,
+            under,
+        );
+    });
     common::presence_dot(&painter, &theme, avatar, presence);
     if unread || open > 0 || waiting.is_some() {
         // `.user-panel-avatar > .unread-dot`: top and right -1px, with a
@@ -284,6 +291,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
             id,
             &name,
             avatar_url.as_deref(),
+            frame,
             presence,
             mode,
             &mut draft,
@@ -1089,6 +1097,7 @@ fn account_popover(
     id: Option<Uuid>,
     name: &str,
     avatar_url: Option<&str>,
+    frame: Option<AvatarFrame>,
     presence: crate::widgets::Presence,
     mode: ModeState,
     draft: &mut StatusDraft,
@@ -1179,9 +1188,11 @@ fn account_popover(
             let top = card.top() + 4.0;
             // Who: avatar 36 and the name over the presence label.
             let avatar = Rect::from_min_size(pos2(left, top + 22.4 - 18.0), Vec2::splat(36.0));
-            common::avatar(
-                ui, app.images, avatar, id, name, avatar_url, 14.0, 1.0, c.elevated,
-            );
+            framed(ui, avatar, frame, c.bg, || {
+                common::avatar(
+                    ui, app.images, avatar, id, name, avatar_url, 14.0, 1.0, c.elevated,
+                );
+            });
             common::presence_dot(ui.painter(), &theme, avatar, presence);
             let x = avatar.right() + 10.0;
             let strong = line(ui, name, text::TITLE_SM, c.text, left + inner_w - x);

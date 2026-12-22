@@ -446,7 +446,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
 .voice-stage > .is-strip:not(.has-video) .voice-room-avatar {
   width: 40px;
 }
-.voice-stage > .is-strip:not(.has-video) .voice-room-avatar > .gel-avatar {
+.voice-stage > .is-strip:not(.has-video) .voice-room-avatar .gel-avatar {
   font-size: 15px;
 }
 .voice-stage > .is-strip:not(.has-video) .voice-room-connection {
@@ -574,7 +574,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   .voice-stage-people .voice-room-avatar {
     width: 32px;
   }
-  .voice-stage-people .voice-room-avatar > .gel-avatar {
+  .voice-stage-people .voice-room-avatar .gel-avatar {
     font-size: 13px;
   }
   .voice-stage-people .voice-room-connection {
@@ -674,12 +674,20 @@ html[data-compact-rooms="true"] .voice-room-seat {
   aspect-ratio: 1;
   border-radius: 50%;
 }
-.voice-room-avatar > .gel-avatar {
+.voice-room-avatar .gel-avatar {
   width: 100%;
   height: 100%;
   background: var(--avatar-tint, var(--lr-panel));
   color: var(--lr-text);
   font-size: 20px;
+}
+/* A frame (GEL-335) fills the avatar's box, and its stars grow with it. */
+.voice-room-avatar > .gel-deco {
+  --deco-avatar: 100cqw;
+  --lr-bg: var(--lr-surface);
+  container-type: size;
+  width: 100%;
+  height: 100%;
 }
 .voice-room-avatar:enabled,
 .voice-room-profile-name:enabled {
@@ -966,8 +974,11 @@ html[data-compact-rooms="true"] .voice-room-seat {
   .voice-room-seat-circle {
     width: 56px;
   }
-  .voice-room-avatar > .gel-avatar {
+  .voice-room-avatar .gel-avatar {
     font-size: 18px;
+  }
+  .voice-room-avatar > .gel-deco {
+    --lr-bg: inherit;
   }
   .voice-room-connection {
     border-color: var(--lr-bg);
@@ -1078,7 +1089,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
 .voice-stage[data-view="people"] .voice-room-avatar {
   width: var(--person-avatar);
 }
-.voice-stage[data-view="people"] .voice-room-avatar > .gel-avatar {
+.voice-stage[data-view="people"] .voice-room-avatar .gel-avatar {
   font-size: calc(var(--person-avatar) * 0.38);
 }
 .voice-stage[data-view="people"] .voice-room-connection {
@@ -2541,8 +2552,11 @@ html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
 .voice-seat-list .voice-room-avatar {
   width: 36px;
 }
-.voice-seat-list .voice-room-avatar > .gel-avatar {
+.voice-seat-list .voice-room-avatar .gel-avatar {
   font-size: 14px;
+}
+.voice-seat-list .voice-room-avatar > .gel-deco {
+  --lr-bg: inherit;
 }
 .voice-seat-list .voice-room-connection {
   display: none;

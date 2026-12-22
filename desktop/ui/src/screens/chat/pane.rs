@@ -425,6 +425,8 @@ pub struct ListInput<'a> {
     pub mentionable: &'a [Member],
     /// How each author's name is drawn, by user id (GEL-82).
     pub author_styles: &'a HashMap<Uuid, gelabber_client::NameStyle>,
+    /// The frame around each author's avatar, by user id (GEL-335).
+    pub author_frames: &'a HashMap<Uuid, crate::widgets::AvatarFrame>,
     pub keywords: bool,
     /// The rows' and the history start's inline padding (`row::PAD_X`, or
     /// `row::PAD_X_COLUMN` in a voice chat beside the stage).
@@ -766,6 +768,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             Vec::new()
         },
         author_style: input.author_styles.get(&m.author.id),
+        author_frame: input.author_frames.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
         author: Some(input.state.shown(
             server,

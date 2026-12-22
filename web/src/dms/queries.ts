@@ -192,6 +192,8 @@ export function applyPeerProfile(
           avatar_url: profile.avatar_url,
           name_font: profile.name_font,
           name_color: profile.name_color,
+          avatar_decoration: profile.avatar_decoration,
+          accent_color: profile.accent_color,
           tag: profile.tag,
         }
       : person;
