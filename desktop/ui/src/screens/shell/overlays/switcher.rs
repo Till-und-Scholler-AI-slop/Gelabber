@@ -1,7 +1,7 @@
 //! The quick switcher (components/QuickSwitcher.tsx, quickSwitch.ts):
 //! every server, channel and DM by typing part of its name, unread first,
-//! then the places opened last (GEL-196), "Alles als gelesen markieren"
-//! (GEL-225), and, once something is typed, the people without a DM and the
+//! then "Alles als gelesen markieren" (GEL-225) and the places opened last
+//! (GEL-196), and, once something is typed, the people without a DM and the
 //! settings (GEL-200).
 
 use egui::Ui;
@@ -140,8 +140,8 @@ fn entries(
 }
 
 /// DMs, then per server its channels and the server; the conversation or
-/// server overview open now is left out. Also the servers whose details are
-/// missing.
+/// server overview open now is left out, a conversation also from its
+/// server's badge. Also the servers whose details are missing.
 pub(crate) fn entries_of(
     s: &gelabber_client::State,
     current: Option<Uuid>,
@@ -178,14 +178,14 @@ pub(crate) fn entries_of(
         match s.detail(server.id) {
             Some(detail) => {
                 for id in channel_sidebar::channel_order(detail) {
+                    if Some(id) == current {
+                        continue;
+                    }
                     let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
                         continue;
                     };
                     let badge = s.channel_badge(id, now);
                     total = total + badge;
-                    if Some(id) == current {
-                        continue;
-                    }
                     let kind = if ch.kind == ChannelKind::Voice {
                         Kind::Voice
                     } else {
@@ -324,11 +324,12 @@ fn rank_all(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
 /// Recent places the empty query lists.
 const RECENT_SHOWN: usize = 8;
 
-/// `unsearched`: the entries while nothing is typed. "Alles als gelesen
-/// markieren" and what is unread, then the places opened last (`recent`,
-/// newest first), then the rest as it comes. Without an unread mark (what is
-/// unread is muted) the last place leads and the action follows the recent
-/// ones.
+/// `unsearched`: the entries while nothing is typed. What is unread, then
+/// "Alles als gelesen markieren", the places opened last (`recent`, newest
+/// first) and the rest as it comes. Without an unread mark (what is unread is
+/// open or muted) the recent places lead, or the first of the rest, and the
+/// action follows them: Enter never marks everything read while there is a
+/// place to open (GEL-734).
 fn unsearched(entries: Vec<Entry>, recent: &[Uuid]) -> Vec<Entry> {
     let (unread, read): (Vec<Entry>, Vec<Entry>) = entries
         .into_iter()
@@ -347,9 +348,14 @@ fn unsearched(entries: Vec<Entry>, recent: &[Uuid]) -> Vec<Entry> {
         visited.extend(at.map(|at| rest.remove(at)));
     }
     let lead = if unread.is_empty() {
+        if visited.is_empty() && !rest.is_empty() {
+            visited.push(rest.remove(0));
+        }
         [visited, action, Vec::new()]
     } else {
-        [action, rank(unread, ""), visited]
+        let mut unread = rank_all(unread, "");
+        unread.truncate(SHOWN - action.len());
+        [unread, action, visited]
     };
     lead.into_iter().flatten().chain(rest).take(SHOWN).collect()
 }

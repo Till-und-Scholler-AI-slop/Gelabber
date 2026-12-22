@@ -74,7 +74,7 @@ const NO_BADGE: Badge = { count: 0, dot: false };
 /**
  * Every server, the channels of the servers whose details are loaded and
  * every direct message. The conversation or server overview open right now is
- * left out.
+ * left out, a conversation also from its server's badge.
  */
 export function switchEntries({
   servers,
@@ -147,10 +147,11 @@ export function switchEntries({
     let count = 0;
     let dot = false;
     for (const channel of detail ? channelOrder(detail) : []) {
+      if (channel.id === current) continue;
       const badge = badges.get(channel.id) ?? NO_BADGE;
       count += badge.count;
       dot ||= badge.dot;
-      if (channel.id === current || channel.id.startsWith("tmp:")) continue;
+      if (channel.id.startsWith("tmp:")) continue;
       entries.push({
         id: `channel:${channel.id}`,
         kind: channel.kind,
@@ -347,10 +348,11 @@ const isPlace = ({ kind }: SwitchEntry) =>
 const RECENT_SHOWN = 8;
 
 /**
- * The entries while nothing is typed: "Alles als gelesen markieren" and what
- * is unread, then the places opened last, then the rest as it comes. Without
- * an unread mark (what is unread is muted) the last place leads and the
- * action follows the recent ones.
+ * The entries while nothing is typed: what is unread, then "Alles als gelesen
+ * markieren", the places opened last and the rest as it comes. Without an
+ * unread mark (what is unread is open or muted) the recent places lead, or
+ * the first of the rest, and the action follows them: Enter never marks
+ * everything read while there is a place to open (GEL-734).
  */
 function unsearched(
   entries: readonly SwitchEntry[],
@@ -358,15 +360,16 @@ function unsearched(
   limit = SHOWN,
 ): SwitchEntry[] {
   const action = entries.filter((entry) => entry.kind === "action");
+  const places = entries.filter((entry) => entry.kind !== "action");
   const unread = rankEntries(
-    entries.filter((entry) => unreadRank(entry.badge) > 0),
+    places.filter((entry) => unreadRank(entry.badge) > 0),
     "",
-    limit,
+    limit - action.length,
   );
   const visited = recent
     .flatMap(
       (id) =>
-        entries.find(
+        places.find(
           ({ target, badge }) =>
             "channelId" in target &&
             target.channelId === id &&
@@ -375,10 +378,11 @@ function unsearched(
     )
     .slice(0, RECENT_SHOWN);
   const lead =
-    unread.length > 0
-      ? [...action, ...unread, ...visited]
-      : [...visited, ...action];
-  return [...new Set([...lead, ...entries])].slice(0, limit);
+    [unread, visited].find((some) => some.length > 0) ?? places.slice(0, 1);
+  return [...new Set([...lead, ...action, ...visited, ...places])].slice(
+    0,
+    limit,
+  );
 }
 
 /**
