@@ -25,6 +25,7 @@ import {
   ChevronIcon,
   CloseIcon,
   EyeIcon,
+  FolderIcon,
   GearIcon,
   LinkIcon,
   PencilIcon,
@@ -35,6 +36,7 @@ import {
   TrashIcon,
   UsersIcon,
 } from "./Icons.tsx";
+import { RoleDot } from "./RoleDot.tsx";
 import { confirmedActions } from "./confirmedActions.ts";
 import { useNotificationActions } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -67,6 +69,7 @@ const ICONS = {
   "arrow-down": ArrowDownIcon,
   pin: PinIcon,
   close: CloseIcon,
+  folder: FolderIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
@@ -111,10 +114,13 @@ export function RowMenu({
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
   const hintIds = useId();
   // The submenu open now, by its index in `entries`; `focus` when a key
-  // opened it, so focus moves into it.
-  const [shown, setShown] = useState<{ index: number; focus: boolean } | null>(
-    null,
-  );
+  // opened it, so focus moves into it; `hover` when the mouse only rests on
+  // its entry, so the click that follows does not close it again.
+  const [shown, setShown] = useState<{
+    index: number;
+    focus: boolean;
+    hover?: boolean;
+  } | null>(null);
   const sub = shown?.index ?? null;
   const triggers = useRef(new Map<number, HTMLButtonElement>());
   const closeSub = (focusTrigger: boolean) => {
@@ -211,10 +217,10 @@ export function RowMenu({
                 className="shell-menu-item"
                 onPointerEnter={(event) => {
                   if (event.pointerType === "mouse" && !sheet)
-                    openSub(index, false);
+                    setShown({ index, focus: false, hover: true });
                 }}
                 onClick={(event) =>
-                  sub === index && event.detail > 0
+                  sub === index && !shown?.hover && event.detail > 0
                     ? setShown(null)
                     : // A key (Enter, Space) opens it with focus inside.
                       openSub(index, event.detail === 0)
@@ -298,6 +304,7 @@ function Entry({
         ) : (
           <span className="shell-menu-icon-space" aria-hidden="true" />
         )}
+        {entry.swatch ? <RoleDot color={entry.swatch} /> : null}
         <span className="shell-menu-label">{entry.label}</span>
       </button>
     );

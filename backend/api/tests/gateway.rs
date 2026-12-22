@@ -2300,10 +2300,10 @@ async fn notification_settings_go_to_the_own_sockets_only(pool: PgPool) {
     assert_eq!(leak, None, "settings of another account");
 }
 
-/// GEL-189: the account's other devices hear that its servers have a new
-/// order; the members of those servers do not.
+/// GEL-189, GEL-192: the account's other devices hear that its rail has a
+/// new layout; the members of those servers do not.
 #[sqlx::test]
-async fn a_server_order_goes_to_the_own_sockets_only(pool: PgPool) {
+async fn a_rail_layout_goes_to_the_own_sockets_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let first = create_server(&mut owner, "First").await["id"].clone();
     let second = create_server(&mut owner, "Second").await["id"].clone();
@@ -2319,8 +2319,8 @@ async fn a_server_order_goes_to_the_own_sockets_only(pool: PgPool) {
     let res = owner
         .send(
             Method::PUT,
-            "/api/users/me/server-order",
-            Some(json!({ "server_ids": [second, first] })),
+            "/api/users/me/rail",
+            Some(json!({ "items": [{ "server": second }, { "server": first }] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
@@ -2328,7 +2328,7 @@ async fn a_server_order_goes_to_the_own_sockets_only(pool: PgPool) {
         assert_eq!(until(ws, |f| f["op"] == "so").await, json!({"op":"so"}));
     }
     let leak = ws::within(&mut other, Duration::from_millis(200), |f| f["op"] == "so").await;
-    assert_eq!(leak, None, "the order of another account");
+    assert_eq!(leak, None, "the layout of another account");
 }
 
 #[sqlx::test]

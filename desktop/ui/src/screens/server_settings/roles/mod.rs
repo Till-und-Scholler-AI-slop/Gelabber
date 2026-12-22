@@ -500,7 +500,7 @@ fn default_choice(roles: &[ServerRole]) -> Choice {
 }
 
 /// A colour's name, the swatch's label.
-fn color_name(color: RoleColor) -> &'static str {
+pub(crate) fn color_name(color: RoleColor) -> &'static str {
     match color {
         RoleColor::Amber => texts::roles_color_name_amber(),
         RoleColor::Blue => texts::roles_color_name_blue(),

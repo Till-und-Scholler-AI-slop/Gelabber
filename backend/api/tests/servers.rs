@@ -6,6 +6,7 @@ use crate::common;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use common::Client;
 use common::ws::{self, until};
@@ -52,7 +53,11 @@ async fn create_invite(client: &mut Client, server_id: &str, body: Value) -> Val
 /// the owner sees it.
 async fn server_with_member(owner: &mut Client, member: &mut Client) -> Value {
     let server = create_server(owner, "Team").await;
-    let id = server["id"].as_str().unwrap();
+    join_member(owner, member, server["id"].as_str().unwrap()).await;
+    server
+}
+
+async fn join_member(owner: &mut Client, member: &mut Client, id: &str) {
     let invite = create_invite(owner, id, json!({})).await;
     let res = member
         .send(
@@ -62,7 +67,6 @@ async fn server_with_member(owner: &mut Client, member: &mut Client) -> Value {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    server
 }
 
 fn id_of(value: &Value) -> String {
@@ -1434,14 +1438,20 @@ async fn listed(client: &mut Client) -> Vec<String> {
     list.body.as_array().unwrap().iter().map(id_of).collect()
 }
 
-async fn put_order(client: &mut Client, server_ids: Value) -> common::Response {
+async fn put_rail(client: &mut Client, items: Value) -> common::Response {
     client
         .send(
             Method::PUT,
-            "/api/users/me/server-order",
-            Some(json!({ "server_ids": server_ids })),
+            "/api/users/me/rail",
+            Some(json!({ "items": items })),
         )
         .await
+}
+
+async fn put_order<const N: usize>(client: &mut Client, servers: [&str; N]) {
+    let items = servers.map(|id| json!({ "server": id }));
+    let res = put_rail(client, json!(items.as_slice())).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
 /// GEL-189: the list follows the account's own order, and nobody else's
@@ -1456,8 +1466,7 @@ async fn an_account_orders_its_servers_and_a_new_one_goes_to_the_end(pool: PgPoo
     let garden = id_of(&create_server(&mut owner, "Garden").await);
     assert_eq!(listed(&mut member).await, [&*team, &own, &extra]);
 
-    let res = put_order(&mut member, json!([extra, team, own])).await;
-    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    put_order(&mut member, [&extra, &team, &own]).await;
     assert_eq!(listed(&mut member).await, [&*extra, &team, &own]);
     assert_eq!(listed(&mut owner).await, [&*team, &garden]);
 
@@ -1489,31 +1498,279 @@ async fn servers_left_out_of_an_order_follow_in_the_order_they_had(pool: PgPool)
     let [a, b, c, d] = &ids[..] else {
         unreachable!()
     };
-    let res = put_order(&mut owner, json!([d, c, b, a])).await;
-    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
-    let res = put_order(&mut owner, json!([b])).await;
-    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    put_order(&mut owner, [d, c, b, a]).await;
+    put_order(&mut owner, [b]).await;
     assert_eq!(listed(&mut owner).await, [b, d, c, a].map(String::as_str));
 }
 
+const GAMES: &str = "00000000-0000-4000-8000-00000000f001";
+const FAMILY: &str = "00000000-0000-4000-8000-00000000f002";
+
+fn folder(id: &str, servers: &[&str]) -> Value {
+    json!({ "folder": { "id": id, "name": null, "color": null, "servers": servers } })
+}
+
+/// The caller's rail as the server list tells it: each server's name and the
+/// id of its folder.
+async fn rail(client: &mut Client) -> Vec<(String, Option<String>)> {
+    let list = client.send(Method::GET, "/api/servers", None).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let servers = list.body.as_array().unwrap();
+    servers
+        .iter()
+        .map(|server| {
+            // A client takes a server without the key for one of v0.30.
+            let folder = server.get("rail_folder").expect("rail_folder");
+            let name = server["name"].as_str().unwrap().to_owned();
+            (name, folder["id"].as_str().map(str::to_owned))
+        })
+        .collect()
+}
+
+fn in_folder(name: &str, folder: &str) -> (String, Option<String>) {
+    (name.to_owned(), Some(folder.to_owned()))
+}
+
+fn alone(name: &str) -> (String, Option<String>) {
+    (name.to_owned(), None)
+}
+
+/// Servers named "A", "B" and on of `client`, by id.
+async fn servers_of<const N: usize>(client: &mut Client) -> [String; N] {
+    let mut ids = Vec::new();
+    for letter in ('A'..).take(N) {
+        ids.push(id_of(&create_server(client, &letter.to_string()).await));
+    }
+    ids.try_into().unwrap()
+}
+
+async fn folder_rows(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM rail_folders")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// GEL-192: a folder's servers stand together where the folder does, each
+/// naming it, in the list and on their own.
 #[sqlx::test]
-async fn an_order_takes_only_the_accounts_own_servers_once_each(pool: PgPool) {
+async fn a_layout_groups_servers_into_folders(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let [a, b, c, d] = servers_of(&mut owner).await;
+    let games = json!({ "folder": {
+        "id": GAMES, "name": "  Spiele ", "color": "teal", "servers": [d, b],
+    }});
+    let res = put_rail(&mut owner, json!([{ "server": c }, games, { "server": a }])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let shown = [
+        alone("C"),
+        in_folder("D", GAMES),
+        in_folder("B", GAMES),
+        alone("A"),
+    ];
+    assert_eq!(rail(&mut owner).await, shown);
+    let one = owner
+        .send(Method::GET, &format!("/api/servers/{d}"), None)
+        .await;
+    assert_eq!(
+        one.body["rail_folder"],
+        json!({ "id": GAMES, "name": "Spiele", "color": "teal" })
+    );
+
+    // Renamed to nothing, and one more server in it.
+    let res = put_rail(
+        &mut owner,
+        json!([folder(GAMES, &[&d, &b, &c]), { "server": a }]),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let shown = ["D", "B", "C"].map(|name| in_folder(name, GAMES));
+    assert_eq!(rail(&mut owner).await[..3], shown);
+    let list = owner.send(Method::GET, "/api/servers", None).await;
+    assert_eq!(
+        list.body[0]["rail_folder"],
+        json!({ "id": GAMES, "name": null, "color": null })
+    );
+    assert_eq!(folder_rows(&pool).await, 1);
+
+    // Ungrouped, nothing of the folder stays.
+    put_order(&mut owner, [&d, &b, &c, &a]).await;
+    assert_eq!(rail(&mut owner).await, ["D", "B", "C", "A"].map(alone));
+    assert_eq!(folder_rows(&pool).await, 0);
+}
+
+/// Folders are the account's own: two accounts may even use one id.
+#[sqlx::test]
+async fn a_folder_belongs_to_its_account(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let team = id_of(&server_with_member(&mut owner, &mut member).await);
+    let garden = id_of(&create_server(&mut owner, "Garden").await);
+    let own = id_of(&create_server(&mut member, "Own").await);
+    let res = put_rail(&mut owner, json!([folder(GAMES, &[&garden, &team])])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(rail(&mut member).await.iter().all(|(_, f)| f.is_none()));
+    let res = put_rail(&mut member, json!([folder(GAMES, &[&own, &team])])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    put_order(&mut owner, [&garden, &team]).await;
+    assert_eq!(rail(&mut member).await[0], in_folder("Own", GAMES));
+}
+
+/// A folder with fewer than two servers is not kept.
+#[sqlx::test]
+async fn a_layout_drops_folders_of_one_server_or_none(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let [a, b] = servers_of(&mut owner).await;
+    let res = put_rail(
+        &mut owner,
+        json!([folder(GAMES, &[&b]), folder(FAMILY, &[]), { "server": a }]),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(rail(&mut owner).await, ["B", "A"].map(alone));
+    assert_eq!(folder_rows(&pool).await, 0);
+}
+
+/// However a membership ends, a folder it leaves with one server goes, and
+/// that server stands in its place.
+#[sqlx::test]
+async fn a_folder_left_with_one_server_dissolves(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let mut ids = Vec::new();
+    for name in ["Left", "Kicked", "Banned", "Deleted"] {
+        let id = id_of(&create_server(&mut owner, name).await);
+        join_member(&mut owner, &mut member, &id).await;
+        ids.push(id);
+    }
+    let own = id_of(&create_server(&mut member, "Own").await);
+    let last = id_of(&create_server(&mut member, "Last").await);
+    let member_id = member.user_id().to_owned();
+    let [left, kicked, banned, deleted] = &ids[..] else {
+        unreachable!()
+    };
+    let ends = [
+        (
+            Method::POST,
+            format!("/api/servers/{kicked}/kick"),
+            Some(json!({ "user_id": member_id })),
+        ),
+        (
+            Method::POST,
+            format!("/api/servers/{banned}/ban"),
+            Some(json!({ "user_id": member_id })),
+        ),
+        (Method::DELETE, format!("/api/servers/{deleted}"), None),
+    ];
+    // Three in the folder: it holds on to two.
+    let res = put_rail(
+        &mut member,
+        json!([folder(GAMES, &[left, kicked, &own]), { "server": last }]),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let leave = format!("/api/servers/{left}/leave");
+    let res = member.send(Method::POST, &leave, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(
+        rail(&mut member).await[..2],
+        [in_folder("Kicked", GAMES), in_folder("Own", GAMES)]
+    );
+    for ((method, path, body), server) in ends.into_iter().zip([kicked, banned, deleted]) {
+        let res = put_rail(
+            &mut member,
+            json!([folder(GAMES, &[server, &own]), { "server": last }]),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+        assert_eq!(folder_rows(&pool).await, 1, "{path}");
+        let res = owner.send(method, &path, body).await;
+        assert!(res.status.is_success(), "{path}: {}", res.body);
+        assert_eq!(folder_rows(&pool).await, 0, "{path}");
+        assert_eq!(rail(&mut member).await[..2], ["Own", "Last"].map(alone));
+    }
+}
+
+/// Two servers of a folder of three left at the same moment: the folder does
+/// not stay behind with the third, and neither leave fails.
+#[sqlx::test]
+async fn servers_left_at_once_dissolve_their_folder(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let a = id_of(&server_with_member(&mut owner, &mut member).await);
+    let b = id_of(&create_server(&mut owner, "B").await);
+    join_member(&mut owner, &mut member, &b).await;
+    let own = id_of(&create_server(&mut member, "Own").await);
+    let res = put_rail(&mut member, json!([folder(GAMES, &[&own, &a, &b])])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let id: Uuid = member.user_id().parse().unwrap();
+    let leave = |server: &str| {
+        sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
+            .bind(server.parse::<Uuid>().unwrap())
+            .bind(id)
+    };
+    let mut first = pool.begin().await.unwrap();
+    leave(&a).execute(&mut *first).await.unwrap();
+    let mut second = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *second)
+        .await
+        .unwrap();
+    let both = async {
+        leave(&b).execute(&mut *second).await.unwrap();
+        second.commit().await.unwrap();
+    };
+    let release = async {
+        // The second one waits for the first at the folder.
+        while !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1)) > 0")
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        {
+            tokio::task::yield_now().await;
+        }
+        first.commit().await.unwrap();
+    };
+    tokio::join!(both, release);
+    assert_eq!(folder_rows(&pool).await, 0);
+    assert_eq!(rail(&mut member).await, [alone("Own")]);
+}
+
+#[sqlx::test]
+async fn a_layout_takes_only_the_accounts_own_servers_once_each(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let first = id_of(&create_server(&mut owner, "First").await);
     let second = id_of(&create_server(&mut owner, "Second").await);
     let foreign = id_of(&create_server(&mut member, "Foreign").await);
+    let item = |id: &str| json!({ "server": id });
     for refused in [
-        json!([second, first, foreign]),
-        json!([second, first, "00000000-0000-4000-8000-000000000001"]),
-        json!([second, second, first]),
-        json!([second, "first"]),
+        json!([item(&second), item(&first), item(&foreign)]),
+        json!([folder(GAMES, &[&second, &first, &foreign])]),
+        json!([item("00000000-0000-4000-8000-000000000001")]),
+        json!([item(&second), item(&second), item(&first)]),
+        json!([item(&second), folder(GAMES, &[&second, &first])]),
+        json!([folder(GAMES, &[&second]), folder(GAMES, &[&first])]),
+        json!([item("first")]),
+        json!([folder("games", &[&second, &first])]),
+        json!([second, first]),
         json!(null),
     ] {
-        let res = put_order(&mut owner, refused.clone()).await;
+        let res = put_rail(&mut owner, refused.clone()).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
-        assert_eq!(res.body["fields"]["server_ids"], "invalid", "{refused}");
+        assert_eq!(res.body["fields"]["items"], "invalid", "{refused}");
     }
-    assert_eq!(listed(&mut owner).await, [first, second]);
+    let long = "x".repeat(33);
+    for (field, value, code) in [
+        ("name", long.as_str(), "too_long"),
+        ("name", "a\nb", "invalid"),
+        ("color", "none", "invalid"),
+        ("color", "#ff0000", "invalid"),
+    ] {
+        let mut games = folder(GAMES, &[&second, &first]);
+        games["folder"][field] = json!(value);
+        let res = put_rail(&mut owner, json!([games])).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{value}");
+        assert_eq!(res.body["fields"][field], code, "{value}");
+    }
+    assert_eq!(rail(&mut owner).await, ["First", "Second"].map(alone));
 }
 
 async fn speak(client: &mut Client, locale: &str) {

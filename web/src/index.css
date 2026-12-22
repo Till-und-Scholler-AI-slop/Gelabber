@@ -885,6 +885,10 @@ summary {
   background: var(--lr-accent);
   pointer-events: none;
 }
+/* Within an open folder's panel. */
+.server-rail-drop.is-in-folder {
+  inset-inline: 10px;
+}
 .server-tile.is-dragged {
   opacity: 0.4;
 }
@@ -960,6 +964,68 @@ summary {
   height: 100%;
   object-fit: cover;
   border-radius: inherit;
+}
+/* Let go here, the dragged server and this one make a folder, or it goes
+   into this folder (GEL-192). */
+.server-tile.is-target {
+  outline: 3px solid var(--lr-accent);
+  outline-offset: 2px;
+}
+/* A folder of servers: closed, up to four of their pictures on its colour;
+   open, a panel in it behind their tiles. Square-ish at rest, unlike a
+   server. */
+.server-folder-tile {
+  border-radius: var(--lr-radius-lg);
+  background: color-mix(
+    in srgb,
+    var(
+        --rail-folder,
+        color-mix(in srgb, var(--lr-muted) 50%, var(--lr-surface))
+      )
+      30%,
+    var(--lr-surface)
+  );
+}
+.server-folder-tile.is-open {
+  background: none;
+  color: color-mix(
+    in srgb,
+    var(--rail-folder, var(--lr-muted)) 70%,
+    var(--lr-text)
+  );
+}
+.server-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 17px);
+  grid-auto-rows: 17px;
+  gap: 2px;
+  width: 36px;
+  height: 36px;
+}
+.server-folder-face {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: calc(var(--lr-radius-lg) * 0.85);
+  background: var(--server-tile);
+  font: 600 9px / 1 var(--lr-font);
+}
+.server-folder-panel {
+  position: absolute;
+  inset-inline: 6px;
+  margin-block: 4px;
+  border-radius: calc(var(--lr-radius-lg) + 4px);
+  background: color-mix(
+    in srgb,
+    var(--rail-folder, var(--lr-muted)) 16%,
+    var(--lr-rail)
+  );
+}
+.rail-folder-servers {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
 }
 .server-tile-placeholder {
   background: var(--lr-surface);

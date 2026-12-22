@@ -8,7 +8,9 @@
 //! button's adds "Alles als gelesen markieren" (GEL-225). A channel and a
 //! category (GEL-171) add their entries for those who manage channels, a
 //! server "Leute einladen", "Nach oben" and "Nach unten" on the rail
-//! (GEL-189) and "Server verlassen". A voice
+//! (GEL-189), "Zu Ordner hinzufügen…" and "Aus Ordner entfernen" (GEL-192)
+//! and "Server verlassen". A folder on the rail has one with its moves, its
+//! name and colour and "Ordner auflösen". A voice
 //! channel's menu starts with "Beitreten" for who may join it, and "Kanal
 //! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
 //! entfernen" for who may (GEL-162).
@@ -21,8 +23,8 @@
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{
-    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
-    Undo,
+    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, RailItem,
+    RoleColor, SettingScope, Undo,
 };
 use gelabber_i18n::{dms, notifications, shell, voice};
 use uuid::Uuid;
@@ -36,8 +38,9 @@ use super::person_menu::{self, Person, Surface};
 use super::{rail, state};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::server_settings::roles::{self, color_name};
 use crate::text::{self, Block};
-use crate::theme::Theme;
+use crate::theme::{Theme, role_color};
 use crate::widgets::{Popover, hairline_h, popover};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
@@ -46,6 +49,8 @@ pub enum Owner {
     Channel(Uuid, Channel),
     Category(Uuid, Category),
     Server(Uuid, String),
+    /// A folder of servers on the rail (GEL-192).
+    RailFolder(Uuid, String),
     Dm(Uuid, String),
     /// An unread DM's avatar on the rail: a DM's menu, but not its row's
     /// (that row does not light up with it).
@@ -72,7 +77,10 @@ impl Owner {
         match self {
             Owner::Channel(_, ch) => ch.id,
             Owner::Category(_, cat) => cat.id,
-            Owner::Server(id, _) | Owner::Dm(id, _) | Owner::RailDm(id, _) => *id,
+            Owner::Server(id, _)
+            | Owner::RailFolder(id, _)
+            | Owner::Dm(id, _)
+            | Owner::RailDm(id, _) => *id,
             Owner::AllDms => Uuid::nil(),
             Owner::Live { user, .. } => *user,
             Owner::Listing(id, ..) => *id,
@@ -97,7 +105,9 @@ impl Owner {
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
-            Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => None,
+            Owner::RailFolder(..) | Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => {
+                None
+            }
         }
     }
 
@@ -107,7 +117,10 @@ impl Owner {
             Owner::Channel(_, ch) if ch.kind == ChannelKind::Text => format!("#{}", ch.name()),
             Owner::Channel(_, ch) => ch.name().to_owned(),
             Owner::Category(_, cat) => shell::row_menu_category_label(cat.name()),
-            Owner::Server(_, name) | Owner::Dm(_, name) | Owner::RailDm(_, name) => name.clone(),
+            Owner::Server(_, name)
+            | Owner::RailFolder(_, name)
+            | Owner::Dm(_, name)
+            | Owner::RailDm(_, name) => name.clone(),
             Owner::Live { name, .. } => name.clone(),
             Owner::AllDms => shell::rail_dms().into(),
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
@@ -201,10 +214,18 @@ enum Act {
     RenameCategory,
     DeleteCategory,
     /// A server: "Leute einladen", "Nach oben" or "Nach unten" on the rail
-    /// (GEL-189) and "Server verlassen".
+    /// (GEL-189), into a folder there or out of it (GEL-192) and "Server
+    /// verlassen".
     Invite,
     Move(Direction),
+    AddToFolder(Uuid),
+    NewFolder,
+    LeaveFolder,
     Leave,
+    /// A folder on the rail.
+    RenameFolder,
+    FolderColor(RoleColor),
+    Ungroup,
     /// Someone live: "Zuschauen" and their profile.
     Watch,
     Profile,
@@ -236,6 +257,8 @@ enum Leaf {
     Radio {
         label: String,
         checked: bool,
+        /// A dot in this colour before the label.
+        swatch: Option<RoleColor>,
         act: Act,
     },
     Separator,
@@ -275,44 +298,129 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
-/// Which ways a server can go on the rail (`ServerMoves`).
+/// Which ways a server or folder can go on the rail (`RailMoves`).
 #[derive(Clone, Copy, Debug)]
 struct Moves {
     up: bool,
     down: bool,
 }
 
-/// `serverEntries`: invite for those who may, up and down the rail where it
-/// can be ordered, and for everyone but the owner a separator and leave.
-fn server_entries(owner: bool, can_invite: bool, moves: Option<Moves>) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    if can_invite {
-        entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
-    }
-    if let Some(Moves { up, down }) = moves {
-        let step = |label: &str, icon, direction, possible: bool| {
-            Entry::Leaf(Leaf::Item {
-                label: label.to_owned(),
-                icon: Some(icon),
-                hint: None,
-                danger: false,
-                disabled: !possible,
-                act: Act::Move(direction),
-            })
-        };
-        entries.push(step(
+/// The folders a server can go into and whether it is in one
+/// (`FolderChoices`).
+#[derive(Clone, Debug)]
+struct FolderChoices {
+    /// The other folders, by what they are called.
+    others: Vec<(Uuid, String)>,
+    inside: bool,
+}
+
+/// `moveEntries`.
+fn move_entries(Moves { up, down }: Moves) -> [Entry; 2] {
+    let step = |label: &str, icon, direction, possible: bool| {
+        Entry::Leaf(Leaf::Item {
+            label: label.to_owned(),
+            icon: Some(icon),
+            hint: None,
+            danger: false,
+            disabled: !possible,
+            act: Act::Move(direction),
+        })
+    };
+    [
+        step(
             shell::server_menu_move_up(),
             Icon::ArrowUp,
             Direction::Up,
             up,
-        ));
-        entries.push(step(
+        ),
+        step(
             shell::server_menu_move_down(),
             Icon::ArrowDown,
             Direction::Down,
             down,
+        ),
+    ]
+}
+
+/// `folderChoices`.
+fn folder_choices(choices: FolderChoices) -> Vec<Entry> {
+    let leaf = |label: String, icon, act| Leaf::Item {
+        label,
+        icon,
+        hint: None,
+        danger: false,
+        disabled: false,
+        act,
+    };
+    let mut sub: Vec<Leaf> = choices
+        .others
+        .into_iter()
+        .map(|(id, label)| leaf(label, None, Act::AddToFolder(id)))
+        .collect();
+    if !sub.is_empty() {
+        sub.push(Leaf::Separator);
+    }
+    sub.push(leaf(
+        shell::rail_folder_new().to_owned(),
+        Some(Icon::Plus),
+        Act::NewFolder,
+    ));
+    let mut entries = vec![Entry::Sub {
+        label: shell::rail_folder_add_to(),
+        icon: Icon::Folder,
+        hint: None,
+        entries: sub,
+    }];
+    if choices.inside {
+        entries.push(item(
+            shell::rail_folder_remove(),
+            Icon::Close,
+            Act::LeaveFolder,
         ));
     }
+    entries
+}
+
+/// `folderEntries`: the menu of a folder on the rail in `color`.
+fn folder_entries(moves: Moves, color: Option<RoleColor>) -> Vec<Entry> {
+    let chosen = color.unwrap_or(RoleColor::NoColor);
+    let colors = RoleColor::ALL.map(|color| Leaf::Radio {
+        label: color_name(color).to_owned(),
+        checked: color == chosen,
+        swatch: Some(color),
+        act: Act::FolderColor(color),
+    });
+    let mut entries = Vec::from(move_entries(moves));
+    entries.extend([
+        Entry::Leaf(Leaf::Separator),
+        item(shell::rail_folder_rename(), Icon::Pencil, Act::RenameFolder),
+        Entry::Sub {
+            label: shell::rail_folder_color(),
+            icon: Icon::Folder,
+            hint: None,
+            entries: colors.into(),
+        },
+        Entry::Leaf(Leaf::Separator),
+        item(shell::rail_folder_ungroup(), Icon::Close, Act::Ungroup),
+    ]);
+    entries
+}
+
+/// `serverEntries`: invite for those who may, up and down the rail and into
+/// its folders where it can be arranged, and for everyone but the owner a
+/// separator and leave.
+fn server_entries(
+    owner: bool,
+    can_invite: bool,
+    moves: Option<Moves>,
+    folders: Option<FolderChoices>,
+) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if can_invite {
+        entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
+    }
+    entries.extend(moves.into_iter().flat_map(move_entries));
+    entries.extend(folders.into_iter().flat_map(folder_choices));
     if !owner {
         if !entries.is_empty() {
             entries.push(Entry::Leaf(Leaf::Separator));
@@ -329,12 +437,36 @@ fn server_entries(owner: bool, can_invite: bool, moves: Option<Moves>) -> Vec<En
     entries
 }
 
-/// The server's row on the rail and how many there are, where the rail can
-/// be ordered.
-fn rail_row(client: &gelabber_client::Client, server: Uuid) -> Option<(usize, usize)> {
+/// Which ways the server or folder `id` can go, where the rail can be
+/// arranged.
+fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Option<Moves> {
     client.with_state(|s| {
-        let index = s.servers.iter().position(|v| v.id == server)?;
-        s.orders_servers().then_some((index, s.servers.len()))
+        let beside = s.rail_layout().siblings(id);
+        s.arranges_rail().then(|| Moves {
+            up: beside.first() != Some(&id),
+            down: beside.last() != Some(&id),
+        })
+    })
+}
+
+/// The rail's folders for the server, where there is another server to
+/// share one with.
+fn rail_folders(client: &gelabber_client::Client, server: Uuid) -> Option<FolderChoices> {
+    let (layout, offered) =
+        client.with_state(|s| (s.rail_layout(), s.arranges_rail() && s.servers.len() > 1));
+    if !offered {
+        return None;
+    }
+    let own = layout.folder_of(server).map(|(folder, _)| folder.id);
+    let others = layout
+        .0
+        .iter()
+        .filter(|item| matches!(item, RailItem::Folder(..)) && Some(item.id()) != own)
+        .filter_map(|item| Some((item.id(), rail::order::folder_label(client, item.id())?)))
+        .collect();
+    Some(FolderChoices {
+        others,
+        inside: own.is_some(),
     })
 }
 
@@ -473,6 +605,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
         levels.push(Leaf::Radio {
             label: follows.label(),
             checked: own.level.is_none(),
+            swatch: None,
             act: Act::Level(None),
         });
     }
@@ -484,6 +617,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
             } else {
                 own.level.unwrap_or_default() == level
             },
+            swatch: None,
             act: Act::Level(Some(level)),
         });
     }
@@ -676,12 +810,21 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 })
             });
             if !previewing {
-                let moves = rail_row(app.client, *id).map(|(index, count)| Moves {
-                    up: rail::order::step(index, count, Direction::Up).is_some(),
-                    down: rail::order::step(index, count, Direction::Down).is_some(),
-                });
+                let moves = rail_moves(app.client, *id);
+                let folders = rail_folders(app.client, *id);
                 out.push(Entry::Leaf(Leaf::Separator));
-                out.extend(server_entries(owner, can_invite, moves));
+                out.extend(server_entries(owner, can_invite, moves, folders));
+            }
+        }
+        // No entries close the menu of a folder that is gone.
+        Owner::RailFolder(id, _) => {
+            let color = app
+                .client
+                .with_state(|s| Some(s.rail_layout().folder(*id)?.0.role_color()));
+            if let Some(color) = color
+                && let Some(moves) = rail_moves(app.client, *id)
+            {
+                out.extend(folder_entries(moves, color));
             }
         }
         // No entries close the menu: it does not outlast the Live.
@@ -916,10 +1059,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     if let Some(wait) = timed_mute_wait(app, &open.owner) {
         ctx.request_repaint_after(wait);
     }
+    let longest_sub = entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Sub { entries, .. } => entries.len(),
+            Entry::Leaf(_) => 0,
+        })
+        .max()
+        .unwrap_or_default();
     let focus_in_menu = |ctx: &egui::Context| {
         let focused = ctx.memory(|m| m.focused());
         focused.is_some_and(|f| {
-            (0..2).any(|level| (0..entries.len().max(8)).any(|i| item_id(level, i) == f))
+            (0..2).any(|level| (0..entries.len().max(longest_sub)).any(|i| item_id(level, i) == f))
         })
     };
 
@@ -949,7 +1100,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     if let Some((index, true)) = open.sub
         && ctx
             .memory(|m| m.focused())
-            .is_some_and(|f| (0..8).any(|i| f == item_id(1, i)))
+            .is_some_and(|f| (0..longest_sub).any(|i| f == item_id(1, i)))
     {
         open.sub = Some((index, false));
         state::with(&ctx, |s| {
@@ -1045,6 +1196,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                                 danger: false,
                                 disabled: false,
                                 checked: None,
+                                swatch: None,
                                 expanded: Some(expanded),
                             },
                             width,
@@ -1082,10 +1234,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         let sub_shown = Popover::new(("row-submenu", open.owner.key(), index), anchor)
             .beside(menu)
             .takes_focus(false)
+            .scrolls()
             .show(&ctx, |ui| {
-                sub_rect = Some(ui.max_rect().expand(9.0));
                 let named = ui.interact(
-                    ui.max_rect(),
+                    open.sub_rect.unwrap_or(anchor),
                     Id::unique("row-submenu-name"),
                     Sense::hover(),
                 );
@@ -1099,12 +1251,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     if focus && Some(i) == first {
                         ui.memory_mut(|m| m.request_focus(id));
                     }
-                    if let Some(response) = leaf_row(ui, id, leaf, width)
-                        && response.clicked()
-                    {
+                    let Some(response) = leaf_row(ui, id, leaf, width) else {
+                        continue;
+                    };
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
                         picked = leaf_act(leaf);
                     }
                 }
+                sub_rect = Some(ui.min_rect().intersect(ui.clip_rect()).expand(9.0));
                 picked
             });
         if focus {
@@ -1244,12 +1401,30 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Server(server, name), Act::Invite) => {
             super::dialogs::open_invite(ctx, *server, name)
         }
-        (Owner::Server(server, _), Act::Move(direction)) => {
-            if let Some(to) = rail_row(app.client, *server)
-                .and_then(|(index, count)| rail::order::step(index, count, direction))
-            {
-                rail::order::move_to(ctx, app.client, *server, to);
-            }
+        (Owner::Server(id, _) | Owner::RailFolder(id, _), Act::Move(direction)) => {
+            rail::order::step(ctx, app.client, *id, direction)
+        }
+        (Owner::Server(server, _), Act::AddToFolder(folder)) => {
+            rail::order::add_to(ctx, app.client, *server, folder)
+        }
+        (Owner::Server(server, _), Act::NewFolder) => rail::folder_dialog::open_new(ctx, *server),
+        (Owner::Server(server, _), Act::LeaveFolder) => {
+            rail::order::take_out(ctx, app.client, *server)
+        }
+        (Owner::RailFolder(folder, _), Act::RenameFolder) => {
+            let name = app
+                .client
+                .with_state(|s| s.rail_layout().folder(*folder)?.0.name.clone());
+            rail::folder_dialog::open_rename(ctx, *folder, name)
+        }
+        (Owner::RailFolder(folder, _), Act::FolderColor(color)) => {
+            rail::order::relabel(app.client, *folder, |look| {
+                let color = Some(color).filter(|color| *color != RoleColor::NoColor);
+                look.color = color.map(|color| color.name().to_owned());
+            })
+        }
+        (Owner::RailFolder(folder, _), Act::Ungroup) => {
+            rail::order::ungroup(ctx, app.client, *folder)
         }
         (Owner::Server(server, name), Act::Leave) => {
             overlays::ask(ctx, overlays::Question::leave(*server, name))
@@ -1309,6 +1484,8 @@ pub(crate) struct RowLook<'a> {
     pub disabled: bool,
     /// A radio entry: whether it is the one set.
     pub checked: Option<bool>,
+    /// A radio entry's colour, as a dot before its label.
+    pub swatch: Option<RoleColor>,
     /// A submenu's entry: whether it is open.
     pub expanded: Option<bool>,
 }
@@ -1345,11 +1522,17 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 danger: *danger,
                 disabled: *disabled,
                 checked: None,
+                swatch: None,
                 expanded: None,
             },
             width,
         )),
-        Leaf::Radio { label, checked, .. } => Some(row(
+        Leaf::Radio {
+            label,
+            checked,
+            swatch,
+            ..
+        } => Some(row(
             ui,
             id,
             RowLook {
@@ -1360,6 +1543,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 danger: false,
                 disabled: false,
                 checked: Some(*checked),
+                swatch: *swatch,
                 expanded: None,
             },
             width,
@@ -1436,7 +1620,12 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
         );
     }
     // Without an icon (a submenu's lengths) the label starts at the padding.
-    let x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
+    let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
+    if let Some(swatch) = look.swatch {
+        let center = pos2(x + SWATCH / 2.0, rect.center().y);
+        roles::dot(painter, center, role_color(swatch), &theme);
+        x += SWATCH + 10.0;
+    }
     match hint {
         Some(h) => {
             let top = rect.top() + 6.0;
@@ -1482,6 +1671,9 @@ fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
     (widest + 10.0).ceil().max(180.0 - 18.0)
 }
 
+/// `.role-dot`.
+const SWATCH: f32 = 10.0;
+
 /// Where an entry's label starts: after the 18px icon column, or at the
 /// padding when the entry has none.
 fn label_inset(icon: bool) -> f32 {
@@ -1509,7 +1701,10 @@ fn leaf_text_width(ui: &Ui, leaf: &Leaf) -> f32 {
                 .map_or(label, |h| label.max(w(h, text::META)));
             label_inset(icon.is_some()) + text
         }
-        Leaf::Radio { label, .. } => label_inset(true) + w(label, text::UI),
+        Leaf::Radio { label, swatch, .. } => {
+            let swatch = swatch.map_or(0.0, |_| SWATCH + 10.0);
+            label_inset(true) + swatch + w(label, text::UI)
+        }
         Leaf::Separator => 0.0,
     }
 }
@@ -1727,7 +1922,7 @@ mod tests {
     /// separator and a red "Server verlassen" for all but the owner.
     #[test]
     fn a_server_offers_invite_and_leave() {
-        let member = server_entries(false, true, None);
+        let member = server_entries(false, true, None, None);
         assert_eq!(
             outline(&member),
             ["Leute einladen", "—", "Server verlassen"]
@@ -1751,12 +1946,12 @@ mod tests {
             }))
         ));
         assert_eq!(
-            outline(&server_entries(true, true, None)),
+            outline(&server_entries(true, true, None, None)),
             ["Leute einladen"]
         );
         // GEL-327: without create_invites only leaving is left.
         assert_eq!(
-            outline(&server_entries(false, false, None)),
+            outline(&server_entries(false, false, None, None)),
             ["Server verlassen"]
         );
     }
@@ -1768,7 +1963,7 @@ mod tests {
             up: false,
             down: true,
         };
-        let entries = server_entries(false, true, Some(top));
+        let entries = server_entries(false, true, Some(top), None);
         assert_eq!(
             outline(&entries),
             [
@@ -1784,6 +1979,53 @@ mod tests {
         assert_eq!(
             entries.iter().map(greyed).collect::<Vec<_>>(),
             [false, true, false, false, false]
+        );
+    }
+
+    /// GEL-192, as the web's rowMenuEntries.test.ts: into the rail's folders
+    /// and out of them, and a folder's own menu.
+    #[test]
+    fn a_server_goes_into_folders_and_out() {
+        let entries = |others: &[&str], inside| {
+            let others = others.iter().map(|name| (Uuid::nil(), (*name).to_owned()));
+            let choices = FolderChoices {
+                others: others.collect(),
+                inside,
+            };
+            outline(&server_entries(true, false, None, Some(choices)))
+        };
+        assert_eq!(
+            entries(&[], false),
+            ["Zu Ordner hinzufügen… ▸ Neuer Ordner"]
+        );
+        assert_eq!(
+            entries(&["Spiele"], true),
+            [
+                "Zu Ordner hinzufügen… ▸ Spiele | — | Neuer Ordner",
+                "Aus Ordner entfernen"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_offers_its_moves_name_colour_and_ungrouping() {
+        let moves = Moves {
+            up: true,
+            down: true,
+        };
+        let menu = outline(&folder_entries(moves, Some(RoleColor::Teal)));
+        let [up, down, _, rename, color, _, ungroup] = menu.as_slice() else {
+            panic!("{menu:?}");
+        };
+        assert_eq!(
+            [up, down, rename, ungroup],
+            ["Nach oben", "Nach unten", "Umbenennen", "Ordner auflösen"]
+        );
+        assert!(color.starts_with("Farbe ▸ ( ) "), "{color}");
+        assert_eq!(color.matches("(•)").count(), 1, "{color}");
+        assert!(
+            outline(&folder_entries(moves, None))[4].ends_with("(•) Keine Farbe"),
+            "the last one without a colour"
         );
     }
 

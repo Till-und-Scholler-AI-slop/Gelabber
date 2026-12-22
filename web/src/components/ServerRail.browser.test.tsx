@@ -6,6 +6,7 @@ import { render } from "vitest-browser-react";
 
 import type { DirectMessage } from "../dms/types.ts";
 import type { ReadState } from "../messages/readState.ts";
+import type { RailLayout } from "../servers/railLayout.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({
@@ -16,8 +17,8 @@ const fixture = vi.hoisted(() => ({
   details: {} as Record<string, unknown>,
   asked: [] as string[],
   markMany: vi.fn(),
-  /** The orders `PUT /users/me/server-order` got. */
-  orders: [] as string[][],
+  /** The layouts `PUT /users/me/rail` got. */
+  layouts: [] as RailLayout[],
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -111,11 +112,9 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
       : new Promise(() => {});
   },
   listServers: () => Promise.resolve(fixture.servers),
-  putServerOrder: (ids: string[]) => {
-    fixture.orders.push(ids);
-    fixture.servers = ids.map((id) =>
-      fixture.servers.find((entry) => (entry as Server).id === id),
-    );
+  putRail: (layout: RailLayout) => {
+    fixture.layouts.push(layout);
+    fixture.servers = arranged(fixture.servers as Server[], layout);
     return Promise.resolve(null);
   },
 }));
@@ -127,6 +126,7 @@ import { friendKeys } from "../friends/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys, useServers } from "../servers/queries.ts";
+import { arranged } from "../servers/railLayout.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { closeInbox, useInboxView } from "./inboxView.ts";
@@ -754,7 +754,7 @@ describe("a mention or a Live on a server outside the visible part of the rail",
 });
 
 describe("ordering the servers on the rail (GEL-189)", () => {
-  const ordered = (of: Server): Server => ({ ...of, rail_position: null });
+  const ordered = (of: Server): Server => ({ ...of, rail_folder: null });
   const three = [wohnzimmer, spieleabend, lesekreis].map(ordered);
   const Rail = () => (
     <ServerList servers={useServers().data ?? []} activeId={undefined} />
@@ -767,6 +767,8 @@ describe("ordering the servers on the rail (GEL-189)", () => {
           Number(b.getAttribute("aria-posinset")),
       )
       .map((row) => row.querySelector("a")?.getAttribute("aria-label"));
+  const alone = (...ids: string[]): RailLayout =>
+    ids.map((server) => ({ server }));
   const said = () => document.querySelector('[role="status"]')?.textContent;
   const mod = isMac() ? "Meta" : "Control";
   const press = (arrow: "ArrowUp" | "ArrowDown") =>
@@ -779,7 +781,7 @@ describe("ordering the servers on the rail (GEL-189)", () => {
   };
 
   beforeEach(() => {
-    fixture.orders = [];
+    fixture.layouts = [];
     useSession.setState({
       user: { id: "me" } as ReturnType<typeof useSession.getState>["user"],
     });
@@ -805,8 +807,8 @@ describe("ordering the servers on the rail (GEL-189)", () => {
     expect(said()).toBe("Position 3 von 3");
     expect(document.activeElement).toBe(tile("Wohnzimmer"));
     await expect
-      .poll(() => fixture.orders.at(-1))
-      .toEqual(["s-spiel", "s-lese", "s-wohn"]);
+      .poll(() => fixture.layouts.at(-1))
+      .toEqual(alone("s-spiel", "s-lese", "s-wohn"));
   });
 
   it("counts every press of a held key, also before the page shows the last", async () => {
@@ -865,7 +867,7 @@ describe("ordering the servers on the rail (GEL-189)", () => {
     expect(document.querySelector(".server-rail-drop")).toBeNull();
     expect(document.querySelector(".is-dragged")).toBeNull();
     expect(said()).toBe("Position 3 von 3");
-    expect(fixture.orders).toEqual([["s-spiel", "s-lese", "s-wohn"]]);
+    expect(fixture.layouts).toEqual([alone("s-spiel", "s-lese", "s-wohn")]);
   });
 
   it("leaves a tile dropped beside its own place where it is", async () => {
@@ -874,7 +876,7 @@ describe("ordering the servers on the rail (GEL-189)", () => {
       targetPosition: { x: 22, y: 4 },
     });
     expect(names()).toEqual(["Wohnzimmer", "Spieleabend", "Lesekreis"]);
-    expect(fixture.orders).toEqual([]);
+    expect(fixture.layouts).toEqual([]);
   });
 
   it("offers nothing on a v0.30 server, which keeps no order", async () => {
@@ -890,7 +892,7 @@ describe("ordering the servers on the rail (GEL-189)", () => {
         ),
       )
       .toEqual(["Server verlassen"]);
-    expect(fixture.orders).toEqual([]);
+    expect(fixture.layouts).toEqual([]);
   });
 });
 

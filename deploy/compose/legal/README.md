@@ -68,6 +68,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   them with the name, the picture or the profile, for the name also someone
   the person blocks. They stay until the person changes them or the account
   is deleted. The data export contains them.
+- **Servers and folders in the rail:** the server stores the order a person
+  gives their servers, and the folders they group them into with their names
+  and colours, until they change them or their account is deleted. Only the
+  person sees them. The data export contains them.
 - **Profiles in a server:** a person can choose a name, a picture, a banner,
   an "About me" text and pronouns of their own for each server they are a
   member of. They are visible in that server, in place of the account's.

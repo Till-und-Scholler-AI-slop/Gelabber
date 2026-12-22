@@ -323,7 +323,18 @@ crate::strings! {
         | "More than 99 mentions further up";
     rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
         | "More than 99 mentions further down";
-    rail_order_not_saved = "Reihenfolge nicht gespeichert." | "Order not saved.";
+    rail_not_saved = "Anordnung nicht gespeichert." | "Arrangement not saved.";
+    rail_folder_add_to = "Zu Ordner hinzufügen…" | "Add to folder…";
+    rail_folder_new = "Neuer Ordner" | "New folder";
+    rail_folder_remove = "Aus Ordner entfernen" | "Remove from folder";
+    rail_folder_rename = "Umbenennen" | "Rename";
+    rail_folder_color = "Farbe" | "Colour";
+    rail_folder_ungroup = "Ordner auflösen" | "Ungroup";
+    rail_folder_rename_title = "Ordner umbenennen" | "Rename folder";
+    rail_folder_name = "Name (optional)" | "Name (optional)";
+    rail_folder_name_hint = "Ohne Namen heißt der Ordner nach seinen Servern."
+        | "Without a name, the folder is called after its servers.";
+    rail_folder_create = "Ordner erstellen" | "Create folder";
     rail_live_above = "Live weiter oben" | "Live further up";
     rail_live_below = "Live weiter unten" | "Live further down";
 
@@ -906,6 +917,44 @@ pub fn rail_position(position: usize, count: usize) -> String {
     match get() {
         Locale::De => format!("Position {position} von {count}"),
         Locale::En => format!("Position {position} of {count}"),
+    }
+}
+
+/// Where something moved to in a folder (GEL-192).
+pub fn rail_folder_position(folder: &str, position: usize, count: usize) -> String {
+    match get() {
+        Locale::De => format!("Ordner {folder}: Position {position} von {count}"),
+        Locale::En => format!("Folder {folder}: position {position} of {count}"),
+    }
+}
+
+/// `folderLabel` without a name: "Spiele, Familie und 2 weitere".
+pub fn rail_folder_unnamed(names: &str, count: usize) -> String {
+    match get() {
+        Locale::De => format!("{names} und {count} weitere"),
+        Locale::En => format!("{names} and {count} more"),
+    }
+}
+
+pub fn rail_folder_about(count: usize) -> String {
+    match get() {
+        Locale::De => format!("Ordner mit {count} Servern"),
+        Locale::En => format!("Folder with {count} servers"),
+    }
+}
+
+pub fn rail_folder_inside(folder: &str) -> String {
+    match get() {
+        Locale::De => format!("Im Ordner {folder}"),
+        Locale::En => format!("In the folder {folder}"),
+    }
+}
+
+/// The servers to choose for a new folder beside the one it is made from.
+pub fn rail_folder_with(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Zusammen mit {name}"),
+        Locale::En => format!("Together with {name}"),
     }
 }
 

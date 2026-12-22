@@ -292,8 +292,8 @@ export type AccountFrame =
       op: "pv";
     }
   | {
-      /** The account put its servers in another order on some device
-       * (GEL-189): fetch the list again. */
+      /** The account arranged its servers anew on some device (GEL-189,
+       * GEL-192): fetch the list again. */
       op: "so";
     }
   | {

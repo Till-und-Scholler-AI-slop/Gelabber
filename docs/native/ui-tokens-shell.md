@@ -354,8 +354,22 @@ pinned to the bottom).
   the list scrolls. A finger never drags. On a focused tile Strg/⌘+Umschalt+↑/↓ moves it
   one row and keeps the focus on it. The tile's menu has "Nach oben" and "Nach unten",
   greyed out at the ends. After each move a live region says "Position 3 von 8". A failed
-  write puts the order back with the toast "Reihenfolge nicht gespeichert." DMs, inbox,
+  write puts the order back with the toast "Anordnung nicht gespeichert." DMs, inbox,
   "Server hinzufügen" and "Entdecken" keep their places.
+- Folders (v0.31, GEL-192; `RailFolder.tsx`, `railLayout.ts`, native
+  `shell/rail/folders.rs`): two servers or more, one tile of the list. Let go on the middle
+  half of a tile, a server makes a folder with it or joins the folder; the tile gets a 3px
+  ring in `--lr-accent`, 2px off. The outer quarters are the gap beside it. The menus have
+  the same: "Zu Ordner hinzufügen…", "Aus Ordner entfernen", and on the folder
+  "Umbenennen", "Farbe" and "Ordner auflösen". A click opens or closes a folder in place,
+  kept per account on the device; a new one is open.
+  - Closed: 44×44, radius `--lr-radius-lg`, bg 30% of the folder's colour over
+    `--lr-surface`; up to four of its servers' pictures at 17×17, 2px apart. The count,
+    pills, own-call marker and edge bands stand for its servers'.
+  - Open: `FolderIcon` 22px, and behind the folder's rows a panel, inset 6px, 4px from the
+    rows' edges, radius `--lr-radius-lg` + 4px, 16% of the colour over `--lr-rail`.
+  - Colour: the role palette, stored by name; none is neutral.
+  - A v0.30 server offers none of this (remove in v0.32).
 
 ### 4.4 Server tile (`ServerRail.tsx:358-450`, `index.css:523-555`, `chat.css:2110-2112`)
 

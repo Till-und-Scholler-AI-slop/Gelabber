@@ -4,7 +4,9 @@ import { setLocale } from "../i18n/locale.ts";
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import {
   notificationEntries,
+  folderEntries,
   serverEntries,
+  type FolderChoices,
   type MenuEntry,
   type NotificationMenuActions,
 } from "./rowMenuEntries.ts";
@@ -279,7 +281,7 @@ describe("menu keys", () => {
 });
 
 describe("a server's own entries", () => {
-  const acts = () => ({ invite: vi.fn(), leave: vi.fn(), moves: null });
+  const acts = () => ({ invite: vi.fn(), leave: vi.fn(), rail: null });
 
   it("gives a member's server invite and, last and red, leave", () => {
     const a = acts();
@@ -307,7 +309,7 @@ describe("a server's own entries", () => {
     const up = vi.fn();
     const entries = serverEntries(
       { role: "member", permissions: ["create_invites"] },
-      { ...acts(), moves: { up, down: null } },
+      { ...acts(), rail: { moves: { up, down: null }, folders: null } },
     );
     expect(outline(entries)).toEqual([
       "Leute einladen",
@@ -326,6 +328,43 @@ describe("a server's own entries", () => {
     expect(up).toHaveBeenCalledOnce();
   });
 
+  it("puts the server into a folder and out of its own (GEL-192)", () => {
+    const folders = {
+      others: [{ id: "f2", label: "Spiele" }],
+      add: vi.fn(),
+      create: vi.fn(),
+      remove: vi.fn(),
+    };
+    const moves = { up: null, down: null };
+    const entries = (choices: FolderChoices) =>
+      serverEntries(
+        { role: "member", permissions: [] },
+        { ...acts(), rail: { moves, folders: choices } },
+      );
+    const [, , addTo, remove] = entries(folders);
+    if (addTo?.kind !== "submenu" || remove?.kind !== "item")
+      throw new Error("a submenu and an item expected");
+    expect([addTo.label, outline(addTo.entries), remove.label]).toEqual([
+      "Zu Ordner hinzufügen…",
+      ["Spiele", "—", "Neuer Ordner"],
+      "Aus Ordner entfernen",
+    ]);
+    const [spiele, , create] = addTo.entries;
+    if (spiele?.kind !== "item" || create?.kind !== "item")
+      throw new Error("items expected");
+    spiele.onSelect();
+    expect(folders.add).toHaveBeenCalledExactlyOnceWith("f2");
+    create.onSelect();
+    expect(folders.create).toHaveBeenCalledOnce();
+    remove.onSelect();
+    expect(folders.remove).toHaveBeenCalledOnce();
+    // In no folder, with none there: only a new one.
+    const alone = entries({ ...folders, others: [], remove: null });
+    expect(outline(alone).slice(2, -2)).toEqual([
+      "Zu Ordner hinzufügen… ▸ Neuer Ordner",
+    ]);
+  });
+
   it("hides leave from the owner", () => {
     expect(
       outline(serverEntries({ role: "owner", permissions: [] }, acts())),
@@ -341,5 +380,38 @@ describe("a server's own entries", () => {
         ),
       ),
     ).toEqual(["Server verlassen"]);
+  });
+});
+
+describe("a folder's menu (GEL-192)", () => {
+  it("renames, colours and dissolves it", () => {
+    const actions = {
+      moves: { up: null, down: vi.fn() },
+      color: "teal",
+      setColor: vi.fn(),
+      rename: vi.fn(),
+      ungroup: vi.fn(),
+    };
+    const entries = folderEntries(actions);
+    expect(
+      entries.map((entry) => (entry.kind === "separator" ? "—" : entry.label)),
+    ).toEqual([
+      "Nach oben",
+      "Nach unten",
+      "—",
+      "Umbenennen",
+      "Farbe",
+      "—",
+      "Ordner auflösen",
+    ]);
+    const colors = entries[4]!;
+    if (colors.kind !== "submenu") throw new Error("submenu expected");
+    const radios = colors.entries.filter((entry) => entry.kind === "radio");
+    expect(
+      radios.filter((entry) => entry.checked).map((entry) => entry.label),
+    ).toEqual(["Türkis"]);
+    radios.find((entry) => entry.label === "Rot")!.onSelect();
+    radios.find((entry) => entry.label === "Keine Farbe")!.onSelect();
+    expect(actions.setColor.mock.calls).toEqual([["red"], [null]]);
   });
 });

@@ -17,6 +17,7 @@ import {
 } from "../api/wire.ts";
 import { withStarterName, withStarterNames } from "./starterNames.ts";
 import type { RequestState } from "../discover/types.ts";
+import type { RailLayout } from "./railLayout.ts";
 import type {
   AccountAgeDays,
   ServerProfile,
@@ -593,12 +594,9 @@ export const updateRole = (id: string, patch: UpdateRoleInput) =>
 export const deleteRole = (id: string) =>
   api<null>(`/roles/${id}`, { method: "DELETE" });
 
-/** The order of the account's servers on its rail (GEL-189). */
-export const putServerOrder = (serverIds: string[]) =>
-  api<null>("/users/me/server-order", {
-    method: "PUT",
-    body: { server_ids: serverIds },
-  });
+/** The account's servers and folders on its rail, top to bottom (GEL-192). */
+export const putRail = (items: RailLayout) =>
+  api<null>("/users/me/rail", { method: "PUT", body: { items } });
 
 /** Every custom role id once, highest first; the answer is the roles in
  * their new order (GEL-317). */

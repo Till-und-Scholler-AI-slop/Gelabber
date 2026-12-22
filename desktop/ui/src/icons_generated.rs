@@ -36,6 +36,7 @@ pub enum Icon {
     Back,
     ArrowUp,
     ArrowDown,
+    Folder,
     Close,
     HangUp,
     Phone,
@@ -104,7 +105,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 97] = [
+    pub const ALL: [Icon; 98] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -137,6 +138,7 @@ impl Icon {
         Icon::Back,
         Icon::ArrowUp,
         Icon::ArrowDown,
+        Icon::Folder,
         Icon::Close,
         Icon::HangUp,
         Icon::Phone,
@@ -239,6 +241,7 @@ impl Icon {
             Icon::Back => include_bytes!("../assets/icons/back.svg"),
             Icon::ArrowUp => include_bytes!("../assets/icons/arrow-up.svg"),
             Icon::ArrowDown => include_bytes!("../assets/icons/arrow-down.svg"),
+            Icon::Folder => include_bytes!("../assets/icons/folder.svg"),
             Icon::Close => include_bytes!("../assets/icons/close.svg"),
             Icon::HangUp => include_bytes!("../assets/icons/hang-up.svg"),
             Icon::Phone => include_bytes!("../assets/icons/phone.svg"),

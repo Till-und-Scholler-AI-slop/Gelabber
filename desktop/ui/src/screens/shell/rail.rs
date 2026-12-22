@@ -3,8 +3,12 @@
 //! with its edge pill, unread count, call marker and tooltip, the bands at
 //! the list's edges for a mention or a Live out of view (GEL-173), and
 //! under the list a line and the "Server hinzufügen" and "Entdecken" tiles
-//! (GEL-74). The servers can be ordered (`order`, GEL-189).
+//! (GEL-74). The servers can be ordered (`order`, GEL-189) and grouped in
+//! folders (`folders`, GEL-192).
 
+mod closed;
+pub(super) mod folder_dialog;
+mod folders;
 pub(super) mod order;
 
 use egui::{Color32, CornerRadius, Id, Rect, Ui, Vec2, pos2};
@@ -13,6 +17,7 @@ use gelabber_client::{Channel, ChannelKind};
 use gelabber_i18n::shell;
 use uuid::Uuid;
 
+use self::folders::{Folder, Row};
 use super::common;
 use super::row_menu::{self, Owner};
 use super::state::{self, AddStep};
@@ -222,7 +227,27 @@ fn call_text(line: &RailCallLine) -> String {
     }
 }
 
-/// `outOfView` (components/railEdges.ts): the servers `flagged` above and
+/// The tile of the row `index` in the list's content `area`.
+fn tile_at(area: Rect, index: usize) -> Rect {
+    Rect::from_min_size(
+        pos2(
+            area.left() + 10.0,
+            area.top() + LIST_PAD + ROW * index as f32,
+        ),
+        Vec2::splat(TILE),
+    )
+}
+
+/// The tooltip's line for what is unread.
+fn unread_summary(badge: gelabber_client::Badge) -> Option<String> {
+    match badge.count {
+        1..=99 => Some(shell::rail_mentions(badge.count as u64)),
+        100.. => Some(shell::rail_mentions_over99().to_owned()),
+        _ => badge.dot.then(|| shell::rail_unread().to_owned()),
+    }
+}
+
+/// `outOfView` (components/railEdges.ts): the tiles `flagged` above and
 /// below the visible part of the list, as row indexes, the nearest first.
 /// `top` is how far the list is scrolled, `height` what it shows; a tile is
 /// above once its middle has left at the top, below once its bottom edge is
@@ -249,8 +274,8 @@ fn out_of_view(
     (above, below)
 }
 
-/// What one edge band holds: a Live's nearest server and the mentions'
-/// nearest server with their summed count.
+/// What one edge band holds: the rows of a Live's nearest server and of the
+/// mentions' nearest server or closed folder with their summed count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Band {
     live: Option<usize>,
@@ -415,8 +440,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         .with_state(|s| s.servers.iter().map(|x| x.id).collect::<Vec<_>>())
         .into_iter()
         .find(|id| crate::screens::voice::session::own_seat(app, *id).is_some());
-    let servers = app.client.with_state(|s| {
-        s.servers
+    let (servers, layout) = app.client.with_state(|s| {
+        let servers = s
+            .servers
             .iter()
             .map(|server| {
                 let badge = s.server_badge(server.id, now);
@@ -455,8 +481,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     ),
                 }
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (servers, s.rail_layout())
     });
+    let account = user.unwrap_or_default();
+    let rows = folders::rows(layout.clone(), &closed::of(ui.ctx(), account));
+    let server_of = |id: Uuid| servers.iter().find(|server| server.id == id);
     let loaded = app.client.with_state(|s| s.servers_loaded);
     // A failed load shows its error on the page: the placeholders rest.
     let failed = !loaded && super::home::bootstrap_failed(ui.ctx(), app.client, loaded);
@@ -464,8 +494,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let discover = crate::screens::discover::enabled(ui.ctx(), app) == Some(true);
     // `.server-rail-footer`: 5px, the 1px line, 12px gaps, 16px under it.
     let footer_h = 5.0 + 1.0 + 12.0 + TILE + 16.0 + if discover { 12.0 + TILE } else { 0.0 };
-    let count = if loaded { servers.len() } else { 3 };
-    let content_h = LIST_PAD + ROW * count as f32;
+    let can_order = app.client.with_state(|s| s.arranges_rail());
+    let carried = order::carried(ui);
+    let count = if loaded { rows.len() } else { 3 };
+    // Under an open folder at the end there is room for a tile that is
+    // dragged out of it.
+    let drop_room = match rows.last() {
+        Some(Row::Server {
+            folder: Some(_), ..
+        }) if carried.is_some() => ROW / 2.0,
+        _ => 0.0,
+    };
+    let content_h = LIST_PAD + ROW * count as f32 + drop_room;
 
     // `.server-rail-dms`: 8px padding and 60px rows as the servers', then a
     // 28px line; the server list starts under it. On a short rail the DMs
@@ -532,23 +572,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let shift_id = Id::unique("rail-band-shift");
     let shift: Option<f32> = ui.ctx().data_mut(|d| d.remove_temp(shift_id));
     let mut clicked: Option<(Uuid, Option<Uuid>)> = None;
-    let can_order = app.client.with_state(|s| s.orders_servers());
     let by_mouse = can_order && !order::by_finger(ui);
-    let carried = order::carried(ui);
-    let follow = order::follow(ui);
-    let mut moved: Option<(Uuid, usize)> = None;
-    // The server list is one Tab stop; ↑ and ↓ move between servers.
-    let nav: Vec<common::NavRow> = servers
+    let row_of = |id: Uuid| {
+        rows.iter()
+            .position(|row| row.id() == id || row.stands_for(id))
+    };
+    let follow = order::follow(ui).and_then(row_of);
+    let mut moved: Option<(Uuid, order::Move)> = None;
+    let mut toggled: Option<Uuid> = None;
+    // The server list is one Tab stop; ↑ and ↓ move between its tiles.
+    let nav: Vec<common::NavRow> = rows
         .iter()
-        .map(|server| {
-            let item = Id::unique(("rail-server", server.id));
-            common::NavRow {
-                key: item,
-                items: vec![item],
-            }
+        .map(|row| common::NavRow {
+            key: row.item(),
+            items: vec![row.item()],
         })
         .collect();
-    let preferred = servers.iter().position(|s| active == Some(s.id));
+    let preferred = active.and_then(row_of);
     let roved = if loaded {
         common::rove(ui, Id::unique("rail-list"), &nav, preferred)
     } else {
@@ -592,10 +632,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     1.0 - 0.55 * (0.5 - 0.5 * (k * std::f32::consts::PI).cos())
                 };
                 for i in 0..3 {
-                    let tile = Rect::from_min_size(
-                        pos2(area.left() + 10.0, area.top() + LIST_PAD + ROW * i as f32),
-                        Vec2::splat(TILE),
-                    );
+                    let tile = tile_at(area, i);
                     ui.painter().circle_filled(
                         tile.center(),
                         TILE / 2.0,
@@ -607,19 +644,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 }
                 return;
             }
-            for (i, server) in servers.iter().enumerate() {
-                let Server {
-                    id,
-                    name,
-                    badge,
-                    muted,
-                    ..
-                } = server;
-                let tile = Rect::from_min_size(
-                    pos2(area.left() + 10.0, area.top() + LIST_PAD + ROW * i as f32),
-                    Vec2::splat(TILE),
-                );
-                let item = Id::unique(("rail-server", *id));
+            for (i, row) in rows.iter().enumerate() {
+                if let Row::Folder {
+                    look,
+                    servers,
+                    open: true,
+                } = row
+                {
+                    let top = tile_at(area, i).top() - (ROW - TILE) / 2.0;
+                    let at = Rect::from_x_y_ranges(area.x_range(), top..=top + ROW);
+                    folders::panel(ui, &theme, look, servers.len(), at);
+                }
+            }
+            for (i, row) in rows.iter().enumerate() {
+                let tile = tile_at(area, i);
+                let item = row.item();
                 if reveal == Some(i) {
                     // With reduced motion the list is there at once (the
                     // web's `behavior: "auto"`); egui glides by default.
@@ -633,24 +672,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     // focus it had would go with it: it comes here.
                     ui.memory_mut(|m| m.request_focus(item));
                 }
-                let is_active = active == Some(*id);
                 let stop = roved.is_stop(i, 0) || ui.memory(|m| m.has_focus(item));
                 let mut response = common::click_stop(ui, tile, item, stop);
                 if by_mouse {
                     response = response.interact(egui::Sense::DRAG);
-                    if let Some(to) =
-                        order::drag(ui, &response, *id, i, servers.len(), list, area.top())
+                    if let Some(drop) =
+                        order::drag(ui, &response, row.id(), &rows, list, area.top())
                     {
-                        moved = Some((*id, to));
+                        moved = Some((row.id(), order::Move::Drop(drop)));
                     }
                 }
                 if can_order && let Some(direction) = order::key(ui, &response) {
-                    moved = order::step(i, servers.len(), direction).map(|to| (*id, to));
+                    moved = Some((row.id(), order::Move::Step(direction)));
                 }
-                if follow == Some(*id) {
+                if follow == Some(i) {
                     ui.scroll_to_rect(tile, None);
                 }
-                let is_carried = carried.is_some_and(|drag| drag.server == *id);
+                let is_carried = carried.is_some_and(|drag| drag.id == row.id());
                 let opacity = ui.opacity();
                 if is_carried {
                     ui.set_opacity(opacity * 0.4);
@@ -662,6 +700,30 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 {
                     ui.scroll_to_rect(tile, None);
                 }
+                if let Some(folder) = Folder::of(row, &servers) {
+                    folder.tile(ui, app, &theme, tile, &response, active, own, is_carried);
+                    if response.clicked() {
+                        toggled = Some(row.id());
+                    }
+                    ui.set_opacity(opacity);
+                    if let Some(drag) = carried.filter(|_| is_carried)
+                        && let Some((over, tile)) = order::carried_ui(ui, drag)
+                    {
+                        folder.face(&over, app, &theme, tile);
+                    }
+                    continue;
+                }
+                let Some(server) = server_of(row.id()) else {
+                    continue;
+                };
+                let Server {
+                    id,
+                    name,
+                    badge,
+                    muted,
+                    ..
+                } = server;
+                let is_active = active == Some(*id);
                 // The names of channels and people: read for a server with
                 // a call, else when the tile is pointed at or focused, as
                 // the web's tile prefetches its server; pointed at, names
@@ -670,21 +732,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 if server.marker.is_some() || pointed {
                     app.client.load_server_names(*id, pointed);
                 }
-                let summary = if badge.count > 0 {
-                    Some(if badge.count > 99 {
-                        shell::rail_mentions_over99().to_owned()
-                    } else {
-                        shell::rail_mentions(badge.count as u64)
-                    })
-                } else if badge.dot {
-                    Some(shell::rail_unread().to_owned())
-                } else if *muted {
-                    Some(shell::server_menu_muted().to_owned())
-                } else {
-                    None
-                };
+                let summary = unread_summary(*badge)
+                    .or_else(|| muted.then(|| shell::server_menu_muted().to_owned()));
                 let requests = (server.join_requests > 0)
                     .then(|| shell::rail_join_requests(server.join_requests));
+                let inside = match row {
+                    Row::Server {
+                        folder: Some(folder),
+                        ..
+                    } => rows
+                        .iter()
+                        .find(|row| row.id() == *folder)
+                        .and_then(|row| Folder::of(row, &servers))
+                        .map(|folder| shell::rail_folder_inside(&folder.label())),
+                    _ => None,
+                };
                 let leads = leads(&server.target);
                 let to = to(&server.target);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, name));
@@ -696,6 +758,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     .chain(server.calls.iter().map(|(_, text)| text.as_str()))
                     .chain(server.more_calls.as_deref())
                     .chain(requests.as_deref())
+                    .chain(inside.as_deref())
                     .chain([leads.as_str()])
                     .collect::<Vec<_>>()
                     .join(". ");
@@ -726,25 +789,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         .quiet(Some(&to))
                         .on_hover_or_focus(&response, Side::Right);
                 }
-                server_tile(
-                    ui,
-                    app,
-                    &theme,
-                    tile,
-                    *id,
-                    name,
-                    server.icon.as_deref(),
-                    is_active,
-                    response.hovered(),
-                    *muted,
-                );
+                let square = is_active || response.hovered();
+                server_tile(ui, app, &theme, tile, server, square);
                 // The focus ring goes under the marker and the count, whose
                 // rail-coloured rings cut it, not them.
-                let radius = if is_active || response.hovered() {
-                    theme.radius.lg
-                } else {
-                    TILE / 2.0
-                };
+                let radius = if square { theme.radius.lg } else { TILE / 2.0 };
                 common::focus_visible(ui, &response, tile, radius);
                 let seen_id = Id::unique(("rail-marker-seen", *id));
                 let now = ui.input(|i| i.time);
@@ -799,29 +848,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     clicked = Some((*id, target));
                 }
                 ui.set_opacity(opacity);
-                if let Some(drag) = carried.filter(|_| is_carried) {
-                    order::mark(ui, &theme, i, list, area);
-                    if let Some((over, tile)) = order::carried_ui(ui, drag) {
-                        server_tile(
-                            &over,
-                            app,
-                            &theme,
-                            tile,
-                            *id,
-                            name,
-                            server.icon.as_deref(),
-                            is_active,
-                            response.hovered(),
-                            *muted,
-                        );
-                    }
+                if let Some(drag) = carried.filter(|_| is_carried)
+                    && let Some((over, tile)) = order::carried_ui(ui, drag)
+                {
+                    server_tile(&over, app, &theme, tile, server, square);
                 }
             }
+            order::mark(ui, &theme, &layout, list, area);
         });
-    if let Some((server, to)) = moved {
-        order::move_to(ui.ctx(), app.client, server, to);
+    if let Some((id, to)) = moved {
+        order::go(ui.ctx(), app.client, id, to);
     }
-    order::announce(ui, list, servers.len());
+    if let Some(folder) = toggled {
+        let existing = rows
+            .iter()
+            .filter(|row| matches!(row, Row::Folder { .. }))
+            .map(Row::id);
+        closed::toggle(ui.ctx(), account, folder, existing);
+    }
+    order::announce(ui, list);
     // The lower band, after the list in Tab order.
     let jumped_below = loaded
         .then(|| {
@@ -835,17 +880,24 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     if loaded {
         let top = scrolled.state.clamped_offset().y;
         let height = scrolled.inner_rect.height();
-        let (live_above, live_below) = out_of_view(servers.len(), top, height, |i| servers[i].live);
+        // A closed folder counts the mentions of its servers.
+        let mentions: Vec<i64> = rows
+            .iter()
+            .map(|row| match Folder::of(row, &servers) {
+                Some(folder) => folder.badge().count,
+                None => server_of(row.id()).map_or(0, |server| server.badge.count),
+            })
+            .collect();
+        let (live_above, live_below) = out_of_view(rows.len(), top, height, |i| {
+            server_of(rows[i].id()).is_some_and(|server| server.live)
+        });
         let (mention_above, mention_below) =
-            out_of_view(servers.len(), top, height, |i| servers[i].badge.count > 0);
-        let band = |lives: &[usize], mentions: &[usize]| Band {
+            out_of_view(rows.len(), top, height, |i| mentions[i] > 0);
+        let band = |lives: &[usize], mentioned: &[usize]| Band {
             live: lives.first().copied(),
-            mention: mentions.first().map(|first| {
-                (
-                    *first,
-                    mentions.iter().map(|i| servers[*i].badge.count).sum(),
-                )
-            }),
+            mention: mentioned
+                .first()
+                .map(|first| (*first, mentioned.iter().map(|i| mentions[*i]).sum())),
         };
         let next = Bands {
             above: band(&live_above, &mention_above),
@@ -1030,10 +1082,7 @@ fn unread_dms_block(
                 let (area, _) =
                     ui.allocate_exact_size(Vec2::new(rail.width(), content), egui::Sense::hover());
                 for (i, dm) in dms.iter().enumerate() {
-                    let tile = Rect::from_min_size(
-                        pos2(area.left() + 10.0, area.top() + LIST_PAD + ROW * i as f32),
-                        Vec2::splat(TILE),
-                    );
+                    let tile = tile_at(area, i);
                     if unread_dm_tile(ui, app, theme, rail.left(), tile, dm) {
                         holding = Some((dm.channel, i));
                     }
@@ -1228,40 +1277,52 @@ fn action_tile(
 }
 
 /// One server tile: tint and letters (or the icon), round at rest and the
-/// theme's corner while hovered or active. The edge pill marks the active
-/// one; an accent ring would read as the keyboard focus ring.
+/// theme's corner while `square`, hovered or active. The edge pill marks the
+/// active one; an accent ring would read as the keyboard focus ring.
+fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server, square: bool) {
+    let id = Id::unique(("rail-radius", server.id));
+    let t = ui.ctx().animate_bool_with_time(id, square, motion::FAST);
+    let round = theme.radius.lg * 2.2;
+    let radius = round + (theme.radius.lg - round) * t;
+    let style = TextStyle::new(15.0, 600.0, 1.0).tracking(0.01);
+    let letters = tile_initials(&server.name);
+    let opacity = if server.muted { 0.6 } else { 1.0 };
+    server_face(
+        ui,
+        app,
+        theme,
+        tile,
+        radius,
+        server,
+        (&letters, style),
+        opacity,
+    );
+}
+
+/// A server's picture, or `letters` on its tint, in `rect` (`ServerIconFace`).
 #[allow(clippy::too_many_arguments)]
-fn server_tile(
+fn server_face(
     ui: &Ui,
     app: &AppCtx,
     theme: &Theme,
-    tile: Rect,
-    id: Uuid,
-    name: &str,
-    icon: Option<&str>,
-    active: bool,
-    hovered: bool,
-    muted: bool,
+    rect: Rect,
+    radius: f32,
+    server: &Server,
+    letters: (&str, TextStyle),
+    opacity: f32,
 ) {
     let c = theme.c;
     let painter = ui.painter();
-    let t = ui.ctx().animate_bool_with_time(
-        Id::unique(("rail-radius", id)),
-        active || hovered,
-        motion::FAST,
-    );
-    let round = theme.radius.lg * 2.2;
-    let radius = round + (theme.radius.lg - round) * t;
-    let opacity = if muted { 0.6 } else { 1.0 };
+    let icon = server.icon.as_deref();
     let texture = icon.and_then(|url| match app.images.get(ui.ctx(), url) {
         ImageState::Ready(texture) => Some(texture),
         _ => None,
     });
     if let Some(texture) = texture {
-        let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
+        let uv = crate::images::cover_uv(texture.resolution_vec2(), rect.size());
         painter.add(
             egui::epaint::RectShape::filled(
-                tile,
+                rect,
                 corner(radius),
                 Color32::WHITE.gamma_multiply(opacity),
             )
@@ -1269,18 +1330,12 @@ fn server_tile(
         );
         return;
     }
-    let tint = theme.tile(tile_tone(&id.to_string()));
+    let tint = theme.tile(tile_tone(&server.id.to_string()));
     let fade = |x: Color32| crate::theme::mix(c.rail, x, f64::from(opacity));
-    painter.rect_filled(tile, corner(radius), fade(tint));
-    let style = TextStyle::new(15.0, 600.0, 1.0).tracking(0.01);
-    let block = Block::single(ui, &tile_initials(name), style, fade(c.text));
-    block.paint(
-        painter,
-        pos2(
-            tile.center().x - block.width() / 2.0,
-            tile.center().y - block.height() / 2.0,
-        ),
-    );
+    painter.rect_filled(rect, corner(radius), fade(tint));
+    let (letters, style) = letters;
+    let block = Block::single(ui, letters, style, fade(c.text));
+    block.paint(painter, rect.center() - block.size() / 2.0);
 }
 
 /// `.server-tile-call`: someone is in a voice channel of the server. On
@@ -1533,6 +1588,7 @@ fn news_pill(painter: &egui::Painter, theme: &Theme, left: f32, center_y: f32) {
 
 #[cfg(test)]
 mod tests {
+    mod tests_folders;
 
     use super::HEADER;
     use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
@@ -2642,40 +2698,81 @@ mod tests {
         assert_eq!(jump, [end, top], "there in one step");
     }
 
-    /// "Server 00" and on, `count` of them, which keep the order they are
-    /// given (GEL-189); the second value is that order.
-    fn ordered_servers(count: usize) -> (FakeApi, Arc<Mutex<Vec<String>>>) {
-        let order = Arc::new(Mutex::new((0..count).map(sixteen_id).collect::<Vec<_>>()));
-        let kept = order.clone();
+    /// The rail as the stand-in keeps it: servers by their number, and
+    /// folders.
+    type Rail = Arc<Mutex<serde_json::Value>>;
+
+    /// "Server 00" and on, `count` of them, which keep the arrangement they
+    /// are given (GEL-189, GEL-192); the second value is that arrangement,
+    /// `PUT /users/me/rail`'s `items`.
+    fn arranged_servers(count: usize) -> (FakeApi, Rail) {
+        let items: Vec<_> = (0..count)
+            .map(|n| json!({"server": sixteen_id(n)}))
+            .collect();
+        let rail: Rail = Arc::new(Mutex::new(json!(items)));
+        let kept = rail.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
             ("GET", "/servers") => {
-                let list: Vec<serde_json::Value> = kept
-                    .lock()
-                    .expect("order")
-                    .iter()
-                    .map(|id| {
-                        let mut entry = server(id, &format!("Server {}", &id[id.len() - 2..]));
-                        entry["rail_position"] = json!(null);
-                        entry
-                    })
-                    .collect();
-                Some(Reply::json(json!(list)))
+                let placed = placed(&kept.lock().expect("rail"));
+                let list = placed.into_iter().map(|(id, folder)| {
+                    let mut entry = server(&id, &format!("Server {}", &id[id.len() - 2..]));
+                    entry["rail_folder"] = folder;
+                    entry
+                });
+                Some(Reply::json(json!(list.collect::<Vec<_>>())))
             }
-            ("PUT", "/users/me/server-order") => {
+            ("PUT", "/users/me/rail") => {
                 let sent: serde_json::Value = serde_json::from_str(body).expect("json");
-                *kept.lock().expect("order") =
-                    serde_json::from_value(sent["server_ids"].clone()).expect("ids");
+                *kept.lock().expect("rail") = sent["items"].clone();
                 Some(Reply::status(204, json!(null)))
             }
             _ => {
                 let mut reply = sixteen_routes(method, path, body)?;
-                if method == "GET" && path.starts_with("/servers/") {
-                    reply.body["rail_position"] = json!(null);
+                if let ("GET", Some(asked)) = (method, path.strip_prefix("/servers/")) {
+                    let placed = placed(&kept.lock().expect("rail"));
+                    let own = placed.into_iter().find(|(id, _)| id == asked);
+                    reply.body["rail_folder"] = own.map_or(json!(null), |(_, folder)| folder);
                 }
                 Some(reply)
             }
         });
-        (api, order)
+        (api, rail)
+    }
+
+    /// The servers of `items`, top to bottom, each with its folder.
+    fn placed(items: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+        let id = |id: &serde_json::Value| id.as_str().expect("an id").to_owned();
+        let mut servers = Vec::new();
+        for item in items.as_array().expect("items") {
+            let folder = &item["folder"];
+            let look =
+                json!({"id": folder["id"], "name": folder["name"], "color": folder["color"]});
+            match folder["servers"].as_array() {
+                Some(inside) => servers.extend(inside.iter().map(|one| (id(one), look.clone()))),
+                None => servers.push((id(&item["server"]), json!(null))),
+            }
+        }
+        servers
+    }
+
+    /// What is kept, "0 (1 2) 3" for a folder of the servers 1 and 2.
+    fn kept(rail: &Rail) -> String {
+        let number = |id: &serde_json::Value| {
+            let id = id.as_str().expect("an id");
+            let number: usize = id[id.len() - 2..].parse().expect("a number");
+            number.to_string()
+        };
+        let rail = rail.lock().expect("rail");
+        let words = rail.as_array().expect("items").iter().map(|item| {
+            match item["folder"]["servers"].as_array() {
+                Some(inside) => {
+                    let inside: Vec<String> = inside.iter().map(number).collect();
+                    format!("({})", inside.join(" "))
+                }
+                None => number(&item["server"]),
+            }
+        });
+        words.collect::<Vec<_>>().join(" ")
     }
 
     /// The servers' numbers as the rail shows them, top to bottom.
@@ -2733,7 +2830,7 @@ mod tests {
     fn a_dragged_tile_goes_where_it_is_dropped() {
         use crate::app::testkit::wait_until_idle;
         let _config = TempConfig::new("rail-drag");
-        let (api, order) = ordered_servers(4);
+        let (api, rail) = arranged_servers(4);
         let mut h = launcher(&api, "/d");
         wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
         wait_until_idle(&mut h);
@@ -2752,7 +2849,7 @@ mod tests {
         );
         wait_until_idle(&mut h);
         assert_eq!(numbers(&h), [1, 2, 0, 3]);
-        assert_eq!(*order.lock().expect("order"), [1, 2, 0, 3].map(sixteen_id));
+        assert_eq!(kept(&rail), "1 2 0 3");
         assert_eq!(h.state_mut().app().expect("app").nav().route().path(), "/d");
     }
 
@@ -2761,7 +2858,7 @@ mod tests {
     fn a_tile_stays_after_esc_or_beside_its_place() {
         use crate::app::testkit::wait_until_idle;
         let _config = TempConfig::new("rail-drag-esc");
-        let (api, _) = ordered_servers(4);
+        let (api, _) = arranged_servers(4);
         let mut h = launcher(&api, "/d");
         wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
         wait_until_idle(&mut h);
@@ -2775,7 +2872,7 @@ mod tests {
         hold(&mut h, at, false);
         wait_until_idle(&mut h);
         assert_eq!(numbers(&h), [0, 1, 2, 3]);
-        assert!(!api.saw("PUT /users/me/server-order"));
+        assert!(!api.saw("PUT /users/me/rail"));
     }
 
     /// Only the left button moves a tile: the right one opens its menu.
@@ -2783,7 +2880,7 @@ mod tests {
     fn the_other_buttons_move_no_tile() {
         use crate::app::testkit::wait_until_idle;
         let _config = TempConfig::new("rail-drag-buttons");
-        let (api, _) = ordered_servers(4);
+        let (api, _) = arranged_servers(4);
         let mut h = launcher(&api, "/d");
         wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
         wait_until_idle(&mut h);
@@ -2794,7 +2891,7 @@ mod tests {
             wait_until_idle(&mut h);
             assert_eq!(numbers(&h), [0, 1, 2, 3], "{button:?}");
         }
-        assert!(!api.saw("PUT /users/me/server-order"));
+        assert!(!api.saw("PUT /users/me/rail"));
     }
 
     /// Strg/⌘+Umschalt+↑/↓ moves the focused tile, which keeps the focus and
@@ -2804,7 +2901,7 @@ mod tests {
         use crate::app::testkit::{focused_label, wait_until_idle};
         use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
         let _config = TempConfig::new("rail-order-keys");
-        let (api, order) = ordered_servers(3);
+        let (api, rail) = arranged_servers(3);
         let mut h = launcher(&api, "/d");
         wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2]);
         wait_until_idle(&mut h);
@@ -2827,7 +2924,7 @@ mod tests {
                 .is_some()
         );
         wait_until_idle(&mut h);
-        assert_eq!(*order.lock().expect("order"), [1, 0, 2].map(sixteen_id));
+        assert_eq!(kept(&rail), "1 0 2");
     }
 
     /// The tile's menu moves it, greyed out at the end.
@@ -2835,7 +2932,7 @@ mod tests {
     fn the_menu_moves_a_tile() {
         use crate::app::testkit::{click_role, focused_label, wait_until_idle};
         let _config = TempConfig::new("rail-order-menu");
-        let (api, order) = ordered_servers(3);
+        let (api, rail) = arranged_servers(3);
         let mut h = launcher(&api, "/d");
         wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2]);
         wait_until_idle(&mut h);
@@ -2862,10 +2959,10 @@ mod tests {
         click_role(&mut h, Role::MenuItem, "Nach oben");
         wait_for(&mut h, "the new order", |h| numbers(h) == [0, 2, 1]);
         wait_until_idle(&mut h);
-        assert_eq!(*order.lock().expect("order"), [0, 2, 1].map(sixteen_id));
+        assert_eq!(kept(&rail), "0 2 1");
     }
 
-    /// A v0.30 server keeps no order: no entries, no keys and no drag
+    /// A v0.30 server keeps no arrangement: no entries, no keys and no drag
     /// (remove in v0.32).
     #[test]
     fn a_server_without_an_order_offers_no_moves() {
@@ -2891,13 +2988,12 @@ mod tests {
             h.query_by_role_and_label(Role::MenuItem, "Server verlassen")
                 .is_some()
         );
-        assert!(
-            h.query_by_role_and_label(Role::MenuItem, "Nach unten")
-                .is_none()
-        );
+        for entry in ["Nach unten", "Zu Ordner hinzufügen…"] {
+            assert!(h.query_by_role_and_label(Role::MenuItem, entry).is_none());
+        }
         wait_until_idle(&mut h);
         assert_eq!(numbers(&h), before);
-        assert!(!api.saw("PUT /users/me/server-order"));
+        assert!(!api.saw("PUT /users/me/rail"));
     }
 
     /// Tabs to Wohnzimmer's tile on the rail and opens its menu with

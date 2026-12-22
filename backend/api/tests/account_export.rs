@@ -1182,18 +1182,22 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
-    // So is the order he gave his servers (GEL-189).
+    // So are the order he gave his servers (GEL-189) and their folders
+    // (GEL-192).
     let ids = |servers: &Value| -> Vec<Value> {
         let servers = servers.as_array().unwrap();
         servers.iter().map(|server| server["id"].clone()).collect()
     };
     let mut order = ids(&bob.send(Method::GET, "/api/servers", None).await.body);
     order.reverse();
+    let folder = "00000000-0000-4000-8000-00000000f001";
     let res = bob
         .send(
             Method::PUT,
-            "/api/users/me/server-order",
-            Some(json!({ "server_ids": order })),
+            "/api/users/me/rail",
+            Some(json!({ "items": [{ "folder": {
+                "id": folder, "name": "Spiele", "color": "teal", "servers": order,
+            }}] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
@@ -1201,6 +1205,10 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(built(&state, uuid(bob.user_id())).await, "ready");
     let account = json_entry(&download(&mut bob).await, "account.json");
     assert_eq!(ids(&account["servers"]), order);
+    assert_eq!(
+        account["servers"][0]["rail_folder"],
+        json!({ "id": folder, "name": "Spiele", "color": "teal" })
+    );
     let joined = |id: &str| {
         let servers = account["servers"].as_array().unwrap();
         servers.iter().find(|server| server["id"] == id).unwrap()

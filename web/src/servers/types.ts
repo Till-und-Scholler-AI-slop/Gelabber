@@ -98,10 +98,19 @@ export type Server = {
    * or join voice (GEL-160). Absent from a v0.29 server: nothing to accept
    * (remove in v0.31). */
   needs_rules?: boolean;
-  /** The server's place in the account's own order (GEL-189), `null` until
-   * the account orders its servers; the list comes in that order. Absent
-   * from a v0.30 server, which keeps no order (remove in v0.32). */
-  rail_position?: number | null;
+  /** The folder the account keeps the server in on its rail (GEL-192),
+   * `null` in none; the list comes in the rail's order. Absent from a v0.30
+   * server, which takes no arrangement from here (remove in v0.32). */
+  rail_folder?: RailFolder | null;
+};
+
+/** A folder of servers on the account's rail. */
+export type RailFolder = {
+  id: string;
+  /** `null`: called after its servers. */
+  name: string | null;
+  /** A `PaletteColor`, or one a newer server knows. */
+  color: string | null;
 };
 
 /** The levels a server's default can take (GEL-203). */
