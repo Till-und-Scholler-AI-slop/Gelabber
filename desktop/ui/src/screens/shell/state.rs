@@ -3,7 +3,7 @@
 //! menu or dialog is open, and what the overview fetched. It lives in the
 //! egui context under the shell's own id.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -37,19 +37,26 @@ pub enum AddStep {
     Join,
 }
 
-/// How long an invite link works and how often (servers/inviteTerms.ts).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How long an invite link works, how often and which roles it gives
+/// (servers/inviteTerms.ts).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Terms {
     /// Index into `EXPIRY`.
     pub expiry: usize,
     /// Index into `USES`.
     pub uses: usize,
+    /// Whoever joins through the link gets them (GEL-127).
+    pub roles: BTreeSet<Uuid>,
 }
 
 impl Default for Terms {
     fn default() -> Self {
         // "7 Tage", "Unbegrenzt".
-        Self { expiry: 2, uses: 3 }
+        Self {
+            expiry: 2,
+            uses: 3,
+            roles: BTreeSet::new(),
+        }
     }
 }
 
@@ -79,6 +86,8 @@ pub struct InviteState {
     pub opened_at: f64,
     /// The friends the link goes to with one click.
     pub friends: super::invite_friends::InviteFriends,
+    /// "Rollen vergeben" (GEL-127).
+    pub roles: super::invite_roles::InviteRoles,
 }
 
 impl InviteState {
@@ -99,6 +108,7 @@ impl InviteState {
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
             friends: Default::default(),
+            roles: Default::default(),
         }
     }
 

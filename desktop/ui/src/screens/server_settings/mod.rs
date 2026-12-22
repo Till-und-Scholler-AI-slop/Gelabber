@@ -9,6 +9,7 @@ mod emoji;
 mod emoji_image;
 mod flags;
 mod hierarchy;
+pub(crate) use hierarchy::link_roles;
 mod members;
 mod prune;
 pub(crate) mod roles;
@@ -21,8 +22,8 @@ use std::sync::Arc;
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::models::AFK_TIMES;
 use gelabber_client::{
-    ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, Server,
-    ServerDetail, ServerPatch,
+    ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, RoleColor,
+    Server, ServerDetail, ServerPatch,
 };
 use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
@@ -1378,9 +1379,13 @@ fn list_top(ui: &mut Ui) {
 }
 
 fn row_frame(ui: &mut Ui) -> Rect {
+    row_frame_of(ui, 56.0)
+}
+
+fn row_frame_of(ui: &mut Ui, height: f32) -> Rect {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     crate::widgets::rule_h(
         ui.painter(),
         theme.c.border,
@@ -1443,6 +1448,16 @@ fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
     )
 }
 
+/// The roles a link gives (GEL-127) as chips, in list order.
+fn link_role_chips(invite: &Invite, detail: &ServerDetail) -> Vec<(String, RoleColor)> {
+    gelabber_client::rank::role_order(detail)
+        .into_iter()
+        .filter(|id| invite.role_ids.contains(id))
+        .filter_map(|id| detail.role(id))
+        .map(|role| (role.name.clone(), role.color))
+        .collect()
+}
+
 /// "3/∞ benutzt · läuft in 6 Tagen ab" (servers/inviteText.ts `inviteLine`).
 pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
     texts::expiry_uses(
@@ -1489,8 +1504,21 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             let list = list.clone();
             let now = ui.input(|i| i.time);
             list_top(ui);
+            // Actions right: Kopieren, Widerrufen.
+            let revoke_w =
+                Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
+            let copy_w = Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
+            let actions_w = revoke_w + 8.0 + copy_w;
+            // The text stops short of the buttons.
+            let text_w = (ui.available_width() - 32.0 - 12.0 - 12.0 - actions_w).max(0.0);
             for inv in &list {
-                let rect = row_frame(ui);
+                let given = link_role_chips(inv, detail);
+                let chips = roles::chip_lines(ui, &given, text_w);
+                let chips_h = match chips.len() {
+                    0 => 0.0,
+                    n => 6.0 + roles::chip_lines_height(n),
+                };
+                let rect = row_frame_of(ui, 56.0 + chips_h);
                 let code_style = TextStyle::new(13.0, 400.0, 1.5);
                 let mono = Block::new(
                     ui,
@@ -1502,44 +1530,39 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     code_style,
                 );
                 // The creator's avatar leads the row, as in the ban rows.
-                let av =
-                    Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+                let av = Rect::from_min_size(
+                    pos2(rect.left(), rect.center().y - 16.5),
+                    vec2(32.0, 32.0),
+                );
                 Avatar::new(Some(inv.created_by), &inv.creator_name)
                     .image(inv.creator_avatar_url.as_deref(), app.images)
                     .paint(ui, av);
                 let left = av.right() + 12.0;
-                // Actions right: Kopieren, Widerrufen.
-                let revoke_w =
-                    Block::single(ui, texts::invites_revoke(), text::UI, c.text).width() + 26.0;
-                let copy_w_full =
-                    Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
-                // The hint stops short of the buttons, cut with an ellipsis.
-                let hint_w = (rect.right() - revoke_w - 8.0 - copy_w_full - 12.0 - left).max(0.0);
                 let hb = crate::screens::shell::common::line(
                     ui,
                     &invite_hint(inv, s.opened_at),
                     controls::HINT,
                     c.muted,
-                    hint_w,
+                    text_w,
                 );
                 let total = mono.height() + 2.0 + hb.height();
                 let y = rect.top() + (55.0 - total) / 2.0;
                 mono.paint(ui.painter(), pos2(left, y));
                 hb.paint(ui.painter(), pos2(left, y + mono.height() + 2.0));
+                for (i, line) in chips.iter().enumerate() {
+                    let top = y + total + 6.0 + i as f32 * 32.0;
+                    let id = Id::unique(("invite-role-chips", &inv.code));
+                    roles::chip_line(ui, id, pos2(left, top), line);
+                }
                 let copied = s.copied.get(&inv.code).is_some_and(|t| now - t < 1.5);
                 let copy_label = if copied {
                     common::copied()
                 } else {
                     common::copy()
                 };
-                let copy_w =
-                    Block::single(ui, common::copy(), text::UI, c.text).width() + 26.0 + 24.0;
                 let actions = Rect::from_min_size(
-                    pos2(
-                        rect.right() - revoke_w - 8.0 - copy_w,
-                        rect.center().y - 16.5,
-                    ),
-                    vec2(revoke_w + 8.0 + copy_w, 32.0),
+                    pos2(rect.right() - actions_w, rect.center().y - 16.5),
+                    vec2(actions_w, 32.0),
                 );
                 controls::place(
                     ui,
@@ -1810,6 +1833,51 @@ mod tests {
             invite_hint(&jonas_link(), now),
             "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires"
         );
+    }
+
+    /// GEL-127: a link's roles, in the list's order; a deleted one is gone.
+    #[test]
+    fn an_invite_row_shows_the_roles_the_link_gives() {
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, Reply, STAMMGAESTE, launcher, wait_for_label, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-row-roles");
+        let api = FakeApi::start(true, |method, path, _| {
+            if (method, path) != ("GET", format!("/servers/{HOME}/invites").as_str()) {
+                return workspace(method, path);
+            }
+            let link = |code: &str, roles: serde_json::Value| {
+                let mut link = serde_json::to_value(jonas_link()).expect("link");
+                link["code"] = code.into();
+                link["role_ids"] = roles;
+                link
+            };
+            Some(Reply::json(serde_json::json!([
+                link(
+                    "mitrollenabc",
+                    serde_json::json!([STAMMGAESTE, MODERATION, Uuid::nil()])
+                ),
+                link("ohnerollenab", serde_json::json!([])),
+            ])))
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+        h.set_size(vec2(1280.0, 2400.0));
+        wait_for_label(&mut h, "Neuen Link erstellen");
+        click_role(&mut h, A11y::Link, "Einladungen");
+        h.run_steps(4);
+        let chips = |h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            let top = h.get_by_label("Neuen Link erstellen").rect().bottom();
+            h.query_all_by_label(name)
+                .filter(|n| n.accesskit_node().role() == A11y::Label)
+                .map(|n| n.rect())
+                .filter(|r| r.top() > top)
+                .collect::<Vec<_>>()
+        };
+        let (moderation, regulars) = (chips(&h, "Moderation"), chips(&h, "Stammgäste"));
+        assert_eq!((moderation.len(), regulars.len()), (1, 1));
+        assert!(moderation[0].right() < regulars[0].left());
     }
 
     #[test]
