@@ -1345,7 +1345,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   padding-right: 3px;
 }
 .sidebar-category-row > .sidebar-row-actions {
-  margin-bottom: 5px;
+  margin-bottom: 1px;
 }
 .sidebar-category-heading {
   flex: 1;

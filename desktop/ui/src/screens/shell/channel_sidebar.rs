@@ -826,7 +826,7 @@ fn category_row(
     let menu_open = row_menu::is_open_for(ui.ctx(), category.id);
     if ui.rect_contains_pointer(slot) || keys.within || menu_open {
         let mut at = Rect::from_min_size(
-            pos2(slot.right() - 3.0 - actions, slot.top() + 3.0),
+            pos2(slot.right() - 3.0 - actions, slot.bottom() - 27.0),
             Vec2::splat(26.0),
         );
         if offers.add {
