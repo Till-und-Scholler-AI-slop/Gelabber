@@ -15,7 +15,9 @@ import {
 import { pageZoom } from "../interface/zoom.ts";
 import { notifyError } from "./toasts.ts";
 import {
+  ArrowDownIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
   BellIcon,
   BellOffIcon,
   CheckCheckIcon,
@@ -61,6 +63,8 @@ const ICONS = {
   eye: EyeIcon,
   users: UsersIcon,
   "arrow-right": ArrowRightIcon,
+  "arrow-up": ArrowUpIcon,
+  "arrow-down": ArrowDownIcon,
   pin: PinIcon,
   close: CloseIcon,
 } satisfies Record<MenuIcon, unknown>;

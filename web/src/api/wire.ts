@@ -146,7 +146,11 @@ export const isServer: Check<Server> = (value): value is Server =>
   count(value.afk_timeout_s) &&
   textOrNull(value.system_channel_id) &&
   absentOr(value.role_choice, flag) &&
-  absentOr(value.needs_rules, flag);
+  absentOr(value.needs_rules, flag) &&
+  absentOr(
+    value.rail_position,
+    (position) => position === null || count(position),
+  );
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&

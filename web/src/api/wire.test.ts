@@ -351,6 +351,13 @@ describe("everything a server sends, filled in", () => {
     const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
     expect(isServerDetail({ ...full, ...banner })).toBe(true);
     expect(isServerDetail({ ...full, description: null })).toBe(false);
+    // The place in the account's order (GEL-189): none from a v0.30 server.
+    for (const [place, ok] of [
+      [null, true],
+      [3, true],
+      ["3", false],
+    ])
+      expect(isServerDetail({ ...full, rail_position: place })).toBe(ok);
     // The directory (GEL-168): none from a v0.29 server.
     for (const mode of [null, "open", "request"])
       expect(isServerDetail({ ...full, directory_join_mode: mode })).toBe(true);

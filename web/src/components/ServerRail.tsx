@@ -3,7 +3,7 @@ import { useBadge, useMentionedServers } from "../messages/useBadge.ts";
 import { useServerMuted } from "../messages/notificationSettings.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   createContext,
   useCallback,
@@ -80,6 +80,7 @@ import { NotificationRowMenu } from "./RowMenu.tsx";
 import { useMarkEverythingRead } from "./confirmedActions.ts";
 import { notifyError } from "./toasts.ts";
 import { serverEntries } from "./rowMenuEntries.ts";
+import { useRailOrder, type TileOrder } from "./railOrder.ts";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
 import { useRowMenu } from "./rowMenuTrigger.ts";
 import { TIP_GRACE_MS, TIP_WARM_MS, tipDelay } from "./tooltipTiming.ts";
@@ -691,6 +692,13 @@ export function ServerList({
     },
     [measure],
   );
+  const rowsRef = useRef<HTMLDivElement | null>(null);
+  const order = useRailOrder(servers, ROW_PX, (index) => {
+    // The tooltip hangs where the tile was.
+    hide("once");
+    virtualizer.scrollToIndex(index);
+  });
+  const { draggedIndex, dropGap, placed } = order;
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: servers.length,
@@ -698,6 +706,14 @@ export function ServerList({
     estimateSize: () => ROW_PX,
     getItemKey: (index) => servers[index]?.id ?? index,
     overscan: 6,
+    // A dragged tile stays in the page however far the list scrolls: the
+    // browser reports the drag's end on it.
+    rangeExtractor: (range) => {
+      const rows = defaultRangeExtractor(range);
+      return draggedIndex < 0 || rows.includes(draggedIndex)
+        ? rows
+        : [...rows, draggedIndex].sort((a, b) => a - b);
+    },
   });
   const items = virtualizer.getVirtualItems();
   // One Tab stop for the whole list; ↑ and ↓ move between the servers.
@@ -839,8 +855,10 @@ export function ServerList({
         onScrollEnd={() => {
           revealing.current = false;
         }}
+        {...order.list(() => rowsRef.current)}
       >
         <div
+          ref={rowsRef}
           role="list"
           style={{ height: virtualizer.getTotalSize() }}
           className="relative w-full"
@@ -875,10 +893,18 @@ export function ServerList({
                     show(element, server.id, keyboard)
                   }
                   onTipEnd={() => hide("soon")}
+                  order={order.tile(row.index)}
                 />
               </div>
             );
           })}
+          {dropGap === null ? null : (
+            <div
+              className="server-rail-drop"
+              style={{ top: dropGap * ROW_PX }}
+              aria-hidden="true"
+            />
+          )}
         </div>
         {/* The name, who is talking, what is new and where the tile leads,
             beside it on hover and keyboard focus. Screen readers get the
@@ -888,6 +914,17 @@ export function ServerList({
         ) : null}
       </div>
       {band("below")}
+      {/* Where the server moved last went (GEL-189). */}
+      <div role="status" className="sr-only">
+        {placed.moves > 0 ? (
+          <span key={placed.moves}>
+            {t("rail.position", {
+              position: placed.position,
+              count: servers.length,
+            })}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1117,12 +1154,15 @@ function ServerTile({
   tabStop,
   onTip,
   onTipEnd,
+  order,
 }: {
   server: Server;
   active: boolean;
   tabStop: boolean;
   onTip: (element: HTMLElement, keyboard: boolean) => void;
   onTipEnd: () => void;
+  /** How the tile is moved, `null` where the server keeps no order. */
+  order: TileOrder | null;
 }) {
   const t = useT(shell);
   const unreadId = useId();
@@ -1224,9 +1264,23 @@ function ServerTile({
         active ? "is-active" : "",
         muted ? "is-muted" : "",
         badge.count > 0 || badge.dot ? "is-unread" : "",
+        order?.dragged ? "is-dragged" : "",
       ].join(" ")}
       style={{ "--server-tile": tileTint(server.id) } as CSSProperties}
       {...trigger}
+      onKeyDown={(event) => {
+        if (!order?.onKey(event)) trigger.onKeyDown(event);
+      }}
+      onPointerDown={(event) => {
+        order?.onPointerDown(event);
+        trigger.onPointerDown?.(event);
+      }}
+      draggable={order !== null}
+      onDragStart={(event) => {
+        onTipEnd();
+        order?.onDragStart(event);
+      }}
+      onDragEnd={order?.onDragEnd}
       {...ROW_ITEM}
     >
       <ServerIconFace
@@ -1295,6 +1349,7 @@ function ServerTile({
                       setInviting(true);
                     }),
                   leave: () => fromDrawer(() => void leave(server)),
+                  moves: order?.moves ?? null,
                 })
           }
         />

@@ -424,6 +424,7 @@ function toListItem(detail: ServerDetail): Server {
     system_channel_id,
     role_choice,
     needs_rules,
+    rail_position,
   } = detail;
   return {
     id,
@@ -446,6 +447,7 @@ function toListItem(detail: ServerDetail): Server {
     system_channel_id,
     role_choice,
     needs_rules,
+    rail_position,
   };
 }
 

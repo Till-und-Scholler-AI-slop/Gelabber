@@ -257,7 +257,7 @@ describe("menu keys", () => {
 });
 
 describe("a server's own entries", () => {
-  const acts = () => ({ invite: vi.fn(), leave: vi.fn() });
+  const acts = () => ({ invite: vi.fn(), leave: vi.fn(), moves: null });
 
   it("gives a member's server invite and, last and red, leave", () => {
     const a = acts();
@@ -279,6 +279,29 @@ describe("a server's own entries", () => {
     expect(a.leave).not.toHaveBeenCalled();
     leave.onSelect();
     expect(a.leave).toHaveBeenCalledOnce();
+  });
+
+  it("moves the server along the rail, but not past its ends (GEL-189)", () => {
+    const up = vi.fn();
+    const entries = serverEntries(
+      { role: "member", permissions: ["create_invites"] },
+      { ...acts(), moves: { up, down: null } },
+    );
+    expect(outline(entries)).toEqual([
+      "Leute einladen",
+      "Nach oben",
+      "Nach unten",
+      "—",
+      "Server verlassen",
+    ]);
+    expect(entries.slice(1, 3)).toMatchObject([
+      { disabled: false },
+      { disabled: true },
+    ]);
+    const moveUp = entries[1]!;
+    if (moveUp.kind !== "item") throw new Error("item expected");
+    moveUp.onSelect();
+    expect(up).toHaveBeenCalledOnce();
   });
 
   it("hides leave from the owner", () => {

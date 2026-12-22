@@ -98,6 +98,10 @@ export type Server = {
    * or join voice (GEL-160). Absent from a v0.29 server: nothing to accept
    * (remove in v0.31). */
   needs_rules?: boolean;
+  /** The server's place in the account's own order (GEL-189), `null` until
+   * the account orders its servers; the list comes in that order. Absent
+   * from a v0.30 server, which keeps no order (remove in v0.32). */
+  rail_position?: number | null;
 };
 
 /** The levels a server's default can take (GEL-203). */

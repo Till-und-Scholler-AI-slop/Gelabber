@@ -591,6 +591,13 @@ export const updateRole = (id: string, patch: UpdateRoleInput) =>
 export const deleteRole = (id: string) =>
   api<null>(`/roles/${id}`, { method: "DELETE" });
 
+/** The order of the account's servers on its rail (GEL-189). */
+export const putServerOrder = (serverIds: string[]) =>
+  api<null>("/users/me/server-order", {
+    method: "PUT",
+    body: { server_ids: serverIds },
+  });
+
 /** Every custom role id once, highest first; the answer is the roles in
  * their new order (GEL-317). */
 export const reorderRoles = (serverId: string, roleIds: string[]) =>

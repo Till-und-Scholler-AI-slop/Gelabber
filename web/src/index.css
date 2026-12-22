@@ -874,6 +874,20 @@ summary {
   align-items: center;
   justify-content: center;
 }
+/* The line where a dragged server goes (GEL-189), in the gap between two
+   tiles; wider than the tile, whose dragged copy lies over it. */
+.server-rail-drop {
+  position: absolute;
+  inset-inline: 2px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 2px;
+  background: var(--lr-accent);
+  pointer-events: none;
+}
+.server-tile.is-dragged {
+  opacity: 0.4;
+}
 .server-rail-placeholder {
   position: static;
   height: 60px;

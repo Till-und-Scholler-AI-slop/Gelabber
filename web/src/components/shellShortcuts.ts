@@ -43,6 +43,7 @@ type Keys = {
  * (search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
  * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M, +D and +L (the
  * defaults of mute, deafen and the own Live, voice/shortcuts.ts),
+ * Strg/⌘+Umschalt+↑/↓ on a server's tile (railOrder.ts, GEL-189),
  * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
  * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
  * screen reader key is Super+Alt+S). Alt Gr is Strg+Alt on Windows, so
@@ -235,6 +236,11 @@ export function shortcutGroups(
         {
           keys: [mod, alt, "↑ / ↓"],
           label: translate(shell, "shortcuts.server"),
+        },
+        // On a focused tile of the rail (railOrder.ts, GEL-189).
+        {
+          keys: [mod, shift, "↑ / ↓"],
+          label: translate(shell, "shortcuts.moveServer"),
         },
         // Whatever is open takes Esc first (MessagePane).
         { keys: ["Esc"], label: translate(shell, "shortcuts.escape") },

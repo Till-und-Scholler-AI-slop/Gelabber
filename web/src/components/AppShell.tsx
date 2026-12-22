@@ -73,6 +73,7 @@ import { ForwardHost } from "./ForwardDialog.tsx";
 import { ReportHost } from "../reports/ReportDialog.tsx";
 import { useReportBridge } from "../reports/queries.ts";
 import { useScheduledBridge } from "../scheduled/queries.ts";
+import { useServerOrderBridge } from "../servers/order.ts";
 import { ScheduledDialog } from "../scheduled/ScheduledDialog.tsx";
 
 function AuthenticatedRealtime() {
@@ -88,6 +89,7 @@ function AuthenticatedRealtime() {
   useBlocksBridge();
   useNicknamesBridge();
   usePrivacyBridge();
+  useServerOrderBridge();
   useScheduledBridge();
   useBookmarksBridge();
   useReminderNoticeBridge();
