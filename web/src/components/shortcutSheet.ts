@@ -91,6 +91,13 @@ const SHEET = [
         on: ["ArrowUp", "ArrowDown"],
         label: "shortcuts.moveServer",
       },
+      // On a focused row of the channel list (useChannelMoves.ts, GEL-174).
+      {
+        id: "moveChannel",
+        with: ["mod", "shift"],
+        on: ["ArrowUp", "ArrowDown"],
+        label: "shortcuts.moveChannel",
+      },
       // Whatever is open takes Esc first (MessagePane).
       { id: "escape", on: ["Escape"], label: "shortcuts.escape" },
       {

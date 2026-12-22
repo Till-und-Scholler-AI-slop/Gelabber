@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 47] = [
+const PHRASES: [(&str, Text, Option<Text>); 49] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -330,6 +330,7 @@ const PHRASES: [(&str, Text, Option<Text>); 47] = [
         Some(texts::audit_category_rename),
     ),
     ("category.sync", texts::audit_category_sync, None),
+    ("category.move", texts::audit_category_move, None),
     ("category.delete", texts::audit_category_delete, None),
     ("channel.create", texts::audit_channel_create, None),
     (
@@ -337,6 +338,7 @@ const PHRASES: [(&str, Text, Option<Text>); 47] = [
         texts::audit_channel_update,
         Some(texts::audit_channel_rename),
     ),
+    ("channel.move", texts::audit_channel_move, None),
     ("channel.delete", texts::audit_channel_delete, None),
     ("invite.create", texts::audit_invite_create, None),
     ("invite.revoke", texts::audit_invite_revoke, None),
@@ -1362,9 +1364,11 @@ mod tests {
             "category.create",
             "category.update",
             "category.sync",
+            "category.move",
             "category.delete",
             "channel.create",
             "channel.update",
+            "channel.move",
             "channel.delete",
             "invite.create",
             "invite.revoke",

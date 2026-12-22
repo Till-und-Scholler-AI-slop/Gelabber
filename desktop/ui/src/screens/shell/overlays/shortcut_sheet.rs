@@ -26,6 +26,7 @@ pub enum Row {
     MentionChannel,
     Server,
     MoveServer,
+    MoveChannel,
     Escape,
     ServerRead,
     Settings,
@@ -158,6 +159,13 @@ const GENERAL: &[Line] = &[
         CTRL.plus(SHIFT),
         UP_DOWN,
         shell::shortcuts_move_server,
+    ),
+    // On a focused row of the channel list (channel_moves.rs, GEL-174).
+    line(
+        Row::MoveChannel,
+        CTRL.plus(SHIFT),
+        UP_DOWN,
+        shell::shortcuts_move_channel,
     ),
     // Whatever is open takes Esc first (chat `overlay_open`).
     line(Row::Escape, PLAIN, &[Key::Escape], shell::shortcuts_escape),

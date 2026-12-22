@@ -25,6 +25,7 @@ pub mod member_profile;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
+pub mod position;
 pub mod rail;
 pub mod ring;
 pub mod roles;
@@ -87,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .merge(live_preview::router())
         .merge(member_profile::router())
         .merge(moderation::router())
+        .merge(position::router())
         .merge(rail::router())
         .merge(ring::router())
         .merge(roles::router())

@@ -217,6 +217,7 @@ const ACTIONS: Record<string, Action> = {
     sentence: "audit.action.category.update",
     renamed: "audit.renamed.category",
   },
+  "category.move": { sentence: "audit.action.category.move" },
   "category.sync": { sentence: "audit.action.category.sync" },
   "category.delete": { sentence: "audit.action.category.delete" },
   "channel.create": { sentence: "audit.action.channel.create" },
@@ -224,6 +225,7 @@ const ACTIONS: Record<string, Action> = {
     sentence: "audit.action.channel.update",
     renamed: "audit.renamed.channel",
   },
+  "channel.move": { sentence: "audit.action.channel.move" },
   "channel.delete": { sentence: "audit.action.channel.delete" },
   "invite.create": {
     sentence: "audit.action.invite.create",

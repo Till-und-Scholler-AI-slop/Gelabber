@@ -5,12 +5,15 @@
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
-    Category, Channel, ChannelKind, JoinMode, Occupancy, Permission, SettingScope, VoiceOccupant,
+    Category, Channel, ChannelKind, JoinMode, ListRow, Occupancy, Permission, SettingScope,
+    SlotKind, VoiceOccupant,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
+use super::arranging;
 use super::call_status;
+use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
 use super::overlays::notify;
@@ -64,6 +67,25 @@ impl Row {
             Row::Empty | Row::Crowd(_) | Row::Person(_) => 28.0,
             Row::Channel(_) => 36.0,
             Row::Status(..) => 22.0,
+        }
+    }
+
+    fn kind(&self) -> SlotKind {
+        match self {
+            Row::Section => SlotKind::Heading,
+            Row::Category(category, _) => SlotKind::Row(ListRow::Category(category.id)),
+            Row::Empty => SlotKind::Empty,
+            Row::Channel(channel) => SlotKind::Row(ListRow::Channel(channel.id)),
+            Row::Status(..) | Row::Crowd(_) | Row::Person(_) => SlotKind::People,
+        }
+    }
+
+    /// The row as one that can be moved (GEL-174), and what it is called.
+    fn movable(&self) -> Option<(ListRow, &str)> {
+        match self {
+            Row::Category(c, _) => Some((ListRow::Category(c.id), c.name())),
+            Row::Channel(c) => Some((ListRow::Channel(c.id), c.name())),
+            _ => None,
         }
     }
 }
@@ -418,7 +440,7 @@ pub fn show(
                 items
             }
             Row::Category(category, _) => {
-                let mut items = vec![Id::unique(("category-toggle", category.id))];
+                let mut items = vec![category_link_id(category.id)];
                 if can_manage {
                     items.push(Id::unique(("category-add", category.id)));
                 }
@@ -473,6 +495,16 @@ pub fn show(
     // The row a bar was clicked for, scrolled to in this frame.
     let reveal_id = reveal_id(server);
     let reveal = ui.data_mut(|d| d.remove_temp::<Uuid>(reveal_id));
+    // Who manages channels moves them for everyone (GEL-174).
+    let account = app.client.with_state(|s| s.me().map(|me| me.id));
+    let account = account.unwrap_or_default();
+    let can_move = can_manage && detail.keeps_order();
+    let by_mouse = can_move && !arranging::by_finger(ui);
+    let slots = channel_moves::slots(&rows, |row| (row.kind(), row.slot()));
+    let carried = channel_moves::carried(ui, account, &detail);
+    let follow = channel_moves::follow(ui);
+    let mut moved = None;
+    let mut stepped = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
     let scrolled = egui::ScrollArea::vertical()
@@ -510,8 +542,31 @@ pub fn show(
                 }
                 // The stop and the focused row stay in the frame off screen
                 // too: egui drops focus from a widget it does not see.
-                if !ui.is_rect_visible(slot) && stop.is_none() && !within {
+                // So does the carried row, which tells when it is let go.
+                let movable = row.movable().filter(|_| can_move);
+                let own = movable.map(|(row, _)| row);
+                let carried = carried.as_ref().filter(|drag| Some(drag.row) == own);
+                let follows = follow.is_some() && follow == own.map(ListRow::id);
+                if follows {
+                    ui.scroll_to_rect(slot, None);
+                }
+                if !ui.is_rect_visible(slot)
+                    && stop.is_none()
+                    && !within
+                    && carried.is_none()
+                    && !follows
+                {
                     continue;
+                }
+                let opacity = ui.opacity();
+                if carried.is_some() {
+                    ui.set_opacity(opacity * 0.4);
+                }
+                if within
+                    && let Some(row) = own
+                    && let Some(direction) = arranging::key(ui)
+                {
+                    stepped = Some((row, direction));
                 }
                 if within
                     && ui.input(|i| {
@@ -575,8 +630,38 @@ pub fn show(
                         person_row(ui, app, &theme, slot, &detail, seat);
                     }
                 }
+                ui.set_opacity(opacity);
+                let Some((row, name)) = movable.filter(|_| by_mouse) else {
+                    continue;
+                };
+                let link = match row {
+                    ListRow::Channel(id) => row_link_id(id),
+                    ListRow::Category(id) => category_link_id(id),
+                };
+                let Some(link) = ui.ctx().read_response(link) else {
+                    continue;
+                };
+                // The link keeps its click and focus, and can be dragged too.
+                let link = link.interact(egui::Sense::DRAG);
+                if let Some(drop) =
+                    channel_moves::drag(ui, &link, row, &detail, &slots, list, area.top())
+                {
+                    moved = Some(drop.made);
+                }
+                if let Some(drag) = carried {
+                    channel_moves::carried_copy(ui, &theme, drag, link.rect.size(), name);
+                }
             }
+            channel_moves::mark(ui, &theme, account, &detail, &slots, list, area);
         });
+    if let Some(made) = moved {
+        channel_moves::go(ui.ctx(), app.client, server, |_| Some(made));
+    } else if let Some((row, direction)) = stepped {
+        channel_moves::step(ui.ctx(), app.client, server, row, direction);
+    }
+    if can_move {
+        channel_moves::announce(ui, list);
+    }
     // Over the list, after its rows in Tab order.
     let top = scrolled.state.clamped_offset().y;
     let view = egui::Rangef::new(top, top + scrolled.inner_rect.height());
@@ -710,13 +795,7 @@ pub(super) fn listed(detail: &gelabber_client::ServerDetail) -> Vec<Listed<'_>> 
             .filter(move |c| c.category_id.is_none() && c.kind == kind)
     };
     let voice: Vec<&Channel> = loose(ChannelKind::Voice).collect();
-    let headings = servers::voice_headings();
-    let home = detail
-        .categories
-        .iter()
-        .find(|c| headings.contains(&c.name().trim().to_lowercase()))
-        .filter(|_| !voice.is_empty())
-        .map(|c| c.id);
+    let home = detail.voice_home().filter(|_| !voice.is_empty());
     let mut out: Vec<Listed<'_>> = loose(ChannelKind::Text).map(Listed::Channel).collect();
     if home.is_none() && !voice.is_empty() {
         out.push(Listed::Section);
@@ -804,7 +883,7 @@ fn category_row(
     keys: RowKeys,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
-    let id = Id::unique(("category-toggle", category.id));
+    let id = category_link_id(category.id);
     let focused = ui.memory(|m| m.focused());
     let stop_at = |i: usize, id: Id| keys.stop == Some(i) || focused == Some(id);
     let response = common::click_stop(ui, slot, id, stop_at(0, id));
@@ -907,6 +986,11 @@ pub(super) fn open_from_menu(ctx: &egui::Context, app: &mut AppCtx, server: Uuid
     let now = app.client.http().server_now();
     let badge = app.client.with_state(|s| s.channel_badge(ch.id, now));
     open_page(ctx, app, server, ch, badge.count > 0 || badge.dot);
+}
+
+/// The link part of a category's row, which folds it.
+fn category_link_id(category: Uuid) -> Id {
+    Id::unique(("category-toggle", category))
 }
 
 /// The link of `channel`'s row.

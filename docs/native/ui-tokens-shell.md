@@ -601,6 +601,21 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   category followed by its channels (or a "Leer" row). Each voice channel is directly
   followed by its participants sorted by name (`localeCompare` "de")
   (`ChannelSidebar.tsx:109-141`).
+- Moving (v0.31, GEL-174; `useChannelMoves.ts`, `channelDrop.ts`, `servers/channelMoves.ts`,
+  native `shell/channel_moves.rs`, `client/src/list_moves.rs`): who holds `manage_channels`
+  sets the order for everyone; on a v0.30 server nobody does (remove in v0.32). A channel or
+  category row is dragged with the mouse: it stays in its row at opacity 0.4, a copy follows
+  the pointer, and a 3px line in `--lr-accent` marks where it would go, none beside its own
+  place. A category goes with its channels, between two others. A folded category opens after
+  0.5s under a held channel and folds again if the channel goes elsewhere. Esc puts the row
+  back; held at the edge, the list scrolls. A finger never drags.
+  Strg/⌘+Umschalt+↑/↓ in a row and "Nach oben" / "Nach unten" in its menu (after "Kanal
+  duplizieren" / "Kategorie bearbeiten", greyed out at the ends) move it one step, a channel
+  also on into the next category or out of all of them. Channels without a category stay in
+  two groups, text and voice. After each move a live region says "Position 2 von 5 in
+  Textkanäle", "Position 1 von 2 ohne Kategorie" or, for a category, "Position 2 von 3"; for
+  a channel that goes into a limited category it adds "Wer den Kanal sieht, ändert sich
+  nicht." A failed move goes back with the toast "Nicht verschoben."
 - Empty server: `<p>` "Noch keine Kanäle." (`ChannelSidebar.tsx:464-466`), style
   `.sidebar-empty`: padding 24px 22px, 14px, line-height 1.6, `--lr-muted`.
   A member without `manage_channels` reads "Für dich gibt es hier noch keine
@@ -944,7 +959,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
 | Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder, `Beitrittsanfragen (<n>)` |
 | Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
-| Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal duplizieren, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
+| Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal duplizieren, Nach oben, Nach unten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |
 | Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Direktnachrichten konnten nicht geladen werden. |
