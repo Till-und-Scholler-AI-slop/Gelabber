@@ -14,7 +14,6 @@ crate::strings! {
     list_label = "Unterhaltungen" | "Conversations";
     new_message = "Neue Nachricht" | "New message";
     group_alone = "Nur du" | "Only you";
-    new_message_person = "Person" | "Person";
     new_message_placeholder = "Name suchen" | "Search for a name";
     new_message_continue = "Unterhaltung fortsetzen" | "Continue conversation";
     new_message_nobody = "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server."

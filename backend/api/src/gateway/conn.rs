@@ -167,19 +167,13 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(
-    socket: WebSocket,
-    state: AppState,
-    session: CurrentSession,
-    knows: crate::knows::Knows,
-) {
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let user = &session.user;
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
         .gateway
         .attach_session(user.id, session.key(), tx)
         .await;
-    state.gateway.set_knows(conn, knows).await;
     let Some(recheck) = state.gateway.recheck_signal(conn).await else {
         return;
     };
@@ -913,13 +907,8 @@ async fn subscribe(
             if !forwards.is_empty() {
                 let origins =
                     crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
-                let knows = state.gateway.knows(conn).await;
                 for frame in &mut frames {
-                    if let Some(origin) = frame
-                        .forward()
-                        .and_then(|id| origins.get(&id))
-                        .filter(|origin| origin.told_to(knows))
-                    {
+                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
                         frame.set_origin(origin);
                     }
                 }
@@ -1308,7 +1297,6 @@ async fn deliver(
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?
                     .get(&id)
-                && origin.told_to(state.gateway.knows(conn).await)
             {
                 frame.set_origin(origin);
                 json = to_json(&frame)?;

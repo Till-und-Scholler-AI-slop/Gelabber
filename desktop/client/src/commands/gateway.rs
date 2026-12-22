@@ -111,14 +111,8 @@ impl Client {
                 self.flush_outbox();
             }
             GatewayEvent::Event(event) => {
-                // A v0.27 server lists no last messages; its rows show none
-                // (remove in v0.29).
-                let lists_last = self
-                    .http()
-                    .server_version()
-                    .is_none_or(|v| crate::version::at_least(&v, 0, 28));
                 let (removed, created, closed, reread_dms) = self.write(|s| {
-                    let reread_dms = lists_last && s.patch_dm_list(&event);
+                    let reread_dms = s.patch_dm_list(&event);
                     // The channel on screen was deleted (GEL-278); one the
                     // user lost access to is not.
                     let closed = event

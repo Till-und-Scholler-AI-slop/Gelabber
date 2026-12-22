@@ -172,7 +172,7 @@ pub struct NewMessage {
     /// Who to write to (GEL-85), until everyone is known: the DM opens
     /// when exactly one person has that name.
     pub to: Option<String>,
-    /// Whom the user picked (GEL-311), from a server that knows groups.
+    /// Whom the user picked (GEL-311).
     pub pick: super::groups::Pick,
     /// The name of the group to create.
     pub name: String,

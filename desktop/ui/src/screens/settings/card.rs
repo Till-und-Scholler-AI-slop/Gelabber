@@ -2315,6 +2315,8 @@ mod tests {
                     let mut profile = lena();
                     profile["operator"] = true.into();
                     profile["deactivated"] = false.into();
+                    profile["can_message"] = false.into();
+                    profile["can_friend"] = false.into();
                     return Some(Reply::json(profile));
                 }
                 let mut reply = route(method, path, body)?;

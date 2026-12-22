@@ -19,15 +19,14 @@ use tracing::warn;
 use uuid::Uuid;
 
 use super::{
-    Message, MessageRow, MessagingChannel, forwards, lock_access, messaging_channel, readable_by,
-    replies, written_from,
+    Message, MessageRow, MessagingChannel, lock_access, messaging_channel, readable_by, replies,
+    written_from,
 };
 use crate::attachments;
 use crate::auth::session::CurrentUser;
 use crate::blocks;
 use crate::dms::request;
 use crate::error::ApiError;
-use crate::knows::Knows;
 use crate::path::{Id, Ids};
 use crate::previews;
 use crate::state::AppState;
@@ -70,7 +69,6 @@ async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
-    knows: Knows,
 ) -> Result<Json<Pins>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let rows: Vec<PinRow> = sqlx::query_as(concat!(
@@ -100,7 +98,6 @@ async fn list(
     attachments::for_messages(&state.db, &mut messages).await?;
     replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut messages).await?;
-    forwards::tell(&mut messages, knows);
     let pins = messages
         .into_iter()
         .zip(pinned)

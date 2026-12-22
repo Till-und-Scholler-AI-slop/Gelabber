@@ -1,9 +1,7 @@
 //! Who may send the account message and friend requests (GEL-320) and who
 //! sees its whole profile card (GEL-102): settings the account keeps. A
 //! change on any of the account's devices arrives as the account frame `pv`,
-//! which reads them again. A v0.27 server has no `/api/privacy` (404): then
-//! the settings stay unknown and the interface offers none (remove in
-//! v0.29).
+//! which reads them again.
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -83,14 +81,8 @@ impl Privacy {
 pub const SET_PRIVACY: &str = "set_privacy";
 
 impl Http {
-    /// `None` from a server without the settings (404, v0.27; remove in
-    /// v0.29).
-    pub async fn privacy(&self) -> Result<Option<Privacy>, ApiError> {
-        match self.get("/privacy").await {
-            Ok(privacy) => Ok(Some(privacy)),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+    pub async fn privacy(&self) -> Result<Privacy, ApiError> {
+        self.get("/privacy").await
     }
 
     /// Answers the settings as the server keeps them.
@@ -107,7 +99,7 @@ impl Client {
         self.run(
             "load_privacy",
             async move { http.privacy().await },
-            |s, privacy| s.privacy = privacy,
+            |s, privacy| s.privacy = Some(privacy),
         );
     }
 

@@ -297,8 +297,8 @@ describe("api client", () => {
     },
   );
 
-  // GEL-311: without the header the server leaves groups out of every
-  // answer, so a v0.27 client never sees one.
+  // GEL-311: without the header a v0.28 server leaves groups out of every
+  // answer (remove in v0.30).
   it("says on every request, reads and writes, that it knows groups", async () => {
     const calls = install(() => jsonResponse(200, {}));
     await api("/dms");

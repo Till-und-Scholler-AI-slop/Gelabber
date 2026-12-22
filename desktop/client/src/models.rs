@@ -238,14 +238,11 @@ pub struct PublicProfile {
     /// server (remove in v0.30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operator: Option<bool>,
-    /// The viewer may start a direct message with them (GEL-320). `None`
-    /// from a v0.27 server, which offers it as before (remove in v0.29).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_message: Option<bool>,
+    /// The viewer may start a direct message with them (GEL-320).
+    pub can_message: bool,
     /// The viewer may send them a friend request from the profile
-    /// (GEL-320). `None` from a v0.27 server (remove in v0.29).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_friend: Option<bool>,
+    /// (GEL-320).
+    pub can_friend: bool,
     /// Since when the viewer and they are friends (GEL-102).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friends_since: Option<Timestamp>,
@@ -2107,12 +2104,12 @@ pub struct DirectMessage {
     pub blocked: bool,
     /// The newest message the user can read here (GEL-279), as they read
     /// it; the server lists the DMs newest first by it. Absent before the
-    /// first message, and from a v0.27 server (remove in v0.29).
+    /// first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<LastMessage>,
     /// While the user has it pinned to the top of their list (GEL-282);
     /// [`crate::store::dm_list_order`] puts the newest pin first. Absent
-    /// otherwise, and from a v0.27 server (remove in v0.29).
+    /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<Timestamp>,
     /// While the user has it closed (GEL-282): only a DM read by id says
@@ -2122,7 +2119,7 @@ pub struct DirectMessage {
     pub closed_at: Option<Timestamp>,
     /// Only in the list of requests to the user (GEL-318): the first
     /// message of the request that is still there. Absent once every one
-    /// was deleted, and from a v0.27 server (remove in v0.29).
+    /// was deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_message: Option<LastMessage>,
     /// Only in the list of requests to the user (GEL-318): at most two of
@@ -2439,7 +2436,7 @@ pub struct Friend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PresenceStatus>,
     /// The line the friend set under their name, whatever their presence;
-    /// absent when they set none, and from a server before v0.28.
+    /// absent when they set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
     /// As [`User::status_emoji`]; none from a v0.28 server.
@@ -2515,8 +2512,7 @@ pub struct Peer {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     /// The peer's status text (GEL-279). Absent when none is set, when the
-    /// user blocks the peer, for a deleted account, and from a v0.27
-    /// server (remove in v0.29).
+    /// user blocks the peer, and for a deleted account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
     /// As [`User::status_emoji`], absent when the status text is.
@@ -5673,8 +5669,8 @@ impl PublicPages {
 mod tests {
     use super::*;
 
-    /// GEL-285: a friend carries their status text; a server that sends
-    /// none (v0.27) leaves it empty.
+    /// GEL-285: a friend carries their status text, or none when they set
+    /// none.
     #[test]
     fn a_friend_carries_their_status_text() {
         let person = serde_json::json!({
@@ -5964,8 +5960,8 @@ mod tests {
         assert!(!same_reaction(&format!("<:party:{id}>"), "\u{1f389}"));
     }
 
-    /// GEL-279: a DM names its last message and the peer's status; a v0.27
-    /// server names neither, and the DM still reads (remove in v0.29).
+    /// GEL-279: a DM names its last message and the peer's status, or
+    /// neither before the first message and without a status.
     #[test]
     fn a_dm_names_its_last_message_and_the_peers_status() {
         let with = serde_json::json!({

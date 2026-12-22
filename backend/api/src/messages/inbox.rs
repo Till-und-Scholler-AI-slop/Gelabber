@@ -25,7 +25,6 @@ use super::replies::Reader;
 use super::{Message, MessageRow, replies, validate};
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
-use crate::knows::Knows;
 use crate::previews;
 use crate::servers::channel::ChannelKind;
 use crate::servers::membership;
@@ -118,10 +117,8 @@ const MENTIONS: &str = concat!(
     SELECT c.id, NULL, NULL, CASE WHEN c.kind='group' THEN NULLIF(c.name, '') END, c.kind,
       cm.joined_at, false, CASE WHEN c.kind='group' THEN cm.joined_at END
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
-    -- A group only for a client that knows groups ($4, GEL-311; remove in
-    -- v0.29).
     WHERE (c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1))
-       OR (c.kind='group' AND $4)
+       OR c.kind='group'
 ), hits AS (
     (SELECT m.id, m.channel_id, m.created_order FROM messages m
       JOIN visible v ON v.channel_id=m.channel_id
@@ -151,7 +148,6 @@ const MENTIONS: &str = concat!(
 async fn mentions(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Query(params): Query<Params>,
 ) -> Result<Json<MentionPage>, ApiError> {
     let mut errors = FieldErrors::new();
@@ -181,7 +177,6 @@ async fn mentions(
         .bind(user.id)
         .bind(before)
         .bind(limit + 1)
-        .bind(knows.groups)
         .fetch_all(&state.db)
         .await?;
     let has_more = rows.len() as i64 > limit;

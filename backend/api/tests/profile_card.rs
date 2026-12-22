@@ -778,18 +778,11 @@ async fn others_see_the_avatar_frame_wherever_it_is_drawn(pool: PgPool) {
         .await;
     assert_eq!(frame(&opened.body["peer"]), whole, "{}", opened.body);
 
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let group = bob
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": [ada_id, cara.user_id()] })),
-            knows,
         )
         .await;
     assert_eq!(group.status, StatusCode::CREATED, "{}", group.body);
@@ -812,14 +805,14 @@ async fn others_see_the_avatar_frame_wherever_it_is_drawn(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let to_cara = cara.send_with(Method::GET, &path, None, knows).await;
+    let to_cara = cara.send(Method::GET, &path, None).await;
     assert_eq!(
         frame(&ada_in(&to_cara.body)),
         (json!("glow"), Value::Null),
         "no friend of Ada's: {}",
         to_cara.body
     );
-    let to_bob = bob.send_with(Method::GET, &path, None, knows).await;
+    let to_bob = bob.send(Method::GET, &path, None).await;
     assert_eq!(frame(&ada_in(&to_bob.body)), whole, "{}", to_bob.body);
 }
 
@@ -891,16 +884,10 @@ async fn others_see_the_name_style_wherever_the_name_is_styled(pool: PgPool) {
     assert_eq!(style(peer), expected, "DM list: {peer}");
 
     let group = bob
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": [ada_id, cara.user_id()] })),
-            |builder| {
-                builder
-                    .headers_mut()
-                    .unwrap()
-                    .insert("x-gelabber-knows", "groups".parse().unwrap());
-            },
         )
         .await;
     assert_eq!(group.status, StatusCode::CREATED, "{}", group.body);

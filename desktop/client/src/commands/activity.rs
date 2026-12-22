@@ -149,14 +149,6 @@ impl Client {
         });
     }
 
-    /// Whether the server pins and closes DMs (GEL-282); a v0.27 server
-    /// has no such routes (remove in v0.29).
-    pub fn arranges_dms(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_none_or(|v| crate::version::at_least(&v, 0, 28))
-    }
-
     /// "Anheften" or "Lösen" (GEL-282): the answer puts the DM where the
     /// list's order has it. Op key `dm_pin:<id>` or `dm_unpin:<id>`, whose
     /// failure is a toast.

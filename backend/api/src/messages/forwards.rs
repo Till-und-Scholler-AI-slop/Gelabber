@@ -11,8 +11,7 @@
 //! time, and the channel only while they see it ([`Origin`]), so a private
 //! channel's name never leaves it. A forward of a forward names the first
 //! original. Events in the gateway's log carry no origin at all; each socket
-//! is given its own reader's ([`origins`]). A client that does not know
-//! groups is never told an original in a group ([`tell`]).
+//! is given its own reader's ([`origins`]).
 
 use std::collections::HashMap;
 
@@ -21,11 +20,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgExecutor, PgPool};
 use uuid::Uuid;
 
-use super::{CreateBody, Message, MessagingChannel, message_for};
+use super::{CreateBody, MessagingChannel, message_for};
 use crate::blocks::{self, Block};
 use crate::error::{ApiError, FieldErrors};
 use crate::gifs::Gif;
-use crate::knows::Knows;
 
 /// What a forwarded message says about its original.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -48,27 +46,6 @@ pub struct Origin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_name: Option<String>,
     pub message_id: Uuid,
-    /// The original is in a group (GEL-311); never sent ([`Origin::told_to`]).
-    #[serde(default, skip_serializing)]
-    pub in_group: bool,
-}
-
-impl Origin {
-    /// Whether a client that knows `knows` is told where the original is. A
-    /// v0.27 client takes a group for a direct message and would open it
-    /// as one (GEL-710), so it reads only when the original was written.
-    /// remove in v0.29 (`crate::knows`).
-    pub(crate) fn told_to(&self, knows: Knows) -> bool {
-        knows.groups || !self.in_group
-    }
-}
-
-/// Leaves out the origins of `messages` that their client is not told
-/// ([`Origin::told_to`]). remove in v0.29
-pub(crate) fn tell<'a>(messages: impl IntoIterator<Item = &'a mut Message>, knows: Knows) {
-    for forward in messages.into_iter().filter_map(|m| m.forward.as_mut()) {
-        forward.origin = forward.origin.take().filter(|origin| origin.told_to(knows));
-    }
 }
 
 /// SQL condition: the reader bound at `$n` sees channel `c` of server `s`
@@ -104,8 +81,7 @@ macro_rules! forward_json {
                  'created_at', m.forward_created_at, \
                  'origin', (SELECT jsonb_build_object('server_id', c.server_id, 'channel_id', c.id, \
                                     'channel_name', CASE WHEN c.server_id IS NOT NULL THEN c.name END, \
-                                    'message_id', m.forward_message_id, \
-                                    'in_group', c.kind = 'group') \
+                                    'message_id', m.forward_message_id) \
                             FROM channels c LEFT JOIN servers s ON s.id = c.server_id \
                             WHERE c.id = m.forward_channel_id AND ",
             $crate::messages::forwards::sees_origin!($n),
@@ -131,7 +107,7 @@ pub(crate) async fn origins(
     let rows: Vec<Row> = sqlx::query_as(concat!(
         "SELECT m.id, c.server_id, c.id AS channel_id, \
                 CASE WHEN c.server_id IS NOT NULL THEN c.name END AS channel_name, \
-                m.forward_message_id AS message_id, c.kind = 'group' AS in_group \
+                m.forward_message_id AS message_id \
          FROM messages m JOIN channels c ON c.id = m.forward_channel_id \
          LEFT JOIN servers s ON s.id = c.server_id \
          WHERE m.id = ANY($1) AND ",
