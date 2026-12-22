@@ -438,20 +438,12 @@ try {
     null,
     { timeout: 20_000 },
   );
-  // The diagnostics close Settings → Audio.
+  // The diagnostics close Settings → Audio, where the gear leads in a call.
   await a.page
     .locator(".user-panel")
     .getByRole("link", { name: "Einstellungen", exact: true })
     .click();
-  await a.page
-    .getByRole("navigation", { name: "Einstellungsbereiche" })
-    .getByRole("link", { name: "Audio", exact: true })
-    .click();
-  await a.page
-    .locator("#diagnostics")
-    .getByRole("region", { name: "Sprachdiagnose" })
-    .waitFor();
-  await a.page.goBack();
+  await a.page.getByRole("region", { name: "Sprachdiagnose" }).waitFor();
   await a.page.goBack();
   console.log(
     "Two accounts, camera + Live with stereo source audio, explicit Watch, SFU media, relay ICE and shared sender budget passed.",
