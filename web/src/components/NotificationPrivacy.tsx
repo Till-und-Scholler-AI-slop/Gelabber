@@ -35,7 +35,11 @@ export function NotificationPrivacySetting() {
   const t = useT(notifications);
   const { data, busy, failed, toggle } = useAccountSwitch();
   return (
-    <SettingsGroup title={t("privacy.title")} scope="account">
+    <SettingsGroup
+      section="lock-screen"
+      title={t("privacy.title")}
+      scope="account"
+    >
       <Switch
         className="settings-row"
         label={t("privacy.hideContent")}
@@ -62,7 +66,7 @@ export function LiveNoticeSetting() {
   const t = useT(notifications);
   const { data, busy, failed, toggle } = useAccountSwitch();
   return (
-    <SettingsGroup title={t("live.title")} scope="account">
+    <SettingsGroup section="live" title={t("live.title")} scope="account">
       <Switch
         id="account-live-notices"
         className="settings-row"

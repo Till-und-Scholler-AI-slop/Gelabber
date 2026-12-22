@@ -50,7 +50,7 @@ export function MessageAlertSettings() {
     void resyncPush();
   };
   return (
-    <SettingsGroup title={t("alerts.title")} scope="device">
+    <SettingsGroup section="messages" title={t("alerts.title")} scope="device">
       <Switch
         id="message-toasts"
         className="settings-row"

@@ -242,6 +242,7 @@ function AddFriendsBody({
             {
               id: user.id,
               name: user.name,
+              otherNames: [user.username],
               avatar_url: user.avatar_url,
               servers: [],
               dmId: null,

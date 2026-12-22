@@ -47,7 +47,7 @@ export function ServerNotificationLevels() {
     return [{ target, setting, level }];
   });
   return (
-    <SettingsGroup title={t("servers.title")} scope="account">
+    <SettingsGroup section="servers" title={t("servers.title")} scope="account">
       {rows.length === 0 ? (
         <p className="settings-hint">{t("servers.none")}</p>
       ) : (

@@ -322,7 +322,7 @@ export function dismissRequest(
 export function useServerActions() {
   const me = useSession((state) => state.user?.id);
   const refresh = useOperatorRefresh();
-  const message = useMessagePerson();
+  const { message } = useMessagePerson();
   const [request, setRequest] = useState<ReasonRequest | null>(null);
   const [transferring, setTransferring] = useState<TransferTarget | null>(null);
   /** With the owner (the Server page), the owner can be written to and the

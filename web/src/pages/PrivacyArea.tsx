@@ -18,6 +18,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { forgetDomain, useTrustedDomains } from "../messages/externalLinks.tsx";
+import { useSettingsSection } from "./settingsSection.ts";
 
 export function PrivacyArea() {
   return (
@@ -34,7 +35,11 @@ function RequestPrivacy() {
   const change = useChangeRequestPrivacy();
   const selectId = useId();
   return (
-    <SettingsGroup title={t("privacy.requests.title")} scope="account">
+    <SettingsGroup
+      section="requests"
+      title={t("privacy.requests.title")}
+      scope="account"
+    >
       <Switch
         className="settings-row"
         label={t("privacy.requests.messages")}
@@ -91,13 +96,13 @@ function RequestPrivacy() {
 function TrustedDomains() {
   const t = useT(settings);
   const domains = useTrustedDomains((state) => state.domains);
-  const headingId = useId();
+  const heading = useSettingsSection<HTMLHeadingElement>("trusted-domains");
   return (
     <section
       className="settings-group settings-action-section"
-      aria-labelledby={headingId}
+      aria-labelledby={heading.id}
     >
-      <h3 id={headingId} className="settings-group-legend settings-group-title">
+      <h3 {...heading} className="settings-group-legend settings-group-title">
         <span>{t("privacy.trusted.title")}</span>
         <ScopeTag scope="device" />
       </h3>

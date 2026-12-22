@@ -20,7 +20,11 @@ export function ReactionNoticeSetting() {
   const change = useChangeNotificationPrivacy();
   const status = useInlineStatus();
   return (
-    <SettingsGroup title={t("reactions.title")} scope="account">
+    <SettingsGroup
+      section="reactions"
+      title={t("reactions.title")}
+      scope="account"
+    >
       <div className="settings-choice-cards">
         {CHOICES.map((choice) => (
           // Not disabled while a choice saves: a disabled radio would drop

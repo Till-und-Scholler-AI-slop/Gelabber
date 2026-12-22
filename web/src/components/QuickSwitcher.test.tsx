@@ -126,9 +126,7 @@ describe("quick switcher", () => {
     expect(html).toContain(
       "<dt><kbd>⌘</kbd><kbd>K</kbd></dt><dd>Server, Kanal oder Unterhaltung öffnen</dd>",
     );
-    expect(html).toContain(
-      "<dt><kbd>⌥</kbd><kbd>⇧</kbd><kbd>↑ / ↓</kbd></dt>",
-    );
+    expect(html).toContain("<dt><kbd>⌥</kbd><kbd>⇧</kbd><kbd>↑ / ↓</kbd></dt>");
     expect(html).toContain(
       "<dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>M</kbd></dt><dd>Stummschaltung ein oder aus</dd>",
     );

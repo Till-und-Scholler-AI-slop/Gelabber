@@ -233,7 +233,7 @@ export function turnOffTwoFactor(account: AccountTarget, refresh: () => void) {
 export function useAccountActions() {
   const me = useSession((state) => state.user?.id);
   const refresh = useOperatorRefresh();
-  const message = useMessagePerson();
+  const { message } = useMessagePerson();
   const mail = useOperatorOverview().data?.mail === true;
   const [request, setRequest] = useState<ReasonRequest | null>(null);
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
