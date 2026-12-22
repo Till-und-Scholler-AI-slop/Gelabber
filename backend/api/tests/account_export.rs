@@ -1019,6 +1019,16 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         json!({ "name": "Moderation", "color": "blue", "permissions": ["manage_messages"] }),
     )
     .await;
+    create(
+        "roles",
+        json!({
+            "name": "Spiele",
+            "color": "green",
+            "self_assignable": true,
+            "description": "Für Spieleabende",
+        }),
+    )
+    .await;
     let category = create("categories", json!({ "name": "Intern" })).await;
     let channel = create(
         "channels",
@@ -1090,6 +1100,9 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         server["roles"][0]["permissions"],
         json!(["manage_messages"])
     );
+    assert_eq!(server["roles"][0]["self_assignable"], false);
+    assert_eq!(server["roles"][1]["self_assignable"], true);
+    assert_eq!(server["roles"][1]["description"], "Für Spieleabende");
     assert!(
         server["categories"]
             .as_array()

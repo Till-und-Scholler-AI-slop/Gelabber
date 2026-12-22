@@ -76,6 +76,7 @@ mod roles;
 mod safety_raid;
 mod scheduled;
 mod search;
+mod self_assignable_roles;
 mod server_audit;
 mod server_emoji;
 mod server_icons;

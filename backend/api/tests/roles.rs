@@ -89,7 +89,7 @@ async fn assign(pool: &PgPool, server: Uuid, user: Uuid, role: Uuid) {
     .unwrap();
 }
 
-async fn limit(pool: &PgPool, server: Uuid, channel: Uuid, roles: &[Uuid]) {
+pub async fn limit(pool: &PgPool, server: Uuid, channel: Uuid, roles: &[Uuid]) {
     sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
         .bind(channel)
         .execute(pool)
@@ -378,7 +378,7 @@ async fn leaving_drops_the_role_assignments(pool: PgPool) {
     assert_eq!(left, 0);
 }
 
-async fn create_role(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn create_role(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(
             Method::POST,
@@ -930,7 +930,7 @@ async fn holders_are_the_owner_and_members_granted_the_flag(pool: PgPool) {
 }
 
 /// The next `{"k": "a"}` server event, answering heartbeats on the way.
-async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
+pub async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
     let frame = until(ws, |f| f["op"] == "e" && f["d"]["k"] == "a").await;
     assert_eq!(frame["t"], "e", "{frame}");
     assert_eq!(frame["s"], server.to_string(), "{frame}");
@@ -1050,7 +1050,7 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
 // The role hierarchy (GEL-317).
 
 /// Joins `client` to the server through a fresh invite of the owner's.
-async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
+pub async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
     let invite = owner
         .send(
             Method::POST,
@@ -1088,7 +1088,7 @@ pub fn refused(res: &common::Response, code: &str) {
     assert_eq!(res.body["error"], code, "{}", res.body);
 }
 
-async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
+pub async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
     let detail = client
         .send(Method::GET, &format!("/api/servers/{server}"), None)
         .await;
@@ -1442,7 +1442,7 @@ async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-async fn reorder(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+pub async fn reorder(client: &mut Client, server: Uuid, body: Value) -> common::Response {
     client
         .send(
             Method::PUT,
@@ -1665,7 +1665,7 @@ async fn a_role_gains_and_loses_several_members_at_once(pool: PgPool) {
 }
 
 /// Ada owns a server; Bob joined it and follows it on a socket.
-async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
+pub async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
@@ -1696,7 +1696,7 @@ async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
 
 /// Publishes a marker on the server topic and returns the frames that
 /// reached `ws` before it. Events go out in the order they were published.
-async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<Value> {
+pub async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<Value> {
     publish_server(
         state,
         server,
@@ -2065,7 +2065,7 @@ async fn a_role_takes_any_of_twelve_colours_or_none(pool: PgPool) {
     }
 }
 
-async fn patch_role(client: &mut Client, role: &str, body: Value) -> common::Response {
+pub async fn patch_role(client: &mut Client, role: &str, body: Value) -> common::Response {
     client
         .send(Method::PATCH, &format!("/api/roles/{role}"), Some(body))
         .await
@@ -2284,7 +2284,7 @@ async fn gradient_and_icon_changes_reach_the_audit_log(pool: PgPool) {
     );
 }
 
-async fn duplicate(client: &mut Client, role: &str, name: &str) -> common::Response {
+pub async fn duplicate(client: &mut Client, role: &str, name: &str) -> common::Response {
     client
         .send(
             Method::POST,

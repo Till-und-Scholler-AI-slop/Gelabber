@@ -18,9 +18,17 @@
 //! naming `color2`, as a v0.28 client sends, drops a second colour that no
 //! longer goes with the new one instead of failing.
 //!
-//! A copy of a role (GEL-323) takes its colours, icon, flags, `hoist`,
-//! `mentionable` and channel access, not its members, and ranks directly
-//! below it.
+//! A copy of a role (GEL-323) takes its colours, icon, description, flags,
+//! `hoist`, `mentionable`, `self_assignable` and channel access, not its
+//! members, and ranks directly below it.
+//!
+//! A `self_assignable` role (GEL-163) is one members take and drop
+//! themselves, in the server menu or in the step after joining
+//! ([`Membership::role_choice`]). It opens channels and can be mentioned,
+//! but gives no power: it carries no flag (`422`, and a check in the
+//! database), and the SQL function `server_member_top_position` leaves it
+//! out of the rank, the waiting period and pruning. Picking one is not in
+//! the audit log; making a role one is.
 //!
 //! A member's roles are set whole, one member at a time; a role's members
 //! change in bulk (GEL-88), up to [`validate::MEMBERS_MAX`] added or removed per
@@ -34,7 +42,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::{patch, post, put};
+use axum::routing::{delete, patch, post, put};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
@@ -63,6 +71,14 @@ pub fn router() -> Router<AppState> {
             "/api/servers/{id}/members/{user_id}/roles",
             put(set_member_roles),
         )
+        .route(
+            "/api/servers/{id}/members/me/roles/{role_id}",
+            put(pick_role).delete(drop_role),
+        )
+        .route(
+            "/api/servers/{id}/members/me/role-choice",
+            delete(close_role_choice),
+        )
         .route("/api/roles/{id}/members", post(change_role_members))
         .route("/api/roles/{id}/duplicate", post(duplicate_role))
 }
@@ -70,8 +86,8 @@ pub fn router() -> Router<AppState> {
 /// The select list that builds a [`Role`] from `server_roles`.
 macro_rules! role_columns {
     () => {
-        "id, server_id, name, color, color2, icon, permissions, position, hoist, mentionable, \
-         created_at"
+        "id, server_id, name, color, color2, icon, description, permissions, position, hoist, \
+         mentionable, self_assignable, created_at"
     };
 }
 
@@ -88,6 +104,8 @@ pub struct Role {
     pub color2: Option<String>,
     /// One standard emoji, canonical (GEL-82).
     pub icon: Option<String>,
+    /// What the role is for, one line (GEL-163).
+    pub description: Option<String>,
     #[sqlx(try_from = "i32")]
     pub permissions: Permissions,
     pub position: i32,
@@ -97,6 +115,9 @@ pub struct Role {
     /// Anyone may mention the role (GEL-107); otherwise only who holds
     /// `mention_everyone`.
     pub mentionable: bool,
+    /// Members take and drop the role themselves (GEL-163); never with a
+    /// flag.
+    pub self_assignable: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -109,9 +130,12 @@ pub struct CreateRoleBody {
     pub color2: Option<String>,
     /// Missing or `""`: no icon.
     pub icon: Option<String>,
+    /// Missing or `""`: no description.
+    pub description: Option<String>,
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
     pub mentionable: Option<bool>,
+    pub self_assignable: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -122,10 +146,13 @@ pub struct UpdateRoleBody {
     pub color2: Option<String>,
     /// Missing keeps the icon, `""` removes it.
     pub icon: Option<String>,
+    /// Missing keeps the description, `""` removes it.
+    pub description: Option<String>,
     /// Full replacement of the role's flag set, as names.
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
     pub mentionable: Option<bool>,
+    pub self_assignable: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -250,28 +277,37 @@ async fn create_role(
         .icon
         .as_deref()
         .map_or(Some(None), |raw| validate::role_icon(raw, &mut errors));
+    let description = body.description.as_deref().map_or(Some(None), |raw| {
+        validate::role_description(raw, &mut errors)
+    });
+    let self_assignable = body.self_assignable.unwrap_or(false);
     let permissions = match &body.permissions {
         None => Some(Permissions::NONE),
         Some(names) => validate::permissions(names, "permissions", &mut errors),
     };
+    if self_assignable && permissions.is_some_and(|flags| flags != Permissions::NONE) {
+        errors.insert("self_assignable", "permissions");
+    }
     if let Some(name) = &name {
         check_name_free(&mut tx, server_id, name, None, &mut errors).await?;
     }
     check_room(&mut tx, server_id, &mut errors).await?;
     validate::finish(errors)?;
-    let (name, color, color2, icon, permissions) = (
+    let (name, color, color2, icon, description, permissions) = (
         name.expect("validated"),
         color.expect("validated"),
         color2.expect("validated"),
         icon.expect("validated"),
+        description.expect("validated"),
         permissions.expect("validated"),
     );
     member.require_may_change(Permissions::NONE, permissions)?;
 
     let role = sqlx::query_as::<_, Role>(concat!(
         "INSERT INTO server_roles \
-             (server_id, name, color, color2, icon, permissions, hoist, mentionable, position) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, \
+             (server_id, name, color, color2, icon, permissions, hoist, mentionable, \
+              description, self_assignable, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
                  (SELECT COALESCE(max(position) + 1, 0) FROM server_roles WHERE server_id = $1)) \
          RETURNING ",
         role_columns!()
@@ -284,6 +320,8 @@ async fn create_role(
     .bind(permissions.bits())
     .bind(body.hoist.unwrap_or(false))
     .bind(body.mentionable.unwrap_or(false))
+    .bind(description)
+    .bind(self_assignable)
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
@@ -346,9 +384,23 @@ async fn update_role(
     let icon = body
         .icon
         .and_then(|raw| validate::role_icon(&raw, &mut errors));
+    let description = body
+        .description
+        .and_then(|raw| validate::role_description(&raw, &mut errors));
     let permissions = body
         .permissions
         .and_then(|names| validate::permissions(&names, "permissions", &mut errors));
+    // Neither half slips past the other: the option on a role with flags,
+    // or a flag on a role that has the option.
+    if body.self_assignable.unwrap_or(current.self_assignable)
+        && permissions.unwrap_or(current.permissions) != Permissions::NONE
+    {
+        if body.self_assignable == Some(true) {
+            errors.insert("self_assignable", "permissions");
+        } else {
+            errors.insert("permissions", "self_assignable");
+        }
+    }
     if let Some(name) = &name {
         check_name_free(&mut tx, server_id, name, Some(role_id), &mut errors).await?;
     }
@@ -371,20 +423,26 @@ async fn update_role(
     if let Some(flags) = permissions {
         member.require_may_change(current.permissions, flags)?;
     }
-    let (hoist, mentionable) = (body.hoist, body.mentionable);
+    let (hoist, mentionable, self_assignable) =
+        (body.hoist, body.mentionable, body.self_assignable);
     if name.is_none()
         && color.is_none()
         && color2.is_none()
         && icon.is_none()
+        && description.is_none()
         && permissions.is_none()
         && hoist.is_none()
         && mentionable.is_none()
+        && self_assignable.is_none()
     {
         return Ok(Json(current));
     }
 
     let flags_changed = permissions.is_some_and(|flags| flags != current.permissions);
-    let before = if flags_changed {
+    // The option decides whether the role ends its holders' waiting period.
+    let access_changed =
+        flags_changed || self_assignable.is_some_and(|now| now != current.self_assignable);
+    let before = if access_changed {
         Some(access::snapshot(&mut tx, server_id).await?)
     } else {
         None
@@ -398,6 +456,8 @@ async fn update_role(
              mentionable = COALESCE($6, mentionable), \
              color2 = CASE WHEN $7 THEN $8 ELSE color2 END, \
              icon = CASE WHEN $9 THEN $10 ELSE icon END, \
+             description = CASE WHEN $11 THEN $12 ELSE description END, \
+             self_assignable = COALESCE($13, self_assignable), \
              updated_at = now() \
          WHERE id = $1 \
          RETURNING ",
@@ -413,6 +473,9 @@ async fn update_role(
     .bind(color2.flatten())
     .bind(icon.is_some())
     .bind(icon.flatten())
+    .bind(description.is_some())
+    .bind(description.flatten())
+    .bind(self_assignable)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(before) = &before {
@@ -433,9 +496,19 @@ async fn update_role(
             current.icon.as_deref().unwrap_or_default(),
             role.icon.as_deref().unwrap_or_default(),
         )
+        .field(
+            "description",
+            current.description.as_deref().unwrap_or_default(),
+            role.description.as_deref().unwrap_or_default(),
+        )
         .field("permissions", current.permissions, role.permissions)
         .field("hoist", current.hoist, role.hoist)
-        .field("mentionable", current.mentionable, role.mentionable);
+        .field("mentionable", current.mentionable, role.mentionable)
+        .field(
+            "self_assignable",
+            current.self_assignable,
+            role.self_assignable,
+        );
     audit::record(
         &mut tx,
         server_id,
@@ -448,6 +521,8 @@ async fn update_role(
     tx.commit().await?;
     if flags_changed {
         info!(server_id = %server_id, role_id = %role_id, permissions = %role.permissions, "role permissions changed");
+    }
+    if access_changed {
         access::announce(&state, server_id).await;
     } else {
         access::publish_changed(&state, server_id).await;
@@ -491,8 +566,9 @@ async fn duplicate_role(
     .await?;
     let role = sqlx::query_as::<_, Role>(concat!(
         "INSERT INTO server_roles \
-             (server_id, name, color, color2, icon, permissions, hoist, mentionable, position) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             (server_id, name, color, color2, icon, permissions, hoist, mentionable, \
+              description, self_assignable, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
          RETURNING ",
         role_columns!()
     ))
@@ -504,6 +580,8 @@ async fn duplicate_role(
     .bind(source.permissions.bits())
     .bind(source.hoist)
     .bind(source.mentionable)
+    .bind(&source.description)
+    .bind(source.self_assignable)
     .bind(source.position + 1)
     .fetch_one(&mut *tx)
     .await?;
@@ -667,6 +745,106 @@ async fn set_member_roles(
     }))
 }
 
+/// The caller takes a role members may pick.
+async fn pick_role(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Ids(server_id, role_id): Ids,
+) -> Result<Json<MemberRoles>, ApiError> {
+    hold_role(&state, server_id, user.id, role_id, true).await
+}
+
+/// The caller drops a role members may pick, whoever gave it.
+async fn drop_role(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Ids(server_id, role_id): Ids,
+) -> Result<Json<MemberRoles>, ApiError> {
+    hold_role(&state, server_id, user.id, role_id, false).await
+}
+
+/// Makes the caller hold the self-assignable role, or not. A new member may
+/// during their waiting period, nobody during a timeout. A call that changes
+/// nothing publishes nothing. Not in the audit log.
+async fn hold_role(
+    state: &AppState,
+    server_id: Uuid,
+    user_id: Uuid,
+    role_id: Uuid,
+    hold: bool,
+) -> Result<Json<MemberRoles>, ApiError> {
+    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
+    let member = membership::load(&mut *tx, server_id, user_id).await?;
+    let role = locked_role(&mut tx, role_id).await?;
+    if role.server_id != server_id {
+        return Err(ApiError::NotFound);
+    }
+    if member.role() == MemberRole::Owner {
+        return Err(ApiError::Forbidden(
+            "The owner always has every permission.",
+        ));
+    }
+    if !role.self_assignable {
+        return Err(ApiError::Forbidden("Members cannot pick this role."));
+    }
+    if let Some(until) = member.timeout_until {
+        return Err(ApiError::TimedOut { until });
+    }
+    if member.role_ids.contains(&role_id) == hold {
+        return Ok(Json(MemberRoles {
+            user_id,
+            role_ids: member.role_ids,
+        }));
+    }
+
+    if hold {
+        // Takes no access away, so no snapshot.
+        sqlx::query(
+            "INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)",
+        )
+        .bind(server_id)
+        .bind(user_id)
+        .bind(role_id)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        let before = access::snapshot(&mut tx, server_id).await?;
+        sqlx::query("DELETE FROM server_member_roles WHERE role_id = $1 AND user_id = $2")
+            .bind(role_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        let after = access::snapshot(&mut tx, server_id).await?;
+        access::after_change(state, server_id, &before, &after).await?;
+    }
+    let role_ids = membership::load(&mut *tx, server_id, user_id)
+        .await?
+        .role_ids;
+    tx.commit().await?;
+    info!(%server_id, %user_id, %role_id, hold, "member picked a role");
+    access::announce(state, server_id).await;
+    Ok(Json(MemberRoles { user_id, role_ids }))
+}
+
+/// The caller is done with the step after joining, with or without a role:
+/// it does not come again in this membership.
+async fn close_role_choice(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+) -> Result<StatusCode, ApiError> {
+    membership::load(&state.db, server_id, user.id).await?;
+    sqlx::query(
+        "UPDATE server_members SET role_choice = false \
+         WHERE server_id = $1 AND user_id = $2 AND role_choice",
+    )
+    .bind(server_id)
+    .bind(user.id)
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Gives one role to several members and takes it from others in one write.
 /// Adding a holder or removing a non-holder changes nothing, and a call that
 /// changes nothing skips the rank and flag checks and publishes nothing.
@@ -814,13 +992,12 @@ async fn reorder_roles(
         .ok_or_else(|| ApiError::Validation(FieldErrors::from([("role_ids", "invalid")])))?;
     let current_ids: Vec<Uuid> = current.iter().map(|role| role.id).collect();
     if member.role() != MemberRole::Owner {
-        // The roles the caller does not outrank: down to their top role, or
-        // all of them without one.
-        let fixed = member
-            .role_ids
-            .first()
-            .and_then(|top| current_ids.iter().position(|id| id == top))
-            .map_or(current_ids.len(), |top| top + 1);
+        // The roles the caller does not outrank: down to the one that gives
+        // them their rank, or all of them without one.
+        let fixed = current
+            .iter()
+            .position(|role| member.rank().outranks_role(role.position))
+            .unwrap_or(current.len());
         if order[..fixed] != current_ids[..fixed] {
             return Err(ApiError::RoleHierarchy);
         }
