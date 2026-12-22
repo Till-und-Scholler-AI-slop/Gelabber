@@ -9,9 +9,9 @@ import {
   trackRevoke,
 } from "./inviteSession.ts";
 
-const WEEK: InviteTerms = { expiry: "7d", uses: "unlimited" };
-const HOUR: InviteTerms = { expiry: "1h", uses: "unlimited" };
-const DAY: InviteTerms = { expiry: "24h", uses: "unlimited" };
+const WEEK: InviteTerms = { expiry: "7d", uses: "unlimited", roles: [] };
+const HOUR: InviteTerms = { ...WEEK, expiry: "1h" };
+const DAY: InviteTerms = { ...WEEK, expiry: "24h" };
 
 /** One of the caller's links from before, made for a week. */
 const week = {

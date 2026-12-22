@@ -201,7 +201,11 @@ const ACTIONS: Record<string, Action> = {
     renamed: "audit.renamed.channel",
   },
   "channel.delete": { sentence: "audit.action.channel.delete" },
-  "invite.create": { sentence: "audit.action.invite.create" },
+  "invite.create": {
+    sentence: "audit.action.invite.create",
+    // The roles the link gives (GEL-127).
+    fields: { roles: { label: "audit.field.inviteRoles", show: "set" } },
+  },
   "invite.revoke": { sentence: "audit.action.invite.revoke" },
   "server.update": {
     sentence: "audit.action.server.update",

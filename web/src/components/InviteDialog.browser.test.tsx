@@ -5,7 +5,7 @@ import { cleanup, render } from "vitest-browser-react";
 
 import { ApiError } from "../api/client.ts";
 import type { Friend } from "../friends/types.ts";
-import type { Invite, ServerDetail } from "../servers/types.ts";
+import type { Invite, Permission, ServerDetail } from "../servers/types.ts";
 
 const DAY = 24 * 3_600_000;
 
@@ -15,6 +15,11 @@ const fixture = vi.hoisted(() => ({
   revoke: vi.fn(),
   friends: [] as Friend[],
   members: [] as string[],
+  permissions: [] as Permission[],
+  safety: {
+    wait_minutes: null as number | null,
+    min_account_age_days: null as number | null,
+  },
   openDm: vi.fn(),
   createMessage: vi.fn(),
 }));
@@ -42,8 +47,16 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
   getServer: () =>
     Promise.resolve({
       id: "s1",
-      members: fixture.members.map((user_id) => ({ user_id })),
-    } as ServerDetail),
+      owner_id: "u0",
+      member_permissions: fixture.permissions,
+      roles: ROLES,
+      members: fixture.members.map((user_id) => ({
+        user_id,
+        role: "member",
+        role_ids: user_id === "u1" ? ["r-mod"] : [],
+      })),
+    } as unknown as ServerDetail),
+  getSafety: () => Promise.resolve(fixture.safety),
   inviteUrl: (code: string) => `https://gelabber.test/invite/${code}`,
 }));
 vi.mock("../servers/queries.ts", async (importOriginal) => ({
@@ -58,6 +71,22 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 
 import { InviteDialog } from "./InviteDialog.tsx";
+
+const { ROLES } = vi.hoisted(() => ({
+  ROLES: [
+    ["r-admin", "Admins", ["administrator"]],
+    ["r-mod", "Moderation", []],
+    ["r-reg", "Stammgäste", []],
+    ["r-bots", "Automaten", ["administrator"]],
+    ["r-guest", "Gäste", []],
+  ].map(([id, name, permissions], position) => ({
+    id,
+    name,
+    permissions,
+    position,
+    color: null,
+  })),
+}));
 
 const link = (code: string, made: number, uses: number): Invite => ({
   code,
@@ -89,6 +118,8 @@ const friend = (id: string, name: string, more: Partial<Friend> = {}) => ({
 beforeEach(() => {
   fixture.friends = [];
   fixture.members = ["u1"];
+  fixture.permissions = [];
+  fixture.safety = { wait_minutes: null, min_account_age_days: null };
   fixture.revoke.mockResolvedValue(undefined);
   fixture.openDm.mockImplementation((id: string) =>
     Promise.resolve({ id: `dm-${id}`, kind: "dm", peer: { id } }),
@@ -161,6 +192,86 @@ describe("invite dialog", () => {
       expires_in_hours: 168,
     });
     expect(fixture.revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("roles on an invite link (GEL-127)", () => {
+  const roles = () => page.getByRole("group", { name: "Rollen vergeben" });
+  const role = (name: string) => roles().getByRole("checkbox", { name });
+  const options = () =>
+    userEvent.click(page.getByText("Link-Optionen ändern", { exact: true }));
+
+  it("offers only roles below the own highest, and none that administers", async () => {
+    fixture.permissions = ["manage_server"];
+    await openDialog();
+    await options();
+    await expect.element(role("Stammgäste")).toBeInTheDocument();
+    await expect.element(role("Gäste")).toBeInTheDocument();
+    expect(roles().getByRole("checkbox").elements()).toHaveLength(2);
+  });
+
+  it("offers no roles to someone who may not manage them", async () => {
+    const { field } = await openDialog();
+    await vi.waitFor(() => expect(field().value).toMatch(/abcdefghjkmn$/));
+    await options();
+    await expect
+      .element(page.getByRole("radiogroup", { name: "Läuft ab nach" }))
+      .toBeInTheDocument();
+    expect(roles().query()).toBe(null);
+  });
+
+  it("makes a link that gives the role and warns about it", async () => {
+    fixture.permissions = ["manage_server"];
+    const { screen, field } = await openDialog();
+    await options();
+    const warning = screen.getByText(
+      "Wer diesen Link hat, bekommt diese Rollen.",
+    );
+    await expect.element(role("Stammgäste")).toBeInTheDocument();
+    expect(warning.query()).toBe(null);
+    fixture.create.mockImplementation(() =>
+      Promise.resolve({
+        ...link("rollenlinkab", Date.now(), 0),
+        role_ids: ["r-reg"],
+      }),
+    );
+    await userEvent.click(role("Stammgäste"));
+    await vi.waitFor(() => expect(field().value).toMatch(/rollenlinkab$/));
+    expect(fixture.create).toHaveBeenCalledExactlyOnceWith({
+      expires_in_hours: 168,
+      role_ids: ["r-reg"],
+    });
+    await expect.element(warning).toBeInTheDocument();
+    expect(screen.getByText("keine Wartezeit", { exact: false }).query()).toBe(
+      null,
+    );
+  });
+
+  it("says that role holders do not wait when the server has a waiting period", async () => {
+    fixture.permissions = ["manage_server"];
+    fixture.safety.wait_minutes = 10;
+    await openDialog();
+    await options();
+    await userEvent.click(role("Gäste"));
+    await expect
+      .element(
+        page.getByText("Mitglieder mit einer Rolle haben keine Wartezeit."),
+      )
+      .toBeInTheDocument();
+  });
+
+  it("opens with a link without roles and finds the role link when asked", async () => {
+    fixture.permissions = ["manage_server"];
+    fixture.own = [
+      { ...link("rollenlinkab", Date.now(), 0), role_ids: ["r-reg"] },
+      { ...link("abcdefghjkmn", Date.now() - DAY, 3), role_ids: [] },
+    ];
+    const { field } = await openDialog();
+    await vi.waitFor(() => expect(field().value).toMatch(/abcdefghjkmn$/));
+    await options();
+    await userEvent.click(role("Stammgäste"));
+    await vi.waitFor(() => expect(field().value).toMatch(/rollenlinkab$/));
+    expect(fixture.create).not.toHaveBeenCalled();
   });
 });
 

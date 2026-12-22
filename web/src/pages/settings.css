@@ -740,6 +740,10 @@
   gap: 2px;
   min-width: 12rem;
 }
+.server-settings-row__main > .role-chips {
+  justify-content: flex-start;
+  margin-top: 4px;
+}
 .server-settings-row__name {
   flex: 1;
   min-width: 6rem;

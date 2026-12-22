@@ -1,18 +1,32 @@
-// The two choices behind "Ablauf & Limit ändern": how long an invite link
-// works and how often. The default is a link that keeps working for a week.
+// The choices behind "Link-Optionen ändern": how long an invite link works,
+// how often, and which roles it gives (GEL-127). The default is a link that
+// keeps working for a week and gives none.
 
 import { translate } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import { sameIds } from "./roles.ts";
 import type { CreateInviteInput, Invite } from "./types.ts";
 
 export type InviteExpiry = "1h" | "24h" | "7d" | "never";
 export type InviteUses = "1" | "5" | "25" | "unlimited";
-export type InviteTerms = { expiry: InviteExpiry; uses: InviteUses };
+export type InviteTerms = {
+  expiry: InviteExpiry;
+  uses: InviteUses;
+  /** Ids of the custom roles, in any order. */
+  roles: readonly string[];
+};
 
 export const DEFAULT_INVITE_TERMS: InviteTerms = {
   expiry: "7d",
   uses: "unlimited",
+  roles: [],
 };
+
+export function sameTerms(a: InviteTerms, b: InviteTerms): boolean {
+  return (
+    a.expiry === b.expiry && a.uses === b.uses && sameIds(a.roles, b.roles)
+  );
+}
 
 const EXPIRY_KEY = {
   "1h": "terms.expiry.hour",
@@ -52,11 +66,11 @@ const USES: readonly InviteUses[] = ["1", "5", "25", "unlimited"];
 
 const HOUR_MS = 3_600_000;
 
-/** The chips a link was made with; null when no chip matches. The lifetime
+/** The choices a link was made with; null when no chip matches. The lifetime
  * is rounded to whole hours: the API sets `expires_at` from its own clock
  * and `created_at` from the database's. */
 export function termsOf(
-  invite: Pick<Invite, "created_at" | "expires_at" | "max_uses">,
+  invite: Pick<Invite, "created_at" | "expires_at" | "max_uses" | "role_ids">,
 ): InviteTerms | null {
   const hours =
     invite.expires_at === null
@@ -70,17 +84,20 @@ export function termsOf(
     (value) =>
       (value === "unlimited" ? null : Number(value)) === invite.max_uses,
   );
-  return expiry === undefined || uses === undefined ? null : { expiry, uses };
+  return expiry === undefined || uses === undefined
+    ? null
+    : { expiry, uses, roles: invite.role_ids ?? [] };
 }
 
-/** The first of `own` (newest first) made with `terms`. */
+/** The first of `own` (newest first) made with `terms`: a link with roles
+ * is never one for no or other roles. */
 export function ownLink(
   own: readonly Invite[],
   terms: InviteTerms,
 ): Invite | undefined {
   return own.find((invite) => {
     const made = termsOf(invite);
-    return made?.expiry === terms.expiry && made.uses === terms.uses;
+    return made !== null && sameTerms(made, terms);
   });
 }
 
@@ -90,10 +107,18 @@ export function inviteInput(terms: InviteTerms): CreateInviteInput {
   return {
     ...(hours === null ? {} : { expires_in_hours: hours }),
     ...(terms.uses === "unlimited" ? {} : { max_uses: Number(terms.uses) }),
+    ...(terms.roles.length === 0 ? {} : { role_ids: [...terms.roles] }),
   };
 }
 
-/** "gültig 7 Tage · unbegrenzt nutzbar" */
+/** "vergibt 2 Rollen"; `null` for none. */
+export function rolesNote(terms: InviteTerms): string | null {
+  return terms.roles.length === 0
+    ? null
+    : translate(servers, "terms.roles", { count: terms.roles.length });
+}
+
+/** "gültig 7 Tage · unbegrenzt nutzbar · vergibt 2 Rollen" */
 export function termsSummary(terms: InviteTerms): string {
   const expiry =
     terms.expiry === "never"
@@ -105,5 +130,5 @@ export function termsSummary(terms: InviteTerms): string {
     terms.uses === "unlimited"
       ? translate(servers, "terms.usesUnlimited")
       : translate(servers, "terms.usesLimited", { count: Number(terms.uses) });
-  return `${expiry} · ${uses}`;
+  return [expiry, uses, rolesNote(terms)].filter(Boolean).join(" · ");
 }
