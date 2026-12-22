@@ -120,6 +120,25 @@ it("opens the profile of who asked, with how old the account is", async () => {
   await expect.element(profile.getByText("04.03.2026")).toBeVisible();
 });
 
+it("says through whose invite someone asks (GEL-153)", async () => {
+  const code = "k7xm2pqrstuv";
+  answers["GET /api/servers/s1/join-requests"] = [
+    { ...kai, invite: { code, by: { id: "mira", name: "Mira" } } },
+    { ...lena, invite: { code, by: null } },
+    { ...request("tom", "Tom"), invite: null },
+  ];
+  await show();
+  const rows = page.getByRole("listitem");
+  // On a line of its own, which the row's buttons do not cut short.
+  await expect
+    .element(rows.nth(0).getByText("über Einladung von Mira", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(rows.nth(1).getByText("über eine Einladung", { exact: true }))
+    .toBeVisible();
+  await expect.element(rows.nth(2)).not.toMatchTextContent("Einladung");
+});
+
 it("asks back in a direct message", async () => {
   answers["POST /api/dms"] = {
     id: "dm-1",

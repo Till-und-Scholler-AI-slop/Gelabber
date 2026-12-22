@@ -131,6 +131,8 @@ crate::strings! {
     invite_fresh = "Neuer Link" | "New link";
     invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
         | "The new link couldn’t be created. The previous one still works.";
+    invite_leads_to_request = "Wer diesen Link öffnet, fragt den Beitritt erst an."
+        | "Anyone who opens this link requests to join first.";
     invite_terms_editor = "Link-Optionen ändern" | "Change link options";
     invite_expires_after = "Läuft ab nach" | "Expires after";
     invite_uses_label = "Wie oft nutzbar" | "How many uses";

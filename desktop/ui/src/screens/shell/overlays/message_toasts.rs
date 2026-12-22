@@ -486,7 +486,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 }
             }
             Notice::Joined { text, .. } => {
-                crate::screens::discover::request_answered(ctx);
+                crate::screens::discover::requests_changed(ctx);
                 app.toasts.notify(text)
             }
         }
@@ -550,7 +550,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     if !declines.is_empty() {
-        crate::screens::discover::request_answered(ctx);
+        crate::screens::discover::requests_changed(ctx);
     }
     for decline in declines {
         if !quiet && device.toasts && *app.nav.route() != Route::OwnRequests {

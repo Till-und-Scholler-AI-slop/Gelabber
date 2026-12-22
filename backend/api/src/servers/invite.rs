@@ -21,6 +21,14 @@
 //! member takes ([`roles::require_may_give`]), and never works for a role
 //! with `administrator`. Every join asks again what the link's creator may
 //! give ([`give_roles`]).
+//!
+//! While the server asks for approval of new members
+//! (`servers.join_approval`, GEL-153), a link makes nobody a member unless
+//! its creator may let people in, now and not when they made it: the owner or
+//! a member holding `moderate_members` ([`admits`]). Joining through any other
+//! answers `join_request_required`, and `POST /api/invites/{code}/request`
+//! files a request instead ([`own::file`]). The link counts as used, and gives
+//! its roles, when that request is accepted ([`redeem`]).
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -38,7 +46,8 @@ use uuid::Uuid;
 
 use crate::auth::oidc::routes::Peer;
 use crate::auth::session::CurrentUser;
-use crate::directory::requests;
+use crate::directory::own::{self, OwnState, RequestBody};
+use crate::directory::{RequestState, requests};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, INVITE_PICTURE_PER_MIN, INVITE_PREVIEW_PER_MIN};
@@ -46,6 +55,7 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use super::ServerView;
+use super::access;
 use super::audit::{self, Action, Changes, Entry};
 use super::image::{self, ServerImage};
 use super::joins::{self, JoinedVia};
@@ -71,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/invites/{code}/public/picture", get(public_picture))
         .route("/api/invites/{code}/public/banner", get(public_banner))
         .route("/api/invites/{code}/join", post(join))
+        .route("/api/invites/{code}/request", post(request))
 }
 
 /// Lower-case only and without 0/o, 1/l/i: links get read aloud, typed and
@@ -114,6 +125,10 @@ pub struct InviteView {
     /// The roles on the link, by position; also one that a join skips now
     /// ([`give_roles`]).
     pub role_ids: Vec<Uuid>,
+    /// It makes people members at once although the server asks for approval
+    /// ([`admits`]): its creator may let them in now.
+    #[sqlx(skip)]
+    pub admits_directly: bool,
 }
 
 impl Invite {
@@ -147,6 +162,20 @@ pub struct InvitePreview {
     pub expires_at: Option<DateTime<Utc>>,
     /// Already a member: the client can skip straight to the server.
     pub member: bool,
+    /// The link leads to a request to join instead of a membership
+    /// (GEL-153); `None` when joining works, and for a member.
+    pub approval: Option<Approval>,
+}
+
+/// What a request to join has to say, and the caller's own while it stands
+/// in the way of a new one.
+#[derive(Debug, Serialize)]
+pub struct Approval {
+    pub request_prompt: Option<String>,
+    pub message_required: bool,
+    pub request: Option<RequestState>,
+    /// While `request` is `declined`: when the caller may ask again.
+    pub retry_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -166,6 +195,9 @@ pub struct PublicInvitePreview {
     pub code: String,
     pub server: PublicInviteServer,
     pub expires_at: Option<DateTime<Utc>>,
+    /// The link leads to a request to join (GEL-153). What the server asks
+    /// shows only with a session.
+    pub needs_approval: bool,
 }
 
 /// Without the server's id, which the pictures' URLs of a session's preview
@@ -218,7 +250,7 @@ async fn usable_invites(
     // Same liveness rule as `Invite::is_usable`: a link nobody can redeem
     // any more (expired or used up) is not "active" and must not be copied
     // out of the settings page or offered again.
-    let invites = sqlx::query_as::<_, InviteView>(
+    let mut invites = sqlx::query_as::<_, InviteView>(
         "SELECT i.code, i.server_id, i.created_by, i.created_at, i.expires_at, i.max_uses, \
                 i.uses, u.name AS creator_name, u.avatar_url AS creator_avatar_url, \
                 ARRAY(SELECT ir.role_id FROM invite_roles ir \
@@ -236,6 +268,11 @@ async fn usable_invites(
     .bind(creator)
     .fetch_all(db)
     .await?;
+    // The rule of `admits`, for every creator at once.
+    let admitting = access::holders(db, server_id, Permission::ModerateMembers).await?;
+    for view in &mut invites {
+        view.admits_directly = admitting.contains(&view.invite.created_by);
+    }
     Ok(invites)
 }
 
@@ -311,6 +348,7 @@ async fn create_invite(
             creator_name: user.name,
             creator_avatar_url: user.avatar_url,
             role_ids,
+            admits_directly: member.can(Permission::ModerateMembers),
         };
         return Ok((StatusCode::CREATED, Json(view)).into_response());
     }
@@ -342,11 +380,7 @@ fn require_may_attach(creator: &Membership, roles: &[&Role]) -> Result<(), ApiEr
 /// others are skipped, and all of them once the creator left. Run it on the
 /// transaction that inserts the membership, under the exclusive server
 /// lock.
-pub(crate) async fn give_roles(
-    db: &mut PgConnection,
-    invite: &Invite,
-    user_id: Uuid,
-) -> Result<(), ApiError> {
+async fn give_roles(db: &mut PgConnection, invite: &Invite, user_id: Uuid) -> Result<(), ApiError> {
     let on_link: Vec<Uuid> =
         sqlx::query_scalar("SELECT role_id FROM invite_roles WHERE invite_code = $1")
             .bind(&invite.code)
@@ -376,6 +410,48 @@ pub(crate) async fn give_roles(
     .execute(&mut *db)
     .await?;
     Ok(())
+}
+
+/// Whether joining through `invite` makes someone a member at once: the
+/// server asks for no approval, or the link's creator may let people in now
+/// (GEL-153). Not once they left or lost the right.
+async fn admits(db: &mut PgConnection, invite: &Invite) -> Result<bool, ApiError> {
+    let approval: bool = sqlx::query_scalar("SELECT join_approval FROM servers WHERE id = $1")
+        .bind(invite.server_id)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if !approval {
+        return Ok(true);
+    }
+    match membership::load(&mut *db, invite.server_id, invite.created_by).await {
+        Ok(creator) => Ok(creator.can(Permission::ModerateMembers)),
+        Err(ApiError::NotFound) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// `user_id` just became a member through the link `code`: counts the use
+/// and gives the link's roles ([`give_roles`]). Neither for a link that was
+/// revoked while their request waited; one that ran out meanwhile still
+/// counts. On the transaction that inserts the membership, under the
+/// exclusive server lock.
+pub(crate) async fn redeem(
+    db: &mut PgConnection,
+    code: &str,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let invite: Option<Invite> = sqlx::query_as(
+        "UPDATE invites SET uses = uses + 1 WHERE code = $1 \
+         RETURNING code, server_id, created_by, created_at, expires_at, max_uses, uses",
+    )
+    .bind(code)
+    .fetch_optional(&mut *db)
+    .await?;
+    match invite {
+        Some(invite) => give_roles(db, &invite, user_id).await,
+        None => Ok(()),
+    }
 }
 
 async fn revoke_invite(
@@ -441,12 +517,49 @@ async fn preview_invite(
             .await?
             .allow_join()?;
     }
+    let approval = if member {
+        None
+    } else {
+        approval_for(&state.db, &invite, user.id).await?
+    };
     let server = server_summary(&state.db, invite.server_id).await?;
     Ok(Json(InvitePreview {
         code: invite.code,
         server,
         expires_at: invite.expires_at,
         member,
+        approval,
+    }))
+}
+
+/// What `user_id`, who is no member, meets at a link that leads to a request;
+/// `None` at one that lets them in.
+async fn approval_for(
+    db: &PgPool,
+    invite: &Invite,
+    user_id: Uuid,
+) -> Result<Option<Approval>, ApiError> {
+    let mut conn = db.acquire().await?;
+    if admits(&mut conn, invite).await? {
+        return Ok(None);
+    }
+    let (request_prompt, message_required) = sqlx::query_as(
+        "SELECT join_request_prompt, join_message_required FROM servers WHERE id = $1",
+    )
+    .bind(invite.server_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let (request, retry_at) = match own::state_in(&mut conn, invite.server_id, user_id).await? {
+        None => (None, None),
+        Some(OwnState::Pending) => (Some(RequestState::Pending), None),
+        Some(OwnState::Declined { retry_at }) => (Some(RequestState::Declined), Some(retry_at)),
+    };
+    Ok(Some(Approval {
+        request_prompt,
+        message_required,
+        request,
+        retry_at,
     }))
 }
 
@@ -465,6 +578,7 @@ async fn public_preview(
         peer,
     )?;
     let (invite, server) = open_invite(&state.db, &code).await?;
+    let needs_approval = !admits(&mut *state.db.acquire().await?, &invite).await?;
     Ok(Json(PublicInvitePreview {
         server: PublicInviteServer {
             name: server.name,
@@ -479,6 +593,7 @@ async fn public_preview(
         },
         code: invite.code,
         expires_at: invite.expires_at,
+        needs_approval,
     }))
 }
 
@@ -540,7 +655,9 @@ async fn open_invite(db: &PgPool, code: &str) -> Result<(Invite, InviteServer), 
 }
 
 /// Adds the caller to the server. Idempotent: an existing member gets the
-/// server back without consuming a use. Nobody joins a blocked server.
+/// server back without consuming a use. Nobody joins a blocked server, and a
+/// link that leads to a request ([`admits`]) answers `409
+/// join_request_required`, which a v0.29 client can read.
 async fn join(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -577,18 +694,17 @@ async fn join(
         }
         let safety = Safety::load(&mut *tx, invite.server_id).await?;
         safety.allow_join()?;
+        if !admits(&mut tx, &invite).await? {
+            return Err(ApiError::JoinRequestRequired);
+        }
         safety.allow_name(&user.name)?;
         let via = JoinedVia::Invite {
             code: invite.code.clone(),
-            created_by: invite.created_by,
+            created_by: Some(invite.created_by),
         };
         joins::insert_member(&mut tx, invite.server_id, user.id, &via).await?;
-        give_roles(&mut tx, &invite, user.id).await?;
-        sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1")
-            .bind(&invite.code)
-            .execute(&mut *tx)
-            .await?;
-        // In now, so a request to join through the directory is moot.
+        redeem(&mut tx, &invite.code, user.id).await?;
+        // In now, so a request to join is moot.
         waited = requests::drop_requests(&mut tx, invite.server_id, &[user.id]).await?;
     }
     tx.commit().await?;
@@ -604,6 +720,29 @@ async fn join(
     Ok(Json(member.into()))
 }
 
+/// `POST /api/invites/{code}/request`: asks to join through the link
+/// ([`own::file`]), for one that does not let the caller in at once. Refused
+/// like a join while the link does not work. One that lets people in by now
+/// still takes the request; the next preview offers joining then.
+async fn request(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(code): Path<String>,
+    Body(body): Body<RequestBody>,
+) -> Result<Response, ApiError> {
+    let server_id = by_code(&state.db, &code).await?.server_id;
+    let mut filing = own::begin(&state, server_id, user, body).await?;
+    let invite = by_code(&mut *filing.tx, &code).await?;
+    if is_blocked(&mut *filing.tx, server_id).await? {
+        return Err(ApiError::InviteInvalid);
+    }
+    moderation::require_not_banned(&mut *filing.tx, server_id, filing.user.id).await?;
+    if !invite.is_usable(Utc::now()) {
+        return Err(ApiError::InviteInvalid);
+    }
+    own::file(&state, filing, Some(&invite)).await
+}
+
 /// Whether an operator blocked the server.
 async fn is_blocked<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
@@ -617,7 +756,10 @@ async fn is_blocked<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     .await?)
 }
 
-async fn by_code(db: &PgPool, code: &str) -> Result<Invite, ApiError> {
+async fn by_code<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
+    db: E,
+    code: &str,
+) -> Result<Invite, ApiError> {
     let code = normalise_code(code).ok_or(ApiError::NotFound)?;
     sqlx::query_as::<_, Invite>("SELECT code, server_id, created_by, created_at, expires_at, max_uses, uses FROM invites WHERE code = $1")
         .bind(code)

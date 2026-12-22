@@ -8,6 +8,7 @@
 
 mod dialogs;
 pub mod own;
+pub mod request_message;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -104,6 +105,8 @@ struct State {
     request_sent: Option<(Uuid, Answer<gelabber_client::RequestAnswer>)>,
     card: Option<Card>,
     own: own::Own,
+    /// See [`requests_version`].
+    requests_version: u64,
 }
 
 /// The one listing a server tag opened (GEL-98).
@@ -246,10 +249,20 @@ pub fn guard(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
     enabled(ctx, app)
 }
 
-/// A request of the account's was accepted (`jn`) or declined (`jd`).
-pub fn request_answered(ctx: &egui::Context) {
-    with(ctx, State::outdated);
+/// A request of the account's was accepted (`jn`) or declined (`jd`), or
+/// sent or withdrawn on the page of an invite link.
+pub fn requests_changed(ctx: &egui::Context) {
+    with(ctx, |s| {
+        s.outdated();
+        s.requests_version += 1;
+    });
     ctx.request_repaint();
+}
+
+/// Moves whenever one of the account's requests to join did: what an invite
+/// link shows of it (GEL-153) is read again then.
+pub fn requests_version(ctx: &egui::Context) -> u64 {
+    with(ctx, |s| s.requests_version)
 }
 
 /// A listing was saved in the server settings (`refreshDirectory`): the
@@ -722,6 +735,7 @@ fn take_answers(app: &mut AppCtx, s: &mut State) {
                     l.retry_at = None;
                 });
                 s.own.withdrawn(server);
+                s.requests_version += 1;
             }
             Err(error) => {
                 app.toasts.api_error(&error);

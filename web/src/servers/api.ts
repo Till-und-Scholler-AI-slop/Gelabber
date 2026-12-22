@@ -15,6 +15,7 @@ import {
   wholeRows,
 } from "../api/wire.ts";
 import { withStarterName, withStarterNames } from "./starterNames.ts";
+import type { RequestState } from "../discover/types.ts";
 import type {
   AccountAgeDays,
   ServerProfile,
@@ -251,6 +252,13 @@ export const previewPublicInvite = (code: string, signal?: AbortSignal) =>
   api<PublicInvitePreview>(`/invites/${encodeURIComponent(code)}/public`, {
     signal,
   });
+
+/** Asks to join through a link that leads to a request (GEL-153). */
+export const requestInvite = (code: string, message: string) =>
+  api<{ request: RequestState }>(
+    `/invites/${encodeURIComponent(code)}/request`,
+    { method: "POST", body: { message } },
+  );
 
 export const joinInvite = (code: string) =>
   api<unknown>(`/invites/${encodeURIComponent(code)}/join`, {

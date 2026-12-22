@@ -12,6 +12,8 @@ mod flags;
 mod form_actions;
 mod hierarchy;
 pub(crate) use hierarchy::link_roles;
+mod join_approval;
+mod join_question;
 mod join_requests;
 mod members;
 mod pictures;
@@ -278,6 +280,8 @@ struct State {
     invites: Option<Result<Vec<Invite>, ApiError>>,
     invites_load: Load<Vec<Invite>>,
     invites_status: Status,
+    /// "Neue Mitglieder brauchen eine Freigabe" (GEL-153).
+    join_approval: join_approval::JoinApproval,
     revoke: Load<()>,
     copied: HashMap<String, f64>,
     bans: Option<Result<Vec<Ban>, ApiError>>,
@@ -349,6 +353,7 @@ impl State {
             saved.is_some_and(|saved| text.trim() != saved)
         });
         (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
+            || (shows("einladungen") && self.join_approval.unsaved(&detail.server))
             || (shows("sicherheit") && self.safety.unsaved())
             || (shows("verzeichnis") && self.directory.unsaved(&detail.server))
     }
@@ -1603,6 +1608,14 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             .unwrap_or(&detail.server)
             .may_invite()
     });
+    // A v0.29 server has no such setting (remove in v0.31).
+    if detail.server.role == Role::Owner && detail.server.join_approval.is_some() {
+        let width = ui.available_width().min(560.0);
+        controls::column(ui, width, |ui| {
+            join_approval::show(ui, app, &mut s.join_approval, &detail.server);
+        });
+        ui.add_space(crate::theme::space::S5);
+    }
     controls::row(ui, 12.0, 36.0, |ui| {
         if may_invite && ui.add(Button::new(texts::invites_create())).clicked() {
             s.inviting = Some(Box::new(crate::screens::shell::dialogs::InviteState::new(
@@ -1674,6 +1687,15 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                 let y = rect.top() + (55.0 - total) / 2.0;
                 mono.paint(ui.painter(), pos2(left, y));
                 hb.paint(ui.painter(), pos2(left, y + mono.height() + 2.0));
+                if inv.admits_directly && detail.server.join_approval == Some(true) {
+                    let at = pos2(left + mono.width() + 8.0, y + mono.height() / 2.0 - 10.0);
+                    let place = Rect::from_min_size(at, vec2(text_w, 20.0));
+                    let said = texts::approval_admits_directly();
+                    controls::place(ui, UiBuilder::new().max_rect(place), |ui| {
+                        let badge = ui.add(crate::widgets::Badge::new(said));
+                        crate::widgets::announce(&badge, egui::Role::Label, said);
+                    });
+                }
                 for (i, line) in chips.iter().enumerate() {
                     let top = y + total + 6.0 + i as f32 * 32.0;
                     let id = Id::unique(("invite-role-chips", &inv.code));

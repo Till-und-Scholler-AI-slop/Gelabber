@@ -1,7 +1,8 @@
 //! `/api/servers/{id}/join-requests`: the queue of requests to join. The
 //! owner and members holding `moderate_members` read it, accept and decline.
 //! It keeps working while the directory is off and whatever the listing
-//! says, so pending requests can still be answered.
+//! says: requests come through invite links, too (GEL-153), and pending ones
+//! can still be answered.
 //!
 //! After every change to a server's pending requests, everyone who answers
 //! them hears the new count (`jq`), and so does each of their sockets when it
@@ -17,8 +18,8 @@
 //!
 //! **Decided requests** stay in `server_join_decisions` for [`HISTORY_DAYS`]:
 //! who asked, the decision, who decided and when, never the text. A declined
-//! request loses its text, too, and its row, which is the cooldown, goes with
-//! the history.
+//! request loses its text and its link, too, and its row, which is the
+//! cooldown, goes with the history.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -44,7 +45,8 @@ use crate::path::{Id, Ids};
 use crate::servers;
 use crate::servers::access;
 use crate::servers::audit;
-use crate::servers::joins::{self, JoinedVia};
+use crate::servers::invite;
+use crate::servers::joins::{self, Inviter, JoinedVia};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
 use crate::servers::safety::Safety;
@@ -80,13 +82,51 @@ pub fn router() -> axum::Router<AppState> {
 }
 
 /// One pending request, as the queue shows it.
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 pub struct JoinRequest {
     pub user_id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
     pub message: String,
     pub created_at: DateTime<Utc>,
+    /// The link it came through (GEL-153); `None` from the directory.
+    pub invite: Option<RequestInvite>,
+}
+
+/// `by` is `None` once the inviter deleted their account.
+#[derive(Debug, Serialize)]
+pub struct RequestInvite {
+    pub code: String,
+    pub by: Option<Inviter>,
+}
+
+#[derive(FromRow)]
+struct PendingRow {
+    user_id: Uuid,
+    name: String,
+    avatar_url: Option<String>,
+    message: String,
+    created_at: DateTime<Utc>,
+    invite_code: Option<String>,
+    inviter_id: Option<Uuid>,
+    inviter_name: Option<String>,
+}
+
+impl From<PendingRow> for JoinRequest {
+    fn from(row: PendingRow) -> Self {
+        let by = row
+            .inviter_id
+            .zip(row.inviter_name)
+            .map(|(id, name)| Inviter { id, name });
+        Self {
+            user_id: row.user_id,
+            name: row.name,
+            avatar_url: row.avatar_url,
+            message: row.message,
+            created_at: row.created_at,
+            invite: row.invite_code.map(|code| RequestInvite { code, by }),
+        }
+    }
 }
 
 /// `GET /api/servers/{id}/join-requests`: the pending requests, oldest
@@ -98,22 +138,26 @@ async fn list(
 ) -> Result<Json<Vec<JoinRequest>>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ModerateMembers)?;
-    let rows = sqlx::query_as::<_, JoinRequest>(
-        "SELECT r.user_id, u.name, u.avatar_url, r.message, r.created_at \
+    let rows: Vec<PendingRow> = sqlx::query_as(
+        "SELECT r.user_id, u.name, u.avatar_url, r.message, r.created_at, r.invite_code, \
+                i.id AS inviter_id, i.name AS inviter_name \
          FROM server_join_requests r JOIN users u ON u.id = r.user_id \
+         LEFT JOIN users i ON i.id = r.invited_by AND i.deleted_at IS NULL \
          WHERE r.server_id = $1 AND r.status = 'pending' \
          ORDER BY r.created_at, r.user_id",
     )
     .bind(server_id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(rows.into_iter().map(JoinRequest::from).collect()))
 }
 
 /// `POST /api/servers/{id}/join-requests/{user_id}/accept`: the requester
-/// becomes a member. A banned requester's request goes and answers `404`;
-/// one who is a member already only loses the request. An account under
-/// deletion answers `404` like a request that is gone.
+/// becomes a member. One who asked through an invite link joins as through
+/// it: the link counts as used and gives its roles, unless it was revoked. A
+/// banned requester's request goes and answers `404`; one who is a member
+/// already only loses the request. An account under deletion answers `404`
+/// like a request that is gone.
 async fn accept(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -129,17 +173,19 @@ async fn accept(
         return Err(ApiError::NotFound);
     }
 
-    let pending: Option<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM server_join_requests \
+    let pending: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT invite_code, invited_by FROM server_join_requests \
          WHERE server_id = $1 AND user_id = $2 AND status = 'pending' FOR UPDATE",
     )
     .bind(server_id)
     .bind(requester)
     .fetch_optional(&mut *tx)
     .await?;
-    if pending.is_none() {
-        return Err(ApiError::NotFound);
-    }
+    let via = match pending {
+        None => return Err(ApiError::NotFound),
+        Some((Some(code), created_by)) => JoinedVia::Invite { code, created_by },
+        Some((None, _)) => JoinedVia::Request,
+    };
     // The request stays pending, to be accepted once joins resume.
     Safety::load(&mut *tx, server_id).await?.allow_join()?;
     drop_requests(&mut tx, server_id, &[requester]).await?;
@@ -155,7 +201,10 @@ async fn accept(
     // A ban deletes the request itself; this is the race with one.
     let joined = !banned && !already;
     if joined {
-        joins::insert_member(&mut tx, server_id, requester, &JoinedVia::Request).await?;
+        joins::insert_member(&mut tx, server_id, requester, &via).await?;
+        if let JoinedVia::Invite { code, .. } = &via {
+            invite::redeem(&mut tx, code, requester).await?;
+        }
         sqlx::query(
             "INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by) \
              VALUES ($1, $2, 'accepted', $3)",
@@ -216,7 +265,8 @@ async fn decline_pending(
     Ok(sqlx::query_scalar(
         "WITH declined AS ( \
              UPDATE server_join_requests \
-             SET status = 'declined', message = '', decided_at = now(), decided_by = $3 \
+             SET status = 'declined', message = '', invite_code = NULL, invited_by = NULL, \
+                 decided_at = now(), decided_by = $3 \
              WHERE server_id = $1 AND user_id = ANY($2) AND status = 'pending' \
              RETURNING server_id, user_id, decided_by, decided_at) \
          INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by, decided_at) \

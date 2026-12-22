@@ -96,7 +96,8 @@ pub fn router() -> Router<AppState> {
 macro_rules! server_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
-         s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id"
+         s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id, \
+         s.join_approval, s.join_request_prompt, s.join_message_required"
     };
 }
 pub(crate) use server_columns;
@@ -127,6 +128,13 @@ pub struct ServerRow {
     /// The text channel that gets a line when someone joins (GEL-138,
     /// [`joins`]); `None`: no lines.
     pub system_channel_id: Option<Uuid>,
+    /// Whoever joins asks first (GEL-153), except through a link of someone
+    /// who may let people in ([`invite`]).
+    pub join_approval: bool,
+    /// What the server asks who wants to join, and whether they have to
+    /// write something (GEL-150).
+    pub join_request_prompt: Option<String>,
+    pub join_message_required: bool,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -159,6 +167,11 @@ pub struct ServerView {
     pub afk_timeout_s: i32,
     /// Where a line says who joined (GEL-138), likewise.
     pub system_channel_id: Option<Uuid>,
+    /// New members need approval (GEL-153), and what a request to join is
+    /// asked (GEL-150).
+    pub join_approval: bool,
+    pub join_request_prompt: Option<String>,
+    pub join_message_required: bool,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -204,6 +217,9 @@ impl From<Membership> for ServerView {
             afk_channel_id: m.server.afk_channel_id,
             afk_timeout_s: m.server.afk_timeout_s,
             system_channel_id: m.server.system_channel_id,
+            join_approval: m.server.join_approval,
+            join_request_prompt: m.server.join_request_prompt,
+            join_message_required: m.server.join_message_required,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -308,6 +324,11 @@ pub struct UpdateServerBody {
     pub system_channel_id: Option<String>,
     /// The text at the top of the overview (GEL-156), or empty for none.
     pub welcome_text: Option<String>,
+    /// The owner's alone, as are the next two: see [`ServerRow`].
+    pub join_approval: Option<bool>,
+    /// Empty for none.
+    pub join_request_prompt: Option<String>,
+    pub join_message_required: Option<bool>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -641,6 +662,12 @@ async fn update_server(
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::ManageServer)?;
+    if body.join_approval.is_some()
+        || body.join_request_prompt.is_some()
+        || body.join_message_required.is_some()
+    {
+        member.require_owner()?;
+    }
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
@@ -691,6 +718,9 @@ async fn update_server(
     let welcome_text = body
         .welcome_text
         .and_then(|raw| messages::validate::text("welcome_text", &raw, &mut errors));
+    let join_prompt = body.join_request_prompt.as_deref().and_then(|raw| {
+        directory::validate::request_prompt("join_request_prompt", raw, &mut errors)
+    });
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
@@ -704,6 +734,9 @@ async fn update_server(
         && afk_timeout.is_none()
         && system_channel.is_none()
         && welcome_text.is_none()
+        && body.join_approval.is_none()
+        && join_prompt.is_none()
+        && body.join_message_required.is_none()
     {
         return Ok(Json(UpdatedServer {
             server: member.into(),
@@ -725,6 +758,9 @@ async fn update_server(
              afk_timeout_s = COALESCE($7, s.afk_timeout_s), \
              system_channel_id = CASE WHEN $8 THEN $9 ELSE s.system_channel_id END, \
              description = COALESCE($10, s.description), \
+             join_approval = COALESCE($11, s.join_approval), \
+             join_request_prompt = CASE WHEN $12 THEN $13 ELSE s.join_request_prompt END, \
+             join_message_required = COALESCE($14, s.join_message_required), \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -740,6 +776,10 @@ async fn update_server(
     .bind(system_channel.is_some())
     .bind(system_channel.flatten())
     .bind(description)
+    .bind(body.join_approval)
+    .bind(join_prompt.is_some())
+    .bind(join_prompt.flatten())
+    .bind(body.join_message_required)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -792,6 +832,21 @@ async fn update_server(
             "system_channel",
             channel::channel_name(&mut tx, member.server.system_channel_id).await?,
             channel::channel_name(&mut tx, server.system_channel_id).await?,
+        )
+        .field(
+            "join_approval",
+            member.server.join_approval,
+            server.join_approval,
+        )
+        .field(
+            "request_prompt",
+            &member.server.join_request_prompt,
+            &server.join_request_prompt,
+        )
+        .field(
+            "message_required",
+            member.server.join_message_required,
+            server.join_message_required,
         )
         .unnamed("welcome_text", welcome_changed);
     audit::record(

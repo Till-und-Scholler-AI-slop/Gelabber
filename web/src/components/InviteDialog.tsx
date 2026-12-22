@@ -275,6 +275,9 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
         <InlineStatus status={status} />
         {status ? null : <span className="invite-panel__terms">{summary}</span>}
       </div>
+      {detail?.join_approval && invite && !invite.admits_directly ? (
+        <p className="ui-hint">{t("invite.leadsToRequest")}</p>
+      ) : null}
       {invite ? (
         <div className="invite-panel__actions">
           {canShare() ? (

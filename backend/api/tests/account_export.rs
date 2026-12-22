@@ -1110,6 +1110,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(server["settings"]["afk_timeout_s"], 900);
     assert_eq!(server["settings"]["system_channel_id"], json!(starter));
     assert_eq!(server["settings"]["welcome"]["text"], "**Hallo**");
+    assert_eq!(server["settings"]["join_approval"], false);
     assert_eq!(server["settings"]["mention_limit"], 10);
     assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
     assert!(

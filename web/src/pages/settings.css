@@ -774,6 +774,10 @@
   justify-content: flex-start;
   margin-top: 4px;
 }
+.server-settings-row__main > .ui-badge {
+  align-self: flex-start;
+  margin-top: 4px;
+}
 .server-settings-row__name {
   flex: 1;
   min-width: 6rem;

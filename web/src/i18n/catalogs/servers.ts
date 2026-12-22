@@ -142,6 +142,9 @@ export const servers = defineCatalog(
     "invite.rolesNoWait": "Mitglieder mit einer Rolle haben keine Wartezeit.",
     // The friends under the link (GEL-123): the link goes into the direct
     // message with one of them.
+    // New members need approval, and this link does not spare them (GEL-153).
+    "invite.leadsToRequest":
+      "Wer diesen Link öffnet, fragt den Beitritt erst an.",
     "invite.friends": "An Freunde senden",
     "invite.send": "Senden",
     "invite.sendTo": "Senden an {name}",
@@ -441,6 +444,8 @@ export const servers = defineCatalog(
     "invite.roles": "Give roles",
     "invite.rolesWarning": "Anyone with this link gets these roles.",
     "invite.rolesNoWait": "Members with a role have no waiting period.",
+    "invite.leadsToRequest":
+      "Anyone who opens this link requests to join first.",
     "invite.friends": "Send to friends",
     "invite.send": "Send",
     "invite.sendTo": "Send to {name}",

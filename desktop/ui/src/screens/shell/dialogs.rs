@@ -1088,6 +1088,16 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
             if s.error.is_some() && s.invite.is_some() {
                 text::label(ui, servers::invite_replace_failed(), text::META, c.danger);
             }
+            // Where new members need approval (GEL-153).
+            let approval = app.client.with_state(|st| {
+                let server = st.server(s.server);
+                server.is_some_and(|server| server.join_approval == Some(true))
+            });
+            if approval && matches!(&s.invite, Some((invite, _)) if !invite.admits_directly) {
+                let note = servers::invite_leads_to_request();
+                let shown = text::label(ui, note, text::META, c.muted);
+                crate::widgets::announce(&shown, egui::Role::Label, note);
+            }
             // "Neuer Link": a new link with the chips' terms, whatever the
             // member made before.
             if s.invite.is_some()

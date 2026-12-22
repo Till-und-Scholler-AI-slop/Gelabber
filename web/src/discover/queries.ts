@@ -26,14 +26,14 @@ import { isMalformedAnswer } from "../api/wire.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
-import { listServers } from "../servers/api.ts";
+import { listServers, requestInvite } from "../servers/api.ts";
 import { can } from "../servers/permissions.ts";
 import {
   mergeServer,
   rememberJoinedServer,
   serverKeys,
 } from "../servers/queries.ts";
-import type { Server } from "../servers/types.ts";
+import type { InvitePreview, Server } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import * as remote from "./api.ts";
@@ -202,6 +202,16 @@ function patchListing(
   );
 }
 
+/** The previews of invite links show the caller's own request (GEL-153). */
+function refreshInvites(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+): void {
+  void client.invalidateQueries({
+    queryKey: serverKeys.invitePreviews(stamp.userId, stamp.generation),
+  });
+}
+
 /** After a refusal the row is out of date (a new mode, a ban, a delist). */
 function refreshDirectory(
   client: QueryClient,
@@ -210,6 +220,7 @@ function refreshDirectory(
   void client.invalidateQueries({
     queryKey: directoryKeys.all(stamp.userId, stamp.generation),
   });
+  refreshInvites(client, stamp);
 }
 
 /** "Beitreten": the server joins the list, the row turns into "Öffnen". */
@@ -243,19 +254,14 @@ export function useJoinListing() {
   });
 }
 
-/** "Beitritt anfragen", with a message. */
-export function useRequestJoin() {
+/** "Beitritt anfragen" at a listed server, with a message. */
+export function useRequestJoin(serverId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      serverId,
-      message,
-    }: {
-      serverId: string;
-      message: string;
-    }) => remote.requestJoin(serverId, message.trim()),
+    mutationFn: (message: string) =>
+      remote.requestJoin(serverId, message.trim()),
     onMutate: () => takeStamp(),
-    onSuccess: (answer, { serverId }, stamp) => {
+    onSuccess: (answer, _message, stamp) => {
       if (!stampHolds(stamp)) return;
       patchListing(client, stamp, serverId, (listing) => ({
         ...listing,
@@ -265,8 +271,35 @@ export function useRequestJoin() {
       void client.invalidateQueries({
         queryKey: directoryKeys.ownRequests(stamp.userId, stamp.generation),
       });
+      refreshInvites(client, stamp);
     },
     onError: (_error, _input, stamp) => {
+      if (stampHolds(stamp)) refreshDirectory(client, stamp);
+    },
+  });
+}
+
+/** The same through an invite link (GEL-153), listed or not. */
+export function useRequestInvite(code: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (message: string) => requestInvite(code, message.trim()),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ request }, _message, stamp) => {
+      if (!stampHolds(stamp)) return;
+      client.setQueryData<InvitePreview>(
+        serverKeys.invite(stamp.userId, stamp.generation, code),
+        (preview) =>
+          preview?.approval
+            ? {
+                ...preview,
+                approval: { ...preview.approval, request, retry_at: null },
+              }
+            : preview,
+      );
+      refreshDirectory(client, stamp);
+    },
+    onError: (_error, _message, stamp) => {
       if (stampHolds(stamp)) refreshDirectory(client, stamp);
     },
   });
@@ -289,6 +322,7 @@ export function useWithdrawRequest() {
         request: null,
         retry_at: null,
       }));
+      refreshInvites(client, stamp);
     },
     onError: (_error, _serverId, stamp) => {
       if (stampHolds(stamp)) refreshDirectory(client, stamp);
@@ -320,10 +354,13 @@ export function useSaveListingSettings(serverId: string) {
         directoryKeys.settings(stamp.userId, stamp.generation, serverId),
         settings,
       );
-      // The form writes the server's own description (GEL-130).
+      // The form writes the server's own description (GEL-130) and what a
+      // request is asked (GEL-153).
       mergeServer(client, stamp.userId, stamp.generation, {
         id: serverId,
         description: settings.description,
+        join_request_prompt: settings.request_prompt,
+        join_message_required: settings.message_required,
       });
       refreshDirectory(client, stamp);
     },

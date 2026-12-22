@@ -15,20 +15,25 @@ import {
 import { useSession, useSessionProblems } from "../auth/session.ts";
 import { FormError } from "../components/FormError.tsx";
 import { initials, tileTint } from "../components/initials.ts";
+import { RequestJoinForm } from "../components/RequestJoinForm.tsx";
 import {
   ServerBannerImage,
   ServerIconFace,
 } from "../components/ServerIcon.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
+import { notifyError } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import {
   buttonClass,
   type ButtonVariant,
 } from "../components/ui/buttonClass.ts";
 import { SkeletonCard } from "../components/ui/Skeleton.tsx";
+import { useRequestInvite, useWithdrawRequest } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { discovery } from "../i18n/catalogs/discovery.ts";
+import { formatDate } from "../i18n/format.ts";
 import { desktopAppLink } from "../pwa/desktopApp.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { bannedReason, inviteExpiry } from "../servers/inviteCode.ts";
@@ -37,7 +42,7 @@ import {
   useJoinInvite,
   usePublicInvitePreview,
 } from "../servers/queries.ts";
-import type { InvitePreview } from "../servers/types.ts";
+import type { InviteApproval, InvitePreview } from "../servers/types.ts";
 import { AppPlaceholder } from "./AuthLayout.tsx";
 
 /** Answers that say the link itself is no good, not that loading failed. */
@@ -101,7 +106,7 @@ function SignedOutInvite({ code }: { code: string }) {
     );
   }
 
-  const { server, expires_at } = preview.data;
+  const { server, expires_at, needs_approval } = preview.data;
   return (
     <section className="lr-auth-card" aria-labelledby="invite-server-name">
       <InviteServer
@@ -111,12 +116,19 @@ function SignedOutInvite({ code }: { code: string }) {
         expiry={inviteExpiry(expires_at)}
       />
       <div className="auth-actions">
+        {needs_approval ? (
+          <p className="auth-lead">{t("invite.needsApproval")}</p>
+        ) : null}
         <Link
           to="/register"
           search={back}
           className={buttonClass({ variant: "primary", size: "lg" })}
         >
-          {t("invite.createAccount")}
+          {t(
+            needs_approval
+              ? "invite.createAccountToRequest"
+              : "invite.createAccount",
+          )}
         </Link>
         <Link to="/login" search={back} className={buttonClass({ size: "lg" })}>
           {t("invite.signIn")}
@@ -172,7 +184,7 @@ function JoinInvite({ code }: { code: string }) {
     );
   }
 
-  const { server, member, expires_at } = preview.data;
+  const { server, member, expires_at, approval } = preview.data;
 
   return (
     <section className="lr-auth-card" aria-labelledby="invite-server-name">
@@ -191,6 +203,8 @@ function JoinInvite({ code }: { code: string }) {
           >
             {t("invite.toServer")}
           </Link>
+        ) : approval ? (
+          <JoinRequest code={code} serverId={server.id} approval={approval} />
         ) : (
           <form
             onSubmit={(event) => {
@@ -225,10 +239,64 @@ function JoinInvite({ code }: { code: string }) {
         )}
         <OpenInDesktopApp code={code} />
         <Link to="/" className={buttonClass({ variant: "ghost", size: "lg" })}>
-          {tc("cancel")}
+          {approval?.request ? t("invite.toServers") : tc("cancel")}
         </Link>
       </div>
     </section>
+  );
+}
+
+/** The link leads to a request to join (GEL-153): the form, or how the one
+ * sent before stands. */
+function JoinRequest({
+  code,
+  serverId,
+  approval,
+}: {
+  code: string;
+  serverId: string;
+  approval: InviteApproval;
+}) {
+  const t = useT(auth);
+  const td = useT(discovery);
+  const request = useRequestInvite(code);
+  const withdraw = useWithdrawRequest();
+  return (
+    <>
+      {/* Mounted all along, so that screen readers hear it change. */}
+      <div role="status">
+        {approval.request === "pending" ? (
+          <p>{t("invite.requested")}</p>
+        ) : approval.request === "declined" ? (
+          <p>
+            {td("actions.declined")}
+            {approval.retry_at
+              ? `. ${td("actions.declinedUntil", { date: formatDate(approval.retry_at) })}`
+              : null}
+          </p>
+        ) : null}
+      </div>
+      {approval.request === "pending" ? (
+        <Button
+          size="lg"
+          pending={withdraw.isPending}
+          pendingLabel={td("actions.withdraw")}
+          onClick={() =>
+            withdraw.mutate(serverId, {
+              onError: (error) => notifyError(error),
+            })
+          }
+        >
+          {td("actions.withdraw")}
+        </Button>
+      ) : approval.request === null ? (
+        <RequestJoinForm
+          asks={approval}
+          request={request}
+          lead={<p>{t("invite.needsApproval")}</p>}
+        />
+      ) : null}
+    </>
   );
 }
 

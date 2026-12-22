@@ -46,6 +46,11 @@ vi.mock("../servers/queries.ts", () => ({
   useJoinInvite: () => fixture.join,
 }));
 
+vi.mock("../discover/queries.ts", () => {
+  const mutation = () => ({ isPending: false, mutate: () => {} });
+  return { useRequestInvite: mutation, useWithdrawRequest: mutation };
+});
+
 import { InvitePage } from "./InvitePage.tsx";
 
 const loaded = (overrides: Record<string, unknown> = {}) => ({
@@ -120,6 +125,17 @@ describe("invite page without a session (GEL-123)", () => {
     expect(html).not.toContain(">Beitreten</button>");
   });
 
+  it("says that the way in is a request, not what the server asks (GEL-153)", () => {
+    fixture.publicPreview = loaded({ needs_approval: true });
+    const html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("Neue Mitglieder brauchen eine Freigabe.");
+    expect(html).toContain(
+      `<a href="/register${BACK}">Konto anlegen und Beitritt anfragen</a>`,
+    );
+    expect(html).toContain(`<a href="/login${BACK}">Anmelden</a>`);
+    expect(html).not.toContain("<form");
+  });
+
   it("shows the dead invite with the way to the sign-in", () => {
     fixture.publicPreview = failed("invite_invalid");
     const html = renderToStaticMarkup(<InvitePage />);
@@ -163,6 +179,35 @@ describe("invite page", () => {
     expect(html).toContain("<p>3 Mitglieder</p>");
     expect(html).toMatch(/ui-button--primary[^>]*>Beitreten<\/button>/);
     expect(html).toContain('<a href="/">Abbrechen</a>');
+  });
+
+  it("asks to join where the link leads to a request (GEL-153)", () => {
+    const approval = (request: string | null, retry_at: string | null) => {
+      fixture.preview = loaded({
+        approval: {
+          request_prompt: "Was spielst du gern?",
+          message_required: true,
+          request,
+          retry_at,
+        },
+      });
+      return renderToStaticMarkup(<InvitePage />);
+    };
+    let html = approval(null, null);
+    expect(html).toContain("Was spielst du gern?");
+    expect(html).toMatch(/ui-button--primary[^>]*>Beitritt anfragen<\/button>/);
+    expect(html).not.toContain(">Beitreten</button>");
+
+    html = approval("pending", null);
+    expect(html).toContain("Deine Anfrage wartet auf eine Antwort.");
+    expect(html).toContain(">Anfrage zurückziehen</button>");
+    expect(html).not.toContain("Was spielst du gern?");
+
+    html = approval("declined", "2026-12-29T10:00:00Z");
+    expect(html).toContain(
+      "Du kannst ab dem 29. Dezember 2026 wieder anfragen.",
+    );
+    expect(html).not.toContain("Was spielst du gern?");
   });
 
   it("shows the server's banner and description, when it has them (GEL-130)", () => {

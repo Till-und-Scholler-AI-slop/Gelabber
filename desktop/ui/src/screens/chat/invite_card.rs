@@ -1,13 +1,15 @@
 //! The card under a message for each invite link of this instance in its
 //! text (GEL-310): the server's picture, name and members and "Beitreten",
-//! or "Öffnen" for its members. The preview is the invite page's
-//! (`GET /api/invites/{code}`), asked once per code.
+//! or "Öffnen" for its members. Where new members need approval (GEL-153)
+//! the button leads to the invite page and says how the request stands. The
+//! preview is the invite page's (`GET /api/invites/{code}`), asked once per
+//! code, and again once a request changed.
 
 use std::collections::HashMap;
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ApiError, Client, InvitePreview, Server};
-use gelabber_i18n::{auth, chat as texts, common};
+use gelabber_client::{ApiError, Client, InvitePreview, RequestState, Server};
+use gelabber_i18n::{auth, chat as texts, common, discovery};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -55,8 +57,7 @@ pub enum Shown {
         name: String,
         icon_url: Option<String>,
         members: i64,
-        member: bool,
-        joining: bool,
+        way: Way,
     },
     /// `not_found`, `invite_invalid`, `server_blocked`.
     Invalid,
@@ -66,6 +67,30 @@ pub enum Shown {
     },
     /// Any other failure: a quiet line.
     Failed,
+}
+
+/// What a card's button offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// A member: "Öffnen".
+    Open,
+    Join {
+        joining: bool,
+    },
+    /// The link leads to a request: the account's own, if there is one.
+    Request(Option<RequestState>),
+}
+
+impl Way {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Open => texts::invite_card_open(),
+            Self::Join { .. } => auth::invite_join(),
+            Self::Request(None) => discovery::actions_request(),
+            Self::Request(Some(RequestState::Pending)) => discovery::actions_requested(),
+            Self::Request(Some(RequestState::Declined)) => discovery::actions_declined(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +103,8 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum InviteAction {
     Join(String),
+    /// The link's page has the form, or how the request stands.
+    Request(String),
     Open(Uuid),
 }
 
@@ -91,6 +118,8 @@ pub enum Joined {
 struct Entry {
     load: Option<Pending<Result<InvitePreview, ApiError>>>,
     preview: Option<Result<InvitePreview, ApiError>>,
+    /// Asked again on the next frame; what is there shows until then.
+    stale: bool,
     join: Option<Pending<Result<Server, ApiError>>>,
 }
 
@@ -103,8 +132,13 @@ impl Entry {
                 name: p.server.name.clone(),
                 icon_url: p.server.icon_url.clone(),
                 members: p.server.member_count,
-                member: p.member,
-                joining: self.join.is_some(),
+                way: match &p.approval {
+                    _ if p.member => Way::Open,
+                    Some(approval) => Way::Request(approval.request),
+                    None => Way::Join {
+                        joining: self.join.is_some(),
+                    },
+                },
             },
             Some(Err(e)) => dead(e).unwrap_or(Shown::Failed),
         }
@@ -126,9 +160,21 @@ fn dead(error: &ApiError) -> Option<Shown> {
 #[derive(Default)]
 pub struct Invites {
     entries: Mutex<HashMap<String, Entry>>,
+    /// The [`crate::screens::discover::requests_version`] last seen.
+    requests: Mutex<u64>,
 }
 
 impl Invites {
+    /// Links that lead to a request are asked for again once one changed.
+    pub fn follow_requests(&self, version: u64) {
+        if std::mem::replace(&mut *self.requests.lock(), version) == version {
+            return;
+        }
+        for entry in self.entries.lock().values_mut() {
+            entry.stale |= matches!(&entry.preview, Some(Ok(p)) if p.approval.is_some());
+        }
+    }
+
     /// The cards of `content`; a code seen for the first time is asked for.
     pub fn cards(&self, client: &Client, content: &str) -> Vec<Card> {
         let codes = codes(client.http().base(), content);
@@ -140,7 +186,8 @@ impl Invites {
             .into_iter()
             .map(|code| {
                 let entry = entries.entry(code.clone()).or_default();
-                if entry.preview.is_none() && entry.load.is_none() {
+                if (entry.preview.is_none() || entry.stale) && entry.load.is_none() {
+                    entry.stale = false;
                     let http = client.http().clone();
                     let asked = code.clone();
                     entry.load = Some(Pending::spawn(client, async move {
@@ -148,7 +195,11 @@ impl Invites {
                     }));
                 }
                 if let Some(result) = poll(&mut entry.load) {
-                    entry.preview = Some(result);
+                    // A failed refresh leaves what is shown.
+                    let refreshing = matches!(entry.preview, Some(Ok(_)));
+                    if !matches!(&result, Err(e) if refreshing && dead(e).is_none()) {
+                        entry.preview = Some(result);
+                    }
                 }
                 Card {
                     shown: entry.shown(),
@@ -185,10 +236,14 @@ impl Invites {
                 }
                 Some(Err(error)) => match dead(&error) {
                     Some(_) => entry.preview = Some(Err(error)),
-                    None => out.push(Joined::Refused(crate::rules::failure_message(
-                        &crate::rules::Failure::from_api(&error),
-                        chrono::Utc::now(),
-                    ))),
+                    None => {
+                        // The approval was switched on since.
+                        entry.stale = error.code() == "join_request_required";
+                        out.push(Joined::Refused(crate::rules::failure_message(
+                            &crate::rules::Failure::from_api(&error),
+                            chrono::Utc::now(),
+                        )));
+                    }
                 },
                 None => {}
             }
@@ -270,19 +325,14 @@ fn paint_card(
             name,
             icon_url,
             members,
-            member,
-            joining,
+            way,
         } => {
             let tile = Rect::from_min_size(
                 pos2(inner.left(), rect.center().y - TILE / 2.0),
                 Vec2::splat(TILE),
             );
             paint_tile(ui, images, tile, *server, name, icon_url.as_deref());
-            let label = if *member {
-                texts::invite_card_open()
-            } else {
-                auth::invite_join()
-            };
+            let label = way.label();
             let button_w = Block::single(ui, label, text::UI, c.text).width() + 32.0;
             let button = Rect::from_min_size(
                 pos2(inner.right() - button_w, rect.center().y - 16.0),
@@ -318,16 +368,17 @@ fn paint_card(
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             let mut b = Button::new(label).small();
-            if !member {
+            let joining = *way == Way::Join { joining: true };
+            if matches!(way, Way::Join { .. } | Way::Request(None)) {
                 b = b
                     .primary()
                     .pending(joining.then_some(auth::invite_joining()));
             }
             if child.add(b).clicked() && !joining {
-                return Some(if *member {
-                    InviteAction::Open(*server)
-                } else {
-                    InviteAction::Join(card.code.clone())
+                return Some(match way {
+                    Way::Open => InviteAction::Open(*server),
+                    Way::Join { .. } => InviteAction::Join(card.code.clone()),
+                    Way::Request(_) => InviteAction::Request(card.code.clone()),
                 });
             }
         }

@@ -83,7 +83,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   deleted. Others are not shown the choice; they only no longer get the
   button to send such a request.
 - **Requests to join a server:** a person can ask to join a server in the
-  directory, with a short text. While the request waits, the server's
+  directory or through an invite link, with a short text. A request through a
+  link stores the link and who made it until it is decided; the server's
+  moderators see who invited the person. While the request waits, the server's
   moderators see it, can open the person's profile and can send them a
   message request; the dialog says so. Decided join requests are kept for
   30 days with who decided and when, without the text. The server's

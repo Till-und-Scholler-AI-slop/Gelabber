@@ -249,6 +249,10 @@ crate::strings! {
     invites_hint = "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat."
         | "All active links. Anyone with the “Create invites” permission can create links.";
     invites_create = "Neuen Link erstellen" | "Create new link";
+    approval_label = "Neue Mitglieder brauchen eine Freigabe" | "New members need approval";
+    approval_hint = "Wer einen Link öffnet, fragt den Beitritt erst an. Nur Links von dir und von Mitgliedern, die Mitglieder moderieren dürfen, lassen direkt beitreten."
+        | "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.";
+    approval_admits_directly = "Direkter Beitritt" | "Joins directly";
     invites_loading = "Lade Einladungen…" | "Loading invites…";
     invites_load_failed = "Die Einladungen konnten nicht geladen werden." | "The invites couldn’t be loaded.";
     invites_empty = "Keine aktiven Einladungen." | "No active invites.";
@@ -399,6 +403,8 @@ crate::strings! {
     directory_join_request_hint = "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an."
         | "You or anyone who may moderate members accepts requests.";
     /// What a request to join has to say (GEL-150).
+    directory_join_approval = "Auf Anfrage, weil neue Mitglieder eine Freigabe brauchen. Das stellst du unter Einladungen ein."
+        | "On request, because new members need approval. You set that under Invites.";
     directory_prompt = "Frage an Anfragende" | "Question for requesters";
     directory_prompt_hint = "Steht in der Anfrage über dem Textfeld, höchstens 200 Zeichen."
         | "Shown above the text field of the request, up to 200 characters.";
@@ -423,6 +429,7 @@ crate::strings! {
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
     join_requests_ask = "Rückfrage stellen" | "Ask a question";
+    join_requests_via_invite = "über eine Einladung" | "via an invite";
     join_requests_open = "Offen" | "Open";
     join_requests_history = "Verlauf" | "History";
     join_requests_decline_all = "Alle ablehnen" | "Decline all";
@@ -928,6 +935,14 @@ pub fn moderation_ban_title(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} sperren?"),
         Locale::En => format!("Ban {name}?"),
+    }
+}
+
+/// `joinRequests.viaInviteFrom`: who made the link of a request (GEL-153).
+pub fn join_requests_via_invite_from(name: &str) -> String {
+    match get() {
+        Locale::De => format!("über Einladung von {name}"),
+        Locale::En => format!("via invite from {name}"),
     }
 }
 

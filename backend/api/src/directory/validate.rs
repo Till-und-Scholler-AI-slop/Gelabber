@@ -69,9 +69,14 @@ pub fn description(raw: Option<&str>, listed: bool, errors: &mut FieldErrors) ->
 }
 
 /// The question to who wants to join: one line of at most [`PROMPT_MAX`]
-/// characters; empty is none (`Some(None)`).
-pub fn request_prompt(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
-    let value = line("request_prompt", raw, PROMPT_MAX, errors)?;
+/// characters; empty is none (`Some(None)`). `field` is its name in the
+/// caller's body.
+pub fn request_prompt(
+    field: &'static str,
+    raw: &str,
+    errors: &mut FieldErrors,
+) -> Option<Option<String>> {
+    let value = line(field, raw, PROMPT_MAX, errors)?;
     Some((!value.is_empty()).then_some(value))
 }
 

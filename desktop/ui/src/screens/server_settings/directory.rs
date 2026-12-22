@@ -11,7 +11,7 @@ use gelabber_i18n::{common, discovery, server_settings as texts};
 use uuid::Uuid;
 
 use super::join_requests::JoinRequests;
-use super::{Load, description};
+use super::{Load, description, join_question};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors};
 use crate::screens::auth::form_error;
@@ -24,8 +24,6 @@ use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::field::layout_unit;
 use crate::widgets::{Switch, TextField, snap};
 
-/// `PROMPT_MAX` of web/src/discover/rules.ts.
-const PROMPT_MAX: usize = 200;
 /// `TAG_MIN` and `TAG_MAX`.
 const TAG_CHARS: std::ops::RangeInclusive<usize> = 2..=4;
 /// `.settings-form`: max-width 560.
@@ -62,10 +60,17 @@ pub(super) struct Form {
 
 impl Form {
     /// `formOf`. The description is the server's own, which Allgemein edits
-    /// too (GEL-130); a v0.29 server keeps it with the listing (remove in
-    /// v0.31).
+    /// too (GEL-130), and so is what a request is asked, which Einladungen
+    /// does (GEL-153); a v0.29 server keeps them with the listing (remove
+    /// in v0.31).
     pub fn of(settings: &ListingSettings, server: &Server) -> Self {
         let description = server.description.as_ref();
+        let (prompt, required) = if server.join_approval.is_some() {
+            (&server.join_request_prompt, server.join_message_required)
+        } else {
+            let required = settings.message_required.unwrap_or_default();
+            (&settings.request_prompt, required)
+        };
         Self {
             listed: settings.listed,
             description: description.unwrap_or(&settings.description).clone(),
@@ -74,8 +79,8 @@ impl Form {
             join_mode: settings.join_mode,
             tag: settings.tag.clone().flatten().unwrap_or_default(),
             tag_emoji: settings.tag_emoji.clone().unwrap_or_default(),
-            prompt: settings.request_prompt.clone().unwrap_or_default(),
-            message_required: settings.message_required.unwrap_or_default(),
+            prompt: prompt.clone().unwrap_or_default(),
+            message_required: required,
         }
     }
 
@@ -93,12 +98,6 @@ impl Form {
                 && (self.prompt.trim() != saved.prompt
                     || self.message_required != saved.message_required))
     }
-}
-
-/// `validatePrompt`: one line of at most [`PROMPT_MAX`] characters, empty
-/// for no question.
-fn validate_prompt(raw: &str) -> Option<&'static str> {
-    description::line(raw.trim(), PROMPT_MAX)
 }
 
 /// `validateTag`: 2 to 4 letters or digits, or empty for none; an emoji
@@ -187,7 +186,7 @@ pub(super) fn poll_loads(
     if let Some(result) = poll(&mut d.save) {
         match result {
             Ok(settings) => {
-                app.client.server_described(server, &settings.description);
+                app.client.listing_saved(server, &settings);
                 d.settings = Some(Ok(settings));
                 d.form = None;
                 d.status.success(ui, common::saved());
@@ -259,6 +258,13 @@ fn listing(
         form.description.clone_from(&saved.description);
     }
     d.described.clone_from(&saved.description);
+    // Every way in takes a request (GEL-153): the listing's own choice
+    // waits, and what a request is asked is edited with that setting.
+    let approval = detail.server.join_approval == Some(true);
+    if approval && let Some(form) = &mut d.form {
+        form.prompt.clone_from(&saved.prompt);
+        form.message_required = saved.message_required;
+    }
     let mut form = d.form.clone().unwrap_or_else(|| saved.clone());
     let saving = d.save.is_some();
     let mut edited = false;
@@ -356,9 +362,14 @@ fn listing(
         edited |= select(ui, d, "topic", title, &options, &mut form.topic);
     }
 
-    // Beitritt: the two modes as radio cards.
+    // Beitritt: the two modes as radio cards, or why there is no choice.
     label(ui, texts::directory_join_mode());
     ui.add_space(2.0);
+    if approval {
+        let note = texts::directory_join_approval();
+        let (id, role) = ("directory-join-approval", egui::Role::Label);
+        controls::read_paragraph(ui, id, role, note, text::META, c.muted, width);
+    }
     let modes = [
         (
             JoinMode::Open,
@@ -371,7 +382,8 @@ fn listing(
             texts::directory_join_request_hint(),
         ),
     ];
-    for (i, (mode, title, hint)) in modes.into_iter().enumerate() {
+    let modes = modes.into_iter().filter(|_| !approval);
+    for (i, (mode, title, hint)) in modes.enumerate() {
         if i > 0 {
             ui.add_space(space::S2);
         }
@@ -393,24 +405,16 @@ fn listing(
 
     // What a request has to say (GEL-150): only where there are requests,
     // and a v0.29 server knows none of it (remove in v0.31).
-    let offers_prompt = form.join_mode == JoinMode::Request && settings.message_required.is_some();
+    let offers_prompt =
+        !approval && form.join_mode == JoinMode::Request && settings.message_required.is_some();
     if offers_prompt {
-        let field = TextField::new("directory-prompt", &mut form.prompt)
-            .label(texts::directory_prompt())
-            .hint(Some(texts::directory_prompt_hint()))
-            .error(d.errors.field("request_prompt"))
-            .show(ui);
-        if field.response.changed() {
-            edited = true;
+        let error = d.errors.field("request_prompt");
+        let (prompt, required) = (&mut form.prompt, &mut form.message_required);
+        let change = join_question::fields(ui, "directory", prompt, required, error);
+        if change.prompt {
             d.errors.clear_field("request_prompt");
         }
-        ui.add_space(space::S5);
-        edited |= switch(
-            ui,
-            "directory-message-required",
-            texts::directory_message_required(),
-            &mut form.message_required,
-        );
+        edited |= change.prompt || change.required;
         ui.add_space(space::S5);
     }
 
@@ -441,7 +445,11 @@ fn listing(
         language: form.language.clone(),
         topic: Some(form.topic.clone()),
         member_count: detail.members.len() as i64,
-        join_mode: form.join_mode,
+        join_mode: if approval {
+            JoinMode::Request
+        } else {
+            form.join_mode
+        },
         request_prompt: None,
         message_required: false,
         member: false,
@@ -476,14 +484,9 @@ fn listing(
         if offers_topic && form.listed && form.topic.is_empty() {
             fields.push(("topic", texts::directory_topic_required().into()));
         }
-        match offers_prompt.then(|| validate_prompt(&form.prompt)) {
-            Some(Some("too_long")) => {
-                fields.push(("request_prompt", texts::directory_prompt_too_long().into()));
-            }
-            Some(Some(_)) => {
-                fields.push(("request_prompt", texts::directory_prompt_invalid().into()));
-            }
-            _ => {}
+        let prompt = offers_prompt.then(|| join_question::validate(&form.prompt));
+        if let Some(code) = prompt.flatten() {
+            fields.push(("request_prompt", join_question::message(code).into()));
         }
         match offers_tag.then(|| validate_tag(&form.tag, &form.tag_emoji)) {
             Some(Some("required")) => {
@@ -604,7 +607,7 @@ pub(super) fn label(ui: &mut Ui, s: &str) {
 /// `Switch` with its label (`.ui-choice-row--between`): 36px (the 4px
 /// padding inside the min-height), the label left, the switch right; the
 /// whole row toggles it.
-fn switch(ui: &mut Ui, id: &str, label: &str, on: &mut bool) -> bool {
+pub(super) fn switch(ui: &mut Ui, id: &str, label: &str, on: &mut bool) -> bool {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
@@ -729,6 +732,10 @@ mod tests {
         /// What `GET /directory` answers: on, off, or (`None`) a failure.
         directory: Option<bool>,
         settings: Value,
+        /// The server's fields of GEL-153; a v0.29 server has none.
+        approval: Value,
+        /// The link of Kai's request.
+        invite: Value,
     }
 
     fn settings(listed: bool, description: &str, language: Value, delisted: bool) -> Value {
@@ -744,6 +751,8 @@ mod tests {
             permissions: json!(["manage_server", "moderate_members", "manage_channels"]),
             directory: Some(true),
             settings,
+            approval: json!({}),
+            invite: Value::Null,
         }
     }
 
@@ -754,6 +763,13 @@ mod tests {
         FakeApi::start(true, move |method, path, body| {
             use std::sync::atomic::Ordering;
             let base = format!("/servers/{HOME}");
+            let fill = |server: &mut Value| {
+                server["role"] = json!(stand.role);
+                server["permissions"] = stand.permissions.clone();
+                for (field, value) in stand.approval.as_object().expect("fields") {
+                    server[field] = value.clone();
+                }
+            };
             let write = || {
                 sent.lock()
                     .push((format!("{method} {path}"), body.to_owned()));
@@ -774,14 +790,12 @@ mod tests {
                 ("GET", "/directory") => Some(Reply::error(500, "internal")),
                 ("GET", "/servers") => {
                     let mut list = workspace(method, path)?.body;
-                    list[0]["role"] = json!(stand.role);
-                    list[0]["permissions"] = stand.permissions.clone();
+                    fill(&mut list[0]);
                     Some(Reply::json(list))
                 }
                 ("GET", p) if p == base => {
                     let mut server = workspace(method, path)?.body;
-                    server["role"] = json!(stand.role);
-                    server["permissions"] = stand.permissions.clone();
+                    fill(&mut server);
                     Some(Reply::json(server))
                 }
                 ("GET", p) if p == format!("{base}/listing") => {
@@ -800,7 +814,7 @@ mod tests {
                     }
                     Some(Reply::json(json!([{
                         "user_id": KAI, "name": "Kai", "avatar_url": null,
-                        "message": "Darf ich mitmachen?",
+                        "message": "Darf ich mitmachen?", "invite": stand.invite,
                         "created_at": "2026-11-11T08:00:00Z"
                     }])))
                 }
@@ -1097,6 +1111,71 @@ mod tests {
         assert_eq!(sent.lock().len(), 1);
     }
 
+    /// GEL-153: where new members need approval the listing takes only
+    /// requests, says so instead of offering "Offen", and leaves the stored
+    /// choice and the question alone.
+    #[test]
+    fn a_server_that_needs_approval_lists_on_request() {
+        let _config = TempConfig::new("directory-approval");
+        let mut listed = settings(true, "Gemütlich.", json!("de"), false);
+        listed["join_mode"] = json!("open");
+        listed["request_prompt"] = json!("Woher?");
+        listed["message_required"] = json!(false);
+        let sent = Sent::default();
+        let mut stand = owner(listed);
+        stand.approval = json!({"join_approval": true, "join_request_prompt": "Woher?",
+            "join_message_required": false});
+        let api = api(stand, Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        harness.get_by_label(
+            "Auf Anfrage, weil neue Mitglieder eine Freigabe brauchen. \
+             Das stellst du unter Einladungen ein.",
+        );
+        let auf_anfrage = harness.query_by_role_and_label(Role::RadioButton, "Auf Anfrage");
+        assert!(auf_anfrage.is_none());
+        // Einladungen has the one question.
+        let prompts = harness.query_all_by_role_and_label(Role::TextInput, "Frage an Anfragende");
+        assert_eq!(prompts.count(), 1);
+        let preview = harness.get_by_role_and_label(Role::Button, "Beitritt anfragen");
+        assert!(preview.accesskit_node().is_hidden());
+
+        click_role(&mut harness, Role::Switch, "Im Verzeichnis zeigen");
+        wait_until_idle(&mut harness);
+        save(&mut harness);
+        let put = format!("PUT /servers/{HOME}/listing");
+        wait_for(&mut harness, "the save", |_| api.saw(&put));
+        let body: Value = serde_json::from_str(&sent_to(&sent, &put).unwrap()).unwrap();
+        assert_eq!(body["join_mode"], "open");
+        assert!(body.get("request_prompt").is_none(), "{body}");
+    }
+
+    /// GEL-153: a request through a link says whose it is.
+    #[test]
+    fn a_request_through_a_link_names_who_invited() {
+        let _config = TempConfig::new("directory-via-invite");
+        for (by, label) in [
+            (
+                json!({"id": KAI, "name": "Mia"}),
+                "Kai über Einladung von Mia Darf ich mitmachen?",
+            ),
+            (Value::Null, "Kai über eine Einladung Darf ich mitmachen?"),
+        ] {
+            let mut stand = owner(settings(false, "", Value::Null, false));
+            // The queue works while the directory is off.
+            stand.directory = Some(false);
+            stand.invite = json!({"code": "abc", "by": by});
+            let api = api(stand, Sent::default());
+            let mut harness = launcher(&api, &route());
+            harness.set_size(egui::vec2(1280.0, 1400.0));
+            open_section(&mut harness);
+            wait_for(&mut harness, label, |h| {
+                h.query_by_role_and_label(Role::Button, label).is_some()
+            });
+        }
+    }
+
     /// GEL-98: a listed server's owner sets its tag; unlisted there is
     /// none to set, nor on a v0.28 server, which sends no `tag` (remove in
     /// v0.30).
@@ -1312,6 +1391,8 @@ mod tests {
             permissions: json!(["moderate_members"]),
             directory: Some(true),
             settings: settings(true, "Gemütlich.", json!("de"), false),
+            approval: json!({}),
+            invite: Value::Null,
         };
         let api = api(stand, Arc::clone(&sent));
         let mut harness = launcher(&api, &route());
@@ -1344,6 +1425,8 @@ mod tests {
             permissions: json!(["moderate_members"]),
             directory: Some(true),
             settings: settings(true, "Gemütlich.", json!("de"), false),
+            approval: json!({}),
+            invite: Value::Null,
         };
         let api = api(stand, Arc::clone(&sent));
         let mut harness = launcher(&api, &route());
@@ -1377,6 +1460,8 @@ mod tests {
                 permissions: json!([]),
                 directory: Some(true),
                 settings: settings(false, "", Value::Null, false),
+                approval: json!({}),
+                invite: Value::Null,
             },
             Stand {
                 directory: None,

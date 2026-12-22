@@ -1354,6 +1354,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     for text in attachments::take_download_errors(ui.ctx()) {
         app.toasts.error(text);
     }
+    let requests = crate::screens::discover::requests_version(ui.ctx());
+    chat.invites.follow_requests(requests);
     // An invite card's join: the server opens, as from the invite page.
     for joined in chat.invites.take_joined() {
         match joined {
@@ -1409,6 +1411,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             ListAction::Row(RowAction::Invite(action)) => match action {
                 invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
+                invite_card::InviteAction::Request(code) => {
+                    app.nav.navigate(&format!("/invite/{code}"));
+                }
                 invite_card::InviteAction::Open(server) => {
                     app.nav.navigate(&format!("/s/{server}"));
                 }
