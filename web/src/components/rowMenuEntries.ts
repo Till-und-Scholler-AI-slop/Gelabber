@@ -8,6 +8,8 @@ import {
   inheritLabel,
   levelHint,
   mutedLine,
+  type Inherited,
+  type MutedAbove,
   type Snapshot,
 } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -72,7 +74,7 @@ export type NotificationMenuActions = {
   /** Whether anything is unread to mark read. */
   unread: boolean;
   own: Snapshot;
-  inherited: NotifyLevel;
+  inherited: Inherited;
   isLevel: (level: NotifyLevel | null) => boolean;
   /** Resolves to its "Rückgängig". */
   markRead: () => Promise<UndoRead>;
@@ -81,18 +83,18 @@ export type NotificationMenuActions = {
   setLevel: (level: NotifyLevel | null) => Promise<unknown>;
   /** Saves a setting as it was before a change. */
   restore: (snapshot: Snapshot) => Promise<unknown>;
-  /** A channel's server while its mute silences the channel (GEL-199):
-   * its name and its setting. */
-  mutedServer: { name: string; own: Snapshot } | null;
-  unmuteServer: () => Promise<unknown>;
-  restoreServer: (snapshot: Snapshot) => Promise<unknown>;
+  /** The server, or a channel's category, whose mute silences the target
+   * too. */
+  mutedAbove: MutedAbove | null;
+  unmuteAbove: () => Promise<unknown>;
+  restoreAbove: (above: MutedAbove) => Promise<unknown>;
   openSettings: () => void;
 };
 
 /**
- * The notification entries of a server, channel or conversation: mark it
- * read, mute it (or end the mute, or that of the channel's server), its
- * level, and the dialog with all of it. All direct messages together can
+ * The notification entries of a server, category, channel or conversation:
+ * mark it read, mute it (or end the mute, or that of the server or category
+ * it is in), its level, and the dialog with all of it. All direct messages together can
  * only be marked read; marking read waits for something unread. `failed`
  * reports a save that did not go through, naming what did not happen.
  */
@@ -134,16 +136,21 @@ export function notificationEntries(
           icon: "bell-off",
           onSelect: () => saving(actions.unmute()),
         }
-      : actions.mutedServer
-        ? // Muting the channel too would change nothing you notice.
+      : actions.mutedAbove
+        ? // Muting this too would change nothing you notice.
           {
             kind: "item",
-            label: translate(shell, "rowMenu.unmuteServer"),
+            label: translate(
+              shell,
+              actions.mutedAbove.scope === "server"
+                ? "rowMenu.unmuteServer"
+                : "rowMenu.unmuteCategory",
+            ),
             hint: translate(shell, "rowMenu.mutedThrough", {
-              server: actions.mutedServer.name,
+              name: actions.mutedAbove.name,
             }),
             icon: "bell-off",
-            onSelect: () => saving(actions.unmuteServer()),
+            onSelect: () => saving(actions.unmuteAbove()),
           }
         : {
             kind: "submenu",

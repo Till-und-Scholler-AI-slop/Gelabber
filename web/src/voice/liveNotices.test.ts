@@ -321,7 +321,7 @@ describe("whether a new Live is announced", () => {
         now,
         setting: liveNoticeSetting(
           settings,
-          { id: "srv", defaultLevel },
+          { id: "srv", defaultLevel, categoryId: null },
           "lounge",
           true,
           now,
@@ -385,7 +385,7 @@ describe("whether a new Live is announced", () => {
         now,
         setting: liveNoticeSetting(
           settings,
-          { id: "srv", defaultLevel },
+          { id: "srv", defaultLevel, categoryId: null },
           "lounge",
           account,
           now,

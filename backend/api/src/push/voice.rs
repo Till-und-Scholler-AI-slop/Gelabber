@@ -6,12 +6,13 @@
 //! the server (`live` on its setting) decides when there is one, whatever
 //! the level. Without one, a Live reaches who has the account's Live
 //! notices on and is at "all" for the voice channel: its level as for a
-//! message of its chat (GEL-512), else the server's, else the server's
-//! default level (GEL-203). Never where the voice channel or the server is
-//! muted, not the people in a voice channel of that server, whose app shows
-//! it, and nobody who uses the app right now. Once per streamer and server
-//! in [`LIVE_COOLDOWN`], and the push service keeps it only [`LIVE_TTL`]: a
-//! Live heard of an hour late is over.
+//! message of its chat (GEL-512), else its category's (GEL-171), else the
+//! server's, else the server's default level (GEL-203). Never where the
+//! voice channel, its category or the server is muted, not the people in a
+//! voice channel of that server, whose app shows it, and nobody who uses the
+//! app right now. Once per streamer and server in [`LIVE_COOLDOWN`], and the
+//! push service keeps it only [`LIVE_TTL`]: a Live heard of an hour late is
+//! over.
 //!
 //! **A call begins.** Someone sits down in a voice channel nobody was in.
 //! The pages have no notice for that (the channel list shows it), so this
@@ -151,17 +152,18 @@ async fn deliver(
     // Members who see the voice channel and may join it: for a Live those
     // who mute neither the channel nor the server and chose Lives for the
     // server, or made no choice there, keep the account's Live notices on
-    // and are at "all" (the channel's level winning over the server's,
-    // GEL-512, and the server's default level over both missing, GEL-203);
-    // for a call those who asked on the server's setting and do not mute
-    // the server. Live sessions only, not from someone the recipient blocks
+    // and are at "all" (the channel's level winning over its category's,
+    // GEL-171, that over the server's, GEL-512, and the server's default
+    // level over all missing, GEL-203); for a call those who asked on the
+    // server's setting and do not mute the server. A muted category holds
+    // back both. Live sessions only, not from someone the recipient blocks
     // (#565), not in Do not disturb (#590). More than `MAX_RECIPIENTS` of
     // them are a crowd, as for `@everyone`: only those who chose themselves
     // stay, and if they are still more, nobody is paged.
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "WITH hearing AS MATERIALIZED (
             SELECT m.user_id,
-                   ($5 OR ss.live IS TRUE OR COALESCE(cs.level, ss.level) IS NOT NULL) AS chose
+                   ($5 OR ss.live IS TRUE OR COALESCE(cs.level, gs.level, ss.level) IS NOT NULL) AS chose
             FROM server_members m
             JOIN servers sv ON sv.id=m.server_id
             JOIN users u ON u.id=m.user_id
@@ -169,13 +171,16 @@ async fn deliver(
               AND ss.scope_kind='server' AND ss.scope_id=m.server_id
             LEFT JOIN notification_settings cs ON cs.user_id=m.user_id
               AND cs.scope_kind='channel' AND cs.scope_id=$3
+            LEFT JOIN channels ch ON ch.id=$3
+            LEFT JOIN notification_settings gs ON gs.user_id=m.user_id
+              AND gs.scope_kind='category' AND gs.scope_id=ch.category_id
             WHERE m.server_id=$1 AND m.user_id<>$2
               AND channel_visible_to($3, m.user_id)
               AND (m.user_id=sv.owner_id
                    OR server_member_bits(m.server_id, m.user_id) & $4 <> 0)
               AND CASE WHEN $5 THEN ss.voice IS TRUE
                   ELSE COALESCE(ss.live, u.live_notices
-                           AND COALESCE(cs.level, ss.level, sv.default_notify_level)='all')
+                           AND COALESCE(cs.level, gs.level, ss.level, sv.default_notify_level)='all')
                        AND NOT (cs.muted IS TRUE
                                 AND (cs.muted_until IS NULL OR cs.muted_until>now()))
                   END
@@ -183,6 +188,8 @@ async fn deliver(
               AND NOT EXISTS (SELECT 1 FROM user_blocks b
                               WHERE b.blocker_id=m.user_id AND b.blocked_id=$2)
               AND NOT ",
+        crate::category_mutes!(),
+        " AND NOT ",
         crate::dnd_active!(),
         "), picked AS (
             SELECT user_id FROM hearing

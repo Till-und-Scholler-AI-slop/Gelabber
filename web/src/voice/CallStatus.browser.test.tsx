@@ -124,6 +124,7 @@ function Screen() {
           onOpenProfile={noop}
           onSetStatus={noop}
           onChannelNotifications={noop}
+          onCategoryNotifications={noop}
         />
       </div>
     </>

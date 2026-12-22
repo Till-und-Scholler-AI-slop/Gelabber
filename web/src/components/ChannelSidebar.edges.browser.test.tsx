@@ -115,6 +115,7 @@ async function renderLong() {
           onOpenProfile={noop}
           onSetStatus={noop}
           onChannelNotifications={noop}
+          onCategoryNotifications={noop}
         />
       </aside>
     </QueryClientProvider>,

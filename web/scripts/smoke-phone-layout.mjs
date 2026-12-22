@@ -142,6 +142,7 @@ function answer(path, method, body) {
     path === "/api/dms/requests" ||
     path === "/api/messages/unread" ||
     path === "/api/notification-settings" ||
+    path === "/api/category-notification-settings" ||
     path === "/api/users/me/blocks"
   )
     return [];

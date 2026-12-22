@@ -17,8 +17,8 @@ vi.mock("./notificationActions.ts", async (original) => ({
     own: { level: null, muted: false, muted_until: null },
     muted: false,
     unread: actions.unread,
-    serverMuted: false,
-    inherited: "all",
+    mutedAbove: null,
+    inherited: { level: "all", from: "server" },
     isLevel: (level: string | null) => level === "all",
     voice: actions.voice,
     setVoice: vi.fn(),
@@ -237,7 +237,7 @@ describe("the channels with their own setting in a server's dialog", () => {
   const channel = (id: string, name: string, serverId = "s1") => ({
     id,
     server_id: serverId,
-    category_id: null,
+    category_id: null as string | null,
     name,
     kind: "text" as const,
     created_at: "",
@@ -307,14 +307,37 @@ describe("the channels with their own setting in a server's dialog", () => {
     ]);
   });
 
-  it("says that every channel follows the server when none has its own", () => {
+  it("lists categories above their channels, which follow their level (GEL-171)", () => {
+    cache.servers = {
+      s1: {
+        ...detail("s1", [
+          { ...channel("c1", "termine"), category_id: "k1" },
+          channel("c2", "allgemein"),
+        ]),
+        categories: [{ id: "k1", name: "Planung" }],
+      } as unknown as ServerDetail,
+    };
+    cache.settings = [
+      own("c1", { muted: true }),
+      { ...own("k1", { level: "mentions" }), scope: "category" },
+      { ...own("gone", { muted: true }), scope: "category" },
+    ];
+    expect(rows(render(server))).toEqual([
+      "Planung Nur @Erwähnungen [Planung zurücksetzen]",
+      "#termine Wie die Kategorie (Nur @Erwähnungen) Stumm, bis du es aufhebst [#termine zurücksetzen]",
+    ]);
+  });
+
+  it("says that all follow the server when none has its own", () => {
     cache.servers = { s1: detail("s1", [channel("c1", "allgemein")]) };
     const html = render(server);
-    expect(html).toContain("Kanäle mit eigener Einstellung");
-    expect(html).toContain("Alle Kanäle folgen dem Server.");
+    expect(html).toContain("Kategorien und Kanäle mit eigener Einstellung");
+    expect(html).toContain("Alle Kategorien und Kanäle folgen dem Server.");
     expect(rows(html)).toEqual([]);
 
     setLocale("en", { persist: false });
-    expect(render(server)).toContain("Every channel follows the server.");
+    expect(render(server)).toContain(
+      "Every category and channel follows the server.",
+    );
   });
 });

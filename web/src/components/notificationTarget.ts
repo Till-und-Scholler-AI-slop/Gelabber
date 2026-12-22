@@ -1,4 +1,4 @@
-// Which server or conversation the notification dialog is open for.
+// Which server, category or conversation the notification dialog is open for.
 import { create } from "zustand";
 
 import type { NotificationScope } from "../messages/notificationSettings.ts";
@@ -6,9 +6,9 @@ import type { NotificationScope } from "../messages/notificationSettings.ts";
 export type NotificationTarget = {
   scope: NotificationScope;
   id: string;
-  /** "#allgemein", a server's or a person's name. */
+  /** "#allgemein", a server's, a category's or a person's name. */
   name: string;
-  /** A server channel: inherits from this server. */
+  /** A server channel or a category: inherits from this server. */
   serverId?: string;
   dm?: boolean;
   /** All direct messages (the rail's home tile): only "mark as read". */

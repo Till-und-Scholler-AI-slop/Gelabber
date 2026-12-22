@@ -36,6 +36,7 @@ use crate::store::{Notice, OpState, Session, State};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingTarget {
     Server(Uuid),
+    Category(Uuid),
     /// A text channel or a DM.
     Channel(Uuid),
 }

@@ -125,6 +125,73 @@ async fn a_server_is_read_in_one_request_and_nothing_else(pool: PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
+/// GEL-171: a category is read in one request: the channels in it that the
+/// member sees, told to the account's other sockets in one `rd` frame.
+#[sqlx::test]
+async fn a_category_is_read_in_one_request_and_nothing_else(pool: PgPool) {
+    let mut a = user(&pool, "a@test.example", "Ada").await;
+    let mut b = user(&pool, "b@test.example", "Bob").await;
+    let (sid, outside) = server(&mut a, &mut b, "Eins").await;
+    let created = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/categories"),
+            Some(json!({ "name": "Orga" })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let category = created.body["id"].as_str().unwrap().to_owned();
+    let mut inside = Vec::new();
+    for (name, limited) in [("eins", false), ("zwei", false), ("leitung", true)] {
+        let r = a
+            .send(
+                Method::POST,
+                &format!("/api/servers/{sid}/channels"),
+                Some(json!({
+                    "name": name, "kind": "text", "category_id": category,
+                    "limited": limited, "role_ids": [],
+                })),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        inside.push(r.body["id"].as_str().unwrap().to_owned());
+    }
+    for c in inside.iter().chain([&outside]) {
+        post(&mut a, c, "hallo").await;
+    }
+
+    let (addr, _state) = common::serve_ws(pool.clone()).await;
+    let mut other_device = common::ws::connect(addr, &b).await;
+    let path = format!("/api/categories/{category}/read");
+    let r = b.send(Method::PUT, &path, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let ids = |rows: &Value| {
+        let mut ids: Vec<String> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["channel_id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let mut seen = inside[..2].to_vec();
+    seen.sort_unstable();
+    assert_eq!(ids(&r.body), seen);
+    let rows = unread(&mut b).await;
+    assert_eq!(count(&rows, &inside[0]), 0);
+    assert_eq!(count(&rows, &inside[1]), 0);
+    assert_eq!(count(&rows, &outside), 1);
+    let frame = common::ws::until(&mut other_device, |f| f["op"] == "rd").await;
+    assert_eq!(ids(&frame["d"]), seen, "{frame}");
+
+    let again = b.send(Method::PUT, &path, None).await;
+    assert_eq!(again.body, json!([]));
+    let mut c = user(&pool, "c@test.example", "Cem").await;
+    let r = c.send(Method::PUT, &path, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
 #[sqlx::test]
 async fn read_all_and_dms_only(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
