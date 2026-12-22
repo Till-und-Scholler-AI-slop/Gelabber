@@ -214,6 +214,9 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         server: detail.server.id,
     };
     let server = scratch.server;
+    // The line that Jonas joined, before the messages; a v0.29 server
+    // writes none (remove in v0.31).
+    let lines = usize::from(detail.server.system_channel_id.is_some());
     let text = detail
         .channels
         .iter()
@@ -293,15 +296,14 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     });
     wait(&jonas, "pending confirmed", |s| {
         s.messages(text)
-            .is_some_and(|h| h.pending.is_empty() && h.messages.len() == 2)
+            .is_some_and(|h| h.pending.is_empty() && h.messages.len() == 1 + lines)
     });
-    // The line that he joined stands before his message.
-    let (joined, message) = jonas.with_state(|s| {
-        let messages = &s.messages(text).unwrap().messages;
-        (messages[0].clone(), messages[1].clone())
-    });
-    assert!(joined.system.is_some_and(|line| line.member_joined()));
-    assert_eq!(joined.author.id, jonas_id);
+    let messages = jonas.with_state(|s| s.messages(text).unwrap().messages.clone());
+    let (joined, message) = (&messages[..lines], messages[lines].clone());
+    for line in joined {
+        assert!(line.system.as_ref().is_some_and(|s| s.member_joined()));
+        assert_eq!(line.author.id, jonas_id);
+    }
     assert_eq!(message.author.id, jonas_id);
     assert!(message.nonce.is_some());
 
@@ -347,7 +349,10 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         s.find_message(message.id).is_none()
     });
     lena.with_state(|s| {
-        let reply = s.messages(text).unwrap().messages[1].reply.clone().unwrap();
+        let reply = s.messages(text).unwrap().messages[lines]
+            .reply
+            .clone()
+            .unwrap();
         assert!(reply.deleted);
     });
 

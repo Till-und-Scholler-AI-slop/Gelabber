@@ -210,8 +210,9 @@ for (const engine of [chromium, firefox]) {
         exact: true,
       })
       .waitFor();
-    const snapshot = (await request(1, "GET", `/channels/${channel}/messages`))
-      .messages[0];
+    const snapshot = (
+      await request(1, "GET", `/channels/${channel}/messages`)
+    ).messages.find((entry) => entry.id === message.id);
     assert.equal(snapshot.content, message.content);
     assert.equal(snapshot.edited_at, null);
     assert.equal(snapshot.reactions.length, 2);
