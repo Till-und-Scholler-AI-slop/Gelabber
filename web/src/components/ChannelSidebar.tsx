@@ -178,7 +178,8 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
  * members choose themselves (GEL-163, where there are any), creating
  * channels and categories for those who may, the settings (or the
  * member list) with the open flags for their moderators, the join requests
- * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for everyone but the owner reporting the server
+ * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for
+ * everyone but the owner reporting the server
  * and, last and red, leaving.
  */
 export function ServerMenuItems({
