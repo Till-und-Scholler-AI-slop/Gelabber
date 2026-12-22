@@ -24,6 +24,8 @@ pub const ACCESS_MEMBERS_MAX: usize = 200;
 pub const USER_LIMIT_MAX: i64 = 99;
 /// The longest status of a voice channel, in characters (GEL-162).
 pub const VOICE_STATUS_MAX: usize = 100;
+/// The longest description of a role, in characters (GEL-163).
+pub const ROLE_DESCRIPTION_MAX: usize = 100;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
@@ -193,8 +195,26 @@ pub fn user_limit(
 /// `None` = invalid.
 pub fn voice_status(raw: &str) -> Option<Option<String>> {
     let value = raw.trim();
-    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
-    if value.chars().count() > VOICE_STATUS_MAX || value.chars().any(breaks) {
+    if value.chars().count() > VOICE_STATUS_MAX || value.chars().any(breaks_line) {
+        return None;
+    }
+    Some((!value.is_empty()).then(|| value.to_owned()))
+}
+
+fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// What a role is for (GEL-163), trimmed: one line of at most
+/// [`ROLE_DESCRIPTION_MAX`] characters, `Some(None)` for a blank one.
+pub fn role_description(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    let value = raw.trim();
+    if value.chars().count() > ROLE_DESCRIPTION_MAX {
+        errors.insert("description", "too_long");
+        return None;
+    }
+    if value.chars().any(breaks_line) {
+        errors.insert("description", "invalid");
         return None;
     }
     Some((!value.is_empty()).then(|| value.to_owned()))

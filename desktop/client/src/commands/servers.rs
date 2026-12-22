@@ -648,6 +648,79 @@ impl Client {
         });
     }
 
+    /// The signed-in member picks `role` or hands it back (GEL-163), shown
+    /// at once ([`State::role_choices`]). Op key `choose_role:<role>`. One
+    /// request at a time per role: a choice made meanwhile goes after it, so
+    /// the last one stands. The channels follow with the read after it; a
+    /// refusal reads the server again too, the role may be gone.
+    pub fn choose_role(&self, server: Uuid, role: Uuid, chosen: bool) {
+        let under_way = self.write(|s| s.role_choices.insert(role, chosen).is_some());
+        if under_way {
+            return;
+        }
+        let http = self.http().clone();
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let work = async {
+                let mut sending = chosen;
+                loop {
+                    let answer = http.choose_role(server, role, sending).await;
+                    let newer = this.write_in(epoch, |s| {
+                        if let Ok(held) = &answer
+                            && let Some(detail) = s.server_details.get_mut(&server)
+                            && let Some(me) = detail
+                                .members
+                                .iter_mut()
+                                .find(|m| m.user_id == held.user_id)
+                        {
+                            me.role_ids.retain(|id| *id != role);
+                            if held.role_ids.contains(&role) {
+                                me.role_ids.push(role);
+                            }
+                        }
+                        let newest = s.role_choices.get(&role).copied();
+                        let newer = newest.filter(|on| answer.is_ok() && *on != sending);
+                        if newer.is_none() {
+                            s.role_choices.remove(&role);
+                        }
+                        newer
+                    });
+                    match newer.flatten() {
+                        Some(on) => sending = on,
+                        None => return answer.map(|_| ()),
+                    }
+                }
+            };
+            if this
+                .op(&format!("choose_role:{role}"), work)
+                .await
+                .is_some()
+            {
+                this.reload_servers().await;
+            }
+            let _ = this.reload_server(server).await;
+        });
+    }
+
+    /// The "Choose roles" step of the join is done or skipped (GEL-163). Op
+    /// key `role_choice:<server>`.
+    pub fn close_role_choice(&self, server: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            format!("role_choice:{server}"),
+            async move { http.close_role_choice(server).await },
+            move |s, ()| {
+                if let Some(entry) = s.servers.iter_mut().find(|v| v.id == server) {
+                    entry.role_choice = false;
+                }
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    detail.server.role_choice = false;
+                }
+            },
+        );
+    }
+
     /// Revokes an invite link in the background (one a dialog made and
     /// nobody got). Op key `revoke:<code>`.
     pub fn revoke_invite(&self, code: &str) {

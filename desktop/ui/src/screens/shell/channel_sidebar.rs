@@ -224,6 +224,7 @@ pub fn show(
                 // A v0.28 server keeps no nickname per server (remove in
                 // v0.30), and a preview changes nothing of the account.
                 profile: app.client.keeps_server_profiles() && !previewing,
+                chooses: super::role_choice::offered(app, server),
                 // Everyone but the owner (GEL-136).
                 reports: !owner && !previewing,
                 // `manage_server` or `moderate_members` (GEL-157).
@@ -1455,6 +1456,8 @@ struct ServerMenu {
     stays: bool,
     /// "Serverprofil bearbeiten" (GEL-91).
     profile: bool,
+    /// "Rollen wählen" (GEL-163).
+    chooses: bool,
     /// "Server melden" (GEL-136).
     reports: bool,
     /// "Beitritte pausieren…" (GEL-157).
@@ -1479,6 +1482,7 @@ fn server_menu(
     const REPORT: u8 = 6;
     const PAUSE: u8 = 7;
     const PROFILE: u8 = 8;
+    const ROLES: u8 = 9;
     /// The entry to the settings, which counts the open flags.
     const SETTINGS: u8 = 4;
     let ServerMenu {
@@ -1488,6 +1492,7 @@ fn server_menu(
         can_settings,
         stays,
         profile,
+        chooses,
         reports,
         pauses,
         flags,
@@ -1503,6 +1508,9 @@ fn server_menu(
     ));
     if profile {
         items.push((Icon::Pencil, shell::server_menu_profile(), PROFILE));
+    }
+    if chooses {
+        items.push((Icon::Check, servers::role_choice_title(), ROLES));
     }
     if can_manage {
         items.push((Icon::Plus, shell::server_menu_create_channel(), 2));
@@ -1579,6 +1587,7 @@ fn server_menu(
                     super::overlays::ask(ui.ctx(), super::overlays::Question::pause_joins(server))
                 }
                 PROFILE => super::server_profile::open(ui.ctx(), server),
+                ROLES => super::role_choice::open(ui.ctx(), server),
                 REPORT => super::overlays::open_report(
                     ui.ctx(),
                     super::overlays::report::Target::Server {

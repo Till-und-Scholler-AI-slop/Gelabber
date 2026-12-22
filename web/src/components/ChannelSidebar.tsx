@@ -93,6 +93,7 @@ import {
   BellOffIcon,
   CameraIcon,
   ChatIcon,
+  CheckIcon,
   ChevronIcon,
   EyeIcon,
   FlagIcon,
@@ -120,6 +121,8 @@ import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { useLeaveFromMenu } from "../servers/leave.ts";
 import { PauseJoinsDialog } from "../servers/JoinsPause.tsx";
+import { RoleChoiceDialog } from "../servers/RoleChoice.tsx";
+import { selfAssignableRoles } from "../servers/roles.ts";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -168,7 +171,8 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 
 /**
  * The entries of the server menu: invite for those who may, notifications,
- * the user's own name in the server (GEL-91, not from a preview), creating
+ * the user's own name in the server (GEL-91, not from a preview), the roles
+ * members choose themselves (GEL-163, where there are any), creating
  * channels and categories for those who may, the settings (or the
  * member list) with the open flags for their moderators, pausing joins for
  * moderators (GEL-157), and for everyone but the owner reporting the server
@@ -180,6 +184,7 @@ export function ServerMenuItems({
   onInvite,
   onNotifications,
   onEditProfile,
+  onChooseRoles,
   onCreateChannel,
   onCreateCategory,
   onPauseJoins,
@@ -191,6 +196,7 @@ export function ServerMenuItems({
   onInvite: () => void;
   onNotifications: () => void;
   onEditProfile: () => void;
+  onChooseRoles: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
   onPauseJoins: () => void;
@@ -231,6 +237,18 @@ export function ServerMenuItems({
           {t("serverMenu.editProfile")}
         </button>
       )}
+      {server.role !== "owner" &&
+      !preview &&
+      selfAssignableRoles(server).length > 0 ? (
+        <button
+          type="button"
+          className="shell-menu-item"
+          onClick={onChooseRoles}
+        >
+          <CheckIcon size={16} />
+          {t("serverMenu.chooseRoles")}
+        </button>
+      ) : null}
       {can(server, "manage_channels") ? (
         <>
           <button
@@ -322,6 +340,7 @@ export function ChannelSidebar({
   const [inviting, setInviting] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [choosingRoles, setChoosingRoles] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
@@ -375,6 +394,7 @@ export function ChannelSidebar({
                 )
               }
               onEditProfile={() => fromDrawer(() => setEditingProfile(true))}
+              onChooseRoles={() => fromDrawer(() => setChoosingRoles(true))}
               onCreateChannel={() =>
                 fromDrawer(() =>
                   setChannelDialog({
@@ -477,6 +497,11 @@ export function ChannelSidebar({
                 server={server}
                 open={editingProfile}
                 onClose={() => setEditingProfile(false)}
+              />
+              <RoleChoiceDialog
+                server={server}
+                open={choosingRoles}
+                onClose={() => setChoosingRoles(false)}
               />
               <CallStatusDialog
                 serverId={server.id}

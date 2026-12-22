@@ -86,12 +86,16 @@ impl InviteRoles {
                 }
             });
         if !given.is_empty() {
-            self.note(ui, app, server);
+            // A role members pick does not spare them the wait (GEL-163).
+            let counts = offered
+                .iter()
+                .any(|role| given.contains(&role.id) && !role.self_assignable);
+            self.note(ui, app, server, counts);
         }
         pressed
     }
 
-    fn note(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid) {
+    fn note(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid, counts: bool) {
         if self.waits.is_none() && self.asking.is_none() {
             let http = app.client.http().clone();
             self.asking = Some(Pending::spawn(app.client, async move {
@@ -109,7 +113,7 @@ impl InviteRoles {
             announce(&read, Role::Status, line);
         };
         say(servers::invite_roles_warning());
-        if self.waits == Some(true) {
+        if counts && self.waits == Some(true) {
             say(servers::invite_roles_no_wait());
         }
     }
@@ -167,6 +171,15 @@ mod tests {
                     })))
                 }
                 ("DELETE", at) if at.starts_with("/invites/") => Some(Reply::json(Value::Null)),
+                ("GET", at) if at == format!("/servers/{HOME}") => {
+                    let mut reply = workspace(method, path)?;
+                    let mut picked = reply.body["roles"][1].clone();
+                    picked["id"] = json!("00000000-0000-4000-8000-0000000000d3");
+                    picked["name"] = json!("Spielrunde");
+                    picked["self_assignable"] = json!(true);
+                    reply.body["roles"].as_array_mut()?.push(picked);
+                    Some(reply)
+                }
                 _ => workspace(method, path),
             }
         });
@@ -221,6 +234,23 @@ mod tests {
         });
         wait_until_idle(&mut h);
         assert!(h.query_by_label(NO_WAIT).is_none());
+    }
+
+    /// Such a role does not count for the waiting period (GEL-163).
+    #[test]
+    fn a_role_members_pick_does_not_spare_them_the_wait() {
+        let _config = TempConfig::new("invite-roles-picked");
+        let (api, _made) = api("0.30.0", Some(10));
+        let mut h = options(&api);
+        click_role(&mut h, A11y::CheckBox, "Spielrunde");
+        wait_for_label(&mut h, WARNING);
+        wait_for(&mut h, "the safety settings", |_| {
+            api.saw(&format!("GET /servers/{HOME}/safety"))
+        });
+        wait_until_idle(&mut h);
+        assert!(h.query_by_label(NO_WAIT).is_none());
+        click_role(&mut h, A11y::CheckBox, "Stammgäste");
+        wait_for_label(&mut h, NO_WAIT);
     }
 
     /// It would make the link without the roles (remove in v0.31).

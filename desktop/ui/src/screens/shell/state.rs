@@ -189,6 +189,8 @@ pub enum Dialog {
     CallStatus(super::call_status::Edit),
     /// The account's nickname in one server (GEL-91).
     ServerProfile(Box<super::server_profile::Edit>),
+    /// "Rollen wählen" (GEL-163).
+    RoleChoice(super::role_choice::Edit),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
@@ -316,6 +318,9 @@ pub struct ShellState {
     pub row_menu: Option<super::row_menu::Open>,
     /// The full voice channels whose people the user unfolded to names.
     pub open_crowds: HashSet<Uuid>,
+    /// The memberships, by server and when they began, whose steps after
+    /// joining were closed here.
+    pub closed_join_steps: HashSet<(Uuid, chrono::DateTime<chrono::Utc>)>,
     /// Servers being left or deleted: still listed until the request ends.
     pub left: HashSet<Uuid>,
 }

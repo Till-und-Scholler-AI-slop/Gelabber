@@ -76,6 +76,9 @@ export type Server = {
   /** The text channel where a line says who joined (GEL-138), also for who
    * cannot see it; null for none. */
   system_channel_id: string | null;
+  /** The caller joined and has not closed "Rollen wählen" yet (GEL-163).
+   * Absent from a v0.29 server: nothing to choose (remove in v0.31). */
+  role_choice?: boolean;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -224,6 +227,13 @@ export type ServerRole = {
   /** "Jeder darf diese Rolle erwähnen" (GEL-107): anyone may mention it;
    * else only who may use `@everyone`. */
   mentionable: boolean;
+  /** "Mitglieder können diese Rolle selbst wählen" (GEL-163): only a role
+   * without permissions, and it gives its holders no rank. Absent from a
+   * v0.29 server: no (remove in v0.31). */
+  self_assignable?: boolean;
+  /** What members read next to the role when they choose (GEL-163). Absent
+   * from a v0.29 server: none (remove in v0.31). */
+  description?: string | null;
   created_at: string;
 };
 
@@ -433,8 +443,8 @@ export type CreateRoleInput = {
   mentionable?: boolean;
 };
 
-/** Full replacement of the fields given. `""` clears `color2` and `icon`
- * (GEL-82). */
+/** Full replacement of the fields given. `""` clears `color2`, `icon`
+ * (GEL-82) and `description` (GEL-163). */
 export type UpdateRoleInput = {
   name?: string;
   color?: RoleColor;
@@ -443,6 +453,8 @@ export type UpdateRoleInput = {
   permissions?: Permission[];
   hoist?: boolean;
   mentionable?: boolean;
+  self_assignable?: boolean;
+  description?: string;
 };
 
 export type MemberRoles = {

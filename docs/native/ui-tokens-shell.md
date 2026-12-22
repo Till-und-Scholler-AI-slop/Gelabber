@@ -518,7 +518,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | Position | absolute, top = button bottom + 6px, left = button left; width max(button width, 208px) |
 | Box | flex column gap 2px, padding 8px, border 1px `--lr-border`, radius `--lr-radius-lg` 10px, bg `--lr-elevated`, shadow `--lr-shadow-1`, z 35 |
 | Item | min-height 36, padding 0 10px, gap 10px, radius 5px, `--lr-type-ui` (500 13px/1.35), `--lr-text`; icon 16px `--lr-muted`; hover bg `--lr-hover` |
-| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; last: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder" |
+| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; `CheckIcon` "Rollen wählen" (v0.30, GEL-163: not for the owner, while the server has roles that members pick; ui-auth-settings-dialogs §8.5); last: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder" |
 | Open / close | opacity 0→1 + scale .96→1 from top-left, 180ms ease-enter; close 130ms ease-exit |
 | Geometry at 1280×800 | the `details` wrapper is 72..249 × 38 (y 6.5..44.5), so width = max(177, 208) = 208 → popup x 72..280, top y 50.5; height = 2·8 padding + 2 border + n·36 + (n−1)·2 (5 items → 196, so y 50.5..246.5) |
 

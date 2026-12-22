@@ -147,6 +147,9 @@ export function ChannelAccessField({
                   {role.name}
                 </span>
               }
+              description={
+                role.self_assignable ? t("channel.roleSelfAssignable") : null
+              }
               checked={held.has(role.id)}
               disabled={isPendingId(role.id)}
               onChange={() => onChange(toggleAccess(value, role.id))}

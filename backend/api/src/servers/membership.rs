@@ -19,10 +19,11 @@ use super::safety::JoinsPause;
 /// The select list that builds a [`Membership`], over `servers s` joined
 /// with the caller's `server_members m`: the server row, the caller, when
 /// they joined, their custom role ids by position, the bit-or of those
-/// roles' flags, the smallest position among those roles, whether an
-/// operator blocked the server, the end of the caller's timeout and of
-/// their waiting period while each runs, and the server's pause of joins
-/// while it is active (the database clock decides).
+/// roles' flags, their rank among the roles, whether an operator blocked
+/// the server, the end of the caller's timeout and of their waiting period
+/// while each runs, whether they still choose their roles after joining, and
+/// the server's pause of joins while it is active (the database clock
+/// decides).
 macro_rules! membership_columns {
     () => {
         concat!(
@@ -36,13 +37,11 @@ macro_rules! membership_columns {
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id), 0) \
              AS role_permissions, \
-         (SELECT min(r.position) FROM server_member_roles mr \
-            JOIN server_roles r ON r.id = mr.role_id \
-           WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position, \
+         server_member_top_position(m.server_id, m.user_id) AS top_position, \
          (SELECT t.until FROM server_timeouts t \
            WHERE t.server_id = m.server_id AND t.user_id = m.user_id AND t.until > now()) \
              AS timeout_until, \
-         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, \
+         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, m.role_choice, \
          (SELECT p.until FROM server_joins_pauses p WHERE p.server_id = s.id) \
              AS joins_pause_until, \
          (SELECT p.dms FROM server_joins_pauses p WHERE p.server_id = s.id) \
@@ -76,15 +75,19 @@ pub struct Membership {
     /// The union of those roles' flags.
     #[sqlx(try_from = "i32")]
     pub role_permissions: Permissions,
-    /// The smallest `position` among those roles; `None` without one.
+    /// The smallest `position` among those roles; `None` without one. Roles
+    /// members pick for themselves do not count (GEL-163).
     pub top_position: Option<i32>,
     /// When the caller's timeout ends (GEL-113); `None` without a running
     /// one. The owner never has one: a handover ends it.
     pub timeout_until: Option<DateTime<Utc>>,
     /// When the caller's waiting period as a new member ends (GEL-157);
     /// `None` while they do not wait. Never for the owner or a holder of a
-    /// custom role.
+    /// custom role that members cannot pick themselves.
     pub waiting_until: Option<DateTime<Utc>>,
+    /// The step after joining that offers the server's self-assignable roles
+    /// is still to come (GEL-163).
+    pub role_choice: bool,
     /// The server's active pause of joins: its end ...
     pub joins_pause_until: Option<DateTime<Utc>>,
     /// ... and whether it covers DMs; `None` without an active pause. Read
@@ -94,7 +97,8 @@ pub struct Membership {
 
 /// Where a member stands in the server's role order (GEL-317). Custom roles
 /// rank by `position`, the lowest highest; the owner stands above every role
-/// and a member without custom roles below all of them. "Alle Mitglieder"
+/// and a member without custom roles below all of them. A role members pick
+/// for themselves (GEL-163) gives no rank. "Alle Mitglieder"
 /// ranks below every member. Every hierarchy check goes through
 /// [`Rank::outranks`] or [`Rank::outranks_role`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +171,7 @@ impl Membership {
             top_position: None,
             timeout_until: None,
             waiting_until: None,
+            role_choice: false,
             joins_pause_until: None,
             joins_pause_dms: None,
         }

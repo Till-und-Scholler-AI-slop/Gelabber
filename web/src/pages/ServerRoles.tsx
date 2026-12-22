@@ -59,7 +59,7 @@ import {
   useUpdateServer,
 } from "../servers/queries.ts";
 import { roleReach } from "../servers/preview.ts";
-import { ROLE_NAME_MAX } from "../servers/rules.ts";
+import { ROLE_DESCRIPTION_MAX, ROLE_NAME_MAX } from "../servers/rules.ts";
 import {
   BASE_ROLE,
   OWNER_ROLE,
@@ -88,6 +88,7 @@ import {
   removeLock,
   roleCandidates,
   roleCounts,
+  roleDescriptionEdit,
   roleHolders,
   roleRename,
   rolesInOrder,
@@ -503,6 +504,7 @@ function PermissionSwitches({
   checked,
   granted,
   lock,
+  note: groupNote,
   disabled,
   onToggle,
 }: {
@@ -513,6 +515,8 @@ function PermissionSwitches({
   granted?: (permission: Permission) => string | null;
   /** Why the actor may not flip this switch: it is disabled with the note. */
   lock?: (permission: Permission) => RoleLock | null;
+  /** Said once above the switches. */
+  note?: string | undefined;
   disabled?: boolean;
   onToggle?: (permission: Permission) => void;
 }) {
@@ -523,12 +527,18 @@ function PermissionSwitches({
       <h4 id={titleId} className="roles-editor__label">
         {t("roles.permissionsLabel")}
       </h4>
+      {groupNote ? <p className="roles-editor__note">{groupNote}</p> : null}
       <div className="roles-editor__permissions">
         {flags.map((permission) => {
           const via = granted?.(permission.id) ?? null;
           const fixed = via !== null;
           const locked = fixed || disabled ? null : lock?.(permission.id);
-          const note = via ?? (locked ? t(`roles.${locked}`) : null);
+          // The group's note says that one for all of them.
+          const note =
+            via ??
+            (locked && locked !== "selfAssignableLock"
+              ? t(`roles.${locked}`)
+              : null);
           return (
             <label
               key={permission.id}
@@ -661,6 +671,13 @@ function CustomRolePanel({
   // a refused name stays for its error.
   if (name.synced !== role.name && !errors.fields.name)
     setName(syncRoleName(name, role.name));
+  const described = role.description ?? "";
+  const [description, setDescription] = useState<RoleNameField>({
+    text: described,
+    synced: described,
+  });
+  if (description.synced !== described && !errors.fields.description)
+    setDescription(syncRoleName(description, described));
   const nameField = useRef<HTMLInputElement>(null);
   const colorId = useId();
   const tabsId = useId();
@@ -731,11 +748,22 @@ function CustomRolePanel({
   const shown = paletteColor(role.color);
   const color2 = paletteColor(role.color2);
 
+  const describe = () => {
+    const edit = roleDescriptionEdit(latest(), description.text);
+    if (!edit) return;
+    if ("code" in edit) {
+      setFields({ description: fieldMessage("description", edit.code) });
+      return;
+    }
+    status.clear();
+    update.mutate({ id: role.id, patch: edit }, saved);
+  };
+
   /** Turns a switch of the role over: shown apart in the member list
-   * (GEL-321), mentionable by anyone (GEL-107). An undo offers no undo of
-   * its own. */
+   * (GEL-321), mentionable by anyone (GEL-107), for members to choose
+   * (GEL-163). An undo offers no undo of its own. */
   const flip = (
-    flag: "hoist" | "mentionable",
+    flag: "hoist" | "mentionable" | "self_assignable",
     value = !latest()[flag],
     undo = false,
   ) => {
@@ -1051,8 +1079,54 @@ function CustomRolePanel({
                   onChange={() => flip("mentionable")}
                 />
               </label>
+              <label className="ui-choice-row ui-choice-row--between roles-self-assignable">
+                <span className="ui-choice-text">
+                  {t("roles.selfAssignableLabel")}
+                  <small>{t("roles.selfAssignableHint")}</small>
+                </span>
+                {role.permissions.length > 0 ? (
+                  <span className="roles-permission__note">
+                    {t("roles.selfAssignableFlags")}
+                  </span>
+                ) : null}
+                <Switch
+                  checked={role.self_assignable ?? false}
+                  disabled={locked || role.permissions.length > 0}
+                  onChange={() => flip("self_assignable")}
+                />
+              </label>
+              <form
+                className="roles-editor__description"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  describe();
+                }}
+              >
+                <Field
+                  id={`role-description-${role.id}`}
+                  label={t("roles.descriptionLabel")}
+                  type="text"
+                  maxLength={ROLE_DESCRIPTION_MAX}
+                  value={description.text}
+                  disabled={locked}
+                  onChange={(event) => {
+                    const text = event.target.value;
+                    setDescription((field) => ({ ...field, text }));
+                    clearField("description");
+                  }}
+                  onBlur={describe}
+                  error={errors.fields.description}
+                  hint={t("roles.descriptionHint")}
+                />
+              </form>
             </div>
             <PermissionSwitches
+              note={
+                role.self_assignable && !locked
+                  ? t("roles.selfAssignableLock")
+                  : undefined
+              }
               checked={(permission) => owned.has(permission)}
               granted={(permission) =>
                 // The stored flags stay; Administrator only covers them.

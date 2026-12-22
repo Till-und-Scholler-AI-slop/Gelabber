@@ -962,6 +962,10 @@ pub struct Server {
     /// through [`JoinsPause::running`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins_pause: Option<JoinsPause>,
+    /// The caller has the "Choose roles" step of their join still open
+    /// (GEL-163). Never from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub role_choice: bool,
 }
 
 /// The times after which a server may move idle members, in seconds
@@ -1476,6 +1480,14 @@ pub struct ServerRole {
     /// holders whoever writes it, not only who holds `mention_everyone`.
     #[serde(default)]
     pub mentionable: bool,
+    /// Every member may give it to themselves and hand it back (GEL-163);
+    /// such a role has no permissions. Never from a v0.29 server, nor the
+    /// description (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub self_assignable: bool,
+    /// One line about the role, shown where members pick it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub created_at: Timestamp,
 }
 
@@ -2103,7 +2115,7 @@ pub struct NewRole {
 }
 
 /// `PATCH /api/roles/{id}`: absent = unchanged; `permissions` replaces the
-/// whole set; `""` clears `color2` and `icon`.
+/// whole set; `""` clears `color2`, `icon` and `description`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RolePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2121,6 +2133,10 @@ pub struct RolePatch {
     pub hoist: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mentionable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub self_assignable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// `PUT /api/servers/{id}/members/{user}/roles`, both ways.

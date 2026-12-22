@@ -13,9 +13,10 @@ use crate::models::{Member, Permission, Role, ServerDetail, ServerRole};
 /// Where a member stands. The greater rank is the higher one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rank {
-    /// Holds no custom role: below every custom role.
+    /// Holds no custom role that counts: below every custom role.
     Base,
-    /// The smallest `position` among the custom roles held.
+    /// The smallest `position` among the custom roles held, without those
+    /// members pick for themselves (GEL-163).
     Role(i32),
     /// The server's owner: above everything.
     Owner,
@@ -102,6 +103,7 @@ pub fn rank_of(user: Uuid, server: &ServerDetail) -> Rank {
         return Rank::Owner;
     }
     held(user, server)
+        .filter(|r| !r.self_assignable)
         .map(|r| r.position)
         .min()
         .map_or(Rank::Base, Rank::Role)
@@ -155,6 +157,13 @@ pub fn role_order(server: &ServerDetail) -> Vec<Uuid> {
     let mut roles: Vec<&ServerRole> = server.roles.iter().collect();
     roles.sort_by(|a, b| a.position.cmp(&b.position).then(a.id.cmp(&b.id)));
     roles.into_iter().map(|r| r.id).collect()
+}
+
+/// The roles members pick for themselves (GEL-163), highest first.
+pub fn self_assignable(server: &ServerDetail) -> Vec<&ServerRole> {
+    let mut roles: Vec<&ServerRole> = server.roles.iter().filter(|r| r.self_assignable).collect();
+    roles.sort_by_key(|r| (r.position, r.id));
+    roles
 }
 
 /// The order with `role` one step `direction`, when `actor` may make that
@@ -298,6 +307,18 @@ mod tests {
         assert!(Rank::Owner > Rank::Role(0));
         assert!(Rank::Role(0) > Rank::Role(3));
         assert!(Rank::Role(99) > Rank::Base);
+    }
+
+    /// GEL-163: nobody climbs by picking a role.
+    #[test]
+    fn a_role_members_pick_gives_no_rank() {
+        let mut s = server();
+        for r in &mut s.roles {
+            r.self_assignable = r.id == id(REGULAR_ROLE);
+        }
+        assert_eq!(rank_of(id(REGULAR), &s), Rank::Base);
+        assert_eq!(rank_of(id(MOD), &s), Rank::Role(3));
+        assert_eq!(self_assignable(&s), [role(&s, REGULAR_ROLE)]);
     }
 
     #[test]

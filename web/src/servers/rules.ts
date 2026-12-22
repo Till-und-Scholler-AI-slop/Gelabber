@@ -121,6 +121,16 @@ export function validateRoleName(
   return null;
 }
 
+/** Characters of a role's description (GEL-163). */
+export const ROLE_DESCRIPTION_MAX = 100;
+
+/** A role's description: one line, up to 100 characters; empty for none. */
+export function validateRoleDescription(raw: string): FieldCode | null {
+  const value = raw.trim();
+  if (chars(value) > ROLE_DESCRIPTION_MAX) return "too_long";
+  return ROLE_CONTROL.test(value) ? "invalid" : null;
+}
+
 /** The Safety form as typed (GEL-154): the limit as text, one word a
  * line; the waiting period and account age (GEL-157) as chosen. */
 export type SafetyForm = {

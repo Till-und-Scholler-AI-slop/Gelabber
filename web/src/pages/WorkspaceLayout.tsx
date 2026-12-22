@@ -59,6 +59,7 @@ import { forgetServer, useServer, useServers } from "../servers/queries.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
+import { JoinStepHost } from "../servers/RoleChoice.tsx";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
@@ -376,37 +377,40 @@ function SelectedServer({
       />
     );
   return (
-    <WorkspaceFrame
-      serverId={serverId}
-      place={server ?? listed ?? "Gelabber"}
-      banner={
-        server ? (
-          <>
-            <PreviewBanner server={server} />
-            <JoinsPauseBanner server={server} />
-          </>
-        ) : null
-      }
-      sidebar={
-        server ? (
-          <InServer server={server}>
-            <ChannelSidebar server={server} activeChannelId={channelId} />
-          </InServer>
-        ) : (
-          <SidebarPlaceholder
-            failure={
-              error
-                ? {
-                    message: t("channels.loadFailed"),
-                    pending: isFetching,
-                    onRetry: () => void refetch(),
-                  }
-                : undefined
-            }
-          />
-        )
-      }
-    />
+    <>
+      <WorkspaceFrame
+        serverId={serverId}
+        place={server ?? listed ?? "Gelabber"}
+        banner={
+          server ? (
+            <>
+              <PreviewBanner server={server} />
+              <JoinsPauseBanner server={server} />
+            </>
+          ) : null
+        }
+        sidebar={
+          server ? (
+            <InServer server={server}>
+              <ChannelSidebar server={server} activeChannelId={channelId} />
+            </InServer>
+          ) : (
+            <SidebarPlaceholder
+              failure={
+                error
+                  ? {
+                      message: t("channels.loadFailed"),
+                      pending: isFetching,
+                      onRetry: () => void refetch(),
+                    }
+                  : undefined
+              }
+            />
+          )
+        }
+      />
+      <JoinStepHost key={serverId} serverId={serverId} />
+    </>
   );
 }
 

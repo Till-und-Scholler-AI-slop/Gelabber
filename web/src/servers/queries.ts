@@ -414,6 +414,7 @@ function toListItem(detail: ServerDetail): Server {
     afk_channel_id,
     afk_timeout_s,
     system_channel_id,
+    role_choice,
   } = detail;
   return {
     id,
@@ -432,6 +433,7 @@ function toListItem(detail: ServerDetail): Server {
     afk_channel_id,
     afk_timeout_s,
     system_channel_id,
+    role_choice,
   };
 }
 
@@ -2464,6 +2466,12 @@ export function updateRoleOptions(
                   ...(patch.mentionable !== undefined
                     ? { mentionable: patch.mentionable }
                     : {}),
+                  ...(patch.self_assignable !== undefined
+                    ? { self_assignable: patch.self_assignable }
+                    : {}),
+                  ...(patch.description !== undefined
+                    ? { description: patch.description || null }
+                    : {}),
                 }
               : role,
           ),
@@ -2707,6 +2715,87 @@ export function setRoleMembersOptions(
   });
 }
 
+/** The user takes or drops a role members choose themselves (GEL-163). A
+ * role write like the others, so it shares their burst. */
+export function chooseRoleOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const burst = roleBurst(client, userId, serverId);
+  return mutationOptions({
+    mutationKey: burst.mutationKey,
+    mutationFn: ({ roleId, chosen }: { roleId: string; chosen: boolean }) =>
+      remote.chooseRole(serverId, roleId, chosen),
+    onMutate: ({ roleId, chosen }) => {
+      const stamp = takeStamp();
+      if (!stamp) return;
+      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      patchRoles(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        withHolders(roleId, (member) =>
+          member.user_id === stamp.userId
+            ? chosen
+            : member.role_ids.includes(roleId),
+        ),
+      );
+      return { ...stamp, snap };
+    },
+    onError: (error, _choice, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.failed())
+        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      // The role is gone or not for members to choose any more.
+      if (
+        error instanceof ApiError &&
+        (error.code === "not_found" || error.code === "forbidden")
+      )
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.memberRolesNotSaved"));
+    },
+    onSuccess: (result, _choice, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.last())
+        patchRoles(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+          ...detail,
+          members: detail.members.map((member) =>
+            member.user_id === result.user_id
+              ? { ...member, role_ids: result.role_ids }
+              : member,
+          ),
+        }));
+    },
+    onSettled: (_data, _error, _choice, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleBurst(client, ctx, serverId, burst.settled());
+    },
+  });
+}
+
+/** Closes "Rollen wählen" after joining (GEL-163). A read that left before
+ * the server saved it would bring the step back: it is made again. */
+export function closeRoleChoiceOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
+    mutationFn: () => remote.closeRoleChoice(serverId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, _vars, ctx) => {
+      if (!stampHolds(ctx)) return;
+      patchList(client, ctx.userId, ctx.generation, (servers) =>
+        servers.map((s) =>
+          s.id === serverId ? { ...s, role_choice: false } : s,
+        ),
+      );
+      settleDeleted(client, ctx, serverId, (detail) => ({
+        ...detail,
+        role_choice: false,
+      }));
+    },
+  });
+}
+
 /** `ids` highest first: every role takes its index as its position, and
  * each member's roles follow the new order. */
 const inOrder =
@@ -2808,6 +2897,16 @@ export function useSetMemberRoles(serverId: string) {
 export function useSetRoleMembers(serverId: string) {
   const client = useQueryClient();
   return useMutation(setRoleMembersOptions(client, useUserId(), serverId));
+}
+
+export function useChooseRole(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(chooseRoleOptions(client, useUserId(), serverId));
+}
+
+export function useCloseRoleChoice(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(closeRoleChoiceOptions(client, serverId));
 }
 
 export function useReorderRoles(serverId: string) {

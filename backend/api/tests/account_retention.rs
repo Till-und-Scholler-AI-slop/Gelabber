@@ -401,6 +401,19 @@ async fn servers_go_to_the_highest_role_then_the_longest_member(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    // A role Ben picked himself does not count (GEL-163).
+    sqlx::query(
+        "WITH role AS (INSERT INTO server_roles \
+             (server_id, name, color, permissions, position, self_assignable) \
+             VALUES ($1, 'Spiele', 'blue', 0, -1, true) RETURNING id) \
+         INSERT INTO server_member_roles (server_id, user_id, role_id) \
+         SELECT $1, $2, id FROM role",
+    )
+    .bind(abend)
+    .bind(id(&ben))
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE users SET disabled_at = now() WHERE id = $1")
         .bind(id(&mia))
         .execute(&pool)

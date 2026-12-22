@@ -15,7 +15,7 @@ use super::roles::Choice;
 
 /// Why a control of the editor is off for the actor (GEL-317). The owner
 /// meets none of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Lock {
     /// The role is not ranked below the actor's highest role.
     Rank,
@@ -25,6 +25,9 @@ pub(super) enum Lock {
     OwnManageServer,
     /// `administrator`, which only the owner switches (GEL-319).
     OwnerOnly,
+    /// Members pick the role for themselves, so it takes no permissions
+    /// (GEL-163).
+    SelfAssignable,
 }
 
 impl Lock {
@@ -34,6 +37,7 @@ impl Lock {
             Self::NotHeld => texts::roles_not_held(),
             Self::OwnManageServer => texts::roles_own_manage_server(),
             Self::OwnerOnly => texts::roles_owner_only(),
+            Self::SelfAssignable => texts::roles_self_assignable_lock(),
         }
     }
 }
@@ -59,6 +63,9 @@ pub(super) fn switch_lock(
             let role = shown.role(id)?;
             if let Some(lock) = role_lock(actor, role, shown) {
                 return Some(lock);
+            }
+            if role.self_assignable && !role.permissions.contains(&flag) {
+                return Some(Lock::SelfAssignable);
             }
             &role.permissions
         }
@@ -448,6 +455,30 @@ mod tests {
         assert_eq!(add_lock(KAI, below, &s), None);
         assert_eq!(duplicate_lock(KAI, below, &s), Some(Lock::OwnerOnly));
         assert_eq!(duplicate_lock(id(LENA), below, &s), None);
+    }
+
+    /// GEL-163: a role members pick takes no permission, not even from the
+    /// owner; one it still shows on can go.
+    #[test]
+    fn a_role_members_pick_takes_no_permission() {
+        let mut s = server(&[MODERATION], &[]);
+        for role in &mut s.roles {
+            role.self_assignable = true;
+        }
+        let lock = |role, flag| switch_lock(id(LENA), Choice::Role(id(role)), flag, &s);
+        assert_eq!(
+            lock(STAMMGAESTE, Permission::Administrator),
+            Some(Lock::SelfAssignable)
+        );
+        assert_eq!(
+            lock(STAMMGAESTE, Permission::SendFiles),
+            Some(Lock::SelfAssignable)
+        );
+        assert_eq!(lock(MODERATION, Permission::ManageMessages), None);
+        assert_eq!(
+            switch_lock(id(LENA), Choice::Base, Permission::GoLive, &s),
+            None
+        );
     }
 
     /// Stammgäste ranks over Moderation; Kai holds both and manages the

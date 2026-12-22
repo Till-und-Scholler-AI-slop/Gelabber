@@ -564,25 +564,36 @@ fn checklist(
         list.everyone(),
         Some(c.muted),
         value.is_none(),
+        false,
     ))
-    .chain([(Row::NoneLeft, list.none_left(), None, none_left)])
+    .chain([(Row::NoneLeft, list.none_left(), None, none_left, false)])
     .chain(in_order(roles).into_iter().map(|r| {
         (
             Row::Role(r.id),
             r.name.as_str(),
             role_color(r.color),
             value.as_ref().is_some_and(|v| v.roles.contains(&r.id)),
+            r.self_assignable,
         )
     }));
-    for (row_id, name, fill, on) in rows {
-        let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+    for (row_id, name, fill, on, picked_by_members) in rows {
+        // GEL-163: limiting the channel to such a role keeps nobody out.
+        let said = servers::channel_access_self_assignable();
+        let note_w = width - 4.0 - 20.0 - 12.0 - 20.0 - 4.0;
+        let note = picked_by_members.then(|| Block::wrapped(ui, said, text::META, c.muted, note_w));
+        let note_h = note.as_ref().map_or(0.0, |n| n.height());
+        let (row, _) = ui.allocate_exact_size(vec2(width, 36.0 + note_h), Sense::hover());
         let response = ui.interact(
             row,
             Id::unique(("gelabber-channel-access-row", list, row_id)),
             Sense::click(),
         );
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
-        let mid = row.center().y;
+        if note.is_some() {
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_description(said));
+        }
+        let mid = row.top() + 18.0;
         // `padding-inline: 4px`, the 20px box, then a 12 gap.
         let check = Rect::from_min_size(pos2(row.left() + 4.0, mid - 10.0), vec2(20.0, 20.0));
         let mut shown = on;
@@ -594,6 +605,9 @@ fn checklist(
         let x = check.right() + 12.0 + 10.0 + 10.0;
         let block = line(ui, name, text::UI, c.text, row.right() - 4.0 - x);
         paint_mid(painter, &block, x, mid);
+        if let Some(note) = &note {
+            note.paint(painter, pos2(x, row.bottom() - 6.0 - note.height()));
+        }
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring(painter, row, theme.radius.sm, &theme);
         }
@@ -899,6 +913,8 @@ mod tests {
             position,
             hoist: false,
             mentionable: false,
+            self_assignable: false,
+            description: None,
             created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
         }
     }

@@ -42,7 +42,9 @@ pub(super) fn switches(
         let fixed = fixed(flag);
         let on = fixed.is_some() || checked(flag);
         let lock = if fixed.is_some() { None } else { lock(flag) };
-        let note = fixed.as_deref().or(lock.map(Lock::note));
+        // The panel says that one once, above the switches.
+        let said = lock.filter(|lock| *lock != Lock::SelfAssignable);
+        let note = fixed.as_deref().or(said.map(Lock::note));
         if permission_row(
             ui,
             (id, i),

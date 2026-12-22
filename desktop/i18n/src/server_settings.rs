@@ -145,6 +145,20 @@ crate::strings! {
         | "Online members with this role are listed under it in the member list.";
     roles_mentionable_label = "Jeder darf diese Rolle erwähnen"
         | "Anyone can mention this role";
+    /// The option that lets members give themselves the role (GEL-163).
+    roles_self_assignable_label = "Mitglieder können diese Rolle selbst wählen"
+        | "Members can pick this role";
+    roles_self_assignable_hint = "Sie steht für alle unter „Rollen wählen“ und zählt nicht für den Rang. Wer sie hat, behält sie, wenn du das ausschaltest."
+        | "Everyone finds it under “Choose roles”, and it does not count for rank. Whoever has it keeps it when you switch this off.";
+    roles_self_assignable_note = "Nur für Rollen ohne Rechte" | "Only for roles without permissions";
+    /// Why such a role's permission switches are off.
+    roles_self_assignable_lock = "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben."
+        | "Members can pick this role. Switch that off first to give it permissions.";
+    roles_self_assignable_refused = "Nur Rollen ohne Rechte können Mitglieder selbst wählen."
+        | "Members can only pick roles without permissions.";
+    roles_description_label = "Beschreibung" | "Description";
+    roles_description_hint = "Steht unter „Rollen wählen“ bei der Rolle. Höchstens 100 Zeichen."
+        | "Shown with the role under “Choose roles”. Up to 100 characters.";
     roles_permissions_label = "Rechte" | "Permissions";
     roles_owner_text = "Der Inhaber hat immer alle Rechte und sieht jeden Kanal."
         | "The owner always has every permission and sees every channel.";
@@ -559,6 +573,7 @@ crate::strings! {
     audit_field_permissions = "Berechtigungen" | "Permissions";
     audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
     audit_field_mentionable = "Erwähnbar" | "Mentionable";
+    audit_field_self_assignable = "Selbst wählbar" | "Members can pick it";
     audit_field_order = "Reihenfolge" | "Order";
     audit_field_limited = "Nur für bestimmte Rollen" | "Limited to certain roles";
     audit_field_send_limited = "Schreiben eingeschränkt" | "Writing limited";

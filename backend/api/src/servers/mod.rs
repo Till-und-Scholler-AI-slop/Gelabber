@@ -163,6 +163,9 @@ pub struct ServerView {
     /// When the caller's waiting period as a new member ends (GEL-157);
     /// `None` while they do not wait.
     pub waiting_until: Option<DateTime<Utc>>,
+    /// The caller joined while the server had roles to pick and has not
+    /// closed the step that offers them (GEL-163, [`roles`]).
+    pub role_choice: bool,
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
@@ -191,6 +194,7 @@ impl From<Membership> for ServerView {
             timeout_until: m.timeout_until,
             block: None,
             waiting_until: m.waiting_until,
+            role_choice: m.role_choice,
             joins_pause,
         }
     }

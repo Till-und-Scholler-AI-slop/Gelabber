@@ -135,7 +135,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   isServerLevel(value.default_notify_level) &&
   textOrNull(value.afk_channel_id) &&
   count(value.afk_timeout_s) &&
-  textOrNull(value.system_channel_id);
+  textOrNull(value.system_channel_id) &&
+  absentOr(value.role_choice, flag);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -213,6 +214,8 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   count(value.position) &&
   flag(value.hoist) &&
   flag(value.mentionable) &&
+  absentOr(value.self_assignable, flag) &&
+  absentOr(value.description, textOrNull) &&
   text(value.created_at);
 
 const isServerEmoji = (value: unknown) =>

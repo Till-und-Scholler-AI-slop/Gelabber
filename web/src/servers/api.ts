@@ -556,6 +556,20 @@ export const setRoleMembers = ({ roleId, add, remove }: RoleMembersChange) =>
     body: { add, remove },
   });
 
+/** Takes (`chosen`) or drops a role members choose themselves (GEL-163);
+ * the answer is the caller's roles after it. */
+export const chooseRole = (serverId: string, roleId: string, chosen: boolean) =>
+  api<MemberRoles>(`/servers/${serverId}/members/me/roles/${roleId}`, {
+    method: chosen ? "PUT" : "DELETE",
+  });
+
+/** "Rollen wählen" after joining is done or skipped, on every device
+ * (GEL-163). */
+export const closeRoleChoice = (serverId: string) =>
+  api<null>(`/servers/${serverId}/members/me/role-choice`, {
+    method: "DELETE",
+  });
+
 /** The owner hands the server to another member (#519); the answer is the
  * server as the caller now sees it, as a member. */
 export const transferServer = (serverId: string, userId: string) =>

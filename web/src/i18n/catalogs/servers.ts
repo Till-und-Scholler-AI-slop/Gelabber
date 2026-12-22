@@ -82,6 +82,8 @@ export const servers = defineCatalog(
     "channel.accessHint":
       "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
     "channel.rolesInSettings": "Rollen legst du in den Servereinstellungen an.",
+    "channel.roleSelfAssignable":
+      "Jedes Mitglied kann diese Rolle selbst wählen.",
     "channel.membersLabel": "Einzelne Mitglieder",
     "channel.addMember": "Mitglied hinzufügen",
     "channel.searchMembers": "Mitglieder suchen",
@@ -281,6 +283,12 @@ export const servers = defineCatalog(
       other: "{count} Mitglieder entfernt",
     },
     "error.roleNotCreated": "Rolle nicht erstellt.",
+    // The roles members choose themselves (GEL-163).
+    "roleChoice.title": "Rollen wählen",
+    "roleChoice.text":
+      "Du kannst deine Auswahl jederzeit im Servermenü ändern.",
+    "roleChoice.none": "Dieser Server hat keine Rollen zum Auswählen.",
+    "roleChoice.skip": "Überspringen",
     "error.roleNotSaved": "Rolle nicht gespeichert.",
     "error.roleNotDeleted": "Rolle nicht gelöscht.",
     "error.memberRolesNotSaved": "Rollen nicht gespeichert.",
@@ -354,6 +362,7 @@ export const servers = defineCatalog(
     "channel.accessHint":
       "Only these roles see the channel. With “All members” everyone on the server sees it.",
     "channel.rolesInSettings": "You create roles in the server settings.",
+    "channel.roleSelfAssignable": "Every member can pick this role.",
     "channel.membersLabel": "Individual members",
     "channel.addMember": "Add member",
     "channel.searchMembers": "Search members",
@@ -529,6 +538,11 @@ export const servers = defineCatalog(
       other: "{count} members removed",
     },
     "error.roleNotCreated": "Role not created.",
+    "roleChoice.title": "Choose roles",
+    "roleChoice.text":
+      "You can change your choice in the server menu at any time.",
+    "roleChoice.none": "This server has no roles to choose.",
+    "roleChoice.skip": "Skip",
     "error.roleNotSaved": "Role not saved.",
     "error.roleNotDeleted": "Role not deleted.",
     "error.memberRolesNotSaved": "Roles not saved.",

@@ -377,7 +377,7 @@ fn settle(
             }
             Write::Base(_) => r.base = None,
             Write::Order(_) => r.order = None,
-            Write::Rename(..) | Write::Create(_) | Write::Delete(_) => {}
+            Write::Rename(..) | Write::Describe(..) | Write::Create(_) | Write::Delete(_) => {}
         }
         app.client.refresh_server(server);
     }
@@ -391,6 +391,7 @@ fn settle(
             | Write::Look(..)
             | Write::Toggle(..)
             | Write::Rename(..)
+            | Write::Describe(..)
             | Write::Base(_)
     );
     if outcome.is_err() && said {
@@ -458,7 +459,7 @@ fn settle(
                 }
             }
         }
-        (Write::Rename(..), Ok(())) => {
+        (Write::Rename(..) | Write::Describe(..), Ok(())) => {
             if saved && say_saved {
                 r.status.success(ui, common::saved());
             }
@@ -484,12 +485,16 @@ fn settle(
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
         }
-        (Write::Rename(..), Err(e)) => {
-            // The field holds a newer name, on its way or refused with its
+        (field @ (Write::Rename(..) | Write::Describe(..)), Err(e)) => {
+            // The field holds a newer text, on its way or refused with its
             // own error: this error is not its.
             if !pending_newer && !refused_newer {
-                r.name_errors.from_failure(&Failure::from_api(e), &["name"]);
-                r.name_errors.focus = None;
+                let (errors, name) = match field {
+                    Write::Rename(..) => (&mut r.name_errors, "name"),
+                    _ => (&mut r.description_errors, "description"),
+                };
+                errors.from_failure(&Failure::from_api(e), &[name]);
+                errors.focus = None;
             }
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
@@ -1594,6 +1599,7 @@ pub(super) mod tests {
         for (toggle, field, skip) in [
             (Toggle::Hoist, "hoist", 4),
             (Toggle::Mentionable, "mentionable", 6),
+            (Toggle::SelfAssignable, "self_assignable", 8),
         ] {
             p.frame(|_, app, r, detail| {
                 write_toggle(app, r, detail.server.id, (id, toggle), true, Some(false));

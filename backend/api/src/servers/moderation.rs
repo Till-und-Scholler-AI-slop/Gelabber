@@ -388,9 +388,7 @@ async fn decide(
                 EXISTS (SELECT 1 FROM users u WHERE u.id = t.id AND u.deleted_at IS NULL), \
                 EXISTS (SELECT 1 FROM server_members m \
                          WHERE m.server_id = $1 AND m.user_id = t.id), \
-                (SELECT min(r.position) FROM server_member_roles mr \
-                   JOIN server_roles r ON r.id = mr.role_id \
-                  WHERE mr.server_id = $1 AND mr.user_id = t.id) \
+                server_member_top_position($1, t.id) \
            FROM unnest($2::uuid[]) AS t(id) \
           ORDER BY t.id",
     )
@@ -623,7 +621,7 @@ async fn prune_members(
 
 /// The members a prune removes: inactive for `days`, never the owner or the
 /// caller, only those the caller outranks (GEL-317), and role holders only
-/// with `roles`.
+/// with `roles`. A role members pick for themselves makes no role holder.
 async fn prune_targets(
     db: &mut sqlx::PgConnection,
     actor: &Membership,
@@ -636,9 +634,7 @@ async fn prune_targets(
     }
     let inactive: Vec<(Uuid, Option<i32>)> = sqlx::query_as(
         "SELECT m.user_id, \
-                (SELECT min(r.position) FROM server_member_roles mr \
-                   JOIN server_roles r ON r.id = mr.role_id \
-                  WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) \
+                server_member_top_position(m.server_id, m.user_id) \
            FROM server_members m JOIN servers s ON s.id = m.server_id \
           WHERE m.server_id = $1 AND m.user_id <> s.owner_id AND m.user_id <> $2 \
             AND m.last_active_at < now() - make_interval(days => $3)",
