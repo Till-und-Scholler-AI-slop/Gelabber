@@ -9,7 +9,7 @@
     }
   },
   "queue": {
-    "baseBranch": "v0.31",
+    "baseBranch": "v0.32",
     "maxConcurrentSpecs": 3,
     "maxConcurrentTickets": 5,
     "defaultMergeLevel": "B",

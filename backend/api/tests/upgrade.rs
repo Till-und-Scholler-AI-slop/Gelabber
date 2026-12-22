@@ -38,8 +38,8 @@ const PASSWORD: &str = "correct horse";
 
 // Ada owns the server, is an operator, signs in with an authenticator app or
 // a passkey, is moving to another address, takes friend requests only from
-// people she shares a server with, shows her card only to friends and wears
-// the server's tag; Bob is a member with a role and a nickname who still has
+// people she shares a server with, shows her card only to friends, wears
+// the server's tag and keeps it in a folder with a second server of hers; Bob is a member with a role and a nickname who still has
 // to choose from the roles members pick themselves; Cara signed up through a
 // provider, has no password, came in through the directory, picked such a
 // role and is timed out; Dora asked to join through a link of Bob's that is
@@ -53,6 +53,8 @@ const DORA: &str = "00000000-0000-4000-8000-00000000000d";
 const EVE: &str = "00000000-0000-4000-8000-00000000000e";
 const GUS: &str = "00000000-0000-4000-8000-000000000010";
 const SERVER: &str = "00000000-0000-4000-8000-000000000101";
+const GARDEN: &str = "00000000-0000-4000-8000-00000000010d";
+const RAIL_FOLDER: &str = "00000000-0000-4000-8000-00000000010e";
 const CATEGORY: &str = "00000000-0000-4000-8000-000000000102";
 const TEXT: &str = "00000000-0000-4000-8000-000000000103";
 const VOICE: &str = "00000000-0000-4000-8000-000000000104";
@@ -234,6 +236,21 @@ SET avatar_url = '/api/server-avatars/00000000-0000-4000-8000-000000000101/00000
     banner_url = '/api/server-banners/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-00000000000b/00000000-0000-4000-8000-000000000d04',
     bio = 'Hobelt hier', pronouns = 'er/ihm', role_choice = true
 WHERE user_id = '00000000-0000-4000-8000-00000000000b';
+-- Ada put the server she joined last first.
+INSERT INTO servers (id, name, owner_id, member_permissions)
+VALUES ('00000000-0000-4000-8000-00000000010d', 'Garten', '00000000-0000-4000-8000-00000000000a',
+        261180);
+INSERT INTO rail_folders (user_id, id, name, color)
+VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000010e', 'Zuhause',
+        'lime');
+INSERT INTO server_members (server_id, user_id, joined_at, joined_via, rail_position,
+                            rail_folder_id)
+VALUES ('00000000-0000-4000-8000-00000000010d', '00000000-0000-4000-8000-00000000000a',
+        now() - interval '10 days', 'created', 0, '00000000-0000-4000-8000-00000000010e');
+UPDATE server_members
+SET rail_position = 1, rail_folder_id = '00000000-0000-4000-8000-00000000010e'
+WHERE server_id = '00000000-0000-4000-8000-000000000101'
+  AND user_id = '00000000-0000-4000-8000-00000000000a';
 INSERT INTO server_emoji (id, server_id, name, uploader_id)
 VALUES ('00000000-0000-4000-8000-000000000b01', '00000000-0000-4000-8000-000000000101', 'Hobel',
         '00000000-0000-4000-8000-00000000000b');
@@ -254,23 +271,26 @@ INSERT INTO server_audit (server_id, actor_id, action, target_user, target_id, t
    '{"color":{"old":"green","new":"teal"}}', NULL, now() - interval '2 hours'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 'member.ban',
    '00000000-0000-4000-8000-00000000000e', NULL, NULL, NULL, 'Werbung', now() - interval '1 hour');
-INSERT INTO categories (id, server_id, name, limited, send_limited, starter_key) VALUES
+-- The positions are not the order of the ids, which breaks ties.
+INSERT INTO categories (id, server_id, name, limited, send_limited, starter_key, position) VALUES
   ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen',
-   true, true, NULL),
+   true, true, NULL, 1),
   ('00000000-0000-4000-8000-00000000010c', '00000000-0000-4000-8000-000000000101', 'Sprachkanäle',
-   false, false, 'voice_channels');
-INSERT INTO channels (id, server_id, category_id, name, kind, limited) VALUES
+   false, false, 'voice_channels', 0);
+INSERT INTO channels (id, server_id, category_id, name, kind, limited, position) VALUES
   ('00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101',
-   '00000000-0000-4000-8000-000000000102', 'allgemein', 'text', false),
+   '00000000-0000-4000-8000-000000000102', 'allgemein', 'text', false, 2),
   ('00000000-0000-4000-8000-000000000104', '00000000-0000-4000-8000-000000000101',
-   '00000000-0000-4000-8000-000000000102', 'Wohnzimmer', 'voice', false),
+   '00000000-0000-4000-8000-000000000102', 'Wohnzimmer', 'voice', false, 1),
   ('00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-000000000101',
-   NULL, 'Stammtisch', 'text', true),
+   NULL, 'Stammtisch', 'text', true, 0),
   ('00000000-0000-4000-8000-000000000109', '00000000-0000-4000-8000-000000000101',
-   NULL, 'Pause', 'voice', false);
+   NULL, 'Pause', 'voice', false, 3);
 UPDATE channels SET send_limited = true, user_limit = 8, audio_quality = 'music',
                     starter_key = 'living_room'
 WHERE id = '00000000-0000-4000-8000-000000000104';
+UPDATE channels SET topic = 'Was gerade auf der **Werkbank** liegt'
+WHERE id = '00000000-0000-4000-8000-000000000103';
 UPDATE servers SET afk_channel_id = '00000000-0000-4000-8000-000000000109', afk_timeout_s = 1800,
                    system_channel_id = '00000000-0000-4000-8000-000000000103'
 WHERE id = '00000000-0000-4000-8000-000000000101';
@@ -309,7 +329,7 @@ INSERT INTO invite_roles (invite_code, role_id) VALUES
   ('werkstatt', '00000000-0000-4000-8000-00000000010b');
 INSERT INTO server_templates (code, server_id, snapshot, created_at, updated_at)
 VALUES ('werkbankwerk', '00000000-0000-4000-8000-000000000101',
-        '{"version":1,"member_permissions":["view_channels","send_messages"],"roles":[{"name":"Drechsler","color":"green","color2":null,"icon":null,"description":"Hört von neuen Drechselkursen","permissions":[],"hoist":false,"mentionable":false,"self_assignable":true}],"categories":[{"name":"Sprachkanäle","starter_key":"voice_channels","seen_by":null,"talk_by":null}],"channels":[{"name":"Wohnzimmer","starter_key":"living_room","kind":"voice","category":0,"user_limit":8,"audio_quality":"music","seen_by":null,"talk_by":[0]}]}',
+        '{"version":1,"member_permissions":["view_channels","send_messages"],"roles":[{"name":"Drechsler","color":"green","color2":null,"icon":null,"description":"Hört von neuen Drechselkursen","permissions":[],"hoist":false,"mentionable":false,"self_assignable":true}],"categories":[{"name":"Sprachkanäle","starter_key":"voice_channels","seen_by":null,"talk_by":null}],"channels":[{"name":"Wohnzimmer","starter_key":"living_room","kind":"voice","category":0,"user_limit":8,"audio_quality":"music","topic":"Freitags ab acht","seen_by":null,"talk_by":[0]}]}',
         '2026-12-18T08:00:00Z', '2026-12-19T08:00:00Z');
 INSERT INTO server_bans (server_id, user_id, banned_by, reason)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
@@ -341,6 +361,9 @@ VALUES ('00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-0000000
 INSERT INTO notification_settings (user_id, scope_kind, scope_id, level, live, suppress_everyone)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'server', '00000000-0000-4000-8000-000000000101',
         'mentions', true, true);
+INSERT INTO notification_settings (user_id, scope_kind, scope_id, level, muted, muted_until)
+VALUES ('00000000-0000-4000-8000-00000000000a', 'category', '00000000-0000-4000-8000-00000000010c',
+        'none', true, now() + interval '7 days');
 
 INSERT INTO messages (id, channel_id, author_id, content, created_at, system)
 VALUES ('00000000-0000-4000-8000-000000000212', '00000000-0000-4000-8000-000000000103',
@@ -905,8 +928,26 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let res = gus.send(Method::POST, "/api/auth/login", Some(body)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
+    // Her servers in the order she gave them, both in her folder.
+    let servers = get(&mut ada, "/api/servers").await;
+    assert_eq!(ids_of(&servers), [GARDEN, SERVER], "{servers}");
+    for server in servers.as_array().unwrap() {
+        assert_eq!(
+            server["rail_folder"],
+            json!({"id": RAIL_FOLDER, "name": "Zuhause", "color": "lime"}),
+            "{server}"
+        );
+    }
+
     let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
     let channels = &server["channels"];
+    // In the order the managers gave them.
+    assert_eq!(ids_of(channels), [LIMITED, VOICE, TEXT, AFK], "{channels}");
+    assert_eq!(
+        ids_of(&server["categories"]),
+        [VOICE_CATEGORY, CATEGORY],
+        "{server}"
+    );
     for (id, name, kind, category) in [
         (TEXT, "allgemein", "text", Value::from(CATEGORY)),
         (VOICE, "Wohnzimmer", "voice", Value::from(CATEGORY)),
@@ -982,6 +1023,11 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(voice["audio_quality"], "music", "{voice}");
     assert!(voice["topic"].is_null(), "{voice}");
     assert!(voice["content_warning"].is_null(), "{voice}");
+    let text = find(channels, "id", TEXT);
+    assert_eq!(
+        text["topic"], "Was gerade auf der **Werkbank** liegt",
+        "{text}"
+    );
     // Nobody renamed it: each reader sees its name in their own language.
     assert_eq!(voice["starter_key"], "living_room", "{voice}");
     let afk = find(channels, "id", AFK);
@@ -1115,7 +1161,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
                             "seen_by": null, "talk_by": null}],
             "channels": [{"name": "Wohnzimmer", "starter_key": "living_room", "kind": "voice",
                           "category": 0, "user_limit": 8, "audio_quality": "music",
-                          "seen_by": null, "talk_by": [0]}]
+                          "topic": "Freitags ab acht", "seen_by": null, "talk_by": [0]}]
         }),
         "{shared}"
     );
@@ -1555,6 +1601,13 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(setting["level"], "mentions", "{settings}");
     assert_eq!(setting["live"], true, "{settings}");
     assert_eq!(setting["suppress_everyone"], true, "{settings}");
+    // The category she muted for a week, on a route of its own.
+    let settings = get(&mut ada, "/api/category-notification-settings").await;
+    let setting = find(&settings, "id", VOICE_CATEGORY);
+    assert_eq!(setting["scope"], "category", "{settings}");
+    assert_eq!(setting["level"], "none", "{settings}");
+    assert_eq!(setting["muted"], true, "{settings}");
+    assert!(setting["muted_until"].is_string(), "{settings}");
     let privacy = get(&mut ada, "/api/notification-privacy").await;
     assert_eq!(
         privacy,
