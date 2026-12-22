@@ -83,6 +83,7 @@ mod server_icons;
 mod server_nicknames;
 mod server_profiles;
 mod server_tags;
+mod server_templates;
 mod servers;
 mod session_lifetime;
 mod shared_files;

@@ -19,6 +19,7 @@ pub mod flags;
 pub mod image;
 pub mod invite;
 pub mod joins;
+pub mod layout;
 pub mod live_preview;
 pub mod member_profile;
 pub mod membership;
@@ -27,6 +28,7 @@ pub mod permissions;
 pub mod ring;
 pub mod roles;
 pub mod safety;
+pub mod template;
 pub mod validate;
 pub mod voice_moderation;
 
@@ -46,7 +48,7 @@ use crate::auth::user::ProfileSummary;
 use crate::directory;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
-use crate::i18n::Starter;
+use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
 use crate::notifications;
 use crate::operator::measure::Measure;
@@ -82,6 +84,7 @@ pub fn router() -> Router<AppState> {
         .merge(ring::router())
         .merge(roles::router())
         .merge(safety::router())
+        .merge(template::router())
         .merge(voice_moderation::router())
 }
 
@@ -260,6 +263,9 @@ pub struct ServerDetail {
 pub struct CreateServerBody {
     #[serde(default)]
     pub name: String,
+    /// What the server starts with (GEL-142): the id of a starter layout or
+    /// the code of a template link. Omit for the empty one.
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -322,11 +328,12 @@ async fn list_servers(
     Ok(Json(views))
 }
 
-/// Creates the server with its owner membership, a first text channel
-/// (`#allgemein` under "Textkanäle") and a voice room ("Wohnzimmer" under
-/// "Sprachkanäle"), named in each reader's language ([`Starter`]), so it is
-/// usable the moment it exists. Who joins later gets a line in the text
-/// channel (GEL-138).
+/// Creates the server with its owner membership and what the chosen
+/// template holds (GEL-142), all of it or nothing. Without one that is a
+/// first text channel (`#allgemein` under "Textkanäle") and a voice room
+/// ("Wohnzimmer" under "Sprachkanäle"), so it is usable the moment it
+/// exists. Who joins later gets a line in the first open text channel
+/// (GEL-138).
 /// Answers with the full detail so the client can render it without a
 /// second request.
 async fn create_server(
@@ -338,6 +345,10 @@ async fn create_server(
     let name = validate::name(&body.name, &mut errors);
     validate::finish(errors)?;
     let name = name.expect("validated");
+    let layout = match &body.template {
+        Some(template) => template::layout(&state, &user, template).await?,
+        None => StarterLayout::Empty.layout(user.locale),
+    };
 
     let mut tx = state.db.begin().await?;
     // Waits for an account deletion that holds the row and then refuses: a
@@ -352,39 +363,17 @@ async fn create_server(
     ))
     .bind(&name)
     .bind(user.id)
-    .bind(Permissions::DEFAULT_MEMBER.bits())
+    .bind(layout.member_permissions().bits())
     .fetch_one(&mut *tx)
     .await?;
+    // Before the roles exist: the owner is offered none to pick.
     joins::insert_member(&mut tx, server.id, user.id, &JoinedVia::Created).await?;
-    for (category, first, kind) in [
-        (Starter::TextChannels, Starter::General, ChannelKind::Text),
-        (
-            Starter::VoiceChannels,
-            Starter::LivingRoom,
-            ChannelKind::Voice,
-        ),
-    ] {
-        let name = category.name(user.locale);
-        let category = channel::insert_category(&mut *tx, server.id, name, Some(category)).await?;
-        let name = first.name(user.locale);
-        let channel = channel::insert_channel(
-            &mut *tx,
-            server.id,
-            Some(category.id),
-            name,
-            kind,
-            Some(first),
-        )
+    server.system_channel_id = layout.build(&mut tx, server.id, user.locale).await?;
+    sqlx::query("UPDATE servers SET system_channel_id = $2 WHERE id = $1")
+        .bind(server.id)
+        .bind(server.system_channel_id)
+        .execute(&mut *tx)
         .await?;
-        if kind == ChannelKind::Text {
-            sqlx::query("UPDATE servers SET system_channel_id = $2 WHERE id = $1")
-                .bind(server.id)
-                .bind(channel.id)
-                .execute(&mut *tx)
-                .await?;
-            server.system_channel_id = Some(channel.id);
-        }
-    }
     tx.commit().await?;
     info!(server_id = %server.id, owner_id = %user.id, "server created");
     // The creator is shown on it at once if connected (GEL-164). No lock:

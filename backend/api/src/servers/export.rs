@@ -12,6 +12,7 @@ use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
 use super::permissions::Permissions;
 use super::roles::{self, Role};
 use super::safety::Safety;
+use super::template::{self, Template};
 use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
 
@@ -22,6 +23,8 @@ pub struct OwnedServer {
     name: String,
     created_at: DateTime<Utc>,
     settings: Settings,
+    /// The template link (GEL-142); `null` without one.
+    template: Option<Template>,
     roles: Vec<Role>,
     categories: Vec<Category>,
     channels: Vec<OwnedChannel>,
@@ -159,6 +162,7 @@ pub async fn load(
             join_message_required,
             directory,
         },
+        template: template::of_server(db, server_id).await?,
         roles: roles::list(db, server_id).await?,
         categories: channel::list_categories(db, server_id).await?,
         channels: channels.into_iter().map(OwnedChannel::from).collect(),
