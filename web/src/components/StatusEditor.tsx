@@ -40,6 +40,7 @@ export function StatusEditor({
   onChange,
   savedUntil,
   errors,
+  autoFocus,
   action,
 }: {
   /** The text field's; the others' derive from it. */
@@ -51,6 +52,8 @@ export function StatusEditor({
   /** The saved status's end: "Bis 18:30" keeps it. */
   savedUntil: string | null | undefined;
   errors: StatusErrors;
+  /** Focus starts in the text field, not on the emoji button before it. */
+  autoFocus?: boolean;
   /** Next to "Clear after", such as a save button. */
   action?: ReactNode;
 }) {
@@ -88,6 +91,7 @@ export function StatusEditor({
         />
         <Input
           id={id}
+          autoFocus={autoFocus}
           value={value.text}
           maxLength={STATUS_TEXT_MAX}
           invalid={Boolean(textError)}
