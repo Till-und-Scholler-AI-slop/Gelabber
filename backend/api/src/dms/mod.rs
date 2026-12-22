@@ -226,6 +226,11 @@ pub struct Peer {
     /// The emoji in front of it (GEL-111), for the same people; `null`
     /// otherwise.
     pub status_emoji: Option<String>,
+    /// The frame around their avatar (GEL-335), which everyone sees.
+    pub avatar_decoration: Option<String>,
+    /// What the frame is drawn in; `null` too when the caller reads the
+    /// reduced card.
+    pub accent_color: Option<String>,
     /// The server tag they wear (GEL-98), for the same people; the messages
     /// show it.
     #[sqlx(json(nullable))]
@@ -244,6 +249,8 @@ struct DmRow {
     #[sqlx(flatten)]
     peer_name_style: NameStyle,
     peer_status_emoji: Option<String>,
+    peer_avatar_decoration: Option<String>,
+    peer_accent_color: Option<String>,
     #[sqlx(json(nullable))]
     peer_tag: Option<ServerTag>,
     request_by: Option<Uuid>,
@@ -332,6 +339,8 @@ impl From<DmRow> for DirectMessage {
                 status_emoji: row
                     .peer_status_emoji
                     .filter(|_| !row.blocked && row.card_whole),
+                avatar_decoration: row.peer_avatar_decoration,
+                accent_color: row.peer_accent_color.filter(|_| row.card_whole),
                 tag: row.peer_tag.filter(|_| !row.blocked && row.card_whole),
             },
             blocked: row.blocked,
@@ -356,6 +365,8 @@ macro_rules! dm_columns {
             ", ",
             crate::worn_tag!($directory),
             " AS peer_tag, u.name_font, u.name_color, \
+                u.avatar_decoration AS peer_avatar_decoration, \
+                u.accent_color AS peer_accent_color, \
                 c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, ",

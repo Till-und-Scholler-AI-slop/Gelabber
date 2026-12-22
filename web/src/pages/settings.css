@@ -296,6 +296,9 @@
 .settings-fieldset > legend {
   margin-bottom: 8px;
 }
+.settings-fieldset > .deco-picker + p {
+  margin-top: 8px;
+}
 .settings-radio-group {
   display: flex;
   flex-direction: column;

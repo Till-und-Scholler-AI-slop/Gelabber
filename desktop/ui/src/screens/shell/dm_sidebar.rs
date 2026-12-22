@@ -23,7 +23,9 @@ use crate::screens::chat::mentions::{self, Channels};
 use crate::screens::chat::{markdown, time};
 use crate::text::{self, Block};
 use crate::theme::{Theme, mix};
-use crate::widgets::{Button, IconButton, TYPING_DOTS, count_badge, hairline_h, typing_dots};
+use crate::widgets::{
+    AvatarFrame, Button, IconButton, TYPING_DOTS, count_badge, framed, hairline_h, typing_dots,
+};
 
 const SLOT: f32 = 48.0;
 /// The centres of a row's two lines from its centre: the name's line and
@@ -367,17 +369,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 );
                 match conversation {
                     Conversation::Dm(dm) => {
-                        common::avatar(
-                            ui,
-                            app.images,
-                            avatar,
-                            Some(dm.peer.id),
-                            dm.peer.shown_name(),
-                            dm.peer.avatar_url.as_deref(),
-                            12.0,
-                            fade,
-                            under,
-                        );
+                        let frame = AvatarFrame::styled(&dm.peer.frame).map(|f| f.faded(fade));
+                        framed(ui, avatar, frame, c.bg, || {
+                            common::avatar(
+                                ui,
+                                app.images,
+                                avatar,
+                                Some(dm.peer.id),
+                                dm.peer.shown_name(),
+                                dm.peer.avatar_url.as_deref(),
+                                12.0,
+                                fade,
+                                under,
+                            );
+                        });
                         // A deleted account (GEL-291) is never online.
                         if !dm.peer.deleted
                             && let Some(presence) = presence

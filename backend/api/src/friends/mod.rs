@@ -90,6 +90,10 @@ pub struct Friend {
     pub status_text: Option<String>,
     /// The emoji in front of it (GEL-111); `null` when unset.
     pub status_emoji: Option<String>,
+    /// The frame around their avatar and its colour (GEL-335). A friend
+    /// always reads the whole card.
+    pub avatar_decoration: Option<String>,
+    pub accent_color: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -115,6 +119,10 @@ struct Row {
     status_text: Option<String>,
     #[sqlx(default)]
     status_emoji: Option<String>,
+    #[sqlx(default)]
+    avatar_decoration: Option<String>,
+    #[sqlx(default)]
+    accent_color: Option<String>,
 }
 
 impl From<&User> for Person {
@@ -137,7 +145,7 @@ async fn list(
     let friends = sqlx::query_as::<_, Row>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, ",
         crate::status_columns!(),
-        ", f.created_at AS at \
+        ", u.avatar_decoration, u.accent_color, f.created_at AS at \
          FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
@@ -190,6 +198,8 @@ async fn list(
                 since: row.at,
                 status_text: row.status_text,
                 status_emoji: row.status_emoji,
+                avatar_decoration: row.avatar_decoration,
+                accent_color: row.accent_color,
             })
             .collect(),
         incoming: requests(incoming),

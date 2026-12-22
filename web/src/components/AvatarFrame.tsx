@@ -11,18 +11,23 @@ import { accentStyle, isDecoration } from "./profileStyle.ts";
 export function AvatarFrame({
   decoration,
   accent,
+  small = false,
+  speaking = false,
   children,
 }: {
   decoration: AvatarDecoration | null | undefined;
   accent?: string | null | undefined;
+  /** An avatar under 32 px: every decoration is a plain ring (GEL-335). */
+  small?: boolean;
+  /** The speaking ring takes the frame's place. The wrapper stays, so the
+   * picture inside does not load again. */
+  speaking?: boolean;
   children: ReactNode;
 }) {
   if (!isDecoration(decoration)) return <>{children}</>;
+  const frame = speaking ? "" : ` gel-deco-${small ? "plain" : decoration}`;
   return (
-    <span
-      className={`gel-deco gel-deco-${decoration}`}
-      style={accentStyle(accent)}
-    >
+    <span className={`gel-deco${frame}`} style={accentStyle(accent)}>
       {children}
     </span>
   );

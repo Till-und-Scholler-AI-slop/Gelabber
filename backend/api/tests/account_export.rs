@@ -207,6 +207,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             Some(json!({
                 "status_text": "Im Zug", "status_emoji": "🚆",
                 "status_until": status_until.to_rfc3339(),
+                "profile_effect": "shimmer", "card_frame": "gradient", "card_tinted": true,
             })),
         )
         .await;
@@ -486,6 +487,9 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["typing_style"], "dots");
     assert_eq!(account["status_text"], "Im Zug", "{account}");
     assert_eq!(account["status_emoji"], "🚆", "{account}");
+    assert_eq!(account["profile_effect"], "shimmer", "{account}");
+    assert_eq!(account["card_frame"], "gradient", "{account}");
+    assert_eq!(account["card_tinted"], true, "{account}");
     let until: DateTime<Utc> = account["status_until"].as_str().unwrap().parse().unwrap();
     assert_eq!(until, status_until);
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);

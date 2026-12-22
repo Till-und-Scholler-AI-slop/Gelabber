@@ -29,6 +29,7 @@ import {
   editedProfileFields,
   profilePatch,
   profileTextLength,
+  safeColor,
   validateAvatarUrl,
   validateProfileFields,
   withoutProfileEdit,
@@ -65,7 +66,7 @@ import { Modal } from "../components/Modal.tsx";
 import { ProfileCardView } from "../components/ProfileCard.tsx";
 import { PaletteSwatches } from "../components/PaletteSwatches.tsx";
 import { StatusEditor } from "../components/StatusEditor.tsx";
-import { DECORATION_LABEL } from "../components/profileStyle.ts";
+import { DECORATION_LABEL, isDecoration } from "../components/profileStyle.ts";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import {
   NO_SERVER_EMOJI,
@@ -76,6 +77,7 @@ import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
+import { Switch } from "../components/ui/Switch.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { useDebouncedValue } from "../components/useDebouncedValue.ts";
 import { UsernameField } from "../components/UsernameField.tsx";
@@ -88,6 +90,12 @@ import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { NAME_FONTS, nameStyle, PLAIN_NAME } from "../people/nameStyle.ts";
 import { PALETTE_COLORS } from "../servers/roles.ts";
 import { badgesOf } from "../profile/badges.ts";
+import {
+  CARD_FRAMES,
+  cardFrame,
+  PROFILE_EFFECTS,
+  profileEffect,
+} from "../profile/cardStyle.ts";
 import {
   recentAvatarsKey,
   removeRecentAvatar,
@@ -458,6 +466,11 @@ export function ProfileForm({ user }: { user: User }) {
       ? settledAvatarUrl
       : null;
   const previewName = form.name.trim() || user.name;
+  // A value of a newer server shows as none, and stays until another is
+  // picked.
+  const shownDecoration = isDecoration(form.avatar_decoration)
+    ? form.avatar_decoration
+    : "";
   // Only an operator can have the one badge the session does not know.
   const operator = useSession((state) => state.operator);
   const shown = useUserProfile(user.id, operator).data;
@@ -506,6 +519,8 @@ export function ProfileForm({ user }: { user: User }) {
             status_text: form.status.text,
             status_emoji: form.status.emoji || null,
             avatar_decoration: form.avatar_decoration || null,
+            profile_effect: form.profile_effect || null,
+            card_frame: form.card_frame || null,
             name_font: form.name_font || null,
             name_color: form.name_color || null,
             name: previewName,
@@ -766,7 +781,7 @@ export function ProfileForm({ user }: { user: User }) {
                   type="radio"
                   name="avatar_decoration"
                   value={decoration}
-                  checked={form.avatar_decoration === decoration}
+                  checked={shownDecoration === decoration}
                   onChange={() =>
                     edit(
                       "avatar_decoration",
@@ -798,6 +813,36 @@ export function ProfileForm({ user }: { user: User }) {
             <p className="ui-field-error">{errors.fields.avatar_decoration}</p>
           ) : null}
         </fieldset>
+
+        <CardChoice
+          field="profile_effect"
+          legend={t("card.effect")}
+          options={PROFILE_EFFECTS}
+          picked={profileEffect(form.profile_effect)}
+          label={(effect) => t(`card.effect.${effect}`)}
+          onPick={(effect) => edit("profile_effect", effect)}
+          hint={t("card.effect.hint")}
+          error={errors.fields.profile_effect}
+        />
+        <CardChoice
+          field="card_frame"
+          legend={t("card.frame")}
+          options={CARD_FRAMES}
+          picked={cardFrame(form.card_frame)}
+          label={(frame) => t(`card.frame.${frame}`)}
+          onPick={(frame) => edit("card_frame", frame)}
+          error={errors.fields.card_frame}
+        />
+        <Switch
+          label={t("card.tint")}
+          description={
+            safeColor(form.accent_color)
+              ? t("card.tint.hint")
+              : t("card.tint.noAccent")
+          }
+          checked={form.card_tinted}
+          onChange={(event) => edit("card_tinted", event.target.checked)}
+        />
 
         <fieldset className="settings-fieldset">
           <legend className="ui-label">{t("card.nameFont")}</legend>
@@ -993,6 +1038,52 @@ export function ProfileForm({ user }: { user: User }) {
         ) : null}
       </Modal>
     </div>
+  );
+}
+
+/** One of the card's fixed lists, "Keiner" first. */
+function CardChoice<T extends string>({
+  field,
+  legend,
+  options,
+  picked,
+  label,
+  onPick,
+  hint,
+  error,
+}: {
+  field: string;
+  legend: string;
+  options: readonly T[];
+  picked: T | null;
+  label: (option: T | "none") => string;
+  onPick: (option: T | "") => void;
+  hint?: string;
+  error: string | undefined;
+}) {
+  return (
+    <fieldset className="settings-fieldset">
+      <legend className="ui-label">{legend}</legend>
+      <div className="deco-picker">
+        {[null, ...options].map((option) => (
+          <label key={option ?? "none"} className="deco-option">
+            <input
+              type="radio"
+              name={field}
+              value={option ?? ""}
+              checked={picked === option}
+              onChange={() => onPick(option ?? "")}
+            />
+            <span>{label(option ?? "none")}</span>
+          </label>
+        ))}
+      </div>
+      {error ? (
+        <p className="ui-field-error">{error}</p>
+      ) : hint ? (
+        <p className="ui-hint">{hint}</p>
+      ) : null}
+    </fieldset>
   );
 }
 

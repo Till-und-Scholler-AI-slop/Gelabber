@@ -27,6 +27,12 @@ pub const STATUS_UNTIL_MAX: chrono::TimeDelta = chrono::TimeDelta::days(7);
 /// check `users_avatar_decoration_known` (migration 0013) lists the same
 /// names, so a new one needs a migration as well.
 pub const AVATAR_DECORATIONS: [&str; 4] = ["ring", "glow", "rainbow", "stars"];
+/// What plays on an opened profile card, and what frames it (GEL-335):
+/// drawn by the clients in the accent colour. The database checks
+/// `users_profile_effect_known` and `users_card_frame_known` (migration
+/// 0129) list the same names.
+pub const PROFILE_EFFECTS: [&str; 3] = ["shimmer", "stars", "confetti"];
+pub const CARD_FRAMES: [&str; 3] = ["line", "double", "gradient"];
 /// Faces of the Inter font both clients bundle (GEL-82). The database check
 /// `users_name_font_known` (migration 0124) lists the same names.
 pub const NAME_FONTS: [&str; 3] = ["italic", "bold", "light"];
@@ -413,6 +419,18 @@ pub fn color(field: &'static str, raw: &str, errors: &mut FieldErrors) -> Option
 
 pub fn avatar_decoration(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
     one_of("avatar_decoration", &AVATAR_DECORATIONS, raw, errors)
+}
+
+/// The effect on a person's profile card (GEL-335): one of
+/// [`PROFILE_EFFECTS`]; empty clears.
+pub fn profile_effect(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    one_of("profile_effect", &PROFILE_EFFECTS, raw, errors)
+}
+
+/// The frame of a person's profile card (GEL-335): one of [`CARD_FRAMES`];
+/// empty clears.
+pub fn card_frame(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    one_of("card_frame", &CARD_FRAMES, raw, errors)
 }
 
 /// A person's name font (GEL-82): one of [`NAME_FONTS`]; empty clears.

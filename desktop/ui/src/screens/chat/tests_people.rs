@@ -448,3 +448,39 @@ fn a_mention_of_a_deleted_account_opens_nothing() {
     harness.run_steps(4);
     assert!(harness.query_by_label_contains("Profil von").is_none());
 }
+
+/// GEL-335: a message's author has the frame of the member list in a
+/// server and of the DM's other person there; who left the server has none.
+#[test]
+fn authors_have_the_frame_of_their_member_row_or_dm() {
+    use crate::widgets::AvatarFrame;
+    let id = |text: &str| text.parse::<Uuid>().expect("an id");
+    let mut s = gelabber_client::State::default();
+    let mut detail = workspace("GET", &format!("/servers/{HOME}"))
+        .expect("the server")
+        .body;
+    detail["members"][0]["avatar_decoration"] = "ring".into();
+    detail["members"][0]["accent_color"] = "#ff5500".into();
+    let detail = serde_json::from_value(detail).expect("a server");
+    s.server_details.insert(id(HOME), detail);
+    let dm = id("00000000-0000-4000-8000-000000000200");
+    s.dms = vec![
+        serde_json::from_value(json!({
+            "id": dm, "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null,
+                     "avatar_decoration": "glow", "accent_color": null},
+        }))
+        .expect("a DM"),
+    ];
+    let in_server = super::author_frames(&s, Some(id(HOME)), id(ALLGEMEIN));
+    assert_eq!(
+        in_server.get(&id(LENA)),
+        AvatarFrame::of(Some("ring"), Some("#ff5500")).as_ref()
+    );
+    assert_eq!(in_server.get(&id(JONAS)), None);
+    let in_dm = super::author_frames(&s, None, dm);
+    assert_eq!(
+        in_dm.get(&id(JONAS)),
+        AvatarFrame::of(Some("glow"), None).as_ref()
+    );
+}

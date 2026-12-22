@@ -761,7 +761,8 @@ async fn the_peer_keeps_a_dm_with_their_own_messages(pool: PgPool) {
         list.body[0]["peer"],
         json!({
             "id": ada_id, "name": "", "avatar_url": null, "deleted": true, "status_emoji": null,
-            "name_font": null, "name_color": null, "tag": null,
+            "name_font": null, "name_color": null, "avatar_decoration": null, "accent_color": null,
+            "tag": null,
         }),
         "{}",
         list.body

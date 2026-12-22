@@ -422,6 +422,26 @@ describe("sidebar voice participant", () => {
     expect(html).toContain('<span class="speaking-bars" aria-hidden="true">');
   });
 
+  // GEL-335
+  it("draws a frame as a plain ring, which the speaking ring replaces", () => {
+    const row = {
+      ...participant,
+      member: { ...participant.member, avatar_decoration: "stars" as const },
+    };
+    const html = (speaking: string[]) => {
+      fixture.speaking = speaking;
+      return renderToStaticMarkup(
+        <ParticipantRowView
+          row={{ ...row, flags: { ...row.flags, muted: false } }}
+          server={server}
+          onOpenProfile={() => {}}
+        />,
+      );
+    };
+    expect(html([])).toContain("gel-deco-plain");
+    expect(html(["u-bob"])).not.toContain("gel-deco-plain");
+  });
+
   it("shows nobody speaking who is muted or deafened", () => {
     for (const flags of [{ muted: true }, { muted: false, deafened: true }]) {
       const html = speaker(flags);

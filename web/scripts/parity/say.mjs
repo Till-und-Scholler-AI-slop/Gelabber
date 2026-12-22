@@ -16,6 +16,8 @@
 //   node scripts/parity/say.mjs badges <user>   (operator badge, a five-year-old account; reset.mjs undoes it)
 //   node scripts/parity/say.mjs emoji <user> <server-key> <name>   (files/<name>.png becomes
 //                                                  the server's own emoji; reset.mjs undoes it)
+//   node scripts/parity/say.mjs profile <user> <JSON>   (PATCH /me, e.g. a frame and an accent
+//                                                  colour; reset.mjs undoes the card's look)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
 // user key) in the text becomes that user's mention token, and ":party:" (any
 // of Wohnzimmer's own emoji) its emoji token.
@@ -140,7 +142,16 @@ on conflict (user_id) do update set profile_badge = true;
 }
 
 const user = fixture.users[who];
-const COMMANDS = ["post", "delete", "revoke-unused", "theme", "unmute", "invite-code", "emoji"];
+const COMMANDS = [
+  "post",
+  "delete",
+  "revoke-unused",
+  "theme",
+  "profile",
+  "unmute",
+  "invite-code",
+  "emoji",
+];
 if (!user || !COMMANDS.includes(command) || !target)
   throw new Error(`usage: say.mjs ${COMMANDS.join("|")} <user> …`);
 
@@ -285,6 +296,8 @@ if (command === "post") {
     doc.active = spec;
   }
   await call("PUT", "/me/themes", doc);
+} else if (command === "profile") {
+  await call("PATCH", "/me", JSON.parse([target, ...words].join(" ")));
 } else if (command === "unmute") {
   // Back to inheriting: no level of its own, not muted.
   const server = fixture.servers[target]?.id;

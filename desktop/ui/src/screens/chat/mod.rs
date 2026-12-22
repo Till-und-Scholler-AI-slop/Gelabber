@@ -91,7 +91,7 @@ use crate::screens::layout;
 use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
+use crate::widgets::{AvatarFrame, Presence, TYPING_DOTS, typing_dots};
 pub(crate) use actions::open_message_link;
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
@@ -617,6 +617,38 @@ fn author_styles(
         .collect()
 }
 
+/// The authors' avatar frames, by user id (GEL-335): in a server channel
+/// its members', so an author who left has none, else the people's of the
+/// DM or the group.
+fn author_frames(
+    s: &gelabber_client::State,
+    server: Option<Uuid>,
+    channel: Uuid,
+) -> HashMap<Uuid, AvatarFrame> {
+    let of = |id: Uuid, decoration: &Option<String>, accent: &Option<String>| {
+        Some((
+            id,
+            AvatarFrame::of(decoration.as_deref(), accent.as_deref())?,
+        ))
+    };
+    if let Some(server) = server {
+        let members = s.detail(server).into_iter().flat_map(|d| &d.members);
+        return members
+            .filter_map(|m| of(m.user_id, &m.avatar_decoration, &m.accent_color))
+            .collect();
+    }
+    let peer = s.dm(channel).map(|dm| (dm.peer.id, &dm.peer.frame));
+    let group = s.group(channel).into_iter().flat_map(|g| &g.members);
+    let me = s
+        .me()
+        .and_then(|u| of(u.id, &u.avatar_decoration, &u.accent_color));
+    peer.into_iter()
+        .chain(group.map(|m| (m.id, &m.frame)))
+        .filter_map(|(id, frame)| Some((id, AvatarFrame::styled(frame)?)))
+        .chain(me)
+        .collect()
+}
+
 fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -690,7 +722,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .server
         .and_then(|server| client.with_state(|s| s.detail(server).map(content::role_tags)))
         .unwrap_or_default();
-    let author_styles = client.with_state(|s| author_styles(s, conv.server, channel));
+    let (author_styles, author_frames) = client.with_state(|s| {
+        (
+            author_styles(s, conv.server, channel),
+            author_frames(s, conv.server, channel),
+        )
+    });
     let gifs =
         composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
@@ -1081,6 +1118,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             members: &conv.members,
             mentionable: &conv.mentionable,
             author_styles: &author_styles,
+            author_frames: &author_frames,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -1186,6 +1224,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             members: &conv.members,
             mentionable: &conv.mentionable,
             author_styles: &author_styles,
+            author_frames: &author_frames,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };

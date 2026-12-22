@@ -8,6 +8,7 @@ mod animated_avatar;
 pub mod appearance;
 pub mod badges;
 pub mod card;
+pub mod card_style;
 mod chat;
 pub(crate) mod close;
 pub mod controls;

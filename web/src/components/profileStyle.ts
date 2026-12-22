@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { isUploadedBanner, safeColor } from "../auth/rules.ts";
 import type {
   AvatarDecoration,
+  AvatarFrameFields,
   ProfileCard,
   PublicProfile,
 } from "../auth/types.ts";
@@ -36,6 +37,17 @@ export function accentStyle(
 ): CSSProperties | undefined {
   const color = safeColor(accent);
   return color ? ({ "--profile-accent": color } as CSSProperties) : undefined;
+}
+
+/** The frame of each of `people` who has one, by id (GEL-335). */
+export function avatarFrames(
+  people: Iterable<readonly [id: string, person: AvatarFrameFields]>,
+): Map<string, AvatarFrameFields> {
+  const frames = new Map<string, AvatarFrameFields>();
+  for (const [id, { avatar_decoration, accent_color }] of people)
+    if (isDecoration(avatar_decoration))
+      frames.set(id, { avatar_decoration, accent_color: accent_color ?? null });
+  return frames;
 }
 
 /**

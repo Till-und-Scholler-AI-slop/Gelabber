@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws;
 
-const HIDDEN: [&str; 7] = [
+const HIDDEN: [&str; 9] = [
     "bio",
     "pronouns",
     "status_text",
@@ -20,6 +20,8 @@ const HIDDEN: [&str; 7] = [
     "accent_color",
     "banner_color",
     "banner_url",
+    "profile_effect",
+    "card_frame",
 ];
 
 async fn person(state: &AppState, name: &str) -> Client {
@@ -59,6 +61,7 @@ async fn fill_card(client: &mut Client) -> String {
         "bio": "Über mich", "pronouns": "sie/ihr", "status_text": "Im Urlaub",
         "status_emoji": "🌴", "accent_color": "#3366ff", "banner_color": "#112233",
         "avatar_decoration": "rainbow", "name_font": "light", "name_color": "coral",
+        "profile_effect": "stars", "card_frame": "double", "card_tinted": true,
     });
     let res = client.send(Method::PATCH, "/api/me", Some(card)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -149,6 +152,8 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     for field in HIDDEN {
         assert_eq!(reduced[field], Value::Null, "{field}: {reduced}");
     }
+    assert_eq!(whole["card_tinted"], true, "{whole}");
+    assert_eq!(reduced["card_tinted"], false, "{reduced}");
     for field in [
         "name",
         "username",
@@ -174,6 +179,8 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
         assert_eq!(peer["name"], "Ada", "{peer}");
         assert!(peer.get("status_text").is_none(), "{peer}");
         assert_eq!(peer["status_emoji"], Value::Null, "{peer}");
+        assert_eq!(peer["avatar_decoration"], "rainbow", "{peer}");
+        assert_eq!(peer["accent_color"], Value::Null, "{peer}");
     }
     let (status, _, _) = bob.send_raw(Method::GET, &banner, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the banner is the card's");
@@ -205,7 +212,9 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     let res = ada.send(Method::POST, &path, None).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     assert_eq!(profile(&mut bob, &ada_id).await["bio"], "Über mich");
-    assert_eq!(dm_peer(&mut bob, &ada_id).await["status_text"], "Im Urlaub");
+    let peer = dm_peer(&mut bob, &ada_id).await;
+    assert_eq!(peer["status_text"], "Im Urlaub", "{peer}");
+    assert_eq!(peer["accent_color"], "#3366ff", "{peer}");
 }
 
 #[sqlx::test]
