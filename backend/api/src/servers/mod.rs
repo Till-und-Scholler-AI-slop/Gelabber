@@ -24,6 +24,7 @@ pub mod live_preview;
 pub mod member_profile;
 pub mod membership;
 pub mod moderation;
+pub mod order;
 pub mod permissions;
 pub mod ring;
 pub mod roles;
@@ -86,6 +87,7 @@ pub fn router() -> Router<AppState> {
         .merge(live_preview::router())
         .merge(member_profile::router())
         .merge(moderation::router())
+        .merge(order::router())
         .merge(ring::router())
         .merge(roles::router())
         .merge(rules::router())
@@ -203,6 +205,11 @@ pub struct ServerView {
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
+    /// The caller's place for the server on their rail (GEL-189, [`order`]).
+    /// The list is already in that order: clients only read from the field
+    /// that the server takes an order, which one of v0.30 does not (remove
+    /// in v0.32).
+    pub rail_position: Option<i32>,
 }
 
 impl From<Membership> for ServerView {
@@ -236,6 +243,7 @@ impl From<Membership> for ServerView {
             role_choice: m.role_choice,
             needs_rules: m.needs_rules,
             joins_pause,
+            rail_position: m.rail_position,
         }
     }
 }
@@ -364,8 +372,8 @@ async fn list_servers(
         membership::membership_columns!(),
         ", s.blocked_reason, s.blocked_until \
          FROM server_members m JOIN servers s ON s.id = m.server_id \
-         WHERE m.user_id = $1 \
-         ORDER BY m.joined_at, s.id"
+         WHERE m.user_id = $1 ORDER BY ",
+        order::rail_order!()
     ))
     .bind(user.id)
     .fetch_all(&state.db)

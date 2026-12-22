@@ -1315,6 +1315,94 @@ async fn servers_are_listed_in_join_order(pool: PgPool) {
     assert_eq!(list.body[2]["role"], "member");
 }
 
+async fn listed(client: &mut Client) -> Vec<String> {
+    let list = client.send(Method::GET, "/api/servers", None).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    list.body.as_array().unwrap().iter().map(id_of).collect()
+}
+
+async fn put_order(client: &mut Client, server_ids: Value) -> common::Response {
+    client
+        .send(
+            Method::PUT,
+            "/api/users/me/server-order",
+            Some(json!({ "server_ids": server_ids })),
+        )
+        .await
+}
+
+/// GEL-189: the list follows the account's own order, and nobody else's
+/// does.
+#[sqlx::test]
+async fn an_account_orders_its_servers_and_a_new_one_goes_to_the_end(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let team = server_with_member(&mut owner, &mut member).await;
+    let team = id_of(&team);
+    let own = id_of(&create_server(&mut member, "Own").await);
+    let extra = id_of(&create_server(&mut member, "Extra").await);
+    let garden = id_of(&create_server(&mut owner, "Garden").await);
+    assert_eq!(listed(&mut member).await, [&*team, &own, &extra]);
+
+    let res = put_order(&mut member, json!([extra, team, own])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(listed(&mut member).await, [&*extra, &team, &own]);
+    assert_eq!(listed(&mut owner).await, [&*team, &garden]);
+
+    let new = id_of(&create_server(&mut member, "New").await);
+    assert_eq!(listed(&mut member).await, [&*extra, &team, &own, &new]);
+
+    // Leaving forgets the place: back in, the server is the last one.
+    let left = member
+        .send(Method::POST, &format!("/api/servers/{team}/leave"), None)
+        .await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+    let invite = create_invite(&mut owner, &team, json!({})).await;
+    let code = invite["code"].as_str().unwrap();
+    let joined = member
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    assert_eq!(listed(&mut member).await, [&*extra, &own, &new, &team]);
+}
+
+/// A device that has not heard of every server yet orders those it shows.
+#[sqlx::test]
+async fn servers_left_out_of_an_order_follow_in_the_order_they_had(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let mut ids = Vec::new();
+    for name in ["A", "B", "C", "D"] {
+        ids.push(id_of(&create_server(&mut owner, name).await));
+    }
+    let [a, b, c, d] = &ids[..] else {
+        unreachable!()
+    };
+    let res = put_order(&mut owner, json!([d, c, b, a])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = put_order(&mut owner, json!([b])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(listed(&mut owner).await, [b, d, c, a].map(String::as_str));
+}
+
+#[sqlx::test]
+async fn an_order_takes_only_the_accounts_own_servers_once_each(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let first = id_of(&create_server(&mut owner, "First").await);
+    let second = id_of(&create_server(&mut owner, "Second").await);
+    let foreign = id_of(&create_server(&mut member, "Foreign").await);
+    for refused in [
+        json!([second, first, foreign]),
+        json!([second, first, "00000000-0000-4000-8000-000000000001"]),
+        json!([second, second, first]),
+        json!([second, "first"]),
+        json!(null),
+    ] {
+        let res = put_order(&mut owner, refused.clone()).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(res.body["fields"]["server_ids"], "invalid", "{refused}");
+    }
+    assert_eq!(listed(&mut owner).await, [first, second]);
+}
+
 async fn speak(client: &mut Client, locale: &str) {
     let res = client
         .send(
