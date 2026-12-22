@@ -43,6 +43,7 @@ use gelabber_i18n::{Text, settings as texts};
 use parking_lot::Mutex;
 
 use crate::app::AppCtx;
+use crate::route::Route;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{eased, focus_ring_inset, keyboard_focus};
@@ -511,8 +512,14 @@ pub(crate) fn go(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
 }
 
 /// [`go`] for an area drawn under the page's lock, which it already holds.
+/// The rail, a key or Back leave the page without asking, and its state
+/// stays; elsewhere nothing would show the question.
 fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
-    if s.area == "profile" && s.card.dirty {
+    let here = app.nav.route();
+    let shown = matches!(here, Route::Settings(area) if area_of(area.as_deref()).id == s.area);
+    if !shown || Route::parse(href) == *here {
+        app.nav.navigate(href);
+    } else if s.area == "profile" && s.card.dirty {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
