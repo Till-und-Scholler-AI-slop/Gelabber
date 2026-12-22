@@ -574,8 +574,11 @@ account.json                                { id, email, name, username (v0.22),
                                               themes: <account theme document | null>,
                                               notification_settings: [ {scope_kind, scope_id, level, muted, muted_until, voice, suppress_everyone, updated_at} ],
                                               sessions: [ {client, os, created_at, last_used_at} ],   live sessions only
-                                              servers: [ {id, name, owner: bool, joined_at, nickname, bio, pronouns} ],
-                                                                 nickname (GEL-91), bio and pronouns (GEL-94) v0.29: as set for that server, else null
+                                              servers: [ {id, name, owner: bool, joined_at, nickname, bio, pronouns,
+                                                          roles: [ {id, name, self_assignable: bool} ]} ],
+                                                                 nickname (GEL-91), bio and pronouns (GEL-94) v0.29: as set for that server, else null;
+                                                                 roles v0.31 (GEL-729): the person's own there, by position;
+                                                                 self_assignable: members pick the role themselves (§4.2a)
                                               invites: [ {code, server_id, created_at, expires_at, max_uses, uses,
                                                           roles: [ {id, name} ]} ],                 roles v0.30 (GEL-127)
                                               friend_code: string | null,                               v0.11

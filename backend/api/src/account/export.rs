@@ -624,6 +624,9 @@ struct ServerRow {
     /// (GEL-160); `null` for who never had to.
     rules_accepted_version: Option<i32>,
     rules_accepted_at: Option<DateTime<Utc>>,
+    /// The person's roles there (GEL-729), as `{id, name, self_assignable}`
+    /// by position.
+    roles: sqlx::types::Json<Value>,
     rail_folder: Option<sqlx::types::Json<crate::servers::rail::RailFolder>>,
     #[serde(skip)]
     avatar_url: Option<String>,
@@ -922,7 +925,12 @@ impl Archive {
                         m.bio, m.pronouns, m.avatar_url, m.banner_url, \
                         CASE WHEN m.rules_accepted_at IS NOT NULL \
                              THEN m.rules_accepted_version END AS rules_accepted_version, \
-                        m.rules_accepted_at, ",
+                        m.rules_accepted_at, \
+                        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name, \
+                                                                      'self_assignable', r.self_assignable) \
+                                                   ORDER BY r.position, r.id), '[]') \
+                           FROM server_member_roles mr JOIN server_roles r ON r.id = mr.role_id \
+                          WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS roles, ",
                 crate::servers::rail::rail_folder!(),
                 " FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY ",
