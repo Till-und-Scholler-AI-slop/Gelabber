@@ -152,6 +152,7 @@ import { PruneMembersButton } from "./PruneMembers.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { TemplatePanel } from "./ServerTemplate.tsx";
+import { RulesSettings } from "./RulesSettings.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
 import { WelcomeText } from "./WelcomeText.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
@@ -186,6 +187,7 @@ export function ServerSettingsPage() {
 /** Each section's label; the ids stay German, they are URL fragments. */
 const SECTION_LABEL = {
   allgemein: "section.general",
+  regeln: "rules.label",
   emojis: "section.emoji",
   rollen: "section.roles",
   einladungen: "section.invites",
@@ -432,6 +434,11 @@ function Settings({ server }: { server: ServerDetail }) {
         <UnsavedFormsContext value={unsaved}>
           <div className="settings-area server-settings">
             {shows("allgemein") ? <GeneralSection server={server} /> : null}
+            {shows("regeln") ? (
+              <Section id="regeln" hint={t("rules.hint")}>
+                <RulesSettings server={server} />
+              </Section>
+            ) : null}
             {shows("emojis") ? (
               <Section
                 id="emojis"

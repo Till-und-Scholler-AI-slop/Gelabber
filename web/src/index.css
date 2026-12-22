@@ -597,7 +597,8 @@ summary {
     left: 12px;
     z-index: 5;
   }
-  /* The header lines start after the button. */
+  /* The header lines and the strips over them start after the button. */
+  .workspace-main .lr-preview-banner,
   .workspace-main .lr-channel-header,
   .workspace-main .community-overview__bar,
   .workspace-main .friends-page__header {

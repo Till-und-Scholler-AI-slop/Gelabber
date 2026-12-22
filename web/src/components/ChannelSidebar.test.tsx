@@ -465,6 +465,7 @@ describe("server menu", () => {
           onNotifications={noop}
           onEditProfile={noop}
           onChooseRoles={noop}
+          onShowRules={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
           onPauseJoins={noop}
@@ -506,6 +507,15 @@ describe("server menu", () => {
       false,
       true,
     ]);
+  });
+
+  it("leads to the rules of a server that has some (GEL-160)", () => {
+    const texts = (rules: ServerDetail["rules"]) =>
+      items({ ...server, role: "member", rules }).map((entry) => entry.text);
+    expect(texts({ text: "Seid nett", required: true, version: 1 })).toContain(
+      "Regeln",
+    );
+    expect(texts(null)).not.toContain("Regeln");
   });
 
   it("offers no invite to a member without create_invites (GEL-327)", () => {

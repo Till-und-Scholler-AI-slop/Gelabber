@@ -12,9 +12,9 @@ use reqwest::{Method, StatusCode, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use gelabber_i18n::{auth, shell as texts};
+use gelabber_i18n::{auth, servers, shell as texts};
 
-use crate::models::{CHANNEL_FULL, CsrfResponse, Measure, Restore, SignIn};
+use crate::models::{CHANNEL_FULL, CsrfResponse, Measure, RULES_NOT_ACCEPTED, Restore, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 70] = [
+const KNOWN_CODES: [&str; 71] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -339,6 +339,7 @@ const KNOWN_CODES: [&str; 70] = [
     "joins_paused",
     "dms_paused",
     CHANNEL_FULL,
+    RULES_NOT_ACCEPTED,
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -390,6 +391,7 @@ pub fn error_message(code: &str) -> &'static str {
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
         CHANNEL_FULL => auth::error_channel_full(),
+        RULES_NOT_ACCEPTED => servers::rules_own(),
         "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
@@ -1467,8 +1469,10 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
         retry_after,
         status: status.as_u16(),
         code: match (text("error"), text("reason")) {
-            // A full voice channel reads as a code of its own here.
+            // What keeps someone out of a voice channel reads as a code of
+            // its own here.
             (Some("forbidden"), Some(CHANNEL_FULL)) => CHANNEL_FULL,
+            (Some("forbidden"), Some(RULES_NOT_ACCEPTED)) => RULES_NOT_ACCEPTED,
             (code, _) => code.unwrap_or(""),
         }
         .to_owned(),
@@ -1642,6 +1646,11 @@ mod tests {
         for code in ["waiting_period", "joins_paused", "dms_paused"] {
             assert_eq!(api(code).code(), code);
         }
+        // Rules to accept first (GEL-160).
+        assert_eq!(
+            api("rules_not_accepted").text(),
+            "Akzeptiere die Regeln, um mitzumachen."
+        );
         assert_eq!(api("x").field("email"), Some("invalid"));
         assert_eq!(
             ApiError::network(crate::NetworkFault::Interrupted, "x").code(),

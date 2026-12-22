@@ -201,6 +201,11 @@ await jonas.call("PATCH", `/servers/${evening.id}`, {
     "",
     "> Neu dabei? Sag einfach Hallo, Mitspieler findest du immer.",
   ].join("\n"),
+  rules_text: [
+    "1. **Seid nett zueinander.** Kein Streit im Sprachkanal.",
+    "2. Keine Spoiler, höchstens ||so||.",
+    `3. Abgestimmt wird nur in <#${polls}>.`,
+  ].join("\n"),
 });
 const poll = (client, question, answers, multiple = false) =>
   client.call("POST", `/channels/${polls}/messages`, {

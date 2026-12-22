@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
 use super::permissions::Permissions;
 use super::roles::{self, Role};
+use super::rules::{self, Rules};
 use super::safety::Safety;
 use super::template::{self, Template};
 use super::welcome::{self, Welcome};
@@ -41,6 +42,7 @@ struct Settings {
     afk_timeout_s: i32,
     system_channel_id: Option<Uuid>,
     welcome: Option<Welcome>,
+    rules: Option<Rules>,
     /// What every member may do ("Alle Mitglieder").
     member_permissions: Permissions,
     mention_limit: Option<u8>,
@@ -151,6 +153,7 @@ pub async fn load(
             afk_timeout_s: server.afk_timeout_s,
             system_channel_id: server.system_channel_id,
             welcome: welcome::load(db, server_id).await?,
+            rules: rules::load(db, server_id).await?,
             member_permissions: server.member_permissions,
             mention_limit: safety.mention_limit,
             blocked_name_words: safety.blocked_name_words,

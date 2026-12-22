@@ -1800,20 +1800,18 @@ describe("voice session", () => {
     },
   );
 
-  // GEL-158: the channel filled up while the join was on its way.
-  it("ends a join the gateway refuses for a full channel, saying so", () => {
+  // GEL-158, GEL-160: the channel filled up or the owner asked everyone
+  // again while the join was on its way.
+  it.each([
+    ["channel_full", "Dieser Kanal ist voll."],
+    ["rules_not_accepted", "Akzeptiere die Regeln, um mitzumachen."],
+  ])("ends a join the gateway refuses with %s, saying so", (r, says) => {
     const { emitErr, errors } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    emitErr({
-      op: "err",
-      e: "forbidden",
-      r: "channel_full",
-      s: "srv",
-      c: "voice",
-    });
+    emitErr({ op: "err", e: "forbidden", r, s: "srv", c: "voice" });
     expect(useVoice.getState().status).toBe("idle");
     expect(errors.map((error) => apiErrorMessage(error as ApiError))).toEqual([
-      "Dieser Kanal ist voll.",
+      says,
     ]);
   });
 

@@ -133,6 +133,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   the server's name, picture, banner, description and number of members,
   also without an account. It names no members and not who made the link.
   Search engines are asked not to list these pages.
+- **Server rules:** a server can ask its members to accept its rules. The
+  server stores with the membership which version of the rules the member
+  accepted and when. Both are deleted when the membership ends, and the
+  person's data export contains them.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

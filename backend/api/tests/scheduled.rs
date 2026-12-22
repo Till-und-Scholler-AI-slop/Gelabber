@@ -393,6 +393,28 @@ async fn without_access_it_fails_with_the_reason_and_a_new_time_revives_it(pool:
     assert_eq!(history(&mut w.ada, &w.channel).await.len(), 1);
 }
 
+/// Rules nobody accepted in time (GEL-160) fail it like a timeout does.
+#[sqlx::test]
+async fn unaccepted_rules_fail_it_with_the_reason(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    schedule(&mut w.bob, &w.channel, "Guten Morgen").await;
+    let path = format!("/api/servers/{}", w.server);
+    for (method, path, body) in [
+        (
+            Method::PATCH,
+            path.clone(),
+            json!({"rules_text": "Seid nett."}),
+        ),
+        (Method::POST, format!("{path}/rules/ask-again"), json!({})),
+    ] {
+        let res = w.ada.send(method, &path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    run_due(&w.state).await;
+    assert_eq!(listed(&mut w.bob).await[0]["failure"], "no_permission");
+    assert!(history(&mut w.ada, &w.channel).await.is_empty());
+}
+
 #[sqlx::test]
 async fn a_deleted_channel_leaves_the_text_to_its_author(pool: PgPool) {
     let mut w = world(common::state(pool)).await;

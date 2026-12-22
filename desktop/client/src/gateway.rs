@@ -1092,6 +1092,10 @@ mod tests {
         let f: ServerFrame = serde_json::from_str(jn).unwrap();
         assert_eq!(f, ServerFrame::Joined { s: id(1) });
         assert_eq!(serde_json::to_string(&f).unwrap(), jn);
+        let ra = r#"{"op":"ra","s":"00000000-0000-0000-0000-000000000001"}"#;
+        let f: ServerFrame = serde_json::from_str(ra).unwrap();
+        assert_eq!(f, ServerFrame::RulesAccepted { s: id(1) });
+        assert_eq!(serde_json::to_string(&f).unwrap(), ra);
         for picture in ["", r#""i":"/uploads/a.png","#] {
             let jd = format!(
                 r#"{{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Keller",{picture}"u":"2026-12-29T10:00:00Z"}}"#

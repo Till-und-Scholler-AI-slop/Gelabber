@@ -48,6 +48,24 @@ describe("an audit entry's text", () => {
     expect(auditText(changed).changes).toEqual(["Welcome text changed"]);
   });
 
+  it("says what changed about the rules, without their text (GEL-160)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: {
+        rules_text: { old: null, new: null },
+        rules_required: { old: true, new: false },
+      },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Regeln geändert",
+      "Mitglieder müssen die Regeln akzeptieren: an → aus",
+    ]);
+    const asked = entry({ action: "server.rules_ask_again", changes: {} });
+    expect(auditText(asked).sentence).toBe(
+      "Ada hat alle Mitglieder die Regeln erneut akzeptieren lassen",
+    );
+  });
+
   it("says a voice channel's user limit and audio quality in words (GEL-158)", () => {
     const changed = entry({
       target: { id: "c1", name: "Sofa" },

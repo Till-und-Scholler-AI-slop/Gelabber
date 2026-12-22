@@ -98,6 +98,7 @@ import {
 import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
+import { RulesLink } from "../servers/Rules.tsx";
 import { useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail, ServerEmoji } from "../servers/types.ts";
 import {
@@ -125,7 +126,7 @@ import { memberPicture } from "../people/displayName.ts";
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
  * the member list who is online, the call bar the call; here are the
- * account's handled reports (GEL-136), the server's welcome text (GEL-156),
+ * account's handled reports (GEL-136), the server's welcome text (GEL-156) and rules,
  * who is in which call with the way in, the Lives, what was missed and what
  * was shared.
  */
@@ -154,6 +155,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               <JoinRequestsCard server={server} />
               <Greeting server={server} missed={missed} />
               <Welcome server={server} />
+              <RulesLink server={server} />
               <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />
@@ -793,7 +795,8 @@ export function MissedChannel({
   const shown = useShownPerson();
   const heading = useId();
   // No reply field during a timeout (GEL-113) or a waiting period
-  // (GEL-157); the chat says until when.
+  // (GEL-157), or before the rules (GEL-160) are accepted; the chat says
+  // which.
   const hold = useActiveHold(server);
   const { channel } = card;
   const voice = channel.kind === "voice";

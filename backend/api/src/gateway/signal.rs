@@ -12,10 +12,11 @@ use super::protocol::{
     ClientFrame, LiveLimit, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind,
 };
 use crate::auth::user::User;
-use crate::error::ApiError;
+use crate::error::{ApiError, CHANNEL_FULL, RULES_NOT_ACCEPTED};
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
+use crate::servers::rules;
 use crate::servers::validate;
 use crate::servers::voice_moderation;
 use crate::state::AppState;
@@ -102,11 +103,18 @@ pub async fn handle(
 }
 
 async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
-    let room =
-        match authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await {
-            Ok(room) => room,
-            Err(err) => return reject(call, err).await,
-        };
+    let room = match authorize_join(
+        call.state,
+        &mut *call.db,
+        call.user.id,
+        call.server_id,
+        call.channel_id,
+    )
+    .await
+    {
+        Ok(room) => room,
+        Err(err) => return reject(call, err).await,
+    };
 
     call.state
         .gateway
@@ -169,14 +177,21 @@ async fn leave(call: &mut Call<'_>) -> Result<(), ApiError> {
 }
 
 async fn require_room(call: &mut Call<'_>) -> Result<Option<Room>, ApiError> {
-    let room =
-        match authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await {
-            Ok(room) => room,
-            Err(err) => {
-                reject(call, err).await?;
-                return Ok(None);
-            }
-        };
+    let room = match authorize_join(
+        call.state,
+        &mut *call.db,
+        call.user.id,
+        call.server_id,
+        call.channel_id,
+    )
+    .await
+    {
+        Ok(room) => room,
+        Err(err) => {
+            reject(call, err).await?;
+            return Ok(None);
+        }
+    };
     if call
         .state
         .gateway
@@ -212,7 +227,7 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
             TrackKind::S | TrackKind::Sa => Permission::GoLive,
         };
         let member = match membership::load(&mut *call.db, call.server_id, call.user.id).await {
-            Ok(member) => member,
+            Ok(member) => member.in_call(),
             Err(err) => return reject(call, err).await,
         };
         if let Err(err) = member.require(needed) {
@@ -376,7 +391,9 @@ pub async fn set_status(
         out.push(refused("bad_request"));
         return Ok(());
     };
-    let clears = match authorize_status(db, user.id, server_id, channel_id, text.is_none()).await {
+    let authorized =
+        authorize_status(state, db, user.id, server_id, channel_id, text.is_none()).await;
+    let clears = match authorized {
         Ok(clears) => clears,
         Err(err) => {
             let code = refusal(err)?;
@@ -399,6 +416,7 @@ pub async fn set_status(
 /// Whether the caller may clear the channel's status without a seat there.
 /// Everything else needs the seat, and the right to be in it.
 async fn authorize_status(
+    state: &AppState,
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
@@ -414,7 +432,7 @@ async fn authorize_status(
         voice_channel(db, &member, server_id, channel_id).await?;
         return Ok(true);
     }
-    authorize_join(db, user_id, server_id, channel_id).await?;
+    authorize_join(state, db, user_id, server_id, channel_id).await?;
     Ok(false)
 }
 
@@ -429,8 +447,13 @@ async fn bad(call: &mut Call<'_>) -> Result<(), ApiError> {
 }
 
 async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
-    if matches!(err, ApiError::ChannelFull) {
-        let frame = ServerFrame::channel_full(call.server_id, call.channel_id);
+    let reason = match err {
+        ApiError::ChannelFull => Some(CHANNEL_FULL),
+        ApiError::RulesNotAccepted => Some(RULES_NOT_ACCEPTED),
+        _ => None,
+    };
+    if let Some(reason) = reason {
+        let frame = ServerFrame::join_refused(reason, call.server_id, call.channel_id);
         call.out.push(frame);
         return Ok(());
     }
@@ -442,7 +465,7 @@ async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
 fn refusal(err: ApiError) -> Result<&'static str, ApiError> {
     Ok(match err {
         ApiError::NotFound => "not_found",
-        ApiError::Forbidden(_) => "forbidden",
+        ApiError::Forbidden(_) | ApiError::RulesNotAccepted => "forbidden",
         ApiError::BadRequest(_) => "bad_request",
         ApiError::ServerBlocked => "server_blocked",
         ApiError::TimedOut { .. } => "timed_out",
@@ -460,13 +483,17 @@ struct Room {
     afk: bool,
 }
 
+/// Whether the caller may be in the voice channel: may join it, or sits
+/// there already and may stay.
 async fn authorize_join(
+    state: &AppState,
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Uuid,
 ) -> Result<Room, ApiError> {
     let member = membership::load(&mut *db, server_id, user_id).await?;
+    let member = rules::in_call(state, member, channel_id).await?;
     member.require(Permission::JoinVoice)?;
     let channel = voice_channel(db, &member, server_id, channel_id).await?;
     Ok(Room {

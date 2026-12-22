@@ -98,6 +98,7 @@ import {
   CheckIcon,
   ChevronIcon,
   EyeIcon,
+  FileIcon,
   FlagIcon,
   GearIcon,
   HashIcon,
@@ -126,6 +127,7 @@ import { InviteDialog } from "./InviteDialog.tsx";
 import { useLeaveFromMenu } from "../servers/leave.ts";
 import { PauseJoinsDialog } from "../servers/JoinsPause.tsx";
 import { RoleChoiceDialog } from "../servers/RoleChoice.tsx";
+import { openRules } from "../servers/rulesState.ts";
 import { selfAssignableRoles } from "../servers/roles.ts";
 import { confirmAction } from "./confirm.ts";
 import {
@@ -176,8 +178,8 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 /**
  * The entries of the server menu: invite for those who may, notifications,
  * the user's own name in the server (GEL-91, not from a preview), the roles
- * members choose themselves (GEL-163, where there are any), creating
- * channels and categories for those who may, the settings (or the
+ * members choose themselves (GEL-163) and the rules (GEL-160), where there
+ * are any, creating channels and categories for those who may, the settings (or the
  * member list) with the open flags for their moderators, the join requests
  * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for
  * everyone but the owner reporting the server
@@ -190,6 +192,7 @@ export function ServerMenuItems({
   onNotifications,
   onEditProfile,
   onChooseRoles,
+  onShowRules,
   onCreateChannel,
   onCreateCategory,
   onPauseJoins,
@@ -202,6 +205,7 @@ export function ServerMenuItems({
   onNotifications: () => void;
   onEditProfile: () => void;
   onChooseRoles: () => void;
+  onShowRules: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
   onPauseJoins: () => void;
@@ -253,6 +257,12 @@ export function ServerMenuItems({
         >
           <CheckIcon size={16} />
           {t("serverMenu.chooseRoles")}
+        </button>
+      ) : null}
+      {server.rules ? (
+        <button type="button" className="shell-menu-item" onClick={onShowRules}>
+          <FileIcon size={16} />
+          {t("serverMenu.rules")}
         </button>
       ) : null}
       {can(server, "manage_channels") ? (
@@ -424,6 +434,7 @@ export function ChannelSidebar({
               }
               onEditProfile={() => fromDrawer(() => setEditingProfile(true))}
               onChooseRoles={() => fromDrawer(() => setChoosingRoles(true))}
+              onShowRules={() => fromDrawer(() => openRules(server.id))}
               onCreateChannel={() =>
                 fromDrawer(() =>
                   setChannelDialog({

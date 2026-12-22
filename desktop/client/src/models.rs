@@ -985,6 +985,11 @@ pub struct Server {
     pub join_request_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub join_message_required: bool,
+    /// The caller has to accept [`ServerDetail::rules`] before they write,
+    /// react or join voice (GEL-160); read it through [`Server::hold`].
+    /// Never from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_rules: bool,
 }
 
 /// The times after which a server may move idle members, in seconds
@@ -1012,21 +1017,15 @@ pub struct Measure {
     pub contact: Option<String>,
 }
 
-/// Why the caller may not write, react or join voice in a server for now,
-/// and until when: a timeout (GEL-113) or the waiting period of a new
-/// member (GEL-157).
+/// Why the caller may not write, react or join voice in a server for now:
+/// until the end of a timeout (GEL-113), until they accept the rules
+/// (GEL-160), or until the end of their waiting period as a new member
+/// (GEL-157).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
     Timeout(Timestamp),
+    Rules,
     Waiting(Timestamp),
-}
-
-impl Hold {
-    pub fn end(self) -> Timestamp {
-        match self {
-            Self::Timeout(end) | Self::Waiting(end) => end,
-        }
-    }
 }
 
 /// A pause of every way into a server (GEL-157): invites, the directory
@@ -1064,10 +1063,11 @@ impl PauseJoins {
 
 impl Server {
     /// What holds the caller back here at `now`; a timeout wins over the
-    /// waiting period. `None` from the end on.
+    /// rules, and they over the waiting period.
     pub fn hold(&self, now: Timestamp) -> Option<Hold> {
         timeout_end(self.timeout_until, now)
             .map(Hold::Timeout)
+            .or_else(|| self.needs_rules.then_some(Hold::Rules))
             .or_else(|| timeout_end(self.waiting_until, now).map(Hold::Waiting))
     }
 
@@ -1193,6 +1193,24 @@ pub struct ServerDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub directory_join_mode: Option<JoinMode>,
+    /// The rules (GEL-160); `Some(None)` for none. `None` from a v0.29
+    /// server, which has no such thing (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rules: Option<Option<Rules>>,
+}
+
+/// The rules of a server (GEL-160), in the formatting of messages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    pub text: String,
+    /// New members accept them before they take part.
+    pub required: bool,
+    /// What a member accepts; asking everyone again raises it.
+    pub version: i32,
 }
 
 /// The answer to a [`ServerPatch`].
@@ -1203,6 +1221,9 @@ pub struct UpdatedServer {
     /// As [`ServerDetail::welcome`].
     #[serde(default, deserialize_with = "present")]
     pub welcome: Option<Option<Welcome>>,
+    /// As [`ServerDetail::rules`].
+    #[serde(default, deserialize_with = "present")]
+    pub rules: Option<Option<Rules>>,
 }
 
 /// What a server's owner wrote for its overview (GEL-156), in the
@@ -1732,6 +1753,9 @@ pub enum ChannelKind {
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
 /// in an API error, `r` in the gateway's `err` frame.
 pub const CHANNEL_FULL: &str = "channel_full";
+/// Likewise, when the rules are not accepted yet (GEL-160); an API error's
+/// code outside voice.
+pub const RULES_NOT_ACCEPTED: &str = "rules_not_accepted";
 
 /// The microphone bitrate people in a voice channel send with (GEL-158).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2262,6 +2286,11 @@ pub struct ServerPatch {
     pub join_request_prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub join_message_required: Option<bool>,
+    /// `Some("")` for none (GEL-160).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules_required: Option<bool>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -5609,6 +5638,7 @@ pub enum ServerFrame {
     Err {
         e: String,
         /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
+        /// [`RULES_NOT_ACCEPTED`],
         /// [`VOICE_STATUS`], [`VOICE_SEAT`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<String>,
@@ -5685,6 +5715,9 @@ pub enum ServerFrame {
     /// A request to join `s` was accepted: the account is a member now.
     #[serde(rename = "jn")]
     Joined { s: Uuid },
+    /// The account accepted the rules of `s` on some device (GEL-160).
+    #[serde(rename = "ra")]
+    RulesAccepted { s: Uuid },
     /// The account's request to join `s`, named `n` with the picture `i`,
     /// was declined; it may ask again from `u` on (GEL-150).
     #[serde(rename = "jd")]

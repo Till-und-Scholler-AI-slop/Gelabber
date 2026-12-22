@@ -7,7 +7,7 @@ use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     AuditChange, AuditEntry, AuditKind, AuditPage, AuditQuery, AuditValue, Permission, ServerDetail,
 };
-use gelabber_i18n::{Text, common, server_settings as texts};
+use gelabber_i18n::{Text, common, server_settings as texts, servers};
 use uuid::Uuid;
 
 use super::Load;
@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 46] = [
+const PHRASES: [(&str, Text, Option<Text>); 47] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -394,6 +394,11 @@ const PHRASES: [(&str, Text, Option<Text>); 46] = [
     ),
     ("server.joins_pause", texts::audit_server_joins_pause, None),
     (
+        "server.rules_ask_again",
+        texts::audit_server_rules_ask_again,
+        None,
+    ),
+    (
         "server.joins_resume",
         texts::audit_server_joins_resume,
         None,
@@ -430,7 +435,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 37] = [
+const FIELDS: [(&str, Text, Shape); 39] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -512,6 +517,8 @@ const FIELDS: [(&str, Text, Shape); 37] = [
     ("afk_timeout_s", texts::afk_time_label, Shape::Seconds),
     ("system_channel", texts::welcome_label, Shape::Value),
     ("welcome_text", texts::welcome_text_label, Shape::Changed),
+    ("rules_text", servers::rules_label, Shape::Changed),
+    ("rules_required", texts::rules_required_label, Shape::Value),
 ];
 
 /// The changed field that holds a timeout's end.
@@ -719,7 +726,6 @@ fn join_mode_label(mode: &str) -> String {
 
 /// "Standard", "Hoch" or "Musik"; an unknown quality by its value.
 fn audio_quality_label(quality: &str) -> String {
-    use gelabber_i18n::servers;
     match quality {
         "standard" => servers::channel_quality_standard().to_owned(),
         "high" => servers::channel_quality_high().to_owned(),
@@ -964,6 +970,28 @@ mod tests {
         assert_eq!(describe(&e).changes, ["Willkommenstext geändert"]);
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(describe(&e).changes, ["Welcome text changed"]);
+    }
+
+    /// GEL-160: the rules' text likewise, the requirement by its state.
+    #[test]
+    fn the_rules_read_as_changed_and_their_requirement_as_switched() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {
+                "rules_text": {"old": null, "new": null},
+                "rules_required": {"old": false, "new": true}
+            }
+        }));
+        let mut said = describe(&e).changes;
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                "Mitglieder müssen die Regeln akzeptieren: aus \u{2192} an",
+                "Regeln geändert"
+            ]
+        );
     }
 
     /// GEL-138: the channel of the welcome messages by its name.
@@ -1302,6 +1330,7 @@ mod tests {
             "member.nickname_reset",
             "server.joins_pause",
             "server.joins_resume",
+            "server.rules_ask_again",
             "member.voice_disconnect",
             "member.voice_move",
             "member.voice_mute",

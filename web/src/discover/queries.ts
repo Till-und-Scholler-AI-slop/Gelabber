@@ -32,6 +32,7 @@ import {
   mergeServer,
   rememberJoinedServer,
   serverKeys,
+  rulesAccepted,
 } from "../servers/queries.ts";
 import type { InvitePreview, Server } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
@@ -443,7 +444,8 @@ export function useDirectoryBridge(): void {
   }, [client, userId, generation]);
 }
 
-/** What `jn`, `jd` and `jq` change in the cache; other frames pass by. */
+/** What `jn`, `ra`, `jd` and `jq` change in the cache; other frames pass
+ * by. */
 export async function applyDirectoryFrame(
   client: QueryClient,
   stamp: { userId: string; generation: number },
@@ -451,6 +453,10 @@ export async function applyDirectoryFrame(
 ): Promise<void> {
   if (frame.op === "jn" && typeof frame.s === "string") {
     await announceJoin(client, stamp, frame.s);
+    return;
+  }
+  if (frame.op === "ra" && typeof frame.s === "string") {
+    rulesAccepted(client, stamp, frame.s);
     return;
   }
   if (frame.op === "jd") {

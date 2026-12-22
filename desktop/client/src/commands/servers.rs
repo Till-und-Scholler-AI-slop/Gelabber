@@ -121,6 +121,58 @@ impl Client {
         self.server_update(format!("welcome_text:{id}"), id, patch);
     }
 
+    /// The rules (GEL-160), "" for none. Op key `rules_text:<id>`.
+    pub fn set_rules_text(&self, id: Uuid, text: String) {
+        let patch = ServerPatch {
+            rules_text: Some(text),
+            ..Default::default()
+        };
+        self.server_update(format!("rules_text:{id}"), id, patch);
+    }
+
+    /// Whether new members have to accept the rules. Op key
+    /// `rules_required:<id>`.
+    pub fn set_rules_required(&self, id: Uuid, required: bool) {
+        let patch = ServerPatch {
+            rules_required: Some(required),
+            ..Default::default()
+        };
+        self.server_update(format!("rules_required:{id}"), id, patch);
+    }
+
+    /// Accepts the rules of the `version` the user read (GEL-160). When the
+    /// owner asked everyone again since, the server is read again and so
+    /// shows the newer ones. Op key `accept_rules:<server>`.
+    pub fn accept_rules(&self, server: Uuid, version: i32) {
+        let this = self.clone();
+        self.spawn(async move {
+            let epoch = this.epoch();
+            let key = format!("accept_rules:{server}");
+            let http = this.http().clone();
+            let accepted = this.op(&key, http.accept_rules(server, version)).await;
+            if accepted.is_some() {
+                this.write_in(epoch, |s| rules_accepted(s, server));
+            } else {
+                let _ = this.reload_server(server).await;
+            }
+        });
+    }
+
+    /// Has every member but the owner accept the rules again (GEL-160). Op
+    /// key `ask_rules_again:<server>`.
+    pub fn ask_rules_again(&self, server: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            format!("ask_rules_again:{server}"),
+            async move { http.ask_rules_again(server).await },
+            move |s, rules| {
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    detail.rules = Some(Some(rules));
+                }
+            },
+        );
+    }
+
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
     /// `member_permissions:<id>:<seq>`; see
@@ -869,5 +921,16 @@ fn apply_update(s: &mut State, id: Uuid, answer: UpdatedServer) {
     apply_server(s, id, answer.server);
     if let Some(detail) = s.server_details.get_mut(&id) {
         detail.welcome = answer.welcome;
+        detail.rules = answer.rules;
+    }
+}
+
+/// The user accepted the rules of `server`, here or on another device.
+pub(super) fn rules_accepted(s: &mut State, server: Uuid) {
+    if let Some(entry) = s.servers.iter_mut().find(|v| v.id == server) {
+        entry.needs_rules = false;
+    }
+    if let Some(detail) = s.server_details.get_mut(&server) {
+        detail.server.needs_rules = false;
     }
 }

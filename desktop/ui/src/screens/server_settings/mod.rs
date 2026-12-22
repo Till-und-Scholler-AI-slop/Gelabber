@@ -19,11 +19,12 @@ mod members;
 mod pictures;
 mod prune;
 pub(crate) mod roles;
+mod rules;
 mod safety;
+mod server_text;
 mod template;
 pub(crate) mod transfer;
 pub(crate) mod typed_name;
-mod welcome_text;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,7 +35,7 @@ use gelabber_client::{
     ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, RoleColor,
     Server, ServerDetail, ServerPatch, version,
 };
-use gelabber_i18n::{Text, common, intl, server_settings as texts};
+use gelabber_i18n::{Text, common, intl, server_settings as texts, servers};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -160,8 +161,9 @@ pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str>
 }
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 12] = [
+const SECTIONS: [(&str, Text); 13] = [
     ("allgemein", texts::section_general),
+    ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
@@ -202,8 +204,8 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
 /// `serverSettingsSections`; later packages add their line here).
-/// `manage_server` edits the server and its spam limits (Sicherheit,
-/// GEL-154); `moderate_members` kicks, bans and so
+/// `manage_server` edits the server, its rules (GEL-160) and its spam
+/// limits (Sicherheit, GEL-154); `moderate_members` kicks, bans and so
 /// sees the ban list; everyone sees the members and can leave. The owner
 /// (the listing) and `moderate_members` (the join requests) see
 /// Verzeichnis, after Einladungen, once the instance answered whether it
@@ -219,7 +221,7 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
-        out.push("allgemein");
+        out.extend(["allgemein", "regeln"]);
     }
     out.push("emojis");
     if manage {
@@ -264,7 +266,9 @@ struct State {
     name_errors: FormErrors,
     name_status: Status,
     saving_name: bool,
-    welcome_text: welcome_text::Form,
+    welcome_text: server_text::Form,
+    /// Regeln: the text, the requirement and "Alle erneut fragen".
+    rules: rules::Section,
     /// The default notification level picked, shown while its save runs.
     notify_pick: Option<NotificationLevel>,
     /// The AFK channel and time picked, until the server answered.
@@ -354,6 +358,7 @@ impl State {
         });
         (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
             || (shows("einladungen") && self.join_approval.unsaved(&detail.server))
+            || (shows("regeln") && self.rules.unsaved())
             || (shows("sicherheit") && self.safety.unsaved())
             || (shows("verzeichnis") && self.directory.unsaved(&detail.server))
     }
@@ -626,6 +631,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if !version::server_templates(app.client.http().server_version().as_deref()) {
         shown.retain(|id| *id != "vorlagen");
     }
+    // Nor has it rules. Remove in v0.31.
+    if detail.rules.is_none() {
+        shown.retain(|id| *id != "regeln");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -790,6 +799,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             general(&mut col, app, st, &detail);
+        }
+        if shows("regeln") {
+            let hint = Some(texts::rules_hint());
+            section(&mut col, "regeln", servers::rules_label(), hint, st);
+            st.rules.show(&mut col, app, &detail);
         }
         if shows("emojis") {
             let hint = if manage {
@@ -1308,7 +1322,13 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         // The web form has no form ref, so focus stays where it was.
         s.name_errors.focus = None;
-        s.welcome_text.show(ui, app, detail);
+        // A v0.29 server has no such text (remove in v0.31).
+        if let Some(saved) = &detail.welcome {
+            let saved = saved.as_ref().map_or("", |w| w.text.as_str());
+            ui.add_space(crate::theme::space::S5);
+            s.welcome_text
+                .show(ui, app, detail, &server_text::WELCOME, saved);
+        }
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
@@ -4416,6 +4436,7 @@ mod tests {
             sections(&member(&["manage_server", "moderate_members"]), None),
             [
                 "allgemein",
+                "regeln",
                 "emojis",
                 "rollen",
                 "einladungen",
@@ -4431,6 +4452,7 @@ mod tests {
             sections(&member(&["manage_server", "moderate_members"]), Some(true)),
             [
                 "allgemein",
+                "regeln",
                 "emojis",
                 "rollen",
                 "einladungen",
@@ -4448,6 +4470,7 @@ mod tests {
             sections(&member(&["manage_server"]), Some(true)),
             [
                 "allgemein",
+                "regeln",
                 "emojis",
                 "rollen",
                 "einladungen",

@@ -770,6 +770,7 @@ export class Gateway {
       case "pm":
       case "jn":
       case "jd":
+      case "ra":
       case "jq":
       case "fl":
       case "rh":

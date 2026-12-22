@@ -120,6 +120,12 @@ describe("what the server hands over", () => {
       [{ text: "Hallo" }, false],
     ] as const)
       expect(isServerDetail({ ...detail, welcome })).toBe(ok);
+    for (const [rules, ok] of [
+      [null, true],
+      [{ text: "Seid nett", required: true, version: 1 }, true],
+      [{ text: "Seid nett", required: true }, false],
+    ] as const)
+      expect(isServerDetail({ ...detail, rules })).toBe(ok);
     expect(() =>
       whole(without(detail, "roles"), isServerDetail, "server detail"),
     ).toThrow(ApiError);

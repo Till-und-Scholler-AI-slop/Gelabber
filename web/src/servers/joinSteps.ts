@@ -5,13 +5,15 @@
 import { selfAssignableRoles } from "./roles.ts";
 import type { ServerDetail } from "./types.ts";
 
-export type JoinStep = "roles";
+export type JoinStep = "rules" | "roles";
 
 /** The step to show now, or `null` when none is open. "Rollen wählen"
- * (GEL-163) waits for a server that has roles to choose. */
+ * (GEL-163) waits until the rules (GEL-160) are accepted, and for a server
+ * that has roles to choose. */
 export function joinStep(
-  server: Pick<ServerDetail, "role_choice" | "roles">,
+  server: Pick<ServerDetail, "needs_rules" | "role_choice" | "roles">,
 ): JoinStep | null {
+  if (server.needs_rules) return "rules";
   return server.role_choice && selfAssignableRoles(server).length > 0
     ? "roles"
     : null;

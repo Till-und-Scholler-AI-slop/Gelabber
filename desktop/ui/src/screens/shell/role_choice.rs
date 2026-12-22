@@ -5,39 +5,34 @@
 
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::rank::self_assignable;
-use gelabber_client::{Hold, Role, ServerDetail, ServerRole, version};
+use gelabber_client::{Hold, Role, ServerRole, version};
 use gelabber_i18n::{common, servers as texts};
 use uuid::Uuid;
 
+use super::join_steps::{JoinStep, join_step};
 use super::state::{self, Dialog};
 use crate::app::AppCtx;
-use crate::route::Route;
 use crate::screens::server_settings::roles::dot;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::{Theme, role_color};
 use crate::timeout;
-use crate::widgets::{Button, Modal, Switch, modal};
-
-/// What a new member is asked right after joining, one step at a time in
-/// the order of [`join_step`]. The server remembers which are open, so each
-/// shows once per membership, on whichever device comes first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JoinStep {
-    Roles,
-}
-
-/// The step to show now. "Rollen wählen" waits for a server that has roles
-/// to choose.
-fn join_step(server: &ServerDetail) -> Option<JoinStep> {
-    (server.server.role_choice && !self_assignable(server).is_empty()).then_some(JoinStep::Roles)
-}
+use crate::widgets::{Button, Modal, Switch};
 
 #[derive(Clone, Copy)]
 pub struct Edit {
     pub server: Uuid,
     /// The step after joining, not the server menu's dialog.
     joining: bool,
+}
+
+impl Edit {
+    pub fn joining(server: Uuid) -> Self {
+        Self {
+            server,
+            joining: true,
+        }
+    }
 }
 
 /// Whether the server menu has "Rollen wählen": there are such roles, for
@@ -61,34 +56,6 @@ pub fn open(ctx: &egui::Context, server: Uuid) {
     });
 }
 
-/// Opens the step after joining on the server's pages, once the username
-/// question is answered and no other dialog is open.
-pub fn open_join_step(ctx: &egui::Context, app: &AppCtx, route: &Route) {
-    let (Route::Server(server) | Route::Channel(server, _)) = *route else {
-        return;
-    };
-    if modal::any_open(ctx) || !offered(app, server) {
-        return;
-    }
-    let Some(membership) = app.client.with_state(|s| {
-        let me = s.me().filter(|me| me.username_to_pick().is_none())?.id;
-        let detail = s.raw_detail(server)?;
-        join_step(detail)?;
-        let member = detail.members.iter().find(|m| m.user_id == me)?;
-        Some((server, member.joined_at))
-    }) else {
-        return;
-    };
-    state::with(ctx, |s| {
-        if s.dialog.is_none() && !s.closed_join_steps.contains(&membership) {
-            s.dialog = Some(Dialog::RoleChoice(Edit {
-                server,
-                joining: true,
-            }));
-        }
-    });
-}
-
 /// The dialog; false once it closes.
 pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: Edit) -> bool {
     let Edit { server, joining } = edit;
@@ -102,7 +69,7 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: Edit) -> bool {
         return false;
     };
     // Answered on another device, or no role is left to choose.
-    if joining && join_step(&detail).is_none() {
+    if joining && join_step(&detail) != Some(JoinStep::Roles) {
         return false;
     }
     let roles = self_assignable(&detail);

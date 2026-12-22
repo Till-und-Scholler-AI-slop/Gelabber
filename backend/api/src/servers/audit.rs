@@ -125,10 +125,12 @@ pub enum Action {
     ServerTemplateCreate,
     ServerTemplateSync,
     ServerTemplateDelete,
+    /// "Ask everyone again" for the rules (GEL-160).
+    ServerRulesAskAgain,
 }
 
 impl Action {
-    pub const ALL: [Action; 46] = [
+    pub const ALL: [Action; 47] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -175,6 +177,7 @@ impl Action {
         Self::ServerTemplateCreate,
         Self::ServerTemplateSync,
         Self::ServerTemplateDelete,
+        Self::ServerRulesAskAgain,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -225,6 +228,7 @@ impl Action {
             Self::ServerTemplateCreate => "server.template_create",
             Self::ServerTemplateSync => "server.template_sync",
             Self::ServerTemplateDelete => "server.template_delete",
+            Self::ServerRulesAskAgain => "server.rules_ask_again",
         }
     }
 }

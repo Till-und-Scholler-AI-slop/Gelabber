@@ -225,6 +225,12 @@ export type AccountFrame =
       s: string;
     }
   | {
+      /** The account accepted the rules of server `s` on some device
+       * (GEL-160). */
+      op: "ra";
+      s: string;
+    }
+  | {
       /** The account's request to join server `s`, named `n`, was declined;
        * `u` is when it may ask again (GEL-150, discover/joinNotices.ts). */
       op: "jd";
@@ -448,6 +454,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "pm" ||
     op === "jn" ||
     op === "jd" ||
+    op === "ra" ||
     op === "jq" ||
     op === "fl" ||
     op === "rh" ||

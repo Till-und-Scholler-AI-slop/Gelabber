@@ -423,6 +423,7 @@ function toListItem(detail: ServerDetail): Server {
     afk_timeout_s,
     system_channel_id,
     role_choice,
+    needs_rules,
   } = detail;
   return {
     id,
@@ -444,6 +445,7 @@ function toListItem(detail: ServerDetail): Server {
     afk_timeout_s,
     system_channel_id,
     role_choice,
+    needs_rules,
   };
 }
 
@@ -880,7 +882,18 @@ export function useUpdateServer(serverId: string) {
       patchList(client, stamp.userId, stamp.generation, (servers) =>
         servers.map((s) => (s.id === serverId ? apply(s) : s)),
       );
-      patchDetail(client, stamp.userId, stamp.generation, serverId, apply);
+      patchDetail(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        (detail) => {
+          const next = apply(detail);
+          if (patch.rules_required !== undefined && next.rules)
+            next.rules = { ...next.rules, required: patch.rules_required };
+          return next;
+        },
+      );
       return { ...stamp, snap };
     },
     onError: (error, _patch, ctx) => {
@@ -2890,6 +2903,63 @@ export function closeRoleChoiceOptions(client: QueryClient, serverId: string) {
         ...detail,
         role_choice: false,
       }));
+    },
+  });
+}
+
+/** The user accepted the rules of a server, here or on another device
+ * (GEL-160). A read that left before would ask them again: it is made
+ * again. */
+export function rulesAccepted(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+): void {
+  patchList(client, stamp.userId, stamp.generation, (servers) =>
+    servers.map((s) => (s.id === serverId ? { ...s, needs_rules: false } : s)),
+  );
+  settleDeleted(client, stamp, serverId, (detail) => ({
+    ...detail,
+    needs_rules: false,
+  }));
+}
+
+/** Accepts the rules of the version the user read (GEL-160). */
+export function useAcceptRules(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (version: number) => remote.acceptRules(serverId, version),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, _version, ctx) => {
+      if (stampHolds(ctx)) rulesAccepted(client, ctx, serverId);
+    },
+    onError: (error, _version, ctx) => {
+      if (!stampHolds(ctx)) return;
+      // The owner asked everyone again since: the rules to read are others.
+      if (error instanceof ApiError && error.fields.version === "outdated")
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.rulesNotAccepted"));
+    },
+  });
+}
+
+/** Has every member but the owner accept the rules again (GEL-160). */
+export function useAskRulesAgain(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => remote.askRulesAgain(serverId),
+    onMutate: () => takeStamp(),
+    onSuccess: (rules, _vars, ctx) => {
+      if (!stampHolds(ctx)) return;
+      patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+        ...detail,
+        rules,
+      }));
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _vars, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.rulesNotAskedAgain"));
     },
   });
 }

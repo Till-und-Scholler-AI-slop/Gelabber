@@ -223,6 +223,15 @@ crate::strings! {
     error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
     /// A moderator's reset of someone's nickname in the server (GEL-91).
     error_nickname_not_reset = "Spitzname nicht zurückgesetzt." | "Nickname not reset.";
+    /// The rules (GEL-160): the dialog after joining, also on the overview
+    /// and in the server menu, and the notice until they are accepted.
+    rules_label = "Regeln" | "Rules";
+    rules_own = "Akzeptiere die Regeln, um mitzumachen." | "Accept the rules to take part.";
+    rules_show = "Regeln ansehen" | "View rules";
+    rules_accept = "Akzeptieren" | "Accept";
+    rules_later = "Später" | "Later";
+    error_rules_not_accepted = "Regeln nicht akzeptiert." | "Rules not accepted.";
+    error_rules_not_asked_again = "Mitglieder nicht erneut gefragt." | "Members not asked again.";
     /// The roles members pick for themselves (GEL-163), from the server menu
     /// and once after joining.
     role_choice_title = "Rollen wählen" | "Choose roles";
@@ -616,6 +625,14 @@ pub fn waiting_until(when: &str) -> String {
     match get() {
         Locale::De => format!("Du kannst {when} schreiben."),
         Locale::En => format!("You can write {when}."),
+    }
+}
+
+/// The title of the rules' dialog (GEL-160).
+pub fn rules_title(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Regeln von {server}"),
+        Locale::En => format!("Rules of {server}"),
     }
 }
 
