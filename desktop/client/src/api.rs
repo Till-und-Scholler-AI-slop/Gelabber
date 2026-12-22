@@ -1234,7 +1234,7 @@ impl Http {
 
     /// `kind` is text or voice; text names are normalised by the server.
     /// `lists` limits who sees it and who writes or speaks in it; a list
-    /// left out is open.
+    /// left out is open. `topic` is left out for none.
     pub async fn create_channel(
         &self,
         server: Uuid,
@@ -1242,6 +1242,7 @@ impl Http {
         kind: ChannelKind,
         category: Option<Uuid>,
         lists: &ChannelLists,
+        topic: Option<&str>,
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
@@ -1253,6 +1254,7 @@ impl Http {
         if let (Some(body), serde_json::Value::Object(lists)) = (body.as_object_mut(), json!(lists))
         {
             body.extend(lists);
+            body.extend(topic.map(|topic| ("topic".to_owned(), json!(topic))));
         }
         self.send(Method::POST, &format!("/servers/{server}/channels"), &body)
             .await

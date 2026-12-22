@@ -279,6 +279,16 @@ impl Laid {
             .join("\n")
     }
 
+    /// How wide its text runs, for a box that shrinks to it; a code block
+    /// takes the whole width.
+    pub fn used_width(&self) -> f32 {
+        let widths = self.parts.iter().map(|part| match &part.kind {
+            PartKind::Text(t) => t.inset + t.block.width(),
+            PartKind::Code(_) | PartKind::Spoiler(_) => self.width,
+        });
+        widths.fold(0.0, f32::max)
+    }
+
     /// The emoji under `pos` when the content is painted at `origin`: its
     /// box (one line high per row it spans) and tooltip.
     fn emoji_at(&self, origin: Pos2, pos: Pos2) -> Option<(Rect, &str)> {

@@ -15,6 +15,7 @@ pub struct Popover {
     anchor: Rect,
     align_end: bool,
     min_width: f32,
+    max_width: f32,
     /// `top-*`: over the anchor when it fits there.
     above: bool,
     takes_focus: bool,
@@ -41,6 +42,7 @@ impl Popover {
             anchor,
             align_end: false,
             min_width: 180.0,
+            max_width: 360.0,
             above: false,
             takes_focus: true,
             beside: None,
@@ -86,6 +88,12 @@ impl Popover {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// `.ui-popover`'s max-width of 360, where a popover sets its own.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = width;
         self
     }
 
@@ -234,9 +242,13 @@ impl Popover {
                 let used = child.min_rect();
                 let measured = Vec2::new(
                     if self.anchor_width {
-                        (used.width() + 2.0 * inset).min(360.0).max(self.min_width)
+                        (used.width() + 2.0 * inset)
+                            .min(self.max_width)
+                            .max(self.min_width)
                     } else {
-                        (used.width() + 2.0 * inset).max(self.min_width).min(360.0)
+                        (used.width() + 2.0 * inset)
+                            .max(self.min_width)
+                            .min(self.max_width)
                     },
                     used.height() + 2.0 * inset,
                 );

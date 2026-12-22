@@ -435,7 +435,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 39] = [
+const FIELDS: [(&str, Text, Shape); 40] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -447,6 +447,11 @@ const FIELDS: [(&str, Text, Shape); 39] = [
         "audio_quality",
         texts::audit_field_audio_quality,
         Shape::AudioQuality,
+    ),
+    (
+        "channel_topic",
+        servers::channel_topic_label,
+        Shape::Changed,
     ),
     (
         "permissions",
@@ -970,6 +975,17 @@ mod tests {
         assert_eq!(describe(&e).changes, ["Willkommenstext geändert"]);
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(describe(&e).changes, ["Welcome text changed"]);
+    }
+
+    /// GEL-186: likewise a channel's topic.
+    #[test]
+    fn a_channels_topic_reads_as_changed() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "channel.update",
+            "changes": {"channel_topic": {"old": null, "new": null}}
+        }));
+        assert_eq!(describe(&e).changes, ["Thema geändert"]);
     }
 
     /// GEL-160: the rules' text likewise, the requirement by its state.

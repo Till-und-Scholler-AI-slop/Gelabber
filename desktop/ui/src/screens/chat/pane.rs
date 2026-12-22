@@ -265,6 +265,8 @@ pub struct PaneState {
     pub reaction_menu: Option<(Uuid, String, Rect)>,
     /// The card of a role whose chip was clicked (GEL-107), under the chip.
     pub role_card: Option<(Uuid, Rect)>,
+    /// The whole topic is open under its line in the header (GEL-186).
+    pub topic_open: bool,
     /// What the right click that opened the menu was on.
     pub menu_target: row::MenuTarget,
     /// What had the focus as a key opened the menu: the menu takes the

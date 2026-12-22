@@ -6,7 +6,7 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, OpState, StarterLayout, version,
+    Invite, OpState, ServerDetail, StarterLayout, version,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -22,11 +22,13 @@ pub use super::state::InviteState;
 use super::state::{
     self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
 };
-use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
+use super::state::{ChannelAccess, TopicEdit, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::route::Route;
 use crate::rules;
+use crate::screens::chat::mentions::{self, Member};
+use crate::screens::chat::message_text;
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -110,6 +112,10 @@ pub fn open_channel(
                     initial: settings,
                     error: false,
                 })
+            }),
+            topic: Box::new(TopicEdit {
+                saved: editing.and_then(|c| c.topic.clone()?).unwrap_or_default(),
+                ..TopicEdit::default()
             }),
             follow: editing.is_none(),
         });
@@ -219,6 +225,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             initial_name,
             access,
             voice_edit,
+            topic,
             follow,
         } => channel_dialog(
             ui,
@@ -232,6 +239,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             initial_name,
             access,
             voice_edit.as_deref_mut(),
+            topic,
             follow,
         ),
         Dialog::Category {
@@ -1315,6 +1323,7 @@ fn channel_dialog(
     initial_name: &str,
     access: &mut ChannelAccess,
     mut voice_edit: Option<&mut VoiceEdit>,
+    topic: &mut TopicEdit,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1353,10 +1362,13 @@ fn channel_dialog(
     // Lists that still show the category's are no input of the user's.
     let dirty = name.as_str() != initial_name
         || voice_edit.as_ref().is_some_and(|v| v.value != v.initial)
+        || topic.text.dirty()
         || !*follow
             && (!super::access::same(&access.value, &access.initial)
                 || !super::access::same(&access.talk, &access.initial_talk));
-    let modal = Modal::new(("channel-dialog", server), title).dirty(dirty);
+    let modal = Modal::new(("channel-dialog", server), title)
+        .dirty(dirty)
+        .covered(topic.text.takes_esc());
     let output = modal.show(
         &ctx,
         |ui| {
@@ -1449,6 +1461,9 @@ fn channel_dialog(
             if field.response.changed() {
                 *error = None;
             }
+            let shown_topic = detail
+                .knows_topics()
+                .then(|| topic_field(ui, app, &detail, topic));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 text::label(ui, servers::channel_category_label(), text::UI, c.text);
@@ -1534,9 +1549,13 @@ fn channel_dialog(
                     edit.error = edit.value.user_limit().is_none();
                 }
                 let limit_refused = voice_edit.as_ref().is_some_and(|v| v.error);
+                let topic_refused = shown_topic.as_ref().filter(|t| t.code.is_some());
                 match rules::validate_name(name) {
                     Some(code) => *error = Some(rules::field_message("name", code)),
                     None if limit_refused => {}
+                    None if let Some(refused) = topic_refused => {
+                        ui.memory_mut(|m| m.request_focus(refused.id));
+                    }
                     None => {
                         let name = name.trim();
                         // A new channel sends both lists as shown, its
@@ -1559,6 +1578,7 @@ fn channel_dialog(
                             .channels
                             .iter()
                             .any(|c| Some(c.id) == editing && c.starter_key.is_some());
+                        let topic = shown_topic.filter(|_| topic.text.dirty()).map(|t| t.wire);
                         match editing {
                             Some(channel) => app.client.update_channel(
                                 server,
@@ -1580,6 +1600,7 @@ fn channel_dialog(
                                         .as_ref()
                                         .filter(|v| v.value.quality != v.initial.quality)
                                         .map(|v| v.value.quality),
+                                    topic,
                                 },
                             ),
                             None => app.client.create_channel(
@@ -1592,6 +1613,7 @@ fn channel_dialog(
                                 },
                                 *category,
                                 lists,
+                                topic,
                             ),
                         }
                         done = true;
@@ -1602,6 +1624,38 @@ fn channel_dialog(
         None,
     );
     !(output.close_requested || done)
+}
+
+/// "Thema" (GEL-186). It can name anyone and anything of the server, as
+/// nobody is notified.
+fn topic_field(
+    ui: &mut Ui,
+    app: &AppCtx,
+    detail: &ServerDetail,
+    topic: &mut TopicEdit,
+) -> message_text::Shown {
+    let look = message_text::Look {
+        id: Id::unique("channel-topic"),
+        field: "topic",
+        label: servers::channel_topic_label(),
+        hint: servers::channel_topic_hint(),
+        max: 1024,
+        min_height: 59.0,
+        list_below: true,
+    };
+    let (me, members) = app.client.with_state(|s| {
+        let me = s.me().map(|m| m.id).unwrap_or_default();
+        let members = mentions::server_members(detail);
+        (me, Member::with_nicknames(members, s))
+    });
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let saved = &topic.saved;
+        topic
+            .text
+            .show(ui, app.images, &look, me, &members, saved, None)
+    })
+    .inner
 }
 
 /// "Benutzerlimit" and "Audioqualität" of a voice channel (GEL-158), with

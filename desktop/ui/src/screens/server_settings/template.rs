@@ -294,8 +294,7 @@ mod tests {
     use crate::screens::settings::controls;
 
     const CREATE: &str = "Vorlagenlink erstellen";
-    const LIMITED: &str =
-        "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:";
+    const LIMITED: &str = "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:";
 
     /// Wohnzimmer with [`film_night`]'s structure, keeping its link as the
     /// server does.

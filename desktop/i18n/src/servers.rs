@@ -78,6 +78,10 @@ crate::strings! {
     channel_kind_text_hint = "Nachrichten, Dateien" | "Messages, files";
     channel_kind_voice = "Sprache" | "Voice";
     channel_kind_voice_hint = "Reden, Kamera, Live" | "Talk, camera, Live";
+    channel_topic_label = "Thema" | "Topic";
+    channel_topic_hint = "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand."
+        | "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.";
+    channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
     channel_category_label = "Kategorie" | "Category";
     channel_no_category = "Ohne Kategorie" | "No category";
     channel_user_limit_label = "Benutzerlimit" | "User limit";

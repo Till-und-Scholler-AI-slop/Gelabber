@@ -2482,6 +2482,7 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
                     ChannelKind::Text,
                     None,
                     limited(vec![gone], Vec::new()),
+                    None,
                 )
             }),
         ),
