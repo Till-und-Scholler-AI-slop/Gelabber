@@ -15,8 +15,7 @@ export type CardFrame = "line" | "double" | "gradient";
  * None keeps the place's own face. */
 export type NameFont = "italic" | "bold" | "light";
 
-/** A person's own name style (GEL-82, GEL-98). Absent from a v0.28 server: none
- * (remove in v0.30). */
+/** A person's own name style (GEL-82, GEL-98). */
 export type PersonNameStyle = {
   name_font?: NameFont | null;
   /** Drawn where no role colours the name: outside servers, and on a
@@ -44,8 +43,6 @@ export type ProfileCard = {
   /** An uploaded banner (`/api/banners/…`). */
   banner_url?: string | null;
   avatar_decoration?: AvatarDecoration | null;
-  /** This and the next two (GEL-335) are absent from a v0.28 server: none
-   * (remove in v0.30). */
   profile_effect?: ProfileEffect | null;
   card_frame?: CardFrame | null;
   /** The accent colour is mixed into the card's colours. */
@@ -89,17 +86,15 @@ export type PublicProfile = ProfileCard & {
   /** A friend request from the viewer by profile would not be refused
    * (GEL-320); false once they are friends. */
   can_friend: boolean;
-  /** Since when the viewer and they are friends (GEL-102). It and the two
-   * lists are absent from a v0.28 server (remove in v0.30). */
-  friends_since?: string | null;
-  mutual_servers?: SharedList<MutualServer>;
-  mutual_friends?: SharedList<FriendPerson>;
-  /** An instance operator who shows it (GEL-106). Absent from a v0.28
-   * server (remove in v0.30). */
-  operator?: boolean;
+  /** Since when the viewer and they are friends (GEL-102). */
+  friends_since: string | null;
+  mutual_servers: SharedList<MutualServer>;
+  mutual_friends: SharedList<FriendPerson>;
+  /** An instance operator who shows it (GEL-106). */
+  operator: boolean;
   /** What they show in the server the card was read for (GEL-94); null
-   * without one, absent from a v0.28 server (remove in v0.30). */
-  server_profile?: ServerProfile | null;
+   * without one. */
+  server_profile: ServerProfile | null;
 };
 
 /** What a profile lists of the viewer's own (GEL-102): the first entries by

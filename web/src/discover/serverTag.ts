@@ -39,8 +39,6 @@ export function useServerTagChoices(staleTime = 60_000) {
     queryFn: ({ signal }) => api<ServerTagChoices>(PATH, { signal }),
     enabled: userId.length > 0 && enabled,
     staleTime,
-    // A v0.28 server has no such route: no choice (remove in v0.30).
-    retry: false,
   });
 }
 

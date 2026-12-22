@@ -102,6 +102,8 @@ const detail = (
     name: name!,
     username: name!.toLowerCase(),
     avatar_url: null,
+    nickname: null,
+    server_avatar_url: null,
     joined_at: created_at,
     deactivated: false,
     role: "member",

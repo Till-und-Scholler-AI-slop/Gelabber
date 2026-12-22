@@ -973,21 +973,9 @@ function rememberServerClock(response: Response): void {
   if (Number.isFinite(date)) clockOffsetMs = Date.now() - date;
 }
 
-/**
- * What this client knows beyond what the previous minor version did, as
- * the `X-Gelabber-Knows` header says it on every request: comma-separated
- * tokens, so later features add theirs. Without `groups` a v0.28 server
- * leaves group conversations (GEL-311) out of every answer; a newer one
- * does not read it (remove in v0.30).
- */
-export const KNOWS = "groups";
-
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({
-    Accept: "application/json",
-    "X-Gelabber-Knows": KNOWS,
-  });
+  const headers = new Headers({ Accept: "application/json" });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {

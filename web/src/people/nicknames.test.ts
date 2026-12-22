@@ -42,10 +42,9 @@ describe("displayName", () => {
 describe("shownPerson in a server (GEL-91)", () => {
   const mine = new Map([["u2", "Bienchen"]]);
   const server = serverLooks([
-    { user_id: "u2", nickname: "Beatrix" },
-    { user_id: "u3", nickname: "Cleopatra" },
-    { user_id: "u4", nickname: null },
-    { user_id: "u5" },
+    { user_id: "u2", nickname: "Beatrix", server_avatar_url: null },
+    { user_id: "u3", nickname: "Cleopatra", server_avatar_url: null },
+    { user_id: "u4", nickname: null, server_avatar_url: null },
   ]);
   const name = (id: string, nicknames = mine, inServer: ServerLooks = server) =>
     shownPerson({ id, name: `account ${id}` }, nicknames, inServer).name;
@@ -54,12 +53,15 @@ describe("shownPerson in a server (GEL-91)", () => {
     expect(name("u2")).toBe("Bienchen");
     expect(name("u3")).toBe("Cleopatra");
     expect(name("u4")).toBe("account u4");
-    expect(name("u5")).toBe("account u5");
   });
 
   it("shows the picture uploaded for the server, the account's elsewhere (GEL-94)", () => {
     const looks = serverLooks([
-      { user_id: "u2", server_avatar_url: "/api/server-avatars/s/u2/f" },
+      {
+        user_id: "u2",
+        nickname: null,
+        server_avatar_url: "/api/server-avatars/s/u2/f",
+      },
       { user_id: "u3", nickname: "Cleopatra", server_avatar_url: null },
     ]);
     const picture = (id: string, inServer: ServerLooks) =>

@@ -62,7 +62,6 @@ import {
   FlagsToModerators,
   OpenProfile,
 } from "./messagePaneContext.ts";
-import type { ServerLooks } from "../people/displayName.ts";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { ServerPeople } from "../people/shownPerson.ts";
 import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
@@ -181,7 +180,9 @@ describe("the line that someone joined", () => {
 
   it("names them as the reader sees them and opens their profile", async () => {
     const openProfile = vi.fn();
-    const looks = new Map([["u2", { nickname: "Bobby" }]]) as ServerLooks;
+    const looks = new Map([
+      ["u2", { nickname: "Bobby", server_avatar_url: null }],
+    ]);
     const screen = await render(
       <OpenProfile.Provider value={openProfile}>
         <PanePersonPlace.Provider

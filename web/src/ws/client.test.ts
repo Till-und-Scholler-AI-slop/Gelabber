@@ -791,13 +791,11 @@ describe("gateway client", () => {
       socket?.closeWith(TOO_MANY_CONNECTIONS, "too_many_connections");
     };
 
-    it("opens the gateway on the page's host, saying it knows groups", () => {
-      // Without `knows=groups` a v0.28 server sends no group frame
-      // (GEL-311, remove in v0.30).
-      expect(gatewayUrl()).toBe("/ws?knows=groups");
+    it("opens the gateway on the page's host", () => {
+      expect(gatewayUrl()).toBe("/ws");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
-        expect(gatewayUrl()).toBe("wss://chat.test/ws?knows=groups");
+        expect(gatewayUrl()).toBe("wss://chat.test/ws");
       } finally {
         vi.unstubAllGlobals();
       }

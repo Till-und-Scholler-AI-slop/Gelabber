@@ -440,7 +440,12 @@ describe("channel row's crossed bell", () => {
 const participant = {
   kind: "participant" as const,
   key: "p-u-bob",
-  member: { user_id: "u-bob", name: "Bob", avatar_url: null },
+  member: {
+    user_id: "u-bob",
+    name: "Bob",
+    avatar_url: null,
+    server_avatar_url: null,
+  },
   flags: { channelId: "voice", muted: true, deafened: false },
   live: false,
 };
