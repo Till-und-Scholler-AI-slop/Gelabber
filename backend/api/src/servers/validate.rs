@@ -127,6 +127,15 @@ pub fn category_id(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option
     optional_id(raw, "category_id", errors)
 }
 
+/// Whether an update clears `starter_key` (GEL-115): `""` does, and nobody
+/// sets one.
+pub fn own_name(raw: Option<&str>, errors: &mut FieldErrors) -> bool {
+    if raw.is_some_and(|raw| !raw.is_empty()) {
+        errors.insert("starter_key", "invalid");
+    }
+    raw.is_some()
+}
+
 /// The id of `field`, which an empty string clears: `None` when the field
 /// is absent, `Some(None)` to clear it.
 pub fn optional_id(

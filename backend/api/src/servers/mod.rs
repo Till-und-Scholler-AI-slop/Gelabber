@@ -45,7 +45,7 @@ use crate::auth::session::CurrentUser;
 use crate::auth::user::ProfileSummary;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
-use crate::i18n;
+use crate::i18n::Starter;
 use crate::json::Body;
 use crate::notifications;
 use crate::operator::measure::Measure;
@@ -307,9 +307,9 @@ async fn list_servers(
 
 /// Creates the server with its owner membership, a first text channel
 /// (`#allgemein` under "Textkanäle") and a voice room ("Wohnzimmer" under
-/// "Sprachkanäle"), named in the creator's language
-/// ([`i18n::default_channels`]), so it is usable the moment it exists. Who
-/// joins later gets a line in the text channel (GEL-138).
+/// "Sprachkanäle"), named in each reader's language ([`Starter`]), so it is
+/// usable the moment it exists. Who joins later gets a line in the text
+/// channel (GEL-138).
 /// Answers with the full detail so the client can render it without a
 /// second request.
 async fn create_server(
@@ -339,31 +339,35 @@ async fn create_server(
     .fetch_one(&mut *tx)
     .await?;
     joins::insert_member(&mut tx, server.id, user.id, &JoinedVia::Created).await?;
-    let names = i18n::default_channels(user.locale);
-    let category = channel::insert_category(&mut *tx, server.id, names.text_category).await?;
-    let text = channel::insert_channel(
-        &mut *tx,
-        server.id,
-        Some(category.id),
-        names.text_channel,
-        ChannelKind::Text,
-    )
-    .await?;
-    sqlx::query("UPDATE servers SET system_channel_id = $2 WHERE id = $1")
-        .bind(server.id)
-        .bind(text.id)
-        .execute(&mut *tx)
+    for (category, first, kind) in [
+        (Starter::TextChannels, Starter::General, ChannelKind::Text),
+        (
+            Starter::VoiceChannels,
+            Starter::LivingRoom,
+            ChannelKind::Voice,
+        ),
+    ] {
+        let name = category.name(user.locale);
+        let category = channel::insert_category(&mut *tx, server.id, name, Some(category)).await?;
+        let name = first.name(user.locale);
+        let channel = channel::insert_channel(
+            &mut *tx,
+            server.id,
+            Some(category.id),
+            name,
+            kind,
+            Some(first),
+        )
         .await?;
-    server.system_channel_id = Some(text.id);
-    let voice = channel::insert_category(&mut *tx, server.id, names.voice_category).await?;
-    channel::insert_channel(
-        &mut *tx,
-        server.id,
-        Some(voice.id),
-        names.voice_channel,
-        ChannelKind::Voice,
-    )
-    .await?;
+        if kind == ChannelKind::Text {
+            sqlx::query("UPDATE servers SET system_channel_id = $2 WHERE id = $1")
+                .bind(server.id)
+                .bind(channel.id)
+                .execute(&mut *tx)
+                .await?;
+            server.system_channel_id = Some(channel.id);
+        }
+    }
     tx.commit().await?;
     info!(server_id = %server.id, owner_id = %user.id, "server created");
     // The creator is shown on it at once if connected (GEL-164). No lock:

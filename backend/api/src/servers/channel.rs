@@ -29,6 +29,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::Recheck;
+use crate::i18n::Starter;
 use crate::json::Body;
 use crate::path::Id;
 use crate::state::AppState;
@@ -146,7 +147,7 @@ impl From<String> for AudioQuality {
 /// [`channel_columns`] does for a channel.
 macro_rules! category_columns {
     () => {
-        "ca.id, ca.server_id, ca.name, ca.created_at, ca.limited, \
+        "ca.id, ca.server_id, ca.name, ca.starter_key, ca.created_at, ca.limited, \
          ARRAY(SELECT cr.role_id FROM category_roles cr WHERE cr.category_id = ca.id \
                ORDER BY cr.role_id) AS role_ids, ca.send_limited, \
          ARRAY(SELECT cr.role_id FROM category_send_roles cr WHERE cr.category_id = ca.id \
@@ -158,7 +159,11 @@ macro_rules! category_columns {
 pub struct Category {
     pub id: Uuid,
     pub server_id: Uuid,
+    /// As stored; a reader sees `starter_key`'s name instead while it is
+    /// set, as on a [`Channel`].
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<Starter>,
     pub created_at: DateTime<Utc>,
     /// Who sees the category and the channels created in it, as on a
     /// [`Channel`] (GEL-95). A category has no single members.
@@ -183,7 +188,7 @@ impl Category {
 /// that returns one uses it (`INSERT … AS c` / `UPDATE … AS c` included).
 macro_rules! channel_columns {
     () => {
-        "c.id, c.server_id, c.category_id, c.name, c.kind, c.created_at, c.limited, \
+        "c.id, c.server_id, c.category_id, c.name, c.starter_key, c.kind, c.created_at, c.limited, \
          ARRAY(SELECT cr.role_id FROM channel_roles cr WHERE cr.channel_id = c.id \
                ORDER BY cr.role_id) AS role_ids, \
          ARRAY(SELECT am.user_id FROM channel_access_members am WHERE am.channel_id = c.id \
@@ -199,7 +204,12 @@ pub struct Channel {
     pub id: Uuid,
     pub server_id: Option<Uuid>,
     pub category_id: Option<Uuid>,
+    /// As stored: the audit log and the exports keep it.
     pub name: String,
+    /// Set until someone renames one of a new server's first channels
+    /// (GEL-115): the clients then show its name in their own language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_key: Option<Starter>,
     #[sqlx(try_from = "String")]
     pub kind: ChannelKind,
     pub created_at: DateTime<Utc>,
@@ -635,17 +645,19 @@ pub async fn insert_category<'e>(
     db: impl PgExecutor<'e>,
     server_id: Uuid,
     name: &str,
+    starter: Option<Starter>,
 ) -> Result<Category, ApiError> {
     // `clock_timestamp()`, not `now()`: rows created in one transaction keep
     // their order, which `ORDER BY created_at` relies on.
     Ok(sqlx::query_as::<_, Category>(concat!(
-        "INSERT INTO categories AS ca (server_id, name, created_at) \
-         VALUES ($1, $2, clock_timestamp()) \
+        "INSERT INTO categories AS ca (server_id, name, starter_key, created_at) \
+         VALUES ($1, $2, $3, clock_timestamp()) \
          RETURNING ",
         category_columns!()
     ))
     .bind(server_id)
     .bind(name)
+    .bind(starter)
     .fetch_one(db)
     .await?)
 }
@@ -656,11 +668,12 @@ pub async fn insert_channel<'e>(
     category_id: Option<Uuid>,
     name: &str,
     kind: ChannelKind,
+    starter: Option<Starter>,
 ) -> Result<Channel, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
         // See `insert_category` for `clock_timestamp()`.
-        "INSERT INTO channels AS c (server_id, category_id, name, kind, created_at) \
-         VALUES ($1, $2, $3, $4, clock_timestamp()) \
+        "INSERT INTO channels AS c (server_id, category_id, name, kind, starter_key, created_at) \
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp()) \
          RETURNING ",
         channel_columns!()
     ))
@@ -668,6 +681,7 @@ pub async fn insert_channel<'e>(
     .bind(category_id)
     .bind(name)
     .bind(kind.name())
+    .bind(starter)
     .fetch_one(db)
     .await?)
 }
@@ -713,6 +727,8 @@ pub struct CreateCategoryBody {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateCategoryBody {
     pub name: Option<String>,
+    /// As on a channel.
+    pub starter_key: Option<String>,
     /// As on a channel, without single members; an absent list is
     /// unchanged.
     #[serde(flatten)]
@@ -740,7 +756,13 @@ pub struct CreateChannelBody {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateChannelBody {
+    /// A name other than the stored one is a rename and clears
+    /// `starter_key`. A v0.29 client sends the stored name with every
+    /// change, so that one alone is none.
     pub name: Option<String>,
+    /// `""` clears it: the user, who saw the starter's name in their
+    /// language, chose the stored one.
+    pub starter_key: Option<String>,
     /// `""` moves the channel out of its category.
     pub category_id: Option<String>,
     /// A list with none of its fields given is unchanged.
@@ -776,7 +798,7 @@ async fn create_category(
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
     lists.check(&mut tx, server_id).await?;
-    let created = insert_category(&mut *tx, server_id, &name.expect("validated")).await?;
+    let created = insert_category(&mut *tx, server_id, &name.expect("validated"), None).await?;
     lists
         .write(&mut tx, &CATEGORY, server_id, created.id)
         .await?;
@@ -807,9 +829,10 @@ async fn update_category(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
+    let own_name = validate::own_name(body.starter_key.as_deref(), &mut errors);
     let touched = Touched::parse(body.lists, None, &mut errors);
     validate::finish(errors)?;
-    if name.is_none() && !touched.any() {
+    if name.is_none() && !own_name && !touched.any() {
         return Ok(Json(current));
     }
 
@@ -824,13 +847,16 @@ async fn update_category(
         .write(&mut tx, &CATEGORY, server_id, category_id)
         .await?;
     let updated = sqlx::query_as::<_, Category>(concat!(
-        "UPDATE categories AS ca SET name = COALESCE($2, ca.name), updated_at = now() \
+        "UPDATE categories AS ca SET name = COALESCE($2, ca.name), \
+             starter_key = CASE WHEN $3 OR $2 <> ca.name THEN NULL ELSE ca.starter_key END, \
+             updated_at = now() \
          WHERE ca.id = $1 \
          RETURNING ",
         category_columns!()
     ))
     .bind(category_id)
     .bind(name.as_deref())
+    .bind(own_name)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -993,7 +1019,7 @@ async fn create_channel(
 
     if !any && category_id.is_none() {
         let mut tx = state.db.begin().await?;
-        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
+        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind, None).await?;
         audit::record(
             &mut tx,
             server_id,
@@ -1022,7 +1048,7 @@ async fn create_channel(
     };
     lists.check(&mut tx, server_id).await?;
     let before = access::snapshot(&mut tx, server_id).await?;
-    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
+    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind, None).await?;
     lists
         .write(&mut tx, &CHANNEL, server_id, created.id)
         .await?;
@@ -1055,6 +1081,7 @@ async fn update_channel(
     let name = body
         .name
         .and_then(|raw| validate::channel_name(&raw, current.kind, &mut errors));
+    let own_name = validate::own_name(body.starter_key.as_deref(), &mut errors);
     let category = validate::category_id(body.category_id.as_deref(), &mut errors);
     let user_limit = validate::user_limit(body.user_limit, current.kind, &mut errors);
     let audio_quality =
@@ -1063,6 +1090,7 @@ async fn update_channel(
     validate::finish(errors)?;
     let any = touched.any();
     if name.is_none()
+        && !own_name
         && category.is_none()
         && user_limit.is_none()
         && audio_quality.is_none()
@@ -1113,6 +1141,7 @@ async fn update_channel(
     let updated = sqlx::query_as::<_, Channel>(concat!(
         "UPDATE channels AS c \
          SET name = COALESCE($2, c.name), \
+             starter_key = CASE WHEN $8 OR $2 <> c.name THEN NULL ELSE c.starter_key END, \
              category_id = CASE WHEN $3 THEN $4 ELSE c.category_id END, \
              user_limit = CASE WHEN $5 THEN $6 ELSE c.user_limit END, \
              audio_quality = COALESCE($7, c.audio_quality), \
@@ -1128,6 +1157,7 @@ async fn update_channel(
     .bind(user_limit.is_some())
     .bind(user_limit.flatten())
     .bind(audio_quality.map(AudioQuality::name))
+    .bind(own_name)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;

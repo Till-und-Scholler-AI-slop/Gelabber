@@ -34,7 +34,7 @@ use crate::attachments;
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{ReminderNotice, UserFrame};
-use crate::i18n::Locale;
+use crate::i18n::{Locale, Starter};
 use crate::json::Body;
 use crate::path::Id;
 use crate::previews;
@@ -136,6 +136,9 @@ struct Place {
     server_id: Option<Uuid>,
     server_name: Option<String>,
     channel_name: Option<String>,
+    /// Set while the channel has its starter name (`Channel::starter_key`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_starter_key: Option<Starter>,
     #[sqlx(try_from = "String")]
     channel_kind: ChannelKind,
     /// When the caller joined the group (GEL-311): they read from then on.
@@ -186,7 +189,8 @@ async fn readable(state: &AppState, user: Uuid) -> Result<HashMap<Uuid, Saved>, 
     let mut rows: Vec<SavedRow> = sqlx::query_as(concat!(
         "SELECT ",
         message_columns!("1"),
-        ", c.server_id, s.name AS server_name, c.name AS channel_name, c.kind AS channel_kind, \
+        ", c.server_id, s.name AS server_name, c.name AS channel_name, \
+           c.starter_key AS channel_starter_key, c.kind AS channel_kind, \
            peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
            peer.deleted_at IS NOT NULL AS peer_deleted, \
            (SELECT g.joined_at FROM channel_members g \

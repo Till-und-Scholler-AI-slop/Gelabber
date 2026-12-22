@@ -1896,6 +1896,46 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["body"], "Nachricht gelöscht");
 }
 
+/// GEL-115: a push names an unrenamed starter channel, where it was written
+/// and where its text links one, in the recipient's language.
+#[sqlx::test]
+async fn a_push_names_a_starter_channel_in_the_recipient_language(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/me/locale",
+            Some(json!({ "locale": "en" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let text = format!("<@{}> in <#{channel}>", b.user_id());
+    post(&mut a, &channel, &text).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "#general · Chat\n@Bob in #general");
+
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{channel}"),
+            Some(json!({ "name": "treff" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    post(&mut a, &channel, &text).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "#treff · Chat\n@Bob in #treff");
+}
+
 /// GEL-338: a push names a linked channel only where every member sees it,
 /// so no name of a hidden one leaks, and gives a time in UTC.
 #[sqlx::test]

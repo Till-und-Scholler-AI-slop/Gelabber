@@ -1308,36 +1308,190 @@ async fn servers_are_listed_in_join_order(pool: PgPool) {
     assert_eq!(list.body[2]["role"], "member");
 }
 
-/// Issue #515: a new server's first channels are named in its creator's
-/// language; members never see anyone's language.
-#[sqlx::test]
-async fn a_new_server_is_named_in_the_creator_language(pool: PgPool) {
-    let (mut owner, _) = two_users(pool).await;
-    let res = owner
+async fn speak(client: &mut Client, locale: &str) {
+    let res = client
         .send(
             Method::PUT,
             "/api/me/locale",
-            Some(json!({ "locale": "en" })),
+            Some(json!({ "locale": locale })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
 
-    let server = create_server(&mut owner, "Team Ada").await;
-    let categories: Vec<_> = server["categories"]
-        .as_array()
+/// The name and the key of each row, in order.
+fn starters(rows: &Value) -> Vec<(&str, Option<&str>)> {
+    rows.as_array()
         .unwrap()
         .iter()
-        .map(|c| c["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(categories, ["Text channels", "Voice channels"]);
-    let channels: Vec<_> = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| (c["name"].as_str().unwrap(), c["kind"].as_str().unwrap()))
-        .collect();
-    assert_eq!(channels, [("general", "text"), ("Living room", "voice")]);
+        .map(|row| (row["name"].as_str().unwrap(), row["starter_key"].as_str()))
+        .collect()
+}
+
+/// Issue #515, GEL-115: a new server's first channels are stored in its
+/// creator's language, with the key each client names them by in its
+/// reader's.
+#[sqlx::test]
+async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    speak(&mut owner, "en").await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let detail = member
+        .send(
+            Method::GET,
+            &format!("/api/servers/{}", id_of(&server)),
+            None,
+        )
+        .await
+        .body;
+    for seen in [&server, &detail] {
+        assert_eq!(
+            starters(&seen["categories"]),
+            [
+                ("Text channels", Some("text_channels")),
+                ("Voice channels", Some("voice_channels"))
+            ]
+        );
+        assert_eq!(
+            starters(&seen["channels"]),
+            [
+                ("general", Some("general")),
+                ("Living room", Some("living_room"))
+            ]
+        );
+    }
     assert!(server["members"][0].get("locale").is_none());
+
+    let made = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{}/channels", id_of(&server)),
+            Some(json!({ "name": "general", "kind": "text" })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert!(made.body.get("starter_key").is_none(), "{}", made.body);
+}
+
+/// GEL-115: only a rename makes a starter name the server's own. A v0.29
+/// client sends the stored name along with any other change; one that shows
+/// the translated name says when the stored one was chosen.
+#[sqlx::test]
+async fn renaming_a_starter_channel_or_category_clears_its_key(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let rows = [
+        ("categories", 0, "Textkanäle", "text_channels"),
+        ("channels", 0, "allgemein", "general"),
+        ("channels", 1, "Wohnzimmer", "living_room"),
+    ];
+    for (kind, at, name, key) in rows {
+        let path = format!("/api/{kind}/{}", id_of(&server[kind][at]));
+        let mut patch = async |body: Value| {
+            let res = owner.send(Method::PATCH, &path, Some(body)).await;
+            assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
+            (res.body["name"].clone(), res.body["starter_key"].clone())
+        };
+        let kept = (json!(name), json!(key));
+        assert_eq!(patch(json!({ "name": name })).await, kept);
+        assert_eq!(patch(json!({ "send_role_ids": [] })).await, kept);
+        let own = json!({ "name": name, "starter_key": "" });
+        assert_eq!(patch(own).await, (json!(name), Value::Null));
+        // Once cleared it does not come back with the name.
+        assert_eq!(patch(json!({ "name": "neu" })).await.0, "neu");
+        assert_eq!(
+            patch(json!({ "name": name })).await,
+            (json!(name), Value::Null)
+        );
+    }
+
+    let other = create_server(&mut owner, "Zwei").await;
+    let path = format!("/api/channels/{}", id_of(&other["channels"][0]));
+    let res = owner
+        .send(Method::PATCH, &path, Some(json!({ "name": "plauderei" })))
+        .await;
+    assert_eq!(res.body["name"], "plauderei", "{}", res.body);
+    assert!(res.body.get("starter_key").is_none(), "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &path,
+            Some(json!({ "starter_key": "general" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["starter_key"], "invalid");
+}
+
+/// GEL-115: the lists that name a channel outside its server carry the key
+/// too, until it is renamed.
+#[sqlx::test]
+async fn every_list_that_names_a_channel_says_its_starter_key(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel = id_of(&server["channels"][0]);
+    let messages = format!("/api/channels/{channel}/messages");
+    let me = member.user_id().to_owned();
+    let post = async |client: &mut Client, path: &str, body: Value| {
+        let res = client.send(Method::POST, path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
+        res.body
+    };
+    let text = format!("<@{me}> hallo");
+    let said = post(&mut owner, &messages, json!({ "content": text })).await;
+    let id = id_of(&said);
+    post(&mut member, &messages, json!({ "forward_of": id })).await;
+    let later = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+    let planned = json!({ "channel_id": channel, "content": "bald", "send_at": later });
+    post(&mut member, "/api/me/scheduled", planned).await;
+    let res = member
+        .send(
+            Method::PUT,
+            &format!("/api/me/bookmarks/{id}"),
+            Some(json!({})),
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+
+    let mut named = async || {
+        let mut get = async |path: &str| {
+            let res = member.send(Method::GET, path, None).await;
+            assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
+            res.body
+        };
+        let history = get(&messages).await;
+        [
+            get("/api/me/mentions").await["mentions"][0].clone(),
+            get("/api/me/bookmarks").await["bookmarks"][0]["saved"].clone(),
+            get("/api/me/scheduled").await["messages"][0]["target"].clone(),
+            history["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|m| m["forward"].get("origin"))
+                .expect("a forward")
+                .clone(),
+        ]
+        .map(|place| {
+            (
+                place["channel_name"].clone(),
+                place["channel_starter_key"].clone(),
+            )
+        })
+    };
+    let starter = (json!("allgemein"), json!("general"));
+    assert_eq!(named().await, std::array::from_fn(|_| starter.clone()));
+
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{channel}"),
+            Some(json!({ "name": "treff" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let own = (json!("treff"), Value::Null);
+    assert_eq!(named().await, std::array::from_fn(|_| own.clone()));
 }
 
 fn transfer_path(id: &str) -> String {

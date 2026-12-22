@@ -24,6 +24,7 @@ use super::{CreateBody, MessagingChannel, message_for};
 use crate::blocks::{self, Block};
 use crate::error::{ApiError, FieldErrors};
 use crate::gifs::Gif;
+use crate::i18n::Starter;
 
 /// What a forwarded message says about its original.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +46,9 @@ pub struct Origin {
     /// The channel's name now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_name: Option<String>,
+    /// Set while the channel has its starter name (`Channel::starter_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_starter_key: Option<Starter>,
     pub message_id: Uuid,
 }
 
@@ -81,6 +85,7 @@ macro_rules! forward_json {
                  'created_at', m.forward_created_at, \
                  'origin', (SELECT jsonb_build_object('server_id', c.server_id, 'channel_id', c.id, \
                                     'channel_name', CASE WHEN c.server_id IS NOT NULL THEN c.name END, \
+                                    'channel_starter_key', c.starter_key, \
                                     'message_id', m.forward_message_id) \
                             FROM channels c LEFT JOIN servers s ON s.id = c.server_id \
                             WHERE c.id = m.forward_channel_id AND ",
@@ -107,6 +112,7 @@ pub(crate) async fn origins(
     let rows: Vec<Row> = sqlx::query_as(concat!(
         "SELECT m.id, c.server_id, c.id AS channel_id, \
                 CASE WHEN c.server_id IS NOT NULL THEN c.name END AS channel_name, \
+                c.starter_key AS channel_starter_key, \
                 m.forward_message_id AS message_id \
          FROM messages m JOIN channels c ON c.id = m.forward_channel_id \
          LEFT JOIN servers s ON s.id = c.server_id \

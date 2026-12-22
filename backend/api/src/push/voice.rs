@@ -32,6 +32,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+use sqlx::FromRow;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -42,7 +43,7 @@ use super::{
 use crate::{
     auth::user::User,
     error::ApiError,
-    i18n,
+    i18n::{self, ChannelName},
     messages::Author,
     servers::{permissions::Permission, ring},
     state::AppState,
@@ -118,6 +119,14 @@ fn announce(state: &AppState, who: &User, server: Uuid, channel: Uuid, occasion:
     });
 }
 
+/// The voice channel a push is about and its server's name.
+#[derive(FromRow)]
+struct VoicePlace {
+    #[sqlx(flatten)]
+    voice: ChannelName,
+    server_name: String,
+}
+
 async fn deliver(
     state: &AppState,
     push: &Push,
@@ -127,8 +136,8 @@ async fn deliver(
     channel: Uuid,
     occasion: Occasion,
 ) -> Result<(), ApiError> {
-    let Some((voice, server_name)): Option<(String, String)> = sqlx::query_as(
-        "SELECT c.name, s.name FROM channels c
+    let Some(VoicePlace { voice, server_name }) = sqlx::query_as(
+        "SELECT c.name, c.starter_key, s.name AS server_name FROM channels c
          JOIN servers s ON s.id=c.server_id AND s.blocked_at IS NULL
          WHERE c.id=$1 AND c.server_id=$2 AND c.kind='voice'",
     )
@@ -242,11 +251,11 @@ async fn deliver(
                     }
                     (false, Occasion::Live) => (
                         format!("{name} · {server_name}"),
-                        i18n::live_in(locale, name, &voice),
+                        i18n::live_in(locale, name, voice.shown(locale)),
                     ),
                     (false, Occasion::Started) => (
                         format!("{name} · {server_name}"),
-                        i18n::in_voice(locale, name, &voice),
+                        i18n::in_voice(locale, name, voice.shown(locale)),
                     ),
                 };
                 let payload = Payload {
@@ -324,8 +333,8 @@ async fn deliver_ring(
     if targets.is_empty() {
         return Ok(());
     }
-    let Some((voice, server_name)): Option<(String, String)> = sqlx::query_as(
-        "SELECT c.name, s.name FROM channels c JOIN servers s ON s.id=c.server_id
+    let Some(VoicePlace { voice, server_name }) = sqlx::query_as(
+        "SELECT c.name, c.starter_key, s.name AS server_name FROM channels c JOIN servers s ON s.id=c.server_id
          WHERE c.id=$1 AND c.server_id=$2",
     )
     .bind(channel)
@@ -357,7 +366,7 @@ async fn deliver_ring(
         } else {
             (
                 format!("{name} · {server_name}"),
-                i18n::rings_you(locale, name, &voice),
+                i18n::rings_you(locale, name, voice.shown(locale)),
             )
         };
         let payload = Payload {

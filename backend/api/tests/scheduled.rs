@@ -179,7 +179,8 @@ async fn a_message_waits_for_its_time_and_then_goes_out_as_the_author(pool: PgPo
     assert_eq!(
         entry["target"],
         json!({"kind": "channel", "server_id": w.server, "server_name": "Werkstatt",
-               "channel_name": entry["target"]["channel_name"]})
+               "channel_name": entry["target"]["channel_name"],
+               "channel_starter_key": "general"})
     );
 
     send_due(&w.state).await.unwrap();

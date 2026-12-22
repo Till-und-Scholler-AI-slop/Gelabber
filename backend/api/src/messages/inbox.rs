@@ -25,6 +25,7 @@ use super::replies::Reader;
 use super::{Message, MessageRow, replies, validate};
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
+use crate::i18n::Starter;
 use crate::previews;
 use crate::servers::channel::ChannelKind;
 use crate::servers::membership;
@@ -45,6 +46,9 @@ struct Place {
     server_id: Option<Uuid>,
     server_name: Option<String>,
     channel_name: Option<String>,
+    /// Set while the channel has its starter name (`Channel::starter_key`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_starter_key: Option<Starter>,
     #[sqlx(try_from = "String")]
     channel_kind: ChannelKind,
     /// When the caller joined the group: quotes of anything older stay
@@ -107,6 +111,7 @@ macro_rules! listed {
 const MENTIONS: &str = concat!(
     "WITH visible AS (
     SELECT c.id AS channel_id, c.server_id, s.name AS server_name, c.name AS channel_name,
+      c.starter_key AS channel_starter_key,
       c.kind AS channel_kind, sm.joined_at, ns.suppress_everyone IS TRUE AS suppress_everyone,
       NULL::timestamptz AS joined_group_at
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
@@ -114,7 +119,7 @@ const MENTIONS: &str = concat!(
     LEFT JOIN notification_settings ns ON ns.user_id=$1 AND ns.scope_kind='server' AND ns.scope_id=c.server_id
     WHERE c.kind IN ('text','voice') AND channel_visible_to(c.id, $1)
     UNION ALL
-    SELECT c.id, NULL, NULL, CASE WHEN c.kind='group' THEN NULLIF(c.name, '') END, c.kind,
+    SELECT c.id, NULL, NULL, CASE WHEN c.kind='group' THEN NULLIF(c.name, '') END, NULL, c.kind,
       cm.joined_at, false, CASE WHEN c.kind='group' THEN cm.joined_at END
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
     WHERE (c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1))
@@ -139,7 +144,7 @@ const MENTIONS: &str = concat!(
       WHERE NOT v.suppress_everyone)
 ) SELECT ",
     message_columns!("1"),
-    ", v.server_id, v.server_name, v.channel_name, v.channel_kind, v.joined_group_at
+    ", v.server_id, v.server_name, v.channel_name, v.channel_starter_key, v.channel_kind, v.joined_group_at
   FROM hits h JOIN messages m ON m.id=h.id JOIN users u ON u.id=m.author_id
   JOIN visible v ON v.channel_id=h.channel_id
   ORDER BY h.created_order DESC LIMIT $3"
