@@ -2,9 +2,9 @@
 // caller's own links that still work and shows one made with the chips'
 // terms; only when there is none is a link made. Changing the terms does the
 // same, "Neuer Link" always makes one. A link this dialog made that nobody
-// copied, shared or sent to a friend is revoked once it is replaced or the dialog closes, so no
-// unseen working invite is left behind; a link from before may be in
-// someone's chat already and is never revoked here.
+// copied, shared or sent to a friend is revoked once it is replaced or the
+// dialog closes, so no unseen working invite is left behind; a link from
+// before may be in someone's chat already and is never revoked here.
 
 import { ownLink, type InviteTerms } from "../servers/inviteTerms.ts";
 import type { Invite } from "../servers/types.ts";

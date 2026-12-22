@@ -48,8 +48,8 @@ struct Delivery {
 enum End<'a> {
     Member,
     Sent,
-    /// "Senden", waiting for the answer or, if `None`, for the link.
     Sending,
+    /// "Senden" with the link it sends; `None` while one is being made.
     Send(Option<&'a str>),
 }
 
