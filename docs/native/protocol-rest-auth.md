@@ -221,7 +221,7 @@ Not-found semantics: a server/channel/message the caller cannot see is `404`, ne
 
 ### 1.6 Rate limits (`backend/api/src/limits.rs`)
 
-All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout, `/auth/password` and (v0.22) `/auth/email` are **not** in the `auth` bucket; they count against `api`. `/auth/email/confirm` is.
+All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, (v0.10) `POST /api/feedback/images` and (v0.29) `PUT /api/servers/*/members/me/avatar|banner`; `msg` = any `POST …/messages`. Logout, `/auth/password` and (v0.22) `/auth/email` are **not** in the `auth` bucket; they count against `api`. `/auth/email/confirm` is.
 
 | Bucket | Key | Limit | Routes |
 |---|---|---|---|
@@ -232,8 +232,8 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `mfa` (v0.22) | user | 5 wrong codes in a row → `429` for 15 min from the last one, also for the right code; a right one starts the count over | every place that takes a two-factor code (§2.5) |
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages`; a scheduled message as it goes out (§6.3a) |
-| `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10) |
-| upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10) |
+| `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10), `PUT /api/servers/{id}/members/me/avatar` and `…/banner` (v0.29) |
+| upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10), a server profile's avatar and banner (v0.29) |
 | `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
 | `gif` | user | 30 / min, **also on GET** | `/api/gifs/trending`, `/api/gifs/search`, GIF sends, a new favourite |
 | `gif_media` | user | 240 / min, GET | `/api/gifs/media` |
