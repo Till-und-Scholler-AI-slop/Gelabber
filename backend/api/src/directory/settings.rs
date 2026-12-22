@@ -47,6 +47,10 @@ pub struct ListingSettings {
     /// listed or delisted; only the owner reads it then.
     pub tag: Option<String>,
     pub tag_emoji: Option<String>,
+    /// The server's question to who wants to join (GEL-150), and whether they
+    /// have to write something.
+    pub request_prompt: Option<String>,
+    pub message_required: bool,
     /// The operator took the server out of the directory.
     pub delisted: bool,
     /// The first time the owner listed it.
@@ -78,6 +82,8 @@ async fn load(
                 l.language, \
                 COALESCE(l.join_mode, $2) AS join_mode, \
                 l.tag, l.tag_emoji, \
+                s.join_request_prompt AS request_prompt, \
+                s.join_message_required AS message_required, \
                 s.delisted_at IS NOT NULL AS delisted, \
                 l.listed_at, s.delisted_reason, s.delisted_until \
          FROM servers s LEFT JOIN server_listings l ON l.server_id = s.id \
@@ -119,7 +125,9 @@ async fn read(
 /// The first four fields are required. Options, so that a missing one is a
 /// field error instead of a `400`. Without `tag` and `tag_emoji`, as from a
 /// v0.28 client, the tag stays as it is; with either, both are replaced
-/// ([`validate::tag`]).
+/// ([`validate::tag`]). Without `request_prompt` or `message_required`, as
+/// from a v0.29 client, that one stays, too; an empty `request_prompt` takes
+/// the question away.
 #[derive(Debug, Deserialize)]
 pub struct SaveBody {
     #[serde(default)]
@@ -134,6 +142,10 @@ pub struct SaveBody {
     tag: Option<String>,
     #[serde(default)]
     tag_emoji: Option<String>,
+    #[serde(default)]
+    request_prompt: Option<String>,
+    #[serde(default)]
+    message_required: Option<bool>,
 }
 
 /// `PUT /api/servers/{id}/listing` for the owner: saves the form and answers
@@ -167,6 +179,10 @@ async fn save(
         listed,
         &mut errors,
     );
+    let prompt = body
+        .request_prompt
+        .as_deref()
+        .map(|raw| validate::request_prompt(raw, &mut errors));
     finish(errors)?;
     let (tag, tag_emoji) = tag.flatten().unzip();
     let (description, language, join_mode) = (
@@ -183,6 +199,20 @@ async fn save(
             .bind(&description)
             .execute(&mut *tx)
             .await?;
+    }
+    if prompt.is_some() || body.message_required.is_some() {
+        sqlx::query(
+            "UPDATE servers SET \
+                 join_request_prompt = CASE WHEN $2 THEN $3 ELSE join_request_prompt END, \
+                 join_message_required = COALESCE($4, join_message_required) \
+             WHERE id = $1",
+        )
+        .bind(server_id)
+        .bind(prompt.is_some())
+        .bind(prompt.flatten().flatten())
+        .bind(body.message_required)
+        .execute(&mut *tx)
+        .await?;
     }
     sqlx::query(
         "INSERT INTO server_listings \
@@ -213,7 +243,17 @@ async fn save(
         .field("language", &old.language, &settings.language)
         .field("join_mode", &old.join_mode, &settings.join_mode)
         .field("tag", &old.tag, &settings.tag)
-        .field("tag_emoji", &old.tag_emoji, &settings.tag_emoji);
+        .field("tag_emoji", &old.tag_emoji, &settings.tag_emoji)
+        .field(
+            "request_prompt",
+            &old.request_prompt,
+            &settings.request_prompt,
+        )
+        .field(
+            "message_required",
+            old.message_required,
+            settings.message_required,
+        );
     audit::record(
         &mut tx,
         server_id,

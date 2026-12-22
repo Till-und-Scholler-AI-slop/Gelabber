@@ -12,6 +12,8 @@ use crate::servers::{self, validate::line};
 
 /// Longest message of a join request (the column's check).
 pub const MESSAGE_MAX: usize = 300;
+/// Longest question to who wants to join (the column's check).
+pub const PROMPT_MAX: usize = 200;
 /// Fewest and most characters of a server tag (the column's check).
 pub const TAG_MIN: usize = 2;
 pub const TAG_MAX: usize = 4;
@@ -64,6 +66,13 @@ pub fn description(raw: Option<&str>, listed: bool, errors: &mut FieldErrors) ->
         return None;
     }
     Some(value)
+}
+
+/// The question to who wants to join: one line of at most [`PROMPT_MAX`]
+/// characters; empty is none (`Some(None)`).
+pub fn request_prompt(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    let value = line("request_prompt", raw, PROMPT_MAX, errors)?;
+    Some((!value.is_empty()).then_some(value))
 }
 
 /// A code from [`languages::LANGUAGES`].

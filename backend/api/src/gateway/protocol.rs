@@ -936,6 +936,10 @@ pub enum ServerFrame {
         #[serde(skip_serializing_if = "Option::is_none")]
         w: Option<JoinRequestNotice>,
     },
+    /// The account's request to join was declined (GEL-150), to be
+    /// announced. Only to that account's own sockets.
+    #[serde(rename = "jd")]
+    JoinDeclined(JoinDecline),
     /// Server `s` has `n` open flagged messages now (GEL-136). Only to the
     /// accounts that handle them (`servers::flags`).
     #[serde(rename = "fl")]
@@ -1683,6 +1687,20 @@ pub struct JoinRequestNotice {
     pub u: Option<crate::friends::Person>,
 }
 
+/// A declined request to join server `s` (GEL-150). The account is no member,
+/// so the frame names the server. It does not say who declined.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JoinDecline {
+    pub s: Uuid,
+    /// The server's name.
+    pub n: String,
+    /// Its picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub i: Option<String>,
+    /// When the account may ask again.
+    pub u: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestEvent {
@@ -1718,6 +1736,8 @@ pub enum UserFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         w: Option<JoinRequestNotice>,
     },
+    #[serde(rename = "jd")]
+    JoinDeclined(JoinDecline),
     #[serde(rename = "fl")]
     Flags { s: Uuid, n: i64 },
     #[serde(rename = "rh")]
@@ -1814,6 +1834,7 @@ impl UserFrame {
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
             UserFrame::JoinRequests { s, n, w } => ServerFrame::JoinRequests { s, n, w },
+            UserFrame::JoinDeclined(notice) => ServerFrame::JoinDeclined(notice),
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
             UserFrame::ReportHandled { n } => ServerFrame::ReportHandled { n },
             UserFrame::Friends { n } => ServerFrame::Friends { n },
@@ -2604,6 +2625,15 @@ mod tests {
             (
                 super::UserFrame::Joined { s },
                 r#"{"op":"jn","s":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                super::UserFrame::JoinDeclined(super::JoinDecline {
+                    s,
+                    n: "Filmclub".into(),
+                    i: None,
+                    u: chrono::DateTime::UNIX_EPOCH,
+                }),
+                r#"{"op":"jd","s":"00000000-0000-0000-0000-000000000001","n":"Filmclub","u":"1970-01-01T00:00:00Z"}"#,
             ),
             (
                 super::UserFrame::JoinRequests { s, n: 3, w: None },

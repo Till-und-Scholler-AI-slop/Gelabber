@@ -5,7 +5,8 @@
 //!
 //! After every change to a server's pending requests, everyone who answers
 //! them hears the new count (`jq`), and so does each of their sockets when it
-//! opens ([`open_counts`]); an accepted person hears `jn`.
+//! opens ([`open_counts`]); an accepted person hears `jn`, a declined one
+//! `jd` ([`own::declined`]).
 //!
 //! **New requests** are announced to them (GEL-146), in the app (`jq.w`) and
 //! as a push ([`crate::push::join_requests`]): the first at once by name,
@@ -32,7 +33,7 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use super::PENDING_PER_SERVER;
+use super::{PENDING_PER_SERVER, own};
 use crate::auth::session::CurrentUser;
 use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
@@ -194,37 +195,39 @@ async fn decline(
 ) -> Result<StatusCode, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ModerateMembers)?;
-    if decline_pending(&state.db, server_id, &[requester], user.id).await? == 0 {
+    let declined = decline_pending(&state.db, server_id, &[requester], user.id).await?;
+    if declined.is_empty() {
         return Err(ApiError::NotFound);
     }
     info!(server_id = %server_id, user_id = %requester, by = %user.id, "join request declined");
     publish_queue(&state, server_id).await;
+    own::declined(&state, server_id, &declined).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Declines those of `requesters` whose request is pending and keeps the
-/// decisions; how many there were.
+/// decisions; who they were.
 async fn decline_pending(
     db: &PgPool,
     server_id: Uuid,
     requesters: &[Uuid],
     by: Uuid,
-) -> Result<u64, ApiError> {
-    Ok(sqlx::query(
+) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
         "WITH declined AS ( \
              UPDATE server_join_requests \
              SET status = 'declined', message = '', decided_at = now(), decided_by = $3 \
              WHERE server_id = $1 AND user_id = ANY($2) AND status = 'pending' \
              RETURNING server_id, user_id, decided_by, decided_at) \
          INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by, decided_at) \
-         SELECT server_id, user_id, 'declined', decided_by, decided_at FROM declined",
+         SELECT server_id, user_id, 'declined', decided_by, decided_at FROM declined \
+         RETURNING user_id",
     )
     .bind(server_id)
     .bind(requesters)
     .bind(by)
-    .execute(db)
-    .await?
-    .rows_affected())
+    .fetch_all(db)
+    .await?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,7 +238,7 @@ struct DeclineAllBody {
 
 #[derive(Debug, Serialize)]
 struct DeclinedAll {
-    declined: u64,
+    declined: usize,
 }
 
 /// `POST /api/servers/{id}/join-requests/decline-all`: declines the requests
@@ -257,11 +260,14 @@ async fn decline_all(
     }
     finish(errors)?;
     let declined = decline_pending(&state.db, server_id, &body.user_ids, user.id).await?;
-    if declined > 0 {
-        info!(server_id = %server_id, by = %user.id, declined, "join requests declined");
+    if !declined.is_empty() {
+        info!(server_id = %server_id, by = %user.id, declined = declined.len(), "join requests declined");
         publish_queue(&state, server_id).await;
+        own::declined(&state, server_id, &declined).await;
     }
-    Ok(Json(DeclinedAll { declined }))
+    Ok(Json(DeclinedAll {
+        declined: declined.len(),
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::Type)]

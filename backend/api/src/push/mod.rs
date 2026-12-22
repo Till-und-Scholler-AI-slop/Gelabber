@@ -105,7 +105,8 @@ pub enum Kind {
     Server,
     /// A direct message, and an operator message.
     Dm,
-    /// A friend or message request, and its acceptance.
+    /// A friend or message request, and its acceptance, and the decline of a
+    /// request to join a server.
     Request,
     /// A Live, a call that began, and a ring into a voice channel.
     Voice,
