@@ -1802,6 +1802,10 @@ async fn decided_requests_are_kept_for_thirty_days(pool: PgPool) {
         "{}",
         page.body
     );
+    // The cooldown's row loses the text, too.
+    let texts = "SELECT message FROM server_join_requests";
+    let left: Vec<String> = sqlx::query_scalar(texts).fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [""]);
 
     // Page by page.
     let first = page.body["entries"][0]["id"].as_i64().unwrap();
@@ -1817,14 +1821,15 @@ async fn decided_requests_are_kept_for_thirty_days(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 
     // After 30 days an entry is gone, first from the page, then deleted.
-    sqlx::query(
-        "UPDATE server_join_decisions SET decided_at = now() - interval '30 days' \
-         WHERE user_id = $1",
-    )
-    .bind(id_of(&tom))
-    .execute(&pool)
-    .await
-    .unwrap();
+    for table in ["server_join_decisions", "server_join_requests"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET decided_at = now() - interval '30 days' WHERE user_id = $1"
+        )))
+        .bind(id_of(&tom))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
     let page = history(&mut ada, keller, "").await;
     assert_eq!(decided(&page.body), both(None)[1..]);
     requests::sweep(&state).await.unwrap();
@@ -1833,6 +1838,8 @@ async fn decided_requests_are_kept_for_thirty_days(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(kept, [id_of(&lena)]);
+    let left: Vec<String> = sqlx::query_scalar(texts).fetch_all(&pool).await.unwrap();
+    assert!(left.is_empty(), "the declined row stayed");
 }
 
 #[sqlx::test]

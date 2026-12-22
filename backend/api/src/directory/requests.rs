@@ -15,7 +15,9 @@
 //! [`claim`] moves both in one transaction, so any API process may send.
 //!
 //! **Decided requests** stay in `server_join_decisions` for [`HISTORY_DAYS`]:
-//! who asked, the decision, who decided and when, never the text.
+//! who asked, the decision, who decided and when, never the text. A declined
+//! request loses its text, too, and its row, which is the cooldown, goes with
+//! the history.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -211,7 +213,7 @@ async fn decline_pending(
     Ok(sqlx::query(
         "WITH declined AS ( \
              UPDATE server_join_requests \
-             SET status = 'declined', decided_at = now(), decided_by = $3 \
+             SET status = 'declined', message = '', decided_at = now(), decided_by = $3 \
              WHERE server_id = $1 AND user_id = ANY($2) AND status = 'pending' \
              RETURNING server_id, user_id, decided_by, decided_at) \
          INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by, decided_at) \
@@ -559,8 +561,8 @@ pub fn start(state: AppState) {
     });
 }
 
-/// Deletes the history past [`HISTORY_DAYS`] and sends the notices whose
-/// window ended.
+/// Deletes what was decided more than [`HISTORY_DAYS`] ago, long after the
+/// cooldown, and sends the notices whose window ended.
 pub async fn sweep(state: &AppState) -> Result<(), ApiError> {
     let deleted = sqlx::query(
         "DELETE FROM server_join_decisions WHERE decided_at <= now() - make_interval(days => $1)",
@@ -569,6 +571,13 @@ pub async fn sweep(state: &AppState) -> Result<(), ApiError> {
     .execute(&state.db)
     .await?
     .rows_affected();
+    sqlx::query(
+        "DELETE FROM server_join_requests \
+         WHERE status = 'declined' AND decided_at <= now() - make_interval(days => $1)",
+    )
+    .bind(HISTORY_DAYS)
+    .execute(&state.db)
+    .await?;
     if deleted > 0 {
         info!(deleted, "join request history sweep");
     }
