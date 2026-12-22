@@ -19,14 +19,16 @@ use super::common::{self, line, paint_mid};
 use super::invite_roles;
 use super::overlays::picker::{PickerState, Row, RowIcon};
 pub use super::state::InviteState;
-use super::state::{self, AddStep, Created, Dialog, NewMessage, Terms};
+use super::state::{self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Terms};
 use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::rules;
+use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
+use crate::widgets::crop::CropTarget;
 use crate::widgets::{Button, FormError, InlineStatus, Modal, StatusTone, TextField};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
@@ -48,6 +50,7 @@ pub fn open_add(ctx: &egui::Context, step: AddStep) {
         s.dialog = Some(Dialog::Add {
             step,
             name: String::new(),
+            picture: NewPicture::default(),
             code: String::new(),
             error: None,
             sent: false,
@@ -76,10 +79,10 @@ pub fn open_channel(
             server,
             editing: editing.map(|c| c.id),
             voice: editing.is_some_and(|c| c.kind == ChannelKind::Voice),
-            name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             category: editing.map_or(category, |c| c.category_id),
             error: None,
-            initial_name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            initial_name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             access: Box::new(ChannelAccess {
                 value: editing.and_then(|c| List::See.of(c)),
                 talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
@@ -107,11 +110,11 @@ pub fn open_category(ctx: &egui::Context, server: Uuid, editing: Option<&Categor
         s.dialog = Some(Dialog::Category {
             server,
             editing: editing.map(|c| c.id),
-            name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             error: None,
             access: access.clone(),
             talk: talk.clone(),
-            initial_name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            initial_name: editing.map(|c| c.name().to_owned()).unwrap_or_default(),
             initial_access: access,
             initial_talk: talk,
             apply: false,
@@ -124,7 +127,7 @@ pub fn confirm_delete_channel(ctx: &egui::Context, server: Uuid, channel: &Chann
     super::overlays::ask(
         ctx,
         super::overlays::Question::danger(
-            shell::channels_delete_channel_title(&channel.name),
+            shell::channels_delete_channel_title(channel.name()),
             Some(shell::channels_delete_channel_message()),
             shell::channels_delete_channel_confirm(),
             super::overlays::ConfirmAction::DeleteChannel {
@@ -139,7 +142,7 @@ pub fn confirm_delete_category(ctx: &egui::Context, server: Uuid, category: &Cat
     super::overlays::ask(
         ctx,
         super::overlays::Question::danger(
-            shell::channels_delete_category_title(&category.name),
+            shell::channels_delete_category_title(category.name()),
             Some(shell::channels_delete_category_message()),
             shell::channels_delete_category_confirm(),
             super::overlays::ConfirmAction::DeleteCategory {
@@ -179,10 +182,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::Add {
             step,
             name,
+            picture,
             code,
             error,
             sent,
-        } => add_server(ui, app, step, name, code, error, sent),
+        } => add_server(ui, app, step, name, picture, code, error, sent),
         Dialog::Invite(invite) => {
             let keep = invite_dialog(ui, app, invite);
             if !keep {
@@ -281,6 +285,7 @@ fn add_server(
     app: &mut AppCtx,
     step: &mut AddStep,
     name: &mut String,
+    picture: &mut NewPicture,
     code: &mut String,
     error: &mut Option<String>,
     sent: &mut bool,
@@ -330,7 +335,8 @@ fn add_server(
     }
     let mut close = false;
     let output = Modal::new("add-server", title)
-        .dirty(!name.is_empty() || !code.is_empty())
+        .dirty(!name.is_empty() || !code.is_empty() || picture.picked.is_some())
+        .covered(picture.flow.as_ref().is_some_and(ImageFlow::shows_dialog))
         .show(
             &ctx,
             |ui| {
@@ -370,6 +376,7 @@ fn add_server(
                             *error = None;
                         }
                         let mut submit = field.submitted;
+                        picture_field(ui, picture, name, pending);
                         buttons(ui, |ui| {
                             submit |= ui
                                 .add(
@@ -389,7 +396,11 @@ fn add_server(
                             match rules::validate_name(name) {
                                 Some(code) => *error = Some(rules::field_message("name", code)),
                                 None => {
-                                    app.client.create_server(name.trim());
+                                    let picture = picture.picked.as_ref();
+                                    app.client.create_server(
+                                        name.trim(),
+                                        picture.map(|p| (p.data.clone(), p.kind)),
+                                    );
                                     *sent = true;
                                 }
                             }
@@ -432,7 +443,76 @@ fn add_server(
             },
             None,
         );
-    !(output.close_requested || close)
+    if let Some(flow) = picture.flow.take() {
+        let (next, event) = flow.step(&ctx);
+        picture.flow = next;
+        match event {
+            None | Some(ImageEvent::Applied) => {}
+            Some(ImageEvent::Ready(data, kind)) => match crate::images::decode(&data) {
+                Some(image) => {
+                    let shown = ctx.load_texture("new-server", image, egui::TextureOptions::LINEAR);
+                    picture.picked = Some(PickedPicture { data, kind, shown });
+                }
+                None => picture.error = Some(controls::unreadable()),
+            },
+            Some(ImageEvent::Failed(message)) => picture.error = Some(message),
+        }
+    }
+    !(close || output.close_requested)
+}
+
+/// "Serverbild (optional)": the tile as the rail will show it, the way to
+/// choose a picture and, with one, to take it away.
+fn picture_field(ui: &mut Ui, picture: &mut NewPicture, name: &str, busy: bool) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        text::label(ui, servers::create_picture(), text::UI, c.text);
+        controls::row(ui, 12.0, 44.0, |ui| {
+            let (tile, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+            let round = corner(theme.radius.lg * 2.2);
+            match &picture.picked {
+                Some(picked) => {
+                    let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    let face = egui::epaint::RectShape::filled(tile, round, egui::Color32::WHITE);
+                    ui.painter().add(face.with_texture(picked.shown.id(), all));
+                }
+                None => {
+                    ui.painter().rect_filled(tile, round, c.surface);
+                    if !name.trim().is_empty() {
+                        let letters = crate::initials::tile_initials(name);
+                        let style = TextStyle::new(15.0, 600.0, 1.0);
+                        let block = Block::single(ui, &letters, style, c.text);
+                        block.paint(ui.painter(), tile.center() - block.size() / 2.0);
+                    }
+                }
+            }
+            let pick = Button::new(servers::create_pick_picture())
+                .small()
+                .disabled(busy);
+            if ui.add(pick).clicked() && !busy && picture.flow.is_none() {
+                picture.error = None;
+                picture.flow = Some(ImageFlow::pick(
+                    ui.ctx(),
+                    gelabber_i18n::server_settings::icon_pick_label(),
+                    CropTarget::SERVER_IMAGE,
+                ));
+            }
+            if picture.picked.is_some() {
+                let remove = Button::new(gelabber_i18n::common::remove())
+                    .small()
+                    .ghost()
+                    .disabled(busy);
+                if ui.add(remove).clicked() && !busy {
+                    picture.picked = None;
+                }
+            }
+        });
+        if let Some(error) = &picture.error {
+            ui.add(FormError::new(error));
+        }
+    });
 }
 
 /// `.add-server-choice`: icon, a 600 14px title and a muted line.
@@ -1174,7 +1254,7 @@ fn channel_dialog(
                     detail
                         .categories
                         .iter()
-                        .map(|x| (Some(x.id), x.name.clone())),
+                        .map(|x| (Some(x.id), x.name().to_owned())),
                 );
                 select(
                     ui,
@@ -1270,12 +1350,21 @@ fn channel_dialog(
                             },
                             &detail,
                         );
+                        let stored = if *voice { name.to_owned() } else { slug(name) };
+                        let renamed = stored != *initial_name;
+                        let starter = detail
+                            .channels
+                            .iter()
+                            .any(|c| Some(c.id) == editing && c.starter_key.is_some());
                         match editing {
                             Some(channel) => app.client.update_channel(
                                 server,
                                 channel,
                                 ChannelPatch {
-                                    name: Some(name.to_owned()),
+                                    // The name shown for one a new server
+                                    // starts with is not the stored one.
+                                    name: (!starter || renamed).then(|| name.to_owned()),
+                                    starter_key: (starter && renamed).then(String::new),
                                     category_id: Some(
                                         category.map(|c| c.to_string()).unwrap_or_default(),
                                     ),
@@ -1459,8 +1548,14 @@ fn category_dialog(
                         );
                         match editing {
                             Some(id) => {
+                                let renamed = name != form.initial_name;
+                                let starter = detail
+                                    .categories
+                                    .iter()
+                                    .any(|c| c.id == id && c.starter_key.is_some());
                                 let patch = CategoryPatch {
-                                    name: (name != form.initial_name).then(|| name.to_owned()),
+                                    name: renamed.then(|| name.to_owned()),
+                                    starter_key: (starter && renamed).then(String::new),
                                     ..lists
                                 };
                                 let apply: Vec<Uuid> = if *form.apply {
@@ -1495,8 +1590,8 @@ fn category_dialog(
 /// a voice channel's name alone.
 fn channel_name(channel: &Channel) -> String {
     match channel.kind {
-        ChannelKind::Voice => channel.name.clone(),
-        _ => format!("#{}", channel.name),
+        ChannelKind::Voice => channel.name().to_owned(),
+        _ => format!("#{}", channel.name()),
     }
 }
 

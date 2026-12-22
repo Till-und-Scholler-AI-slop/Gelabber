@@ -106,6 +106,7 @@ import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { copyText } from "../servers/clipboard.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
+import { starterName } from "../servers/starterNames.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
@@ -1443,7 +1444,7 @@ function ForwardHeader({ forward }: { forward: Forward }) {
       <span className="lr-reply-excerpt">
         {t("forward.label")}
         {origin
-          ? ` · ${origin.server_id ? `#${origin.channel_name ?? ""}` : t("forward.dm")}`
+          ? ` · ${origin.server_id ? `#${starterName(origin.channel_name ?? "", origin.channel_starter_key)}` : t("forward.dm")}`
           : null}
         {" · "}
         <time dateTime={created_at} title={formatFull(created_at)}>

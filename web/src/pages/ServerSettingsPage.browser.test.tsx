@@ -15,6 +15,7 @@ import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
 import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
+import { useKeptSteps } from "../servers/firstSteps.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type {
@@ -818,4 +819,17 @@ it("uploads a picked server image only once its crop is applied (GEL-328)", asyn
   await expect.poll(() => icon().length).toBe(1);
   const image = await createImageBitmap(icon()[0]!.body as Blob);
   expect([image.width, image.height]).toEqual([256, 256]);
+});
+
+it("ticks the owner's first step once the settings were open (GEL-115)", async () => {
+  useKeptSteps.setState({ byUser: {} });
+  await open({
+    ...SERVER,
+    role: "owner",
+    owner_id: "u1",
+    created_at: new Date().toISOString(),
+  });
+  await expect
+    .poll(() => useKeptSteps.getState().byUser.u1?.s1?.openedSettings)
+    .toBe(true);
 });

@@ -2675,7 +2675,7 @@ fn two_servers_state() -> State {
     evening.server.name = "Spieleabend".into();
     evening.channels.truncate(1);
     evening.channels[0].id = id(20);
-    evening.channels[0].name = "Garten".into();
+    evening.channels[0].stored_name = "Garten".into();
     s.servers.push(evening.server.clone());
     s.server_details.insert(id(2), evening);
     s.session = Session::Authenticated(Box::new(

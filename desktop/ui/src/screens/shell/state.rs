@@ -11,6 +11,7 @@ use gelabber_client::{ApiError, AudioQuality, Channel, ChannelKind, Invite, Mess
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use crate::screens::settings::controls::ImageFlow;
 use crate::task::Pending;
 
 /// `Place` of lastPlace.ts.
@@ -27,6 +28,8 @@ pub struct Memory {
     /// server → the channel last open in it.
     pub channels: HashMap<Uuid, Uuid>,
     pub dm: Option<Uuid>,
+    /// What "Erste Schritte" keeps, by server (GEL-115).
+    pub first_steps: HashMap<Uuid, super::first_steps::Kept>,
 }
 
 /// The step of the "Server hinzufügen" dialog.
@@ -123,10 +126,27 @@ impl InviteState {
     }
 }
 
+/// The picture chosen for a server that does not exist yet (GEL-115).
+#[derive(Default)]
+pub struct NewPicture {
+    /// From the file chooser through the crop dialog.
+    pub flow: Option<ImageFlow>,
+    pub picked: Option<PickedPicture>,
+    pub error: Option<String>,
+}
+
+/// The cropped picture as it is uploaded, and as it shows.
+pub struct PickedPicture {
+    pub data: Vec<u8>,
+    pub kind: &'static str,
+    pub shown: egui::TextureHandle,
+}
+
 pub enum Dialog {
     Add {
         step: AddStep,
         name: String,
+        picture: NewPicture,
         code: String,
         error: Option<String>,
         /// "create_server" was sent; the answer opens the server.

@@ -397,7 +397,9 @@ pub(crate) async fn message_snapshot(
             )
             .collect::<Vec<_>>()
             .join("\n"),
-        None => crate::push::with_names(state, &message, server).await?,
+        None => crate::push::with_names(state, &message, server)
+            .await?
+            .stored(),
     };
     Ok(
         serde_json::to_value(MessageSnapshot::new(access, message, content))

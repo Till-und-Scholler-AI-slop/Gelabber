@@ -114,14 +114,14 @@ fn place(s: &State, saved: &SavedMessage) -> String {
     if saved.channel_kind == ChannelKind::Group {
         // Its name, else its members as the DM list names them (GEL-311).
         return saved
-            .channel_name
+            .stored_channel_name
             .clone()
             .filter(|name| !name.is_empty())
             .or_else(|| s.group(saved.message.channel_id).map(|g| s.group_label(g)))
             .unwrap_or_else(|| texts::schedule_group().to_owned());
     }
-    match (&saved.channel_name, &saved.server_name) {
-        (Some(channel), Some(server)) => format!("#{channel} · {server}"),
+    match (&saved.stored_channel_name, &saved.server_name) {
+        (Some(_), Some(server)) => format!("#{} · {server}", saved.channel_name()),
         _ => saved
             .peer
             .as_ref()

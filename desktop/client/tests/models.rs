@@ -126,11 +126,8 @@ fn servers_channels_members_invites() {
 
     let home: ServerDetail = round_trip("server_wohnzimmer");
     assert_eq!(home.members.len(), 5);
-    let channels: Vec<(&str, ChannelKind)> = home
-        .channels
-        .iter()
-        .map(|c| (c.name.as_str(), c.kind))
-        .collect();
+    let channels: Vec<(&str, ChannelKind)> =
+        home.channels.iter().map(|c| (c.name(), c.kind)).collect();
     assert!(channels.contains(&("allgemein", ChannelKind::Text)));
     assert!(channels.contains(&("Sofa", ChannelKind::Voice)));
     let created: ServerDetail = round_trip("server_create");
@@ -884,7 +881,7 @@ fn roles_and_limited_channels() {
         .channels
         .iter()
         .filter(|c| c.limited)
-        .map(|c| c.name.as_str())
+        .map(|c| c.name())
         .collect();
     assert_eq!(limited, ["spiele"]);
     let named = seeded

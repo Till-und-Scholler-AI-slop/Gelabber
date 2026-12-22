@@ -10,6 +10,13 @@ crate::strings! {
     /// either language takes the rooms instead ([`voice_headings`]).
     voice_heading = "Sprachkanäle" | "Voice channels";
 
+    /// What a new server starts with, beside [`voice_heading`]
+    /// ([`starter_name`]). The API stores the creator's language of these
+    /// (backend i18n/servers.rs): keep both alike.
+    starter_text_channels = "Textkanäle" | "Text channels";
+    starter_general = "allgemein" | "general";
+    starter_living_room = "Wohnzimmer" | "Living room";
+
     add_title = "Server hinzufügen" | "Add a server";
     create_title = "Server erstellen" | "Create a server";
     create_hint = "Mit #allgemein und einem Sprachkanal." | "With #general and a voice channel.";
@@ -23,6 +30,12 @@ crate::strings! {
         | "This link belongs to another Gelabber server.";
     join_error_invalid = "Das sieht nicht wie ein Einladungslink aus."
         | "That doesn’t look like an invite link.";
+
+    create_picture = "Serverbild (optional)" | "Server picture (optional)";
+    create_pick_picture = "Bild auswählen" | "Choose picture";
+    /// The toast when the server exists and its picture does not.
+    error_picture_not_saved = "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen."
+        | "Server created, but the picture wasn’t saved. You can set it in the server settings.";
 
     form_name_label = "Name" | "Name";
     form_create = "Erstellen" | "Create";
@@ -122,6 +135,13 @@ crate::strings! {
 
     overview_label = "Übersicht" | "Overview";
     overview_invite = "Einladen" | "Invite";
+    first_steps_title = "Erste Schritte" | "First steps";
+    first_steps_invite = "Leute einladen" | "Invite people";
+    first_steps_picture = "Serverbild festlegen" | "Set a server picture";
+    first_steps_channel = "Kanal erstellen" | "Create a channel";
+    first_steps_settings = "Einstellungen öffnen" | "Open the settings";
+    first_steps_done = "Erledigt" | "Done";
+    first_steps_hide = "Ausblenden" | "Hide";
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
     /// The "@" on a "Verpasst" card.
     overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";
@@ -239,6 +259,20 @@ pub fn members_pruned(count: u64) -> String {
             "1 member removed".to_owned(),
             format!("{n} members removed"),
         ),
+    }
+}
+
+/// The name to show for a channel or category with this `starter_key`
+/// (GEL-115): the reader's language for the ones a new server starts with,
+/// the stored name for every other, also with a key only a newer server
+/// knows.
+pub fn starter_name<'a>(stored: &'a str, key: Option<&str>) -> &'a str {
+    match key {
+        Some("text_channels") => starter_text_channels(),
+        Some("general") => starter_general(),
+        Some("voice_channels") => voice_heading(),
+        Some("living_room") => starter_living_room(),
+        _ => stored,
     }
 }
 

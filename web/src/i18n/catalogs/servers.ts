@@ -10,6 +10,12 @@ export const servers = defineCatalog(
     // either language takes the rooms instead (servers/rows.ts).
     voiceHeading: "Sprachkanäle",
 
+    // What a new server starts with. The API stores the creator's language
+    // of these (backend i18n/servers.rs): keep both alike.
+    "starter.textChannels": "Textkanäle",
+    "starter.general": "allgemein",
+    "starter.livingRoom": "Wohnzimmer",
+
     "add.title": "Server hinzufügen",
     "create.title": "Server erstellen",
     "create.hint": "Mit #allgemein und einem Sprachkanal.",
@@ -26,6 +32,8 @@ export const servers = defineCatalog(
     "form.nameLabel": "Name",
     "form.create": "Erstellen",
     "form.creating": "Erstellen…",
+    "create.picture": "Serverbild (optional)",
+    "create.pickPicture": "Bild auswählen",
 
     "category.createTitle": "Kategorie erstellen",
     "category.editTitle": "Kategorie bearbeiten",
@@ -176,6 +184,13 @@ export const servers = defineCatalog(
     "overview.pictureBy": "Bild von {name}",
     "overview.alone": "Noch keine weiteren Mitglieder.",
     "overview.invite": "Einladen",
+    "firstSteps.title": "Erste Schritte",
+    "firstSteps.invite": "Leute einladen",
+    "firstSteps.picture": "Serverbild festlegen",
+    "firstSteps.channel": "Kanal erstellen",
+    "firstSteps.settings": "Einstellungen öffnen",
+    "firstSteps.done": "Erledigt",
+    "firstSteps.hide": "Ausblenden",
     "overview.you": "Du",
     "overview.calls": "Im Anruf",
     "overview.callPeople": { one: "{count} Person", other: "{count} Personen" },
@@ -187,6 +202,9 @@ export const servers = defineCatalog(
     "load.channel": "Dieser Kanal konnte nicht geladen werden.",
 
     "error.serverNotSaved": "Server nicht gespeichert.",
+    // The server exists, its picture does not (GEL-115).
+    "error.pictureNotSaved":
+      "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen.",
     "error.serverNotDeleted": "Server nicht gelöscht.",
     "error.serverNotLeft": "Server nicht verlassen.",
     "error.categoryNotCreated": "Kategorie nicht erstellt.",
@@ -266,6 +284,10 @@ export const servers = defineCatalog(
   {
     voiceHeading: "Voice channels",
 
+    "starter.textChannels": "Text channels",
+    "starter.general": "general",
+    "starter.livingRoom": "Living room",
+
     "add.title": "Add a server",
     "create.title": "Create a server",
     "create.hint": "With #general and a voice channel.",
@@ -281,6 +303,8 @@ export const servers = defineCatalog(
     "form.nameLabel": "Name",
     "form.create": "Create",
     "form.creating": "Creating…",
+    "create.picture": "Server picture (optional)",
+    "create.pickPicture": "Choose picture",
 
     "category.createTitle": "Create category",
     "category.editTitle": "Edit category",
@@ -414,6 +438,13 @@ export const servers = defineCatalog(
     "overview.pictureBy": "Picture from {name}",
     "overview.alone": "No other members yet.",
     "overview.invite": "Invite",
+    "firstSteps.title": "First steps",
+    "firstSteps.invite": "Invite people",
+    "firstSteps.picture": "Set a server picture",
+    "firstSteps.channel": "Create a channel",
+    "firstSteps.settings": "Open the settings",
+    "firstSteps.done": "Done",
+    "firstSteps.hide": "Hide",
     "overview.you": "You",
     "overview.calls": "In a call",
     "overview.callPeople": { one: "{count} person", other: "{count} people" },
@@ -425,6 +456,8 @@ export const servers = defineCatalog(
     "load.channel": "This channel couldn’t be loaded.",
 
     "error.serverNotSaved": "Server not saved.",
+    "error.pictureNotSaved":
+      "Server created, but the picture wasn’t saved. You can set it in the server settings.",
     "error.serverNotDeleted": "Server not deleted.",
     "error.serverNotLeft": "Couldn’t leave the server.",
     "error.categoryNotCreated": "Category not created.",

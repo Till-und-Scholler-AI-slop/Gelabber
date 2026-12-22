@@ -47,6 +47,7 @@ pub struct Modal<'a> {
     title: &'a str,
     width: ModalWidth,
     dirty: bool,
+    covered: bool,
 }
 
 impl<'a> Modal<'a> {
@@ -56,6 +57,7 @@ impl<'a> Modal<'a> {
             title,
             width: ModalWidth::Default,
             dirty: false,
+            covered: false,
         }
     }
 
@@ -68,6 +70,13 @@ impl<'a> Modal<'a> {
     /// "Schließen" ask first (modalClose.ts `requestClose`).
     pub fn dirty(mut self, dirty: bool) -> Self {
         self.dirty = dirty;
+        self
+    }
+
+    /// Another dialog is open over this one: Esc is that one's, and this one
+    /// neither closes nor asks.
+    pub fn covered(mut self, covered: bool) -> Self {
+        self.covered = covered;
         self
     }
 
@@ -90,8 +99,9 @@ impl<'a> Modal<'a> {
         let first = super::field::mounted(ctx, self.id.with("mounted"));
         // "Änderungen verwerfen?" is open over it: the Esc is the question's.
         let asking_id = self.id.with("discard");
-        let mut asking = !first && ctx.data(|d| d.get_temp::<bool>(asking_id)).unwrap_or(false);
-        let mut close = !asking && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut asking =
+            !first && !self.covered && ctx.data(|d| d.get_temp::<bool>(asking_id)).unwrap_or(false);
+        let mut close = !asking && !self.covered && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let area = egui::Area::new(self.id)
             .order(Order::Foreground)
             .fixed_pos(screen.min);

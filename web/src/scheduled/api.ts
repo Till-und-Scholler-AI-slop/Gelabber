@@ -21,6 +21,8 @@ export type ScheduledTarget =
       server_id: string | null;
       server_name: string;
       channel_name: string;
+      /** As `Channel.starter_key`, beside the stored name. */
+      channel_starter_key?: string | null;
     }
   /** `null`: the conversation is gone. */
   | { kind: "dm"; peer: MessageAuthor | null }
@@ -48,15 +50,16 @@ const isTarget = (value: unknown): boolean =>
   (value.kind === "channel"
     ? textOrNull(value.server_id) &&
       text(value.server_name) &&
-      text(value.channel_name)
+      text(value.channel_name) &&
+      absentOr(value.channel_starter_key, textOrNull)
     : value.kind === "group"
       ? absentOr(value.name, textOrNull)
       : value.kind === "dm" &&
-      (value.peer === null ||
-        (record(value.peer) &&
-          text(value.peer.id) &&
-          text(value.peer.name) &&
-          absentOr(value.peer.deleted, flag))));
+        (value.peer === null ||
+          (record(value.peer) &&
+            text(value.peer.id) &&
+            text(value.peer.name) &&
+            absentOr(value.peer.deleted, flag))));
 
 const isScheduled: Check<Scheduled> = (value): value is Scheduled =>
   record(value) &&

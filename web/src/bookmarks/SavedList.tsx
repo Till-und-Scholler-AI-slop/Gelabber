@@ -28,6 +28,7 @@ import { useOpenMessage } from "../messages/messageNotices.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { formatSendAt } from "../scheduled/times.ts";
 import { useServerDetails } from "../servers/queries.ts";
+import { starterName } from "../servers/starterNames.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { Bookmark, Saved } from "./api.ts";
 import { askReminder, closeSaved } from "./dialogStore.ts";
@@ -218,14 +219,11 @@ function useSavedGroupName(): (saved: Saved) => string {
   };
 }
 
-function placeName(
-  saved: Saved,
-  groupName: (saved: Saved) => string,
-): string {
+function placeName(saved: Saved, groupName: (saved: Saved) => string): string {
   if (saved.channel_kind === "group") return groupName(saved);
   if (saved.channel_kind === "dm")
     return saved.peer ? `@${personName(saved.peer)}` : "";
-  return `#${saved.channel_name} · ${saved.server_name}`;
+  return `#${starterName(saved.channel_name ?? "", saved.channel_starter_key)} · ${saved.server_name}`;
 }
 
 /** Who wrote it and when, and the message in short. */

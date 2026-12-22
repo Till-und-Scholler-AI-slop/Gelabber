@@ -99,7 +99,7 @@ fn rail_target(last: Option<Uuid>, in_voice: bool, channels: Option<&[Channel]>)
     match channels.iter().find(|c| c.id == id) {
         Some(channel) => Target::Channel {
             id,
-            name: Some(channel.name.clone()),
+            name: Some(channel.name().to_owned()),
             voice: channel.kind == ChannelKind::Voice,
         },
         None => Target::Overview,

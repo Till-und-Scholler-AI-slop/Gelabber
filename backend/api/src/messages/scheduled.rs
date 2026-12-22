@@ -43,6 +43,7 @@ use crate::auth::session::CurrentUser;
 use crate::auth::user::{self, User};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
+use crate::i18n::Starter;
 use crate::json::Body;
 use crate::limits;
 use crate::path::Id;
@@ -154,6 +155,9 @@ pub enum Target {
         server_id: Option<Uuid>,
         server_name: String,
         channel_name: String,
+        /// Only while the author sees the channel, as `Channel::starter_key`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        channel_starter_key: Option<Starter>,
     },
     /// `peer` is `None` once the direct message is gone.
     Dm { peer: Option<Author> },
@@ -184,6 +188,7 @@ struct Row {
     server_id: Option<Uuid>,
     server_name: Option<String>,
     channel_name: Option<String>,
+    channel_starter_key: Option<Starter>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
     peer_avatar_url: Option<String>,
@@ -207,6 +212,7 @@ impl Row {
                 server_id: self.server_id,
                 server_name,
                 channel_name,
+                channel_starter_key: self.channel_starter_key,
             },
             _ => Target::Dm {
                 peer: self.peer_id.map(|id| Author {
@@ -241,6 +247,7 @@ pub(crate) async fn load(
         "SELECT s.id, s.channel_id, seen.server_id, \
                 COALESCE(seen.server_name, s.server_name) AS server_name, \
                 COALESCE(seen.channel_name, s.channel_name) AS channel_name, \
+                seen.starter_key AS channel_starter_key, \
                 peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
                 peer.deleted_at IS NOT NULL AS peer_deleted, \
                 g.id IS NOT NULL AS in_group, \
@@ -250,7 +257,8 @@ pub(crate) async fn load(
                 s.content, s.reply_to, s.send_at, s.created_at, s.failure \
          FROM scheduled_messages s \
          LEFT JOIN LATERAL ( \
-             SELECT v.id AS server_id, v.name AS server_name, c.name AS channel_name \
+             SELECT v.id AS server_id, v.name AS server_name, c.name AS channel_name, \
+                    c.starter_key \
              FROM channels c JOIN servers v ON v.id = c.server_id \
              JOIN server_members me ON me.server_id = v.id AND me.user_id = s.author_id \
              WHERE c.id = s.channel_id AND channel_visible_to(c.id, s.author_id) \

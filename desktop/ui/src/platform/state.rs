@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::screens::chat::Unsent;
 use crate::screens::layout::Sidebars;
+use crate::screens::shell::first_steps::Kept;
 use crate::screens::shell::{Memory, Place};
 
 const FILE: &str = "native-state.json";
@@ -45,6 +46,8 @@ pub struct Account {
     pub channels: HashMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub first_steps: HashMap<Uuid, Kept>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub drafts: HashMap<Uuid, Draft>,
     /// The messages not sent yet, without their files' bytes; they come
@@ -241,6 +244,7 @@ impl From<&Memory> for Account {
             }),
             channels: m.channels.clone(),
             dm: m.dm,
+            first_steps: m.first_steps.clone(),
             drafts: HashMap::new(),
             outbox: Vec::new(),
             call: None,
@@ -257,6 +261,7 @@ impl Account {
             }),
             channels: self.channels.clone(),
             dm: self.dm,
+            first_steps: self.first_steps.clone(),
         }
     }
 
@@ -266,6 +271,7 @@ impl Account {
         self.place = places.place;
         self.channels = places.channels;
         self.dm = places.dm;
+        self.first_steps = places.first_steps;
     }
 
     /// The drafts that are not older than a week at `now`.
@@ -310,6 +316,13 @@ mod tests {
             place: Some(Place::Server(s)),
             channels: HashMap::from([(s, c)]),
             dm: Some(d),
+            first_steps: HashMap::from([(
+                s,
+                Kept {
+                    hidden: true,
+                    opened_settings: false,
+                },
+            )]),
         };
         let account = Account::from(&memory);
         let json = serde_json::to_value(&account).unwrap();
@@ -320,6 +333,7 @@ mod tests {
         assert_eq!(again.place, Some(Place::Server(s)));
         assert_eq!(again.channels.get(&s), Some(&c));
         assert_eq!(again.dm, Some(d));
+        assert_eq!(again.first_steps, memory.first_steps);
     }
 
     #[test]

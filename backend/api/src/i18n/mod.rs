@@ -19,7 +19,7 @@ pub mod reports;
 pub mod servers;
 
 pub use push::*;
-pub use servers::{DefaultChannels, default_channels};
+pub use servers::{ChannelName, Starter};
 
 use axum::http::HeaderValue;
 use serde::{Deserialize, Serialize};

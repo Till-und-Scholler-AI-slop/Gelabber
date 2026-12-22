@@ -150,7 +150,7 @@ impl State {
                         server: server.id,
                         server_name: detail.server.name.clone(),
                         channel: channel.id,
-                        channel_name: channel.name.clone(),
+                        channel_name: channel.name().to_owned(),
                         people,
                         count: rail.users.len(),
                         live: rail.live,
@@ -181,7 +181,7 @@ impl State {
                 server: server.id,
                 server_name: detail.server.name.clone(),
                 channel: channel.id,
-                channel_name: channel.name.clone(),
+                channel_name: channel.name().to_owned(),
                 live: self.is_live(server.id, channel.id, user),
             })
         });

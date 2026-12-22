@@ -454,7 +454,7 @@ impl State {
                     known(&mut call.users.iter().filter(|u| !call.live_users.contains(u)));
                 names.truncate(room);
                 Some(RailCallLine {
-                    channel: channel.name.clone(),
+                    channel: channel.name().to_owned(),
                     more: call.users.len() - usize::from(you_live) - live_names.len() - names.len(),
                     live_names: live_names.into_iter().map(str::to_owned).collect(),
                     you_live,

@@ -110,7 +110,7 @@ pub(crate) fn entries_of(
                         } else {
                             Kind::Text
                         },
-                        label: ch.name.clone(),
+                        label: ch.name().to_owned(),
                         detail: server.name.clone(),
                         target: Target::Channel(server.id, id),
                         badge,

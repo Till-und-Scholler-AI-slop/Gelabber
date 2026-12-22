@@ -6,21 +6,17 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
-import { isMalformedAnswer } from "../api/wire.ts";
-import { currentUserId, useUserId } from "../auth/scope.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { inviteInputMessage, parseInvite } from "../servers/inviteCode.ts";
-import { promptInvite } from "../servers/invitePrompt.ts";
-import { useLastChannel } from "../servers/lastChannel.ts";
+import { useNewServer } from "../servers/newServer.ts";
 import {
   isPendingId,
   useCreateCategory,
   useCreateChannel,
-  useCreateServer,
   useUpdateCategory,
   useUpdateChannel,
 } from "../servers/queries.ts";
@@ -54,8 +50,8 @@ import {
   ChannelAccessMembers,
   ChannelSeenBy,
 } from "./ChannelAccessField.tsx";
+import { CreateServerForm } from "./CreateServerForm.tsx";
 import { Field } from "./Field.tsx";
-import { notifyError } from "./toasts.ts";
 import { FormError } from "./FormError.tsx";
 import { HashIcon, LinkIcon, PlusIcon, SpeakerIcon } from "./Icons.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
@@ -83,8 +79,10 @@ export function AddServerDialog({
   // After "Zurück", focus returns to the choice that was taken.
   const [from, setFrom] = useState<"create" | "join" | null>(null);
   const [dirty, setDirty] = useState(false);
+  const draft = useNewServer();
   const close = () => {
     onClose();
+    draft.clear();
     setStep("choose");
     setFrom(null);
   };
@@ -99,9 +97,14 @@ export function AddServerDialog({
         ? t("join.title")
         : t("add.title");
   return (
-    <Modal open={open} onClose={close} title={title} dirty={dirty}>
+    <Modal
+      open={open}
+      onClose={close}
+      title={title}
+      dirty={dirty || draft.dirty}
+    >
       {!open ? null : step === "create" ? (
-        <CreateServerForm onClose={close} onBack={back} onDirty={setDirty} />
+        <CreateServerForm draft={draft} onClose={close} onBack={back} />
       ) : step === "join" ? (
         <JoinServerForm
           autoFocus
@@ -149,15 +152,19 @@ export function CreateServerDialog({
   onClose: () => void;
 }) {
   const t = useT(servers);
-  const [dirty, setDirty] = useState(false);
+  const draft = useNewServer();
+  const close = () => {
+    onClose();
+    draft.clear();
+  };
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={t("create.title")}
-      dirty={dirty}
+      dirty={draft.dirty}
     >
-      {open ? <CreateServerForm onClose={onClose} onDirty={setDirty} /> : null}
+      {open ? <CreateServerForm draft={draft} onClose={close} /> : null}
     </Modal>
   );
 }
@@ -170,86 +177,6 @@ function useReportDirty(
 ) {
   useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
   useEffect(() => () => onDirty?.(false), [onDirty]);
-}
-
-/**
- * Creates the server, opens its overview and offers an invite link right
- * away: a server is only useful once people are in it.
- */
-function CreateServerForm({
-  onClose,
-  onBack,
-  onDirty,
-}: {
-  onClose: () => void;
-  onBack?: () => void;
-  onDirty?: (dirty: boolean) => void;
-}) {
-  const t = useT(servers);
-  const tc = useT(common);
-  const navigate = useNavigate();
-  const userId = useUserId();
-  const remember = useLastChannel((s) => s.remember);
-  const [name, setName] = useState("");
-  useReportDirty(onDirty, name !== "");
-  const { errors, clearField, setFields, fromError } = useFormErrors();
-  const mutation = useCreateServer();
-
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const code = validateName(name);
-    if (code) {
-      setFields({ name: fieldMessage("name", code) });
-      return;
-    }
-    mutation.mutate(name, {
-      onSuccess: (detail) => {
-        if (!userId || currentUserId() !== userId) return;
-        const first = detail.channels.find((c) => c.kind === "text");
-        if (first) remember(userId, detail.id, first.id);
-        onClose();
-        void navigate({ to: "/s/$serverId", params: { serverId: detail.id } });
-        promptInvite({ userId, id: detail.id, name: detail.name });
-      },
-      // It may have been created: close, say so, and let the list show it.
-      onError: (error) => {
-        if (!isMalformedAnswer(error)) return fromError(error);
-        onClose();
-        notifyError(error);
-      },
-    });
-  };
-
-  return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
-      <Field
-        id="server-name"
-        label={t("form.nameLabel")}
-        type="text"
-        autoFocus
-        maxLength={100}
-        value={name}
-        onChange={(event) => {
-          setName(event.target.value);
-          clearField("name");
-        }}
-        error={errors.fields.name}
-        hint={t("create.hint")}
-      />
-      <FormError message={errors.form} reference={errors.reference} />
-      <div className="flex justify-end gap-2">
-        <GhostButton onClick={onBack ?? onClose}>
-          {onBack ? tc("back") : tc("cancel")}
-        </GhostButton>
-        <SubmitButton
-          pending={mutation.isPending}
-          pendingLabel={t("form.creating")}
-        >
-          {t("form.create")}
-        </SubmitButton>
-      </div>
-    </form>
-  );
 }
 
 /**

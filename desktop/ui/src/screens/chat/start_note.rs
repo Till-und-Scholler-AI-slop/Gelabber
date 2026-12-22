@@ -124,7 +124,7 @@ mod tests {
         detail
             .channels
             .iter()
-            .find(|c| c.name == name)
+            .find(|c| c.name() == name)
             .unwrap()
             .clone()
     }

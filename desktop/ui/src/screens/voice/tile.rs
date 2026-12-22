@@ -371,7 +371,7 @@ fn move_destinations(
         channels
             .iter()
             .filter(|id| **id != room.channel)
-            .filter_map(|id| Some(Destination::Channel(*id, s.channel(*id)?.name.clone())))
+            .filter_map(|id| Some(Destination::Channel(*id, s.channel(*id)?.name().to_owned())))
             .collect()
     }))
 }

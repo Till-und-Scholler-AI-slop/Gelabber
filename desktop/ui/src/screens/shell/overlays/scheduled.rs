@@ -7,6 +7,7 @@ use gelabber_client::{
     ApiError, Attachment, ChannelKind, OpState, Permission, Scheduled, ScheduledChange,
     ScheduledFailure, ScheduledTarget, State, Timestamp,
 };
+use gelabber_i18n::servers::starter_name;
 use gelabber_i18n::{auth, blocks, chat as texts, common as words};
 use uuid::Uuid;
 
@@ -146,6 +147,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
             server_id,
             server_name,
             channel_name,
+            channel_starter_key,
         } => {
             let detail = server_id.and_then(|id| s.detail(id));
             let channel =
@@ -159,7 +161,10 @@ fn place(s: &State, m: &Scheduled) -> Place {
                 }
             });
             Place {
-                name: format!("#{channel_name} · {server_name}"),
+                name: format!(
+                    "#{} · {server_name}",
+                    starter_name(channel_name, channel_starter_key.as_deref())
+                ),
                 path,
                 names: Names {
                     members: detail.map(mentions::server_members).unwrap_or_default(),

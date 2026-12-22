@@ -800,7 +800,7 @@ impl Platform {
         let channel = call.with_state(crate::screens::voice::session::joined);
         let name = channel.and_then(|(_, channel)| {
             app.client()
-                .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
         });
         tray.set_call(call.with_state(|s| call_control::InCall::of(s, name)));
     }
@@ -891,7 +891,7 @@ impl Platform {
                 user,
                 |server, channel| {
                     client
-                        .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+                        .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
                         .or_else(|| {
                             stored
                                 .filter(|i| (i.server_id, i.channel_id) == (server, channel))

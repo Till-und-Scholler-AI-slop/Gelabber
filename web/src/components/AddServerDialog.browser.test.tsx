@@ -1,0 +1,182 @@
+// "Server erstellen" from the rail's "+" (GEL-115): what was entered stays
+// over "Zurück", and the picture goes up once the server exists.
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import { ApiError } from "../api/client.ts";
+import { scopeGeneration } from "../auth/scope.ts";
+import { useSession } from "../auth/session.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Server, ServerDetail } from "../servers/types.ts";
+
+const fixture = vi.hoisted(() => ({
+  createServer: vi.fn(),
+  uploadServerIcon: vi.fn(),
+  navigate: vi.fn(),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => fixture.navigate,
+}));
+vi.mock("../servers/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/api.ts")>()),
+  createServer: fixture.createServer,
+  uploadServerIcon: fixture.uploadServerIcon,
+}));
+
+import { AddServerDialog } from "./ServerDialogs.tsx";
+import { useConfirm } from "./confirm.ts";
+import { clearToasts, useToasts } from "./toasts.ts";
+
+const CREATED: ServerDetail = {
+  default_notify_level: "all",
+  afk_channel_id: null,
+  system_channel_id: null,
+  afk_timeout_s: 900,
+  id: "s1",
+  name: "Werkstatt",
+  owner_id: "u1",
+  icon_url: null,
+  created_at: "2026-12-01T00:00:00Z",
+  role: "owner",
+  permissions: [],
+  member_permissions: [],
+  blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
+  categories: [],
+  channels: [],
+  members: [],
+  roles: [],
+  emoji: [],
+};
+
+let client: QueryClient;
+const onClose = vi.fn();
+beforeEach(() => {
+  for (const call of [...Object.values(fixture), onClose]) call.mockReset();
+  clearToasts();
+  client = new QueryClient();
+  useSession.setState({
+    status: "authenticated",
+    user: { id: "u1", name: "Mira", email: "mira@example.test" } as never,
+  });
+  fixture.createServer.mockResolvedValue(CREATED);
+});
+
+const crop = page.getByRole("dialog", { name: "Bild zuschneiden" });
+
+/** The dialog at its empty create form. */
+async function show() {
+  await render(
+    <QueryClientProvider client={client}>
+      <AddServerDialog open onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  const choice = page.getByRole("button", { name: /^Server erstellen/ });
+  await choice.click();
+  return choice;
+}
+
+/** The form with a name, the crop dialog over it. */
+async function pick() {
+  const choice = await show();
+  await page.getByLabelText("Name").fill("Werkstatt");
+  const canvas = new OffscreenCanvas(600, 400);
+  canvas.getContext("2d")!.fillRect(0, 0, 600, 400);
+  await userEvent.upload(
+    page.getByLabelText("Serverbild auswählen"),
+    new File([await canvas.convertToBlob()], "bild.png", { type: "image/png" }),
+  );
+  await expect.element(crop).toBeVisible();
+  return choice;
+}
+
+/** The form with a name and a cropped picture. */
+async function enter() {
+  const choice = await pick();
+  await crop.getByRole("button", { name: "Anwenden" }).click();
+  // "Entfernen" is there as long as a picture is.
+  const picture = page.getByRole("button", { name: "Entfernen" });
+  await expect.element(picture).toBeVisible();
+  return { choice, picture };
+}
+
+it("closes only the crop dialog on Escape", async () => {
+  await pick();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(crop).not.toBeInTheDocument();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("Werkstatt");
+  expect(useConfirm.getState().pending).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it.each(["", "Werkstatt"])(
+  "stays open when the file chooser is dismissed, with the name %o",
+  async (name) => {
+    await show();
+    await page.getByLabelText("Name").fill(name);
+    // What a browser sends then; tests cannot dismiss the real chooser.
+    page
+      .getByLabelText("Serverbild auswählen")
+      .element()
+      .dispatchEvent(new Event("cancel", { bubbles: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useConfirm.getState().pending).toBeNull();
+    await expect.element(page.getByLabelText("Name")).toHaveValue(name);
+  },
+);
+
+const create = () =>
+  page.getByRole("button", { name: "Erstellen", exact: true }).click();
+const icon = () =>
+  client.getQueryData<Server[]>(serverKeys.list("u1", scopeGeneration()))?.[0]
+    ?.icon_url;
+
+it("keeps the name and the picture over Zurück", async () => {
+  const { choice, picture } = await enter();
+  await page.getByRole("button", { name: "Zurück" }).click();
+  await choice.click();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("Werkstatt");
+  await expect.element(picture).toBeVisible();
+});
+
+it("uploads the picture to the server it created", async () => {
+  fixture.uploadServerIcon.mockResolvedValue({
+    ...CREATED,
+    icon_url: "/api/server-icons/neu",
+  });
+  await enter();
+  expect(fixture.uploadServerIcon).not.toHaveBeenCalled();
+  await create();
+
+  await expect.poll(icon).toBe("/api/server-icons/neu");
+  expect(fixture.createServer).toHaveBeenCalledExactlyOnceWith("Werkstatt");
+  const [id, image] = fixture.uploadServerIcon.mock.lastCall!;
+  expect(id).toBe("s1");
+  const { width, height } = await createImageBitmap(image as Blob);
+  expect([width, height]).toEqual([256, 256]);
+  expect(useToasts.getState().toasts).toEqual([]);
+});
+
+it("opens the server when its picture fails, and says so once", async () => {
+  fixture.uploadServerIcon.mockRejectedValue(
+    new ApiError("network", 0, "offline"),
+  );
+  await enter();
+  await create();
+
+  await expect
+    .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
+    .toEqual([
+      "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen. Keine Verbindung zum Server.",
+    ]);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith({
+    to: "/s/$serverId",
+    params: { serverId: "s1" },
+  });
+});

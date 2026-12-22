@@ -359,7 +359,7 @@ impl ForwardLine {
             match origin.server_id {
                 Some(_) => {
                     place.push('#');
-                    place.push_str(origin.channel_name.as_deref().unwrap_or_default());
+                    place.push_str(origin.channel_name());
                 }
                 None => place.push_str(texts::forward_dm()),
             }

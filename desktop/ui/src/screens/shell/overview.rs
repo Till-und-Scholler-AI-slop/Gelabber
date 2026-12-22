@@ -21,6 +21,7 @@ use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
+use super::first_steps::FirstSteps;
 use super::state::{self, Missed, SharedFiles};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -257,7 +258,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             // "Verpasst" box (GEL-75).
             let all_read = read_loaded && cards.is_empty();
             let top = notices(ui, app, &theme, (left, top, left_w));
-            let mut y = greet(ui, app, &theme, &detail, (left, top, left_w), all_read);
+            let steps = FirstSteps::of(ui, app, &detail);
+            let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
+            if all_read
+                && steps.leave_the_hint()
+                && detail.members.len() == 1
+                && detail.server.may_invite()
+            {
+                y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
+            }
+            y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
                 y = calls_block(ui, app, &theme, server, (left, y + GAP, left_w), &rooms);
             }
@@ -429,13 +439,11 @@ fn kbd(ui: &Ui, painter: &egui::Painter, keys: &str, right: f32, cy: f32, theme:
 
 /// "Guten Abend, Rafi": 600 20px/1.25, -0.01em, and beside it, when
 /// nothing was missed, the green "Alles gelesen" (`.overview-all-read`).
-/// Alone in the server, "Noch keine weiteren Mitglieder." with "Einladen"
-/// below. Returns the bottom.
+/// Returns the bottom.
 fn greet(
     ui: &mut Ui,
     app: &AppCtx,
     theme: &Theme,
-    detail: &ServerDetail,
     (left, top, width): (f32, f32, f32),
     all_read: bool,
 ) -> f32 {
@@ -482,9 +490,6 @@ fn greet(
     let mark = ui.interact(tag, Id::unique("overview-all-read"), egui::Sense::hover());
     crate::widgets::announce(&mark, egui::Role::Label, label);
     bottom = bottom.max(tag.bottom());
-    if detail.members.len() == 1 && detail.server.may_invite() {
-        bottom = alone(ui, theme, detail, left, bottom + 10.0, width);
-    }
     bottom
 }
 
@@ -1058,7 +1063,7 @@ fn streams(app: &AppCtx, detail: &ServerDetail) -> Vec<Stream> {
                 .channels
                 .iter()
                 .find(|c| c.id == channel)
-                .map(|c| c.name.clone())
+                .map(|c| c.name().to_owned())
                 .unwrap_or_default();
             for p in room.occupants.iter().filter(|p| p.live) {
                 let share = room.shares.iter().find(|pic| pic.id.user == p.id);
@@ -1351,7 +1356,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                 let read = s.read.get(&ch.id)?;
                 Some(Unread {
                     channel: ch.id,
-                    name: ch.name.clone(),
+                    name: ch.name().to_owned(),
                     voice: ch.kind == ChannelKind::Voice,
                     place: order
                         .iter()
@@ -2375,7 +2380,7 @@ fn shared_column(
         .channels
         .iter()
         .filter(|ch| has_chat(ch.kind))
-        .map(|ch| (ch.id, channel_tag(&ch.name, ch.kind == ChannelKind::Voice)))
+        .map(|ch| (ch.id, channel_tag(ch.name(), ch.kind == ChannelKind::Voice)))
         .collect();
     let several = tags_channels(files);
     let channel_name = |id: Uuid| {

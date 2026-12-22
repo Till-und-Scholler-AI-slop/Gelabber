@@ -595,7 +595,7 @@ fn listed(detail: &gelabber_client::ServerDetail) -> Vec<Listed<'_>> {
     let home = detail
         .categories
         .iter()
-        .find(|c| headings.contains(&c.name.trim().to_lowercase()))
+        .find(|c| headings.contains(&c.name().trim().to_lowercase()))
         .filter(|_| !voice.is_empty())
         .map(|c| c.id);
     let mut out: Vec<Listed<'_>> = loose(ChannelKind::Text).map(Listed::Channel).collect();
@@ -678,7 +678,7 @@ fn category_row(
     } else {
         slot.width() - 11.0
     };
-    caps(ui, slot, &category.name, max);
+    caps(ui, slot, category.name(), max);
     if !can_manage {
         return;
     }
@@ -699,8 +699,8 @@ fn category_row(
     }
     let top = slot.top() + 3.0;
     let x0 = slot.right() - 3.0 - 52.0;
-    let add = shell::category_create_channel_label(&category.name);
-    let more = shell::category_actions_label(&category.name);
+    let add = shell::category_create_channel_label(category.name());
+    let more = shell::category_actions_label(category.name());
     let actions = [(Icon::Plus, add.as_str()), (Icon::More, more.as_str())];
     // The row's only way in from the keyboard: these stay focusable (only
     // faded) while out of sight. Renaming and deleting are in the menu.
@@ -902,7 +902,11 @@ fn channel_row(
     };
     let unread = badge.count > 0 || badge.dot;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Link, true, common::with_unread(&ch.name, badge))
+        egui::WidgetInfo::labeled(
+            egui::Role::Link,
+            true,
+            common::with_unread(ch.name(), badge),
+        )
     });
     if unread {
         common::edge_bar(&painter, theme, row.left() - 8.0, row.center().y);
@@ -1045,11 +1049,11 @@ fn channel_row(
         mark.on_hover_text(shell::channel_draft());
         name_right = pencil.left() - 10.0;
     }
-    let name = line(ui, &ch.name, style, name_color, name_right - name_left);
+    let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
     common::focus_visible(ui, &response, row, theme.radius.md);
     let title: Vec<String> = [
-        in_voice.then(|| shell::channel_connected(&ch.name)),
+        in_voice.then(|| shell::channel_connected(ch.name())),
         full.then(|| shell::channel_full().to_owned()),
         // Counts while it is read (GEL-162).
         (voice && hovered)
@@ -1066,9 +1070,9 @@ fn channel_row(
 
     if let Some(actions) = actions {
         let label = if voice {
-            ch.name.clone()
+            ch.name().to_owned()
         } else {
-            format!("#{}", ch.name)
+            format!("#{}", ch.name())
         };
         painter.rect(
             actions,
@@ -1852,9 +1856,9 @@ mod tests {
             .into_iter()
             .map(|item| match item {
                 Listed::Section => format!("section:{}", servers::voice_heading()),
-                Listed::Category(c) => format!("category:{}", c.name),
+                Listed::Category(c) => format!("category:{}", c.name()),
                 Listed::Empty => "empty".to_owned(),
-                Listed::Channel(c) => c.name.clone(),
+                Listed::Channel(c) => c.name().to_owned(),
             })
             .collect()
     }
