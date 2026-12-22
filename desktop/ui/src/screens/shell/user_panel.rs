@@ -362,6 +362,9 @@ enum MenuItem {
     Scheduled,
     /// While the instance takes feedback: the "Feedback geben" dialog.
     Feedback,
+    Shortcuts,
+    /// Where the instance publishes help pages: them, in the system browser.
+    Help,
     /// Operators only: the operator area, in the system browser.
     Operator,
     /// An update the Windows setup installs: as the notice's button.
@@ -380,13 +383,14 @@ enum MenuItem {
 impl MenuItem {
     /// The entries that leave the app for the browser (GEL-270).
     fn opens_browser(self) -> bool {
-        matches!(self, Self::Operator | Self::DownloadUpdate)
+        matches!(self, Self::Help | Self::Operator | Self::DownloadUpdate)
     }
 }
 
 /// The account menu's entries, in the web's order (`AccountMenu`):
 /// "Profil bearbeiten", "Geplante Nachrichten" where the server has them
 /// (GEL-96), "Feedback geben" while the instance takes feedback,
+/// "Tastenkürzel", "Hilfe" where the instance has help pages (GEL-206),
 /// "Betrieb" for operators (`Some` with what is open there), the app's own
 /// update that waits, under "Konto wechseln" the `others` signed in on this
 /// instance and "Konto hinzufügen", "Instanz wechseln …", and after a line
@@ -396,6 +400,7 @@ fn menu_items(
     scheduled: bool,
     operator: Option<i64>,
     feedback: bool,
+    help: bool,
     update: Option<&Notice>,
     others: &[Account],
 ) -> Vec<(MenuItem, String)> {
@@ -409,6 +414,10 @@ fn menu_items(
     }
     if feedback {
         items.push((MenuItem::Feedback, shell::user_panel_feedback().to_owned()));
+    }
+    items.push((MenuItem::Shortcuts, shell::shortcuts_title().to_owned()));
+    if help {
+        items.push((MenuItem::Help, shell::user_panel_help().to_owned()));
     }
     if let Some(open) = operator {
         let label = if open > 0 {
@@ -969,6 +978,14 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
 }
 
 /// What a chosen entry does.
+/// The instance's help pages in the interface language, if its
+/// `/public-pages.json` names any: a server before v0.31 has none, and a
+/// web container that could not write them publishes none.
+fn help_path<'a>(app: &'a AppCtx<'_>) -> Option<&'a str> {
+    let help = app.public_pages.as_ref()?.help.as_ref()?;
+    help.path(gelabber_i18n::get())
+}
+
 fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
     match item {
         // As the notice's button, which comes back to show how far it is.
@@ -984,6 +1001,15 @@ fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
             // The avatar takes the focus back, as after the feedback.
             crate::widgets::opener::opened_from(ui.ctx(), profile_id());
             super::overlays::open_scheduled(ui.ctx());
+        }
+        MenuItem::Shortcuts => {
+            crate::widgets::opener::opened_from(ui.ctx(), profile_id());
+            super::overlays::open_shortcuts(ui.ctx());
+        }
+        MenuItem::Help => {
+            if let Some(path) = help_path(app) {
+                super::operator::open_in_browser(ui.ctx(), app, path);
+            }
         }
         MenuItem::Operator => {
             super::operator::open_in_browser(ui.ctx(), app, &super::operator::web_path(None))
@@ -1149,6 +1175,7 @@ fn account_popover(
         app.client.with_state(|s| s.scheduled.is_some()),
         app.session.operator().then_some(entries.open),
         entries.feedback,
+        help_path(app).is_some(),
         entries.update.as_ref(),
         &entries.others,
     );
@@ -1760,6 +1787,7 @@ mod tests {
             entries(&harness),
             [
                 "Profil bearbeiten",
+                "Tastenkürzel",
                 "Jonas, @jonas",
                 "Konto hinzufügen",
                 "Instanz wechseln …",
@@ -1928,37 +1956,55 @@ mod tests {
     }
 
     /// The entries in the web's order (`AccountMenu`): "Profil bearbeiten",
-    /// "Feedback geben" while the instance takes feedback, "Betrieb" for
-    /// operators, the other accounts and "Konto hinzufügen" (GEL-281), the
-    /// app's own "Instanz wechseln …", then "Abmelden", with other accounts
-    /// "Von allen Konten abmelden". No "Einstellungen": the gear is beside
-    /// the avatar.
+    /// "Feedback geben" while the instance takes feedback, "Tastenkürzel"
+    /// and "Hilfe" (GEL-206), "Betrieb" for operators, the other accounts
+    /// and "Konto hinzufügen" (GEL-281), the app's own "Instanz wechseln …",
+    /// then "Abmelden", with other accounts "Von allen Konten abmelden". No
+    /// "Einstellungen": the gear is beside the avatar.
     #[test]
     fn the_menu_keeps_the_web_order() {
         use super::MenuItem::*;
         let order = |operator: bool, feedback, others: &[super::Account]| {
-            super::menu_items(false, operator.then_some(0), feedback, None, others)
+            super::menu_items(false, operator.then_some(0), feedback, true, None, others)
                 .into_iter()
                 .map(|(item, _)| item)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
             order(false, false, &[]),
-            [Profile, AddAccount, SwitchServer, SignOut]
+            [Profile, Shortcuts, Help, AddAccount, SwitchServer, SignOut]
         );
         assert_eq!(
             order(false, true, &[]),
-            [Profile, Feedback, AddAccount, SwitchServer, SignOut]
+            [
+                Profile,
+                Feedback,
+                Shortcuts,
+                Help,
+                AddAccount,
+                SwitchServer,
+                SignOut
+            ]
         );
         assert_eq!(
             order(true, false, &[]),
-            [Profile, Operator, AddAccount, SwitchServer, SignOut]
+            [
+                Profile,
+                Shortcuts,
+                Help,
+                Operator,
+                AddAccount,
+                SwitchServer,
+                SignOut
+            ]
         );
         assert_eq!(
             order(true, true, &[]),
             [
                 Profile,
                 Feedback,
+                Shortcuts,
+                Help,
                 Operator,
                 AddAccount,
                 SwitchServer,
@@ -1970,6 +2016,8 @@ mod tests {
             order(false, false, std::slice::from_ref(&jonas)),
             [
                 Profile,
+                Shortcuts,
+                Help,
                 Account(jonas.id),
                 AddAccount,
                 SwitchServer,
@@ -1979,13 +2027,70 @@ mod tests {
         );
     }
 
+    /// GEL-206: "Tastenkürzel" opens the sheet Strg+/ opens, and closing it
+    /// gives the focus back to the avatar.
+    #[test]
+    fn the_shortcuts_open_from_the_menu() {
+        let _config = TempConfig::new("menu-shortcuts");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, "/");
+        open_menu(&mut harness);
+        click_role(&mut harness, Role::MenuItem, "Tastenkürzel");
+        wait_for_label(&mut harness, "In Menüs und Listen");
+        harness.run_steps(3);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the sheet to close", |h| {
+            h.query_by_label("In Menüs und Listen").is_none()
+        });
+        harness.run_steps(3);
+        let focused = harness.ctx.memory(|m| m.focused());
+        assert_eq!(focused, Some(super::profile_id()));
+    }
+
+    /// GEL-206: "Hilfe" opens the instance's help pages in the system
+    /// browser, in the interface language; a server without them (before
+    /// v0.31) has no such entry.
+    #[test]
+    fn help_opens_the_browser_where_there_are_pages() {
+        use crate::platform::open_testing::Recording;
+
+        let _config = TempConfig::new("menu-help");
+        for help in [false, true] {
+            let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+                ("GET", "/public-pages.json") => {
+                    let mut pages = serde_json::json!({"version": 1, "landing": false});
+                    if help {
+                        pages["help"] = serde_json::json!({"de": "/de/hilfe", "en": "/en/help"});
+                    }
+                    Some(Reply::json(pages))
+                }
+                _ => crate::app::testkit::workspace(method, path),
+            });
+            let opened = Recording::start();
+            let mut harness = launcher(&api, "/");
+            let client = harness.state_mut().app().unwrap().client().clone();
+            wait_for(&mut harness, "the public pages", |_| {
+                client.with_state(|s| s.public_pages.is_some())
+            });
+            open_menu(&mut harness);
+            wait_for_label(&mut harness, "Tastenkürzel");
+            if !help {
+                assert!(!entries(&harness).contains(&"Hilfe".to_owned()));
+                continue;
+            }
+            click_role(&mut harness, Role::MenuItem, "Hilfe");
+            wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
+            assert!(opened.opened()[0].ends_with("/de/hilfe"));
+        }
+    }
+
     /// "Betrieb" says how many reports and feedback entries are open
     /// (GEL-172), and nothing while none are.
     #[test]
     fn betrieb_counts_what_is_open() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let label = |open| {
-            super::menu_items(false, Some(open), false, None, &[])
+            super::menu_items(false, Some(open), false, false, None, &[])
                 .into_iter()
                 .find(|(item, _)| *item == super::MenuItem::Operator)
                 .map(|(_, label)| label)
@@ -2028,6 +2133,7 @@ mod tests {
             entries(&harness),
             [
                 "Profil bearbeiten",
+                "Tastenkürzel",
                 "Betrieb (3 offen)",
                 "Konto hinzufügen",
                 "Instanz wechseln …",
@@ -2098,6 +2204,7 @@ mod tests {
             [
                 "Profil bearbeiten",
                 "Feedback geben",
+                "Tastenkürzel",
                 "Betrieb",
                 "Konto hinzufügen",
                 "Instanz wechseln …",
@@ -2166,7 +2273,7 @@ mod tests {
             ),
             (egui::Key::ArrowDown, invisible),
             (egui::Key::ArrowDown, super::item_id(Profile)),
-            (egui::Key::ArrowDown, super::item_id(AddAccount)),
+            (egui::Key::ArrowDown, super::item_id(Shortcuts)),
         ] {
             harness.key_press(key);
             harness.run_steps(3);
@@ -2398,6 +2505,7 @@ mod tests {
             entries(&harness),
             [
                 "Profil bearbeiten",
+                "Tastenkürzel",
                 "Betrieb",
                 "Konto hinzufügen",
                 "Instanz wechseln …",
@@ -2461,6 +2569,7 @@ mod tests {
             entries(&harness),
             [
                 "Profil bearbeiten",
+                "Tastenkürzel",
                 "Update installieren (0.99.0)",
                 "Konto hinzufügen",
                 "Instanz wechseln …",
@@ -2503,6 +2612,7 @@ mod tests {
                 entries(&harness),
                 [
                     "Profil bearbeiten",
+                    "Tastenkürzel",
                     "Konto hinzufügen",
                     "Instanz wechseln …",
                     "Abmelden"

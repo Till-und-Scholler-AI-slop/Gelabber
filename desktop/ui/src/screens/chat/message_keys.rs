@@ -21,7 +21,7 @@ pub enum MessageKey {
 }
 
 /// With Strg, Alt or ⌘ the keys are the app's.
-fn message_key(key: Key, modifiers: Modifiers) -> Option<MessageKey> {
+pub fn message_key(key: Key, modifiers: Modifiers) -> Option<MessageKey> {
     if modifiers.alt || modifiers.ctrl || modifiers.command || modifiers.mac_cmd {
         return None;
     }

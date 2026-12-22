@@ -101,14 +101,17 @@ function publish(values = {}, texts = {}) {
     existsSync(join(out, file)) ? readFileSync(join(out, file), "utf8") : null;
   const files = (dir) =>
     existsSync(join(out, dir)) ? readdirSync(join(out, dir)).sort() : [];
+  const { help, ...json } = JSON.parse(read("public-pages.json"));
   return {
     log,
     read,
+    /** What depends on the operator; the help pages never do. */
     files: [
       ...files("de").map((f) => `de/${f}`),
       ...files("en").map((f) => `en/${f}`),
-    ],
-    json: JSON.parse(read("public-pages.json")),
+    ].filter((file) => !/^(de\/hilfe|en\/help)/.test(file)),
+    json,
+    help,
     map: existsSync(map) ? readFileSync(map, "utf8") : null,
   };
 }
@@ -143,6 +146,45 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
     expect(result.log).toMatch(/the privacy page is not published/);
     expect(result.log).toMatch(/the terms page is not published/);
     expect(result.log).toContain('(deploy/README.md, "Public pages")');
+  });
+
+  describe("the help pages (GEL-206)", () => {
+    const HELP_FILES = [
+      "de/hilfe.html",
+      "de/hilfe/mikrofon.html",
+      "de/hilfe/live.html",
+      "de/hilfe/einladungen.html",
+      "en/help.html",
+      "en/help/microphone.html",
+      "en/help/go-live.html",
+      "en/help/invites.html",
+    ];
+
+    it("are published without any value of the operator", () => {
+      const result = publish();
+      for (const file of HELP_FILES) {
+        const html = result.read(file);
+        expect(html, file).toContain("<h1>");
+        expectFilled(html);
+      }
+      // The desktop app reads the address there.
+      expect(result.help).toEqual({ de: "/de/hilfe", en: "/en/help" });
+    });
+
+    it("are left out together, and unnamed, when one cannot be written", () => {
+      const broken = brokenTemplates();
+      rmSync(join(broken, "en", "help", "invites.html"));
+      const result = publish({
+        GELABBER_LANDING: "true",
+        APP_PUBLIC_URL: "https://gelabber.example.org",
+        GELABBER_PUBLIC_TEMPLATES: broken,
+      });
+      for (const file of HELP_FILES) expect(result.read(file), file).toBeNull();
+      expect(result.help).toBeUndefined();
+      expect(result.read("sitemap.xml")).not.toMatch(/hilfe|help/);
+      expect(result.log).toMatch(/cannot write the help pages/);
+      expect(result.json.landing).toBe(true);
+    });
   });
 
   it("turns the landing page on with GELABBER_LANDING=TRUE", () => {
@@ -451,6 +493,14 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
       "https://gelabber.example.org/en/privacy",
       "https://gelabber.example.org/de/nutzungsbedingungen",
       "https://gelabber.example.org/en/terms",
+      "https://gelabber.example.org/de/hilfe",
+      "https://gelabber.example.org/de/hilfe/mikrofon",
+      "https://gelabber.example.org/de/hilfe/live",
+      "https://gelabber.example.org/de/hilfe/einladungen",
+      "https://gelabber.example.org/en/help",
+      "https://gelabber.example.org/en/help/microphone",
+      "https://gelabber.example.org/en/help/go-live",
+      "https://gelabber.example.org/en/help/invites",
     ]);
   });
 

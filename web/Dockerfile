@@ -38,6 +38,8 @@ RUN nginx -t \
 RUN /docker-entrypoint.d/50-gelabber-public-pages.sh \
  && nginx -t \
  && test -f /usr/share/nginx/public-pages/public-pages.json \
+ && test -f /usr/share/nginx/public-pages/de/hilfe.html \
+ && test -f /usr/share/nginx/public-pages/en/help/go-live.html \
  && test ! -e /etc/nginx/gelabber/public/landing.map \
  && GELABBER_LANDING=true \
     GELABBER_OPERATOR_NAME="Example Operator" \

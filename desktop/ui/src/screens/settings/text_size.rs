@@ -9,7 +9,7 @@ use gelabber_i18n::settings as texts;
 use super::prefs::{self, UiScale};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+pub enum Step {
     Larger,
     Smaller,
     Normal,
@@ -18,7 +18,7 @@ enum Step {
 /// The step of one key press: Strg (⌘ on a Mac) with + or =, − or 0, on
 /// the number pad too. Umschalt makes no difference; with Alt (AltGr) the
 /// key types a character.
-fn step_of(event: &Event) -> Option<Step> {
+pub fn step_of(event: &Event) -> Option<Step> {
     let Event::Key {
         key,
         physical_key,

@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::layout;
+use crate::screens::shell::overlays::shortcut_sheet::{self, Row};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -541,12 +542,11 @@ pub fn show(
         pos2(input_right, field.bottom() - 1.0),
     );
     // `consume_key` ignores an extra Umschalt, so the Umschalt chord goes first.
-    let command = egui::Modifiers::COMMAND;
     out.search_wide = ui.input_mut(|i| {
-        if i.consume_key(command | egui::Modifiers::SHIFT, egui::Key::F) {
+        if shortcut_sheet::take(i, Row::SearchWide) {
             Some(true)
         } else {
-            i.consume_key(command, egui::Key::F).then_some(false)
+            shortcut_sheet::take(i, Row::Search).then_some(false)
         }
     });
     if out.search_wide.is_some() {
