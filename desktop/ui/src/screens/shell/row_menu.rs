@@ -668,7 +668,6 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         // person's (GEL-313).
         Owner::Dm(id, _) | Owner::RailDm(id, _) => {
             if matches!(owner, Owner::Dm(..))
-                && app.client.arranges_dms()
                 && let Some(dm) = app
                     .client
                     .with_state(|s| s.dms.iter().find(|d| d.id() == *id).cloned())

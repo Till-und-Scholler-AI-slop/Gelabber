@@ -1,13 +1,9 @@
 //! Nicknames only the account sees (GEL-313): one per friend, kept when
 //! the friendship ends until removed. A change on any of the account's
 //! devices arrives as the account frame `nn`, which reads the list again.
-//! A v0.27 server has no `/api/me/nicknames` (404): then nobody has one and
-//! the interface offers none (remove in v0.29).
 //!
 //! Also how someone is shown inside a server ([`State::shown`]): by the
 //! nickname (GEL-91) and the picture (GEL-94) they have there.
-
-use std::collections::HashMap;
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -42,7 +38,7 @@ pub fn nickname_input(raw: &str) -> Option<&str> {
 impl State {
     /// The account's nickname for `user`.
     pub fn nickname(&self, user: Uuid) -> Option<&str> {
-        self.nicknames.as_ref()?.get(&user).map(String::as_str)
+        self.nicknames.get(&user).map(String::as_str)
     }
 
     /// The name the interface shows for `user`, whose account name (or
@@ -50,12 +46,6 @@ impl State {
     /// what the account itself reads, never for what goes out to others.
     pub fn display_name<'a>(&'a self, user: Uuid, name: &'a str) -> &'a str {
         self.nickname(user).unwrap_or(name)
-    }
-
-    /// The server keeps nicknames (a v0.27 server does not; remove in
-    /// v0.29).
-    pub fn nicknames_supported(&self) -> bool {
-        self.nicknames.is_some()
     }
 
     /// `user` as shown in `server`, or outside servers with `None`; `name`
@@ -160,13 +150,9 @@ pub struct Shown<'a> {
 }
 
 impl Http {
-    /// `None` from a server without nicknames (404, v0.27; remove in v0.29).
-    pub async fn nicknames(&self) -> Result<Option<Vec<Nickname>>, ApiError> {
-        match self.get("/me/nicknames").await {
-            Ok(Lenient(list)) => Ok(Some(list)),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+    pub async fn nicknames(&self) -> Result<Vec<Nickname>, ApiError> {
+        let Lenient(list) = self.get("/me/nicknames").await?;
+        Ok(list)
     }
 
     /// Upserts; only for a friend.
@@ -192,11 +178,7 @@ impl Client {
             "nicknames",
             async move { http.nicknames().await },
             |s, list| {
-                s.nicknames = list.map(|list| {
-                    list.into_iter()
-                        .map(|n| (n.user_id, n.nickname))
-                        .collect::<HashMap<_, _>>()
-                });
+                s.nicknames = list.into_iter().map(|n| (n.user_id, n.nickname)).collect();
             },
         );
     }
@@ -242,6 +224,8 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
 
     #[test]
@@ -261,8 +245,7 @@ mod tests {
         let lena = Uuid::from_u128(1);
         let mut s = State::default();
         assert_eq!(s.display_name(lena, "Lena"), "Lena");
-        assert!(!s.nicknames_supported());
-        s.nicknames = Some(HashMap::from([(lena, "Lenchen".to_owned())]));
+        s.nicknames = HashMap::from([(lena, "Lenchen".to_owned())]);
         assert_eq!(s.display_name(lena, "Lena"), "Lenchen");
         assert_eq!(s.display_name(Uuid::from_u128(2), "Tom"), "Tom");
     }

@@ -60,9 +60,6 @@ pub struct Context {
     /// They have a nickname in the server (GEL-91): "Spitznamen
     /// zurücksetzen". None on a v0.28 server, which keeps none.
     pub server_nickname: bool,
-    /// The server keeps nicknames (a v0.27 server does not; remove in
-    /// v0.29).
-    pub nicknames: bool,
 }
 
 /// What an entry does.
@@ -165,13 +162,11 @@ pub fn person_menu_entries(cx: &Context) -> Vec<Entry> {
             Relation::Friend => Act::Unfriend,
         }));
     }
-    if cx.nicknames {
-        if cx.relation == Some(Relation::Friend) && !cx.blocked {
-            out.push(Entry::Act(Act::SetNickname));
-        }
-        if cx.nickname {
-            out.push(Entry::Act(Act::RemoveNickname));
-        }
+    if cx.relation == Some(Relation::Friend) && !cx.blocked {
+        out.push(Entry::Act(Act::SetNickname));
+    }
+    if cx.nickname {
+        out.push(Entry::Act(Act::RemoveNickname));
     }
     out.push(Entry::Act(if cx.blocked {
         Act::Unblock
@@ -270,7 +265,6 @@ pub fn context(ctx: &Egui, app: &AppCtx, person: &Person) -> Context {
             moderate,
             timed_out,
             server_nickname,
-            nicknames: s.nicknames_supported(),
         }
     })
 }
@@ -362,7 +356,6 @@ mod tests {
             moderate: false,
             timed_out: false,
             server_nickname: false,
-            nicknames: true,
         }
     }
 
@@ -442,20 +435,6 @@ mod tests {
         assert_eq!(
             acts(&ended),
             [Profile, Message, AddFriend, RemoveNickname, Block, Report].map(Some)
-        );
-    }
-
-    #[test]
-    fn a_v0_27_server_offers_no_nicknames() {
-        let old = Context {
-            relation: Some(Relation::Friend),
-            nickname: true,
-            nicknames: false,
-            ..cx(Surface::Dm)
-        };
-        assert_eq!(
-            acts(&old),
-            [Profile, Message, Unfriend, Block, Report].map(Some)
         );
     }
 

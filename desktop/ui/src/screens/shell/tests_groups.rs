@@ -9,8 +9,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, LENA, Reply, click, click_role, launcher, lena, wait_for, wait_for_label,
-    wait_for_path, wait_until_idle, workspace,
+    FakeApi, LENA, Reply, click, click_role, launcher, wait_for, wait_for_label, wait_for_path,
+    wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -53,13 +53,6 @@ fn friends() -> Value {
     json!({"friends": friends, "incoming": [], "outgoing": []})
 }
 
-/// The session of a server of `version`.
-fn session(version: &str) -> Reply {
-    Reply::json(json!({
-        "user": lena(), "csrf_token": "csrf", "operator": false, "server_version": version
-    }))
-}
-
 /// GEL-311: an unnamed group's row names three other members and counts
 /// the rest, and says how many members it has.
 #[test]
@@ -75,12 +68,11 @@ fn a_group_row_names_its_members_and_counts_them() {
     assert!(h.query_by_label("5 Mitglieder").is_some());
 }
 
-/// The stand-in API of a server of `version`, Lena with four friends:
-/// creating a group answers [`group`] of two and keeps the request's body.
-fn new_message_api(version: &'static str, created: &Arc<Mutex<Option<Value>>>) -> FakeApi {
+/// The stand-in API for Lena with four friends: creating a group answers
+/// [`group`] of two and keeps the request's body.
+fn new_message_api(created: &Arc<Mutex<Option<Value>>>) -> FakeApi {
     let created = created.clone();
     FakeApi::start(true, move |method, path, body| match (method, path) {
-        ("GET", "/auth/session") => Some(session(version)),
         ("GET", "/friends") => Some(Reply::json(friends())),
         ("POST", "/dms/groups") => {
             *created.lock() = serde_json::from_str(body).ok();
@@ -111,7 +103,7 @@ fn new_message_creates_a_group_of_the_friends_checked() {
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
     let _config = TempConfig::new("group-create");
     let created = Arc::new(Mutex::new(None));
-    let api = new_message_api("0.28.0", &created);
+    let api = new_message_api(&created);
     let mut h = launcher(&api, "/d");
     open_new_message(&mut h);
     click(&mut h, "Anna");
@@ -131,24 +123,6 @@ fn new_message_creates_a_group_of_the_friends_checked() {
         body,
         json!({"user_ids": [PEOPLE[0].0, PEOPLE[1].0], "name": "Wanderfreunde"})
     );
-}
-
-/// A v0.27 server knows no groups (remove in v0.29): a click on a person
-/// opens their DM at once, and nothing is checked.
-#[test]
-fn against_a_v0_27_server_new_message_picks_one_person() {
-    let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-    let _config = TempConfig::new("group-v027");
-    let created = Arc::new(Mutex::new(None));
-    let api = new_message_api("0.27.1", &created);
-    let mut h = launcher(&api, "/d");
-    open_new_message(&mut h);
-    assert!(h.query_by_label("Nachricht schreiben").is_none());
-    assert!(h.query_by_role(Role::CheckBox).is_none());
-    click(&mut h, "Anna");
-    wait_for_path(&mut h, &format!("/d/{DM}"));
-    wait_for(&mut h, "the DM was opened", |_| api.saw("POST /dms"));
-    assert!(created.lock().is_none());
 }
 
 /// GEL-311: the header opens the group's dialog: any member renames the
@@ -223,7 +197,6 @@ fn a_refusal_shows_once_and_not_in_the_next_dialog() {
     let _config = TempConfig::new("group-refused");
     const REFUSED: &str = "Ben kann nicht hinzugefügt werden.";
     let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-        ("GET", "/auth/session") => Some(session("0.28.0")),
         ("GET", "/friends") => Some(Reply::json(friends())),
         ("POST", "/dms/groups") => Some(Reply::status(
             403,

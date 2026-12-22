@@ -1505,9 +1505,8 @@ fn apply_offer(ui: &mut Ui, apply: &mut bool, channels: &[(Uuid, String)]) {
 }
 
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you
-/// share, picked with the keyboard or a click, then their DM. From a
-/// server that knows groups (GEL-311) a click checks a person, up to nine
-/// friends, and the footer's button writes to one or creates the group.
+/// share. The keyboard or a click checks a person, up to nine friends
+/// (GEL-311), and the footer's button writes to one or creates the group.
 fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
     let NewMessage {
         picker,
@@ -1520,7 +1519,6 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         asked,
     } = form;
     let ctx = ui.ctx().clone();
-    let groups = app.client.knows_groups();
     if *creating {
         if let Some(group) = app.client.take_created_group() {
             app.nav.navigate(&format!("/d/{group}"));
@@ -1710,8 +1708,8 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
                 presence: None,
             },
             badge: gelabber_client::Badge::default(),
-            checked: groups.then(|| pick.is_chosen(*id)),
-            disabled: groups && !pick.allows(*id, *friend),
+            checked: Some(pick.is_chosen(*id)),
+            disabled: !pick.allows(*id, *friend),
         })
         .collect();
     let nobody = missing.is_empty() && people.is_empty();
@@ -1753,17 +1751,12 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let label = if groups {
-                dms::new_message_people()
-            } else {
-                dms::new_message_person()
-            };
             picked = super::overlays::picker::show(
                 ui,
                 app.images,
                 "new-message-query",
                 picker,
-                label,
+                dms::new_message_people(),
                 dms::new_message_placeholder(),
                 &rows,
                 &empty,
@@ -1772,7 +1765,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             if nobody {
                 way = nobody_actions(ui, discover);
             }
-            if groups && !nobody {
+            if !nobody {
                 let c = Theme::of(ui.ctx()).c;
                 ui.add_space(8.0);
                 let hint = if pick.full() {
@@ -1794,7 +1787,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
                     .show(ui);
             }
         },
-        groups.then_some(&mut footer as &mut dyn FnMut(&mut Ui)),
+        Some(&mut footer),
     );
     match way {
         Some(Way::FriendCode) => {
@@ -1808,10 +1801,8 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         }
         None => {}
     }
-    match picked {
-        Some(i) if groups => pick.toggle(shown[i].0, shown[i].5),
-        Some(i) if write(app, waiting, shown[i].0) => return false,
-        _ => {}
+    if let Some(i) = picked {
+        pick.toggle(shown[i].0, shown[i].5);
     }
     if go {
         match outcome {

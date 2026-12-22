@@ -1077,29 +1077,6 @@ mod tests {
         assert_eq!(reopened(), 2);
     }
 
-    /// GEL-282: a v0.27 server can neither pin nor close a conversation;
-    /// its menu offers neither (remove in v0.29).
-    #[test]
-    fn a_v0_27_server_offers_no_pin_and_no_close() {
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let _config = TempConfig::new("dm-pin-v027");
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": "0.27.1"
-            }))),
-            ("GET", "/dms") => Some(Reply::json(json!([jonas()]))),
-            _ => workspace(method, path),
-        });
-        let mut h = launcher(&api, "/d");
-        wait_for(&mut h, "the row", |h| has_row(h, "Jonas"));
-        h.get_by_role_and_label(egui::accesskit::Role::Link, "Jonas")
-            .click_secondary();
-        wait_for_label(&mut h, "Als gelesen markieren");
-        assert!(h.query_by_label("Anheften").is_none());
-        assert!(h.query_by_label("Unterhaltung schließen").is_none());
-    }
-
     /// "Freunde" and "Anfragen" as the web draws them (friends.css
     /// `.dm-nav`, index.css `.dm-row`): 44px rows 2px apart under 8px, 4px
     /// and a border below, the conversations 8px under that border, the

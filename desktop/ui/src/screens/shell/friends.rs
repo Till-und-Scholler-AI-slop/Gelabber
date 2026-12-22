@@ -871,7 +871,7 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
 
 /// What a request's row says under the name (GEL-318): the start of its
 /// first message, and the time of that message with the servers both are
-/// on. From a v0.27 server neither (remove in v0.29).
+/// on.
 fn request_lines(app: &AppCtx, dm: &DirectMessage) -> (Option<String>, Option<String>) {
     let first = dm.first_message.as_ref();
     let text = first.and_then(|first| {

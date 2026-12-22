@@ -33,8 +33,7 @@ fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         s.saving = false;
         s.failed = result.is_err();
     }
-    // Unknown until read, and from a v0.27 server, which keeps neither:
-    // then there is nothing to set (remove in v0.29).
+    // Unknown until read.
     let Some(stored) = app.client.with_state(|st| st.privacy) else {
         return;
     };
@@ -289,33 +288,6 @@ mod tests {
             Some("Nur mit meinem Freundescode")
         );
         assert_eq!(messages(&harness), Some(Toggled::True));
-    }
-
-    /// GEL-320: the group shows only where the server keeps the settings;
-    /// a v0.27 server answers 404 and the page has only the trusted
-    /// domains (remove in v0.29).
-    #[test]
-    fn the_request_settings_show_only_where_the_server_has_them() {
-        for kept in [true, false] {
-            let _config = TempConfig::new("settings-privacy-requests-old");
-            let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-                ("GET", "/privacy") if kept => Some(Reply::json(
-                    json!({"message_requests": true, "friend_requests": "everyone"}),
-                )),
-                _ => workspace(method, path),
-            });
-            let mut harness = launcher(&api, "/settings/privacy");
-            wait_for(&mut harness, "the settings read", |h| {
-                api.saw("GET /privacy")
-                    && h.query_by_label(
-                        "Noch keine. Im Dialog vor einem Link kannst du einer Domain vertrauen.",
-                    )
-                    .is_some()
-            });
-            wait_until_idle(&mut harness);
-            assert_eq!(messages(&harness).is_some(), kept, "{kept}");
-            assert_eq!(friends(&harness).is_some(), kept, "{kept}");
-        }
     }
 
     /// A v0.28 server does not have the setting (remove in v0.30).

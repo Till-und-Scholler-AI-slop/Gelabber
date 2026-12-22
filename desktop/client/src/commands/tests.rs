@@ -1495,6 +1495,7 @@ fn rereads_after(changed: GatewayEvent) {
             "avatar_url": null, "created_at": "2026-10-01T00:00:00Z", "bio": bio,
             "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
+            "can_message": true, "can_friend": true,
         })
         .to_string();
         let head = format!(

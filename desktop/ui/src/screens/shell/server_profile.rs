@@ -493,6 +493,8 @@ mod tests {
             if (method, path) == ("GET", &*format!("/users/{LENA}")) {
                 let mut card = lena();
                 card["deactivated"] = false.into();
+                card["can_message"] = false.into();
+                card["can_friend"] = false.into();
                 if query() == format!("server={HOME}") {
                     card["server_profile"] = kept.lock().clone();
                 }

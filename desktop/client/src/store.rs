@@ -460,12 +460,10 @@ pub struct State {
     pub dm_requests: Option<Vec<DirectMessage>>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
-    /// The account's nicknames by person (GEL-313); `None` until read,
-    /// and from a server that keeps none (v0.27, remove in v0.29).
-    pub nicknames: Option<HashMap<Uuid, String>>,
+    /// The account's nicknames by person (GEL-313); empty until read.
+    pub nicknames: HashMap<Uuid, String>,
     /// Who may send the account message and friend requests (GEL-320);
-    /// `None` until read, and from a server that keeps neither (v0.27,
-    /// remove in v0.29).
+    /// `None` until read.
     pub privacy: Option<crate::Privacy>,
     /// The server tags the account may wear and the one it wears (GEL-98);
     /// `None` until read, and from a server without them.
