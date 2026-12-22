@@ -94,6 +94,10 @@ export type Category = {
   id: string;
   server_id: string;
   name: string;
+  /** Which category of a new server this is, until it is renamed
+   * (GEL-115); `name` is then in the interface's language
+   * (starterNames.ts). */
+  starter_key?: string | null;
   created_at: string;
   /** Who sees new channels, as `Channel.limited`. */
   limited: boolean;
@@ -108,6 +112,8 @@ export type Channel = {
   server_id: string;
   category_id: string | null;
   name: string;
+  /** Which channel of a new server this is, as `Category.starter_key`. */
+  starter_key?: string | null;
   kind: ChannelKind;
   created_at: string;
   /** Seen only by the owner, administrators, holders of one of `role_ids`
@@ -310,6 +316,8 @@ export type CreateCategoryInput = {
 
 export type UpdateCategoryInput = {
   name?: string;
+  /** Empty with a new name: it is no starter category any more. */
+  starter_key?: "";
   /** As on a channel, without single members: a list left out stays as
    * it is. */
   limited?: boolean;
@@ -320,6 +328,8 @@ export type UpdateCategoryInput = {
 
 export type UpdateChannelInput = {
   name?: string;
+  /** Empty with a new name: it is no starter channel any more. */
+  starter_key?: "";
   /** `null` detaches the channel from its category. */
   category_id?: string | null;
   /** Who sees it (GEL-99): a field left out keeps its value; without

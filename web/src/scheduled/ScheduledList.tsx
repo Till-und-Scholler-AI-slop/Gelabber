@@ -33,6 +33,7 @@ import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { can } from "../servers/permissions.ts";
 import { useServerDetails } from "../servers/queries.ts";
 import { membersWhoSee } from "../servers/roles.ts";
+import { starterName } from "../servers/starterNames.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import {
   deleteScheduled,
@@ -445,7 +446,7 @@ function Target({
       <span className="scheduled-target">{name}</span>
     );
   }
-  const name = `#${target.channel_name} · ${target.server_name}`;
+  const name = `#${starterName(target.channel_name, target.channel_starter_key)} · ${target.server_name}`;
   const voice = detail?.channels.some(
     (channel) => channel.id === channel_id && channel.kind === "voice",
   );

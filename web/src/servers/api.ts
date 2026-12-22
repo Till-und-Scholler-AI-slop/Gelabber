@@ -10,6 +10,7 @@ import {
   wholeAuditPage,
   wholeRows,
 } from "../api/wire.ts";
+import { withStarterName, withStarterNames } from "./starterNames.ts";
 import type {
   AccountAgeDays,
   ServerProfile,
@@ -46,9 +47,9 @@ import type {
 export const wholeServer = (value: unknown): Server =>
   whole(value, isServer, "server");
 const wholeDetail = (value: unknown): ServerDetail =>
-  whole(value, isServerDetail, "server detail");
+  withStarterNames(whole(value, isServerDetail, "server detail"));
 const wholeChannel = (value: unknown): Channel =>
-  whole(value, isChannel, "channel");
+  withStarterName(whole(value, isChannel, "channel"));
 
 export const listServers = (signal?: AbortSignal) =>
   api<unknown>("/servers", { signal }).then((rows) =>
@@ -106,7 +107,9 @@ export const createCategory = (serverId: string, input: CreateCategoryInput) =>
   });
 
 export const updateCategory = (id: string, patch: UpdateCategoryInput) =>
-  api<Category>(`/categories/${id}`, { method: "PATCH", body: patch });
+  api<Category>(`/categories/${id}`, { method: "PATCH", body: patch }).then(
+    withStarterName,
+  );
 
 /** Gives the listed channels of the category its two role lists (GEL-95). */
 export const applyCategoryAccess = (id: string, channelIds: string[]) =>
@@ -154,6 +157,9 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
     method: "PATCH",
     body: {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.starter_key !== undefined
+        ? { starter_key: patch.starter_key }
+        : {}),
       ...(patch.category_id !== undefined
         ? { category_id: patch.category_id ?? "" }
         : {}),

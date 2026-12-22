@@ -142,6 +142,7 @@ const isCategory: Check<Category> = (value): value is Category =>
   text(value.id) &&
   text(value.server_id) &&
   text(value.name) &&
+  absentOr(value.starter_key, textOrNull) &&
   text(value.created_at) &&
   absentOr(value.limited, flag) &&
   absentOr(value.role_ids, texts) &&
@@ -154,6 +155,7 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   text(value.server_id) &&
   textOrNull(value.category_id) &&
   text(value.name) &&
+  absentOr(value.starter_key, textOrNull) &&
   text(value.kind) &&
   text(value.created_at) &&
   flag(value.limited) &&
@@ -359,6 +361,7 @@ const isMention: Check<Mention> = (value): value is Mention =>
   textOrNull(value.server_id) &&
   textOrNull(value.server_name) &&
   textOrNull(value.channel_name) &&
+  absentOr(value.channel_starter_key, textOrNull) &&
   (value.channel_kind === "text" ||
     value.channel_kind === "voice" ||
     value.channel_kind === "dm" ||

@@ -37,7 +37,7 @@ import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
-import { slugifyChannelName } from "./rules.ts";
+import { storedName } from "./rules.ts";
 import type {
   AuditFilter,
   Ban,
@@ -659,11 +659,30 @@ const targetGone = (error: unknown) =>
 // ---------------------------------------------------------------------------
 // Servers
 
+/** The picture chosen with a server that was just created (GEL-115): the
+ * server stays when it fails. */
+async function addPicture(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+  picture: Blob,
+): Promise<void> {
+  try {
+    const server = await remote.uploadServerIcon(serverId, picture);
+    if (stampHolds(stamp))
+      mergeServer(client, stamp.userId, stamp.generation, server);
+  } catch (error) {
+    if (stampHolds(stamp))
+      notifyError(error, translate(servers, "error.pictureNotSaved"));
+  }
+}
+
 export function createServerOptions(client: QueryClient) {
   return mutationOptions({
-    mutationFn: (name: string) => remote.createServer(name.trim()),
+    mutationFn: ({ name }: { name: string; picture?: Blob | null }) =>
+      remote.createServer(name.trim()),
     onMutate: () => takeStamp(),
-    onSuccess: (detail, _name, stamp) => {
+    onSuccess: (detail, { picture }, stamp) => {
       if (!stampHolds(stamp)) return;
       const userId = stamp.userId;
       const generation = stamp.generation;
@@ -681,10 +700,11 @@ export function createServerOptions(client: QueryClient) {
           toListItem(detail),
         ]);
       }
+      if (picture) void addPicture(client, stamp, detail.id, picture);
     },
     // The server may exist although its answer was rejected: show the list
     // as it is, so a second click does not create a second one.
-    onError: (error, _name, stamp) => {
+    onError: (error, _server, stamp) => {
       if (stampHolds(stamp) && isMalformedAnswer(error))
         void client.invalidateQueries({
           queryKey: serverKeys.list(stamp.userId, stamp.generation),
@@ -1072,6 +1092,7 @@ function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
   return {
     ...c,
     name: patch.name?.trim() ?? c.name,
+    starter_key: patch.starter_key ?? c.starter_key,
     limited,
     role_ids,
     send_limited,
@@ -1153,7 +1174,9 @@ export function updateCategoryOptions(client: QueryClient, serverId: string) {
         patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
           ...detail,
           categories: detail.categories.map((c) =>
-            c.id === id && c.name === name ? { ...c, name: was.name } : c,
+            c.id === id && c.name === name
+              ? { ...c, name: was.name, starter_key: was.starter_key }
+              : c,
           ),
         }));
       if (
@@ -1256,10 +1279,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         id: tmp,
         server_id: serverId,
         category_id: input.category_id,
-        name:
-          input.kind === "text"
-            ? slugifyChannelName(input.name)
-            : input.name.trim(),
+        name: storedName(input.name, input.kind),
         kind: input.kind,
         created_at: now(),
         limited: false,
@@ -1315,9 +1335,8 @@ export function useCreateChannel(serverId: string) {
 /** A channel as the PATCH will leave it. */
 function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
   const next = { ...ch };
-  if (patch.name !== undefined)
-    next.name =
-      ch.kind === "text" ? slugifyChannelName(patch.name) : patch.name.trim();
+  if (patch.name !== undefined) next.name = storedName(patch.name, ch.kind);
+  if (patch.starter_key !== undefined) next.starter_key = patch.starter_key;
   if (patch.category_id !== undefined) next.category_id = patch.category_id;
   if (patch.user_limit !== undefined) next.user_limit = patch.user_limit;
   if (patch.audio_quality !== undefined)
@@ -1366,7 +1385,10 @@ function unpatchChannel(
 ): Channel {
   const ours = patchChannel(was, patch);
   const next = { ...ch };
-  if (patch.name !== undefined && ch.name === ours.name) next.name = was.name;
+  if (patch.name !== undefined && ch.name === ours.name) {
+    next.name = was.name;
+    next.starter_key = was.starter_key;
+  }
   if (patch.category_id !== undefined && ch.category_id === ours.category_id)
     next.category_id = was.category_id;
   if (patch.user_limit !== undefined && ch.user_limit === ours.user_limit)

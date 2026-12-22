@@ -64,6 +64,10 @@ export function slugifyChannelName(raw: string): string {
   return out.replace(/-+$/, "");
 }
 
+/** A channel's name as the server stores what was typed. */
+export const storedName = (raw: string, kind: ChannelKind): string =>
+  kind === "text" ? slugifyChannelName(raw) : raw.trim();
+
 export function validateChannelName(
   raw: string,
   kind: ChannelKind,

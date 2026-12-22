@@ -112,6 +112,8 @@ import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
+import { useFirstSteps } from "../servers/firstSteps.ts";
+import { FirstSteps } from "./FirstSteps.tsx";
 import "./overview.css";
 import { memberPicture } from "../people/displayName.ts";
 
@@ -144,6 +146,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
             <div className="overview-main">
               <ReportNotices />
               <Greeting server={server} missed={missed} />
+              <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />
               {missed.cards.length > 0 ? (
@@ -195,6 +198,7 @@ function Greeting({
   // The hour as the page was drawn; a new visit greets anew.
   const [hour] = useState(() => new Date().getHours());
   const allRead = missed.loaded && missed.cards.length === 0;
+  const { steps, hidden } = useFirstSteps(server);
   return (
     <div className="overview-hello">
       <div className="overview-hello__line">
@@ -207,6 +211,8 @@ function Greeting({
         ) : null}
       </div>
       {allRead &&
+      !steps &&
+      !hidden &&
       server.members.length === 1 &&
       can(server, "create_invites") ? (
         <Alone server={server} />
@@ -215,7 +221,8 @@ function Greeting({
   );
 }
 
-/** Alone in the server: a hint and the way to invite someone. */
+/** Alone in the server: a hint and the way to invite someone, where the
+ * first steps do not offer it. */
 function Alone({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const [inviting, setInviting] = useState(false);

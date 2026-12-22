@@ -22,6 +22,8 @@ export type Saved = {
   server_id: string | null;
   server_name: string | null;
   channel_name: string | null;
+  /** As `Channel.starter_key`, beside the stored name. */
+  channel_starter_key?: string | null;
   /** A group's `channel_name` is its name, empty while it has none. */
   channel_kind: "text" | "voice" | "dm" | "group";
   /** The other person of a direct message. */
@@ -52,6 +54,7 @@ const isSaved = (value: unknown): boolean =>
   record(value) &&
   isMessage(value.message) &&
   isPeer(value.peer) &&
+  absentOr(value.channel_starter_key, textOrNull) &&
   (value.channel_kind === "dm" || value.channel_kind === "group"
     ? value.server_id === null
     : (value.channel_kind === "text" || value.channel_kind === "voice") &&

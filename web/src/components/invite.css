@@ -194,6 +194,13 @@
   font: var(--lr-type-meta);
 }
 
+.create-server-picture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 /* JoinServerForm, inline: the button sits beside the field. */
 .join-server-inline {
   display: flex;

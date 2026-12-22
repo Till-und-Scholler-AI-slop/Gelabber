@@ -29,6 +29,7 @@ import { plainLine } from "../messages/system.ts";
 import type { Mention } from "../messages/types.ts";
 import { can } from "../servers/permissions.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
+import { starterName } from "../servers/starterNames.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmWithUndo, useMarkEverythingRead } from "./confirmedActions.ts";
@@ -278,7 +279,7 @@ function MentionRow({
           ) : (
             <HashIcon size={14} />
           )}
-          {mention.channel_name ?? ""}
+          {starterName(mention.channel_name ?? "", mention.channel_starter_key)}
         </span>
         <span className="inbox-where__detail">
           {mention.server_name ?? detail?.name ?? ""}
