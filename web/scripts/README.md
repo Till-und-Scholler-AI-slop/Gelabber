@@ -5,12 +5,11 @@ the document named in the table describes. Run all of them from `web/`.
 
 ## Checks
 
-The pre-push hook checks web alongside the other changed packages. It runs
-the TypeScript check once, then uses `npm run build:vite` for the bundle and
-prerender. For a standalone build, use `npm run build` to include type checking.
+The pre-push hook runs ESLint and the TypeScript check; the tests and the
+bundle are left to CI. For a standalone build, use `npm run build` to include
+type checking.
 
-On macOS, start Docker before running `npm run test:checks` or pushing a
-web change. The teardown tests use Linux process IDs and executable paths
+On macOS, start Docker before running `npm run test:checks`. The teardown tests use Linux process IDs and executable paths
 from `/proc`. They run in the Node build image from `web/Dockerfile`, with
 the web folder mounted read-only and the network disabled.
 
