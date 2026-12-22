@@ -610,7 +610,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   0.5s under a held channel and folds again if the channel goes elsewhere. Esc puts the row
   back; held at the edge, the list scrolls. A finger never drags.
   Strg/⌘+Umschalt+↑/↓ in a row and "Nach oben" / "Nach unten" in its menu (after "Kanal
-  bearbeiten" / "Kategorie bearbeiten", greyed out at the ends) move it one step, a channel
+  duplizieren" / "Kategorie bearbeiten", greyed out at the ends) move it one step, a channel
   also on into the next category or out of all of them. Channels without a category stay in
   two groups, text and voice. After each move a live region says "Position 2 von 5 in
   Textkanäle", "Position 1 von 2 ohne Kategorie" or, for a category, "Position 2 von 3"; for
@@ -959,7 +959,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
 | Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder, `Beitrittsanfragen (<n>)` |
 | Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
-| Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal duplizieren, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
+| Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal duplizieren, Nach oben, Nach unten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |
 | Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Direktnachrichten konnten nicht geladen werden. |
