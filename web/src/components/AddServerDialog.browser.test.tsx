@@ -69,8 +69,8 @@ beforeEach(() => {
 
 const crop = page.getByRole("dialog", { name: "Bild zuschneiden" });
 
-/** The dialog at its create form with a name, the crop dialog over it. */
-async function pick() {
+/** The dialog at its empty create form. */
+async function show() {
   await render(
     <QueryClientProvider client={client}>
       <AddServerDialog open onClose={onClose} />
@@ -78,6 +78,12 @@ async function pick() {
   );
   const choice = page.getByRole("button", { name: /^Server erstellen/ });
   await choice.click();
+  return choice;
+}
+
+/** The form with a name, the crop dialog over it. */
+async function pick() {
+  const choice = await show();
   await page.getByLabelText("Name").fill("Werkstatt");
   const canvas = new OffscreenCanvas(600, 400);
   canvas.getContext("2d")!.fillRect(0, 0, 600, 400);
@@ -107,6 +113,22 @@ it("closes only the crop dialog on Escape", async () => {
   expect(useConfirm.getState().pending).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it.each(["", "Werkstatt"])(
+  "stays open when the file chooser is dismissed, with the name %o",
+  async (name) => {
+    await show();
+    await page.getByLabelText("Name").fill(name);
+    // What a browser sends then; tests cannot dismiss the real chooser.
+    page
+      .getByLabelText("Serverbild auswählen")
+      .element()
+      .dispatchEvent(new Event("cancel", { bubbles: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useConfirm.getState().pending).toBeNull();
+    await expect.element(page.getByLabelText("Name")).toHaveValue(name);
+  },
+);
 
 const create = () =>
   page.getByRole("button", { name: "Erstellen", exact: true }).click();
