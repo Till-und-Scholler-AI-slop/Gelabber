@@ -116,6 +116,9 @@ crate::strings! {
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
+    /// The channel menu's (GEL-182); the server is not asked.
+    row_menu_pin_channel = "Kanal anheften" | "Pin channel";
+    row_menu_unpin_channel = "Lösen" | "Unpin";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_duplicate_channel = "Kanal duplizieren" | "Duplicate channel";
     row_menu_join = "Beitreten" | "Join";
@@ -268,6 +271,10 @@ crate::strings! {
     server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
+    /// What each member arranges for themselves (GEL-182).
+    server_menu_hide_muted = "Stumme Kanäle ausblenden" | "Hide muted channels";
+    server_menu_avatars_only = "Teilnehmer nur als Avatare"
+        | "Show people as avatars only";
     /// The dialog for the name the user goes by in this server (GEL-91).
     server_menu_profile = "Serverprofil bearbeiten" | "Edit server profile";
     server_menu_settings = "Servereinstellungen" | "Server settings";
@@ -283,6 +290,11 @@ crate::strings! {
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
     channels_no_view = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet."
         | "None of your roles lets you view channels. Ask someone who manages the server.";
+    /// The heading over the channels the user pinned (GEL-182).
+    channels_pinned = "Angeheftet" | "Pinned";
+    /// Every channel is muted, and the user hides those.
+    channels_all_hidden = "Alle Kanäle sind stumm und ausgeblendet. Im Servermenü blendest du sie wieder ein."
+        | "All channels are muted and hidden. Show them again in the server menu.";
     channels_empty_category = "Leer" | "Empty";
     /// The bar at an edge of the channel list: unread channels lie beyond
     /// it, with a mention or without (GEL-213).

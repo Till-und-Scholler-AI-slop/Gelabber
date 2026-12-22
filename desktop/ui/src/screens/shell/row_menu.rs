@@ -7,6 +7,7 @@
 //! saved, a change there says so in a toast with "Rückgängig". The DM
 //! button's adds "Alles als gelesen markieren" (GEL-225). A channel and a
 //! category (GEL-171) add their entries for those who manage channels, a
+//! channel "Kanal anheften" or "Lösen" for everyone (GEL-182), a
 //! server "Leute einladen", "Nach oben" and "Nach unten" on the rail
 //! (GEL-189), "Zu Ordner hinzufügen…" and "Aus Ordner entfernen" (GEL-192)
 //! and "Server verlassen". A folder on the rail has one with its moves, its
@@ -35,6 +36,7 @@ use super::overlays::notify::{MutedAbove, muted_above};
 use super::overlays::shortcut_sheet::{self, Row};
 use super::overlays::{self, Target, notify};
 use super::person_menu::{self, Person, Surface};
+use super::personal_list::{Personal, PinMove};
 use super::{rail, state};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -208,6 +210,8 @@ enum Act {
     ClearStatus,
     /// A channel's address (GEL-310).
     CopyLink,
+    /// "Kanal anheften" or "Lösen" (GEL-182).
+    PinChannel,
     EditChannel,
     DuplicateChannel,
     DeleteChannel,
@@ -453,12 +457,17 @@ fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Option<Moves> {
 
 /// Which ways a row of the channel list can go (GEL-174), where the server
 /// keeps an order.
-fn list_moves(client: &gelabber_client::Client, server: Uuid, row: ListRow) -> Option<Moves> {
+fn list_moves(
+    client: &gelabber_client::Client,
+    server: Uuid,
+    row: ListRow,
+    unseen: &[Uuid],
+) -> Option<Moves> {
     client.with_state(|s| {
         let detail = s.detail(server).filter(|d| d.keeps_order())?;
         Some(Moves {
-            up: detail.stepped(row, Direction::Up).is_some(),
-            down: detail.stepped(row, Direction::Down).is_some(),
+            up: detail.stepped(row, Direction::Up, unseen).is_some(),
+            down: detail.stepped(row, Direction::Down, unseen).is_some(),
         })
     })
 }
@@ -772,13 +781,35 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             act: Act::MarkEverythingRead,
         }));
     }
-    if let Owner::Channel(..) = owner {
+    // The list as the user has it, for a channel's entries.
+    let personal = match owner {
+        Owner::Channel(server, _) => {
+            let detail = app.client.with_state(|s| s.detail(*server).cloned());
+            detail.map(|detail| Personal::of(ctx, app, &detail))
+        }
+        _ => None,
+    };
+    if let Owner::Channel(_, ch) = owner {
         out.push(Entry::Leaf(Leaf::Separator));
         out.push(item(
             gelabber_i18n::chat::place_link_copy(),
             Icon::Link,
             Act::CopyLink,
         ));
+        if let Some(Personal { pinned, .. }) = &personal {
+            let way = |direction| PinMove::step(pinned, ch.id, direction).is_some();
+            if pinned.contains(&ch.id) {
+                let label = shell::row_menu_unpin_channel();
+                out.push(item(label, Icon::Pin, Act::PinChannel));
+                out.extend(move_entries(Moves {
+                    up: way(Direction::Up),
+                    down: way(Direction::Down),
+                }));
+            } else {
+                let label = shell::row_menu_pin_channel();
+                out.push(item(label, Icon::Pin, Act::PinChannel));
+            }
+        }
     }
     match owner {
         Owner::Channel(server, ch) if manage => {
@@ -793,7 +824,10 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Icon::Copy,
                 Act::DuplicateChannel,
             ));
-            let moves = list_moves(app.client, *server, ListRow::Channel(ch.id));
+            // A pinned channel moves among the pinned ones.
+            let shared = personal.filter(|p| !p.pinned.contains(&ch.id));
+            let moves = shared
+                .and_then(|p| list_moves(app.client, *server, ListRow::Channel(ch.id), &p.unseen));
             out.extend(moves.into_iter().flat_map(move_entries));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
@@ -815,7 +849,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Icon::Pencil,
                 Act::RenameCategory,
             ));
-            let moves = list_moves(app.client, *server, ListRow::Category(cat.id));
+            let moves = list_moves(app.client, *server, ListRow::Category(cat.id), &[]);
             out.extend(moves.into_iter().flat_map(move_entries));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
@@ -1412,6 +1446,9 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             let link = app.client.http().url(&path);
             crate::screens::chat::clipboard::copy_place_link(ctx, &link, app.toasts);
         }
+        (Owner::Channel(server, ch), Act::PinChannel) => {
+            super::channel_moves::toggle_pin(ctx, app, *server, ch.id)
+        }
         (Owner::Channel(server, ch), Act::EditChannel) => {
             super::dialogs::open_channel(ctx, *server, Some(ch), ch.category_id)
         }
@@ -1432,11 +1469,11 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
         (Owner::Channel(server, ch), Act::Move(direction)) => {
             let row = ListRow::Channel(ch.id);
-            super::channel_moves::step(ctx, app.client, *server, row, direction)
+            super::channel_moves::step(ctx, app, *server, row, direction)
         }
         (Owner::Category(server, cat), Act::Move(direction)) => {
             let row = ListRow::Category(cat.id);
-            super::channel_moves::step(ctx, app.client, *server, row, direction)
+            super::channel_moves::step(ctx, app, *server, row, direction)
         }
         (Owner::Server(server, name), Act::Invite) => {
             super::dialogs::open_invite(ctx, *server, name)

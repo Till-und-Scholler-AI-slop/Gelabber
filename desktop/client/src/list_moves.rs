@@ -97,18 +97,30 @@ impl ServerDetail {
     }
 
     /// The gaps of the list that `moved` can go into, from top to bottom,
-    /// without `moved` itself. A gap is one place, except where the voice
-    /// channels without a category end in the category that shows them at its
-    /// top: there it is the last of those and the first of the category's
-    /// own.
-    fn gaps_for(&self, moved: &Channel) -> Vec<Vec<ChannelPlace>> {
+    /// without `moved` itself. A gap is one place, except where the list
+    /// shows several as one: around the `unseen` channels, which the user
+    /// pinned or hid (GEL-182), and where the voice channels without a
+    /// category end in the category that shows them at its top. There it is
+    /// the last of those and the first of the category's own.
+    fn gaps_for(&self, moved: &Channel, unseen: &[Uuid]) -> Vec<Vec<ChannelPlace>> {
         let places = |category: Option<Uuid>| -> Vec<Vec<ChannelPlace>> {
+            let first = ChannelPlace {
+                category,
+                after: None,
+            };
+            let mut gaps = vec![vec![first]];
             let inside = self.channels.iter();
-            let inside = inside.filter(|other| beside(moved, category, other));
-            std::iter::once(None)
-                .chain(inside.map(|other| Some(other.id)))
-                .map(|after| vec![ChannelPlace { category, after }])
-                .collect()
+            for other in inside.filter(|other| beside(moved, category, other)) {
+                let place = ChannelPlace {
+                    category,
+                    after: Some(other.id),
+                };
+                match gaps.last_mut().filter(|_| unseen.contains(&other.id)) {
+                    Some(gap) => gap.push(place),
+                    None => gaps.push(vec![place]),
+                }
+            }
+            gaps
         };
         let home = self
             .voice_home()
@@ -145,8 +157,9 @@ impl ServerDetail {
     }
 
     /// One place up or down: past the end of its category a channel goes on
-    /// into the next one. `None` at the end of the list.
-    pub fn stepped(&self, row: ListRow, direction: Direction) -> Option<ListMove> {
+    /// into the next one. `None` at the end of the list. `unseen` are the
+    /// channels that the list does not show in their place.
+    pub fn stepped(&self, row: ListRow, direction: Direction, unseen: &[Uuid]) -> Option<ListMove> {
         let step = |at: usize| match direction {
             Direction::Up => at.checked_sub(1),
             Direction::Down => Some(at + 1),
@@ -164,9 +177,9 @@ impl ServerDetail {
             }
             ListRow::Channel(id) => {
                 let moved = self.channels.iter().find(|c| c.id == id)?;
-                let gaps = self.gaps_for(moved);
+                let gaps = self.gaps_for(moved, unseen);
                 let gap = gaps.get(step(self.own_gap(&gaps, moved)?)?)?;
-                let to = place_in(gap, moved.category_id)?;
+                let to = place_in(gap, moved.category_id, direction)?;
                 Some(ListMove::Channel { id, to })
             }
         }
@@ -202,13 +215,22 @@ impl ServerDetail {
     }
 }
 
-/// The place in `gap` for a channel of `category`: its own group's, if that
-/// is one of them.
-fn place_in(gap: &[ChannelPlace], category: Option<Uuid>) -> Option<ChannelPlace> {
-    gap.iter()
-        .find(|place| place.category == category)
-        .or(gap.last())
-        .copied()
+/// The place in `gap` for a channel of `category` that goes up or down the
+/// list: in its own group, if that is one of them, and past as few of the
+/// unseen channels as it can.
+fn place_in(
+    gap: &[ChannelPlace],
+    category: Option<Uuid>,
+    direction: Direction,
+) -> Option<ChannelPlace> {
+    let own = gap.iter().find(|place| place.category == category);
+    let group = own.or(gap.last())?.category;
+    let mut places = gap.iter().filter(|place| place.category == group);
+    match direction {
+        Direction::Up => places.next_back(),
+        Direction::Down => places.next(),
+    }
+    .copied()
 }
 
 impl Http {
@@ -307,13 +329,17 @@ mod tests {
 
     /// Steps `row` until it stands still; the order after each step.
     fn walk(line: &str, name: &str, direction: Direction) -> Vec<String> {
+        walk_past(line, name, direction, &[])
+    }
+
+    fn walk_past(line: &str, name: &str, direction: Direction, unseen: &[Uuid]) -> Vec<String> {
         let mut server = server_of(line);
         let row = match server.categories.iter().any(|c| c.id == id(name)) {
             true => ListRow::Category(id(name)),
             false => ListRow::Channel(id(name)),
         };
         let mut seen = Vec::new();
-        while let Some(made) = server.stepped(row, direction) {
+        while let Some(made) = server.stepped(row, direction, unseen) {
             server.make_move(&made);
             seen.push(listed(&server));
         }
@@ -358,6 +384,34 @@ mod tests {
                 "t w1* v1* v2* | X: a | Sprachkanäle: w2*",
                 "t v1* v2* | X: a w1* | Sprachkanäle: w2*",
                 "t v1* v2* | X: w1* a | Sprachkanäle: w2*",
+            ]
+        );
+    }
+
+    /// GEL-182: the user pinned or hid p and q. Every step shows, and passes
+    /// no more of them than it has to.
+    #[test]
+    fn a_step_goes_past_the_channels_the_user_does_not_see_there() {
+        let line = "t | X: p a q b | Y: c";
+        let unseen = [id("p"), id("q")];
+        assert_eq!(
+            walk_past(line, "c", Direction::Up, &unseen),
+            [
+                "t | X: p a q b c | Y:",
+                "t | X: p a q c b | Y:",
+                "t | X: p c a q b | Y:",
+                "t c | X: p a q b | Y:",
+                "c t | X: p a q b | Y:",
+            ]
+        );
+        assert_eq!(
+            walk_past(line, "t", Direction::Down, &unseen),
+            [
+                " | X: t p a q b | Y: c",
+                " | X: p a t q b | Y: c",
+                " | X: p a q b t | Y: c",
+                " | X: p a q b | Y: t c",
+                " | X: p a q b | Y: c t",
             ]
         );
     }

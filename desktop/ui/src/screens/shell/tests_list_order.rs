@@ -16,10 +16,10 @@ use crate::app::testkit::{
 };
 use crate::platform::paths::testing::TempConfig;
 
-type Harness<'a> = egui_kittest::Harness<'a, crate::Launcher>;
-type Answer = fn(&str, &str) -> Option<Reply>;
+pub(super) type Harness<'a> = egui_kittest::Harness<'a, crate::Launcher>;
+pub(super) type Answer = fn(&str, &str) -> Option<Reply>;
 /// The server as the stand-in keeps it.
-type Kept = Arc<Mutex<Value>>;
+pub(super) type Kept = Arc<Mutex<Value>>;
 
 /// Every name of the list; the categories are the ones with a capital.
 const NAMES: [&str; 8] = [
@@ -32,11 +32,11 @@ const NAMES: [&str; 8] = [
     "Leitung",
     "planung",
 ];
-const START: &str = "regeln [Texte] allgemein musik [Lounge] kino [Leitung] planung";
-const UP: usize = 0;
-const DOWN: usize = 1;
+pub(super) const START: &str = "regeln [Texte] allgemein musik [Lounge] kino [Leitung] planung";
+pub(super) const UP: usize = 0;
+pub(super) const DOWN: usize = 1;
 
-fn id_of_name(name: &str) -> String {
+pub(super) fn id_of_name(name: &str) -> String {
     if name == "allgemein" {
         return ALLGEMEIN.to_owned();
     }
@@ -55,7 +55,7 @@ fn put_after(entries: &mut Value, id: &str, after: &Value) {
 
 /// [`START`] on a server that answers as `inner` does and keeps its order;
 /// only "Leitung" is limited.
-fn listed_server(inner: Answer) -> (FakeApi, Kept) {
+pub(super) fn listed_server(inner: Answer) -> (FakeApi, Kept) {
     let created_at = "2026-01-01T00:00:00Z";
     let mut kept = inner("GET", &format!("/servers/{HOME}"))
         .expect("the server")
@@ -106,21 +106,22 @@ fn listed_server(inner: Answer) -> (FakeApi, Kept) {
     (api, kept)
 }
 
-/// The row that shows `name`.
-fn row(h: &Harness<'_>, name: &str) -> Option<Rect> {
+/// The row that shows `name`, whatever is unread there.
+pub(super) fn row(h: &Harness<'_>, name: &str) -> Option<Rect> {
     let role = if name.starts_with(char::is_uppercase) {
         Role::Button
     } else {
         Role::Link
     };
-    let mut rows = h.query_all_by(|n| n.role() == role && n.label().as_deref() == Some(name));
+    let named = |label: String| label.split(',').next() == Some(name);
+    let mut rows = h.query_all_by(|n| n.role() == role && n.label().is_some_and(named));
     // The page's own links to the channel stand right of the list.
     let row = rows.find(|n| n.rect().left() < 320.0)?;
     Some(row.rect())
 }
 
 /// The list from top to bottom, categories as "[X]".
-fn shown(h: &Harness<'_>) -> String {
+pub(super) fn shown(h: &Harness<'_>) -> String {
     let mut rows: Vec<(f32, String)> = NAMES
         .iter()
         .filter_map(|name| {
@@ -141,14 +142,14 @@ fn shown(h: &Harness<'_>) -> String {
     names.join(" ")
 }
 
-fn open(api: &FakeApi) -> Harness<'static> {
+pub(super) fn open(api: &FakeApi) -> Harness<'static> {
     let mut h = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for(&mut h, "the list", |h| shown(h) == START);
     wait_until_idle(&mut h);
     h
 }
 
-fn hold(h: &mut Harness<'_>, pos: Pos2, pressed: bool) {
+pub(super) fn hold(h: &mut Harness<'_>, pos: Pos2, pressed: bool) {
     h.event(egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -159,7 +160,7 @@ fn hold(h: &mut Harness<'_>, pos: Pos2, pressed: bool) {
 }
 
 /// Presses on `name`'s row and carries it to the height `y`.
-fn carry(h: &mut Harness<'_>, name: &str, y: f32) -> Pos2 {
+pub(super) fn carry(h: &mut Harness<'_>, name: &str, y: f32) -> Pos2 {
     let from = row(h, name).expect("a row").center();
     h.hover_at(from);
     h.step();
@@ -174,7 +175,7 @@ fn carry(h: &mut Harness<'_>, name: &str, y: f32) -> Pos2 {
 
 /// Goes to `name`'s row with the arrow keys, from the row with the focus or
 /// from the list's one Tab stop, the open channel.
-fn focus(h: &mut Harness<'_>, name: &str) {
+pub(super) fn focus(h: &mut Harness<'_>, name: &str) {
     let focused = |h: &Harness<'_>| {
         let label = focused_label(h)?;
         NAMES.into_iter().find(|name| *name == label)
@@ -193,19 +194,19 @@ fn focus(h: &mut Harness<'_>, name: &str) {
     assert_eq!(focused(h), Some(name));
 }
 
-fn says(h: &Harness<'_>, text: &str) -> bool {
+pub(super) fn says(h: &Harness<'_>, text: &str) -> bool {
     h.query_by_role_and_label(Role::Status, text).is_some()
 }
 
 /// The menu of `name`'s row, opened with the keyboard.
-fn open_menu(h: &mut Harness<'_>, name: &str) {
+pub(super) fn open_menu(h: &mut Harness<'_>, name: &str) {
     focus(h, name);
     h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
     h.run_steps(3);
 }
 
 /// Picks `entry` in the open menu with the keyboard.
-fn pick(h: &mut Harness<'_>, entry: &str) {
+pub(super) fn pick(h: &mut Harness<'_>, entry: &str) {
     let mut met = Vec::new();
     while focused_label(h).as_deref() != Some(entry) {
         met.push(focused_label(h));

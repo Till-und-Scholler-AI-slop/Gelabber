@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use super::{ChannelPlace, ListMove, ListRow, place_in};
 use crate::models::{Channel, ChannelKind, ServerDetail};
+use crate::rank::Direction;
 
 /// A row of the list with the heights it lies between.
 #[derive(Clone, Copy, Debug)]
@@ -41,11 +42,17 @@ struct Place {
 
 impl ServerDetail {
     /// The nearest place to `y` for the dragged row; `None` where that is
-    /// its own.
-    pub fn drop_at(&self, slots: &[ListSlot], dragged: ListRow, y: f32) -> Option<ListDrop> {
+    /// its own. `unseen` are the channels that `slots` lack or show elsewhere.
+    pub fn drop_at(
+        &self,
+        slots: &[ListSlot],
+        dragged: ListRow,
+        y: f32,
+        unseen: &[Uuid],
+    ) -> Option<ListDrop> {
         let places = match dragged {
             ListRow::Category(id) => self.category_drops(slots, id),
-            ListRow::Channel(id) => self.channel_drops(slots, id),
+            ListRow::Channel(id) => self.channel_drops(slots, id, unseen),
         };
         let distance = |place: &Place| (place.from - y).max(y - place.to).max(0.0);
         let nearest = places
@@ -91,11 +98,11 @@ impl ServerDetail {
             .collect()
     }
 
-    fn channel_drops(&self, slots: &[ListSlot], id: Uuid) -> Vec<Place> {
+    fn channel_drops(&self, slots: &[ListSlot], id: Uuid, unseen: &[Uuid]) -> Vec<Place> {
         let Some(moved) = self.channels.iter().find(|c| c.id == id) else {
             return Vec::new();
         };
-        let gaps = self.gaps_for(moved);
+        let gaps = self.gaps_for(moved, unseen);
         let own = self.own_gap(&gaps, moved);
         let place = |(index, gap): (usize, &Vec<ChannelPlace>)| {
             if Some(index) == own {
@@ -109,7 +116,11 @@ impl ServerDetail {
             let from = gap
                 .iter()
                 .find_map(|place| self.top_of(slots, moved, *place))?;
-            let to = place_in(gap, moved.category_id)?;
+            let way = match own {
+                Some(own) if index < own => Direction::Up,
+                _ => Direction::Down,
+            };
+            let to = place_in(gap, moved.category_id, way)?;
             Some(Place {
                 from,
                 to: from,
@@ -128,7 +139,7 @@ impl ServerDetail {
         let text = moved.kind == ChannelKind::Text;
         let Some(category) = self.category_showing(moved.kind, place) else {
             if text {
-                return Some(0.0);
+                return Some(slots.first().map_or(0.0, |slot| slot.start));
             }
             let heading = slots.iter().find(|slot| slot.kind == SlotKind::Heading);
             let first = || {
@@ -181,6 +192,17 @@ mod tests {
     /// The list `line` in rows of ten each, given by their names: "=" is the
     /// voice heading, "-" is "Leer" and "+" is a person.
     fn drops(line: &str, rows: &str, name: &str, at: &[f32]) -> Vec<Option<(f32, String)>> {
+        drops_past(line, rows, name, at, &[])
+    }
+
+    /// `drops` where the user pinned `unseen`; "." is a row of those.
+    fn drops_past(
+        line: &str,
+        rows: &str,
+        name: &str,
+        at: &[f32],
+        unseen: &[Uuid],
+    ) -> Vec<Option<(f32, String)>> {
         let server = server_of(line);
         let row = |name: &str| match server.categories.iter().any(|c| c.id == id(name)) {
             true => ListRow::Category(id(name)),
@@ -189,6 +211,7 @@ mod tests {
         let slots: Vec<ListSlot> = rows
             .split_whitespace()
             .enumerate()
+            .filter(|(_, name)| *name != ".")
             .map(|(n, name)| ListSlot {
                 kind: match name {
                     "=" => SlotKind::Heading,
@@ -202,7 +225,7 @@ mod tests {
             .collect();
         at.iter()
             .map(|y| {
-                let drop = server.drop_at(&slots, row(name), *y)?;
+                let drop = server.drop_at(&slots, row(name), *y, unseen)?;
                 let mut server = server.clone();
                 server.make_move(&drop.made);
                 Some((drop.top, listed(&server)))
@@ -281,6 +304,24 @@ mod tests {
         assert_eq!(
             drops("t | X: a b | Y: c", "t X Y c", "c", &[19.0]),
             [some(20.0, "t | X: c a b | Y:")]
+        );
+    }
+
+    #[test]
+    fn a_channel_goes_past_what_the_user_pinned() {
+        let (line, rows) = ("t p | X: a q b", ". . . . t X a b");
+        let unseen = [id("p"), id("q")];
+        assert_eq!(
+            drops_past(line, rows, "b", &[41.0, 61.0, 75.0], &unseen),
+            [
+                some(40.0, "b t p | X: a q"),
+                some(60.0, "t p | X: b a q"),
+                None,
+            ]
+        );
+        assert_eq!(
+            drops_past(line, rows, "t", &[69.0, 79.0], &unseen),
+            [some(70.0, "p | X: a t q b"), some(80.0, "p | X: a q b t"),]
         );
     }
 

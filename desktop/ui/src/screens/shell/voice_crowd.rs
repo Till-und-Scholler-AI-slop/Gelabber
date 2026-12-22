@@ -1,6 +1,7 @@
-//! A busy voice channel in the channel list (GEL-165, web VoiceCrowdRow.tsx):
-//! overlapping avatars and "+n" in one row, which opens the names and folds
-//! them again.
+//! A voice channel's people in one row of the channel list (web
+//! VoiceCrowdRow.tsx), where they are many (GEL-165) or the user wants
+//! avatars only (GEL-182): overlapping avatars and "+n", which open the
+//! names and fold them again.
 
 use egui::{Id, Rect, Ui, Vec2, pos2};
 use gelabber_i18n::shell;
@@ -29,6 +30,8 @@ pub(super) struct Crowd {
     pub seats: Vec<Seat>,
     /// Unfolded: the people follow by name.
     pub open: bool,
+    /// The server shows "avatars only": the row says their names.
+    pub named: bool,
 }
 
 pub(super) fn row_id(channel: Uuid) -> Id {
@@ -55,9 +58,12 @@ fn live_first(seats: &[Seat]) -> Vec<Seat> {
     seats
 }
 
-/// "12 Personen, 2 sprechen, Live".
-fn label(people: usize, speaking: usize, live: bool) -> String {
+/// "12 Personen, 2 sprechen, Live"; with `names` "2 Personen: Ada, Bob".
+fn label(people: usize, names: &[String], speaking: usize, live: bool) -> String {
     let mut label = shell::rail_call_count(people as u64);
+    if !names.is_empty() {
+        label = format!("{label}: {}", names.join(", "));
+    }
     if speaking > 0 {
         label += ", ";
         label += &shell::participant_crowd_speaking(speaking as u64);
@@ -80,20 +86,49 @@ pub(super) fn row(
     let c = theme.c;
     let id = row_id(crowd.channel);
     let stop = keys.stop == Some(0) || ui.memory(|m| m.has_focus(id));
-    let response = common::click_stop(ui, row, id, stop).on_hover_text(if crowd.open {
-        shell::participant_crowd_fold()
+    let left = row.left() + 36.0;
+    let mid = row.center().y;
+    let face = |i: usize| {
+        Rect::from_min_size(
+            pos2(left + STEP * i as f32, mid - FACE / 2.0),
+            Vec2::splat(FACE),
+        )
+    };
+    let seats = live_first(&crowd.seats);
+    let shown = seats.len().min(FACES);
+    let names: Vec<String> = if crowd.named && !crowd.open {
+        let name = |seat: &Seat| {
+            let member = detail.members.iter().find(|m| m.user_id == seat.user);
+            let name = |m| app.client.with_state(|s| s.shown_member(m).name.to_owned());
+            member.map_or_else(|| shell::someone().to_owned(), name)
+        };
+        seats.iter().map(name).collect()
     } else {
-        shell::participant_crowd_open()
+        Vec::new()
+    };
+    let response = common::click_stop(ui, row, id, stop);
+    // The face under the pointer; each one covers the end of the one before.
+    let pointed = response.hover_pos().and_then(|at| {
+        let on = |i: &usize| face(*i).x_range().contains(at.x);
+        (0..=shown).rev().find(on)
     });
+    let pointed = pointed.map(|i| match names.get(i) {
+        Some(name) if i < shown => name.clone(),
+        _ => names.get(shown..).unwrap_or_default().join(", "),
+    });
+    let response = match pointed.filter(|names| !names.is_empty()) {
+        Some(names) => response.on_hover_text(names),
+        None if crowd.open => response.on_hover_text(shell::participant_crowd_fold()),
+        None => response.on_hover_text(shell::participant_crowd_open()),
+    };
     if response.clicked() {
         toggle(ui.ctx(), crowd.channel);
     }
-    let seats = live_first(&crowd.seats);
     let speaks: Vec<bool> = seats.iter().map(|seat| seat.speaks(app)).collect();
     let speaking = speaks.iter().filter(|speaks| **speaks).count();
     let live = seats.iter().any(|seat| seat.live);
     response.widget_info(|| {
-        let label = label(seats.len(), speaking, live);
+        let label = label(seats.len(), &names, speaking, live);
         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
     });
     ui.ctx()
@@ -107,8 +142,6 @@ pub(super) fn row(
         c.panel
     };
     common::focus_visible(ui, &response, row, theme.radius.md);
-    let left = row.left() + 36.0;
-    let mid = row.center().y;
     if crowd.open {
         let count = line(
             ui,
@@ -123,13 +156,6 @@ pub(super) fn row(
         return;
     }
 
-    let shown = seats.len().min(FACES);
-    let face = |i: usize| {
-        Rect::from_min_size(
-            pos2(left + STEP * i as f32, mid - FACE / 2.0),
-            Vec2::splat(FACE),
-        )
-    };
     // Who speaks lies on top, so no neighbour hides a ring.
     for front in [false, true] {
         for (i, seat) in seats[..shown].iter().enumerate() {
@@ -366,6 +392,38 @@ mod tests {
         seated(&api, 9, &[]);
         wait_for(&mut h, "9 names", |h| named(h) == 9);
         assert!(!button(&h, "9 Personen"));
+    }
+
+    /// GEL-182: avatars only, however few; their names are read out and stand
+    /// in the tooltips. A click still opens them.
+    #[test]
+    fn avatars_only_leaves_the_names_to_tooltips() {
+        let _config = TempConfig::new("crowd-avatars-only");
+        let api = api();
+        let mut h = open(&api);
+        // It holds against the setting for the whole app.
+        prefs::update(&h.ctx, |p| p.participant_names = true);
+        seated(&api, 2, &[]);
+        wait_for(&mut h, "2 names", |h| named(h) == 2);
+        click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
+        click_role(&mut h, Role::CheckBox, "Teilnehmer nur als Avatare");
+        wait_for(&mut h, "the row of avatars", |h| {
+            button(h, "2 Personen: Ada, Bob")
+        });
+        assert_eq!(named(&h), 0);
+        let row = h
+            .get_by_role_and_label(Role::Button, "2 Personen: Ada, Bob")
+            .rect();
+        // egui shows none within 0.1 s of a click.
+        h.run_steps(10);
+        for (face, name) in ["Ada", "Bob"].into_iter().enumerate() {
+            let x = row.left() + 36.0 + STEP * (face as f32 + 0.5);
+            h.hover_at(pos2(x, row.center().y));
+            wait_for(&mut h, "the tooltip", |h| h.query_by_label(name).is_some());
+        }
+        click_role(&mut h, Role::Button, "2 Personen: Ada, Bob");
+        wait_for(&mut h, "2 names", |h| named(h) == 2);
+        assert!(button(&h, "2 Personen"));
     }
 
     /// Who speaks is counted, behind "+n" too, but nobody muted; with the
