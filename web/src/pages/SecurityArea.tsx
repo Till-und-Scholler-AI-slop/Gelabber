@@ -110,6 +110,7 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { useServers } from "../servers/queries.ts";
+import { useSettingsSection } from "./settingsSection.ts";
 import { SignInDeviceRow } from "./ApproveDevice.tsx";
 import { PasskeyRows } from "./Passkeys.tsx";
 import { TwoFactorRow } from "./TwoFactor.tsx";
@@ -285,6 +286,7 @@ function PasswordRow({
       : t("security.signIn.password.unset");
   return (
     <ActionRow
+      section="password"
       title={t("security.signIn.password")}
       hint={hint}
       status={status}
@@ -839,6 +841,7 @@ export function DevicesSection({ userId }: { userId: string }) {
   // so it is read once here, before the list has loaded.
   const [reopen] = useState(() => reopensSignOut(search));
   const list = useRef<HTMLUListElement>(null);
+  const heading = useSettingsSection<HTMLHeadingElement>("devices");
   // The row being signed out, whose button focus leaves with it.
   const leaving = useRef<{ id: string; index: number } | null>(null);
   useEffect(() => {
@@ -852,9 +855,9 @@ export function DevicesSection({ userId }: { userId: string }) {
   return (
     <section
       className="settings-group settings-action-section"
-      aria-labelledby="devices-heading"
+      aria-labelledby={heading.id}
     >
-      <h3 id="devices-heading" className="settings-group-title">
+      <h3 {...heading} className="settings-group-title">
         {t("devices.title")}
       </h3>
       <p className="settings-hint">{t("devices.unknownHint")}</p>
@@ -1318,6 +1321,7 @@ export function AccountDataSection({ userId }: { userId: string }) {
  */
 const LEAVE = {
   deactivated: {
+    section: undefined,
     texts: "deactivate",
     submit: "deactivate.submit",
     pending: "deactivate.deactivating",
@@ -1327,6 +1331,7 @@ const LEAVE = {
     reopens: reopensDeactivation,
   },
   deleted: {
+    section: "delete-account",
     texts: "delete",
     submit: "delete.title",
     pending: "delete.deleting",
@@ -1350,6 +1355,7 @@ function LeaveAccountRow({ userId, end }: { userId: string; end: AccountEnd }) {
   const [confirmFirst, setConfirmFirst] = useState(false);
   return (
     <ActionRow
+      section={leave.section}
       title={t(`${leave.texts}.title`)}
       hint={t(`${leave.texts}.hint`)}
       status={null}

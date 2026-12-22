@@ -11,6 +11,7 @@ use gelabber_i18n::{Text, settings as texts, voice_settings as voice_texts};
 
 use super::controls;
 use super::prefs::{self, Prefs};
+use super::section::{self, Section};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::voice::{camera_preview, sound_app};
@@ -161,41 +162,24 @@ fn group_head(ui: &mut Ui, title: &str, badge: Option<&str>) {
     ui.allocate_exact_size(vec2(width, head_h), Sense::hover());
 }
 
-/// The diagnostics section's fragment (voice/mediaSettingsLink.ts
-/// `DIAGNOSTICS_SECTION`).
-pub const DIAGNOSTICS_SECTION: &str = "diagnostics";
-
-/// The diagnostics section's heading, which the call bar's links focus.
-pub fn diagnostics_heading_id() -> Id {
-    Id::unique("gelabber-settings-diagnostics")
+/// [`group_head`] of a section with an address of its own.
+fn section_head(ui: &mut Ui, section: Section, title: &str) {
+    let top = ui.cursor().min;
+    let width = ui.available_width();
+    group_head(ui, title, None);
+    // The h3, under the group head's 6px padding.
+    let h3 = Rect::from_min_max(top + vec2(0.0, 6.0), pos2(top.x + width, ui.cursor().min.y));
+    section::heading(ui, section, h3, title);
 }
 
 /// The diagnostics at the end of Settings → Audio (#570,
 /// voice/DiagnosticsSection.tsx): 28px under the form, the group's small
-/// heading, then the voice diagnostics 12px below it. `wanted`: the call
-/// bar's links asked for them, so they scroll to the top with the focus on
-/// their heading.
-pub fn diagnostics(ui: &mut Ui, app: &mut AppCtx, wanted: bool) {
+/// heading, then the voice diagnostics 12px below it.
+pub fn diagnostics(ui: &mut Ui, app: &mut AppCtx) {
     ui.add_space(28.0);
-    let top = ui.cursor().min;
     let width = ui.available_width();
     let title = gelabber_i18n::voice_settings::diagnostics_title();
-    group_head(ui, title, None);
-    let head = Rect::from_min_max(top, pos2(top.x + width, ui.cursor().min.y));
-    // The heading takes the focus when asked for (`tabIndex={-1}`).
-    let heading = ui.interact(
-        head,
-        diagnostics_heading_id(),
-        Sense::focusable_noninteractive(),
-    );
-    heading.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, title));
-    if wanted {
-        heading.request_focus();
-        // `scrollIntoView` brings the h3 to the top, under the group
-        // head's 6px padding.
-        let h3 = Rect::from_min_max(head.min + vec2(0.0, 6.0), head.max);
-        ui.scroll_to_rect(h3, Some(egui::Align::Min));
-    }
+    section_head(ui, Section::Diagnostics, title);
     ui.add_space(12.0);
     crate::screens::voice::diagnostics::tab(ui, app, width);
 }
@@ -617,7 +601,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     refresh_lists(ui, app, "audio");
     let listed = app.call.with_state(|s| s.devices.clone());
     controls::column(ui, ui.available_width().min(720.0), |ui| {
-        group_head(ui, texts::media_input_title(), None);
+        section_head(ui, Section::Input, texts::media_input_title());
         setting_row(ui, texts::media_input_microphone(), false, |ui| {
             if controls::select(
                 ui,
@@ -758,7 +742,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         ui.add_space(20.0);
 
-        group_head(ui, texts::media_output_title(), None);
+        section_head(ui, Section::Output, texts::media_output_title());
         setting_row(ui, texts::media_output_speaker(), false, |ui| {
             if controls::select(
                 ui,
@@ -919,6 +903,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         disclosure(
             ui,
             "filters",
+            Some(Section::VoiceProcessing),
             texts::media_advanced_title(),
             Some(texts::media_advanced_subtitle()),
             &mut s.advanced_open,
@@ -928,6 +913,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         disclosure(
             ui,
             "trouble-audio",
+            None,
             texts::media_trouble_title(),
             None,
             &mut s.trouble_audio_open,
@@ -1011,10 +997,11 @@ fn sound_label(sound: Sound) -> &'static str {
 }
 
 /// `media-disclosure`: a group that is closed in settings, with an optional
-/// subtitle at its right.
+/// subtitle at its right. The address of its `section` opens it.
 fn disclosure(
     ui: &mut Ui,
     name: &str,
+    section: Option<Section>,
     title: &str,
     subtitle: Option<&str>,
     open: &mut bool,
@@ -1029,6 +1016,10 @@ fn disclosure(
     let response = ui.interact(summary, id, Sense::click());
     if response.clicked() {
         *open = !*open;
+    }
+    if let Some(section) = section {
+        *open |= section::wanted(ui.ctx(), section);
+        section::arrive(ui, section, &response);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     ui.ctx()
@@ -1718,6 +1709,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         disclosure(
             ui,
             "trouble-video",
+            None,
             texts::media_trouble_title(),
             None,
             &mut s.trouble_video_open,

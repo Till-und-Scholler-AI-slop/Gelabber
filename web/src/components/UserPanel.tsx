@@ -52,6 +52,7 @@ import { helpUrl } from "../public/urls.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { DEFAULT_OPERATOR_PAGE } from "../operator/areas.ts";
+import { useSettingsEntry } from "../pages/lastSettingsArea.ts";
 import { useOperatorOverview } from "../operator/queries.ts";
 import { openFeedbackDialog } from "../feedback/dialogStore.ts";
 import { useInstallation } from "../pwa/install.ts";
@@ -91,6 +92,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   // Messages saved for later (GEL-120), with a dot while a reminder is due.
   const marks = useMarks().data;
   const due = dueCount(marks);
+  const entry = useSettingsEntry();
   if (!user) return null;
 
   return (
@@ -182,11 +184,9 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             ) : null}
           </button>
         ) : null}
-        {/* Always Settings, in a call too: the call's own settings are in
-            the voice room and in Settings → Audio (#570). */}
         <Link
           to="/settings/$area"
-          params={{ area: "appearance" }}
+          params={{ area: entry }}
           className="shell-icon-button"
           aria-label={t("userPanel.settings")}
           title={t("userPanel.settings")}

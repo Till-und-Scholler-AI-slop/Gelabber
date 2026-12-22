@@ -960,15 +960,11 @@ try {
     "four concurrent sources: a/v/s/sa actual RTP and two rendered videos",
   );
   stage = "device and DSP changes with four sources";
-  // The call's settings are Settings → Audio (#570): the gear, then the
-  // area. The call goes on meanwhile.
+  // The call's settings are Settings → Audio (#570), where the gear leads
+  // in a call. The call goes on meanwhile.
   await owner.page
     .locator(".user-panel")
     .getByRole("link", { name: "Einstellungen", exact: true })
-    .click();
-  await owner.page
-    .getByRole("navigation", { name: "Einstellungsbereiche" })
-    .getByRole("link", { name: "Audio", exact: true })
     .click();
   const input = owner.page.locator("#audio-input");
   await input.waitFor();
@@ -1049,8 +1045,7 @@ try {
     () => owner.page.getByRole("radio", { name: /^Standard/ }).check(),
     true,
   );
-  // Back to the voice room, past the settings' two pages.
-  await owner.page.goBack();
+  // Back to the voice room.
   await owner.page.goBack();
   report.checks.push(
     "enumerated input-device and enhanced/Original DSP swaps: confirmed native audio with other three sources flowing",

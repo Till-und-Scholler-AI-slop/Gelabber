@@ -2681,6 +2681,111 @@ mod tests {
         assert!(patches.lock().is_empty(), "nothing was saved");
     }
 
+    /// The profile with a changed name that is not saved.
+    fn changed_profile(api: &FakeApi) -> egui_kittest::Harness<'static, crate::Launcher> {
+        let mut harness = launcher(api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Name").is_some()
+        });
+        type_into(&mut harness, "Name", " Marie");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        harness
+    }
+
+    /// GEL-210: once the changed profile was left another way, as through
+    /// the rail, no question holds up the ways into the settings or to the
+    /// call: only the settings page would show it.
+    #[test]
+    fn a_profile_left_with_changes_holds_up_no_other_way() {
+        use crate::app::testkit::{HOME, wait_for_label, wait_until_idle, workspace};
+        use crate::screens::shell::overlays::{
+            notify::Target,
+            open_notifications,
+            shortcut_sheet::{Row, press},
+        };
+        type H = egui_kittest::Harness<'static, crate::Launcher>;
+        // What it is called, the click or key, and where it leads.
+        type Way<'a> = (&'a str, fn(&mut H), &'a str);
+        const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
+        let server = format!("/s/{HOME}");
+        let voice = format!("{server}/c/{VOICE}");
+        let ways: [Way<'_>; 4] = [
+            (
+                "gear",
+                |h| click_role(h, Role::Button, "Einstellungen"),
+                "/settings/profile",
+            ),
+            (
+                "settings-key",
+                |h| press(h, Row::Settings, 0),
+                "/settings/profile",
+            ),
+            (
+                "call-key",
+                |h| {
+                    let call = h.state_mut().app().expect("app").call().clone();
+                    call.set_state(gelabber_call::CallState {
+                        status: gelabber_call::CallStatus::Connected,
+                        server: HOME.parse().ok(),
+                        channel: VOICE.parse().ok(),
+                        ..Default::default()
+                    });
+                    press(h, Row::CallChannel, 0);
+                },
+                &voice,
+            ),
+            (
+                "dialog-link",
+                |h| {
+                    let id = HOME.parse().expect("id");
+                    open_notifications(&h.ctx.clone(), Target::server(id, "Wohnzimmer"));
+                    let link = "Alle Benachrichtigungseinstellungen";
+                    wait_for_label(h, link);
+                    h.get_by_label(link).scroll_to_me();
+                    wait_until_idle(h);
+                    click(h, link);
+                },
+                "/settings/notifications",
+            ),
+        ];
+        for (name, go, to) in ways {
+            let _config = TempConfig::new(&format!("profile-left-{name}"));
+            let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+            let mut harness = changed_profile(&api);
+            harness.state_mut().app().expect("app").navigate(&server);
+            wait_for_path(&mut harness, &server);
+            wait_until_idle(&mut harness);
+            go(&mut harness);
+            wait_for_path(&mut harness, to);
+            if to == "/settings/profile" {
+                wait_for(&mut harness, "the draft", |h| {
+                    h.query_by_label("Name").is_some()
+                });
+                assert_eq!(value(&harness, "Name"), "Lena Marie", "{name}");
+            }
+        }
+    }
+
+    /// GEL-210: the gear on the changed profile leads to the profile, the
+    /// area open last, so there is nothing to discard.
+    #[test]
+    fn the_gear_on_a_changed_profile_asks_nothing() {
+        let _config = TempConfig::new("profile-gear-stays");
+        let (api, _) = profile_api(serde_json::json!({}));
+        let mut harness = changed_profile(&api);
+        click_role(&mut harness, Role::Button, "Einstellungen");
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert!(
+            harness
+                .query_by_label("Ungespeicherte Änderungen verwerfen?")
+                .is_none()
+        );
+        assert_eq!(path(&mut harness), "/settings/profile");
+        assert_eq!(value(&harness, "Name"), "Lena Marie");
+    }
+
     /// GEL-326: "Verwerfen" puts the name and the picture's link back to
     /// what is saved, and the save bar goes.
     #[test]

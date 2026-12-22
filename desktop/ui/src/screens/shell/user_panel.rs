@@ -270,11 +270,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         );
     }
 
-    // Always Settings, in a call too: the call's own settings are in the
-    // voice room and in Settings → Audio (#570).
     let gear_response = icon_button(ui, gear, Icon::Gear, 21.0, shell::user_panel_settings());
     if gear_response.clicked() {
-        app.nav.navigate("/settings/appearance");
+        let ctx = ui.ctx();
+        let href = crate::screens::settings::entry(ctx, app);
+        crate::screens::settings::go(ctx, app, &href);
     }
 
     if draft.open {
@@ -2460,7 +2460,7 @@ mod tests {
         assert_eq!(mode, gelabber_client::PresenceMode::Auto);
     }
 
-    /// The gear is Settings, in a call too (#570), and the call goes on.
+    /// The gear leads to Audio during a call, which goes on (GEL-210).
     #[test]
     fn the_gear_opens_the_settings_in_a_call() {
         use crate::app::testkit::HOME;
@@ -2480,7 +2480,7 @@ mod tests {
         // The panel's gear keeps its name (the overview's room card has
         // the call's own gear).
         click_role(&mut harness, Role::Button, "Einstellungen");
-        wait_for_path(&mut harness, "/settings/appearance");
+        wait_for_path(&mut harness, "/settings/audio");
         assert_eq!(call.state().status, gelabber_call::CallStatus::Connected);
     }
 

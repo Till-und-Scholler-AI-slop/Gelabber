@@ -1018,6 +1018,18 @@
   padding-block: 8px;
   border-bottom: 1px solid var(--lr-border);
 }
+/* A heading an address opens, such as /settings/audio#output: it takes the
+   focus there (settingsSection.ts). */
+[data-settings-section] {
+  scroll-margin-top: var(--lr-space-4);
+}
+[data-settings-section]:focus {
+  outline: none;
+}
+[data-settings-section]:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
 .settings-action-row__text {
   display: flex;
   flex: 1;

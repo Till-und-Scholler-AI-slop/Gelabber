@@ -95,6 +95,59 @@ describe("shell shortcuts", () => {
     ).toBeNull();
   });
 
+  it("opens tools, the member list and the call with Strg+Alt or ⌘+⌥", () => {
+    // What ⌥ makes of the letter on a German and an English Mac.
+    for (const [letter, written, kind] of [
+      ["o", "ø", "emoji"],
+      ["g", "©", "gif"],
+      ["a", "å", "attach"],
+      ["v", "√", "call"],
+      ["y", "¥", "members"],
+    ] as const) {
+      const held = { ctrlKey: true, altKey: true };
+      expect(shellShortcut(keys(letter, held))).toEqual({ kind });
+      expect(shellShortcut(keys(letter.toUpperCase(), held))).toEqual({ kind });
+      const code = `Key${letter.toUpperCase()}`;
+      expect(
+        shellShortcut({
+          ...keys(written, { metaKey: true, altKey: true }),
+          code,
+        }),
+        written,
+      ).toEqual({ kind });
+      expect(shellShortcut(keys(letter, { ctrlKey: true }))).toBeNull();
+      expect(shellShortcut(keys(letter, { altKey: true }))).toBeNull();
+      expect(
+        shellShortcut(keys(letter, { ...held, shiftKey: true })),
+      ).toBeNull();
+    }
+    // Alt Gr+O writes ó on a Polish keyboard.
+    expect(
+      shellShortcut({
+        ...keys("ó", { ctrlKey: true, altKey: true }),
+        code: "KeyO",
+      }),
+    ).toBeNull();
+  });
+
+  it("takes Y by its letter on a German Mac, where Z is in its place", () => {
+    const pressed = (key: string, code: string) =>
+      shellShortcut({ ...keys(key, { metaKey: true, altKey: true }), code });
+    expect(pressed("¥", "KeyZ")).toEqual({ kind: "members" });
+    expect(pressed("Ω", "KeyY")).toBeNull();
+  });
+
+  it("opens the settings with Strg+, but leaves ⌘+, to the browser", () => {
+    expect(shellShortcut(keys(",", { ctrlKey: true }))).toEqual({
+      kind: "settings",
+    });
+    expect(shellShortcut(keys(",", { metaKey: true }))).toBeNull();
+    expect(shellShortcut(keys(","))).toBeNull();
+    expect(
+      shellShortcut(keys(",", { ctrlKey: true, altKey: true })),
+    ).toBeNull();
+  });
+
   // GEL-221.
   it("opens the inbox with Strg+I or ⌘+I", () => {
     expect(shellShortcut(keys("i", { ctrlKey: true }))).toEqual({

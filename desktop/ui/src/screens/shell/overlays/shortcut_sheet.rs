@@ -20,6 +20,7 @@ pub enum Row {
     Search,
     SearchWide,
     ChannelList,
+    MemberList,
     Channel,
     UnreadChannel,
     MentionChannel,
@@ -27,12 +28,14 @@ pub enum Row {
     MoveServer,
     Escape,
     ServerRead,
+    Settings,
     SwitchInstance,
     History,
     TextLarger,
     TextSmaller,
     TextNormal,
     Help,
+    CallChannel,
     Cinema,
     VoiceChat,
     FullscreenMute,
@@ -40,6 +43,9 @@ pub enum Row {
     NewLine,
     CancelWriting,
     EditLast,
+    Emoji,
+    Gif,
+    Attach,
     Bold,
     Italic,
     Underline,
@@ -121,6 +127,12 @@ const GENERAL: &[Line] = &[
         &[Key::S],
         shell::shortcuts_channel_list,
     ),
+    line(
+        Row::MemberList,
+        CTRL.plus(ALT),
+        &[Key::Y],
+        shell::shortcuts_member_list,
+    ),
     line(Row::Channel, ALT, UP_DOWN, shell::shortcuts_channel),
     line(
         Row::UnreadChannel,
@@ -154,6 +166,12 @@ const GENERAL: &[Line] = &[
         SHIFT,
         &[Key::Escape],
         shell::shortcuts_server_read,
+    ),
+    line(
+        Row::Settings,
+        CTRL,
+        &[Key::Comma],
+        shell::shortcuts_settings,
     ),
     // The desktop app's own, up to the text size (GEL-259).
     line(
@@ -189,6 +207,12 @@ const GENERAL: &[Line] = &[
 ];
 
 const VOICE: &[Line] = &[
+    line(
+        Row::CallChannel,
+        CTRL.plus(ALT),
+        &[Key::V],
+        shell::shortcuts_call_channel,
+    ),
     line(Row::Cinema, PLAIN, &[Key::K], shell::shortcuts_cinema),
     line(
         Row::VoiceChat,
@@ -223,6 +247,19 @@ const WRITING: &[Line] = &[
         PLAIN,
         &[Key::ArrowUp],
         shell::shortcuts_edit_last,
+    ),
+    line(
+        Row::Emoji,
+        CTRL.plus(ALT),
+        &[Key::O],
+        shell::shortcuts_emoji,
+    ),
+    line(Row::Gif, CTRL.plus(ALT), &[Key::G], shell::shortcuts_gif),
+    line(
+        Row::Attach,
+        CTRL.plus(ALT),
+        &[Key::A],
+        shell::shortcuts_attach,
     ),
     line(Row::Bold, CTRL, &[Key::B], shell::shortcuts_bold),
     line(Row::Italic, CTRL, &[Key::I], shell::shortcuts_italic),
@@ -422,6 +459,7 @@ fn printed(key: Key) -> &'static str {
         Key::Plus => "+",
         Key::Minus => "-",
         Key::Slash => "/",
+        Key::Comma => ",",
         Key::Enter => shell::keys_enter(),
         Key::Home => shell::keys_home(),
         Key::End => shell::keys_end(),
@@ -612,6 +650,7 @@ mod tests {
                 default(CallAction::Mute),
                 default(CallAction::Deafen),
                 default(CallAction::Live),
+                "Strg+Alt+V".into(),
                 "K".into(),
                 "C".into(),
                 "M / Leertaste".into()
@@ -799,13 +838,23 @@ mod tests {
             rows.map(|(k, l)| format!("{}: {l}", k.join("+"))).collect()
         };
         assert!(rows(0).contains(&"Alt+← / →: Zurück oder vorwärts".to_owned()));
+        // GEL-210.
+        for row in [
+            "Strg+Alt+Y: Mitgliederliste oder Profil ein- oder ausblenden",
+            "Strg+,: Einstellungen öffnen",
+        ] {
+            assert!(rows(0).contains(&row.to_owned()), "{row}");
+        }
         assert_eq!(
-            rows(2)[..4],
+            rows(2)[..7],
             [
                 "Eingabe: Nachricht senden oder Bearbeitung speichern",
                 "Umschalt+Eingabe: Neue Zeile",
                 "Esc: Antwort oder Bearbeitung abbrechen",
                 "↑: Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten",
+                "Strg+Alt+O: Emoji einfügen",
+                "Strg+Alt+G: GIF suchen",
+                "Strg+Alt+A: Datei anhängen",
             ]
         );
         assert_eq!(
@@ -870,7 +919,7 @@ mod tests {
         let opens = |key, held| super::super::opens(key, held, false).is_some();
         assert_eq!(unlisted(&[GENERAL], opens), nothing);
         let steps = |key, held| shell::shell_key(key, held).is_some();
-        assert_eq!(unlisted(&[GENERAL], steps), nothing);
+        assert_eq!(unlisted(&[GENERAL, VOICE, WRITING], steps), nothing);
         let sizes = |key, held| {
             let press = egui::Event::Key {
                 key,
@@ -900,6 +949,7 @@ mod tests {
     #[test]
     fn the_rows_name_the_keys_that_work() {
         use super::super::Opens;
+        use crate::screens::chat::composer::Tool;
         use crate::screens::shell::{ShellKey, Step, shell_key};
         let key = |row, n: usize| {
             let (held, on) = keys_of(row);
@@ -913,8 +963,18 @@ mod tests {
             let (on, held) = key(row, 0);
             assert_eq!(super::super::opens(on, held, false), Some(what));
         }
-        let (on, held) = key(Row::ChannelList, 0);
-        assert_eq!(shell_key(on, held), Some(ShellKey::Fold));
+        for (row, does) in [
+            (Row::ChannelList, ShellKey::Fold),
+            (Row::MemberList, ShellKey::Members),
+            (Row::Settings, ShellKey::Settings),
+            (Row::CallChannel, ShellKey::Call),
+            (Row::Emoji, ShellKey::Tool(Tool::Emoji)),
+            (Row::Gif, ShellKey::Tool(Tool::Gif)),
+            (Row::Attach, ShellKey::Tool(Tool::Attach)),
+        ] {
+            let (on, held) = key(row, 0);
+            assert_eq!(shell_key(on, held), Some(does));
+        }
         for (row, step) in [
             (Row::Channel, Step::Channel),
             (Row::UnreadChannel, Step::Unread),

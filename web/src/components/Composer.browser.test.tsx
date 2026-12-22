@@ -1,15 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const sent = vi.hoisted(() => ({ mutate: vi.fn() }));
+const gifs = vi.hoisted(() => ({ enabled: false }));
 vi.mock("../messages/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/queries.ts")>()),
   useSendMessage: () => sent,
 }));
 vi.mock("../gifs/queries.ts", () => ({
-  useGifStatus: () => ({ data: { enabled: false } }),
+  useGifStatus: () => ({ data: { enabled: gifs.enabled } }),
+  useGifFeed: () => ({ isPending: true, isError: false, data: undefined }),
+  useGifFavourites: () => ({ ready: false, gifs: [], full: false }),
+  useStarGif: () => ({ mutate: () => {} }),
 }));
 const server = vi.hoisted(() => ({ messageContext: vi.fn() }));
 vi.mock("../messages/search.ts", async (importOriginal) => ({
@@ -45,7 +49,7 @@ import {
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import { replyTo, type Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
-import { forwardTypingToComposer } from "./composerFocus.ts";
+import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { typed } from "./shortcutSheet.testing.ts";
@@ -63,6 +67,7 @@ let channel = 0;
 let serverEmoji: readonly ServerEmoji[] = [];
 beforeEach(() => {
   serverEmoji = [];
+  gifs.enabled = false;
   sent.mutate.mockReset();
   // Drafts are kept per signed-in account.
   useSession.setState({
@@ -1677,5 +1682,57 @@ describe("a message that was not sent coming back (GEL-307)", () => {
     expect(Object.keys(usePendingMessages.getState().attempts)).toEqual([
       attempt.id,
     ]);
+  });
+});
+
+// GEL-210: what the shell's Strg+Alt+O, +G and +A open here.
+describe("the composer's tools by shortcut", () => {
+  const dialog = (name: string) => page.getByRole("dialog", { name });
+  /** Clicks on a file input, which would open the file dialog. */
+  function fileDialogs() {
+    const opened = vi.fn();
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (
+      this: HTMLInputElement,
+    ) {
+      if (this.type === "file") opened(this.accept);
+    });
+    return opened;
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("opens the emoji picker and the GIF search", async () => {
+    gifs.enabled = true;
+    await renderComposer();
+    openComposerTool("emoji");
+    await expect.element(dialog("Emoji einfügen")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog("Emoji einfügen")).not.toBeInTheDocument();
+    openComposerTool("gif");
+    await expect.element(dialog("GIF senden")).toBeVisible();
+  });
+
+  it("opens the file dialog for any file, without the paperclip's menu", async () => {
+    const opened = fileDialogs();
+    await renderComposer();
+    openComposerTool("attach");
+    expect(opened.mock.calls).toEqual([[""]]);
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("does nothing where the button is off or the composer is gone", async () => {
+    const opened = fileDialogs();
+    // No right to send files; the instance has GIFs switched off.
+    const { screen } = await renderComposer(undefined, false);
+    openComposerTool("attach");
+    openComposerTool("gif");
+    await frames();
+    expect(opened).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await screen.unmount();
+    openComposerTool("emoji");
+    await frames();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 });

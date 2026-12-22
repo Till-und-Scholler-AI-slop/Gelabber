@@ -813,6 +813,10 @@ share, Live and leave live in the call bar (section 10). The panel holds: profil
 button (it opens the account popover), the saved messages and the settings gear. Since #570 there is no
 user-menu chevron: its entries are in the account popover.
 
+The gear and Strg+, (v0.31, GEL-210; `pages/lastSettingsArea.ts`, native `settings::entry`) lead to
+"Audio" during a call, else to the area this account opened last on this device, the first time to
+"Darstellung".
+
 | Element | Spec |
 |---|---|
 | `.user-dock` | `margin-top:auto` (bottom of the sidebar column) |

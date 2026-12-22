@@ -989,14 +989,14 @@ try {
       await page.keyboard.press("Escape");
       await account.waitFor({ state: "hidden" });
       assert.ok(await focused(profile));
-      // The gear is Settings in a call too; the call bar stays.
+      // The gear opens the call's settings, Audio; the call bar stays.
       const gear = page.locator(".user-panel").getByRole("link", {
         name: "Einstellungen",
         exact: true,
       });
       await tabTo(gear);
       await page.keyboard.press("Enter");
-      await page.waitForURL((url) => url.pathname === "/settings/appearance");
+      await page.waitForURL((url) => url.pathname === "/settings/audio");
       await dock.waitFor();
       await page.goBack();
       const leave = dock.getByRole("button", {

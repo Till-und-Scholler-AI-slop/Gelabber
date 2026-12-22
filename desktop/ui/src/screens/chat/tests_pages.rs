@@ -1696,6 +1696,23 @@ fn in_a_call_the_push_to_talk_key_talks_instead_of_typing() {
     assert_eq!(drafts(&harness), ["v"]);
 }
 
+/// GEL-210: Strg+Alt+O opens the composer's picker, also while it is
+/// focused.
+#[test]
+fn the_emoji_key_opens_the_picker() {
+    let (_config, api) = writable("picker-key");
+    let home = crate::app::testkit::HOME;
+    let channel = crate::app::testkit::ALLGEMEIN;
+    let mut harness = launcher(&api, &format!("/s/{home}/c/{channel}"));
+    wait_for_label(&mut harness, "Nachricht an #allgemein");
+    harness.run_steps(4);
+    press(&mut harness, Row::Emoji, 0);
+    // The button and the picker's title.
+    wait_for(&mut harness, "the picker", |h| {
+        h.query_all_by_label("Emoji einfügen").count() > 1
+    });
+}
+
 /// A picker left open closes with its page: back (Alt+←) and forward
 /// again find the composer without it, the draft kept.
 #[test]

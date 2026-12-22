@@ -173,6 +173,9 @@ crate::strings! {
         | "Cancel the reply or the edit";
     shortcuts_edit_last = "Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten"
         | "In the empty message field: edit your last message";
+    shortcuts_emoji = "Emoji einfügen" | "Insert an emoji";
+    shortcuts_gif = "GIF suchen" | "Search for a GIF";
+    shortcuts_attach = "Datei anhängen" | "Attach a file";
     shortcuts_bold = "Markierten Text fett setzen" | "Make the selected text bold";
     shortcuts_italic = "Markierten Text kursiv setzen, ohne Markierung: Posteingang"
         | "Make the selected text italic, without a selection: inbox";
@@ -183,6 +186,8 @@ crate::strings! {
     shortcuts_search_wide = "Auf dem Server oder in allen Direktnachrichten suchen"
         | "Search the server or all direct messages";
     shortcuts_channel_list = "Kanalliste ein- oder ausblenden" | "Show or hide the channel list";
+    shortcuts_member_list = "Mitgliederliste oder Profil ein- oder ausblenden"
+        | "Show or hide the member list or the profile";
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
     shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"
         | "Previous or next unread channel";
@@ -194,6 +199,7 @@ crate::strings! {
     shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
+    shortcuts_settings = "Einstellungen öffnen" | "Open settings";
     shortcuts_help = "Diese Übersicht" | "This overview";
     /// The desktop app's own: Alt+←/→.
     shortcuts_history = "Zurück oder vorwärts" | "Back or forward";
@@ -242,6 +248,7 @@ crate::strings! {
     shortcuts_leave = "Anruf verlassen" | "Leave the call";
     shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
         | "Switch between voice activity and push to talk";
+    shortcuts_call_channel = "Zum Sprachkanal deines Anrufs" | "Go to your call’s voice channel";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"

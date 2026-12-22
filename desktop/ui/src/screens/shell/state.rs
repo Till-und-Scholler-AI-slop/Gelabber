@@ -40,6 +40,8 @@ pub struct Memory {
     /// server → the `updated_at` of the welcome text collapsed there
     /// (GEL-156).
     pub collapsed_welcome: HashMap<Uuid, DateTime<Utc>>,
+    /// The settings area open last (web pages/lastSettingsArea.ts).
+    pub settings_area: Option<String>,
 }
 
 /// The most places [`Memory::recent`] keeps.

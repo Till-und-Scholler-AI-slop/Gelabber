@@ -129,8 +129,9 @@ describe("settings → audio and video", () => {
     const audio = renderToStaticMarkup(<SettingsAreaContent area="audio" />);
     expect(audio).toContain('id="audio-input"');
     expect(audio).not.toContain('id="video-input"');
-    expect(audio).toMatch(/<section id="diagnostics"[^>]*>/);
-    expect(audio).toMatch(/<h3[^>]*tabindex="-1"[^>]*>Diagnose<\/h3>/);
+    expect(audio).toMatch(
+      /<h3 id="diagnostics" tabindex="-1"[^>]*>Diagnose<\/h3>/,
+    );
     expect(audio).toContain('aria-label="Sprachdiagnose"');
     expect(audio.indexOf('id="audio-input"')).toBeLessThan(
       audio.indexOf('id="diagnostics"'),

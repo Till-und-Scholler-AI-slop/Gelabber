@@ -90,6 +90,7 @@ export function TwoFactorRow({
   };
   return (
     <ActionRow
+      section="two-factor"
       title={t("security.twoFactor")}
       hint={
         twoFactor.since === null

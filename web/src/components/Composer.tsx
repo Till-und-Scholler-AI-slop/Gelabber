@@ -68,6 +68,7 @@ import {
   focusComposer,
   mayFocusOnOpen,
   registerComposer,
+  type ComposerTool,
 } from "./composerFocus.ts";
 import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader } from "./ReactionBar.tsx";
@@ -247,9 +248,24 @@ export function Composer({
     if (repliedId) focusReply();
   }, [repliedId]);
   // The shell hands letters typed on the page to this field (GEL-143).
+  // Their shortcuts do what the buttons do, and nothing where those are off.
+  const attachInput = useRef<HTMLInputElement>(null);
+  const openTool = useEffectEvent((tool: ComposerTool) => {
+    if (tool === "attach") {
+      if (canSendFiles) attachInput.current?.click();
+    } else if (tool === "emoji") {
+      setGifSearch(null);
+      setEmojiOpen(true);
+    } else if (gifsEnabled && !gifBlocked) {
+      setEmojiOpen(false);
+      setGifSearch("");
+    }
+  });
   useLayoutEffect(() => {
     const input = composerInput.current;
-    return input ? registerComposer(input) : undefined;
+    return input
+      ? registerComposer(input, (tool) => openTool(tool))
+      : undefined;
   }, [canSend]);
   // Opening a conversation puts the keyboard here, to write at once. In
   // the next frame: the quick switcher that opened it gives focus back to
@@ -1016,6 +1032,7 @@ export function Composer({
           <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
             {canSendFiles || canPoll ? (
               <AttachPicker
+                filesRef={attachInput}
                 onFiles={
                   canSendFiles
                     ? (selected) => {
@@ -1308,9 +1325,12 @@ function normalisedLength(raw: string): string {
  *  "Datei" is the full list of types. With nothing else to offer, a mouse
  *  opens the file dialog at once. */
 function AttachPicker({
+  filesRef: files,
   onFiles,
   onPoll,
 }: {
+  /** The input of "Datei": its click opens the file dialog. */
+  filesRef: RefObject<HTMLInputElement | null>;
   onFiles?: (files: File[]) => void;
   onPoll?: () => void;
 }) {
@@ -1318,7 +1338,6 @@ function AttachPicker({
   const touch = useMediaQuery("(pointer: coarse)");
   const asMenu = touch || onPoll !== undefined;
   const [open, setOpen] = useState(false);
-  const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);

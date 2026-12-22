@@ -10,6 +10,7 @@ import {
 } from "../components/NotificationPrivacy.tsx";
 import { PresenceSetting } from "../components/PresenceSetting.tsx";
 import { ReactionNoticeSetting } from "../components/ReactionNoticeSetting.tsx";
+import { ServerNotificationLevels } from "../components/ServerNotificationLevels.tsx";
 import { InstallApp } from "../pwa/InstallApp.tsx";
 import { ThemesPanel } from "../theme/ThemesPanel.tsx";
 import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
@@ -57,6 +58,7 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
           <MessageAlertSettings />
           <ReactionNoticeSetting />
           <LiveNoticeSetting />
+          <ServerNotificationLevels />
           <NotificationPrivacySetting />
           <PresenceSetting />
         </>

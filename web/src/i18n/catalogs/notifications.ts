@@ -119,6 +119,12 @@ export const notifications = defineCatalog(
     "mentions.suppressEveryone.hint":
       "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter.",
     "dialog.channelsLegend": "Kategorien und Kanäle mit eigener Einstellung",
+    "dialog.allSettings": "Alle Benachrichtigungseinstellungen",
+    "servers.title": "Server",
+    "servers.none":
+      "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest.",
+    "servers.change": "Ändern",
+    "servers.changeLabel": "Benachrichtigungen von {name} ändern",
     "channels.none": "Alle Kategorien und Kanäle folgen dem Server.",
     "channels.reset": "Zurücksetzen",
     "channels.resetLabel": "{name} zurücksetzen",
@@ -275,6 +281,12 @@ export const notifications = defineCatalog(
     "mentions.suppressEveryone.hint":
       "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.",
     "dialog.channelsLegend": "Categories and channels with their own setting",
+    "dialog.allSettings": "All notification settings",
+    "servers.title": "Servers",
+    "servers.none":
+      "No server has its own setting yet. Set one in a server's menu.",
+    "servers.change": "Change",
+    "servers.changeLabel": "Change notifications of {name}",
     "channels.none": "Every category and channel follows the server.",
     "channels.reset": "Reset",
     "channels.resetLabel": "Reset {name}",
