@@ -1926,7 +1926,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "eframe",
  "gelabber-client",
@@ -1937,11 +1937,11 @@ dependencies = [
 
 [[package]]
 name = "gelabber-background"
-version = "0.30.0"
+version = "0.31.0"
 
 [[package]]
 name = "gelabber-call"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "futures-util",
  "gelabber-client",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-client"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -1985,14 +1985,14 @@ dependencies = [
 
 [[package]]
 name = "gelabber-i18n"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "gelabber-media-core"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "cmake",
  "deep_filter",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "gelabber-parity"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2024,11 +2024,11 @@ dependencies = [
 
 [[package]]
 name = "gelabber-testing"
-version = "0.30.0"
+version = "0.31.0"
 
 [[package]]
 name = "gelabber-ui"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "arboard",
  "base64",
