@@ -137,8 +137,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   text(value.name) &&
   text(value.owner_id) &&
   absentOr(value.icon_url, textOrNull) &&
-  absentOr(value.banner_url, textOrNull) &&
-  absentOr(value.description, text) &&
+  textOrNull(value.banner_url) &&
+  text(value.description) &&
   text(value.created_at) &&
   text(value.role) &&
   texts(value.permissions) &&
@@ -151,8 +151,11 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.afk_channel_id) &&
   count(value.afk_timeout_s) &&
   textOrNull(value.system_channel_id) &&
-  absentOr(value.role_choice, flag) &&
-  absentOr(value.needs_rules, flag) &&
+  flag(value.role_choice) &&
+  flag(value.join_approval) &&
+  textOrNull(value.join_request_prompt) &&
+  flag(value.join_message_required) &&
+  flag(value.needs_rules) &&
   absentOr(
     value.rail_folder,
     (folder) => folder === null || isRailFolder(folder),
@@ -235,8 +238,8 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   count(value.position) &&
   flag(value.hoist) &&
   flag(value.mentionable) &&
-  absentOr(value.self_assignable, flag) &&
-  absentOr(value.description, textOrNull) &&
+  flag(value.self_assignable) &&
+  textOrNull(value.description) &&
   text(value.created_at);
 
 const isServerEmoji = (value: unknown) =>
@@ -257,6 +260,9 @@ export const isRules: Check<Rules> = (value): value is Rules =>
   flag(value.required) &&
   count(value.version);
 
+const isJoinModeOrNull = (value: unknown) =>
+  value === null || isJoinMode(value);
+
 const isRulesOrNull = (value: unknown) => value === null || isRules(value);
 
 export const isServerDetail: Check<ServerDetail> = (
@@ -268,12 +274,9 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
   listOf((value as Fields).emoji, isServerEmoji) &&
-  absentOr((value as Fields).welcome, isWelcomeOrNull) &&
-  absentOr(
-    (value as Fields).directory_join_mode,
-    (mode) => mode === null || isJoinMode(mode),
-  ) &&
-  absentOr((value as Fields).rules, isRulesOrNull);
+  isWelcomeOrNull((value as Fields).welcome) &&
+  isJoinModeOrNull((value as Fields).directory_join_mode) &&
+  isRulesOrNull((value as Fields).rules);
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 

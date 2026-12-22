@@ -31,6 +31,13 @@ const server = (id: string, name: string): Server => ({
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id,
   name,
   owner_id: "ada",
@@ -64,6 +71,9 @@ const detail = (
   members: [],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 });
 const dm = (id: string, name: string): DirectMessage => ({
   id,

@@ -48,6 +48,8 @@ const role = (
   position,
   hoist: false,
   mentionable: false,
+  self_assignable: false,
+  description: null,
   created_at,
 });
 const channel = (limited: boolean, role_ids: string[] = []): Channel => ({
@@ -67,6 +69,13 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -83,6 +92,9 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   members: [],
   roles,
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 });
 const person = (
   user_id: string,

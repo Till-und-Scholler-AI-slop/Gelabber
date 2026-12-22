@@ -123,9 +123,8 @@ export type JoinRequest = {
   message: string;
   created_at: string;
   /** The invite link it came through (GEL-153), `null` from the directory;
-   * `by` is `null` once the inviter's account is gone. Absent from a v0.29
-   * server (remove in v0.31). */
-  invite?: { code: string; by: { id: string; name: string } | null } | null;
+   * `by` is `null` once the inviter's account is gone. */
+  invite: { code: string; by: { id: string; name: string } | null } | null;
 };
 
 type JoinPerson = { id: string; name: string; avatar_url: string | null };

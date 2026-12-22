@@ -142,6 +142,13 @@ const server = (channels: string[]): ServerDetail => ({
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Spieleabend",
   owner_id: "jonas",
@@ -158,6 +165,9 @@ const server = (channels: string[]): ServerDetail => ({
   members: [],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 });
 
 let served: ServerDetail;
@@ -358,6 +368,8 @@ describe("a text channel that lets only some roles write", () => {
     position,
     hoist: false,
     mentionable: false,
+    self_assignable: false,
+    description: null,
     created_at,
   });
   const limitedTo = (
@@ -576,6 +588,8 @@ describe("the start of a channel", () => {
     position,
     hoist: false,
     mentionable: false,
+    self_assignable: false,
+    description: null,
     created_at,
   });
   const start = () => page.getByRole("region", { name: "Anfang" });
@@ -757,6 +771,8 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
           position: 0,
           hoist: false,
           mentionable: false,
+          self_assignable: false,
+          description: null,
           created_at,
         },
       ],

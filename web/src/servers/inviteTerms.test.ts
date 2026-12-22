@@ -76,7 +76,7 @@ describe("the terms of a link", () => {
     expires_at: string | null,
     max_uses: number | null,
     created_at = CREATED,
-    role_ids?: string[],
+    role_ids: string[] = [],
   ): Invite => ({
     code,
     server_id: "s1",
@@ -87,6 +87,7 @@ describe("the terms of a link", () => {
     uses: 0,
     creator_name: "Lena",
     creator_avatar_url: null,
+    admits_directly: false,
     role_ids,
   });
 
@@ -149,8 +150,5 @@ describe("the terms of a link", () => {
     expect(giving("r1")).toBe(one);
     expect(giving("r2", "r1")).toBe(both);
     expect(giving("r2")).toBeUndefined();
-    // A v0.29 server names no roles (remove in v0.31).
-    const old = week("old");
-    expect(ownLink([both, old], DEFAULT_INVITE_TERMS)).toBe(old);
   });
 });

@@ -45,6 +45,9 @@ vi.mock("../servers/queries.ts", () => ({
       members: [],
       roles: [],
       emoji: [],
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
     } as unknown as ServerDetail,
   }),
 }));

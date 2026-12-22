@@ -23,6 +23,11 @@ const SERVER: ServerDetail = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "jonas",
@@ -64,11 +69,14 @@ const SERVER: ServerDetail = {
       position: 0,
       hoist: false,
       mentionable: false,
+      description: null,
       self_assignable: true,
       created_at,
     },
   ],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
   rules: { text: "**Seid nett** zueinander", required: true, version: 1 },
 };
 
@@ -241,20 +249,6 @@ it("asks nothing of a member who has nothing to accept, who can read them", asyn
   await expect.element(dialog.getByText("Seid nett")).toBeVisible();
   await expect.element(accept).not.toBeInTheDocument();
   await dialog.getByRole("button", { name: "Fertig" }).click();
-  await expect.element(dialog).not.toBeInTheDocument();
-});
-
-it("offers nothing on a v0.29 server, which knows no rules", async () => {
-  await visit({
-    ...SERVER,
-    rules: undefined,
-    needs_rules: undefined,
-    role_choice: false,
-  });
-  await expect
-    .element(page.getByRole("button", { name: "Regeln", exact: true }))
-    .not.toBeInTheDocument();
-  await expect.element(banner).not.toBeInTheDocument();
   await expect.element(dialog).not.toBeInTheDocument();
 });
 

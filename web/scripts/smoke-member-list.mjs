@@ -52,6 +52,13 @@ const server = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({
@@ -105,6 +112,9 @@ function detail(count) {
     ],
     roles: [],
     emoji: [],
+    welcome: null,
+    directory_join_mode: null,
+    rules: null,
   };
 }
 

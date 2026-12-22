@@ -24,6 +24,8 @@ const week = {
   uses: 0,
   creator_name: "Lena",
   creator_avatar_url: null,
+  role_ids: [],
+  admits_directly: false,
 } satisfies Invite;
 
 function setup(own = vi.fn(() => Promise.resolve<Invite[]>([]))) {

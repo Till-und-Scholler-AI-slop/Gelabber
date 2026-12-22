@@ -29,6 +29,13 @@ const SERVER: ServerDetail = {
   afk_channel_id: null,
   afk_timeout_s: 900,
   system_channel_id: null,
+  banner_url: null,
+  description: "",
+  role_choice: false,
+  join_approval: false,
+  join_request_prompt: null,
+  join_message_required: false,
+  needs_rules: false,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -45,6 +52,9 @@ const SERVER: ServerDetail = {
   members: [member("lena", "Lena"), member("ada", "Ada")],
   roles: [],
   emoji: [],
+  welcome: null,
+  directory_join_mode: null,
+  rules: null,
 };
 const ada = { id: "ada", name: "Ada", avatar_url: null };
 const entry = (id: number, overrides: Partial<AuditEntry> = {}) => ({
