@@ -449,6 +449,7 @@ impl GelabberApp {
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
         self.nav.settle_unsaved();
+        screens::server_settings::settle_leave_question(&ctx, &self.nav);
         hand_over_jump(&ctx, &mut self.nav);
         screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);

@@ -5,7 +5,7 @@
 import { useBlocker } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useId, useState } from "react";
 
-import { confirmAction } from "../components/confirm.ts";
+import { confirmAction, useConfirm } from "../components/confirm.ts";
 import { discardChanges } from "../components/modalClose.ts";
 
 export type UnsavedForms = {
@@ -14,18 +14,29 @@ export type UnsavedForms = {
   any: () => boolean;
   /** Resolves whether the page may go, asking while anything is unsaved. */
   mayLeave: () => Promise<boolean>;
+  /** Takes the question back, unanswered: the page is gone. */
+  withdraw: () => void;
 };
 
 export function unsavedForms(): UnsavedForms {
   const forms = new Set<string>();
   const any = () => forms.size > 0;
+  let question: number | undefined;
   return {
     mark: (id, unsaved) => {
       if (unsaved) forms.add(id);
       else forms.delete(id);
     },
     any,
-    mayLeave: async () => !any() || confirmAction(discardChanges()),
+    mayLeave: async () => {
+      if (!any()) return true;
+      const answer = confirmAction(discardChanges());
+      question = useConfirm.getState().pending?.id;
+      return answer;
+    },
+    withdraw: () => {
+      if (question !== undefined) useConfirm.getState().answer(question, false);
+    },
   };
 }
 
@@ -38,6 +49,7 @@ export const UnsavedFormsContext = createContext<UnsavedForms | null>(null);
  * when the user was removed from the server, it navigates with `ignoreBlocker`. */
 export function useUnsavedForms(): UnsavedForms {
   const [forms] = useState(unsavedForms);
+  useEffect(() => forms.withdraw, [forms]);
   useBlocker({
     shouldBlockFn: async ({ current, next }) =>
       current.pathname !== next.pathname && !(await forms.mayLeave()),

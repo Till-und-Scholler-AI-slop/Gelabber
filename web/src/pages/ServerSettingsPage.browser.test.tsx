@@ -10,7 +10,7 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -986,33 +986,49 @@ async function goesHome(router: Awaited<ReturnType<typeof open>>) {
   await expect.element(question()).not.toBeInTheDocument();
 }
 
+/** The page with an unsaved name, and the gateway's word to it. */
+async function openWithGateway() {
+  stubApi(() => undefined);
+  const listeners: ((err: ErrFrame) => void)[] = [];
+  const onErr = vi
+    .spyOn(getGateway(), "onErr")
+    .mockImplementation((listener) => {
+      listeners.push(listener);
+      return () => undefined;
+    });
+  onTestFinished(() => onErr.mockRestore());
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    false,
+    undefined,
+    () => {
+      useRealtimeBridge("s1");
+      return <Outlet />;
+    },
+  );
+  await nameField().fill("Küche");
+  return {
+    router,
+    say: (e: string) => listeners.at(-1)!({ op: "err", e, s: "s1" }),
+  };
+}
+
 it.each(["kicked", "banned", "server_blocked"])(
   "goes home from an unsaved name when the gateway says %s",
   async (e) => {
-    stubApi(() => undefined);
-    const listeners: ((err: ErrFrame) => void)[] = [];
-    const onErr = vi
-      .spyOn(getGateway(), "onErr")
-      .mockImplementation((listener) => {
-        listeners.push(listener);
-        return () => undefined;
-      });
-    const router = await open(
-      { ...SERVER, permissions: ["manage_server"] },
-      false,
-      undefined,
-      () => {
-        useRealtimeBridge("s1");
-        return <Outlet />;
-      },
-    );
-    await nameField().fill("Küche");
-
-    listeners.at(-1)!({ op: "err", e, s: "s1" });
+    const { router, say } = await openWithGateway();
+    say(e);
     await goesHome(router);
-    onErr.mockRestore();
   },
 );
+
+it("takes an open question along when the user is removed", async () => {
+  const { router, say } = await openWithGateway();
+  await closeSettings();
+  await expect.element(question()).toBeVisible();
+  say("kicked");
+  await goesHome(router);
+});
 
 it("asks only whether to leave the server, from its menu", async () => {
   stubApi(() => [204, null]);

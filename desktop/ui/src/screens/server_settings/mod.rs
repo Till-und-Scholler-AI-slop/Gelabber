@@ -31,7 +31,7 @@ use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::app::{AppCtx, Then};
+use crate::app::{AppCtx, Nav, Then};
 use crate::icons::Icon;
 use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
@@ -325,6 +325,15 @@ fn leave_question(ctx: &egui::Context, app: &mut AppCtx) {
                 chat::discard_confirm(),
             ),
         );
+    }
+}
+
+/// Once per frame, after any page: the question is open only while the user
+/// waits to leave. A save that ended or the app's own move leaves without
+/// an answer.
+pub(crate) fn settle_leave_question(ctx: &egui::Context, nav: &Nav) {
+    if !nav.leaving() {
+        controls::withdraw(ctx, LEAVE);
     }
 }
 
@@ -4394,6 +4403,74 @@ mod tests {
         wait_for_label(&mut harness, QUESTION);
         click_role(&mut harness, A11y::Button, "Verwerfen");
         wait_for_path(&mut harness, &channel);
+    }
+
+    /// GEL-134: a save that ends while the question is open leaves without
+    /// an answer; the question goes with the page, so the next settings page
+    /// shows none and closes on Esc.
+    #[test]
+    fn a_save_that_ends_takes_the_leave_question_along() {
+        use crate::app::testkit::{
+            FakeApi, HOME, click_role, wait_for_label, wait_for_path, wait_until, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        const QUESTION: &str = "Änderungen verwerfen?";
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-late-save");
+        let gate = std::sync::Arc::new(parking_lot::Mutex::new(()));
+        let saves = gate.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            let path_of_server = format!("/servers/{HOME}");
+            if (method, path) == ("PATCH", path_of_server.as_str()) {
+                drop(saves.lock());
+                let mut reply = workspace("GET", path)?;
+                reply.body["name"] = "Wohnzimmer neu".into();
+                return Some(reply);
+            }
+            workspace(method, path)
+        });
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        let saving = gate.lock();
+        click_role(&mut harness, A11y::Button, "Speichern");
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, QUESTION);
+        drop(saving);
+        wait_until(&mut harness, "the settings to close", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.nav().location().path != format!("/s/{HOME}/settings")
+        });
+
+        let app = harness.state_mut().app().expect("the app");
+        app.navigate("/settings/appearance");
+        wait_for_path(&mut harness, "/settings/appearance");
+        harness.run_steps(3);
+        assert!(harness.query_by_label(QUESTION).is_none());
+        harness.key_press(egui::Key::Escape);
+        wait_until(&mut harness, "Esc to close the page", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.nav().location().path != "/settings/appearance"
+        });
+    }
+
+    /// GEL-134: the app's own move, as when the user was removed from the
+    /// server, takes the open question along.
+    #[test]
+    fn the_apps_own_move_takes_the_leave_question_along() {
+        use crate::app::testkit::{FakeApi, wait_for_label, wait_for_path, workspace};
+        use egui_kittest::kittest::Queryable;
+        const QUESTION: &str = "Änderungen verwerfen?";
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-own-move");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, QUESTION);
+        let app = harness.state_mut().app().expect("the app");
+        app.nav_mut().replace("/settings/appearance");
+        wait_for_path(&mut harness, "/settings/appearance");
+        harness.run_steps(3);
+        assert!(harness.query_by_label(QUESTION).is_none());
     }
 
     /// GEL-134: "Zurücksetzen" brings the saved name back without a

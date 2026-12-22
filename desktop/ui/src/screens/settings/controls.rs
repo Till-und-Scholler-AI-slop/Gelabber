@@ -1225,6 +1225,14 @@ pub fn ask(ctx: &egui::Context, confirm: Confirm) {
     s.answered = None;
 }
 
+/// Takes back the question asked with `key`, open or answered.
+pub fn withdraw(ctx: &egui::Context, key: &str) {
+    let slot = confirm_slot(ctx);
+    let mut s = slot.lock();
+    s.open.take_if(|open| open.key == key);
+    s.answered.take_if(|answered| answered.key == key);
+}
+
 /// The answer to the question asked with `key`, once, when there is one.
 pub fn answer(ctx: &egui::Context, key: &str) -> Option<bool> {
     answer_moderation(ctx, key).map(|(yes, _)| yes)
