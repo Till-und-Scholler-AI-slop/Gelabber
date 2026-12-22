@@ -2125,6 +2125,29 @@ impl Http {
         .await
     }
 
+    /// Accepts the rules of the `version` the caller read (GEL-160); a 422
+    /// with `version: outdated` once the owner asked everyone again since.
+    pub async fn accept_rules(&self, server: Uuid, version: i32) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/servers/{server}/rules/accept"),
+                &json!({"version": version}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Every member but the owner has to accept the rules again (GEL-160).
+    pub async fn ask_rules_again(&self, server: Uuid) -> Result<Rules> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/rules/ask-again"),
+            &json!({}),
+        )
+        .await
+    }
+
     /// `POST /api/roles/{id}/members`: gives the role to `add` and takes it
     /// from `remove` (at most 50 together), in one write. The answer is
     /// every holder after it.

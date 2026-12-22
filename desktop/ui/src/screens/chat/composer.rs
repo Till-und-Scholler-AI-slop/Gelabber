@@ -629,11 +629,16 @@ pub fn height(
 
 /// `validateContent` of a message's wire text: the field code, or `None`.
 pub fn validate_content(wire: &str) -> Option<&'static str> {
+    validate_text(wire, CONTENT_MAX)
+}
+
+/// [`validate_content`] of a text that may have `max` characters.
+pub fn validate_text(wire: &str, max: i64) -> Option<&'static str> {
     let value = wire.replace("\r\n", "\n").replace('\r', "\n");
     let value = value.trim();
     if value.is_empty() {
         Some("required")
-    } else if value.chars().count() as i64 > CONTENT_MAX {
+    } else if value.chars().count() as i64 > max {
         Some("too_long")
     } else if value
         .chars()

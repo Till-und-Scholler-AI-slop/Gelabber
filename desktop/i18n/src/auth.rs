@@ -119,6 +119,9 @@ crate::strings! {
         | "This code does not exist or has expired.";
     field_error_stale = "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu."
         | "Your image was changed somewhere else in the meantime. Reload the page.";
+    /// Rules of a round the owner has replaced since (GEL-160).
+    field_error_rules_outdated = "Die Regeln gelten neu. Lies und akzeptiere sie noch einmal."
+        | "The rules apply anew. Read and accept them once more.";
     field_error_exclusive = "Ein GIF wird ohne Dateien gesendet." | "A GIF is sent without files.";
     field_error_unavailable = "GIFs sind auf diesem Server nicht eingerichtet."
         | "GIFs aren’t set up on this server.";

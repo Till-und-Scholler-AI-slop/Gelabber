@@ -275,6 +275,8 @@ pub enum Dialog {
     ServerProfile(Box<super::server_profile::Edit>),
     /// "Rollen wählen" (GEL-163).
     RoleChoice(super::role_choice::Edit),
+    /// The rules (GEL-160).
+    Rules(super::rules::Reading),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
@@ -407,6 +409,9 @@ pub struct ShellState {
     /// The memberships, by server and when they began, whose steps after
     /// joining were closed here.
     pub closed_join_steps: HashSet<(Uuid, chrono::DateTime<chrono::Utc>)>,
+    /// The rules closed without accepting them: the server, when the
+    /// membership began, and the version.
+    pub closed_rules: HashSet<(Uuid, chrono::DateTime<chrono::Utc>, i32)>,
     /// Servers being left or deleted: still listed until the request ends.
     pub left: HashSet<Uuid>,
 }

@@ -1,9 +1,10 @@
 //! What holds a member back in a server as the interface shows it: a
-//! timeout (GEL-113) or the waiting period of a new member (GEL-157), in
-//! place of the composer and instead of a voice join; a timeout also as a
-//! mark in the member list. Each frame compares the end with the clock and
-//! asks for a frame when the sentence changes, so all of it ends there
-//! without the server being asked again.
+//! timeout (GEL-113), rules not accepted yet (GEL-160) or the waiting
+//! period of a new member (GEL-157), in place of the composer and instead of
+//! a voice join; a timeout also as a mark in the member list. Each frame
+//! compares the end with the clock and asks for a frame when the sentence
+//! changes, so what ends by itself does so without the server being asked
+//! again.
 
 use chrono::{DateTime, Utc};
 use gelabber_client::{Hold, Server};
@@ -30,6 +31,7 @@ pub fn hold(ctx: &egui::Context, server: &Server, now: DateTime<Utc>) -> Option<
     let hold = server.hold(now)?;
     let next = match hold {
         Hold::Timeout(end) => end - now,
+        Hold::Rules => return Some(hold),
         Hold::Waiting(end) => end - now - left(end - now).changes_at,
     };
     ctx.request_repaint_after(next.to_std().unwrap_or_default());
@@ -37,11 +39,12 @@ pub fn hold(ctx: &egui::Context, server: &Server, now: DateTime<Utc>) -> Option<
 }
 
 /// The sentence of `hold` at `now`: "Du hast eine Auszeit bis 14:30.",
-/// with the date when the end is not today, or "Du kannst in 4 Minuten
-/// schreiben.".
+/// with the date when the end is not today, "Akzeptiere die Regeln, um
+/// mitzumachen." or "Du kannst in 4 Minuten schreiben.".
 pub fn sentence(hold: Hold, now: DateTime<Utc>) -> String {
     match hold {
         Hold::Timeout(end) => servers::timed_out_until(&format_when(end, Utc::now())),
+        Hold::Rules => servers::rules_own().to_owned(),
         Hold::Waiting(end) => {
             let left = left(end - now);
             servers::waiting_until(&intl::format_relative(left.count, left.unit))

@@ -22,6 +22,7 @@ pub mod groups;
 mod home;
 mod invite_friends;
 mod invite_roles;
+mod join_steps;
 mod joins_pause;
 pub(crate) mod member_messages;
 mod members;
@@ -35,6 +36,7 @@ pub(crate) mod preview;
 mod rail;
 mod role_choice;
 pub(crate) mod row_menu;
+mod rules;
 pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
@@ -50,6 +52,8 @@ mod tests_narrow;
 mod tests_new_server;
 #[cfg(test)]
 mod tests_role_choice;
+#[cfg(test)]
+mod tests_rules;
 #[cfg(test)]
 mod tests_server_tags;
 #[cfg(test)]
@@ -503,7 +507,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     call_bar(ui, app, screen, Some(cols));
     preview::banner(ui.ctx(), app, &route);
     joins_pause::banner(ui.ctx(), app, &route);
-    role_choice::open_join_step(ui.ctx(), app, &route);
+    rules::banner(ui.ctx(), app, &route);
+    join_steps::open(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
     overlays::show(ui, app);

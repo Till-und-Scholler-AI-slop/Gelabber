@@ -74,8 +74,8 @@ fn server_conversation(
                 _ => None,
             };
             let writes = can(Permission::SendMessages) && only_roles.is_none();
-            // One's own timeout (GEL-113) or waiting period (GEL-157)
-            // holds back writing and reacting.
+            // One's own timeout (GEL-113), rules to accept first (GEL-160)
+            // or waiting period (GEL-157) hold back writing and reacting.
             let hold = crate::timeout::hold(&ctx, &detail.server, now);
             let held = hold
                 .filter(|_| writes && !preview)

@@ -270,6 +270,7 @@ pub fn show(
                 // v0.30), and a preview changes nothing of the account.
                 profile: app.client.keeps_server_profiles() && !previewing,
                 chooses: super::role_choice::offered(app, server),
+                rules: matches!(detail.rules, Some(Some(_))),
                 // Everyone but the owner (GEL-136).
                 reports: !owner && !previewing,
                 // `manage_server` or `moderate_members` (GEL-157).
@@ -1520,6 +1521,8 @@ struct ServerMenu {
     profile: bool,
     /// "Rollen wählen" (GEL-163).
     chooses: bool,
+    /// "Regeln" (GEL-160).
+    rules: bool,
     /// "Server melden" (GEL-136).
     reports: bool,
     /// "Beitritte pausieren…" (GEL-157).
@@ -1553,6 +1556,7 @@ fn server_menu(
     /// The entry to the settings, which counts the open flags.
     const SETTINGS: u8 = 4;
     const JOIN_REQUESTS: u8 = 10;
+    const RULES: u8 = 11;
     let ServerMenu {
         muted,
         can_invite,
@@ -1561,6 +1565,7 @@ fn server_menu(
         stays,
         profile,
         chooses,
+        rules,
         reports,
         pauses,
         flags,
@@ -1582,6 +1587,9 @@ fn server_menu(
     }
     if chooses {
         items.push((Icon::Check, servers::role_choice_title(), ROLES));
+    }
+    if rules {
+        items.push((Icon::File, servers::rules_label(), RULES));
     }
     if can_manage {
         items.push((Icon::Plus, shell::server_menu_create_channel(), 2));
@@ -1669,6 +1677,7 @@ fn server_menu(
                 }
                 PROFILE => super::server_profile::open(ui.ctx(), server),
                 ROLES => super::role_choice::open(ui.ctx(), server),
+                RULES => super::rules::open(ui.ctx(), server),
                 JOIN_REQUESTS => app
                     .nav
                     .navigate(&crate::platform::notify::rules::join_requests_path(server)),
@@ -3008,6 +3017,38 @@ mod tests {
             press_at(&mut h, at);
             press_at(&mut h, at);
             wait_for_label(&mut h, "Du kannst in 10 Minuten schreiben.");
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        /// GEL-160: likewise until she accepts the rules.
+        #[test]
+        fn rules_not_accepted_refuse_the_join() {
+            let _config = TempConfig::new("sidebar-join-rules");
+            let api = FakeApi::start(true, |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => {
+                            for server in servers {
+                                server["needs_rules"] = serde_json::json!(true);
+                            }
+                        }
+                        server => server["needs_rules"] = serde_json::json!(true),
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            // The notice over the server says it as well.
+            wait_for(&mut h, "the refusal", |h| {
+                h.query_all_by_label("Akzeptiere die Regeln, um mitzumachen.")
+                    .count()
+                    == 2
+            });
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }
