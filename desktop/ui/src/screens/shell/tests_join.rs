@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::state::{self, AddStep};
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
-    wait_until_idle, workspace,
+    FakeApi, HOME, Reply, click_role, launcher, v029_session, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::open_testing::Recording;
 use crate::platform::paths::testing::TempConfig;
@@ -119,6 +119,37 @@ fn the_join_step_opens_a_foreign_invite_in_the_browser() {
     );
 }
 
+/// A template link goes in the same field (GEL-142). A v0.29 server has none
+/// (remove in v0.31).
+#[test]
+fn the_join_step_opens_a_template_link() {
+    let _config = TempConfig::new("join-template");
+    let api = without_servers(Some(false));
+    let mut h = launcher(&api, "/");
+    wait_until_idle(&mut h);
+    super::dialogs::open_add(&h.ctx.clone(), AddStep::Join);
+    wait_until_idle(&mut h);
+    let link = own_link(&mut h, CODE).replace("/invite/", "/template/");
+    type_into(&mut h, FIELD, &link);
+    click_role(&mut h, Role::Button, "Weiter");
+    wait_for_path(&mut h, &format!("/template/{CODE}"));
+
+    let old = FakeApi::start(true, |method, path, _| v029_session(method, path));
+    let mut h = launcher(&old, "/");
+    wait_until_idle(&mut h);
+    super::dialogs::open_add(&h.ctx.clone(), AddStep::Join);
+    wait_until_idle(&mut h);
+    type_into(&mut h, FIELD, &format!("/template/{CODE}"));
+    click_role(&mut h, Role::Button, "Weiter");
+    wait_for(&mut h, "the refusal", |h| {
+        let field = h.get_by_role_and_label(Role::TextInput, FIELD);
+        let said = field.accesskit_node().description();
+        said.is_some_and(|said| said.contains("Das sieht nicht wie ein Einladungslink aus."))
+    });
+    let app = h.state_mut().app().expect("the app");
+    assert_eq!(app.nav().location().path, "/");
+}
+
 /// The app at Wohnzimmer with `text` in the quick switcher.
 fn switching(api: &FakeApi, text: impl FnOnce(&mut Harness) -> String) -> Harness {
     let mut h = launcher(api, &format!("/s/{HOME}"));
@@ -141,6 +172,16 @@ fn the_switcher_opens_the_page_of_an_invite() {
     h.key_press(Key::Enter);
     wait_for_path(&mut h, &format!("/invite/{CODE}"));
     assert!(!api.asked_starting("POST /api/invites/"));
+}
+
+#[test]
+fn the_switcher_opens_the_page_of_a_template() {
+    let _config = TempConfig::new("switcher-template");
+    let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+    let mut h = switching(&api, |_| format!("/template/{CODE}"));
+    wait_for_label(&mut h, "Vorlage öffnen");
+    h.key_press(Key::Enter);
+    wait_for_path(&mut h, &format!("/template/{CODE}"));
 }
 
 #[test]

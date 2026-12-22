@@ -136,6 +136,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `token_invalid` | 410 | This link has expired or has already been used. | Dieser Link ist abgelaufen oder wurde schon benutzt. |
 | `theme_conflict` | 409 | Themes changed on another device. Reload and try again. | Auf einem anderen Gerät geändert. Bitte erneut versuchen. |
 | `invite_invalid` | 410 | This invite link has expired or been used up. | Diese Einladung ist abgelaufen oder aufgebraucht. |
+| `template_invalid` | 410 | This template link does not work. | Dieser Vorlagenlink funktioniert nicht. |
 | `banned` | 403 | You are banned from this server. | Du bist auf diesem Server gesperrt. |
 | `rate_limited` | 429 | Too many requests. Try again in a moment. | Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen. |
 | `quota_exceeded` | 429 | Daily upload quota reached. | Tageslimit für Uploads erreicht. |
@@ -244,6 +245,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `dir_search` | user | 60 / min → `429 rate_limited`, **also on GET** | `GET /api/directory/listings` (v0.10, §4.7), `GET /api/directory/listings/{id}` (v0.29) |
 | `shared` | user | 120 / min → `429 rate_limited`, shared by both routes, **also on GET** | `GET /api/channels/{id}/attachments` and `GET /api/channels/{id}/links` (v0.24, §6.3d); `POST …/attachments` counts in its own buckets as before |
 | `invite_preview`, `invite_picture`, `invite_banner` | client IP (IPv6 /64) | 30 / min each → `429 rate_limited`, **on GET** | `GET /api/invites/{code}/public`, `…/public/picture` and `…/public/banner` (v0.30, §4.4) |
+| `template` | user | 30 / min → `429 rate_limited`, **also on GET** | `GET /api/templates/{code}` and `POST /api/servers` with a code (v0.30, §4.4a) |
 | `feedback` | user | 5 / hour → `429 rate_limited` | `POST /api/feedback`; `POST /api/feedback/images` is refused while it is full (v0.10, §3.5) |
 | `feedback_reply` | user | 30 / hour → `429 rate_limited` | `POST /api/feedback/{id}/messages` (v0.10, §3.5) |
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
@@ -649,6 +651,7 @@ Operator replies are included without the operator's name. `image` is `null` wit
                 "afk_channel_id", "afk_timeout_s", "system_channel_id",
                 "mention_limit", "blocked_name_words", "wait_minutes", "min_account_age_days",
                 "directory": { "listed", "description", "language", "join_mode" } | null },
+  "template": { "code", "created_at", "updated_at" } | null,      v0.30 (GEL-142)
   "roles": [ServerRole],
   "categories": [Category],
   "channels": [ { "id", "category_id", "name", "kind", "created_at",
@@ -772,7 +775,7 @@ New server content (`servers/mod.rs:194-213`): category `Textkanäle` with text 
 | Method & path | Web fn (line) | Request | Success | Permission / errors |
 |---|---|---|---|---|
 | `GET /api/servers` | `listServers` (18) | — | `200 ServerView[]` | 401 |
-| `POST /api/servers` | `createServer` (24) | `{name}` | `201 ServerDetail` | `422 name required/too_long/invalid` |
+| `POST /api/servers` | `createServer` (24) | `{name, template?: string}` | `201 ServerDetail` | `422 name required/too_long/invalid`. v0.30 (GEL-142): `template` is a starter layout's id or a template link's code (§4.4a), `410 template_invalid`, `429 rate_limited` (`template`). Without it the server starts with the usual channels. A v0.29 server ignores `template` without an error: the desktop app shows neither layouts nor template links there (remove in v0.31) |
 | `GET /api/servers/{id}` | `getServer` (21) | — | `200 ServerDetail` | `404` non-member |
 | `PATCH /api/servers/{id}` | `updateServer` (27) | `{name?, description?: string, member_permissions?: Permission[], default_notify_level?: "all"\|"mentions", afk_channel_id?: string, afk_timeout_s?: 300\|900\|1800\|3600, system_channel_id?: string}` (null/absent = unchanged; `[]` = no permissions; `afk_channel_id: ""` = no AFK channel, `system_channel_id: ""` = no lines about who joined) | `200 ServerView` | `manage_server`; `422 name …`, `member_permissions: invalid` (unknown name), v0.21: `default_notify_level: invalid`, v0.25: `afk_channel_id: invalid` (not a voice channel of the server that the caller sees), `afk_timeout_s: invalid`, v0.30: `system_channel_id: invalid` (not a text channel of the server that the caller sees), `description: too_long \| invalid \| required` (`required`: emptied while the server is listed and the directory is on); a change of `default_notify_level` sends `ns` to every member; v0.19 (§4.2a): `403 permission_not_held` (switches on a flag the caller lacks), `403 own_manage_server` |
 | `DELETE /api/servers/{id}` | `deleteServer` (37) | — | `204` | owner only (`403 Only the server owner can do this.`) |
@@ -891,6 +894,28 @@ Roles on a link (v0.30, GEL-127): whoever joins through it gets them in the same
 From v0.10 both invite routes answer `410 invite_invalid` for an invite of a blocked server (§4.5), to members as well; the preview checks this before `banned`.
 
 Web invite terms (`web/src/servers/inviteTerms.ts:6-56`): expiry options `1 Stunde` (1 h), `24 Stunden` (24), `7 Tage` (168), `Nie` (omit); uses `1`, `5`, `25`, `Unbegrenzt` (omit); default 7 Tage / Unbegrenzt; summary text `gültig 7 Tage · unbegrenzt nutzbar` (pattern `gültig ${label}` or `unbegrenzt gültig`, then `${n}-mal nutzbar` or `unbegrenzt nutzbar`).
+
+### 4.4a Templates (`servers/template.rs`, `servers/layout.rs`)
+
+v0.30 (GEL-142). A template link holds a server's structure as it was when the owner last saved it. Its code is made and read like an invite's (§4.4); the link is `<instance origin>/template/<code>`.
+
+`Layout`: `{member_permissions: Permission[], roles: LayoutRole[], categories: LayoutCategory[], channels: LayoutChannel[]}`
+
+- `LayoutRole`: `{name, color, color2, icon, description, permissions, hoist, mentionable, self_assignable}` as in §4.2a, in the order of the role list.
+- `LayoutCategory`: `{name, starter_key?, seen_by, talk_by}`.
+- `LayoutChannel`: `{name, starter_key?, kind: "text" \| "voice", category: int \| null, user_limit, audio_quality, seen_by, talk_by}`; `category` is a place in `categories`.
+- `seen_by` and `talk_by` are `null` for every member, else places in `roles`. A channel open only to single members has an empty list: their names and ids are not part of a layout.
+
+| Method + path | Web fn | Body | Success | Errors / notes |
+|---|---|---|---|---|
+| `GET /api/templates` | `listStarterLayouts` | — | `200 [{id, name, layout: Layout}]`: `empty`, `friends`, `gaming`, `study`, named in the account's language | any account |
+| `GET /api/templates/{code}` | `previewTemplate` | — | `200 {code, updated_at, layout: Layout}` | `410 template_invalid`; `429 rate_limited` (`template`) |
+| `GET /api/servers/{id}/template` | `getTemplate` | — | `200 {template: {code, created_at, updated_at} \| null, layout: Layout}`; `layout` is the server as it is now | owner only, else `403 forbidden` |
+| `POST /api/servers/{id}/template` | `createTemplate` | none | `201 {code, created_at, updated_at}`; `200` with the link the server already has, unchanged | owner only; `422 template: too_many` (more than 500 channels and categories together) or `invalid`. Audit `server.template_create` |
+| `PUT /api/servers/{id}/template` | `syncTemplate` | none | `200`, saves the structure of now under the same code | as `POST`; `404` without a link. Audit `server.template_sync` |
+| `DELETE /api/servers/{id}/template` | `deleteTemplate` | — | `204`, also without a link | owner only. Audit `server.template_delete` |
+
+The audit entries do not name the code. The template is deleted with its server; servers made from it stay and do not refer to it. Creating a server checks the layout again against the rules of the day, and makes all of it or nothing.
 
 ### 4.5 Blocked servers and reports (v0.10, `operator/servers.rs`, `operator/reports.rs`)
 
@@ -1615,6 +1640,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/invites/{code}/public/picture | yes | 4.4 |
 | GET | /api/invites/{code}/public/banner | yes (v0.30) | 4.4 |
 | POST | /api/invites/{code}/join | yes | 4.4 |
+| GET, POST, PUT, DELETE | /api/servers/{id}/template | yes (v0.30) | 4.4a |
+| GET | /api/templates | yes (v0.30) | 4.4a |
+| GET | /api/templates/{code} | yes (v0.30) | 4.4a |
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |
 | GET | /api/servers/{id}/bans | yes | 4.3 |
 | DELETE | /api/servers/{id}/bans/{user_id} | yes | 4.3 |

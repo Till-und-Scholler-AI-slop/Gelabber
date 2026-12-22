@@ -653,6 +653,37 @@ pub fn english_account(method: &str, path: &str) -> Option<Reply> {
     account(&user, method, path)
 }
 
+/// Lena's session on a v0.29 server, for the parts it lacks.
+pub fn v029_session(method: &str, path: &str) -> Option<Reply> {
+    ((method, path) == ("GET", "/auth/session")).then(|| {
+        Reply::json(json!({
+            "user": lena(), "csrf_token": "csrf", "operator": false, "server_version": "0.29.0",
+        }))
+    })
+}
+
+/// A layout (GEL-142) with a voice channel only Moderation sees.
+pub fn film_night() -> Value {
+    json!({
+        "member_permissions": [],
+        "roles": [
+            {"name": "Moderation", "color": "blue", "color2": null, "icon": null,
+             "description": null, "permissions": ["manage_messages", "from_a_newer_server"],
+             "hoist": false, "mentionable": false, "self_assignable": false},
+            {"name": "Filmfans", "color": "none", "color2": null, "icon": null,
+             "description": null, "permissions": [],
+             "hoist": false, "mentionable": false, "self_assignable": true},
+        ],
+        "categories": [{"name": "Leinwand", "seen_by": null, "talk_by": null}],
+        "channels": [
+            {"name": "allgemein", "starter_key": "general", "kind": "text", "category": 0,
+             "user_limit": null, "audio_quality": null, "seen_by": null, "talk_by": null},
+            {"name": "regie", "kind": "voice", "category": 0,
+             "user_limit": null, "audio_quality": null, "seen_by": [0], "talk_by": null},
+        ],
+    })
+}
+
 pub const HOME: &str = "00000000-0000-4000-8000-0000000000a0";
 pub const ALLGEMEIN: &str = "00000000-0000-4000-8000-0000000000c1";
 pub const SPIELE: &str = "00000000-0000-4000-8000-0000000000c3";
@@ -1152,6 +1183,16 @@ pub fn click(harness: &mut Harness<'_, Launcher>, label: &str) {
         assert!(all.next().is_none(), "more than one node labelled {label}");
         Some(one.accesskit_node().locate().0)
     });
+}
+
+/// Clicks a link of a settings page's section bar. The bar scrolls sideways
+/// where its links do not fit; the keyboard focus brings the link into view.
+pub fn click_section(harness: &mut Harness<'_, Launcher>, label: &str) {
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Link, label)
+        .focus();
+    harness.run_steps(2);
+    click_role(harness, egui::accesskit::Role::Link, label);
 }
 
 /// Clicks the one node with `role` and `label` ([`click_node`]).

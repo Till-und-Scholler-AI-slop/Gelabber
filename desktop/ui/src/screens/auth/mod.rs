@@ -16,6 +16,7 @@ pub mod reset_password;
 pub mod restore;
 pub mod sign_in_code;
 pub mod sign_in_name;
+pub mod template;
 pub mod update_required;
 pub mod username;
 pub mod verify_email;

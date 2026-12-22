@@ -1539,6 +1539,140 @@ impl Category {
     }
 }
 
+/// A server's structure on its own (GEL-142, backend servers/layout.rs):
+/// what a starter layout or a template link gives a new server.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Layout {
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub roles: Vec<LayoutRole>,
+    pub categories: Vec<LayoutCategory>,
+    pub channels: Vec<LayoutChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LayoutRole {
+    pub name: String,
+    pub color: RoleColor,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Without the ones this client does not know.
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub permissions: Vec<Permission>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LayoutCategory {
+    /// As stored; [`LayoutCategory::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    #[serde(default)]
+    pub starter_key: Option<String>,
+    /// The places of the roles that see it; `None`: every member does.
+    #[serde(default)]
+    pub seen_by: Option<Vec<usize>>,
+}
+
+impl LayoutCategory {
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LayoutChannel {
+    /// As stored; [`LayoutChannel::name`] is what a reader sees.
+    #[serde(rename = "name")]
+    pub stored_name: String,
+    #[serde(default)]
+    pub starter_key: Option<String>,
+    pub kind: ChannelKind,
+    /// Its category's place in [`Layout::categories`].
+    #[serde(default)]
+    pub category: Option<usize>,
+    /// As a category's.
+    #[serde(default)]
+    pub seen_by: Option<Vec<usize>>,
+}
+
+impl LayoutChannel {
+    pub fn name(&self) -> &str {
+        starter_name(&self.stored_name, self.starter_key.as_deref())
+    }
+}
+
+impl Layout {
+    /// The channels under their categories, in the order of the sidebar:
+    /// those without a category come first.
+    pub fn groups(&self) -> Vec<(Option<&LayoutCategory>, Vec<&LayoutChannel>)> {
+        let inside = |place: Option<usize>| -> Vec<&LayoutChannel> {
+            self.channels
+                .iter()
+                .filter(|c| c.category == place)
+                .collect()
+        };
+        let loose = inside(None);
+        let mut groups = Vec::new();
+        if !loose.is_empty() {
+            groups.push((None, loose));
+        }
+        for (place, category) in self.categories.iter().enumerate() {
+            groups.push((Some(category), inside(Some(place))));
+        }
+        groups
+    }
+
+    /// The names of what not every member sees, in the order of the
+    /// sidebar: a template link shows them to whoever has it.
+    pub fn limited_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for (category, channels) in self.groups() {
+            names.extend(
+                category
+                    .filter(|c| c.seen_by.is_some())
+                    .map(LayoutCategory::name),
+            );
+            names.extend(
+                channels
+                    .into_iter()
+                    .filter(|c| c.seen_by.is_some())
+                    .map(LayoutChannel::name),
+            );
+        }
+        names
+    }
+}
+
+/// A layout "Server erstellen" offers, named in the account's language.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct StarterLayout {
+    /// What a new server's `template` says to use it.
+    pub id: String,
+    pub name: String,
+    pub layout: Layout,
+}
+
+/// What a template link shows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct TemplatePreview {
+    pub updated_at: Timestamp,
+    pub layout: Layout,
+}
+
+/// A server's template link.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ServerTemplate {
+    pub code: String,
+    pub updated_at: Timestamp,
+}
+
+/// `GET /api/servers/{id}/template`, for the owner.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct OwnTemplate {
+    pub template: Option<ServerTemplate>,
+    /// The server as it is now, which creating or syncing the link saves.
+    pub layout: Layout,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {

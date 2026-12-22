@@ -213,7 +213,8 @@ impl GelabberApp {
                 screens::shell::friends::open_code(&self.ctx, code);
                 self.nav.replace(&Route::Friends.path());
             }
-            route if is_workspace(route) && !signed_in => {
+            // A template link is for accounts only (GEL-142).
+            route if (is_workspace(route) || matches!(route, Route::Template(_))) && !signed_in => {
                 let href = location.href();
                 let redirect = if href == "/" { String::new() } else { href };
                 let reason = self.ended.take().map_or("", |end| end.as_str());

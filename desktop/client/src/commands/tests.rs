@@ -2980,7 +2980,7 @@ fn a_created_server_is_listed_before_its_operation_is_done() {
         let mut first = first.lock();
         *first = first.or(listed);
     }));
-    client.create_server("Werkstatt", None);
+    client.create_server("Werkstatt", None, None);
     wait("the server", || done.lock().is_some());
     assert_eq!(*done.lock(), Some(true));
 }

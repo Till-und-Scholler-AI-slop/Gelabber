@@ -207,7 +207,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     // A scratch server with Jonas in it.
     let http = lena.http().clone();
     let detail = lena
-        .block_on(async move { http.create_server("Native-Kern-Test").await })
+        .block_on(async move { http.create_server("Native-Kern-Test", None).await })
         .unwrap();
     let scratch = Scratch {
         client: lena.clone(),
@@ -434,7 +434,7 @@ fn scratch_server(client: &Client, name: &str) -> (Scratch, Uuid) {
     let http = client.http().clone();
     let name = name.to_owned();
     let detail = client
-        .block_on(async move { http.create_server(&name).await })
+        .block_on(async move { http.create_server(&name, None).await })
         .unwrap();
     let text = detail
         .channels

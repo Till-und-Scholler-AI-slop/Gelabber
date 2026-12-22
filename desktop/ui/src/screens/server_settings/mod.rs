@@ -18,6 +18,7 @@ mod pictures;
 mod prune;
 pub(crate) mod roles;
 mod safety;
+mod template;
 pub(crate) mod transfer;
 pub(crate) mod typed_name;
 
@@ -28,9 +29,9 @@ use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::models::AFK_TIMES;
 use gelabber_client::{
     ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, RoleColor,
-    Server, ServerDetail, ServerPatch,
+    Server, ServerDetail, ServerPatch, version,
 };
-use gelabber_i18n::{Text, common, server_settings as texts};
+use gelabber_i18n::{Text, common, intl, server_settings as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -146,13 +147,23 @@ const PERMISSIONS: [(Permission, Text, Text); 19] = [
     ),
 ];
 
+/// The labels of `permissions`, in canonical order.
+pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str> {
+    PERMISSIONS
+        .iter()
+        .filter(|(permission, _, _)| permissions.contains(permission))
+        .map(|(_, label, _)| label())
+        .collect()
+}
+
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 11] = [
+const SECTIONS: [(&str, Text); 12] = [
     ("allgemein", texts::section_general),
     ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
+    ("vorlagen", texts::section_template),
     ("verzeichnis", texts::section_directory),
     ("gemeldet", texts::section_flags),
     ("mitglieder", texts::section_members),
@@ -198,7 +209,8 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// The owner holds every right, as the web's `can`. Flag moderators
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
-/// own emoji (GEL-349).
+/// own emoji (GEL-349). The owner alone saves the server as a template link
+/// (GEL-142).
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
@@ -209,6 +221,9 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     out.push("emojis");
     if manage {
         out.extend(["rollen", "einladungen", "sicherheit"]);
+    }
+    if server.role == Role::Owner {
+        out.push("vorlagen");
     }
     if directory.is_some() && moderate {
         out.push("verzeichnis");
@@ -310,6 +325,8 @@ struct State {
     members: members::Members,
     /// Sicherheit, and who Mitglieder marks for a blocked word.
     safety: safety::Safety,
+    /// Vorlagen: the server's template link.
+    template: template::Template,
     /// Audit-Log: the entries read so far and the filters.
     audit: audit::Audit,
     /// Gemeldete Nachrichten (GEL-136).
@@ -598,6 +615,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
+    // A v0.29 server has no template links. Remove in v0.31.
+    if !version::server_templates(app.client.http().server_version().as_deref()) {
+        shown.retain(|id| *id != "vorlagen");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -648,6 +669,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             .and_then(|(_, n, said)| Some(((*n)?, *said)))
     };
     safety::poll_loads(ui, app, &mut s.safety, server, manage || moderate || owner);
+    template::poll_loads(ui, app, &mut s.template, server, shows("vorlagen"));
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -794,6 +816,16 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         if shows("sicherheit") {
             section(&mut col, "sicherheit", texts::section_safety(), None, st);
             safety::section(&mut col, app, &mut st.safety, server);
+        }
+        if shows("vorlagen") {
+            section(
+                &mut col,
+                "vorlagen",
+                texts::section_template(),
+                Some(texts::template_hint()),
+                st,
+            );
+            template::section(&mut col, app, &mut st.template, server);
         }
         if shows("verzeichnis") {
             // Switched off by the operator: a note in place of the listing
@@ -956,6 +988,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         st.prune = None;
     }
     st.emoji.dialog(&ctx, app, server);
+    template::dialog(&ctx, app, &mut st.template, server);
     st.members.bulk.dialog(&ctx, app, &detail);
     app.nav.set_unsaved(st.unsaved(shows, &detail));
     drop(s);
@@ -1511,20 +1544,30 @@ fn invite_hint(invite: &Invite, now_ms: f64) -> String {
 }
 
 /// `dateStyle: "medium"` in local time: "01.12.2026" / "1 Dec 2026".
-fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
+pub(crate) fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
+    intl::format_date(&local_time(at), intl::DateStyle::Medium)
+}
+
+/// [`medium_date`] with the time: "01.12.2026, 14:30".
+fn medium_date_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    format!(
+        "{}, {}",
+        medium_date(at),
+        intl::format_time(&local_time(at))
+    )
+}
+
+fn local_time(at: chrono::DateTime<chrono::Utc>) -> intl::DateTime {
     use chrono::{Datelike, Timelike};
     let local = at.with_timezone(&chrono::Local);
-    gelabber_i18n::intl::format_date(
-        &gelabber_i18n::intl::DateTime {
-            year: local.year(),
-            month: local.month(),
-            day: local.day(),
-            weekday: local.weekday().num_days_from_monday(),
-            hour: local.hour(),
-            minute: local.minute(),
-        },
-        gelabber_i18n::intl::DateStyle::Medium,
-    )
+    intl::DateTime {
+        year: local.year(),
+        month: local.month(),
+        day: local.day(),
+        weekday: local.weekday().num_days_from_monday(),
+        hour: local.hour(),
+        minute: local.minute(),
+    }
 }
 
 /// The roles a link gives (GEL-127) as chips, in list order.
@@ -2097,7 +2140,7 @@ mod tests {
     /// header bottom and window bottom, as Playwright's does on the web.
     #[test]
     fn the_page_scrolls_as_the_web_scroller() {
-        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label};
+        use crate::app::testkit::{FakeApi, HOME, click_section, launcher, wait_for_label};
         use egui::accesskit::{AriaCurrent, Role as A11y};
         use egui_kittest::kittest::{NodeT, Queryable};
         let _config = crate::platform::paths::testing::TempConfig::new("server-settings-scroll");
@@ -2107,7 +2150,7 @@ mod tests {
         );
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut harness, "Aktionen für Jonas");
-        click_role(&mut harness, A11y::Link, "Gefahrenzone");
+        click_section(&mut harness, "Gefahrenzone");
         harness.run_steps(2);
         let delete = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
             h.get_by_role_and_label(A11y::Button, "Server löschen")
@@ -2128,7 +2171,7 @@ mod tests {
             "{landed:?}"
         );
 
-        click_role(&mut harness, A11y::Link, "Allgemein");
+        click_section(&mut harness, "Allgemein");
         harness.run_steps(4);
         harness
             .get_by_role_and_label(A11y::Button, "Aktionen für Jonas")
@@ -4439,6 +4482,7 @@ mod tests {
             sections(&server("owner", &[]), Some(true)),
             [
                 "emojis",
+                "vorlagen",
                 "verzeichnis",
                 "gemeldet",
                 "mitglieder",
@@ -4681,7 +4725,7 @@ mod tests {
     #[test]
     fn the_owner_deletes_the_server_by_its_name() {
         use crate::app::testkit::{
-            FakeApi, HOME, Reply, click_last, click_role, wait_for, wait_for_label, workspace,
+            FakeApi, HOME, Reply, click_last, click_section, wait_for, wait_for_label, workspace,
         };
         use egui::accesskit::Role as A11y;
         use egui_kittest::kittest::{NodeT, Queryable};
@@ -4700,7 +4744,7 @@ mod tests {
         });
         let mut harness = unsaved_page(&api);
         crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
-        click_role(&mut harness, A11y::Link, "Gefahrenzone");
+        click_section(&mut harness, "Gefahrenzone");
         click_last(&mut harness, A11y::Button, "Server löschen");
         wait_for_label(&mut harness, "Server „Wohnzimmer“ endgültig löschen?");
         let field = "Name des Servers zur Bestätigung";

@@ -436,6 +436,32 @@ crate::strings! {
 
     // Sicherheit (web serverSettings safety.*, GEL-154).
     section_safety = "Sicherheit" | "Safety";
+    // Vorlagen (GEL-142).
+    section_template = "Vorlagen" | "Templates";
+    template_hint = "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen."
+        | "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.";
+    template_load_failed = "Die Vorlage konnte nicht geladen werden."
+        | "The template couldn’t be loaded.";
+    template_create = "Vorlagenlink erstellen" | "Create template link";
+    template_link_label = "Vorlagenlink" | "Template link";
+    template_copy = "Link kopieren" | "Copy link";
+    template_sync = "Abgleichen" | "Sync";
+    template_sync_title = "Vorlagenlink abgleichen" | "Sync template link";
+    template_contents = "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier."
+        | "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.";
+    template_limited = "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:"
+        | "Whoever has the link also sees the names of these limited channels and categories:";
+    template_saving = "Speichern…" | "Saving…";
+    template_created = "Vorlagenlink erstellt." | "Template link created.";
+    template_synced = "Vorlagenlink abgeglichen." | "Template link synced.";
+    template_delete = "Löschen" | "Delete";
+    template_delete_title = "Vorlagenlink löschen?" | "Delete template link?";
+    template_delete_message = "Der Link funktioniert dann nicht mehr. Server, die daraus erstellt wurden, bleiben."
+        | "The link stops working. Servers created from it stay.";
+    template_deleted = "Vorlagenlink gelöscht." | "Template link deleted.";
+    template_delete_failed = "Vorlagenlink nicht gelöscht." | "Template link not deleted.";
+    template_copy_failed = "Kopieren fehlgeschlagen. Kopiere den Link manuell."
+        | "Copying failed. Copy the link manually.";
     section_flags = "Gemeldete Nachrichten" | "Flagged messages";
     flags_loading = "Meldungen werden geladen…" | "Loading flags…";
     flags_load_failed = "Die Meldungen konnten nicht geladen werden."
@@ -583,6 +609,12 @@ crate::strings! {
         | "{actor} deleted the emoji {target}";
     audit_server_transfer = "{actor} hat den Server an {user} übergeben"
         | "{actor} transferred the server to {user}";
+    audit_server_template_create = "{actor} hat einen Vorlagenlink erstellt"
+        | "{actor} created a template link";
+    audit_server_template_sync = "{actor} hat den Vorlagenlink abgeglichen"
+        | "{actor} synced the template link";
+    audit_server_template_delete = "{actor} hat den Vorlagenlink gelöscht"
+        | "{actor} deleted the template link";
     audit_server_listing = "{actor} hat den Verzeichniseintrag geändert"
         | "{actor} changed the directory listing";
     audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
@@ -843,6 +875,18 @@ pub fn danger_leave_title(name: &str) -> String {
     match get() {
         Locale::De => format!("Server „{name}“ verlassen?"),
         Locale::En => format!("Leave server “{name}”?"),
+    }
+}
+
+/// When the template link was last saved, and what brings it up to date.
+pub fn template_updated(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Stand vom {date}. Spätere Änderungen am Server kommen erst mit „Abgleichen“ in den Link."
+        ),
+        Locale::En => {
+            format!("As of {date}. Later changes to the server reach the link only with “Sync”.")
+        }
     }
 }
 
