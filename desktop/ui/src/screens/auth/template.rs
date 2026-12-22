@@ -48,12 +48,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     match &s.preview {
         None => invite::skeleton(ui, app),
-        // A v0.29 server knows no templates: `not_found`. Remove in v0.31.
-        Some(Err(failure))
-            if ["template_invalid", "not_found"].contains(&failure.code.as_str()) =>
-        {
-            dead(ui, app);
-        }
+        Some(Err(failure)) if failure.code == "template_invalid" => dead(ui, app),
         Some(Err(failure)) => {
             let message = failure_message(failure, chrono::Utc::now());
             if failed(ui, app, &message, s.load.is_some()) {
@@ -189,21 +184,18 @@ mod tests {
         );
     }
 
-    /// Also on a v0.29 server, which has no such address (remove in v0.31).
     #[test]
     fn a_link_that_does_not_work_says_so() {
         let _config = TempConfig::new("template-dead");
-        for (status, code) in [(410, "template_invalid"), (404, "not_found")] {
-            let api = FakeApi::start(true, move |method, path, _| {
-                if path.starts_with("/templates/") {
-                    return Some(Reply::error(status, code));
-                }
-                workspace(method, path)
-            });
-            let mut h = launcher(&api, PAGE);
-            wait_for_label(&mut h, "Zu deinen Servern");
-            assert!(h.query_by_label("Erneut versuchen").is_none(), "{code}");
-        }
+        let api = FakeApi::start(true, |method, path, _| {
+            if path.starts_with("/templates/") {
+                return Some(Reply::error(410, "template_invalid"));
+            }
+            workspace(method, path)
+        });
+        let mut h = launcher(&api, PAGE);
+        wait_for_label(&mut h, "Zu deinen Servern");
+        assert!(h.query_by_label("Erneut versuchen").is_none());
     }
 
     #[test]

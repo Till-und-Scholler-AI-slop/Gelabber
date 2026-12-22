@@ -23,8 +23,6 @@ crate::strings! {
     join_title = "Server beitreten" | "Join a server";
     join_hint = "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch."
         | "With an invite link or code. Template links work too.";
-    /// [`join_hint`] on a server without template links. Remove in v0.31.
-    join_hint_invites = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
     join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
     add_own_requests = "Deine Beitrittsanfragen" | "Your requests to join";

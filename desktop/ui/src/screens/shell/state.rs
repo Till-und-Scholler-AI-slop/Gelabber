@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::{DateTime, Utc};
 use gelabber_client::{
     ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
-    version,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -171,7 +170,7 @@ pub struct PickedPicture {
 /// What a new server starts with (GEL-142).
 pub enum Structure {
     /// One of the layouts the server offers. While `layouts` is empty
-    /// (loading, failed, a v0.29 server) it gets the usual channels.
+    /// (loading, failed) it gets the usual channels.
     Starter {
         layouts: Vec<StarterLayout>,
         load: Option<Pending<Vec<StarterLayout>>>,
@@ -199,8 +198,7 @@ impl Default for Structure {
 }
 
 impl Structure {
-    /// Asks once for the layouts and takes them. A v0.29 server has none
-    /// (remove in v0.31).
+    /// Asks once for the layouts and takes them.
     pub fn load(&mut self, app: &crate::app::AppCtx) {
         let Self::Starter {
             layouts,
@@ -211,10 +209,9 @@ impl Structure {
         else {
             return;
         };
-        let http = app.client.http();
-        if !*asked && version::server_templates(http.server_version().as_deref()) {
+        if !*asked {
             *asked = true;
-            let http = http.clone();
+            let http = app.client.http().clone();
             *load = Some(Pending::spawn(app.client, async move {
                 http.starter_layouts().await.unwrap_or_default()
             }));

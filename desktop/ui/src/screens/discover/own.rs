@@ -55,21 +55,14 @@ impl Own {
     }
 }
 
-/// Whether the server has them. Remove in v0.31.
-pub fn offered(app: &AppCtx) -> bool {
-    let version = app.client.http().server_version();
-    gelabber_client::version::own_join_requests(version.as_deref())
-}
-
 /// Whether the account has any, for "Server hinzufügen"; read on every
 /// visit.
 pub fn any(ctx: &egui::Context, app: &AppCtx) -> bool {
-    offered(app)
-        && super::with(ctx, |s| {
-            super::follow_account(s, super::account(app));
-            s.own.follow(ctx, app);
-            s.own.rows.as_ref().is_some_and(|rows| !rows.is_empty())
-        })
+    super::with(ctx, |s| {
+        super::follow_account(s, super::account(app));
+        s.own.follow(ctx, app);
+        s.own.rows.as_ref().is_some_and(|rows| !rows.is_empty())
+    })
 }
 
 pub fn page(ui: &mut Ui, app: &mut AppCtx) {

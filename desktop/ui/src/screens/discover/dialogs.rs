@@ -101,11 +101,7 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
         |ui| {
             ui.spacing_mut().item_spacing.y = space::S5;
             lead(ui, &texts::request_lead(&form.name));
-            // Remove in v0.31: an older server lets them do neither.
-            let version = app.client.http().server_version();
-            if gelabber_client::version::join_request_history(version.as_deref()) {
-                lead(ui, texts::request_moderators());
-            }
+            lead(ui, texts::request_moderators());
             let prompt = form.prompt.as_deref();
             let entered = form.message.field(ui, prompt, form.required, true);
             form_error(ui, &form.message.errors);

@@ -131,6 +131,8 @@ mod tests {
             "id": id(100), "name": "Filmclub", "owner_id": id(99), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
             "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "permissions": [], "member_permissions": [], "blocked": false,
             "categories": [], "channels": [], "members": [member], "emoji": [],
             "roles": [

@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::state::{self, AddStep};
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, click_role, launcher, v029_session, wait_for, wait_for_label,
-    wait_for_path, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
+    wait_until_idle, workspace,
 };
 use crate::platform::open_testing::Recording;
 use crate::platform::paths::testing::TempConfig;
@@ -24,7 +24,7 @@ const DISCOVER: &str = "Keine Einladung? Server entdecken";
 fn without_servers(directory: Option<bool>) -> FakeApi {
     FakeApi::start(true, move |method, path, _| {
         ((method, path) == ("GET", "/directory")).then(|| match directory {
-            Some(on) => Reply::json(json!({"enabled": on, "languages": []})),
+            Some(on) => Reply::json(json!({"enabled": on, "languages": [], "topics": []})),
             None => Reply::error(500, "internal"),
         })
     })
@@ -119,8 +119,7 @@ fn the_join_step_opens_a_foreign_invite_in_the_browser() {
     );
 }
 
-/// A template link goes in the same field (GEL-142). A v0.29 server has none
-/// (remove in v0.31).
+/// A template link goes in the same field (GEL-142).
 #[test]
 fn the_join_step_opens_a_template_link() {
     let _config = TempConfig::new("join-template");
@@ -133,21 +132,6 @@ fn the_join_step_opens_a_template_link() {
     type_into(&mut h, FIELD, &link);
     click_role(&mut h, Role::Button, "Weiter");
     wait_for_path(&mut h, &format!("/template/{CODE}"));
-
-    let old = FakeApi::start(true, |method, path, _| v029_session(method, path));
-    let mut h = launcher(&old, "/");
-    wait_until_idle(&mut h);
-    super::dialogs::open_add(&h.ctx.clone(), AddStep::Join);
-    wait_until_idle(&mut h);
-    type_into(&mut h, FIELD, &format!("/template/{CODE}"));
-    click_role(&mut h, Role::Button, "Weiter");
-    wait_for(&mut h, "the refusal", |h| {
-        let field = h.get_by_role_and_label(Role::TextInput, FIELD);
-        let said = field.accesskit_node().description();
-        said.is_some_and(|said| said.contains("Das sieht nicht wie ein Einladungslink aus."))
-    });
-    let app = h.state_mut().app().expect("the app");
-    assert_eq!(app.nav().location().path, "/");
 }
 
 /// The app at Wohnzimmer with `text` in the quick switcher.

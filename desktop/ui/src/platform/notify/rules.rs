@@ -883,6 +883,8 @@ mod tests {
                 "id": id(SRV), "name": "Runde", "owner_id": id(99), "icon_url": null,
                 "created_at": "2026-10-01T00:00:00Z", "role": role,
                 "default_notify_level": "all", "afk_timeout_s": 900,
+                "description": "", "join_approval": false, "join_message_required": false,
+                "role_choice": false, "needs_rules": false,
                 "permissions": permissions, "blocked": false, "member_permissions": permissions,
                 "roles": [], "categories": [],
                 "channels": [channel(LOUNGE, "Lounge", "voice"), channel(CHAT, "allgemein", "text")],

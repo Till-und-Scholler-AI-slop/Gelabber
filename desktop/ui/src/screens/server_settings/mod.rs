@@ -33,7 +33,7 @@ use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::models::AFK_TIMES;
 use gelabber_client::{
     ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, RoleColor,
-    Server, ServerDetail, ServerPatch, version,
+    Server, ServerDetail, ServerPatch,
 };
 use gelabber_i18n::{Text, common, intl, server_settings as texts, servers};
 use parking_lot::Mutex;
@@ -352,10 +352,10 @@ impl State {
             .name
             .as_ref()
             .is_some_and(|name| name.trim() != detail.server.name);
-        let described = self.description.as_ref().is_some_and(|text| {
-            let saved = detail.server.description.as_deref();
-            saved.is_some_and(|saved| text.trim() != saved)
-        });
+        let described = self
+            .description
+            .as_ref()
+            .is_some_and(|text| text.trim() != detail.server.description);
         (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
             || (shows("einladungen") && self.join_approval.unsaved(&detail.server))
             || (shows("regeln") && self.rules.unsaved())
@@ -627,14 +627,6 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
-    // A v0.29 server has no template links. Remove in v0.31.
-    if !version::server_templates(app.client.http().server_version().as_deref()) {
-        shown.retain(|id| *id != "vorlagen");
-    }
-    // Nor has it rules. Remove in v0.31.
-    if detail.rules.is_none() {
-        shown.retain(|id| *id != "regeln");
-    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -792,10 +784,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 &mut col,
                 "allgemein",
                 texts::section_general(),
-                Some(match &detail.server.description {
-                    Some(_) => texts::general_hint(),
-                    None => texts::general_hint_v029(),
-                }),
+                Some(texts::general_hint()),
                 st,
             );
             general(&mut col, app, st, &detail);
@@ -1250,10 +1239,7 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         s.icon.actions(ui, app, detail, Part::Icon);
     });
     ui.add_space(14.0);
-    let described = detail.server.description.as_deref();
-    if described.is_some() {
-        pictures::banner(ui, app, &mut s.banner, detail);
-    }
+    pictures::banner(ui, app, &mut s.banner, detail);
     controls::column(ui, 560.0, |ui| {
         let mut name = s.name.clone().unwrap_or_else(|| detail.server.name.clone());
         // Not the add-server dialog's "server-name", which can draw over it.
@@ -1271,21 +1257,20 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             ..Default::default()
         };
         ui.add_space(20.0);
-        if let Some(saved) = described {
-            let mut text = s.description.clone().unwrap_or_else(|| saved.to_owned());
-            if description::field(
-                ui,
-                "server-description",
-                &mut text,
-                Some(texts::general_description_hint()),
-                s.name_errors.field("description"),
-            ) {
-                s.name_errors.clear_field("description");
-                s.description = Some(text.clone());
-            }
-            patch.description = (text.trim() != saved).then_some(text);
-            ui.add_space(20.0);
+        let saved = detail.server.description.as_str();
+        let mut text = s.description.clone().unwrap_or_else(|| saved.to_owned());
+        if description::field(
+            ui,
+            "server-description",
+            &mut text,
+            Some(texts::general_description_hint()),
+            s.name_errors.field("description"),
+        ) {
+            s.name_errors.clear_field("description");
+            s.description = Some(text.clone());
         }
+        patch.description = (text.trim() != saved).then_some(text);
+        ui.add_space(20.0);
         let dirty = patch != ServerPatch::default();
         form_error(ui, &s.name_errors);
         let pressed = form_actions::show(ui, dirty, s.saving_name, &mut s.name_status);
@@ -1322,13 +1307,10 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         // The web form has no form ref, so focus stays where it was.
         s.name_errors.focus = None;
-        // A v0.29 server has no such text (remove in v0.31).
-        if let Some(saved) = &detail.welcome {
-            let saved = saved.as_ref().map_or("", |w| w.text.as_str());
-            ui.add_space(crate::theme::space::S5);
-            s.welcome_text
-                .show(ui, app, detail, &server_text::WELCOME, saved);
-        }
+        let saved = detail.welcome.as_ref().map_or("", |w| w.text.as_str());
+        ui.add_space(crate::theme::space::S5);
+        s.welcome_text
+            .show(ui, app, detail, &server_text::WELCOME, saved);
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
@@ -1337,13 +1319,9 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
 }
 
 /// Whether a line in a text channel says who joined, and which channel
-/// (GEL-138), saved as they are picked. A v0.29 server has no such lines,
-/// so nothing shows (remove in v0.31).
+/// (GEL-138), saved as they are picked.
 fn welcome_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let server = &detail.server;
-    let Some(saved) = server.system_channel_id else {
-        return;
-    };
     let op = format!("system_channel:{}", server.id);
     let saving = app
         .client
@@ -1351,7 +1329,7 @@ fn welcome_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Serve
     if !saving {
         s.welcome_pick = None;
     }
-    let current = s.welcome_pick.unwrap_or(saved);
+    let current = s.welcome_pick.unwrap_or(server.system_channel_id);
     let channels = || {
         let all = detail.channels.iter();
         all.filter(|c| c.kind == ChannelKind::Text)
@@ -1628,8 +1606,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             .unwrap_or(&detail.server)
             .may_invite()
     });
-    // A v0.29 server has no such setting (remove in v0.31).
-    if detail.server.role == Role::Owner && detail.server.join_approval.is_some() {
+    if detail.server.role == Role::Owner {
         let width = ui.available_width().min(560.0);
         controls::column(ui, width, |ui| {
             join_approval::show(ui, app, &mut s.join_approval, &detail.server);
@@ -1707,7 +1684,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                 let y = rect.top() + (55.0 - total) / 2.0;
                 mono.paint(ui.painter(), pos2(left, y));
                 hb.paint(ui.painter(), pos2(left, y + mono.height() + 2.0));
-                if inv.admits_directly && detail.server.join_approval == Some(true) {
+                if inv.admits_directly && detail.server.join_approval {
                     let at = pos2(left + mono.width() + 8.0, y + mono.height() / 2.0 - 10.0);
                     let place = Rect::from_min_size(at, vec2(text_w, 20.0));
                     let said = texts::approval_admits_directly();
@@ -1974,7 +1951,7 @@ mod tests {
             "code": "abcdefghjkmn", "server_id": Uuid::nil(), "created_by": Uuid::nil(),
             "created_at": "2026-12-01T12:00:00Z", "expires_at": null,
             "max_uses": null, "uses": 2,
-            "creator_name": "Jonas", "creator_avatar_url": null
+            "creator_name": "Jonas", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
         }))
         .expect("invite")
     }
@@ -2803,7 +2780,7 @@ mod tests {
                     "created_at": "2026-01-01T00:00:00Z",
                     "expires_at": "2026-01-08T00:00:00Z",
                     "max_uses": null, "uses": 0,
-                    "creator_name": "Lena", "creator_avatar_url": null
+                    "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
             if method == "DELETE" && path.starts_with("/invites/") {
@@ -3103,7 +3080,7 @@ mod tests {
             });
             wait_for_label(h, title);
         };
-        // The fields a v0.30 server adds push the switch below the window.
+        // The switch is below the window.
         wait_for(&mut harness, "the role's panel", |h| {
             h.query_all_by_label("Administrator").next().is_some()
         });
@@ -3952,8 +3929,8 @@ mod tests {
     /// What was written, and with which body (of a picture its size).
     type Writes = Arc<Mutex<Vec<(String, String)>>>;
 
-    /// Wohnzimmer as a v0.30 server has it: "Filme." and no banner, until
-    /// written; or it is `refused` to go without a description.
+    /// Wohnzimmer with "Filme." and no banner, until written; or it is
+    /// `refused` to go without a description.
     fn described_api(refused: bool) -> (crate::app::testkit::FakeApi, Writes) {
         use crate::app::testkit::{FakeApi, HOME, Reply, raw_body, workspace};
         let log = Writes::default();
@@ -4067,7 +4044,7 @@ mod tests {
     /// until then: "Zurücksetzen" brings it back.
     #[test]
     fn the_description_saves_alone_and_resets() {
-        use crate::app::testkit::{click_role, wait_for, wait_for_label};
+        use crate::app::testkit::{click_role, click_save, wait_for, wait_for_label};
         use egui::accesskit::Role as A11y;
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("server-description");
@@ -4080,7 +4057,7 @@ mod tests {
         wait_for(&mut harness, "the reset", |h| described(h).0 == "Filme.");
 
         describe(&mut harness, "Spiele und Filme.");
-        click_role(&mut harness, A11y::Button, "Speichern");
+        click_save(&mut harness);
         wait_for(&mut harness, "the save", |h| {
             h.query_by_label("Zurücksetzen").is_none()
         });
@@ -4093,36 +4070,17 @@ mod tests {
     /// go, and the field says why.
     #[test]
     fn a_listed_server_keeps_its_description() {
-        use crate::app::testkit::{click_role, wait_for};
+        use crate::app::testkit::{click_save, wait_for};
         let _config = crate::platform::paths::testing::TempConfig::new("server-listed-text");
         let (api, _log) = described_api(true);
         let mut harness = unsaved_page(&api);
         describe(&mut harness, "");
-        click_role(&mut harness, egui::accesskit::Role::Button, "Speichern");
+        click_save(&mut harness);
         wait_for(&mut harness, "the reason", |h| {
             described(h)
                 .1
                 .contains("Im Verzeichnis braucht der Server eine Beschreibung.")
         });
-    }
-
-    /// A v0.29 server has neither banner nor description to set (remove in
-    /// v0.31).
-    #[test]
-    fn a_v029_server_offers_no_banner_or_description() {
-        use crate::app::testkit::{FakeApi, workspace};
-        use egui_kittest::kittest::Queryable;
-        let _config = crate::platform::paths::testing::TempConfig::new("server-v029");
-        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let harness = unsaved_page(&api);
-        assert!(harness.query_by_label("Banner hochladen").is_none());
-        // A role's description is a field of one line.
-        let field = egui::accesskit::Role::MultilineTextInput;
-        assert!(
-            harness
-                .query_by_role_and_label(field, "Beschreibung")
-                .is_none()
-        );
     }
 
     /// GEL-203: Allgemein holds the server's default notification level,
@@ -4145,6 +4103,7 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 1800.0));
         let toggled = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
             h.query_by_label(label)
                 .and_then(|n| n.accesskit_node().toggled())
@@ -4205,6 +4164,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 1800.0));
         let enabled = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
             h.query_by_label(label)
                 .is_some_and(|n| !n.accesskit_node().is_disabled())
@@ -4276,7 +4236,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        harness.set_size(egui::vec2(1280.0, 1400.0));
+        harness.set_size(egui::vec2(1280.0, 1800.0));
         wait_for_label(&mut harness, "AFK-Kanal");
         (api, harness)
     }
@@ -4325,22 +4285,14 @@ mod tests {
         );
     }
 
-    /// A v0.29 server writes no such lines (remove in v0.31).
-    #[test]
-    fn a_server_without_welcome_messages_does_not_offer_them() {
-        use egui_kittest::kittest::Queryable;
-        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-v029");
-        let (_api, harness) = welcome_page(&Log::default(), serde_json::json!({}));
-        assert!(harness.query_by_label("Willkommensnachrichten").is_none());
-    }
-
     /// Raid protection (GEL-157): the waits the server holds are chosen,
     /// and the ones picked go with the other safety fields.
     #[test]
     fn the_safety_section_saves_the_waits() {
-        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, click_save, launcher, wait_for, wait_for_label,
+        };
         use egui::accesskit::Role as A11y;
-        use egui_kittest::kittest::{NodeT, Queryable};
         let _config = crate::platform::paths::testing::TempConfig::new("server-settings-waits");
         let log = Log::default();
         let seen = log.clone();
@@ -4371,12 +4323,7 @@ mod tests {
         click_role(&mut harness, A11y::ListBoxOption, "7 Tage");
         click(&mut harness, "Wartezeit für neue Mitglieder");
         click_role(&mut harness, A11y::ListBoxOption, "Aus");
-        // The section's own button, the only one with a change to save.
-        click_node(&mut harness, "the save", |h| {
-            h.query_all_by_role_and_label(A11y::Button, "Speichern")
-                .find(|n| !n.accesskit_node().is_disabled())
-                .map(id_of)
-        });
+        click_save(&mut harness);
         let path = format!("/servers/{HOME}/safety");
         wait_for(&mut harness, "the save", |_| {
             !logged(&log, "PUT", &path).is_empty()
@@ -4400,6 +4347,8 @@ mod tests {
                 "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "role": role,
                 "default_notify_level": "all", "afk_timeout_s": 900,
+                "description": "", "join_approval": false, "join_message_required": false,
+                "role_choice": false, "needs_rules": false,
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()
@@ -4532,6 +4481,8 @@ mod tests {
                 "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "role": "member",
                 "default_notify_level": "all", "afk_timeout_s": 900,
+                "description": "", "join_approval": false, "join_message_required": false,
+                "role_choice": false, "needs_rules": false,
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()
@@ -4615,9 +4566,8 @@ mod tests {
     #[test]
     fn a_save_that_ends_takes_the_leave_question_along() {
         use crate::app::testkit::{
-            FakeApi, HOME, click_role, wait_for_label, wait_for_path, wait_until, workspace,
+            FakeApi, HOME, click_save, wait_for_label, wait_for_path, wait_until, workspace,
         };
-        use egui::accesskit::Role as A11y;
         use egui_kittest::kittest::Queryable;
         const QUESTION: &str = "Änderungen verwerfen?";
         let _config = crate::platform::paths::testing::TempConfig::new("settings-late-save");
@@ -4636,7 +4586,7 @@ mod tests {
         let mut harness = unsaved_page(&api);
         crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
         let saving = gate.lock();
-        click_role(&mut harness, A11y::Button, "Speichern");
+        click_save(&mut harness);
         harness.key_press(egui::Key::Escape);
         wait_for_label(&mut harness, QUESTION);
         drop(saving);

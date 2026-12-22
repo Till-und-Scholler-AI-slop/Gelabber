@@ -34,7 +34,8 @@ fn tag() -> Value {
 fn filmclub(join_mode: &str) -> Reply {
     Reply::json(json!({
         "server_id": FILMCLUB, "name": "Filmclub", "icon_url": null,
-        "description": "Jeden Freitag ein Film.", "language": "de", "member_count": 48,
+        "description": "Jeden Freitag ein Film.", "language": "de", "topic": "art",
+        "message_required": false, "member_count": 48,
         "join_mode": join_mode, "member": false, "request": null, "retry_at": null
     }))
 }
@@ -50,7 +51,7 @@ fn api(sent: &Sent, listing: impl Fn() -> Reply + Send + Sync + 'static) -> Fake
         match (method, path) {
             ("GET", "/directory") => Some(Reply::json(json!({"enabled": true, "languages": [
                 {"code": "de", "name": "Deutsch", "listings": 1}
-            ]}))),
+            ], "topics": []}))),
             ("GET", p) if p == format!("/directory/listings/{FILMCLUB}") => Some(listing()),
             ("POST", p) if p == format!("/directory/listings/{FILMCLUB}/join") => {
                 let mut server = workspace("GET", "/servers")?.body[0].clone();

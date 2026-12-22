@@ -1290,7 +1290,8 @@ impl Http {
     }
 
     /// The caller's own links that still work, newest first, those that
-    /// give roles included (`GET /servers/{id}/invites/mine`).
+    /// give roles included (`GET /servers/{id}/invites/mine`): a v0.30
+    /// server leaves those out without the parameter (remove in v0.32).
     pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
         self.get(&format!("/servers/{server}/invites/mine?roles=true"))
             .await
@@ -2324,13 +2325,8 @@ impl Http {
 
     /// Withdraws the account's request to join `server`.
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
-        // Remove in v0.31: an older server withdraws only from a listed one.
-        let path = if crate::version::own_join_requests(self.server_version().as_deref()) {
-            format!("/users/me/join-requests/{server}")
-        } else {
-            format!("/directory/listings/{server}/request")
-        };
-        self.send_empty(Method::DELETE, &path).await
+        self.send_empty(Method::DELETE, &format!("/users/me/join-requests/{server}"))
+            .await
     }
 
     /// Operator's report route, open to members and to whoever sees the
@@ -2728,6 +2724,8 @@ mod tests {
             "id": id, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
             "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
             "permissions": [], "member_permissions": [], "blocked": false,
         })
         .to_string()
@@ -2739,7 +2737,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = fake_api(|line| {
             let choices = r#"{"server_id":"00000000-0000-0000-0000-000000000001","tags":[{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"text":"FILM","emoji":null}]}"#;
-            let listing = r#"{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"description":"Filme.","language":"de","member_count":3,"join_mode":"open","member":false,"request":null}"#;
+            let listing = r#"{"server_id":"00000000-0000-0000-0000-000000000001","name":"Filmclub","icon_url":null,"description":"Filme.","language":"de","topic":"art","member_count":3,"join_mode":"open","message_required":false,"member":false,"request":null}"#;
             match line {
                 l if l.starts_with("PUT /api/me/server-tag") => ("200 OK", choices.to_owned()),
                 l if l.starts_with("GET /api/directory/listings/") => {
@@ -2786,7 +2784,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = fake_api(|line| {
             let body = if line.starts_with("GET /api/directory ") {
-                r#"{"enabled":true,"languages":[{"code":"de","name":"Deutsch","listings":3}]}"#
+                r#"{"enabled":true,"languages":[{"code":"de","name":"Deutsch","listings":3}],"topics":[]}"#
             } else {
                 r#"{"listings":[],"next_offset":null}"#
             };
@@ -2884,7 +2882,7 @@ mod tests {
                 ),
                 [_, path] if path.ends_with("/listing") => (
                     "200 OK",
-                    r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","delisted":false,"listed_at":"2026-11-10T10:00:00Z"}"#
+                    r#"{"listed":true,"description":"Filme.","language":"de","topic":"art","join_mode":"open","delisted":false,"listed_at":"2026-11-10T10:00:00Z","message_required":false}"#
                         .to_owned(),
                 ),
                 ["GET", path] if path.ends_with("/flags") => (
@@ -2929,10 +2927,6 @@ mod tests {
             let answer = http.request_join(server, "Hallo!").await.unwrap();
             assert_eq!(answer.request, RequestState::Pending);
             http.withdraw_request(server).await.unwrap();
-            // Remove in v0.31.
-            http.note_server_version("0.29.4");
-            http.withdraw_request(server).await.unwrap();
-            http.note_server_version("0.30.0");
             // One this client cannot read is left out.
             let own = http.own_join_requests().await.unwrap();
             assert_eq!(own.len(), 1);
@@ -2976,7 +2970,7 @@ mod tests {
                 listed: true,
                 description: "Filme.".into(),
                 language: "de".into(),
-                topic: None,
+                topic: "art".into(),
                 join_mode: JoinMode::Open,
                 tag: Some("FILM".into()),
                 tag_emoji: Some(String::new()),
@@ -3021,7 +3015,6 @@ mod tests {
                 r#"{"message":"Hallo!"}"#,
             ),
             (format!("DELETE /api/users/me/join-requests/{s}"), ""),
-            (format!("DELETE /api/directory/listings/{s}/request"), ""),
             ("GET /api/users/me/join-requests".to_owned(), ""),
             (
                 format!("POST /api/servers/{s}/reports"),
@@ -3052,7 +3045,7 @@ mod tests {
             (format!("GET /api/servers/{s}/listing"), ""),
             (
                 format!("PUT /api/servers/{s}/listing"),
-                r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","tag":"FILM","tag_emoji":"","request_prompt":"Was baust du?","message_required":true}"#,
+                r#"{"listed":true,"description":"Filme.","language":"de","topic":"art","join_mode":"open","tag":"FILM","tag_emoji":"","request_prompt":"Was baust du?","message_required":true}"#,
             ),
             (format!("GET /api/servers/{s}/join-requests"), ""),
             (
@@ -3380,7 +3373,7 @@ mod tests {
                     serde_json::json!({
                         "code": code, "server_id": Uuid::from_u128(1),
                         "created_by": Uuid::from_u128(4), "creator_name": "Ada",
-                        "creator_avatar_url": null, "uses": 0, "max_uses": null,
+                        "creator_avatar_url": null, "role_ids": [], "admits_directly": false, "uses": 0, "max_uses": null,
                         "expires_at": null, "created_at": "2026-12-01T10:00:00Z"
                     })
                 };

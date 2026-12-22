@@ -333,14 +333,11 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, search: Option<&DiscoverSearch>) {
             next.lang = code;
             picked = true;
         }
-        // A v0.29 server has no topics (remove in v0.31).
-        if !topics.is_empty() {
-            ui.add_space(8.0);
-            let topic = search.map(|search| search.topic.as_deref());
-            if let Some(key) = filter(ui, "topic", texts::sidebar_topic(), &shown_topics, topic) {
-                next.topic = key;
-                picked = true;
-            }
+        ui.add_space(8.0);
+        let topic = search.map(|search| search.topic.as_deref());
+        if let Some(key) = filter(ui, "topic", texts::sidebar_topic(), &shown_topics, topic) {
+            next.topic = key;
+            picked = true;
         }
         ui.add_space(12.0);
         picked
@@ -931,10 +928,6 @@ fn content(
 /// `.discover-tools`: the search and the way to the account's own requests
 /// (GEL-150).
 fn tools(ui: &mut Ui, app: &mut AppCtx, s: &mut State, width: f32) {
-    if !own::offered(app) {
-        search_field(ui, s, width.min(420.0));
-        return;
-    }
     let button = Button::new(texts::own_title());
     let button_w = button.natural_width(ui);
     let at = ui.cursor().min;
@@ -1179,8 +1172,7 @@ fn draw_row(
         .find(|l| l.code == listing.language)
         .map_or(listing.language.as_str(), |l| l.name.as_str());
     let members = texts::row_members(listing.member_count.max(0) as u64);
-    let topic = listing.topic.as_deref().unwrap_or_default();
-    let topic = texts::topic(topic).unwrap_or(topic);
+    let topic = texts::topic(&listing.topic).unwrap_or(&listing.topic);
     let meta = texts::row_meta(language, topic, &members);
     let name = Block::wrapped(ui, &listing.name, NAME, c.text, text_w);
     let description = Block::wrapped(ui, &listing.description, DESCRIPTION, c.text, text_w);
