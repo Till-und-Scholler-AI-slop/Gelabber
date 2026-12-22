@@ -726,8 +726,52 @@ mod tests {
         entries.insert(0, mark_read());
         assert_eq!(
             listed(entries, "", &[id(1), id(2)]),
-            ["alles gelesen", "d", "b", "c", "a"]
+            ["d", "b", "alles gelesen", "c", "a"]
         );
+        // However much is unread, the action stays in the list.
+        let mut entries: Vec<Entry> = (0..60).map(|_| entry("neu", 0, true)).collect();
+        entries.insert(0, mark_read());
+        let found = listed(entries, "", &[]);
+        assert_eq!(found.len(), SHOWN);
+        assert_eq!(found.last().map(String::as_str), Some("alles gelesen"));
+    }
+
+    /// GEL-734: Strg+K and Enter go somewhere, they do not mark everything
+    /// read, also when only the open place or muted ones are unread.
+    #[test]
+    fn a_place_leads_while_something_is_unread() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, workspace};
+        let get = |path: &str| workspace("GET", path).expect("a reply").body;
+        let mut s = gelabber_client::State::default();
+        s.servers
+            .push(serde_json::from_value(get("/servers")[0].clone()).expect("a server"));
+        let detail: gelabber_client::ServerDetail =
+            serde_json::from_value(get(&format!("/servers/{HOME}"))).expect("its detail");
+        let open: Uuid = ALLGEMEIN.parse().expect("an id");
+        let other = detail.channels.iter().find(|c| c.id != open);
+        let other = other.expect("a second channel").id;
+        s.server_details.insert(detail.server.id, detail);
+        let unread = |channel: Uuid, muted: bool| {
+            serde_json::from_value(serde_json::json!({
+                "channel_id": channel, "server_id": HOME, "unread_count": 1,
+                "mention_count": 0, "level": "all", "muted": muted,
+                "membership_at": "2026-01-01T00:00:00Z", "suppress_everyone": false
+            }))
+            .expect("a read state")
+        };
+        let first = |s: &gelabber_client::State, recent: &[Uuid]| {
+            let (entries, _) = entries(s, Some(open), chrono::Utc::now());
+            assert!(entries.iter().any(|e| e.kind == Kind::Action));
+            places(entries, "", recent).remove(0).target
+        };
+        s.read.insert(open, unread(open, false));
+        assert_eq!(first(&s, &[open, other]).conversation(), Some(other));
+        assert!(!matches!(first(&s, &[]), Target::MarkEverythingRead));
+        s.read.insert(other, unread(other, true));
+        assert_eq!(first(&s, &[open, other]).conversation(), Some(other));
+        assert!(!matches!(first(&s, &[]), Target::MarkEverythingRead));
+        s.read.insert(other, unread(other, false));
+        assert_eq!(first(&s, &[]).conversation(), Some(other));
     }
 
     #[test]
