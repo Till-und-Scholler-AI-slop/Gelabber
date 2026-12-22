@@ -241,6 +241,10 @@ fn editor(api: &FakeApi, role: &str) -> Harness {
     let mut h = launcher(api, &format!("/s/{HOME}/settings"));
     h.set_size(egui::vec2(1280.0, 2400.0));
     wait_for_label(&mut h, "Neue Rolle");
+    // The notice about a server two minor versions behind lies over the tabs.
+    if h.query_by_label("Später").is_some() {
+        click(&mut h, "Später");
+    }
     click_role(&mut h, Role::Link, "Rollen");
     click_role(&mut h, Role::Button, role);
     wait_until_idle(&mut h);
