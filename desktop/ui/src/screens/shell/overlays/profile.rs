@@ -108,7 +108,7 @@ fn card_of(
     let profile = s.profiles.get(&(user, server));
     let badges = BadgeFacts {
         created_at: me.map(|m| m.created_at).or(profile.map(|p| p.created_at)),
-        operator: profile.is_some_and(|p| p.operator == Some(true)),
+        operator: profile.is_some_and(|p| p.operator),
         owner,
         deactivated: profile.map_or(known.deactivated, |p| p.deactivated),
     }
@@ -670,7 +670,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         roles: Vec<(String, RoleColor)>,
         created: Option<String>,
         friends_since: Option<String>,
-        shared: Shared,
+        shared: Option<Shared>,
         /// "Rollen bearbeiten": `manage_server`, and never for the owner.
         edit_roles: bool,
         person: CardPerson,
@@ -760,7 +760,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             roles: roles::held(&d.roles, &detail, m),
             created: created.as_ref().map(medium_date),
             friends_since: friends_since(profile),
-            shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
+            shared: profile.map(|p| Shared::of(s, p)),
             edit_roles: m.role != Role::Owner && detail.server.can(Permission::ManageServer),
             person,
             presence: common::presence(s.presence_of(d.server, m.user_id)),
@@ -884,7 +884,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     volume::control(ui, app.call, d.member);
                 });
             }
-            picked = data.shared.show(ui, app.images);
+            picked = data
+                .shared
+                .as_ref()
+                .and_then(|shared| shared.show(ui, app.images));
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {
                     Some(lr_primary(ui, None, members::profile_edit(), false))
@@ -1146,7 +1149,7 @@ struct UserBody {
     place: Option<PersonCall>,
     created: Option<String>,
     friends_since: Option<String>,
-    shared: Shared,
+    shared: Option<Shared>,
     own: bool,
     /// The profile did not load: the card has what is known.
     failed: bool,
@@ -1206,7 +1209,7 @@ impl UserBody {
             person: card_of(s, user, None, known, false, now),
             created: profile.map(|p| medium_date(&p.created_at)),
             friends_since: friends_since(profile),
-            shared: profile.map(|p| Shared::of(s, p)).unwrap_or_default(),
+            shared: profile.map(|p| Shared::of(s, p)),
             presence: common::presence(status),
             place: s.person_call(user),
             own: s.me().is_some_and(|me| me.id == user),
@@ -1269,7 +1272,10 @@ fn user_body(
     if let Some(place) = &body.place {
         pressed.taken = place_row(ui, app, user, place, true, first);
     }
-    pressed.picked = body.shared.show(ui, app.images);
+    pressed.picked = body
+        .shared
+        .as_ref()
+        .and_then(|shared| shared.show(ui, app.images));
     actions(ui, 36.0, |ui| {
         // My own card has nothing to do to myself.
         if !body.own {
@@ -1471,7 +1477,9 @@ mod tests {
                     "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
                     "status_text": null, "accent_color": null, "banner_color": null,
                     "banner_url": null, "avatar_decoration": null,
-                    "can_message": true, "can_friend": true
+                    "can_message": true, "can_friend": true, "operator": false,
+                    "mutual_servers": {"items": [], "more": 0},
+                    "mutual_friends": {"items": [], "more": 0}
                 }))),
                 ("PUT", p) if p == format!("/servers/{HOME}/members/{JONAS}/roles") => {
                     log.lock().push((path.into(), body.into()));
@@ -1677,19 +1685,16 @@ mod tests {
 
     /// GEL-106: the operator, the server's owner and the account's age, in
     /// this order; the owner only in the profile opened from the server.
-    /// A v0.28 server does not name operators (remove in v0.30).
     #[test]
     fn the_card_shows_the_badges_of_its_person() {
-        for operator in [Some(true), Some(false), None] {
+        for operator in [true, false] {
             let _config = TempConfig::new("member-profile-badges");
             let base = jonas_route(false, Log::default());
             let api = FakeApi::start(true, move |method, path, body| {
                 let mut reply = base(method, path, body)?;
                 if path == format!("/users/{JONAS}") {
                     reply.body["created_at"] = "2020-03-04T12:00:00Z".into();
-                    if let Some(operator) = operator {
-                        reply.body["operator"] = operator.into();
-                    }
+                    reply.body["operator"] = operator.into();
                 }
                 if path == format!("/servers/{HOME}") {
                     for member in reply.body["members"].as_array_mut()? {
@@ -1704,7 +1709,7 @@ mod tests {
             wait_until_idle(&mut harness);
             super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
             let shown = |rest: &[&str]| -> Vec<String> {
-                let operator = (operator == Some(true)).then_some("Betreiber");
+                let operator = operator.then_some("Betreiber");
                 let all = operator.into_iter().chain(rest.iter().copied());
                 all.map(str::to_owned).collect()
             };
@@ -1954,15 +1959,16 @@ mod tests {
         }
     }
 
-    /// A v0.28 server sends none of it (remove in v0.30).
+    /// GEL-102: since when they are friends, and the servers and friends
+    /// both have; nothing of it without any.
     #[test]
     fn a_members_profile_shows_what_both_share() {
-        for sent in [true, false] {
+        for shares in [true, false] {
             let _config = TempConfig::new("member-profile-shared");
             let base = jonas_route(false, Log::default());
             let api = FakeApi::start(true, move |method, path, body| {
                 let mut reply = base(method, path, body)?;
-                if sent && path == format!("/users/{JONAS}") {
+                if shares && path == format!("/users/{JONAS}") {
                     reply.body["friends_since"] = "2026-11-05T12:00:00Z".into();
                     reply.body["mutual_servers"] = json!({"items": [{"id": HOME, "name": "Unsere WG", "icon_url": null}], "more": 0});
                     reply.body["mutual_friends"] = json!({"items": [
@@ -1982,7 +1988,7 @@ mod tests {
             wait_until_idle(&mut harness);
             assert_eq!(
                 dd_of(&harness, "Befreundet seit"),
-                sent.then(|| date("2026-11-05T12:00:00Z"))
+                shares.then(|| date("2026-11-05T12:00:00Z"))
             );
             for (role, label) in [
                 (Role::Heading, "Gemeinsame Server"),
@@ -1992,7 +1998,7 @@ mod tests {
                 (Role::Label, "und 3 weitere"),
             ] {
                 let shown = harness.query_by_role_and_label(role, label).is_some();
-                assert_eq!(shown, sent, "{label}");
+                assert_eq!(shown, shares, "{label}");
             }
         }
     }

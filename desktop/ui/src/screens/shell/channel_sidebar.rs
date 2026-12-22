@@ -266,9 +266,8 @@ pub fn show(
                 can_manage,
                 can_settings,
                 stays: owner || previewing,
-                // A v0.28 server keeps no nickname per server (remove in
-                // v0.30), and a preview changes nothing of the account.
-                profile: app.client.keeps_server_profiles() && !previewing,
+                // A preview changes nothing of the account.
+                profile: !previewing,
                 chooses: super::role_choice::offered(app, server),
                 rules: matches!(detail.rules, Some(Some(_))),
                 // Everyone but the owner (GEL-136).

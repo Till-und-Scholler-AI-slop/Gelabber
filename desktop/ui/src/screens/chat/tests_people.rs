@@ -252,7 +252,8 @@ fn an_open_profile_offers_a_request_once_the_friendship_ends() {
                 "avatar_url": null, "created_at": "2025-03-04T12:00:00Z", "bio": null,
                 "pronouns": null, "status_text": null, "accent_color": null,
                 "banner_color": null, "banner_url": null, "avatar_decoration": null,
-                "can_message": true, "can_friend": !friends
+                "can_message": true, "can_friend": !friends, "operator": false, "mutual_servers": {"items": [], "more": 0},
+                "mutual_friends": {"items": [], "more": 0}
             })));
         }
         base(method, path, body)
@@ -384,7 +385,8 @@ fn dm_api(content: &'static str, deleted: bool) -> FakeApi {
                 "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
                 "status_text": null, "accent_color": null, "banner_color": null,
                 "banner_url": null, "avatar_decoration": null,
-                "can_message": false, "can_friend": false
+                "can_message": false, "can_friend": false, "operator": false, "mutual_servers": {"items": [], "more": 0},
+                "mutual_friends": {"items": [], "more": 0}
             }))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
             ("GET", "/friends") => Some(Reply::json(

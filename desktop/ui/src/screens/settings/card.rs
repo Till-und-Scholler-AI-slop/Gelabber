@@ -39,8 +39,6 @@ use crate::widgets::{
 
 /// "Über mich": 300 characters, counted as typed with their marks.
 pub const BIO_MAX: usize = 300;
-/// What a v0.28 server takes (remove in v0.30).
-const BIO_MAX_V028: usize = 190;
 pub const PRONOUNS_MAX: usize = 40;
 pub const STATUS_TEXT_MAX: usize = 80;
 pub const DECORATIONS: [&str; 4] = ["ring", "glow", "rainbow", "stars"];
@@ -572,13 +570,13 @@ impl Form {
         patch
     }
 
-    fn validate(&self, bio_max: usize) -> Vec<(&'static str, String)> {
+    fn validate(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
         for (field, code) in [
             ("name", validate_name(&self.name)),
             ("username", username::validate(&self.username)),
             ("avatar_url", validate_avatar_url(&self.avatar_url)),
-            ("bio", validate_text(&self.bio, bio_max, true)),
+            ("bio", validate_text(&self.bio, BIO_MAX, true)),
             (
                 "pronouns",
                 validate_text(&self.pronouns, PRONOUNS_MAX, false),
@@ -596,24 +594,6 @@ impl Form {
         }
         out
     }
-}
-
-/// What the server that named `version` takes in "Über mich": a v0.28
-/// server 190 characters (remove in v0.30), any other or one that named
-/// none [`BIO_MAX`].
-pub(crate) fn bio_max(version: Option<&str>) -> usize {
-    use gelabber_client::version::at_least;
-    match version {
-        Some(v) if at_least(v, 0, 28) && !at_least(v, 0, 29) => BIO_MAX_V028,
-        _ => BIO_MAX,
-    }
-}
-
-/// Whether the server that named `version` takes an animated GIF or WebP
-/// as the avatar (GEL-330): v0.29 or later. A v0.28 server, or one that
-/// named no version, gets the first frame (remove in v0.30).
-fn animated_avatars(version: Option<&str>) -> bool {
-    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 29))
 }
 
 fn color_code(raw: &str) -> Option<&'static str> {
@@ -795,7 +775,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             }
         }
     }
-    let animated = animated_avatars(app.client.http().server_version().as_deref());
     if let Some((image, flow)) = s.image.take() {
         let (next, event) = flow.step(ui.ctx());
         s.image = next.map(|flow| (image, flow));
@@ -835,8 +814,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         && s.image.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
-        let flow = ImageFlow::open(ui.ctx(), file, drop_on.target())
-            .animated(drop_on == Image::Avatar && animated);
+        let flow =
+            ImageFlow::open(ui.ctx(), file, drop_on.target()).animated(drop_on == Image::Avatar);
         s.image = Some((drop_on, flow));
     }
     let drop_target = (s.running.is_none()
@@ -873,7 +852,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     s.loaded = Some(saved_form);
     let patch = form.patch(&user);
     let dirty = !is_empty_patch(&patch);
-    let bio_max = bio_max(app.client.http().server_version().as_deref());
     s.dirty = dirty;
 
     // The previews trail typing so a half-typed link is not fetched; an
@@ -971,7 +949,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                             texts::profile_pick_label(),
                             CropTarget::AVATAR,
                         )
-                        .animated(animated);
+                        .animated(true);
                         s.image = Some((Image::Avatar, flow));
                     }
                     if let Some(saved) = user.avatar_url.clone() {
@@ -1266,19 +1244,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         ));
         ui.add_space(20.0);
 
-        // A server before v0.29 takes none of these (remove in v0.30).
-        let version = app.client.http().server_version();
-        if gelabber_client::version::name_styles(version.as_deref()) {
-            let accented = safe_color(Some(&form.accent_color)).is_some();
-            if card_style_fields(ui, &mut form.card, accented) {
-                s.saved = false;
-            }
-            ui.add_space(20.0);
-            if name_style_fields(ui, &mut form.style, &preview_name) {
-                s.saved = false;
-            }
-            ui.add_space(20.0);
+        let accented = safe_color(Some(&form.accent_color)).is_some();
+        if card_style_fields(ui, &mut form.card, accented) {
+            s.saved = false;
         }
+        ui.add_space(20.0);
+        if name_style_fields(ui, &mut form.style, &preview_name) {
+            s.saved = false;
+        }
+        ui.add_space(20.0);
 
         let pronouns = TextField::new("pronouns", &mut form.pronouns)
             .label(texts::card_pronouns())
@@ -1295,7 +1269,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         // The status is one unit: an error of its emoji or end shows here.
         const STATUS_FIELDS: [&str; 3] = ["status_text", "status_emoji", "status_until"];
         let error = STATUS_FIELDS.iter().find_map(|f| s.errors.field(f));
-        let status = StatusEditor::new("status_text", texts::card_status(), user.status_extras())
+        let status = StatusEditor::new("status_text", texts::card_status())
             .hint(Some(texts::card_status_hint()))
             .error(error)
             .show(ui, user.id, app.images, &mut form.status);
@@ -1311,7 +1285,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             id: "bio",
             user: user.id,
             placeholder: None,
-            max: bio_max,
+            max: BIO_MAX,
             error: s.errors.field("bio"),
         }
         .show(ui, app.images, &mut s.bio, &mut form.bio);
@@ -1392,7 +1366,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     }
     if save_clicked && dirty && !busy {
         s.saved = false;
-        let fields = form.validate(bio_max);
+        let fields = form.validate();
         if fields.is_empty() {
             s.running = Some("save");
             app.client.update_profile(form.patch(&user));
@@ -1416,7 +1390,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         accent_color: Some(form.accent_color.clone()).filter(|v| !v.is_empty()),
         pronouns: Some(form.pronouns.clone()),
         status: gelabber_client::status_line(
-            user.status_extras().then_some(form.status.emoji.as_str()),
+            Some(form.status.emoji.as_str()),
             Some(form.status.text.as_str()),
         ),
         bio: Some(form.bio.clone()),
@@ -1431,7 +1405,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             operator: app.client.with_state(|st| {
                 st.profiles
                     .get(&(user.id, None))
-                    .is_some_and(|p| p.operator == Some(true))
+                    .is_some_and(|p| p.operator)
             }),
             ..BadgeFacts::default()
         }
@@ -1790,10 +1764,11 @@ mod tests {
         assert!(api.saw("PUT /me/banner"));
     }
 
-    /// The avatar uploads the stand-in took, as sent.
+    /// The avatar uploads the stand-in took: each body after its content
+    /// type.
     type Uploads = Arc<Mutex<Vec<Vec<u8>>>>;
 
-    /// The profile page with the avatar uploads it took, as sent.
+    /// The profile page with the avatar uploads it took.
     fn avatar_page(
         name: &str,
     ) -> (
@@ -1802,27 +1777,12 @@ mod tests {
         Uploads,
         egui_kittest::Harness<'static, crate::Launcher>,
     ) {
-        avatar_page_of(name, None, Uploads::default())
-    }
-
-    /// [`avatar_page`] on a server that names `version`; `uploads` keeps
-    /// each body after its content type.
-    fn avatar_page_of(
-        name: &str,
-        version: Option<&'static str>,
-        uploads: Uploads,
-    ) -> (
-        TempConfig,
-        FakeApi,
-        Uploads,
-        egui_kittest::Harness<'static, crate::Launcher>,
-    ) {
+        let uploads = Uploads::default();
         let config = TempConfig::new(name);
         let kept = uploads.clone();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": version,
             }))),
             ("PUT", "/me/avatar") => {
                 let mut sent = crate::app::testkit::content_type().into_bytes();
@@ -1901,12 +1861,10 @@ mod tests {
         )
     }
 
-    /// GEL-330: on a v0.29 server an animated GIF within the limits skips
-    /// the crop and uploads as it is, once "Hochladen" is clicked.
+    /// GEL-330: an animated GIF within the limits skips the crop and uploads as it is, once "Hochladen" is clicked.
     #[test]
     fn an_animated_picture_within_the_limits_uploads_as_it_is() {
-        let (config, api, uploads, mut harness) =
-            avatar_page_of("animated-fits", Some("0.29.0"), Uploads::default());
+        let (config, api, uploads, mut harness) = avatar_page("animated-fits");
         let gif = crate::images::tests::animated_gif(64, 64, 3);
         let file = config.dir.join("dancing.gif");
         std::fs::write(&file, &gif).expect("gif");
@@ -1926,8 +1884,7 @@ mod tests {
     /// goes through the crop as any picture.
     #[test]
     fn an_animated_picture_outside_the_limits_offers_its_first_frame() {
-        let (config, api, uploads, mut harness) =
-            avatar_page_of("animated-outside", Some("0.29.0"), Uploads::default());
+        let (config, api, uploads, mut harness) = avatar_page("animated-outside");
         let file = config.dir.join("wide.gif");
         std::fs::write(&file, crate::images::tests::animated_gif(600, 400, 2)).expect("gif");
         drop_picture(&mut harness, file);
@@ -1939,40 +1896,6 @@ mod tests {
         click(&mut harness, "Anwenden");
         wait_for_text(&mut harness, "Profilbild gespeichert.");
         assert_cropped(&uploads);
-    }
-
-    /// A v0.28 server takes no animated avatar: the first frame is
-    /// cropped as today (remove in v0.30).
-    #[test]
-    fn a_v028_server_gets_the_first_frame_of_an_animation() {
-        let (config, _api, uploads, mut harness) =
-            avatar_page_of("animated-v028", Some("0.28.4"), Uploads::default());
-        let file = config.dir.join("dancing.gif");
-        std::fs::write(&file, crate::images::tests::animated_gif(64, 64, 3)).expect("gif");
-        drop_picture(&mut harness, file);
-        wait_for(&mut harness, "the crop dialog", crop_open);
-        assert!(
-            harness
-                .query_by_label_contains("nicht zugeschnitten")
-                .is_none()
-        );
-        click(&mut harness, "Anwenden");
-        wait_for_text(&mut harness, "Profilbild gespeichert.");
-        assert_cropped(&uploads);
-    }
-
-    /// v0.29 and later take animated avatars; v0.28 and a server that
-    /// named no version do not (remove in v0.30).
-    #[test]
-    fn animated_avatars_need_v029() {
-        for (version, takes) in [
-            (Some("0.28.4"), false),
-            (None, false),
-            (Some("0.29.0"), true),
-            (Some("v0.30.0-rc.1"), true),
-        ] {
-            assert_eq!(super::animated_avatars(version), takes, "{version:?}");
-        }
     }
 
     /// Esc and "Abbrechen" close the dialog and upload nothing; a file
@@ -2208,21 +2131,6 @@ mod tests {
         );
     }
 
-    /// GEL-87: a v0.28 server takes 190 characters in "About me", any later
-    /// one, or one that named no version, 300 (remove in v0.30).
-    #[test]
-    fn a_v028_server_takes_190_characters_in_about_me() {
-        for (version, max) in [
-            (Some("0.28.2"), 190),
-            (Some("v0.28.0-rc.1"), 190),
-            (Some("0.29.0"), 300),
-            (Some("0.30.1"), 300),
-            (None, 300),
-        ] {
-            assert_eq!(super::bio_max(version), max, "{version:?}");
-        }
-    }
-
     /// The multi-line field labelled `label`, and its text.
     fn area_text(harness: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> String {
         harness
@@ -2317,6 +2225,8 @@ mod tests {
                     profile["deactivated"] = false.into();
                     profile["can_message"] = false.into();
                     profile["can_friend"] = false.into();
+                    profile["mutual_servers"] = serde_json::json!({"items": [], "more": 0});
+                    profile["mutual_friends"] = serde_json::json!({"items": [], "more": 0});
                     return Some(Reply::json(profile));
                 }
                 let mut reply = route(method, path, body)?;
@@ -2381,19 +2291,12 @@ mod tests {
     }
 
     /// Lena's picture is `NOW`, with `EARLIER` before it, newest first, as
-    /// the GEL-332 routes keep them; `None` serves a v0.28 server, which
-    /// has none of the routes (404).
-    fn recent_api(earlier: Option<&[&str]>) -> FakeApi {
+    /// the GEL-332 routes keep them.
+    fn recent_api(earlier: &[&str]) -> FakeApi {
         let user = Arc::new(Mutex::new(lena()));
         user.lock()["avatar_url"] = avatar_url(NOW).into();
-        let list: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(
-            earlier
-                .unwrap_or_default()
-                .iter()
-                .map(|f| f.to_string())
-                .collect(),
-        ));
-        let served = earlier.is_some();
+        let list: Arc<Mutex<Vec<String>>> =
+            Arc::new(Mutex::new(earlier.iter().map(|f| f.to_string()).collect()));
         FakeApi::start(true, move |method, path, _| {
             let recent = |list: &[String]| {
                 Reply::json(serde_json::Value::Array(
@@ -2412,7 +2315,6 @@ mod tests {
                     "user": user.lock().clone(), "csrf_token": "csrf", "operator": false
                 }))),
                 ("GET", "/me") => Some(Reply::json(user.lock().clone())),
-                _ if !served => None,
                 ("GET", "/me/avatars") => Some(recent(&list.lock())),
                 ("PUT", p) => {
                     let file = p.strip_prefix("/me/avatar/")?;
@@ -2443,11 +2345,10 @@ mod tests {
     const ONLY_YOU: &str = "Nur du siehst diese Bilder.";
 
     /// GEL-332: the earlier pictures show under the picture with the line
-    /// that only Lena sees them; a v0.28 server keeps none and the page
-    /// shows neither.
+    /// that only Lena sees them; without any the page shows neither.
     #[test]
-    fn earlier_pictures_show_where_the_server_keeps_them() {
-        for (earlier, shown) in [(Some(&EARLIER[..]), true), (None, false)] {
+    fn earlier_pictures_show_once_there_are_some() {
+        for (earlier, shown) in [(&EARLIER[..], true), (&[], false)] {
             let _config = TempConfig::new("recent-avatars-shown");
             let api = recent_api(earlier);
             let mut harness = launcher(&api, "/settings/profile");
@@ -2478,7 +2379,7 @@ mod tests {
     #[test]
     fn an_earlier_picture_becomes_the_current_one() {
         let _config = TempConfig::new("recent-avatars-use");
-        let api = recent_api(Some(&EARLIER));
+        let api = recent_api(&EARLIER);
         let client = gelabber_client::Client::new(&api.origin).expect("client");
         let watched = client.clone();
         let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/profile");
@@ -2509,7 +2410,7 @@ mod tests {
     #[test]
     fn removing_an_earlier_picture_drops_it() {
         let _config = TempConfig::new("recent-avatars-remove");
-        let api = recent_api(Some(&EARLIER));
+        let api = recent_api(&EARLIER);
         let mut harness = launcher(&api, "/settings/profile");
         wait_for(&mut harness, "the earlier pictures", |h| {
             h.query_by_label("Früheres Bild 2 entfernen").is_some()
@@ -2610,33 +2511,6 @@ mod tests {
             patches.lock()[1],
             serde_json::json!({ "name_font": "", "name_color": "" })
         );
-    }
-
-    /// GEL-82: a v0.28 server takes no name style, so the page offers none
-    /// (remove in v0.30).
-    #[test]
-    fn a_v028_server_offers_no_name_style() {
-        let _config = TempConfig::new("profile-name-style-v028");
-        let api = FakeApi::start(true, |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.28.1"
-            }))),
-            ("GET", "/me") => Some(Reply::json(lena())),
-            _ => None,
-        });
-        let mut harness = launcher(&api, "/settings/profile");
-        harness.set_size(egui::vec2(1280.0, 2400.0));
-        wait_for(&mut harness, "the page", |h| {
-            h.query_by_label("Pronomen").is_some()
-        });
-        for label in ["Kursiv", "Türkis", "Vorschau: Lena"] {
-            assert!(harness.query_by_label(label).is_none(), "{label}");
-        }
-        // GEL-335: nor an effect, a card frame or a tint.
-        for label in ["Schimmer", "Doppellinie", "Karte einfärben"] {
-            assert!(harness.query_by_label(label).is_none(), "{label}");
-        }
     }
 
     /// GEL-335: "Effekt", "Kartenrahmen" and "Karte einfärben" wait for the
@@ -2901,27 +2775,6 @@ mod tests {
         assert_eq!(
             *patches.lock(),
             vec![serde_json::json!({"pronouns": "sie/ihr"})]
-        );
-    }
-
-    /// GEL-111: from a v0.28 server (no `status_until`) the page shows no
-    /// emoji button and no end, and sends the text alone (remove in v0.30).
-    #[test]
-    fn a_v028_server_gets_the_status_text_alone() {
-        let _config = TempConfig::new("profile-status-v028");
-        let (api, patches) = profile_api(serde_json::json!({}));
-        let mut harness = launcher(&api, "/settings/profile");
-        wait_for(&mut harness, "the page", |h| {
-            h.query_by_label("Statustext").is_some()
-        });
-        assert!(harness.query_by_label("Status-Emoji wählen").is_none());
-        assert!(harness.query_by_label("Löschen nach").is_none());
-        type_into(&mut harness, "Statustext", "Im Zug");
-        click(&mut harness, "Speichern");
-        wait_for_text(&mut harness, "Gespeichert.");
-        assert_eq!(
-            *patches.lock(),
-            vec![serde_json::json!({"status_text": "Im Zug"})]
         );
     }
 

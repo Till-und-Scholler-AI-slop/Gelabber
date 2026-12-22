@@ -198,11 +198,6 @@ enum Undo {
     Toggle(Uuid, Toggle, bool),
 }
 
-/// The server takes a role's gradient and icon (GEL-82; remove in v0.30).
-fn name_styles(app: &AppCtx) -> bool {
-    gelabber_client::version::name_styles(app.client.http().server_version().as_deref())
-}
-
 /// The server has roles that members pick (GEL-163; remove in v0.31).
 fn self_assignable_roles(app: &AppCtx) -> bool {
     gelabber_client::version::self_assignable_roles(app.client.http().server_version().as_deref())
@@ -239,16 +234,13 @@ impl Look {
         }
     }
 
-    /// The patch that sends it whole: a server before v0.29 takes the
-    /// colour alone (remove in v0.30).
-    fn patch(&self, styles: bool) -> RolePatch {
+    /// The patch that sends it whole.
+    fn patch(&self) -> RolePatch {
         let clearable = |v: Option<&str>| Some(v.unwrap_or_default().to_owned());
         RolePatch {
             color: Some(self.color),
-            color2: styles
-                .then(|| clearable(self.color2.map(RoleColor::name)))
-                .flatten(),
-            icon: styles.then(|| clearable(self.icon.as_deref())).flatten(),
+            color2: clearable(self.color2.map(RoleColor::name)),
+            icon: clearable(self.icon.as_deref()),
             ..RolePatch::default()
         }
     }

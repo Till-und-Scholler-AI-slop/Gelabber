@@ -13,5 +13,14 @@
   "avatar_decoration": null,
   "deactivated": false,
   "can_message": true,
-  "can_friend": true
+  "can_friend": true,
+  "operator": false,
+  "mutual_servers": {
+    "items": [],
+    "more": 0
+  },
+  "mutual_friends": {
+    "items": [],
+    "more": 0
+  }
 }

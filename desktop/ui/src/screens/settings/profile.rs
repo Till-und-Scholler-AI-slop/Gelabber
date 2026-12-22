@@ -3,9 +3,8 @@
 //! pages/ProfileForm.tsx. "Sicherheit" moved to security.rs, as the web's
 //! to SecurityArea.tsx.
 
-/// `isUploadedAvatar`: an image the API stores itself. v0.28 clients use
-/// this very check, so an animated upload's address keeps its shape
-/// (GEL-330).
+/// `isUploadedAvatar`: an image the API stores itself. An animated
+/// upload's address has the same shape (GEL-330).
 pub fn is_uploaded_avatar(url: &str) -> bool {
     uploaded(url.trim(), "/api/avatars/")
 }
@@ -101,8 +100,7 @@ mod tests {
             "/api/server-banners/{ID}/{ID}/{ID}"
         )));
         assert!(!is_uploaded_banner(&there));
-        // GEL-330: the address of an animated upload passes, as it must
-        // for v0.28 clients, which have this very check.
+        // GEL-330: the address of an animated upload passes, too.
         let animated = "/api/avatars/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d/1b7c5f0e-8a0e-8c11-9f43-3f1d1b2a4c5d";
         assert!(is_uploaded_avatar(animated));
         assert_eq!(validate_avatar_url(animated), None);

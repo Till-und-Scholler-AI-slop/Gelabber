@@ -477,7 +477,7 @@ pub struct State {
     /// `None` until read.
     pub privacy: Option<crate::Privacy>,
     /// The server tags the account may wear and the one it wears (GEL-98);
-    /// `None` until read, and from a server without them.
+    /// `None` until read, and while the server's directory is off.
     pub server_tags: Option<crate::ServerTagChoices>,
     /// The account's scheduled messages (GEL-96); `None` until read, and
     /// from a server that has none: nothing of them shows then.
@@ -1258,7 +1258,7 @@ impl State {
         {
             me.status_text.clone_from(&profile.status_text);
             me.status_emoji.clone_from(&profile.status_emoji);
-            me.status_until = Some(until);
+            me.status_until = until;
         }
     }
 

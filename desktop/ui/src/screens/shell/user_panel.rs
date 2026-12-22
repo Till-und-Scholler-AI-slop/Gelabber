@@ -100,7 +100,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
                     AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref())
                 }),
                 me.and_then(|m| m.status_at(now)),
-                me.and_then(|m| m.status_until.flatten()),
+                me.and_then(|m| m.status_until),
                 presence,
                 s.presence_mode,
             )
@@ -1113,8 +1113,6 @@ fn account_popover(
             matches!(s.op("profile"), Some(OpState::Pending)),
         )
     });
-    // A v0.28 server takes neither an emoji nor an end (remove in v0.30).
-    let extras = saved_user.as_ref().is_some_and(|u| u.status_extras());
     if draft.saving && !saving {
         draft.saving = false;
         draft.saved = Some(
@@ -1179,7 +1177,7 @@ fn account_popover(
             } else {
                 6.0
             };
-            let card_h = 4.0 + 44.8 + 12.0 + StatusEditor::height(extras) + status_h + 4.0;
+            let card_h = 4.0 + 44.8 + 12.0 + StatusEditor::height() + status_h + 4.0;
             // `.user-account`: 4px between the card and the menu.
             let modes_h = modes_height(ui, width, draft.asking, durations);
             let height = card_h + 4.0 + modes_h + menu_height(&items);
@@ -1215,13 +1213,13 @@ fn account_popover(
                 gelabber_i18n::common::save()
             };
             let button_w = Block::single(ui, button_label, text::UI, c.text).width() + 26.0;
-            let editor_h = StatusEditor::height(extras);
+            let editor_h = StatusEditor::height();
             let mut editor_ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
                 pos2(left, y),
                 Vec2::new(inner_w, editor_h),
             )));
             let me = saved_user.as_ref().map_or_else(Uuid::nil, |u| u.id);
-            let edited = StatusEditor::new(STATUS_FIELD, shell::user_panel_status(), extras)
+            let edited = StatusEditor::new(STATUS_FIELD, shell::user_panel_status())
                 .reserve_right(button_w + 8.0)
                 .show(&mut editor_ui, me, app.images, &mut draft.status);
             let mut save = edited.submitted;
@@ -1607,27 +1605,6 @@ mod tests {
         });
         let save = harness.get_by_role_and_label(Role::Button, "Speichern");
         assert!(save.accesskit_node().is_disabled());
-    }
-
-    /// GEL-111: a v0.28 server sends no `status_until`; the card offers
-    /// neither an emoji nor an end and sends the text alone (remove in
-    /// v0.30).
-    #[test]
-    fn a_v028_server_gets_the_status_text_alone() {
-        use crate::screens::auth::tests::type_into;
-        let _config = TempConfig::new("status-card-v028");
-        let (api, patches) = status_api(serde_json::json!({}));
-        let mut harness = launcher(&api, "/");
-        open_menu(&mut harness);
-        assert!(harness.query_by_label("Status-Emoji wählen").is_none());
-        assert!(harness.query_by_label("Löschen nach").is_none());
-        type_into(&mut harness, "Statustext", "Im Zug");
-        click_role(&mut harness, Role::Button, "Speichern");
-        wait_for(&mut harness, "the save", |_| !patches.lock().is_empty());
-        assert_eq!(
-            patches.lock()[0],
-            serde_json::json!({"status_text": "Im Zug"})
-        );
     }
 
     /// `focusInside`: the status field is the card's first control, so it

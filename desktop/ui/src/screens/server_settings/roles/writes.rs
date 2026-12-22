@@ -150,7 +150,7 @@ pub(super) fn write_look(
     before: Option<Look>,
 ) {
     r.reset_line();
-    let patch = look.patch(super::name_styles(app));
+    let patch = look.patch();
     r.looks.insert(role, Ahead::new(look));
     let seq = r.next();
     let write = Write::Look(role, seq);

@@ -77,7 +77,7 @@ impl Form {
             language: settings.language.clone().unwrap_or_default(),
             topic: settings.topic.clone().flatten().unwrap_or_default(),
             join_mode: settings.join_mode,
-            tag: settings.tag.clone().flatten().unwrap_or_default(),
+            tag: settings.tag.clone().unwrap_or_default(),
             tag_emoji: settings.tag_emoji.clone().unwrap_or_default(),
             prompt: prompt.clone().unwrap_or_default(),
             message_required: required,
@@ -418,10 +418,8 @@ fn listing(
         ui.add_space(space::S5);
     }
 
-    // Only a listed server has a tag (GEL-98), and a v0.28 server has none
-    // to set (remove in v0.30).
-    let offers_tag = form.listed && settings.tag.is_some();
-    if offers_tag {
+    // Only a listed server has a tag (GEL-98).
+    if form.listed {
         edited |= tag_field(ui, app, d, &mut form);
         ui.add_space(space::S5);
     }
@@ -488,7 +486,10 @@ fn listing(
         if let Some(code) = prompt.flatten() {
             fields.push(("request_prompt", join_question::message(code).into()));
         }
-        match offers_tag.then(|| validate_tag(&form.tag, &form.tag_emoji)) {
+        match form
+            .listed
+            .then(|| validate_tag(&form.tag, &form.tag_emoji))
+        {
             Some(Some("required")) => {
                 fields.push(("tag", texts::directory_tag_required().into()));
             }
@@ -503,8 +504,8 @@ fn listing(
                 language: form.language.clone(),
                 topic: offers_topic.then(|| form.topic.clone()),
                 join_mode: form.join_mode,
-                tag: offers_tag.then(|| form.tag.trim().to_owned()),
-                tag_emoji: offers_tag.then(|| form.tag_emoji.clone()),
+                tag: form.listed.then(|| form.tag.trim().to_owned()),
+                tag_emoji: form.listed.then(|| form.tag_emoji.clone()),
                 request_prompt: offers_prompt.then(|| form.prompt.trim().to_owned()),
                 message_required: offers_prompt.then_some(form.message_required),
             };
@@ -901,7 +902,7 @@ mod tests {
         assert_eq!(
             body,
             json!({"listed": true, "description": "Gemütliche Abende.",
-                   "language": "de", "join_mode": "open"})
+                   "language": "de", "join_mode": "open", "tag": "", "tag_emoji": ""})
         );
         // Saved: the form follows the answer, Speichern waits again.
         wait_for(&mut harness, "the saved form", |h| {
@@ -1177,8 +1178,7 @@ mod tests {
     }
 
     /// GEL-98: a listed server's owner sets its tag; unlisted there is
-    /// none to set, nor on a v0.28 server, which sends no `tag` (remove in
-    /// v0.30).
+    /// none to set.
     #[test]
     fn a_listed_server_has_a_tag() {
         let field = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
@@ -1188,13 +1188,6 @@ mod tests {
         };
         let _config = TempConfig::new("directory-tag");
         let mut listed = settings(true, "Gemütlich.", json!("de"), false);
-        let old = api(owner(listed.clone()), Sent::default());
-        let mut harness = launcher(&old, &route());
-        harness.set_size(egui::vec2(1280.0, 1400.0));
-        open_section(&mut harness);
-        harness.get_by_role_and_label(Role::Switch, "Im Verzeichnis zeigen");
-        assert_eq!(field(&harness), None);
-
         listed["tag"] = Value::Null;
         listed["tag_emoji"] = Value::Null;
         let sent = Sent::default();
