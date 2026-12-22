@@ -468,6 +468,7 @@ async fn put_listing(owner: &mut Client, server_id: &str, join_mode: &str) {
                 "listed": true,
                 "description": "Kommt vorbei.",
                 "language": "de",
+                "topic": "other",
                 "join_mode": join_mode,
             })),
         )

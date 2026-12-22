@@ -205,17 +205,15 @@ async fn a_link_of_someone_demoted_or_gone_still_lets_people_in(pool: PgPool) {
     assert_eq!(joined(&mut r, &mut emil, &code).await, json!([]));
 }
 
-/// A v0.29 client offers whatever `mine` lists as an ordinary link.
+/// The dialog offers one of these again, with the roles it gives.
 #[sqlx::test]
-async fn own_links_with_roles_come_only_when_asked_for(pool: PgPool) {
+async fn own_links_say_which_roles_they_give(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
     let with = link(&mut r.bob, sid, json!([r.regulars])).await;
     let without = link(&mut r.bob, sid, json!([])).await;
 
-    let plain = listed(&mut r.bob, sid, "invites/mine").await;
-    assert_eq!(plain, [(without.clone(), json!([]))]);
-    let mut all = listed(&mut r.bob, sid, "invites/mine?roles=true").await;
+    let mut all = listed(&mut r.bob, sid, "invites/mine").await;
     all.sort_by_key(|(code, _)| *code != with);
     assert_eq!(all, [(with, json!([r.regulars])), (without, json!([]))]);
 }

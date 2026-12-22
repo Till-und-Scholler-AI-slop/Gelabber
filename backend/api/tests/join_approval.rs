@@ -4,7 +4,7 @@
 use crate::common;
 use crate::directory::{
     answer, ask, create_server, directory_state, get_listing, make_moderator, own_requests, patch,
-    put_listing, queue, registered, request_rows, withdraw_own,
+    put_listing, queue, registered, request_rows, withdraw,
 };
 use crate::roles::{Ranked, owner_role, ranked, roles_of, set_roles, user};
 use crate::server_audit::entries;
@@ -141,7 +141,7 @@ async fn a_members_link_leads_to_a_request_with_the_directory_off(pool: PgPool) 
         json!({ "code": before, "by": { "id": r.cara.user_id(), "name": "Cara" } })
     );
 
-    let res = withdraw_own(&mut dora, sid).await;
+    let res = withdraw(&mut dora, sid).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     let res = request(&mut dora, &before, "Doch").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
@@ -435,7 +435,8 @@ async fn the_approval_overrides_an_open_listing(pool: PgPool) {
     let mut tom = registered(&state, "tom@example.test", "Tom").await;
     let sid = create_server(&mut ada, "Filmclub").await;
     let open = json!({
-        "listed": true, "description": "Kino.", "language": "de", "join_mode": "open",
+        "listed": true, "description": "Kino.", "language": "de", "topic": "art",
+        "join_mode": "open",
     });
     let res = put_listing(&mut ada, sid, open).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

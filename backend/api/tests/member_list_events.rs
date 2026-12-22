@@ -76,6 +76,7 @@ async fn list_with(owner: &mut Client, server: Uuid, join_mode: &str) {
                 "listed": true,
                 "description": "Kommt vorbei.",
                 "language": "de",
+                "topic": "other",
                 "join_mode": join_mode,
             })),
         )

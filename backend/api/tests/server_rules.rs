@@ -214,7 +214,7 @@ async fn a_newcomer_takes_part_only_after_accepting(pool: PgPool) {
     let sig_join = json!({ "op": "sig", "t": "j", "s": server_id, "c": voice });
     ws::send(&mut tablet, sig_join.clone()).await;
     let err = ws::until(&mut tablet, |f| f["op"] == "err").await;
-    // A code that older clients know, or they wait for ever.
+    // A code that every client knows, or it waits for ever.
     assert_eq!(
         (&err["e"], &err["r"]),
         (&json!("forbidden"), &json!(REFUSED)),
