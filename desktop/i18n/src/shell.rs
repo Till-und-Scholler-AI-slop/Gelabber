@@ -198,6 +198,8 @@ crate::strings! {
     shortcuts_server = "Vorheriger oder nächster Server" | "Previous or next server";
     shortcuts_move_server = "Angewählten Server nach oben oder unten schieben"
         | "Move the focused server up or down";
+    shortcuts_move_channel = "Angewählten Kanal oder Kategorie nach oben oder unten schieben"
+        | "Move the focused channel or category up or down";
     shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
@@ -332,6 +334,8 @@ crate::strings! {
         | "More than 99 mentions further up";
     rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
         | "More than 99 mentions further down";
+    channels_access_stays = "Wer den Kanal sieht, ändert sich nicht."
+        | "Who sees the channel does not change.";
     rail_not_saved = "Anordnung nicht gespeichert." | "Arrangement not saved.";
     rail_folder_add_to = "Zu Ordner hinzufügen…" | "Add to folder…";
     rail_folder_new = "Neuer Ordner" | "New folder";
@@ -926,6 +930,22 @@ pub fn rail_position(position: usize, count: usize) -> String {
     match get() {
         Locale::De => format!("Position {position} von {count}"),
         Locale::En => format!("Position {position} of {count}"),
+    }
+}
+
+/// Where a moved channel went (GEL-174), under the heading `category`.
+pub fn channels_position_in(position: usize, count: usize, category: &str) -> String {
+    match get() {
+        Locale::De => format!("Position {position} von {count} in {category}"),
+        Locale::En => format!("Position {position} of {count} in {category}"),
+    }
+}
+
+/// [`channels_position_in`] for a text channel without a category.
+pub fn channels_position_loose(position: usize, count: usize) -> String {
+    match get() {
+        Locale::De => format!("Position {position} von {count} ohne Kategorie"),
+        Locale::En => format!("Position {position} of {count} without a category"),
     }
 }
 

@@ -23,8 +23,8 @@
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{
-    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, RailItem,
-    RoleColor, SettingScope, Undo,
+    Category, Channel, ChannelKind, ListRow, Notice, NotificationLevel, NotificationSetting,
+    RailItem, RoleColor, SettingScope, Undo,
 };
 use gelabber_i18n::{dms, notifications, shell, voice};
 use uuid::Uuid;
@@ -214,11 +214,12 @@ enum Act {
     AddChannel,
     RenameCategory,
     DeleteCategory,
-    /// A server: "Leute einladen", "Nach oben" or "Nach unten" on the rail
-    /// (GEL-189), into a folder there or out of it (GEL-192) and "Server
-    /// verlassen".
-    Invite,
+    /// "Nach oben" or "Nach unten", on the rail (GEL-189) and in the channel
+    /// list (GEL-174).
     Move(Direction),
+    /// A server: "Leute einladen", into a folder on the rail or out of it
+    /// (GEL-192) and "Server verlassen".
+    Invite,
     AddToFolder(Uuid),
     NewFolder,
     LeaveFolder,
@@ -299,7 +300,7 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
-/// Which ways a server or folder can go on the rail (`RailMoves`).
+/// Which ways an entry can go in its list (`Moves`).
 #[derive(Clone, Copy, Debug)]
 struct Moves {
     up: bool,
@@ -446,6 +447,18 @@ fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Option<Moves> {
         s.arranges_rail().then(|| Moves {
             up: beside.first() != Some(&id),
             down: beside.last() != Some(&id),
+        })
+    })
+}
+
+/// Which ways a row of the channel list can go (GEL-174), where the server
+/// keeps an order.
+fn list_moves(client: &gelabber_client::Client, server: Uuid, row: ListRow) -> Option<Moves> {
+    client.with_state(|s| {
+        let detail = s.detail(server).filter(|d| d.keeps_order())?;
+        Some(Moves {
+            up: detail.stepped(row, Direction::Up).is_some(),
+            down: detail.stepped(row, Direction::Down).is_some(),
         })
     })
 }
@@ -768,7 +781,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         ));
     }
     match owner {
-        Owner::Channel(..) if manage => {
+        Owner::Channel(server, ch) if manage => {
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(item(
                 shell::row_menu_edit_channel(),
@@ -780,13 +793,15 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Icon::Copy,
                 Act::DuplicateChannel,
             ));
+            let moves = list_moves(app.client, *server, ListRow::Channel(ch.id));
+            out.extend(moves.into_iter().flat_map(move_entries));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
                 shell::channels_delete_channel_confirm(),
                 Act::DeleteChannel,
             ));
         }
-        Owner::Category(..) if manage => {
+        Owner::Category(server, cat) if manage => {
             if !out.is_empty() {
                 out.push(Entry::Leaf(Leaf::Separator));
             }
@@ -800,6 +815,8 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Icon::Pencil,
                 Act::RenameCategory,
             ));
+            let moves = list_moves(app.client, *server, ListRow::Category(cat.id));
+            out.extend(moves.into_iter().flat_map(move_entries));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
                 shell::channels_delete_category_confirm(),
@@ -1303,6 +1320,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }),
         Some(Pick::Act(act)) => {
             let refocus = focus_in_menu(&ctx);
+            // The row is drawn after the menu, with the focus again: the
+            // key that picked the entry would click it too.
+            ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Enter);
+                i.consume_key(Modifiers::NONE, Key::Space);
+            });
             close(&ctx, &open, refocus);
             run(&ctx, app, &open.owner, act);
         }
@@ -1406,6 +1429,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
         (Owner::Category(server, cat), Act::DeleteCategory) => {
             super::dialogs::confirm_delete_category(ctx, *server, cat)
+        }
+        (Owner::Channel(server, ch), Act::Move(direction)) => {
+            let row = ListRow::Channel(ch.id);
+            super::channel_moves::step(ctx, app.client, *server, row, direction)
+        }
+        (Owner::Category(server, cat), Act::Move(direction)) => {
+            let row = ListRow::Category(cat.id);
+            super::channel_moves::step(ctx, app.client, *server, row, direction)
         }
         (Owner::Server(server, name), Act::Invite) => {
             super::dialogs::open_invite(ctx, *server, name)

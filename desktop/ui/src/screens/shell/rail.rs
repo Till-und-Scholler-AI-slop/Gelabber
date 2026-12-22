@@ -18,6 +18,7 @@ use gelabber_i18n::shell;
 use uuid::Uuid;
 
 use self::folders::{Folder, Row};
+use super::arranging;
 use super::common;
 use super::row_menu::{self, Owner};
 use super::state::{self, AddStep};
@@ -572,7 +573,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let shift_id = Id::unique("rail-band-shift");
     let shift: Option<f32> = ui.ctx().data_mut(|d| d.remove_temp(shift_id));
     let mut clicked: Option<(Uuid, Option<Uuid>)> = None;
-    let by_mouse = can_order && !order::by_finger(ui);
+    let by_mouse = can_order && !arranging::by_finger(ui);
     let row_of = |id: Uuid| {
         rows.iter()
             .position(|row| row.id() == id || row.stands_for(id))
@@ -682,7 +683,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         moved = Some((row.id(), order::Move::Drop(drop)));
                     }
                 }
-                if can_order && let Some(direction) = order::key(ui, &response) {
+                if can_order
+                    && response.has_focus()
+                    && let Some(direction) = arranging::key(ui)
+                {
                     moved = Some((row.id(), order::Move::Step(direction)));
                 }
                 if follow == Some(i) {
@@ -707,7 +711,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     }
                     ui.set_opacity(opacity);
                     if let Some(drag) = carried.filter(|_| is_carried)
-                        && let Some((over, tile)) = order::carried_ui(ui, drag)
+                        && let Some((over, tile)) =
+                            arranging::carried_ui(ui, drag.grab, Vec2::splat(TILE))
                     {
                         folder.face(&over, app, &theme, tile);
                     }
@@ -849,7 +854,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 }
                 ui.set_opacity(opacity);
                 if let Some(drag) = carried.filter(|_| is_carried)
-                    && let Some((over, tile)) = order::carried_ui(ui, drag)
+                    && let Some((over, tile)) =
+                        arranging::carried_ui(ui, drag.grab, Vec2::splat(TILE))
                 {
                     server_tile(&over, app, &theme, tile, server, square);
                 }

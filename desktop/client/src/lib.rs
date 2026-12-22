@@ -11,6 +11,7 @@ pub mod device_sign_in;
 mod friends;
 pub mod gateway;
 pub mod http;
+mod list_moves;
 pub mod media_cache;
 pub mod models;
 pub mod name_style;
@@ -43,6 +44,7 @@ pub use device_sign_in::{
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 pub use http::{ApiError, Download, DownloadError, Http, LimitScope, Progress, error_message};
+pub use list_moves::{ChannelPlace, ListDrop, ListMove, ListRow, ListSlot, MOVE_IN_LIST, SlotKind};
 pub use media_cache::{FetchError, MediaCache};
 pub use models::*;
 pub use name_style::{NamePaint, NameStyle, RoleIcon};

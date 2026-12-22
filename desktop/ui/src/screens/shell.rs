@@ -6,9 +6,11 @@
 
 pub(crate) mod access;
 mod active_calls;
+mod arranging;
 mod blocked;
 pub mod blocks;
 pub(crate) mod call_status;
+mod channel_moves;
 pub(crate) mod channel_sidebar;
 mod collapsed;
 pub(crate) mod common;
@@ -49,6 +51,8 @@ mod tests_groups;
 mod tests_join;
 #[cfg(test)]
 mod tests_join_requests;
+#[cfg(test)]
+mod tests_list_order;
 #[cfg(test)]
 mod tests_narrow;
 #[cfg(test)]
