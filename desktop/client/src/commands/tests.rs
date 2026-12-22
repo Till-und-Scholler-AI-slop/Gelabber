@@ -2837,3 +2837,33 @@ fn a_star_turned_down_goes_again() {
             .contains(&"PUT /api/gifs/favourites/katze--a1 HTTP/1.1".to_owned())
     );
 }
+
+/// The dialog opens the newest server of the list once the server is
+/// created, so the new one is in the list by then (GEL-115).
+#[test]
+fn a_created_server_is_listed_before_its_operation_is_done() {
+    const NEW: Uuid = Uuid::from_u128(9);
+    let (url, _) = routes(|_| {
+        let detail = serde_json::json!({
+            "id": NEW, "name": "Werkstatt", "owner_id": Uuid::from_u128(1), "icon_url": null,
+            "created_at": "2026-12-22T00:00:00Z", "role": "owner", "default_notify_level": "all",
+            "afk_timeout_s": 900, "permissions": [], "blocked": false, "member_permissions": [],
+            "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
+        });
+        ("201 Created", detail.to_string())
+    });
+    let client = Client::new(&url).unwrap();
+    // After each write: whether the new server is listed, once it is done.
+    let done = Arc::new(parking_lot::Mutex::new(None));
+    let (first, seen) = (done.clone(), client.clone());
+    client.set_repaint(Arc::new(move || {
+        let listed = seen.with_state(|s| {
+            matches!(s.op("create_server"), Some(OpState::Done)).then(|| s.server(NEW).is_some())
+        });
+        let mut first = first.lock();
+        *first = first.or(listed);
+    }));
+    client.create_server("Werkstatt", None);
+    wait("the server", || done.lock().is_some());
+    assert_eq!(*done.lock(), Some(true));
+}

@@ -18,14 +18,20 @@ impl Client {
         self.spawn(async move {
             let epoch = this.epoch();
             let http = this.http().clone();
-            if let Some(detail) = this.op("create_server", http.create_server(&name)).await {
+            // In the list before the operation is done: the dialog then opens
+            // the newest server there.
+            let work = async {
+                let detail = http.create_server(&name).await?;
                 let id = detail.server.id;
                 this.write_in(epoch, |s| {
-                    if s.server(detail.server.id).is_none() {
+                    if s.server(id).is_none() {
                         s.servers.push(detail.server.clone());
                     }
-                    s.server_details.insert(detail.server.id, detail);
+                    s.server_details.insert(id, detail);
                 });
+                Ok(id)
+            };
+            if let Some(id) = this.op("create_server", work).await {
                 // Now that the state has it.
                 this.sync_topics();
                 if let Some((data, kind)) = picture {
