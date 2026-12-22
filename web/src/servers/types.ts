@@ -392,6 +392,10 @@ export type CreateChannelInput = {
    * absent: everyone who sees it. */
   send_limited?: boolean;
   send_role_ids?: string[];
+  /** Voice channels only, saved right after creating it, which takes
+   * neither. */
+  user_limit?: number | null;
+  audio_quality?: ChannelAudioQuality;
   /** Empty for none. */
   topic?: string;
 };

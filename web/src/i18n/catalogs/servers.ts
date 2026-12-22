@@ -75,6 +75,7 @@ export const servers = defineCatalog(
     "channel.kindVoice": "Sprache",
     "channel.kindVoiceHint": "Reden, Kamera, Live",
     "channel.savedAs": "Wird gespeichert als #{name}",
+    "channel.nameInUse": "Es gibt schon einen Kanal mit diesem Namen",
     // GEL-186: what a channel is for.
     "channel.topicLabel": "Thema",
     "channel.topicHint":
@@ -396,6 +397,7 @@ export const servers = defineCatalog(
     "channel.kindVoice": "Voice",
     "channel.kindVoiceHint": "Talk, camera, Live",
     "channel.savedAs": "Will be saved as #{name}",
+    "channel.nameInUse": "A channel with this name already exists",
     "channel.topicLabel": "Topic",
     "channel.topicHint":
       "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.",

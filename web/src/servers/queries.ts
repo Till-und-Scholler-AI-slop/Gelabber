@@ -1385,10 +1385,33 @@ export function useDeleteCategory(serverId: string) {
 // ---------------------------------------------------------------------------
 // Channels
 
+/** Creates the channel, then saves the voice settings that creating one does
+ * not take. If only those fail, the channel is there without them. */
+async function createWithSettings(
+  serverId: string,
+  input: CreateChannelInput,
+): Promise<Channel> {
+  const stamp = takeStamp();
+  const created = await remote.createChannel(serverId, input);
+  const { user_limit = null, audio_quality = "standard" } = input;
+  if (user_limit === null && audio_quality === "standard") return created;
+  if (!stampHolds(stamp)) return created;
+  try {
+    return await remote.updateChannel(created.id, {
+      user_limit,
+      audio_quality,
+    });
+  } catch (error) {
+    if (stampHolds(stamp))
+      notifyError(error, translate(servers, "error.channelNotSaved"));
+    return created;
+  }
+}
+
 export function createChannelOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
     mutationFn: (input: CreateChannelInput) =>
-      remote.createChannel(serverId, input),
+      createWithSettings(serverId, input),
     onMutate: (input) => {
       const stamp = takeStamp();
       if (!stamp) return;
@@ -1402,8 +1425,8 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         created_at: now(),
         limited: false,
         role_ids: [],
-        user_limit: null,
-        audio_quality: "standard",
+        user_limit: input.user_limit ?? null,
+        audio_quality: input.audio_quality ?? "standard",
         topic: input.topic || null,
         member_ids: [],
         send_limited: false,

@@ -23,7 +23,6 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type MouseEvent,
   type RefObject,
@@ -86,6 +85,7 @@ import {
   toggleCategory,
   useCollapsedCategories,
 } from "../servers/collapsedCategories.ts";
+import { endShowInList, useNewInList } from "../servers/newChannel.ts";
 import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
@@ -145,6 +145,7 @@ import {
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
 import { ServerProfileDialog } from "./ServerProfileDialog.tsx";
+import { NAVIGATION_DRAWER_MAX_WIDTH } from "./WorkspaceNavigation.tsx";
 import { openSwitcher } from "./switcherOpen.ts";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
@@ -155,6 +156,8 @@ import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
+import { useShownChannel } from "./useShownChannel.ts";
 import { VoiceCrowdRow } from "./VoiceCrowdRow.tsx";
 import {
   silenced,
@@ -167,12 +170,6 @@ import { memberPicture } from "../people/displayName.ts";
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
 const TOUCH_ROWS = "(pointer: coarse)";
-
-function subscribeTouchRows(notify: () => void) {
-  const media = window.matchMedia(TOUCH_ROWS);
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-}
 
 function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
   if (row?.kind === "section") return 34;
@@ -381,7 +378,15 @@ export function ChannelSidebar({
   const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
   const serverMuted = useServerMuted(server.id);
-  const { closeFirst: fromDrawer } = useNavigationDrawer();
+  const { closeFirst: fromDrawer, show: openDrawer } = useNavigationDrawer();
+  // A new voice channel is shown in the list: on a phone in its drawer. Not
+  // on the next page.
+  const phone = useMediaQuery(`(max-width: ${NAVIGATION_DRAWER_MAX_WIDTH}px)`);
+  const showing = useNewInList((s) => s.wanted !== null);
+  useEffect(() => {
+    if (showing && phone) openDrawer();
+  }, [showing, phone, openDrawer]);
+  useEffect(() => endShowInList, [pathname]);
   const invite = () => fromDrawer(() => setInviting(true));
   const leave = useLeaveFromMenu();
   // A new channel goes where the user is: the category of the channel open.
@@ -496,6 +501,9 @@ export function ChannelSidebar({
         onEditChannel={(channel) =>
           fromDrawer(() => setChannelDialog({ mode: "edit", channel }))
         }
+        onDuplicateChannel={(channel) =>
+          fromDrawer(() => setChannelDialog({ mode: "duplicate", channel }))
+        }
         onCreateChannel={(categoryId) =>
           fromDrawer(() => setChannelDialog({ mode: "create", categoryId }))
         }
@@ -602,6 +610,7 @@ export function ChannelList({
   liveChannels,
   manageChannels,
   onEditChannel,
+  onDuplicateChannel,
   onCreateChannel,
   onEditCategory,
   onOpenProfile,
@@ -616,6 +625,7 @@ export function ChannelList({
   liveChannels: LiveMap;
   manageChannels: boolean;
   onEditChannel: (channel: Channel) => void;
+  onDuplicateChannel: (channel: Channel) => void;
   onCreateChannel: (categoryId: string | null) => void;
   onEditCategory: (category: Category) => void;
   onOpenProfile: (memberId: string) => void;
@@ -655,11 +665,7 @@ export function ChannelList({
   );
   const badges = useBadges();
   const reducedMotion = useReducedMotion();
-  const touch = useSyncExternalStore(
-    subscribeTouchRows,
-    () => window.matchMedia(TOUCH_ROWS).matches,
-    () => false,
-  );
+  const touch = useMediaQuery(TOUCH_ROWS);
   // Not on the React Compiler; the warning is about memoising its return value.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -673,6 +679,13 @@ export function ChannelList({
   });
   // Cached row positions still use the previous pitch.
   useEffect(() => virtualizer.measure(), [touch, virtualizer]);
+  const scrollToRow = (index: number) =>
+    virtualizer.scrollToIndex(index, {
+      align: "center",
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  useShownChannel(server, rows, scrollRef, scrollToRow);
+  const shown = useNewInList((s) => s.shown);
   const deleteChannel = useDeleteChannel(server.id);
   const deleteCategory = useDeleteCategory(server.id);
   const navigate = useNavigate();
@@ -817,11 +830,7 @@ export function ChannelList({
     const index = rows.findIndex(
       (row) => row.kind === "channel" && row.channel.id === hint.id,
     );
-    if (index >= 0)
-      virtualizer.scrollToIndex(index, {
-        align: "center",
-        behavior: reducedMotion ? "auto" : "smooth",
-      });
+    if (index >= 0) scrollToRow(index);
   };
 
   return (
@@ -861,6 +870,7 @@ export function ChannelList({
                   lastFocused.current = { key: row.key, index: item.index };
                   setFocusedKey(row.key);
                 }}
+                onBlur={endShowInList}
                 style={{ top: item.start, height: item.size }}
                 {...(navigable(row) ? LIST_ROW : {})}
               >
@@ -898,6 +908,7 @@ export function ChannelList({
                   <ChannelRow
                     channel={row.channel}
                     active={row.channel.id === activeChannelId}
+                    shown={row.channel.id === shown}
                     inVoice={row.channel.id === voiceChannelId}
                     live={Object.keys(
                       liveChannels[row.channel.id] ?? EMPTY_LIVE_PEOPLE,
@@ -979,6 +990,7 @@ export function ChannelList({
             onEditCategory={onEditCategory}
             onDeleteCategory={(category) => void removeCategory(category)}
             onEditChannel={onEditChannel}
+            onDuplicateChannel={onDuplicateChannel}
             onDeleteChannel={(channel) => void removeChannel(channel)}
             onNotifications={onChannelNotifications}
             onCategoryNotifications={onCategoryNotifications}
@@ -1068,6 +1080,7 @@ function SidebarRowMenu({
   onEditCategory,
   onDeleteCategory,
   onEditChannel,
+  onDuplicateChannel,
   onDeleteChannel,
   onNotifications,
   onCategoryNotifications,
@@ -1084,6 +1097,7 @@ function SidebarRowMenu({
   onEditCategory: (category: Category) => void;
   onDeleteCategory: (category: Category) => void;
   onEditChannel: (channel: Channel) => void;
+  onDuplicateChannel: (channel: Channel) => void;
   onDeleteChannel: (channel: Channel) => void;
   onNotifications: (channel: Channel) => void;
   onCategoryNotifications: (category: Category) => void;
@@ -1155,6 +1169,12 @@ function SidebarRowMenu({
           label: t("rowMenu.editChannel"),
           icon: "pencil",
           onSelect: () => onEditChannel(channel),
+        },
+        {
+          kind: "item",
+          label: t("rowMenu.duplicateChannel"),
+          icon: "copy",
+          onSelect: () => onDuplicateChannel(channel),
         },
         { kind: "separator" },
         {
@@ -1549,6 +1569,7 @@ function CategoryRow({
 export function ChannelRow({
   channel,
   active,
+  shown = false,
   inVoice,
   live,
   occupancy,
@@ -1564,6 +1585,8 @@ export function ChannelRow({
 }: {
   channel: Channel;
   active: boolean;
+  /** Just created: it stands out while it has the focus (GEL-178). */
+  shown?: boolean;
   inVoice: boolean;
   /** Who is live in this voice channel. */
   live: readonly string[];
@@ -1672,6 +1695,7 @@ export function ChannelRow({
     mute && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
+    shown ? "is-shown" : "",
   ]
     .filter(Boolean)
     .join(" ");

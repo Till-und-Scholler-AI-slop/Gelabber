@@ -110,6 +110,7 @@ async function renderLong() {
           liveChannels={{}}
           manageChannels={false}
           onEditChannel={noop}
+          onDuplicateChannel={() => {}}
           onCreateChannel={noop}
           onEditCategory={noop}
           onOpenProfile={noop}

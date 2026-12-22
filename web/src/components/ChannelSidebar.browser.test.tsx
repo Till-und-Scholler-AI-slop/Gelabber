@@ -151,6 +151,7 @@ async function renderList() {
         liveChannels={{}}
         manageChannels={false}
         onEditChannel={noop}
+        onDuplicateChannel={() => {}}
         onCreateChannel={noop}
         onEditCategory={noop}
         onOpenProfile={noop}
@@ -241,6 +242,7 @@ describe("empty channel list", () => {
         liveChannels={{}}
         manageChannels={manageChannels}
         onEditChannel={noop}
+        onDuplicateChannel={() => {}}
         onCreateChannel={onCreateChannel}
         onEditCategory={noop}
         onOpenProfile={noop}

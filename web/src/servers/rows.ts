@@ -147,6 +147,21 @@ export function foldRows(
   });
 }
 
+/** The category the sidebar lists the channel under, which is not always its
+ * own: see {@link sidebarRows}. */
+export function categoryHolding(
+  server: ServerDetail,
+  channelId: string,
+): string | undefined {
+  let category: string | undefined;
+  for (const row of sidebarRows(server)) {
+    if (row.kind === "category") category = row.category.id;
+    else if (row.kind === "channel" && row.channel.id === channelId)
+      return category;
+  }
+  return undefined;
+}
+
 /** Every channel in the order the sidebar lists them, folded or not. */
 export function channelOrder(server: ServerDetail): Channel[] {
   return sidebarRows(server).flatMap((row) =>

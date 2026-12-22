@@ -1494,6 +1494,12 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   background: var(--lr-selected);
   color: var(--lr-text);
 }
+/* Just created: the focus ring also after a click on "Create". */
+.channel-row.is-shown .channel-row-link {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--lr-bg);
+}
 .channel-row-link {
   display: flex;
   align-items: center;
