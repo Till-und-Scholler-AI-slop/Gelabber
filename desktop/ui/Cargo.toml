@@ -73,5 +73,7 @@ gelabber-call = { path = "../call", features = ["testing"] }
 gelabber-i18n = { path = "../i18n", features = ["testing"] }
 gelabber-testing = { path = "../testing" }
 egui_kittest = { version = "0.38.0", features = ["wgpu", "eframe", "snapshot"] }
+# How the stand-in API closes its connections (app/testkit.rs).
+socket2 = "0.6.5"
 # The stand-in API's gateway (app/testkit.rs); the client's own tungstenite.
 tungstenite = "0.30.0"
