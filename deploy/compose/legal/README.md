@@ -70,7 +70,8 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   place of the account name. The server stores it until the person changes
   or removes it, or their membership ends (leaving, being removed or banned,
   deleting the account). A moderator can reset it; the server's audit log
-  then keeps the old name for 90 days.
+  then keeps the old name for 90 days. The data export contains the
+  name.
 - **Who may send requests:** a person chooses whether members of shared
   servers may send them message requests and who may send them friend
   requests. The server stores both choices with the account until it is
@@ -108,7 +109,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   text, the emoji and the end with the account. When the end passes, nobody
   sees the status any more, and the server deletes all three within about
   15 seconds. They also go when the person changes or clears the status, or
-  deletes the account.
+  deletes the account. The data export contains them.
+- **Operator badge:** someone who runs the instance can show on their profile
+  that they are an operator. It is off at first. The server stores this
+  choice, and the data export contains it.
 - **Activity:** to find idle members of a voice channel, the apps tell the
   server whether the person has used the device or spoken, only as yes or
   no. In the desktop app, and in browsers with system idle detection on,
