@@ -1,7 +1,7 @@
 //! "Benachrichtigungen" (components/MessageAlertSettings.tsx,
 //! NotificationPrivacy.tsx, NotificationPermission.tsx).
 
-use egui::Ui;
+use egui::{Role, Sense, Ui};
 use gelabber_client::{NotificationPrivacy, ReactionNotices};
 use gelabber_i18n::notifications as texts;
 
@@ -11,6 +11,7 @@ use crate::app::AppCtx;
 use crate::platform::notify::rules::Kind;
 use crate::text;
 use crate::theme::Theme;
+use crate::widgets::{Button, announce};
 
 #[derive(Default)]
 pub struct State {
@@ -239,6 +240,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
     }
     failed_note(ui, s, Part::Live);
+    servers(ui, app);
 
     ui.add_space(32.0);
     controls::group_legend(ui, texts::privacy_title(), Some(Scope::Account));
@@ -260,6 +262,30 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
     }
     failed_note(ui, s, Part::HideContent);
+}
+
+/// `ServerNotificationLevels`: the servers with a setting of their own, each
+/// with the way to its dialog, which links back here (GEL-210).
+fn servers(ui: &mut Ui, app: &AppCtx) {
+    use crate::screens::shell::overlays::{notify, open_notifications};
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::servers_title(), Some(Scope::Account));
+    let rows = app.client.with_state(notify::own_server_settings);
+    if rows.is_empty() {
+        let none = texts::servers_none();
+        let rect = controls::hint(ui, none);
+        let shown = ui.interact(rect, ui.scope_id().with("servers-none"), Sense::hover());
+        announce(&shown, Role::Label, none);
+    }
+    let now = app.client.http().server_now();
+    for row in &rows {
+        let name = texts::servers_change_label(&row.name);
+        let change = Button::new(texts::servers_change()).name(&name);
+        if notify::own_setting_row(ui, row, now, change) {
+            open_notifications(ui.ctx(), notify::Target::server(row.id, &row.name));
+        }
+        ui.add_space(8.0);
+    }
 }
 
 /// "Die Einstellung konnte nicht gespeichert werden." under `part` when
@@ -595,5 +621,60 @@ mod tests {
         );
         // The stored choice stays for a later start with a service.
         assert!(super::prefs::get(&harness.ctx).desktop_notify);
+    }
+
+    /// GEL-210: the servers with a setting of their own, each with the way
+    /// to its dialog, which leads back here.
+    #[test]
+    fn a_servers_level_leads_to_its_dialog_and_back() {
+        use crate::app::testkit::{HOME, click, wait_for_label, wait_for_path};
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        let _config = TempConfig::new("settings-server-levels");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/notification-settings") => Some(Reply::json(serde_json::json!([{
+                "scope": "server", "id": HOME, "level": "mentions",
+                "muted": true, "muted_until": null, "voice": false, "live": null,
+                "suppress_everyone": false
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/settings/notifications");
+        let change = "Benachrichtigungen von Wohnzimmer ändern";
+        wait_for_label(&mut harness, change);
+        harness.get_by_label("Nur @Erwähnungen");
+        harness.get_by_label("Stumm, bis du es aufhebst");
+        harness.get_by_label(change).scroll_to_me();
+        wait_until_idle(&mut harness);
+        click(&mut harness, change);
+        let title = "Benachrichtigungen: Wohnzimmer";
+        wait_for_label(&mut harness, title);
+
+        // From the server's own page the link leads here.
+        let server = format!("/s/{HOME}");
+        harness.state_mut().app().expect("app").navigate(&server);
+        wait_for_path(&mut harness, &server);
+        let id = HOME.parse().expect("id");
+        open_notifications(&harness.ctx.clone(), Target::server(id, "Wohnzimmer"));
+        let link = "Alle Benachrichtigungseinstellungen";
+        wait_for_label(&mut harness, link);
+        harness.get_by_label(link).scroll_to_me();
+        wait_until_idle(&mut harness);
+        click(&mut harness, link);
+        wait_for_path(&mut harness, "/settings/notifications");
+        wait_for(&mut harness, "no dialog", |h| {
+            h.query_by_label(title).is_none()
+        });
+    }
+
+    #[test]
+    fn without_a_servers_setting_the_page_says_so() {
+        use crate::app::testkit::wait_for_label;
+        let _config = TempConfig::new("settings-no-server-levels");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/notifications");
+        wait_for_label(
+            &mut harness,
+            "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest.",
+        );
     }
 }

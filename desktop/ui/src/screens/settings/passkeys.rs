@@ -8,7 +8,8 @@ use egui::{Sense, Ui};
 use gelabber_client::{AuthProvider, Passkey, SignInMethods};
 use gelabber_i18n::settings as texts;
 
-use super::controls::{self, RowButton, Status, action_row};
+use super::controls::{self, RowButton, Status, action_row, section_row};
+use super::section::Section;
 use super::sign_in::{
     Request, SECURITY_PATH, confirm_flow, dialog_actions, dialog_error, reauth_note,
     signed_in_afresh,
@@ -67,13 +68,15 @@ pub(super) fn rows(
         return change;
     }
     let status = row.status.current(ui);
-    if action_row(
+    let clicked = section_row(
         ui,
+        Section::Passkeys,
         texts::security_passkeys(),
         texts::security_passkeys_lead(),
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
-        Some(RowButton::new(texts::security_passkeys_add_in_browser())),
-    ) {
+        &[RowButton::new(texts::security_passkeys_add_in_browser())],
+    );
+    if clicked.is_some() {
         row.status.clear();
         match oidc::opener(ui.ctx())(&add_page(app)) {
             Ok(()) => row.in_browser = true,

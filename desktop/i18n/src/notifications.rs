@@ -121,6 +121,14 @@ crate::strings! {
     dialog_channels_legend = "Kategorien und Kanäle mit eigener Einstellung" | "Categories and channels with their own setting";
     dialog_channels_none = "Alle Kategorien und Kanäle folgen dem Server." | "Every category and channel follows the server.";
     dialog_channel_reset = "Zurücksetzen" | "Reset";
+    dialog_all_settings = "Alle Benachrichtigungseinstellungen" | "All notification settings";
+
+    /// Settings › Notifications: the servers with a setting of their own
+    /// (GEL-210).
+    servers_title = "Server" | "Servers";
+    servers_none = "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest."
+        | "No server has its own setting yet. Set one in a server’s menu.";
+    servers_change = "Ändern" | "Change";
 
     bell_title = "Benachrichtigungen" | "Notifications";
     bell_title_muted = "Stummgeschaltet" | "Muted";
@@ -202,6 +210,14 @@ pub fn dialog_channel_reset_label(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} zurücksetzen"),
         Locale::En => format!("Reset {name}"),
+    }
+}
+
+/// A listed server's "Ändern", by name.
+pub fn servers_change_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Benachrichtigungen von {name} ändern"),
+        Locale::En => format!("Change notifications of {name}"),
     }
 }
 

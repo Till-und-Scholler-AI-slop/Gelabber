@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::settings::controls::{place, radio_mark};
+use crate::screens::settings::controls::{self, place, radio_mark};
 use crate::screens::shell::common::paint_mid;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -545,13 +545,13 @@ impl From<&NotificationSetting> for Setting {
     }
 }
 
-/// A category (GEL-171) or channel of a server with a setting of its own
-/// (GEL-207).
+/// A server, or a category (GEL-171) or channel of one, with a setting of
+/// its own (GEL-207).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OwnSetting {
     pub scope: SettingScope,
     pub id: Uuid,
-    /// "#allgemein"; a category's or voice channel's name alone.
+    /// "#allgemein"; the name alone of anything but a text channel.
     pub name: String,
     /// Its level's name, or what it follows.
     pub level: String,
@@ -577,24 +577,40 @@ pub(crate) fn own_settings(s: &gelabber_client::State, server: Uuid) -> Vec<OwnS
                 Listed::Channel(c) => Target::channel(c.id, server, format!("#{}", c.name())),
                 Listed::Section | Listed::Empty => return None,
             };
-            let setting = s
-                .notification_settings
-                .iter()
-                .find(|r| r.scope == target.scope && r.id == target.id)
-                .map(Setting::from)?;
-            let level = match setting.level {
-                Some(level) => level_name(level).to_owned(),
-                None => follows(s, &target).map(Follows::label).unwrap_or_default(),
-            };
-            Some(OwnSetting {
-                scope: target.scope,
-                id: target.id,
-                name: target.name,
-                level,
-                setting,
-            })
+            own_setting(s, target)
         })
         .collect()
+}
+
+/// The servers with a setting of their own, in the rail's order (GEL-210).
+pub(crate) fn own_server_settings(s: &gelabber_client::State) -> Vec<OwnSetting> {
+    s.servers
+        .iter()
+        .filter_map(|server| {
+            let target = Target::server(server.id, &server.name);
+            own_setting(s, target)
+        })
+        .collect()
+}
+
+/// The setting `target` has of its own, if it has one.
+fn own_setting(s: &gelabber_client::State, target: Target) -> Option<OwnSetting> {
+    let setting = s
+        .notification_settings
+        .iter()
+        .find(|r| r.scope == target.scope && r.id == target.id)
+        .map(Setting::from)?;
+    let level = match setting.level {
+        Some(level) => level_name(level).to_owned(),
+        None => follows(s, &target).map(Follows::label).unwrap_or_default(),
+    };
+    Some(OwnSetting {
+        scope: target.scope,
+        id: target.id,
+        name: target.name,
+        level,
+        setting,
+    })
 }
 
 /// A reset from a server's dialog: the category or channel follows what is
@@ -667,6 +683,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let mut reset: Option<SettingTarget> = None;
     let mut done = false;
     let mut mark = false;
+    let mut to_settings = false;
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-notify-open"));
     let title = texts::dialog_title_for(&target.name);
     let output = Modal::new("notification-settings", &title).show(
@@ -792,15 +809,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                         crate::widgets::announce(&shown, egui::Role::Label, none);
                     }
                     for row in &inside {
-                        let mute = row
-                            .setting
-                            .is_muted(now)
-                            .then(|| muted_line(row.setting.until));
-                        if own_setting_row(ui, row, mute.as_deref(), saving) {
+                        let name = texts::dialog_channel_reset_label(&row.name);
+                        let button = Button::new(texts::dialog_channel_reset())
+                            .name(&name)
+                            .disabled(saving);
+                        if own_setting_row(ui, row, now, button) {
                             reset = Some(setting_target(row.scope, row.id));
                         }
                     }
                 });
+            }
+            if server_scope && controls::link_line(ui, "notify-all", texts::dialog_all_settings()) {
+                to_settings = true;
             }
             if let Some(error) = d.error {
                 let w = ui.available_width();
@@ -850,7 +870,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
         d.error = None;
         d.failures = failures;
     }
-    !(output.close_requested || done)
+    if to_settings {
+        crate::screens::settings::go(&ctx, app, "/settings/notifications");
+    }
+    !(output.close_requested || done || to_settings)
 }
 
 /// `Switch` with label and description (`.ui-choice-row--between`): at
@@ -905,20 +928,27 @@ fn labeled_switch(
     changed.then_some(value)
 }
 
-/// A category or channel with a setting of its own (GEL-207): its name, its
-/// level and a running mute in muted meta lines under it, and
-/// "Zurücksetzen" on the right, named after it. Whether that was pressed.
-fn own_setting_row(ui: &mut Ui, row: &OwnSetting, mute: Option<&str>, disabled: bool) -> bool {
+/// What has a setting of its own (GEL-207): its name, its level and a
+/// running mute in muted meta lines under it, and `button` on the right.
+/// Whether that was pressed.
+pub(crate) fn own_setting_row(
+    ui: &mut Ui,
+    row: &OwnSetting,
+    now: DateTime<Utc>,
+    button: Button<'_>,
+) -> bool {
+    let button = button.size(ButtonSize::Sm);
+    let muted = row.setting.is_muted(now);
+    let mute = muted.then(|| muted_line(row.setting.until));
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    let label = texts::dialog_channel_reset();
-    let button_w = Block::single(ui, label, text::UI, c.text).width() + 26.0;
+    let button_w = button.natural_width(ui);
     let text_w = (width - button_w - 12.0).max(0.0);
     let lines: Vec<(&str, Block)> = [(row.name.as_str(), text::UI, c.text)]
         .into_iter()
         .chain(
-            [Some(row.level.as_str()), mute]
+            [Some(row.level.as_str()), mute.as_deref()]
                 .into_iter()
                 .flatten()
                 .map(|t| (t, text::META, c.muted)),
@@ -947,22 +977,10 @@ fn own_setting_row(ui: &mut Ui, row: &OwnSetting, mute: Option<&str>, disabled: 
         pos2(rect.right() - button_w, rect.center().y - 16.0),
         Vec2::new(button_w, 32.0),
     );
-    let name = texts::dialog_channel_reset_label(&row.name);
-    place(
-        ui,
-        UiBuilder::new()
-            .max_rect(at)
-            .id_salt(("notify-reset", row.id)),
-        |ui| {
-            ui.add(
-                Button::new(label)
-                    .name(&name)
-                    .size(ButtonSize::Sm)
-                    .disabled(disabled),
-            )
-            .clicked()
-        },
-    )
+    let at = UiBuilder::new()
+        .max_rect(at)
+        .id_salt(("notify-own-button", row.id));
+    place(ui, at, |ui| ui.add(button).clicked())
 }
 
 /// Items of `natural` width in 32 tall lines (`flex: 1 0 auto` in a

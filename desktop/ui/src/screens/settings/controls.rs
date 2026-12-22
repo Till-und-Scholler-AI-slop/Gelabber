@@ -14,6 +14,7 @@ use egui::{
 use parking_lot::Mutex;
 
 use super::animated_avatar::{Animated, AnimatedDialog, Answer};
+use super::section::{self, Section};
 use crate::icons::{self, Icon};
 use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
@@ -1760,6 +1761,31 @@ pub fn action_row_buttons(
     status: Option<(&str, StatusTone)>,
     buttons: &[RowButton<'_>],
 ) -> Option<usize> {
+    action_row_of(ui, None, title, badges, hint, status, buttons)
+}
+
+/// [`action_row_buttons`] whose title is the heading of `section`, which has
+/// an address of its own.
+pub(super) fn section_row(
+    ui: &mut Ui,
+    section: Section,
+    title: &str,
+    hint: &str,
+    status: Option<(&str, StatusTone)>,
+    buttons: &[RowButton<'_>],
+) -> Option<usize> {
+    action_row_of(ui, Some(section), title, &[], hint, status, buttons)
+}
+
+fn action_row_of(
+    ui: &mut Ui,
+    section: Option<Section>,
+    title: &str,
+    badges: &[&str],
+    hint: &str,
+    status: Option<(&str, StatusTone)>,
+    buttons: &[RowButton<'_>],
+) -> Option<usize> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -1796,12 +1822,14 @@ pub fn action_row_buttons(
     let middle = rect.top() + 8.0 + (height - 17.0) / 2.0;
     let mut y = middle - content_h / 2.0;
     title_block.paint(ui.painter(), pos2(rect.left(), y));
-    let label = ui.interact(
-        Rect::from_min_size(pos2(rect.left(), y), title_block.size()),
-        ui.scope_id().with(("action-row-title", title)),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&label, egui::Role::Label, title);
+    let title_rect = Rect::from_min_size(pos2(rect.left(), y), title_block.size());
+    if let Some(section) = section {
+        section::heading(ui, section, title_rect, title);
+    } else {
+        let id = ui.scope_id().with(("action-row-title", title));
+        let label = ui.interact(title_rect, id, Sense::hover());
+        crate::widgets::announce(&label, egui::Role::Label, title);
+    }
     let mut x = rect.left() + title_block.width() + 8.0;
     for badge in badges {
         let at = Rect::from_min_size(

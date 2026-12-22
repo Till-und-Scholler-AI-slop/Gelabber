@@ -690,6 +690,30 @@ pub fn edit_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-composer", channel))
 }
 
+/// What the shell's keys open here (GEL-210), as the composer's buttons do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Emoji,
+    Gif,
+    Attach,
+}
+
+fn tool_id() -> egui::Id {
+    egui::Id::unique("gelabber-composer-tool")
+}
+
+/// Opens `tool` of the composer this frame draws; nothing without one.
+pub fn open_tool(ctx: &egui::Context, tool: Tool) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(tool_id(), Some((frame, tool))));
+}
+
+fn tool_asked(ctx: &egui::Context) -> Option<Tool> {
+    let asked = ctx.data_mut(|d| d.remove_temp::<Option<(u64, Tool)>>(tool_id()));
+    let (frame, tool) = asked.flatten()?;
+    (frame == ctx.cumulative_frame_nr()).then_some(tool)
+}
+
 /// A dialog or a menu is open: the keys are its.
 pub(super) fn covered(ctx: &egui::Context) -> bool {
     crate::widgets::modal::any_open(ctx)
@@ -1242,6 +1266,10 @@ pub fn show(
         state.focus = true;
     }
     let foot = row.bottom() - 34.0;
+    let tool = tool_asked(ui.ctx());
+    if tool == Some(Tool::Attach) && input.can_send_files {
+        choose_files(ui.ctx(), state);
+    }
     let mut x = row.left();
     if attaches(input) {
         let r = Rect::from_min_size(pos2(x, foot), Vec2::splat(34.0));
@@ -1438,8 +1466,10 @@ pub fn show(
         Icon::Smile,
         texts::composer_insert_emoji(),
         edit_id.with("emoji"),
-    ) {
+    ) || tool == Some(Tool::Emoji)
+    {
         state.emoji_open = true;
+        state.gif_open = false;
     }
     if let Some(r) = gif_rect {
         let blocked = if input.gifs == Gifs::Off {
@@ -1487,8 +1517,9 @@ pub fn show(
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
         }
-        if on && resp.clicked() {
+        if on && (resp.clicked() || tool == Some(Tool::Gif)) {
             state.gif_open = true;
+            state.emoji_open = false;
         }
     }
     if let Some(r) = voice_rect
@@ -1974,13 +2005,20 @@ fn attach_button(
             crate::widgets::opener::opened_from(ui.ctx(), id);
         }
     }
-    if file && state.chosen.is_none() {
+    if file {
+        choose_files(ui.ctx(), state);
+    }
+    poll
+}
+
+/// The file dialog, once at a time.
+fn choose_files(ctx: &egui::Context, state: &mut ComposerState) {
+    if state.chosen.is_none() {
         state.chosen = Some(crate::platform::files::pick_many(
-            ui.ctx(),
+            ctx,
             texts::composer_attach_file(),
         ));
     }
-    poll
 }
 
 pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: egui::Id) -> bool {
@@ -2119,6 +2157,57 @@ mod tests {
         let mut harness = composer_gifs(&state, Gifs::Unknown);
         harness.run_steps(2);
         assert!(harness.query_by_label("GIF senden").is_none());
+    }
+
+    /// GEL-210: the shell's keys open what the buttons open, and nothing
+    /// where the button is off or missing.
+    #[test]
+    fn the_shells_keys_open_the_composers_tools() {
+        use crate::platform::files::{Choosers, set_choosers};
+        // Whether the picker, the GIF search and the file dialog are open.
+        let opened = |tool, gifs, can_send_files| {
+            let state = std::cell::RefCell::new(ComposerState::default());
+            let mut asked = Some(tool);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(800.0, 400.0))
+                .build_ui(|ui| {
+                    crate::fonts::install(ui.ctx());
+                    crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                    // No dialog of the system in a test.
+                    set_choosers(
+                        ui.ctx(),
+                        Choosers {
+                            portal: false,
+                            native: false,
+                            osascript: "gelabber-test-no-osascript".into(),
+                            zenity: "gelabber-test-no-zenity".into(),
+                            kdialog: "gelabber-test-no-kdialog".into(),
+                            ..Choosers::default()
+                        },
+                    );
+                    if let Some(tool) = asked.take() {
+                        open_tool(ui.ctx(), tool);
+                    }
+                    let input = ComposerInput {
+                        gifs,
+                        can_send_files,
+                        ..input_for(&[], 400.0)
+                    };
+                    let pane = ui.max_rect();
+                    let _ = show(ui, pane, &mut state.borrow_mut(), &input);
+                });
+            harness.run_steps(2);
+            drop(harness);
+            let state = state.into_inner();
+            (state.emoji_open, state.gif_open, state.chosen.is_some())
+        };
+        assert_eq!(opened(Tool::Emoji, Gifs::On, true), (true, false, false));
+        assert_eq!(opened(Tool::Gif, Gifs::On, true), (false, true, false));
+        assert_eq!(opened(Tool::Attach, Gifs::On, true), (false, false, true));
+        let nothing = (false, false, false);
+        assert_eq!(opened(Tool::Gif, Gifs::Off, true), nothing);
+        assert_eq!(opened(Tool::Gif, Gifs::Unknown, true), nothing);
+        assert_eq!(opened(Tool::Attach, Gifs::On, false), nothing);
     }
 
     /// GEL-351: a message takes files or a GIF, and each side says so.

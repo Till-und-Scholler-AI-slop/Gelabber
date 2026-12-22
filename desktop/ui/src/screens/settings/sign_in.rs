@@ -18,8 +18,9 @@ use gelabber_client::{
 };
 use gelabber_i18n::{common, settings as texts};
 
-use super::controls::{self, Confirm, RowButton, Status, action_row};
+use super::controls::{self, Confirm, RowButton, Status, action_row, section_row};
 use super::passkeys::{self, PasskeysRow};
+use super::section::Section;
 use super::settled;
 use super::two_factor::{self, StepUpCode, TwoFactorRow};
 use crate::app::AppCtx;
@@ -391,13 +392,15 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
         texts::security_sign_in_password_set()
     };
     let status = row.status.current(ui);
-    if action_row(
+    let clicked = section_row(
         ui,
+        Section::Password,
         texts::security_sign_in_password(),
         hint,
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
-        Some(RowButton::new(label)),
-    ) {
+        &[RowButton::new(label)],
+    );
+    if clicked.is_some() {
         row.status.clear();
         row.code = StepUpCode::new(Some(methods));
         row.open = true;
