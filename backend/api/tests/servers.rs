@@ -345,6 +345,144 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     assert_eq!(invites.body[0]["uses"], 1);
 }
 
+/// GEL-123: without a session an invite tells the server's name, picture
+/// and size and when the link ends, and nothing else.
+#[sqlx::test]
+async fn an_invite_shows_its_server_without_a_session(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let invite = create_invite(
+        &mut owner,
+        &id_of(&server),
+        json!({ "expires_in_hours": 1 }),
+    )
+    .await;
+    let code = invite["code"].as_str().unwrap();
+
+    let mut visitor = Client::new(pool);
+    for typed in [code.to_owned(), code.to_ascii_uppercase()] {
+        let res = visitor
+            .send(Method::GET, &format!("/api/invites/{typed}/public"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(
+            res.body,
+            json!({
+                "code": code,
+                "server": { "name": "Team", "icon_url": null, "member_count": 2 },
+                "expires_at": invite["expires_at"],
+            })
+        );
+    }
+    let res = visitor
+        .send(
+            Method::GET,
+            &format!("/api/invites/{code}/public/picture"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "it has no picture");
+}
+
+/// GEL-123: whoever tries codes hears the same about one that never was,
+/// ran out, was used up or belongs to a blocked server. Only a pause of
+/// joins, which ends, says so, and only for a link that works.
+#[sqlx::test]
+async fn dead_invites_answer_alike_without_a_session(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let id = id_of(&create_server(&mut owner, "Team").await);
+    let mut code = async |terms| {
+        let invite = create_invite(&mut owner, &id, terms).await;
+        invite["code"].as_str().unwrap().to_owned()
+    };
+    let (open, expired, spent) = (
+        code(json!({})).await,
+        code(json!({ "expires_in_hours": 1 })).await,
+        code(json!({ "max_uses": 1 })).await,
+    );
+    for sql in [
+        "UPDATE invites SET expires_at = now() - interval '1 minute' WHERE expires_at IS NOT NULL",
+        "UPDATE invites SET uses = 1 WHERE max_uses = 1",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let mut visitor = Client::new(pool.clone());
+    let mut look = async |code: &str| {
+        let mut answers = Vec::new();
+        for path in ["public", "public/picture"] {
+            let res = visitor
+                .send(Method::GET, &format!("/api/invites/{code}/{path}"), None)
+                .await;
+            answers.push((res.status, res.body));
+        }
+        assert_eq!(answers[0], answers[1], "the picture goes with the link");
+        answers.remove(0)
+    };
+
+    let unknown = look("abcdefghjkmn").await;
+    assert_eq!(unknown.0, StatusCode::GONE);
+    assert_eq!(unknown.1["error"], "invite_invalid");
+    for code in ["no-code", &expired, &spent] {
+        assert_eq!(look(code).await, unknown, "{code}");
+    }
+
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{id}/joins-pause"),
+            Some(json!({ "hours": 1, "dms": false })),
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    let paused = look(&open).await;
+    assert_eq!(paused.0, StatusCode::FORBIDDEN);
+    assert_eq!(paused.1["error"], "joins_paused");
+    assert!(!paused.1.to_string().contains("Team"), "{}", paused.1);
+    assert_eq!(look(&expired).await, unknown);
+
+    sqlx::query("UPDATE servers SET blocked_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(look(&open).await, unknown);
+}
+
+/// GEL-123: an address gets 30 previews a minute, whatever it asks for, and
+/// the pictures count on their own.
+#[sqlx::test]
+async fn public_previews_are_limited_per_address(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let id = id_of(&create_server(&mut owner, "Team").await);
+    let invite = create_invite(&mut owner, &id, json!({})).await;
+    let preview = format!("/api/invites/{}/public", invite["code"].as_str().unwrap());
+    let picture = format!("{preview}/picture");
+
+    let mut visitor = Client::new(pool);
+    let mut look = async |path: &str, ip: &str| {
+        visitor
+            .send_with(Method::GET, path, None, |request| {
+                request
+                    .headers_mut()
+                    .unwrap()
+                    .insert("x-forwarded-for", ip.parse().unwrap());
+            })
+            .await
+    };
+    let (one, other) = ("198.51.100.7", "198.51.100.8");
+    for (path, status) in [
+        (&preview, StatusCode::OK),
+        (&picture, StatusCode::NOT_FOUND),
+    ] {
+        for _ in 0..30 {
+            assert_eq!(look(path, one).await.status, status);
+        }
+        let res = look(path, one).await;
+        assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.body["error"], "rate_limited");
+        assert_eq!(look(path, other).await.status, status);
+    }
+}
+
 #[sqlx::test]
 async fn invites_expire_and_run_out(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;

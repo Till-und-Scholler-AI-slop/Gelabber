@@ -8,7 +8,9 @@
 //!
 //! Setting or removing the icon needs `manage_server`. Any signed-in
 //! account may download one, because invite previews show it to people who
-//! are not members yet; the URL holds two random UUIDs.
+//! are not members yet; the URL holds two random UUIDs. Without a session
+//! only a working invite leads to its server's icon
+//! (`super::invite::public_picture`, GEL-123).
 
 use axum::Router;
 use axum::body::Bytes;
@@ -230,8 +232,18 @@ async fn download(
     let (Ok(server), Ok(file)) = (Uuid::parse_str(&server), Uuid::parse_str(&file)) else {
         return Err(ApiError::NotFound);
     };
+    image(&state, server, file).await
+}
+
+/// The icon at a server's `icon_url`.
+pub(super) async fn stored(state: &AppState, url: &str) -> Result<Response, ApiError> {
+    let (server, file) = parse_url(url).ok_or(ApiError::NotFound)?;
+    image(state, server, file).await
+}
+
+async fn image(state: &AppState, server: Uuid, file: Uuid) -> Result<Response, ApiError> {
     avatars::stored_image(
-        &state,
+        state,
         &object_key(server, file),
         AVATAR_MAX_EDGE,
         AVATAR_MAX_EDGE,

@@ -5,7 +5,9 @@
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, wait_for_text};
+use crate::app::testkit::{
+    FakeApi, Reply, launcher, wait_for, wait_for_label, wait_for_path, wait_for_text,
+};
 use crate::app::testkit::{click, click_role, click_role_now};
 use crate::platform::paths::testing::TempConfig;
 
@@ -2024,6 +2026,87 @@ fn a_banned_account_sees_the_reason_and_who_can_lift_the_ban() {
             None => assert!(!painted(&harness, "Grund:")),
         }
     }
+}
+
+/// The invite page without a session (GEL-123), whose public preview
+/// answers `preview`.
+fn signed_out_invite(
+    preview: impl Fn() -> Reply + Send + Sync + 'static,
+) -> (FakeApi, egui_kittest::Harness<'static, crate::Launcher>) {
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(preview()),
+        _ => None,
+    });
+    let harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    (api, harness)
+}
+
+/// Where the app is, with the invite it leads back to.
+fn way_back(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) -> (String, Option<String>) {
+    let app = harness.state_mut().app().expect("app");
+    let location = app.nav().location();
+    (location.path.clone(), location.redirect())
+}
+
+/// Signed out the invite shows its server, and both ways to an account lead
+/// back to it.
+#[test]
+fn a_signed_out_invite_shows_the_server_and_leads_back_to_it() {
+    for (button, page) in [
+        ("Konto anlegen und beitreten", "/register"),
+        ("Anmelden", "/login"),
+    ] {
+        let _config = TempConfig::new("auth-invite-signed-out");
+        let (api, mut harness) = signed_out_invite(|| {
+            Reply::json(serde_json::json!({
+                "code": "k7xm2pqrstuv",
+                "server": {"name": "Spieleabend", "icon_url": null, "member_count": 3},
+                "expires_at": null,
+            }))
+        });
+        wait_for_label(&mut harness, button);
+        assert!(painted(&harness, "Spieleabend"));
+        assert!(painted(&harness, "3 Mitglieder"));
+        assert!(harness.query_by_label("Beitreten").is_none());
+        assert!(!api.saw("GET /invites/k7xm2pqrstuv"));
+        click_role(&mut harness, Role::Button, button);
+        wait_for_path(&mut harness, page);
+        let back = Some("/invite/k7xm2pqrstuv".to_owned());
+        assert_eq!(way_back(&mut harness), (page.to_owned(), back));
+    }
+}
+
+#[test]
+fn a_dead_invite_says_so_without_a_session() {
+    let _config = TempConfig::new("auth-invite-signed-out-dead");
+    let (_api, mut harness) = signed_out_invite(|| Reply::error(410, "invite_invalid"));
+    wait_for_label(&mut harness, "Zur Anmeldung");
+    assert!(painted(&harness, "Einladung nicht nutzbar"));
+    assert!(painted(
+        &harness,
+        "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht."
+    ));
+    assert!(harness.query_by_label("Erneut versuchen").is_none());
+}
+
+#[test]
+fn a_paused_server_says_so_without_a_session() {
+    let _config = TempConfig::new("auth-invite-signed-out-paused");
+    let (_api, mut harness) = signed_out_invite(|| Reply::error(403, "joins_paused"));
+    wait_for_label(&mut harness, "Erneut versuchen");
+    assert!(painted(&harness, "Beitritt gerade pausiert"));
+    assert!(!painted(&harness, "Spieleabend"));
+}
+
+/// A v0.29 server has no public preview: registration comes first.
+/// remove in v0.31
+#[test]
+fn an_older_server_leads_a_signed_out_invite_to_registration() {
+    let _config = TempConfig::new("auth-invite-signed-out-v029");
+    let (_api, mut harness) = signed_out_invite(|| Reply::error(404, "not_found"));
+    wait_for_path(&mut harness, "/register");
+    let back = Some("/invite/k7xm2pqrstuv".to_owned());
+    assert_eq!(way_back(&mut harness).1, back);
 }
 
 /// Before sign-in: "Deutsch · English" under the card (GEL-246).

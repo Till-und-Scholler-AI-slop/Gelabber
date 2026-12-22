@@ -21,6 +21,8 @@ export type Friend = {
   status_text?: string;
   /** The emoji before it (GEL-111). */
   status_emoji?: string | null;
+  /** They deactivated the account (GEL-287) and take no new message. */
+  deactivated?: true;
   // The avatar's frame (GEL-335) is absent from a v0.28 server
   // (remove in v0.30).
 } & AvatarFrameFields;

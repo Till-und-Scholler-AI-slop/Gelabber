@@ -925,6 +925,8 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     }
                 }
             }
+            let shown = (!creating).then_some(link.as_str());
+            s.handed_out |= s.friends.show(ui, app, s.server, shown);
         },
         None,
     );
@@ -1996,6 +1998,7 @@ mod tests {
             looking: None,
             made: true,
             opened_at: 0.0,
+            friends: Default::default(),
         };
         let hour = Terms { expiry: 0, uses: 0 };
         s.terms = hour;

@@ -6,7 +6,10 @@ import { ApiError } from "../api/client.ts";
 import type { DesktopPlatform } from "../pwa/desktopRelease.ts";
 
 const fixture = vi.hoisted(() => ({
+  status: "authenticated" as "authenticated" | "anonymous" | "unknown",
   preview: {} as Record<string, unknown>,
+  /** What the same invite answers without a session. */
+  publicPreview: {} as Record<string, unknown>,
   join: { error: null as unknown, isPending: false, mutate: () => {} },
   desktop: null as DesktopPlatform | null,
 }));
@@ -14,9 +17,24 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({ code: "k7xm2pqrstuv" }),
   useNavigate: () => () => Promise.resolve(),
-  Link: ({ children, to }: { children: ReactNode; to: string }) => (
-    <a href={to}>{children}</a>
+  Link: ({
+    children,
+    to,
+    search,
+  }: {
+    children: ReactNode;
+    to: string;
+    search?: Record<string, string>;
+  }) => (
+    <a href={search ? `${to}?${new URLSearchParams(search)}` : to}>
+      {children}
+    </a>
   ),
+}));
+vi.mock("../auth/session.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/session.ts")>()),
+  useSession: (select: (state: { status: string }) => unknown) =>
+    select({ status: fixture.status }),
 }));
 vi.mock("../pwa/install.ts", () => ({
   useInstallation: (select: (state: { desktop: unknown }) => unknown) =>
@@ -24,6 +42,7 @@ vi.mock("../pwa/install.ts", () => ({
 }));
 vi.mock("../servers/queries.ts", () => ({
   useInvitePreview: () => fixture.preview,
+  usePublicInvitePreview: () => fixture.publicPreview,
   useJoinInvite: () => fixture.join,
 }));
 
@@ -54,8 +73,75 @@ const failed = (code: ConstructorParameters<typeof ApiError>[0]) => ({
 });
 
 beforeEach(() => {
+  fixture.status = "authenticated";
   fixture.join = { error: null, isPending: false, mutate: () => {} };
   fixture.desktop = null;
+});
+
+describe("invite page without a session (GEL-123)", () => {
+  const BACK = "?redirect=%2Finvite%2Fk7xm2pqrstuv";
+  beforeEach(() => {
+    fixture.status = "anonymous";
+    // Only the public preview answers someone signed out.
+    fixture.preview = { isPending: true };
+  });
+
+  it("shows the server and leads through the account back to the invite", () => {
+    const { data, ...answer } = loaded();
+    fixture.publicPreview = {
+      ...answer,
+      data: {
+        code: data.code,
+        server: {
+          name: "Spieleabend",
+          icon_url: "/api/invites/k7xm2pqrstuv/public/picture",
+          member_count: 3,
+        },
+        expires_at: null,
+      },
+    };
+    const html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain('<h1 id="invite-server-name">Spieleabend</h1>');
+    expect(html).toContain("<p>3 Mitglieder</p>");
+    expect(html).toContain('src="/api/invites/k7xm2pqrstuv/public/picture"');
+    expect(html).toContain(
+      `<a href="/register${BACK}">Konto anlegen und beitreten</a>`,
+    );
+    expect(html).toContain(`<a href="/login${BACK}">Anmelden</a>`);
+    expect(html).not.toContain(">Beitreten</button>");
+  });
+
+  it("shows the dead invite with the way to the sign-in", () => {
+    fixture.publicPreview = failed("invite_invalid");
+    const html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("<h1>Einladung nicht nutzbar</h1>");
+    expect(html).toContain(
+      "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht.",
+    );
+    expect(html).toContain('<a href="/login">Zur Anmeldung</a>');
+    expect(html).not.toContain("Erneut versuchen");
+  });
+
+  it("offers a retry while joins are paused or too many looks came in", () => {
+    for (const [code, title] of [
+      ["joins_paused", "Beitritt gerade pausiert"],
+      ["rate_limited", "Einladung konnte nicht geladen werden"],
+    ] as const) {
+      fixture.publicPreview = failed(code);
+      const html = renderToStaticMarkup(<InvitePage />);
+      expect(html).toContain(`<h1>${title}</h1>`);
+      expect(html).toContain(">Erneut versuchen</button>");
+      expect(html).toContain(`<a href="/login${BACK}">Zur Anmeldung</a>`);
+    }
+  });
+
+  it("waits for the session check before it takes the visitor for signed out", () => {
+    fixture.status = "unknown";
+    fixture.publicPreview = failed("invite_invalid");
+    const html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("Verbinde…");
+    expect(html).not.toContain("Einladung");
+  });
 });
 
 describe("invite page", () => {

@@ -209,10 +209,6 @@ impl GelabberApp {
                 screens::shell::friends::open_code(&self.ctx, code);
                 self.nav.replace(&Route::Friends.path());
             }
-            Route::Invite(_) if !signed_in => {
-                self.nav
-                    .replace(&with_query("/register", &[("redirect", &location.href())]));
-            }
             route if is_workspace(route) && !signed_in => {
                 let href = location.href();
                 let redirect = if href == "/" { String::new() } else { href };

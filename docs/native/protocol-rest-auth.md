@@ -243,6 +243,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `dir_join` | user | 10 / hour → `429 rate_limited`, shared by both routes | `POST /api/directory/listings/{id}/join` and `/request` (v0.10, §4.7) |
 | `dir_search` | user | 60 / min → `429 rate_limited`, **also on GET** | `GET /api/directory/listings` (v0.10, §4.7), `GET /api/directory/listings/{id}` (v0.29) |
 | `shared` | user | 120 / min → `429 rate_limited`, shared by both routes, **also on GET** | `GET /api/channels/{id}/attachments` and `GET /api/channels/{id}/links` (v0.24, §6.3d); `POST …/attachments` counts in its own buckets as before |
+| `invite_preview`, `invite_picture` | client IP (IPv6 /64) | 30 / min each → `429 rate_limited`, **on GET** | `GET /api/invites/{code}/public` and `…/public/picture` (v0.30, §4.4) |
 | `feedback` | user | 5 / hour → `429 rate_limited` | `POST /api/feedback`; `POST /api/feedback/images` is refused while it is full (v0.10, §3.5) |
 | `feedback_reply` | user | 30 / hour → `429 rate_limited` | `POST /api/feedback/{id}/messages` (v0.10, §3.5) |
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
@@ -852,6 +853,7 @@ Code: 12 chars from `abcdefghjkmnpqrstuvwxyz23456789` (`backend/shared/src/ticke
 
 `Invite`: `{code, server_id, created_by: uuid, created_at, expires_at: nullable ts, max_uses: nullable int, uses: int, creator_name: string, creator_avatar_url: nullable string}`. The two creator fields are sent from v0.16 (GEL-193); the creator's name comes from the account, so one who left the server is still named.
 `InvitePreview`: `{code, server: {id, name, icon_url: nullable, member_count: int}, expires_at: nullable ts, member: bool}`.
+`PublicInvitePreview` (v0.30, GEL-123): `{code, server: {name, icon_url: nullable, member_count: int}, expires_at: nullable ts}`, all that someone without a session learns: no server id, no inviter, no members. `icon_url` is `/api/invites/{code}/public/picture`; the server's own `/api/server-icons/…` still needs a session.
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
@@ -859,7 +861,9 @@ Code: 12 chars from `abcdefghjkmnpqrstuvwxyz23456789` (`backend/shared/src/ticke
 | `GET /api/servers/{id}/invites/mine` | `listOwnInvites` | — | `200 Invite[]` — the caller's own usable ones in this server, newest first (from v0.16; the invite dialog shows one again instead of making another) | any member; `404` for others |
 | `POST /api/servers/{id}/invites` | `createInvite` (82) | `{max_uses?: 1..=10000, expires_in_hours?: 1..=8760}`; absent = unlimited / never | `201 Invite` | any member; `422 max_uses: invalid`, `expires_in_hours: invalid` |
 | `DELETE /api/invites/{code}` | `revokeInvite` (85) | — | `204` | creator, else `manage_server` |
-| `GET /api/invites/{code}` | `previewInvite` (88) | — (needs session) | `200 InvitePreview` | `401` (anonymous → web sends to login with redirect back), `403 banned`, `410 invite_invalid` (only for non-members), v0.20: `403 joins_paused` (only for non-members, §4.3), `404` |
+| `GET /api/invites/{code}` | `previewInvite` (88) | — (needs session) | `200 InvitePreview` | `401` (without a session: the public preview below), `403 banned`, `410 invite_invalid` (only for non-members), v0.20: `403 joins_paused` (only for non-members, §4.3), `404` |
+| `GET /api/invites/{code}/public` | `previewPublicInvite` | — (no session) | `200 PublicInvitePreview` | v0.30: `410 invite_invalid` alike for an unknown, expired, used up and blocked server's invite; `403 joins_paused` (§4.3); `429 rate_limited` (`invite_preview`). A v0.29 server answers `404`: the desktop app then leads to registration (remove in v0.31) |
+| `GET /api/invites/{code}/public/picture` | — | — (no session) | `200` the server's picture, `Cache-Control: no-store` | v0.30: as the public preview while the link does not work; `404` without a picture; `429 rate_limited` (`invite_picture`) |
 | `POST /api/invites/{code}/join` | `joinInvite` (91) | none | `200 ServerView` (also when already a member; then `uses` is not incremented) | `403 banned`, `410 invite_invalid`, v0.20: `403 joins_paused` (not for a member, §4.3), `404` |
 
 From v0.10 both invite routes answer `410 invite_invalid` for an invite of a blocked server (§4.5), to members as well; the preview checks this before `banned`.
@@ -1044,7 +1048,7 @@ Messages, reads, notification settings and attachments of a DM use the channel r
 
 ### 5.3 Friends (v0.11, #563)
 
-`Person`: `{id, name, username (v0.22), avatar_url: nullable}`. `FriendList`: `{friends: [{user: Person, since: ts, status?: "o"|"i"}], incoming: [{user: Person, created_at: ts}], outgoing: [{user: Person, created_at: ts}]}`, each newest first. `status` is the friend's presence when online or idle, read when the list is fetched (not live; the web reads the list again every 60 s while it is shown).
+`Person`: `{id, name, username (v0.22), avatar_url: nullable}`. `FriendList`: `{friends: [{user: Person, since: ts, status?: "o"|"i", deactivated?: true (v0.30)}], incoming: [{user: Person, created_at: ts}], outgoing: [{user: Person, created_at: ts}]}`, each newest first. `status` is the friend's presence when online or idle, read when the list is fetched (not live; the web reads the list again every 60 s while it is shown).
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
@@ -1574,6 +1578,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET, POST | /api/servers/{id}/invites | yes | 4.4 |
 | GET | /api/servers/{id}/invites/mine | yes | 4.4 |
 | GET, DELETE | /api/invites/{code} | yes | 4.4 |
+| GET | /api/invites/{code}/public | yes | 4.4 |
+| GET | /api/invites/{code}/public/picture | yes | 4.4 |
 | POST | /api/invites/{code}/join | yes | 4.4 |
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |
 | GET | /api/servers/{id}/bans | yes | 4.3 |

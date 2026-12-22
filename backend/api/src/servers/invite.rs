@@ -1,6 +1,13 @@
 //! Invite links. The code is the last path segment of the link the web app
 //! renders (`/invite/{code}`); joining needs a session, so an anonymous
-//! visitor is sent through login/register first and lands back here.
+//! visitor sees the public preview, goes through login/register and lands
+//! back here.
+//!
+//! The public preview and its picture (GEL-123) are all an invite tells
+//! without a session: name, picture, member count and when the link ends.
+//! Whatever keeps a link from working (unknown, expired, used up, a blocked
+//! server) gets the same `invite_invalid`, so trying codes teaches nothing;
+//! only a pause of joins says so. Both routes are counted per client address.
 //!
 //! Any member may create an invite (that is how communities grow); listing
 //! and revoking the server's invites needs `manage_server`, except that the
@@ -10,7 +17,8 @@
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Duration, Utc};
@@ -21,14 +29,17 @@ use sqlx::{FromRow, PgPool};
 use tracing::info;
 use uuid::Uuid;
 
+use crate::auth::oidc::routes::Peer;
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
+use crate::limits::{self, INVITE_PICTURE_PER_MIN, INVITE_PREVIEW_PER_MIN};
 use crate::path::Id;
 use crate::state::AppState;
 
 use super::ServerView;
 use super::audit::{self, Action, Entry};
+use super::icon;
 use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
@@ -47,6 +58,8 @@ pub fn router() -> Router<AppState> {
             "/api/invites/{code}",
             get(preview_invite).delete(revoke_invite),
         )
+        .route("/api/invites/{code}/public", get(public_preview))
+        .route("/api/invites/{code}/public/picture", get(public_picture))
         .route("/api/invites/{code}/join", post(join))
 }
 
@@ -118,6 +131,23 @@ pub struct InvitePreview {
 #[derive(Debug, Serialize, FromRow)]
 pub struct InviteServer {
     pub id: Uuid,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub member_count: i64,
+}
+
+/// [`InvitePreview`] for someone without a session.
+#[derive(Debug, Serialize)]
+pub struct PublicInvitePreview {
+    pub code: String,
+    pub server: PublicInviteServer,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Without the server's id, which `icon_url` of a session's preview holds
+/// too: this one goes by the invite's code.
+#[derive(Debug, Serialize)]
+pub struct PublicInviteServer {
     pub name: String,
     pub icon_url: Option<String>,
     pub member_count: i64,
@@ -303,6 +333,76 @@ async fn preview_invite(
         expires_at: invite.expires_at,
         member,
     }))
+}
+
+/// What an invite shows before anyone signed in (GEL-123).
+async fn public_preview(
+    State(state): State<AppState>,
+    Peer(peer): Peer,
+    headers: HeaderMap,
+    Path(code): Path<String>,
+) -> Result<Json<PublicInvitePreview>, ApiError> {
+    limits::address_hit(
+        &state,
+        "invite_preview",
+        INVITE_PREVIEW_PER_MIN,
+        &headers,
+        peer,
+    )?;
+    let (invite, server) = open_invite(&state.db, &code).await?;
+    Ok(Json(PublicInvitePreview {
+        server: PublicInviteServer {
+            name: server.name,
+            icon_url: server
+                .icon_url
+                .map(|_| format!("/api/invites/{}/public/picture", invite.code)),
+            member_count: server.member_count,
+        },
+        code: invite.code,
+        expires_at: invite.expires_at,
+    }))
+}
+
+/// The server's picture for [`public_preview`], for as long as the link
+/// works; every other way to a server picture needs a session. Not stored
+/// by the browser: the address stays while picture and link may go.
+async fn public_picture(
+    State(state): State<AppState>,
+    Peer(peer): Peer,
+    headers: HeaderMap,
+    Path(code): Path<String>,
+) -> Result<Response, ApiError> {
+    limits::address_hit(
+        &state,
+        "invite_picture",
+        INVITE_PICTURE_PER_MIN,
+        &headers,
+        peer,
+    )?;
+    let (_, server) = open_invite(&state.db, &code).await?;
+    let url = server.icon_url.ok_or(ApiError::NotFound)?;
+    let mut picture = icon::stored(&state, &url).await?;
+    picture
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(picture)
+}
+
+/// The invite at `code` and its server while a stranger could join with it:
+/// `invite_invalid` for every link that does not work, whatever the reason,
+/// and `joins_paused` for one that will again.
+async fn open_invite(db: &PgPool, code: &str) -> Result<(Invite, InviteServer), ApiError> {
+    let dead = |err| match err {
+        ApiError::NotFound => ApiError::InviteInvalid,
+        other => other,
+    };
+    let invite = by_code(db, code).await.map_err(dead)?;
+    if !invite.is_usable(Utc::now()) || is_blocked(db, invite.server_id).await? {
+        return Err(ApiError::InviteInvalid);
+    }
+    Safety::load(db, invite.server_id).await?.allow_join()?;
+    let server = server_summary(db, invite.server_id).await.map_err(dead)?;
+    Ok((invite, server))
 }
 
 /// Adds the caller to the server. Idempotent: an existing member gets the
