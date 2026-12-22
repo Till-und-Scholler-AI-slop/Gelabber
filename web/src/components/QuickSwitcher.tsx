@@ -153,7 +153,7 @@ function SwitcherBody({
     label: entry.kind === "text" ? `#${entry.label}` : entry.label,
     detail: entry.detail,
     icon: <EntryIcon entry={entry} />,
-    trailing: <EntryBadge entry={entry} />,
+    trailing: <EntryBadge entry={entry} current={current} />,
   }));
 
   const go = (target: SwitchTarget) => {
@@ -293,12 +293,23 @@ export function SwitchIcon({
 }
 
 /** What is unread in an entry; a voice channel's is that of its chat
- * (GEL-211), as its row in the channel list shows it. */
-export function EntryBadge({ entry }: { entry: SwitchEntry }) {
+ * (GEL-211), as its row in the channel list shows it, and a server's leaves
+ * out the open conversation. */
+export function EntryBadge({
+  entry,
+  current,
+}: {
+  entry: SwitchEntry;
+  current?: string;
+}) {
   const target = entry.target;
   if (target.kind === "server")
     return (
-      <UnreadBadge serverId={target.serverId} className="shell-picker-badge" />
+      <UnreadBadge
+        serverId={target.serverId}
+        except={current === undefined ? undefined : new Set([current])}
+        className="shell-picker-badge"
+      />
     );
   if (!("channelId" in target)) return null;
   return (

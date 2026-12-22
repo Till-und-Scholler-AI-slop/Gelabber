@@ -157,7 +157,7 @@ describe("quick switcher entries", () => {
     ]);
   });
 
-  // GEL-225: before what is unread; found by its words.
+  // GEL-225: after what is unread (GEL-734); found by its words.
   it("offers marking everything read while something is unread", () => {
     const of = (unread: boolean) =>
       switchEntries({
@@ -172,9 +172,9 @@ describe("quick switcher entries", () => {
     const listed = (query: string) =>
       switcherResults(of(true), query, [], "https://gelabber.example");
     expect(listed("").map((item) => item.label)).toEqual([
-      "Alles als gelesen markieren",
       "wohnzimmer",
       "Spieleabend",
+      "Alles als gelesen markieren",
       "Mia",
       "allgemein",
     ]);
@@ -185,6 +185,58 @@ describe("quick switcher entries", () => {
     for (const prefix of ["#", "!", "*", "@"])
       expect(listed(prefix).map((item) => item.kind)).not.toContain("action");
     expect(of(false).map((item) => item.kind)).not.toContain("action");
+  });
+});
+
+// GEL-734: Strg+K and Enter go somewhere, they do not mark everything read.
+describe("the first entry of the quick switcher", () => {
+  const list = (
+    unread: readonly string[],
+    current?: string,
+    recent: readonly string[] = [],
+  ) =>
+    switcherResults(
+      switchEntries({
+        servers: [server],
+        details: [server],
+        dms: [dm],
+        badges: new Map(unread.map((id) => [id, { count: 0, dot: true }])),
+        current,
+        unread: true,
+        viewer: "me",
+      }),
+      "",
+      recent,
+      "https://gelabber.example",
+    ).map((item) => item.label);
+
+  it("is the unread place", () => {
+    expect(list(["wohnzimmer"], undefined, ["d1"])).toEqual([
+      "wohnzimmer",
+      "Spieleabend",
+      "Alles als gelesen markieren",
+      "Mia",
+      "allgemein",
+    ]);
+  });
+
+  it("is the last place when only the open one is unread", () => {
+    expect(list(["allgemein"], "allgemein", ["allgemein", "d1"])).toEqual([
+      "Mia",
+      "Alles als gelesen markieren",
+      "wohnzimmer",
+      "Spieleabend",
+    ]);
+  });
+
+  it("is a place when only muted ones are unread and none was visited", () => {
+    expect(list([])).toEqual([
+      "Mia",
+      "Alles als gelesen markieren",
+      "allgemein",
+      "wohnzimmer",
+      "Spieleabend",
+    ]);
   });
 });
 
@@ -261,9 +313,9 @@ describe("recent places in the quick switcher", () => {
       entry("d", { count: 1, dot: true }),
     ];
     expect(list(entries, ["b", "c"])).toEqual([
-      "Alles als gelesen markieren",
       "d",
       "b",
+      "Alles als gelesen markieren",
       "c",
       "a",
     ]);
@@ -275,6 +327,15 @@ describe("recent places in the quick switcher", () => {
       "Alles als gelesen markieren",
       "a",
     ]);
+  });
+
+  it("leave the action in the list however much is unread", () => {
+    const unread = Array.from({ length: 60 }, (_, n) =>
+      entry(`c${n}`, { count: 0, dot: true }),
+    );
+    const listed = list([action, ...unread], []);
+    expect(listed).toHaveLength(50);
+    expect(listed.at(-1)).toBe("Alles als gelesen markieren");
   });
 
   it("are at most eight", () => {

@@ -27,6 +27,21 @@ import { DetailsTitle } from "./DetailsTitle.tsx";
 import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
 
+// Tailwind does not run in these tests: the utilities that make a list
+// scroll inside the pane. One as tall as its rows has its end in view and
+// reads on at once.
+const utilities = document.createElement("style");
+utilities.textContent = `
+  .relative { position: relative; }
+  .absolute { position: absolute; }
+  .inset-0 { inset: 0; }
+  .flex { display: flex; }
+  .flex-col { flex-direction: column; }
+  .flex-1 { flex: 1 1 0%; }
+  .min-h-0 { min-height: 0; }
+`;
+document.head.append(utilities);
+
 const PIXEL =
   "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const sent = (message: string, author: string) => ({
