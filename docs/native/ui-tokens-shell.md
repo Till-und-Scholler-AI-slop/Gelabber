@@ -601,6 +601,21 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   category followed by its channels (or a "Leer" row). Each voice channel is directly
   followed by its participants sorted by name (`localeCompare` "de")
   (`ChannelSidebar.tsx:109-141`).
+- Moving (v0.31, GEL-174; `useChannelMoves.ts`, `channelDrop.ts`, `servers/channelMoves.ts`,
+  native `shell/channel_moves.rs`, `client/src/list_moves.rs`): who holds `manage_channels`
+  sets the order for everyone; on a v0.30 server nobody does (remove in v0.32). A channel or
+  category row is dragged with the mouse: it stays in its row at opacity 0.4, a copy follows
+  the pointer, and a 3px line in `--lr-accent` marks where it would go, none beside its own
+  place. A category goes with its channels, between two others. A folded category opens after
+  0.5s under a held channel and folds again if the channel goes elsewhere. Esc puts the row
+  back; held at the edge, the list scrolls. A finger never drags.
+  Strg/⌘+Umschalt+↑/↓ in a row and "Nach oben" / "Nach unten" in its menu (after "Kanal
+  bearbeiten" / "Kategorie bearbeiten", greyed out at the ends) move it one step, a channel
+  also on into the next category or out of all of them. Channels without a category stay in
+  two groups, text and voice. After each move a live region says "Position 2 von 5 in
+  Textkanäle", "Position 1 von 2 ohne Kategorie" or, for a category, "Position 2 von 3"; for
+  a channel that goes into a limited category it adds "Wer den Kanal sieht, ändert sich
+  nicht." A failed move goes back with the toast "Nicht verschoben."
 - Empty server: `<p>` "Noch keine Kanäle." (`ChannelSidebar.tsx:464-466`), style
   `.sidebar-empty`: padding 24px 22px, 14px, line-height 1.6, `--lr-muted`.
   A member without `manage_channels` reads "Für dich gibt es hier noch keine
