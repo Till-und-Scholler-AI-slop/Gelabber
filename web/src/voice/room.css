@@ -1605,6 +1605,44 @@ a.voice-session-link:hover > span {
   align-items: center;
   gap: 2px;
 }
+/* "Live gehen" on a phone, where it only explains itself (GEL-352): it takes
+   the width the other controls leave, at most a finger's 44px and the gap
+   before it, and is gone where that much is not left. */
+.voice-live-spare {
+  display: grid;
+  grid-template-columns: minmax(0, 48px);
+  margin-left: -4px;
+}
+.voice-live-spare-room {
+  display: flex;
+  justify-content: flex-end;
+  container: live-spare / inline-size;
+}
+.voice-session-dock .voice-live-spare .voice-control-compact {
+  display: none;
+}
+/* 47, not 48: a zoomed page rounds. */
+@container live-spare (min-width: 47px) {
+  .voice-session-dock .voice-live-spare .voice-control-compact {
+    display: inline-flex;
+  }
+}
+/* In one row it also goes before the call's status loses "Verbunden". */
+@container app (min-width: 481px) {
+  .voice-session-call:not(.is-failed):has(.voice-live-spare)
+    > .voice-session-head {
+    flex: 1 1 140px;
+  }
+  .voice-session-call:has(.voice-live-spare) > .voice-controls {
+    flex-shrink: 999;
+  }
+}
+@container app (min-width: 801px) {
+  .voice-session-call:not(.is-failed):has(.voice-live-spare)
+    > .voice-session-head {
+    max-width: 340px;
+  }
+}
 .voice-session-dock .voice-control-compact.voice-control-more {
   width: 24px;
   min-width: 24px;
@@ -2015,8 +2053,12 @@ a.voice-session-link:hover > span {
   translate: 14px 0;
   background: var(--lr-accent-ink);
 }
-.voice-mic-problem {
+.voice-mic-problem,
+.ui-popover.voice-live-computer {
   max-width: 320px;
+}
+.voice-live-computer p {
+  font: var(--lr-type-body);
 }
 .voice-mic-problem p {
   margin-bottom: 12px;

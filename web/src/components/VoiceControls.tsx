@@ -10,11 +10,12 @@
 //
 // Camera and Live start only where this client can capture
 // (voice/capabilities.ts), Live only with the server's go_live, the camera
-// only with its `camera`. Stopping a Live is always offered. Whether a Live
-// carries sound is decided in its menu. Without `speak`, or in a channel
-// where only other roles speak, the microphone shows muted and locked
-// (voice/voicePolicy.ts), as it does while a moderator muted the user; a
-// moderator's deafen locks the headset the same way (GEL-145).
+// only with its `camera`. On a phone, whose browser shares no screen, "Live
+// gehen" says that instead (GEL-352). Stopping a Live is always offered.
+// Whether a Live carries sound is decided in its menu. Without `speak`, or in
+// a channel where only other roles speak, the microphone shows muted and
+// locked (voice/voicePolicy.ts), as it does while a moderator muted the user;
+// a moderator's deafen locks the headset the same way (GEL-145).
 
 import {
   useEffect,
@@ -66,6 +67,7 @@ import { useLiveWatchers, watchersTitle } from "../voice/useLiveWatchers.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { useUserId } from "../auth/scope.ts";
 import type { ServerDetail } from "../servers/types.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import {
   fromKeyboard,
@@ -486,6 +488,46 @@ function liveUnavailable(canLive: boolean, seat: LiveSeat): string | null {
   );
 }
 
+/** "Live gehen" on a phone (GEL-352): unavailable, but a press says where it
+ * works. It gives way first where the bar is too narrow (room.css). */
+function LiveNeedsComputer() {
+  const t = useT(voice);
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const label = t("live.computerOnly");
+  const tip = useTooltip({ label, disabled: open });
+  return (
+    <span className="voice-live-spare">
+      <span className="voice-live-spare-room">
+        <button
+          {...tip.trigger}
+          ref={anchor}
+          type="button"
+          aria-disabled="true"
+          aria-label={label}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className={BUTTON}
+        >
+          <LiveIcon size={17} />
+        </button>
+      </span>
+      {tip.tooltip}
+      <Popover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchor={anchor}
+        label={t("live.goLive")}
+        placement="top-end"
+        className="voice-live-computer"
+      >
+        <p>{t("live.needsComputer")}</p>
+      </Popover>
+    </span>
+  );
+}
+
 /** "Live gehen": a screen or window, seen by everyone in the voice channel,
  * several people at once. Where a Live can carry sound it is a menu, so
  * that choice is in sight before the picker opens; otherwise one toggle.
@@ -505,6 +547,7 @@ function LiveControl({
   const channelName = useVoice((s) => s.channelName) ?? t("call.voiceChannel");
   const me = useUserId();
   const capable = useCapabilities();
+  const securePhone = useInstallation((s) => s.mobile && s.secure);
   const seat = useVoice((s) => s.liveSeat);
   const liveKeys = useCallShortcut("live");
   const panel = live ? "watchers" : "menu";
@@ -542,9 +585,8 @@ function LiveControl({
     label: t("live.end"),
     detail: liveKeys?.text,
   });
-  // A phone browser cannot capture a screen: nothing to offer, nothing to
-  // explain.
-  if (!live && !capable.screen) return null;
+  if (!live && !capable.screen)
+    return securePhone ? <LiveNeedsComputer /> : null;
   const reason = live ? null : liveUnavailable(canLive, seat);
   return (
     <span className="voice-control-split">

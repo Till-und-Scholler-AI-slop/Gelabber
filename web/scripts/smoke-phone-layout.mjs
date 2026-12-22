@@ -8,6 +8,8 @@
 //    after the phone was turned;
 //  - a phone on its side in a call whose sound the browser blocks: "Ton
 //    starten" is on screen in the call bar;
+//  - a phone's call bar explains on a tap that going live needs a computer,
+//    and gives that control up before any other moves off screen (GEL-352);
 //  - on a desktop, the user panel and the call bar form one strip, and the
 //    bar's controls keep one height whether they are on or off;
 //  - upright, only the navigation drawer's button is at the top left of a
@@ -37,7 +39,7 @@ const SERVER = id(101);
 const TEXT = id(201);
 const VOICE = id(202);
 const AT = "2026-01-01T00:00:00Z";
-const permissions = ["send_messages", "send_files", "join_voice"];
+const permissions = ["send_messages", "send_files", "join_voice", "camera"];
 const server = {
   id: SERVER,
   name: "Wohnzimmer",
@@ -517,6 +519,110 @@ async function blockedSound() {
 }
 
 const IN_A_CALL = VOICE_STATES["in a call"];
+
+/** The call bar's buttons that are drawn, which of them are not whole on the
+ * screen or lie under another, and whether the status word is whole. */
+const phoneBar = (page) =>
+  page.evaluate(() => {
+    const buttons = [
+      ...document.querySelectorAll(
+        ".voice-session-dock :is(.voice-controls button, .voice-control-leave)",
+      ),
+    ].filter((button) => button.getClientRects().length > 0);
+    const name = (button) => button.getAttribute("aria-label");
+    return {
+      names: buttons.map(name),
+      status: (() => {
+        const word = document.querySelector(".voice-session-status strong");
+        return word.scrollWidth <= word.clientWidth;
+      })(),
+      cut: buttons
+        .filter((button) => {
+          const box = button.getBoundingClientRect();
+          const y = (box.top + box.bottom) / 2;
+          return ![box.left + 2, box.right - 2].every((x) =>
+            button.contains(document.elementFromPoint(x, y)),
+          );
+        })
+        .map(name),
+    };
+  });
+
+const GO_LIVE = "Live gehen, nur am Computer";
+
+/** "Live gehen" on a phone (GEL-352): there wherever it fits, and never at
+ * the cost of the controls that do something. */
+async function goLiveOnPhone() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  await page.addScriptTag({ type: "module", url: callState });
+  await page.waitForFunction(() => window.smokeCall);
+  const seat = { channelId: VOICE, muted: false, deafened: false };
+  await page.evaluate((roster) => window.smokeRoster(roster), {
+    [SERVER]: { [ME]: seat, [JONAS]: seat },
+  });
+  const inACall = { ...IN_A_CALL, connection: "connected" };
+  const watching = {
+    ...inACall,
+    sourceSubscriptions: { [JONAS]: { s: true } },
+  };
+  const always = [
+    "Stummschalten",
+    "Eingabeeinstellungen",
+    "Taubschalten",
+    "Ausgabeeinstellungen",
+    "Kamera",
+    "Verlassen",
+  ];
+  for (const [width, height, state, fits] of [
+    [320, 568, inACall, true],
+    // One button more, and the narrowest phone has no room left.
+    [320, 568, watching, false],
+    [360, 640, watching, true],
+    [390, 664, watching, true],
+    // On its side the controls share a row with the call's status and people.
+    [568, 320, watching, false],
+    [740, 360, watching, true],
+    // The channel list takes its place beside the bar from 801px on.
+    [844, 390, watching, false],
+    [1180, 820, watching, true],
+  ]) {
+    const where = `${width}x${height}${state === watching ? ", watching a Live" : ""}`;
+    await page.setViewportSize({ width, height });
+    await page.evaluate((next) => window.smokeCall(next), state);
+    await page.locator(".voice-session-dock .voice-control-leave").waitFor();
+    await frames(page);
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .querySelector(".voice-session-dock")
+          .getAnimations()
+          .map((animation) => animation.finished),
+      ),
+    );
+    const bar = await phoneBar(page);
+    assert.deepEqual(bar.cut, [], `${where}: controls cut off or covered`);
+    if (fits) assert.ok(bar.status, `${where}: "Verbunden" is cut off`);
+    assert.deepEqual(
+      [...bar.names].sort(),
+      [
+        ...always,
+        ...(state === watching ? ["Live-Ton"] : []),
+        ...(fits ? [GO_LIVE] : []),
+      ].sort(),
+      `${where}: the call bar's controls`,
+    );
+  }
+  await page.setViewportSize(UPRIGHT);
+  // Forced: Playwright waits for a control marked unavailable to be enabled.
+  await page.getByRole("button", { name: GO_LIVE }).tap({ force: true });
+  await page
+    .getByRole("dialog", { name: "Live gehen" })
+    .getByText("Live gehen geht nur am Computer")
+    .waitFor();
+  await done(device);
+}
+
 const DESK_STATES = {
   "in a call": IN_A_CALL,
   "with camera and Live on, muted": {
@@ -677,6 +783,11 @@ try {
   await blockedSound();
   console.log(
     'PASS: "Ton starten" is on screen on a phone on its side, in the call bar',
+  );
+  step = "go live on a phone";
+  await goLiveOnPhone();
+  console.log(
+    "PASS: a phone's call bar says that going live needs a computer, and keeps every other control on screen from 320px on",
   );
   step = "desk";
   await deskStrip();

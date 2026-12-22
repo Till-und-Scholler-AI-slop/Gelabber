@@ -54,6 +54,9 @@ export const voice = defineCatalog(
     "live.switchSource": "Quelle wechseln",
     "live.youAreLive": "Du bist live",
     "live.hint": "Sehen alle im Sprachkanal",
+    "live.computerOnly": "Live gehen, nur am Computer",
+    "live.needsComputer":
+      "Live gehen geht nur am Computer: in der Desktop-App oder in einem Browser dort.",
     "live.notAllowed": "In diesem Server darfst du nicht live gehen.",
     "live.rejoinNeeded":
       "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
@@ -469,6 +472,9 @@ export const voice = defineCatalog(
     "live.switchSource": "Switch source",
     "live.youAreLive": "You’re live",
     "live.hint": "Everyone in the voice channel sees it",
+    "live.computerOnly": "Go Live, only on a computer",
+    "live.needsComputer":
+      "Going live needs a computer: use the desktop app or a desktop browser.",
     "live.notAllowed": "You can’t go live on this server.",
     "live.rejoinNeeded": "Your permission to go live applies once you rejoin.",
     "live.rejoin": "Rejoin",

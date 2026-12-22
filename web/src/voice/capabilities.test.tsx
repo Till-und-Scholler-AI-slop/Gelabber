@@ -144,7 +144,7 @@ describe("capabilities", () => {
 });
 
 describe("capture controls", () => {
-  it("phone browser: no Live control at all", async () => {
+  it("no display capture and no phone: no Live control at all", async () => {
     await cases.phoneBrowser();
     const html = controls();
     expect(control(html, "Kamera")).toContain('aria-pressed="false"');
