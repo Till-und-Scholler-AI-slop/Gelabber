@@ -2770,6 +2770,7 @@ mod tests {
     #[test]
     fn the_keys_move_the_focused_tile() {
         use crate::app::testkit::{focused_label, wait_until_idle};
+        use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
         let _config = TempConfig::new("rail-order-keys");
         let (api, order) = ordered_servers(3);
         let mut h = launcher(&api, "/d");
@@ -2777,14 +2778,14 @@ mod tests {
         wait_until_idle(&mut h);
         h.get_by_role_and_label(Role::Link, "Server 00").focus();
         h.step();
-        let keys = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        let (up, down) = (0, 1);
         for (key, shown) in [
-            (egui::Key::ArrowDown, [1, 0, 2]),
-            (egui::Key::ArrowDown, [1, 2, 0]),
-            (egui::Key::ArrowDown, [1, 2, 0]),
-            (egui::Key::ArrowUp, [1, 0, 2]),
+            (down, [1, 0, 2]),
+            (down, [1, 2, 0]),
+            (down, [1, 2, 0]),
+            (up, [1, 0, 2]),
         ] {
-            h.key_press_modifiers(keys, key);
+            press(&mut h, Row::MoveServer, key);
             h.run_steps(3);
             assert_eq!(numbers(&h), shown);
             assert_eq!(focused_label(&h).as_deref(), Some("Server 00"));

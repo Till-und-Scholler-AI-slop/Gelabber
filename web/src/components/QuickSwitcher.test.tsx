@@ -156,6 +156,12 @@ describe("quick switcher", () => {
     expect(html).toContain(
       "<dt><kbd>Strg</kbd><kbd>Umschalt</kbd><kbd>M</kbd></dt><dd>Stummschaltung ein oder aus</dd>",
     );
+    // GEL-206: the message field, menus and the image viewer.
+    expect(html).toContain(
+      "<dt><kbd>Umschalt</kbd><kbd>Eingabe</kbd></dt><dd>Neue Zeile</dd>",
+    );
+    for (const title of ["In Menüs und Listen", "In der Bildansicht"])
+      expect(html).toContain(`class="shortcut-group-title">${title}</h3>`);
   });
 
   // A voice channel's chat has unread messages too (GEL-211); its row in

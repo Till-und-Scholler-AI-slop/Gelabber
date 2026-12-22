@@ -38,7 +38,8 @@ import {
   type SwitchTarget,
 } from "./quickSwitch.ts";
 import { useNicknames } from "../people/nicknames.ts";
-import { isMac, shortcutGroups } from "./shellShortcuts.ts";
+import { isMac } from "./shellShortcuts.ts";
+import { shortcutGroups } from "./shortcutSheet.ts";
 import { tileInitials, tileTint } from "./initials.ts";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { useMarkEverythingRead } from "./confirmedActions.ts";
@@ -262,13 +263,13 @@ export function ShortcutSheet({
   return (
     <Modal open={open} onClose={onClose} title={t("shortcuts.title")}>
       {shortcutGroups(mac, callSheetKeys(shortcuts, pushToTalkOn, mac)).map(
-        (group, index) => (
+        (group) => (
           <section
-            key={group.title}
+            key={group.id}
             className="shortcut-group"
-            aria-labelledby={`${ids}-${index}`}
+            aria-labelledby={`${ids}-${group.id}`}
           >
-            <h3 id={`${ids}-${index}`} className="shortcut-group-title">
+            <h3 id={`${ids}-${group.id}`} className="shortcut-group-title">
               {group.title}
             </h3>
             <dl className="shortcut-list">

@@ -1,6 +1,6 @@
 // Strg+Umschalt+S in the shortcut sheet, before "Diese Übersicht": the
 // desktop app's own key for "Instanz wechseln …", which the web client does
-// not bind (desktop/ui/src/screens/shell/overlays/switcher.rs). The
+// not bind (desktop/ui/src/screens/shell/overlays/shortcut_sheet.rs). The
 // reference of the parity scenes with `desktop` (web/scripts/parity/shots.mjs).
 (() => {
   if (window.top !== window) return;
@@ -11,9 +11,10 @@
   const keys = (row) => [...row.querySelectorAll("dt > kbd")].map((k) => k.textContent);
   const place = () => {
     const rows = [...document.querySelectorAll(".shortcut-list > div:not([data-switch-server])")];
-    // "Diese Übersicht" (Strg+/) and mute (Strg+Umschalt+M) name the
-    // modifiers in the page's language and keyboard.
-    const help = rows.find((row) => keys(row).at(-1) === "/");
+    // "Diese Übersicht" (Strg+/, in German Strg+Umschalt+7) and mute
+    // (Strg+Umschalt+M) name the modifiers in the page's language and
+    // keyboard.
+    const help = rows.find((row) => ["/", "7"].includes(keys(row).at(-1)));
     const mute = rows.find((row) => keys(row).length === 3 && keys(row)[2] === "M");
     if (!help || !mute) return;
     let row = help.parentElement.querySelector(":scope > [data-switch-server]");

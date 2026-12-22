@@ -2020,6 +2020,7 @@ pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: eg
 mod tests {
     use super::super::gif::tests::picked;
     use super::*;
+    use crate::screens::shell::overlays::shortcut_sheet::{Row, keys_of};
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     fn composer<'a>(
@@ -2726,10 +2727,12 @@ mod tests {
         with_note(&state);
         let mut harness = composer(&state, &members);
         harness.run_steps(3);
-        key(&mut harness, egui::Key::Escape);
+        let (held, on) = keys_of(Row::CancelWriting);
+        assert_eq!(held, egui::Modifiers::NONE);
+        key(&mut harness, on[0]);
         assert!(state.borrow().file_error.is_none());
         assert!(state.borrow().reply.is_some());
-        key(&mut harness, egui::Key::Escape);
+        key(&mut harness, on[0]);
         assert!(state.borrow().reply.is_none());
     }
 
@@ -3500,6 +3503,25 @@ mod tests {
         typed(&mut harness, "na ja");
         key(&mut harness, egui::Key::Enter);
         assert_eq!(*asked.borrow(), [r"send na ja ¯\\\_(ツ)\_/¯ with 0"]);
+    }
+
+    /// The field's keys, as the shortcut sheet names them (GEL-206).
+    #[test]
+    fn the_sheets_keys_break_the_line_and_send() {
+        let (state, asked) = (focused(), Default::default());
+        let mut harness = asking(&state, &asked);
+        let press = |harness: &mut egui_kittest::Harness<'_>, row| {
+            let (held, on) = keys_of(row);
+            harness.key_press_modifiers(held, on[0]);
+            harness.run_steps(2);
+        };
+        typed(&mut harness, "a");
+        press(&mut harness, Row::NewLine);
+        typed(&mut harness, "b");
+        assert_eq!(state.borrow().draft, "a\nb");
+        assert!(asked.borrow().is_empty());
+        press(&mut harness, Row::Send);
+        assert_eq!(*asked.borrow(), ["send a\nb with 0"]);
     }
 
     /// Enter runs the lit command; one that still needs a text is only

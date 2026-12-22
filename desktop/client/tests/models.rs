@@ -1536,9 +1536,13 @@ fn public_pages_parse_like_the_web() {
             "terms": {"de": "/de/nutzungsbedingungen", "en": "/en/terms"},
             "imprint": {"de": "/de/impressum", "en": "/en/imprint"},
             "privacy": {"de": "/de/datenschutz", "en": "/en/privacy"}
-        }
+        },
+        "help": {"de": "/de/hilfe", "en": "/en/help"}
     }));
     assert!(all.landing);
+    let help = all.help.as_ref().expect("the help pages");
+    assert_eq!(help.path(gelabber_i18n::Locale::De), Some("/de/hilfe"));
+    assert_eq!(help.path(gelabber_i18n::Locale::En), Some("/en/help"));
     let kinds: Vec<_> = all.legal.iter().map(|(k, _)| *k).collect();
     assert_eq!(
         kinds,
@@ -1565,6 +1569,7 @@ fn public_pages_parse_like_the_web() {
         }
     }));
     assert!(!partial.landing);
+    assert_eq!(partial.help, None);
     assert_eq!(partial.legal.len(), 1);
     let (kind, privacy) = &partial.legal[0];
     assert_eq!(*kind, LegalPageKind::Privacy);

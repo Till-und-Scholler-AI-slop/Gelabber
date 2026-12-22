@@ -69,6 +69,35 @@ export function feedbackUrl(
   return `/${locale}/${FEEDBACK_SLUGS[locale][state]}`;
 }
 
+/** The help pages (GEL-206): the list, then what it lists. */
+export type HelpPageId = "index" | "microphone" | "live" | "invites";
+
+export const HELP_PAGES: readonly HelpPageId[] = [
+  "index",
+  "microphone",
+  "live",
+  "invites",
+];
+
+const HELP_SLUGS: Record<Locale, Record<HelpPageId, string>> = {
+  de: {
+    index: "hilfe",
+    microphone: "hilfe/mikrofon",
+    live: "hilfe/live",
+    invites: "hilfe/einladungen",
+  },
+  en: {
+    index: "help",
+    microphone: "help/microphone",
+    live: "help/go-live",
+    invites: "help/invites",
+  },
+};
+
+export function helpUrl(locale: Locale, page: HelpPageId = "index"): string {
+  return `/${locale}/${HELP_SLUGS[locale][page]}`;
+}
+
 export function otherLocale(locale: Locale): Locale {
   return locale === "de" ? "en" : "de";
 }

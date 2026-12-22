@@ -154,11 +154,20 @@ crate::strings! {
     keys_page_down = "Bild ↓" | "Page Down";
     keys_delete = "Entf" | "Delete";
     keys_backspace = "Rücktaste" | "Backspace";
+    keys_menu = "Menütaste" | "Menu key";
+    keys_space = "Leertaste" | "Space";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
     shortcuts_inbox = "Posteingang öffnen" | "Open inbox";
     shortcuts_writing = "Beim Schreiben" | "While writing";
+    shortcuts_send = "Nachricht senden oder Bearbeitung speichern"
+        | "Send the message or save the edit";
+    shortcuts_new_line = "Neue Zeile" | "New line";
+    shortcuts_cancel_writing = "Antwort oder Bearbeitung abbrechen"
+        | "Cancel the reply or the edit";
+    shortcuts_edit_last = "Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten"
+        | "In the empty message field: edit your last message";
     shortcuts_bold = "Markierten Text fett setzen" | "Make the selected text bold";
     shortcuts_italic = "Markierten Text kursiv setzen, ohne Markierung: Posteingang"
         | "Make the selected text italic, without a selection: inbox";
@@ -181,6 +190,8 @@ crate::strings! {
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
     shortcuts_help = "Diese Übersicht" | "This overview";
+    /// The desktop app's own: Alt+←/→.
+    shortcuts_history = "Zurück oder vorwärts" | "Back or forward";
     /// The desktop app's own (GEL-259): the text size of Darstellung.
     shortcuts_text_larger = "Text größer" | "Larger text";
     shortcuts_text_smaller = "Text kleiner" | "Smaller text";
@@ -189,13 +200,14 @@ crate::strings! {
     shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
     shortcuts_message_page = "Einen Bildschirm nach oben oder unten" | "One screen up or down";
     shortcuts_message_reply = "Antworten" | "Reply";
+    shortcuts_message_reply_quiet = "Antworten ohne Benachrichtigung"
+        | "Reply without a notification";
     shortcuts_message_edit = "Eigene Nachricht bearbeiten" | "Edit your own message";
     shortcuts_message_react = "Reaktion auswählen" | "Pick a reaction";
     shortcuts_message_copy = "Text kopieren" | "Copy the text";
     shortcuts_message_delete = "Nachricht löschen" | "Delete the message";
     shortcuts_message_delete_now = "Nachricht ohne Nachfrage löschen"
         | "Delete the message without asking";
-    shortcuts_message_menu = "Menü der Nachricht öffnen" | "Open the message's menu";
     shortcuts_message_controls = "Zu Links, Reaktionen und Aktionen der Nachricht"
         | "To the message's links, reactions and actions";
     shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
@@ -204,6 +216,18 @@ crate::strings! {
         | "From the message to the message field";
     shortcuts_first_unread = "Zur ersten ungelesenen Nachricht" | "Jump to the first unread message";
     shortcuts_latest = "Zur neuesten Nachricht" | "Jump to the newest message";
+    shortcuts_lists = "In Menüs und Listen" | "In menus and lists";
+    shortcuts_entry_menu = "Menü des Eintrags oder der Nachricht öffnen"
+        | "Open the menu of the entry or message";
+    shortcuts_entry = "Vorheriger oder nächster Eintrag" | "Previous or next entry";
+    shortcuts_entry_ends = "Im Menü: erster oder letzter Eintrag" | "In a menu: first or last entry";
+    shortcuts_entry_side = "Im Menü: Untermenü schließen oder öffnen, in Listen: zwischen Eintrag und Aktionen wechseln"
+        | "In a menu: close or open the submenu, in lists: move between an entry and its actions";
+    shortcuts_viewer = "In der Bildansicht" | "In the image viewer";
+    shortcuts_picture = "Vorheriges oder nächstes Bild" | "Previous or next picture";
+    shortcuts_picture_zoom = "Vergrößern oder verkleinern" | "Zoom in or out";
+    shortcuts_picture_whole = "Ganzes Bild zeigen" | "Show the whole picture";
+    shortcuts_picture_close = "Bildansicht schließen" | "Close the image viewer";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
@@ -215,7 +239,6 @@ crate::strings! {
         | "Switch between voice activity and push to talk";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
-    shortcuts_fullscreen_mute_keys = "M / Leertaste" | "M / Space";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
     /// The desktop app's own shortcut, as "Instanz wechseln …".
@@ -346,6 +369,8 @@ crate::strings! {
     /// The user menu's item to the feedback dialog, while the instance
     /// takes feedback (#542).
     user_panel_feedback = "Feedback geben" | "Give feedback";
+    /// The help pages in the browser (GEL-206).
+    user_panel_help = "Hilfe" | "Help";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
     /// Ends the preview of a server as a role (GEL-110).
