@@ -10,6 +10,7 @@ use crate::theme::{Theme, corner, motion};
 pub struct Switch<'a> {
     on: &'a mut bool,
     disabled: bool,
+    decorative: bool,
 }
 
 impl<'a> Switch<'a> {
@@ -17,7 +18,14 @@ impl<'a> Switch<'a> {
         Self {
             on,
             disabled: false,
+            decorative: false,
         }
+    }
+
+    /// Only drawn: the row around it is the control.
+    pub fn decorative(mut self) -> Self {
+        self.decorative = true;
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -30,7 +38,7 @@ impl Widget for Switch<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui.ctx());
         let c = &theme.c;
-        let sense = if self.disabled {
+        let sense = if self.disabled || self.decorative {
             Sense::hover()
         } else {
             Sense::click()

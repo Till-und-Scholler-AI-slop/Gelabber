@@ -146,6 +146,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "nickname_reset" => servers::error_nickname_not_reset(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
+        "choose_role" => servers::error_member_roles_not_saved(),
         "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
         "voice_move" => gelabber_i18n::voice::error_not_moved(),
         "voice_mute" => gelabber_i18n::voice::error_mute_not_changed(),
@@ -549,6 +550,9 @@ pub struct State {
     pub gateway_refused: Option<String>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
+    /// Roles the user just picked (`true`) or handed back, by role, until
+    /// the server answers (GEL-163).
+    pub role_choices: HashMap<Uuid, bool>,
     /// How often each op failed: a view that waits for an answer compares
     /// counts, which an op failing between two frames still changes.
     pub failures: HashMap<String, u64>,

@@ -84,6 +84,10 @@ crate::strings! {
     /// settings > Rollen for whom that section shows (GEL-99).
     channel_access_make_roles = "Rollen legst du in den Servereinstellungen an."
         | "You create roles in the server settings.";
+    /// Beside a role in the checklist that members pick for themselves
+    /// (GEL-163): limiting the channel to it keeps nobody out.
+    channel_access_self_assignable = "Jedes Mitglied kann diese Rolle selbst wählen."
+        | "Every member can pick this role.";
     /// The single members a limited channel is opened to (GEL-99).
     channel_members_label = "Einzelne Mitglieder" | "Individual members";
     channel_members_hint = "Sehen den Kanal auch ohne eine der Rollen."
@@ -189,6 +193,14 @@ crate::strings! {
     error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
     /// A moderator's reset of someone's nickname in the server (GEL-91).
     error_nickname_not_reset = "Spitzname nicht zurückgesetzt." | "Nickname not reset.";
+    /// The roles members pick for themselves (GEL-163), from the server menu
+    /// and once after joining.
+    role_choice_title = "Rollen wählen" | "Choose roles";
+    role_choice_text = "Du kannst deine Auswahl jederzeit im Servermenü ändern."
+        | "You can change your choice in the server menu at any time.";
+    role_choice_none = "Dieser Server hat keine Rollen zum Auswählen."
+        | "This server has no roles to choose.";
+    role_choice_skip = "Überspringen" | "Skip";
     /// "Serverprofil bearbeiten" (GEL-91, GEL-94): what the user shows in
     /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";

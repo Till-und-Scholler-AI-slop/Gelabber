@@ -71,6 +71,9 @@ pub fn validate_name(raw: &str) -> Option<&'static str> {
 
 pub const ROLE_NAME_MAX: usize = 32;
 
+/// The longest description of a role (GEL-163).
+pub const ROLE_DESCRIPTION_MAX: usize = 100;
+
 /// How many custom roles a server may have (the API's `ROLES_MAX`).
 pub const ROLES_MAX: usize = 50;
 
@@ -210,6 +213,13 @@ pub fn field_message(field: &str, code: &str) -> String {
         // The code of a device waiting for approval (GEL-266).
         ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
         ("device_code", _) => return auth::field_error_device_code_invalid().into(),
+        // A role members pick, given permissions, and the reverse (GEL-163).
+        ("permissions", "self_assignable") => {
+            return server_settings::roles_self_assignable_lock().into();
+        }
+        ("self_assignable", "permissions") => {
+            return server_settings::roles_self_assignable_refused().into();
+        }
         // The nickname in a server (GEL-91).
         ("nickname", "too_long") => return servers::server_profile_too_long().into(),
         ("nickname", "reserved") => return servers::server_profile_reserved().into(),

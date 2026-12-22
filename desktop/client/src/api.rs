@@ -2025,6 +2025,27 @@ impl Http {
         .await
     }
 
+    /// Gives the signed-in member a role members pick for themselves, or
+    /// takes it back (GEL-163). The answer is every role they hold now.
+    pub async fn choose_role(&self, server: Uuid, role: Uuid, chosen: bool) -> Result<MemberRoles> {
+        let method = if chosen { Method::PUT } else { Method::DELETE };
+        self.send(
+            method,
+            &format!("/servers/{server}/members/me/roles/{role}"),
+            &json!({}),
+        )
+        .await
+    }
+
+    /// Closes the "Choose roles" step of the join for good (GEL-163).
+    pub async fn close_role_choice(&self, server: Uuid) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/members/me/role-choice"),
+        )
+        .await
+    }
+
     /// `POST /api/roles/{id}/members`: gives the role to `add` and takes it
     /// from `remove` (at most 50 together), in one write. The answer is
     /// every holder after it.

@@ -1151,6 +1151,75 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     );
 }
 
+/// GEL-163: a role picked and handed back again before the first answer.
+/// The two go one after the other, the role shows as last chosen all the
+/// while, and that choice stands.
+#[test]
+fn the_last_choice_of_a_role_stands() {
+    let (url, seen) = routes(|line| {
+        let held = if line.starts_with("PUT /api/servers/") {
+            vec![Uuid::from_u128(2)]
+        } else {
+            vec![]
+        };
+        if line.contains("/members/me/roles/") {
+            (
+                "200 OK",
+                serde_json::json!({"user_id": Uuid::from_u128(5), "role_ids": held}).to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let (server, role) = (Uuid::from_u128(7), Uuid::from_u128(2));
+    client.choose_role(server, role, true);
+    client.choose_role(server, role, false);
+    assert_eq!(
+        client.with_state(|s| s.role_choices.get(&role).copied()),
+        Some(false)
+    );
+    let key = format!("choose_role:{role}");
+    wait("the last answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    assert!(client.with_state(|s| s.role_choices.is_empty()));
+    let path = format!("/api/servers/{server}/members/me/roles/{role} HTTP/1.1");
+    let sent: Vec<String> = seen
+        .lock()
+        .iter()
+        .filter(|line| line.contains("/members/me/"))
+        .cloned()
+        .collect();
+    assert_eq!(sent, [format!("PUT {path}"), format!("DELETE {path}")]);
+}
+
+/// A refused choice goes back to what the server says.
+#[test]
+fn a_refused_choice_of_a_role_goes_back() {
+    let (url, seen) = routes(|line| {
+        if line.contains("/members/me/roles/") {
+            ("403 Forbidden", r#"{"error":"forbidden"}"#.to_owned())
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let (server, role) = (Uuid::from_u128(7), Uuid::from_u128(2));
+    client.choose_role(server, role, true);
+    let key = format!("choose_role:{role}");
+    wait("the refusal", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Failed(_))))
+    });
+    assert!(client.with_state(|s| s.role_choices.is_empty()));
+    let detail = format!("GET /api/servers/{server} ");
+    wait("the server read again", || {
+        seen.lock().iter().any(|line| line.starts_with(&detail))
+    });
+}
+
 /// Request lines with the Cookie header the stand-in got for each.
 type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
