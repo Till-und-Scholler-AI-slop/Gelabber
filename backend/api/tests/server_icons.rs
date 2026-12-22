@@ -115,6 +115,50 @@ async fn upload_serves_replaces_and_removes(pool: PgPool) {
     assert!(state.store.head(&key_of(&second_url)).await.is_err());
 }
 
+/// GEL-123: without a session the picture comes through an invite, by an
+/// address that names neither server nor file, until the link ends.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_invite_shows_the_picture_without_a_session_while_it_works(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut ada).await;
+    let (status, icon) = put_icon(&mut ada, &server, PNG).await;
+    assert_eq!(status, StatusCode::OK, "{icon}");
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = res.body["code"].as_str().unwrap().to_owned();
+
+    let mut visitor = Client::from_state(state);
+    let res = visitor
+        .send(Method::GET, &format!("/api/invites/{code}/public"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let picture = res.body["server"]["icon_url"].as_str().unwrap().to_owned();
+    assert!(!picture.contains(&server), "{picture}");
+    let (status, headers, bytes) = visitor.send_raw(Method::GET, &picture, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, PNG);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["cache-control"], "no-store");
+    let (status, _, _) = visitor
+        .send_raw(Method::GET, icon["icon_url"].as_str().unwrap(), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let res = ada
+        .send(Method::DELETE, &format!("/api/invites/{code}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let (status, _, _) = visitor.send_raw(Method::GET, &picture, None).await;
+    assert_eq!(status, StatusCode::GONE);
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn needs_manage_server_and_a_small_raster_image(pool: PgPool) {
     let state = common::state(pool);
