@@ -14,6 +14,11 @@ export const chat = defineCatalog(
     "pane.searchLabelServer": "Auf diesem Server suchen",
     "pane.searchLabelDms": "In allen Direktnachrichten suchen",
     "pane.readNotSaved": "Lesestatus nicht gespeichert.",
+    // A conversation from this device, before the server answered (GEL-339).
+    "pane.savedCopy":
+      "Gespeicherte Nachrichten. Schreiben kannst du, sobald sie aktualisiert sind.",
+    "pane.savedCopyOffline":
+      "Offline – gespeicherte Nachrichten. Schreiben kannst du, sobald du wieder verbunden bist.",
     "pane.unreadSince": "seit {when}",
     "pane.jump": "Springen",
     "pane.markRead": "Als gelesen markieren",
@@ -749,6 +754,9 @@ export const chat = defineCatalog(
     "pane.searchLabelServer": "Search this server",
     "pane.searchLabelDms": "Search all direct messages",
     "pane.readNotSaved": "Read status not saved.",
+    "pane.savedCopy": "Saved messages. You can write once they are up to date.",
+    "pane.savedCopyOffline":
+      "Offline – showing saved messages. You can write once you are connected again.",
     "pane.unreadSince": "since {when}",
     "pane.jump": "Jump",
     "pane.markRead": "Mark as read",

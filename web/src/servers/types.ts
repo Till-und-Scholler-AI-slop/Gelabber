@@ -299,6 +299,9 @@ export type ServerDetail = Server & {
   /** The rules (GEL-160); null for none. Absent from a v0.29 server, which
    * knows no rules: nothing offers them (remove in v0.31). */
   rules?: Rules | null;
+  /** Client-only: this is what the device kept (saved/sync.ts), with only a
+   * few of `members`; the server has not answered yet. */
+  saved?: true;
 };
 
 export type Rules = {

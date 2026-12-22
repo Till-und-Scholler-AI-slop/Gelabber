@@ -54,6 +54,7 @@ import { MEMBERS_BREAKPOINT, memberListShown } from "./sidebarLayout.ts";
 import { useSidePanel } from "./sidePanel.ts";
 import { matchesMediaQuery } from "./useMediaQuery.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
+import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
@@ -148,14 +149,20 @@ export function MemberPanel({
       <button
         type="button"
         className="member-drawer-trigger"
-        aria-label={t("panel.countLabel", { count: members.length })}
+        aria-label={
+          server.saved
+            ? t("panel.title")
+            : t("panel.countLabel", { count: members.length })
+        }
         aria-expanded={drawerOpen}
         aria-controls={drawerId}
         onClick={() => setDrawerOpen(true)}
       >
         <UsersIcon size={18} />
         <span className="member-drawer-trigger-label">{t("panel.title")}</span>
-        <span className="member-drawer-trigger-count">{members.length}</span>
+        {server.saved ? null : (
+          <span className="member-drawer-trigger-count">{members.length}</span>
+        )}
       </button>
       <SidebarEdge
         side="members"
@@ -174,7 +181,7 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            <p>{members.length}</p>
+            {server.saved ? null : <p>{members.length}</p>}
           </header>
           {limited ? (
             <p className="member-panel-access">
@@ -183,20 +190,24 @@ export function MemberPanel({
               })}
             </p>
           ) : null}
-          <MemberList
-            groups={groups}
-            server={server}
-            me={me}
-            meUser={meUser}
-            roster={roster}
-            live={live[serverId] ?? EMPTY_LIVE}
-            session={session}
-            names={names}
-            onOpenProfile={(memberId) => {
-              setDrawerOpen(false);
-              setProfile({ serverId, memberId });
-            }}
-          />
+          {server.saved ? (
+            <SkeletonRows count={6} avatars />
+          ) : (
+            <MemberList
+              groups={groups}
+              server={server}
+              me={me}
+              meUser={meUser}
+              roster={roster}
+              live={live[serverId] ?? EMPTY_LIVE}
+              session={session}
+              names={names}
+              onOpenProfile={(memberId) => {
+                setDrawerOpen(false);
+                setProfile({ serverId, memberId });
+              }}
+            />
+          )}
         </aside>
       </WorkspaceDrawer>
       <MemberProfileDialog

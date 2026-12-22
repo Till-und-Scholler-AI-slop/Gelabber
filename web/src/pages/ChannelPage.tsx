@@ -104,6 +104,8 @@ export function ChannelPage() {
     );
   if (!server) return <MainSkeleton kind="chat" />;
   if (!channel) {
+    // It may be newer than what this device kept of the server.
+    if (server.saved) return <MainSkeleton kind="chat" />;
     // Opened from a link to one of its messages: a channel this member does
     // not see, said so instead of moving on.
     if (peekMessageJump(channelId) !== null) return <NoAccess />;

@@ -290,11 +290,59 @@ function recordChange(
   change = retainChange(client, userId, generation, channelId, change, !!query);
   if (!query) return change;
   const read = readJournals(client).get(query.queryHash);
-  if (!read) return change;
-  const previous = read.changes.get(change.id);
-  const merged = combineMessageChange(previous, change);
-  read.changes.set(change.id, merged);
-  return merged;
+  if (read) {
+    change = combineMessageChange(read.changes.get(change.id), change);
+    read.changes.set(change.id, change);
+  }
+  // Between a saved copy and a new message there may be ones it lacks.
+  return isSavedCopy(query.state) ? { ...change, created: false } : change;
+}
+
+/** Whether a history shows what this device kept (saved/sync.ts): the
+ * server has not answered yet, so rows may be missing, changed or deleted. */
+export function isSavedCopy(history: {
+  data: unknown;
+  dataUpdatedAt: number;
+}): boolean {
+  return history.data !== undefined && history.dataUpdatedAt === 0;
+}
+
+/** Shows what this device kept of a history that has nothing yet. A read
+ * that runs goes on, and its answer replaces the saved copy. */
+export function showSavedCopy(
+  client: QueryClient,
+  { userId, generation }: ScopeStamp,
+  channelId: string,
+  page: MessagePage,
+): void {
+  const queryKey = messageKeys.channel(userId, generation, channelId);
+  if (client.getQueryData(queryKey)) return;
+  writeByHand(client, queryKey, () => {
+    client.setQueryData<Cache>(
+      queryKey,
+      { pages: [stampOlder(page)], pageParams: [undefined] },
+      { updatedAt: 0 },
+    );
+  });
+}
+
+/** `write` changes the history itself, not as the answer of its read: the
+ * row floors and the read's journal stay out of it. */
+function writeByHand(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  write: () => void,
+): void {
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  const read = query && readJournals(client).get(query.queryHash);
+  if (read) read.manual = true;
+  manualPatches.add(client);
+  try {
+    write();
+  } finally {
+    manualPatches.delete(client);
+    if (read) read.manual = false;
+  }
 }
 
 function patchPages(
@@ -307,11 +355,8 @@ function patchPages(
   const key = messageKeys.channel(userId, generation, channelId);
   const query = client.getQueryCache().find({ queryKey: key, exact: true });
   const previous = query?.state;
-  const read = query && readJournals(client).get(query.queryHash);
   const observed = (query?.getObserversCount() ?? 0) > 0;
-  if (read) read.manual = true;
-  manualPatches.add(client);
-  try {
+  writeByHand(client, key, () => {
     client.setQueryData<Cache>(
       key,
       (current) => {
@@ -324,10 +369,7 @@ function patchPages(
       },
       { updatedAt: previous?.dataUpdatedAt },
     );
-  } finally {
-    manualPatches.delete(client);
-    if (read) read.manual = false;
-  }
+  });
   if (previous?.isInvalidated) {
     void client.invalidateQueries({
       queryKey: key,

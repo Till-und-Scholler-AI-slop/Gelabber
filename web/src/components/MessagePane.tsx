@@ -11,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
@@ -51,7 +52,11 @@ import {
   useReadState,
 } from "../messages/readState.ts";
 import { useUnreadHeld } from "../messages/unreadHold.ts";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   scopeGeneration,
   stampHolds,
@@ -83,6 +88,7 @@ import {
   usePendingMessages,
 } from "../messages/pending.ts";
 import {
+  isSavedCopy,
   useDeleteMessage,
   useEditMessage,
   useMessages,
@@ -172,6 +178,9 @@ const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
 const NO_CHANNELS: readonly ChannelOption[] = [];
 const NO_PLACES: readonly Place[] = [];
+const subscribeOnline = (changed: () => void) =>
+  onlineManager.subscribe(changed);
+const isOnline = () => onlineManager.isOnline();
 /** Where "Neu" stands, to compare two marks. */
 const markKey = (mark: ReadMark | null) =>
   mark === null ? null : "id" in mark ? mark.id : mark.since;
@@ -184,14 +193,14 @@ export function MessagePane({
   channelName,
   about,
   path,
-  canSend,
+  canSend: maySend,
   readOnlyNote,
   preview,
-  canReact,
-  canSendFiles = false,
+  canReact: mayReact,
+  canSendFiles: maySendFiles = false,
   textOnly,
-  canModerate = false,
-  canPin = false,
+  canModerate: mayModerate = false,
+  canPin: mayPin = false,
   canMentionEveryone = false,
   mention = "#",
   voice = false,
@@ -279,6 +288,16 @@ export function MessagePane({
   const tc = useT(common);
   const user = useSession((s) => s.user);
   const query = useMessages(channelId, true);
+  // What this device kept of the conversation (GEL-339): to read, and not
+  // to answer or change until the server has said what is there now.
+  const saved = isSavedCopy(query);
+  const online = useSyncExternalStore(subscribeOnline, isOnline);
+  const canSend = maySend && !saved;
+  const canReact = mayReact && !saved;
+  const canSendFiles = maySendFiles && !saved;
+  const canModerate = mayModerate && !saved;
+  const canPin = mayPin && !saved;
+  const readOnly = preview !== undefined || saved;
   const searchScope = `${user?.id ?? "anonymous"}:${channelId}`;
   // Open edits stay while their rows scroll out of view, not past the
   // conversation or the account.
@@ -746,11 +765,13 @@ export function MessagePane({
     onEdited: goTo,
     onReacted: toLatest,
   });
+  // A saved copy ends where it was stored: nothing newer to go to.
+  const awayFromLatest = !atLatest && !saved && items.length > 0;
   const overlay = searching || showingContext || Boolean(showing);
   const pills =
     !searching &&
     !showing &&
-    (places.length > 0 || showingContext || (!atLatest && items.length > 0));
+    (places.length > 0 || showingContext || awayFromLatest);
   // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
   // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
   // newest, as its pill does (GEL-213).
@@ -828,7 +849,7 @@ export function MessagePane({
     channelId,
     latest?.id,
     atLatest && !searching && !showing,
-    !query.isFetching && (!query.error || query.isFetchNextPageError),
+    !saved && !query.isFetching && (!query.error || query.isFetchNextPageError),
   );
 
   useEffect(() => displayPending(channelId), [channelId]);
@@ -844,7 +865,7 @@ export function MessagePane({
   // Not while the history is read: an older page would cancel a read again
   // of the loaded pages (a gap, a reconnect), whose newest rows then stay
   // stale. The list asks once that read ended (GEL-507).
-  const reading = query.isFetching;
+  const reading = query.isFetching || saved;
   const onLoadOlder = useCallback(() => {
     if (hasNextPage && !reading && !query.isFetchNextPageError)
       void fetchNextPage();
@@ -1028,7 +1049,7 @@ export function MessagePane({
                               </HistoryStart>
                             }
                             canModerate={canModerate}
-                            readOnly={preview !== undefined}
+                            readOnly={readOnly}
                             canSend={canSend}
                             canReact={canReact}
                             hasOlder={Boolean(hasNextPage)}
@@ -1036,6 +1057,7 @@ export function MessagePane({
                             reading={reading}
                             onLoadOlder={onLoadOlder}
                             ready={!query.isPending}
+                            saved={saved}
                             loadError={
                               query.error
                                 ? query.isFetchNextPageError
@@ -1076,7 +1098,7 @@ export function MessagePane({
                                   canSend={canSend}
                                   canReact={canReact}
                                   canModerate={canModerate}
-                                  readOnly={preview !== undefined}
+                                  readOnly={readOnly}
                                   edit={contextEdit.mutateAsync}
                                   remove={contextRemove.mutate}
                                 />
@@ -1124,7 +1146,7 @@ export function MessagePane({
                                   canSend={canSend}
                                   canReact={canReact}
                                   canModerate={canModerate}
-                                  readOnly={preview !== undefined}
+                                  readOnly={readOnly}
                                   edit={contextEdit.mutateAsync}
                                   remove={contextRemove.mutate}
                                 />
@@ -1144,8 +1166,7 @@ export function MessagePane({
                                 {t("pane.toPrevious")}
                               </button>
                             ) : null}
-                            {showingContext ||
-                            (!atLatest && items.length > 0) ? (
+                            {showingContext || awayFromLatest ? (
                               <button
                                 type="button"
                                 onClick={toLatest}
@@ -1185,8 +1206,12 @@ export function MessagePane({
               channelId={channelId}
               channelName={channelName}
               canSend={canSend}
-              readOnlyNote={readOnlyNote}
-              preview={preview?.writes ?? false}
+              readOnlyNote={
+                saved
+                  ? t(online ? "pane.savedCopy" : "pane.savedCopyOffline")
+                  : readOnlyNote
+              }
+              preview={!saved && (preview?.writes ?? false)}
               canSendFiles={canSendFiles}
               textOnly={textOnly}
               mention={voice ? "" : mention}
@@ -1223,6 +1248,7 @@ export function MessageList({
   reading,
   onLoadOlder,
   ready,
+  saved = false,
   loadError,
   onRetry,
   onAtLatest,
@@ -1255,6 +1281,8 @@ export function MessageList({
   reading: boolean;
   onLoadOlder: () => void;
   ready: boolean;
+  /** The rows are what this device kept, not read from the server yet. */
+  saved?: boolean;
   loadError: "history" | "paging" | null;
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
@@ -1320,6 +1348,7 @@ export function MessageList({
     reading,
     onLoadOlder,
     ready,
+    saved,
     loadError,
     onAtLatest,
     latestRequest,
