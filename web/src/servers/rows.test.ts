@@ -6,7 +6,9 @@ import {
   buildRows,
   channelOrder,
   foldRows,
+  personalRows,
   pickChannel,
+  pinnedEnd,
   sidebarRows,
 } from "./rows.ts";
 import type { Category, Channel, ServerDetail } from "./types.ts";
@@ -271,5 +273,86 @@ describe("sidebar order", () => {
     ]);
     // The order behind shortcuts and lists keeps every channel.
     expect(channelOrder(named)).toHaveLength(4);
+  });
+});
+
+describe("a member's own list (GEL-182)", () => {
+  const lines = (of: ServerDetail, pinned: string[], hidden: string[] = []) =>
+    personalRows(of, pinned, new Set(hidden)).map((row) =>
+      row.kind === "channel"
+        ? row.channel.name
+        : row.kind === "category"
+          ? `[${row.category.name}]`
+          : row.kind === "section"
+            ? `(${row.label})`
+            : row.kind,
+    );
+
+  it("shows pinned channels at the top, in their order, and only there", () => {
+    expect(lines(server, ["dev", "gone", "lounge"])).toEqual([
+      "(Angeheftet)",
+      "dev",
+      "Lounge",
+      "divider",
+      "loose",
+      "[Textkanäle]",
+      "allgemein",
+      "[Leer]",
+      "empty",
+      // Not "Leer": its channel is pinned.
+      "[Voice]",
+    ]);
+    expect(lines(server, ["gone"])).toEqual(lines(server, []));
+  });
+
+  it("needs no line above a heading", () => {
+    expect(lines(server, ["loose"]).slice(0, 3)).toEqual([
+      "(Angeheftet)",
+      "loose",
+      "[Textkanäle]",
+    ]);
+  });
+
+  it("leaves hidden channels out and keeps their category", () => {
+    expect(lines(server, ["dev"], ["dev", "lounge"])).toEqual([
+      "loose",
+      "[Textkanäle]",
+      "allgemein",
+      "[Leer]",
+      "empty",
+      "[Voice]",
+    ]);
+  });
+
+  it("drops the voice heading with its last channel", () => {
+    const loose = {
+      ...server,
+      categories: [],
+      channels: [
+        channel("t", null, "t", "text"),
+        channel("v", null, "v", "voice"),
+      ],
+    };
+    expect(lines(loose, [])).toEqual(["t", "(Sprachkanäle)", "v"]);
+    expect(lines(loose, [], ["v"])).toEqual(["t"]);
+    expect(lines(loose, ["v"])).toEqual(["(Angeheftet)", "v", "divider", "t"]);
+  });
+
+  it("folds a category without its pinned channels", () => {
+    const rows = personalRows(server, ["dev"], new Set());
+    const folded = foldRows(rows, ["cat-text"], new Set());
+    expect(
+      folded.flatMap((row) =>
+        row.kind === "channel" ? [row.channel.name] : [],
+      ),
+    ).toEqual(["dev", "loose", "Lounge"]);
+  });
+
+  it("knows where the pinned part ends", () => {
+    const end = (pinned: string[]) =>
+      pinnedEnd(personalRows(server, pinned, new Set()));
+    expect(end([])).toBe(0);
+    expect(end(["dev"])).toBe(3);
+    expect(end(["dev", "loose"])).toBe(3);
   });
 });

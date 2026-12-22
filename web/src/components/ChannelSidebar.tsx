@@ -86,6 +86,11 @@ import {
   toggleCategory,
   useCollapsedCategories,
 } from "../servers/collapsedCategories.ts";
+import {
+  changeListOptions,
+  useListOptions,
+  type ListOptions,
+} from "../servers/listOptions.ts";
 import { endShowInList, useNewInList } from "../servers/newChannel.ts";
 import { usePreview } from "../servers/preview.ts";
 import {
@@ -162,6 +167,7 @@ import { useShownChannel } from "./useShownChannel.ts";
 import { VoiceCrowdRow } from "./VoiceCrowdRow.tsx";
 import {
   silenced,
+  usePersonalRows,
   useSidebarRows,
   type ParticipantRow,
   type SidebarRow,
@@ -179,18 +185,19 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
     return touch ? 40 : 28;
   if (row?.kind === "empty") return 28;
   if (row?.kind === "status") return 22;
+  if (row?.kind === "divider") return 13;
   return touch ? 46 : 36;
 }
 
 /**
  * The entries of the server menu: invite for those who may, notifications,
- * the user's own name in the server (GEL-91, not from a preview), the roles
- * members choose themselves (GEL-163) and the rules (GEL-160), where there
- * are any, creating channels and categories for those who may, the settings (or the
- * member list) with the open flags for their moderators, the join requests
- * that wait (GEL-146) and pausing joins for moderators (GEL-157), and for
- * everyone but the owner reporting the server
- * and, last and red, leaving.
+ * how the user wants the channel list (GEL-182), the user's own name in the
+ * server (GEL-91, not from a preview), the roles members choose themselves
+ * (GEL-163) and the rules (GEL-160), where there are any, creating channels
+ * and categories for those who may, the settings (or the member list) with
+ * the open flags for their moderators, the join requests that wait (GEL-146)
+ * and pausing joins for moderators (GEL-157), and for everyone but the owner
+ * reporting the server and, last and red, leaving.
  */
 export function ServerMenuItems({
   server,
@@ -244,6 +251,16 @@ export function ServerMenuItems({
         {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
         {t("rowMenu.notificationSettings")}
       </button>
+      <ListOption
+        serverId={server.id}
+        option="hideMuted"
+        label={t("serverMenu.hideMuted")}
+      />
+      <ListOption
+        serverId={server.id}
+        option="avatarsOnly"
+        label={t("serverMenu.avatarsOnly")}
+      />
       {preview ? null : (
         <button
           type="button"
@@ -346,6 +363,39 @@ export function ServerMenuItems({
         </>
       ) : null}
     </>
+  );
+}
+
+/** A check entry of the server menu: one of the user's own options for the
+ * server's channel list. */
+function ListOption({
+  serverId,
+  option,
+  label,
+}: {
+  serverId: string;
+  option: Exclude<keyof ListOptions, "pinned">;
+  label: string;
+}) {
+  const userId = useUserId();
+  const checked = useListOptions(userId, serverId)[option];
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      className="shell-menu-item"
+      onClick={() =>
+        changeListOptions(userId, serverId, () => ({ [option]: !checked }))
+      }
+    >
+      {checked ? (
+        <CheckIcon size={16} />
+      ) : (
+        <span className="shell-menu-icon-space" aria-hidden="true" />
+      )}
+      {label}
+    </button>
   );
 }
 
@@ -668,10 +718,12 @@ export function ChannelList({
   const reducedMotion = useReducedMotion();
   const touch = useMediaQuery(TOUCH_ROWS);
   const rowsRef = useRef<HTMLDivElement>(null);
+  const { unseen } = usePersonalRows(server, activeChannelId);
   const order = useChannelMoves({
     server,
     userId: self,
     rows,
+    unseen,
     measured: () =>
       rows.flatMap((row, index) => {
         const at = virtualizer.measurementsCache[index];
@@ -754,6 +806,8 @@ export function ChannelList({
   if (rows.length === 0) {
     if (!seesChannels(server))
       return <p className="sidebar-empty">{t("channels.noneVisible")}</p>;
+    if (server.channels.length > 0)
+      return <p className="sidebar-empty">{t("channels.allHidden")}</p>;
     if (!manageChannels)
       return <p className="sidebar-empty">{t("channels.emptyMember")}</p>;
     return (
@@ -901,6 +955,8 @@ export function ChannelList({
               >
                 {row.kind === "section" ? (
                   <h3 className="sidebar-section-heading">{row.label}</h3>
+                ) : row.kind === "divider" ? (
+                  <hr className="sidebar-divider" />
                 ) : row.kind === "category" ? (
                   <CategoryRow
                     category={row.category}
@@ -1016,10 +1072,12 @@ export function ChannelList({
             key={menu.kind === "channel" ? menu.channel.id : menu.category.id}
             menu={menu}
             manage={manageChannels}
-            moves={order.moves({
-              kind: menu.kind,
-              id: menu.kind === "channel" ? menu.channel.id : menu.category.id,
-            })}
+            moves={order.moves(
+              menu.kind,
+              menu.kind === "channel" ? menu.channel.id : menu.category.id,
+            )}
+            pinned={menu.kind === "channel" && order.isPinned(menu.channel.id)}
+            onPin={(channel) => order.pin(channel.id)}
             anchor={menuAnchor}
             onClose={() => setMenu(null)}
             onAdd={(category) => onCreateChannel(category.id)}
@@ -1110,7 +1168,8 @@ function EdgeBar({
  * A row's menu: from its "…" button, a right click, a long press or
  * Umschalt+F10. A voice channel's "Beitreten" and "Kanal öffnen" first, the
  * channel's notifications (a voice channel's are those of its chat), "Link
- * kopieren", then what managers may do: editing, moving up and down
+ * kopieren", "Kanal anheften", or "Lösen" with the moves among the pinned
+ * channels (GEL-182), then what managers may do: editing, moving up and down
  * (GEL-174) and last deleting. The status of a
  * voice channel's call (GEL-162) comes after opening it.
  */
@@ -1118,6 +1177,8 @@ function SidebarRowMenu({
   menu,
   manage,
   moves,
+  pinned,
+  onPin,
   anchor,
   onClose,
   onAdd,
@@ -1135,8 +1196,12 @@ function SidebarRowMenu({
 }: {
   menu: RowMenu;
   manage: boolean;
-  /** `null` where the server keeps no order. */
+  /** Among the pinned channels for one of them, else in the order for
+   * everyone; `null` where the user cannot move the row. */
   moves: Moves | null;
+  /** The menu's channel is pinned. */
+  pinned: boolean;
+  onPin: (channel: Channel) => void;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
   onAdd: (category: Category) => void;
@@ -1223,7 +1288,7 @@ function SidebarRowMenu({
           icon: "copy",
           onSelect: () => onDuplicateChannel(channel),
         },
-        ...(moves ? moveEntries(moves) : []),
+        ...(moves && !pinned ? moveEntries(moves) : []),
         { kind: "separator" },
         {
           kind: "item",
@@ -1282,6 +1347,15 @@ function SidebarRowMenu({
         }),
       ),
   };
+  const pinning: MenuEntry[] = [
+    {
+      kind: "item",
+      label: t(pinned ? "rowMenu.unpinChannel" : "rowMenu.pinChannel"),
+      icon: "pin",
+      onSelect: () => onPin(channel),
+    },
+    ...(moves && pinned ? moveEntries(moves) : []),
+  ];
   return (
     <NotificationRowMenu
       target={{
@@ -1295,7 +1369,7 @@ function SidebarRowMenu({
       anchor={anchor}
       onClose={onClose}
       lead={[...joining, ...opening, ...statusEntries]}
-      extra={[sharing, ...managing]}
+      extra={[sharing, ...pinning, ...managing]}
       onSettings={() => onNotifications(channel)}
     />
   );
