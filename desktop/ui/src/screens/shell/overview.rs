@@ -14,8 +14,8 @@ use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec
 use gelabber_call::VideoKey;
 use gelabber_client::store::collation_key;
 use gelabber_client::{
-    Attachment, Author, ChannelKind, Client, HistoryQuery, Message, Permission, ServerDetail,
-    SharedFile,
+    Attachment, Author, ChannelKind, Client, HistoryQuery, JoinMode, Message, Permission,
+    ServerDetail, SharedFile,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
@@ -262,6 +262,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
             let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
+            if let Some(mode) = detail.directory_join_mode {
+                y = listed(ui, &theme, mode, (left, y + 10.0, left_w));
+            }
             if all_read
                 && steps.leave_the_hint()
                 && detail.members.len() == 1
@@ -494,6 +497,18 @@ fn greet(
     crate::widgets::announce(&mark, egui::Role::Label, label);
     bottom = bottom.max(tag.bottom());
     bottom
+}
+
+/// "In Entdecken gelistet · Beitritt offen" (`.overview-listed`, GEL-168).
+/// Returns the bottom.
+fn listed(ui: &mut Ui, theme: &Theme, mode: JoinMode, (left, top, width): (f32, f32, f32)) -> f32 {
+    let words = crate::screens::discover::listed_notice(mode);
+    let block = Block::wrapped(ui, words, text::META, theme.c.muted, width);
+    let at = Rect::from_min_size(pos2(left, top), block.size());
+    block.paint(ui.painter(), at.min);
+    let line = ui.interact(at, Id::unique("overview-listed"), egui::Sense::hover());
+    crate::widgets::announce(&line, egui::Role::Label, words);
+    at.bottom()
 }
 
 /// "Hinweise" (GEL-136): one row per handled report, newest first, each

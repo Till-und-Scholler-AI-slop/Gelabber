@@ -7,7 +7,7 @@ use gelabber_client::{
     ApiError, DirectoryLanguage, JoinMode, Listing, ListingSettings, ListingSettingsBody, Server,
     ServerDetail,
 };
-use gelabber_i18n::{common, server_settings as texts};
+use gelabber_i18n::{common, discovery, server_settings as texts};
 use uuid::Uuid;
 
 use super::join_requests::JoinRequests;
@@ -31,10 +31,11 @@ const TAG_CHARS: std::ops::RangeInclusive<usize> = 2..=4;
 /// `.settings-form`: max-width 560.
 const FORM_WIDTH: f32 = 560.0;
 /// The form's fields in focus order, for a refused save.
-const FIELDS: [&str; 7] = [
+const FIELDS: [&str; 8] = [
     "listed",
     "description",
     "language",
+    "topic",
     "join_mode",
     "request_prompt",
     "tag",
@@ -48,6 +49,8 @@ pub(super) struct Form {
     pub description: String,
     /// Empty until a language is picked.
     pub language: String,
+    /// Empty until a topic is picked (GEL-168).
+    pub topic: String,
     pub join_mode: JoinMode,
     /// The server tag (GEL-98), empty for none.
     pub tag: String,
@@ -67,6 +70,7 @@ impl Form {
             listed: settings.listed,
             description: description.unwrap_or(&settings.description).clone(),
             language: settings.language.clone().unwrap_or_default(),
+            topic: settings.topic.clone().flatten().unwrap_or_default(),
             join_mode: settings.join_mode,
             tag: settings.tag.clone().flatten().unwrap_or_default(),
             tag_emoji: settings.tag_emoji.clone().unwrap_or_default(),
@@ -82,6 +86,7 @@ impl Form {
         self.listed != saved.listed
             || self.description.trim() != saved.description
             || self.language != saved.language
+            || self.topic != saved.topic
             || self.join_mode != saved.join_mode
             || (self.listed && (self.tag.trim() != saved.tag || self.tag_emoji != saved.tag_emoji))
             || (self.join_mode == JoinMode::Request
@@ -309,8 +314,10 @@ fn listing(
         &mut form.listed,
     ) {
         edited = true;
-        d.errors.clear_field("listed");
-        d.errors.clear_field("description");
+        // Only a listed server needs the last two.
+        for field in ["listed", "description", "topic"] {
+            d.errors.clear_field(field);
+        }
     }
     ui.add_space(space::S5);
 
@@ -330,28 +337,24 @@ fn listing(
 
     // Sprache: the languages the directory names, "Sprache wählen" until
     // one is picked.
-    label(ui, texts::directory_language());
     let options: Vec<(String, String)> =
         std::iter::once((String::new(), texts::directory_language_pick().to_owned()))
             .chain(languages.iter().map(|l| (l.code.clone(), l.name.clone())))
             .collect();
-    let select_id = ui.next_auto_id();
-    if controls::select(ui, "directory-language", &options, &mut form.language) {
-        edited = true;
-        d.errors.clear_field("language");
+    let title = texts::directory_language();
+    edited |= select(ui, d, "language", title, &options, &mut form.language);
+
+    // Thema (GEL-168); a v0.29 server has none (remove in v0.31).
+    let offers_topic = settings.topic.is_some();
+    if offers_topic {
+        let topics = discovery::TOPICS.into_iter();
+        let options: Vec<(String, String)> =
+            std::iter::once((String::new(), texts::directory_topic_pick().to_owned()))
+                .chain(topics.filter_map(|key| Some((key.into(), discovery::topic(key)?.into()))))
+                .collect();
+        let title = texts::directory_topic();
+        edited |= select(ui, d, "topic", title, &options, &mut form.topic);
     }
-    let language_error = d.errors.field("language").map(str::to_owned);
-    ui.ctx().accesskit_node_builder(select_id, |node| {
-        node.set_label(texts::directory_language());
-        if let Some(error) = &language_error {
-            node.set_description(error.clone());
-        }
-    });
-    if let Some(error) = &language_error {
-        ui.add_space(space::S1_5);
-        controls::paragraph(ui, error, text::META, c.danger, width);
-    }
-    ui.add_space(space::S5);
 
     // Beitritt: the two modes as radio cards.
     label(ui, texts::directory_join_mode());
@@ -436,6 +439,7 @@ fn listing(
         icon_url: detail.server.icon_url.clone(),
         description: form.description.trim().to_owned(),
         language: form.language.clone(),
+        topic: Some(form.topic.clone()),
         member_count: detail.members.len() as i64,
         join_mode: form.join_mode,
         request_prompt: None,
@@ -469,6 +473,9 @@ fn listing(
         if validate_language(&form.language, languages).is_some() {
             fields.push(("language", texts::directory_language_required().into()));
         }
+        if offers_topic && form.listed && form.topic.is_empty() {
+            fields.push(("topic", texts::directory_topic_required().into()));
+        }
         match offers_prompt.then(|| validate_prompt(&form.prompt)) {
             Some(Some("too_long")) => {
                 fields.push(("request_prompt", texts::directory_prompt_too_long().into()));
@@ -491,6 +498,7 @@ fn listing(
                 listed: form.listed,
                 description: form.description.trim().to_owned(),
                 language: form.language.clone(),
+                topic: offers_topic.then(|| form.topic.clone()),
                 join_mode: form.join_mode,
                 tag: offers_tag.then(|| form.tag.trim().to_owned()),
                 tag_emoji: offers_tag.then(|| form.tag_emoji.clone()),
@@ -508,6 +516,35 @@ fn listing(
     // The fields keep the focus they have.
     d.errors.focus = None;
     d.form = (form != saved).then_some(form);
+}
+
+/// A labelled select of the form with the error of `field`, and the gap
+/// under it. True when another option was picked.
+fn select(
+    ui: &mut Ui,
+    d: &mut Directory,
+    field: &'static str,
+    title: &str,
+    options: &[(String, String)],
+    value: &mut String,
+) -> bool {
+    label(ui, title);
+    let id = ui.next_auto_id();
+    let edited =
+        controls::select_named(ui, ("directory-select", field), Some(title), options, value);
+    if edited {
+        d.errors.clear_field(field);
+    }
+    let error = d.errors.field(field);
+    if let Some(error) = error {
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_description(error));
+        let danger = Theme::of(ui.ctx()).c.danger;
+        ui.add_space(space::S1_5);
+        controls::paragraph(ui, error, text::META, danger, ui.available_width());
+    }
+    ui.add_space(space::S5);
+    edited
 }
 
 /// "Server-Tag": the emoji button, the text field, the hint and the error.
@@ -636,6 +673,7 @@ mod tests {
             listed: true,
             description: "Gemütlich.".into(),
             language: "de".into(),
+            topic: "art".into(),
             join_mode: JoinMode::Request,
             tag: "FILM".into(),
             tag_emoji: String::new(),
@@ -1122,6 +1160,54 @@ mod tests {
         wait_for(&mut harness, "the saved form", |h| {
             save_button(h).accesskit_node().is_disabled()
         });
+    }
+
+    /// GEL-168: a listed server needs a topic, picked under its language; a
+    /// v0.29 server, which sends no `topic`, has none (remove in v0.31).
+    #[test]
+    fn a_listed_server_needs_a_topic() {
+        const MISSING: &str = "Bitte ein Thema wählen.";
+        let error = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            let select = h.get_by_role_and_label(Role::ComboBox, "Thema");
+            select.accesskit_node().description()
+        };
+        let _config = TempConfig::new("directory-topic");
+        let mut unlisted = settings(false, "Gemütlich.", json!("de"), false);
+        let old = api(owner(unlisted.clone()), Sent::default());
+        let mut harness = launcher(&old, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        harness.get_by_role_and_label(Role::ComboBox, "Sprache");
+        assert!(harness.query_by_label("Thema").is_none());
+
+        unlisted["topic"] = Value::Null;
+        let sent = Sent::default();
+        let api = api(owner(unlisted), Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        click_role(&mut harness, Role::Switch, "Im Verzeichnis zeigen");
+        wait_until_idle(&mut harness);
+        let put = format!("PUT /servers/{HOME}/listing");
+        save(&mut harness);
+        wait_until_idle(&mut harness);
+        assert_eq!(error(&harness).as_deref(), Some(MISSING));
+        assert!(!api.saw(&put));
+
+        click_role(&mut harness, Role::ComboBox, "Thema");
+        wait_for(&mut harness, "the topics", |h| {
+            h.query_by_label("Lernen").is_some()
+        });
+        crate::app::testkit::click(&mut harness, "Musik");
+        wait_until_idle(&mut harness);
+        assert_eq!(error(&harness), None);
+        save(&mut harness);
+        wait_for(&mut harness, "the save", |_| api.saw(&put));
+        let body: Value = serde_json::from_str(&sent_to(&sent, &put).unwrap()).unwrap();
+        assert_eq!(
+            (&body["listed"], &body["topic"]),
+            (&json!(true), &json!("music"))
+        );
     }
 
     /// Listed without a description or a language, nothing is sent.

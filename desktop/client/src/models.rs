@@ -1174,6 +1174,14 @@ pub struct ServerDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub welcome: Option<Option<Welcome>>,
+    /// How strangers join while they find the server in the directory
+    /// (GEL-168), `None` while they do not, and from a v0.29 server.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub directory_join_mode: Option<JoinMode>,
 }
 
 /// The answer to a [`ServerPatch`].
@@ -4162,12 +4170,28 @@ pub struct DirectoryLanguage {
     pub listings: i64,
 }
 
-/// `GET /api/directory`. Off, `languages` is empty.
+/// One of the backend's fixed topics (GEL-168); its name is ours
+/// (`gelabber_i18n::discovery::topic`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryTopic {
+    pub key: String,
+    /// Listings the caller can see on this topic.
+    pub listings: i64,
+}
+
+/// `GET /api/directory`. Off, `languages` and `topics` are empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryStatus {
     pub enabled: bool,
     #[serde(deserialize_with = "lenient_list")]
     pub languages: Vec<DirectoryLanguage>,
+    /// Empty from a v0.29 server, which has no topics (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "lenient_list",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub topics: Vec<DirectoryTopic>,
 }
 
 /// How a listed server is joined from the directory. Invites work either
@@ -4197,6 +4221,9 @@ pub struct Listing {
     pub icon_url: Option<String>,
     pub description: String,
     pub language: String,
+    /// `None` from a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     pub member_count: i64,
     pub join_mode: JoinMode,
     /// The server's question to who asks to join, and whether it wants a
@@ -4230,6 +4257,14 @@ pub struct ListingSettings {
     pub description: String,
     /// `None` until the owner first saved the form.
     pub language: Option<String>,
+    /// `Some(None)` until a server that was never listed picks one. `None`
+    /// from a v0.29 server, which has no topics (remove in v0.31).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub topic: Option<Option<String>>,
     pub join_mode: JoinMode,
     /// The operator took the server out of the directory.
     pub delisted: bool,
@@ -4258,13 +4293,16 @@ pub struct ListingSettings {
     pub message_required: Option<bool>,
 }
 
-/// `PUT /api/servers/{id}/listing`: the first four fields are required.
-/// What else is left out stays; an empty tag or question clears it.
+/// `PUT /api/servers/{id}/listing`: `listed`, `description`, `language` and
+/// `join_mode` are required, and `topic` while `listed`. What else is left out stays; an empty tag or question clears it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListingSettingsBody {
     pub listed: bool,
     pub description: String,
     pub language: String,
+    /// Empty for none; left out only to a v0.29 server (remove in v0.31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     pub join_mode: JoinMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,

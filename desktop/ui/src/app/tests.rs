@@ -1102,16 +1102,21 @@ fn the_clients_session_check_keeps_what_the_page_loaded() {
 /// signed-in people only.
 #[test]
 fn discover_keeps_its_search_in_the_location() {
-    let l = Location::parse("/discover?q=rust&lang=en");
+    let l = Location::parse("/discover?q=rust&lang=en&topic=tech");
     assert_eq!(
         l.route,
-        Route::Discover(crate::route::DiscoverSearch::new(Some("rust"), Some("en")))
+        Route::Discover(crate::route::DiscoverSearch::new(
+            Some("rust"),
+            Some("en"),
+            Some("tech")
+        ))
     );
-    assert_eq!(l.href(), "/discover?q=rust&lang=en");
+    assert_eq!(l.href(), "/discover?q=rust&lang=en&topic=tech");
     assert!(is_workspace(&l.route));
     let mut nav = Nav::new("/discover");
     nav.navigate_route(&Route::Discover(crate::route::DiscoverSearch::new(
         Some("film"),
+        None,
         None,
     )));
     assert_eq!(nav.location().query("q"), Some("film"));

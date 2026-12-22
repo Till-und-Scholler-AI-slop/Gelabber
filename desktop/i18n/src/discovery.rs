@@ -12,7 +12,7 @@ crate::strings! {
     page_title = "Entdecken" | "Discover";
     page_lead = "Server, die ihre Inhaber ins Verzeichnis gestellt haben. Alle anderen bleiben unsichtbar."
         | "Servers their owners have put in the directory. All others stay invisible.";
-    page_search = "Nach Name oder Thema suchen" | "Search by name or topic";
+    page_search = "Nach Name oder Beschreibung suchen" | "Search by name or description";
     page_empty = "Keine Server gefunden." | "No servers found.";
     page_more = "Mehr laden" | "Load more";
     page_load_failed = "Das Verzeichnis konnte nicht geladen werden."
@@ -20,7 +20,20 @@ crate::strings! {
     page_list_label = "Server im Verzeichnis" | "Servers in the directory";
     sidebar_label = "Entdecken" | "Discover";
     sidebar_language = "Sprache" | "Language";
+    sidebar_topic = "Thema" | "Topic";
     sidebar_all = "Alle" | "All";
+    topic_gaming = "Gaming" | "Gaming";
+    topic_music = "Musik" | "Music";
+    topic_art = "Kunst" | "Art";
+    topic_tech = "Technik" | "Tech";
+    topic_study = "Lernen" | "Study";
+    topic_community = "Community" | "Community";
+    topic_other = "Sonstiges" | "Other";
+    /// What members see of their own server (GEL-168).
+    listed_open = "In Entdecken gelistet · Beitritt offen"
+        | "Listed in Discover · Open to join";
+    listed_request = "In Entdecken gelistet · Beitritt auf Anfrage"
+        | "Listed in Discover · Join by request";
     /// The listing behind a server tag (GEL-98).
     card_title = "Server im Verzeichnis" | "Server in the directory";
     card_unavailable = "Dieser Server ist nicht verfügbar." | "This server is not available.";
@@ -86,9 +99,38 @@ crate::strings! {
     own_withdraw = "Zurückziehen" | "Withdraw";
 }
 
-/// `row.meta`: "Deutsch · 48 Mitglieder"; `members` is [`row_members`].
-pub fn row_meta(language: &str, members: &str) -> String {
-    format!("{language} · {members}")
+/// The topics of a listing (GEL-168), in the order of the backend's fixed
+/// list (`directory/topics.rs`).
+pub const TOPICS: [&str; 7] = [
+    "gaming",
+    "music",
+    "art",
+    "tech",
+    "study",
+    "community",
+    "other",
+];
+
+/// "Musik" for `music`; `None` for a key this app does not know.
+pub fn topic(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "gaming" => topic_gaming(),
+        "music" => topic_music(),
+        "art" => topic_art(),
+        "tech" => topic_tech(),
+        "study" => topic_study(),
+        "community" => topic_community(),
+        "other" => topic_other(),
+        _ => return None,
+    })
+}
+
+/// "Deutsch · Musik · 48 Mitglieder", without what is empty; `members` is
+/// [`row_members`].
+pub fn row_meta(language: &str, topic: &str, members: &str) -> String {
+    let parts = [language, topic, members].into_iter();
+    let shown: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+    shown.join(" · ")
 }
 
 /// `row.members`.
@@ -245,9 +287,12 @@ mod tests {
             "Du bist jetzt Mitglied von Filmclub."
         );
         assert_eq!(
-            row_meta("Deutsch", &row_members(48)),
-            "Deutsch · 48 Mitglieder"
+            row_meta("Deutsch", topic_music(), &row_members(48)),
+            "Deutsch · Musik · 48 Mitglieder"
         );
+        assert_eq!(row_meta("", "", &row_members(48)), "48 Mitglieder");
+        assert!(TOPICS.iter().all(|key| topic(key).is_some()));
+        assert_eq!(topic("sports"), None);
         assert_eq!(row_members(1), "1 Mitglied");
         assert_eq!(report_block("Jonas"), "Jonas blockieren");
         assert_eq!(

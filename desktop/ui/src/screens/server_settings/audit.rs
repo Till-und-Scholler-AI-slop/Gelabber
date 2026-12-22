@@ -411,6 +411,8 @@ enum Shape {
     Permissions,
     /// The listing's join mode, read by its label.
     JoinMode,
+    /// The listing's topic (GEL-168), read by its name.
+    Topic,
     /// A server's default notification level (GEL-203), read by the
     /// level's name.
     NotifyLevel,
@@ -428,7 +430,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 35] = [
+const FIELDS: [(&str, Text, Shape); 36] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -466,6 +468,7 @@ const FIELDS: [(&str, Text, Shape); 35] = [
     ("listed", texts::audit_field_listed, Shape::Value),
     ("description", texts::audit_field_description, Shape::Value),
     ("language", texts::audit_field_language, Shape::Value),
+    ("topic", texts::audit_field_topic, Shape::Topic),
     ("join_mode", texts::audit_field_join_mode, Shape::JoinMode),
     (
         "request_prompt",
@@ -646,6 +649,7 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         Shape::Permissions => set(permission_label),
         Shape::Value
         | Shape::JoinMode
+        | Shape::Topic
         | Shape::NotifyLevel
         | Shape::Minutes
         | Shape::Days
@@ -659,6 +663,9 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     };
     let shown = |v: &Option<AuditValue>| match (shape, v) {
         (Shape::JoinMode, Some(AuditValue::Text(mode))) => join_mode_label(mode),
+        (Shape::Topic, Some(AuditValue::Text(key))) => gelabber_i18n::discovery::topic(key)
+            .unwrap_or(key)
+            .to_owned(),
         (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
         (Shape::AudioQuality, Some(AuditValue::Text(quality))) => audio_quality_label(quality),
         (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
@@ -797,6 +804,17 @@ mod tests {
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(describe(&e).sentence, "Ada renamed #allgemein to #chat");
+    }
+
+    /// The listing's topic reads by its name (GEL-168).
+    #[test]
+    fn a_topic_reads_by_its_name() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.listing",
+            "changes": {"topic": {"old": "other", "new": "music"}}
+        }));
+        assert_eq!(lines(&e).1, ["Thema: Sonstiges → Musik"]);
     }
 
     /// The server's own emoji (GEL-349).

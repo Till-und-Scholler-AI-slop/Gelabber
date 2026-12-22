@@ -2134,25 +2134,26 @@ impl Http {
 
     // --------------------------------------------------------- directory
 
-    /// Whether the directory is on, with each language's listing count.
+    /// Whether the directory is on, with each language's and topic's
+    /// listing count.
     pub async fn directory_status(&self) -> Result<DirectoryStatus> {
         self.get("/directory").await
     }
 
-    /// One page of the search, as the web's `listingsPath`: an empty `q`
-    /// or `language` and offset 0 are left out.
+    /// One page of the search, as the web's `listingsPath`: an empty `q`,
+    /// `language` or `topic` and offset 0 are left out.
     pub async fn listings(
         &self,
         q: Option<&str>,
         language: Option<&str>,
+        topic: Option<&str>,
         offset: u32,
     ) -> Result<ListingPage> {
+        let set = |value: Option<&str>| value.filter(|v| !v.is_empty()).map(str::to_owned);
         let qs = query(&[
-            ("q", q.filter(|q| !q.is_empty()).map(str::to_owned)),
-            (
-                "language",
-                language.filter(|l| !l.is_empty()).map(str::to_owned),
-            ),
+            ("q", set(q)),
+            ("language", set(language)),
+            ("topic", set(topic)),
             ("offset", (offset > 0).then(|| offset.to_string())),
         ]);
         self.get(&format!("/directory/listings{qs}")).await
@@ -2721,15 +2722,15 @@ mod tests {
         let http = Http::new(&base).unwrap();
         let status = runtime.block_on(http.directory_status()).unwrap();
         assert_eq!(status.languages[0].listings, 3);
-        for (q, language, offset) in [
-            (None, None, 0),
-            (Some(""), Some(""), 0),
-            (Some("rust & co"), None, 0),
-            (None, Some("en"), 30),
-            (Some("50%_"), Some("de"), 60),
+        for (q, language, topic, offset) in [
+            (None, None, None, 0),
+            (Some(""), Some(""), Some(""), 0),
+            (Some("rust & co"), None, None, 0),
+            (None, Some("en"), None, 30),
+            (Some("50%_"), Some("de"), Some("music"), 60),
         ] {
             let page = runtime
-                .block_on(http.listings(q, language, offset))
+                .block_on(http.listings(q, language, topic, offset))
                 .unwrap();
             assert!(page.listings.is_empty() && page.next_offset.is_none());
         }
@@ -2742,7 +2743,7 @@ mod tests {
                 "GET /api/directory/listings HTTP/1.1",
                 "GET /api/directory/listings?q=rust+%26+co HTTP/1.1",
                 "GET /api/directory/listings?language=en&offset=30 HTTP/1.1",
-                "GET /api/directory/listings?q=50%25_&language=de&offset=60 HTTP/1.1",
+                "GET /api/directory/listings?q=50%25_&language=de&topic=music&offset=60 HTTP/1.1",
             ]
         );
     }
@@ -2902,6 +2903,7 @@ mod tests {
                 listed: true,
                 description: "Filme.".into(),
                 language: "de".into(),
+                topic: None,
                 join_mode: JoinMode::Open,
                 tag: Some("FILM".into()),
                 tag_emoji: Some(String::new()),

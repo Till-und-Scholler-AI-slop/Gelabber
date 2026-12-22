@@ -389,6 +389,9 @@ crate::strings! {
     directory_language = "Sprache" | "Language";
     directory_language_pick = "Sprache wählen" | "Choose a language";
     directory_language_required = "Bitte eine Sprache wählen." | "Please choose a language.";
+    directory_topic = "Thema" | "Topic";
+    directory_topic_pick = "Thema wählen" | "Choose a topic";
+    directory_topic_required = "Bitte ein Thema wählen." | "Please choose a topic.";
     directory_join_mode = "Beitritt" | "Joining";
     directory_join_open = "Offen" | "Open";
     directory_join_open_hint = "Jeder kann direkt beitreten." | "Anyone can join straight away.";
@@ -664,6 +667,7 @@ crate::strings! {
     audit_field_listed = "Im Verzeichnis" | "In the directory";
     audit_field_description = "Beschreibung" | "Description";
     audit_field_language = "Sprache" | "Language";
+    audit_field_topic = "Thema" | "Topic";
     audit_field_join_mode = "Beitritt" | "Joining";
     audit_field_request_prompt = "Frage an Anfragende" | "Question for requesters";
     audit_field_message_required = "Nachricht erforderlich" | "Message required";

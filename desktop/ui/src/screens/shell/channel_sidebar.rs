@@ -5,7 +5,7 @@
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
-    Category, Channel, ChannelKind, Occupancy, Permission, SettingScope, VoiceOccupant,
+    Category, Channel, ChannelKind, JoinMode, Occupancy, Permission, SettingScope, VoiceOccupant,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
@@ -279,6 +279,7 @@ pub fn show(
                     && !previewing,
                 flags,
                 join_requests: app.client.with_state(|s| s.open_join_requests(server)),
+                listed: detail.directory_join_mode,
             },
         );
     }
@@ -1527,6 +1528,9 @@ struct ServerMenu {
     flags: Option<u32>,
     /// The requests to join that wait for an answer (GEL-146).
     join_requests: u64,
+    /// How strangers join while they find the server in the directory
+    /// (GEL-168).
+    listed: Option<JoinMode>,
 }
 
 /// The server menu under the name (`.shell-menu`): 208 wide at least,
@@ -1561,6 +1565,7 @@ fn server_menu(
         pauses,
         flags,
         join_requests,
+        listed,
     } = menu;
     let requests_label = shell::server_menu_join_requests(join_requests);
     let mut items: Vec<(Icon, &str, u8)> = Vec::new();
@@ -1605,6 +1610,13 @@ fn server_menu(
         .show(ui.ctx(), |ui| {
             let mut picked = None;
             ui.spacing_mut().item_spacing.y = 2.0;
+            if let Some(mode) = listed {
+                menu_note(
+                    ui,
+                    crate::screens::discover::listed_notice(mode),
+                    width - 18.0,
+                );
+            }
             for (icon, label, action) in &items {
                 let count = flags.filter(|_| *action == SETTINGS);
                 let row = menu_row(ui, *icon, label, width - 18.0, *action == LEAVE);
@@ -1671,6 +1683,19 @@ fn server_menu(
             }
         }
     }
+}
+
+/// Text above a menu's entries, a rule under it (`.shell-row-menu-intro`).
+fn menu_note(ui: &mut Ui, words: &str, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    let block = Block::wrapped(ui, words, text::META, c.muted, width - 20.0);
+    let size = Vec2::new(width, 4.0 + block.height() + 8.0 + 1.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, words);
+    block.paint(ui.painter(), rect.min + Vec2::new(10.0, 4.0));
+    let line = rect.bottom() - 1.0;
+    crate::widgets::rule_h(ui.painter(), c.border, rect.left()..=rect.right(), line);
+    ui.add_space(4.0);
 }
 
 /// `.shell-menu-item` of the server menu: min-height 36, padding 0 10,
@@ -2159,6 +2184,53 @@ mod tests {
         wait_for_label(&mut harness, "Servereinstellungen");
         assert!(harness.query_by_label("Server verlassen").is_none());
         assert_eq!(harness.query_all_by_label("Leute einladen").count(), 2);
+    }
+
+    /// GEL-168: a member reads on the overview and in the server menu that
+    /// strangers find the server in Entdecken, and no longer once the
+    /// operator took it out, without a reload.
+    #[test]
+    fn a_member_reads_that_the_server_is_listed() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use parking_lot::Mutex;
+        use serde_json::{Value, json};
+
+        use crate::app::testkit::{
+            EPOCH, FakeApi, HOME, launcher, member_workspace, wait_for, wait_for_label,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        const OPEN: &str = "In Entdecken gelistet · Beitritt offen";
+        const REQUEST: &str = "In Entdecken gelistet · Beitritt auf Anfrage";
+        let _config = TempConfig::new("server-menu-listed");
+        let mode = std::sync::Arc::new(Mutex::new(json!("open")));
+        let answer = std::sync::Arc::clone(&mode);
+        let api = FakeApi::with_gateway(true, move |method, path, _| {
+            let mut reply = member_workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                reply.body["directory_join_mode"] = answer.lock().clone();
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for(&mut harness, "the notice and the server's events", |h| {
+            h.query_by_label(OPEN).is_some() && api.gateway.subscribed(HOME, None)
+        });
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Server verlassen");
+        assert_eq!(harness.query_all_by_label(OPEN).count(), 2);
+        for (n, next, shown) in [(1, json!("request"), 2), (2, Value::Null, 0)] {
+            *mode.lock() = next;
+            api.gateway
+                .push(json!({"op": "e", "t": "e", "s": HOME, "n": n, "ep": EPOCH,
+                                    "d": {"k": "a"}}));
+            wait_for(&mut harness, "the new state", |h| {
+                h.query_all_by_label(OPEN).count() == 0
+                    && h.query_all_by_label(REQUEST).count() == shown
+            });
+        }
+        harness.get_by_label("Server verlassen");
     }
 
     /// [`workspace`](crate::app::testkit::workspace) without categories or
