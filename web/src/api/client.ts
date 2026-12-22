@@ -964,9 +964,9 @@ function rememberServerClock(response: Response): void {
 /**
  * What this client knows beyond what the previous minor version did, as
  * the `X-Gelabber-Knows` header says it on every request: comma-separated
- * tokens, so later features add theirs. Without `groups` the server leaves
- * group conversations (GEL-311) out of every answer. The web app is always
- * served by its own server, so it never meets one that does not know them.
+ * tokens, so later features add theirs. Without `groups` a v0.28 server
+ * leaves group conversations (GEL-311) out of every answer; a newer one
+ * does not read it (remove in v0.30).
  */
 export const KNOWS = "groups";
 

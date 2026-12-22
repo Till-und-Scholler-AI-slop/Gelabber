@@ -194,7 +194,7 @@ export type AccountFrame =
   | {
       /** Group conversation `c` was created, renamed, or someone joined or
        * left it (GEL-311): read it again; a 404 means the account is no
-       * longer a member. Only a socket that said `knows=groups` gets it. */
+       * longer a member. */
       op: "group";
       c: string;
     }

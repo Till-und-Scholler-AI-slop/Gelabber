@@ -17,7 +17,7 @@ export type Friend = {
    * known. */
   status?: "o" | "i" | "d";
   /** What the friend says of themselves (GEL-285), whatever the presence;
-   * absent when they set none, and from servers before v0.28. */
+   * absent when they set none. */
   status_text?: string;
   /** The emoji before it (GEL-111). */
   status_emoji?: string | null;

@@ -75,8 +75,8 @@ const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
 /** The gateway's address. `knows` says what the API's `X-Gelabber-Knows`
- * header says (api/client.ts `KNOWS`): without `groups` no frame about a
- * group conversation reaches the socket. */
+ * header says (api/client.ts `KNOWS`): without `groups` a v0.28 server
+ * sends the socket no frame about a group conversation (remove in v0.30). */
 export function gatewayUrl(): string {
   const query = `?knows=${encodeURIComponent(KNOWS)}`;
   if (typeof location === "undefined") {
