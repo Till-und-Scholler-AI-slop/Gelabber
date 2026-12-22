@@ -256,9 +256,8 @@ fn shift_gives_several_reactions_from_one_picker() {
     h.key_press(egui::Key::Escape);
     wait_for_label(&mut h, "😃: 1 Reaktion, du hast reagiert");
     assert!(h.query_by_label("Reaktion auswählen").is_none());
-    for request in ["PUT", "DELETE"] {
-        assert!(api.asked(&format!(
-            "{request} /api/messages/{MESSAGE}/reactions/%F0%9F%98%84"
-        )));
+    for method in ["PUT", "DELETE"] {
+        let request = format!("{method} /api/messages/{MESSAGE}/reactions/%F0%9F%98%84");
+        wait_for(&mut h, &request, |_| api.asked(&request));
     }
 }
