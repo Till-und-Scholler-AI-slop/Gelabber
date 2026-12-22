@@ -34,7 +34,8 @@ export const UnsavedFormsContext = createContext<UnsavedForms | null>(null);
 
 /** The register for a page, whose unsaved forms keep it open until the user
  * agrees to discard them. A move within the page, such as to a section's
- * address, leaves the forms as they are. */
+ * address, leaves the forms as they are. Where the app itself has to go, as
+ * when the user was removed from the server, it navigates with `ignoreBlocker`. */
 export function useUnsavedForms(): UnsavedForms {
   const [forms] = useState(unsavedForms);
   useBlocker({

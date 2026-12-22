@@ -5,9 +5,11 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Outlet,
   RouterProvider,
   type RouterHistory,
 } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -20,6 +22,7 @@ import { directoryKeys } from "../discover/queries.ts";
 import { useKeptSteps } from "../servers/firstSteps.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
+import { useLeaveFromMenu } from "../servers/leave.ts";
 import type {
   Channel,
   Member,
@@ -27,6 +30,9 @@ import type {
   ServerDetail,
   ServerRole,
 } from "../servers/types.ts";
+import { getGateway } from "../ws/client.ts";
+import type { ErrFrame } from "../ws/protocol.ts";
+import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
 
@@ -68,13 +74,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The settings page of `server` at `/s/s1/settings`, as u1 sees it. */
+/** The settings page of `server` at `/s/s1/settings`, as u1 sees it, in
+ * `layout`. */
 async function open(
   server: ServerDetail,
   directory = false,
   history: RouterHistory = createMemoryHistory({
     initialEntries: ["/s/s1/settings"],
   }),
+  layout: () => ReactNode = () => <Outlet />,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -89,6 +97,7 @@ async function open(
   const workspace = createRoute({
     getParentRoute: () => root,
     id: "workspace",
+    component: layout,
   });
   const router = createRouter({
     routeTree: root.addChildren([
@@ -102,6 +111,11 @@ async function open(
           getParentRoute: () => workspace,
           path: "/s/$serverId/c/$channelId",
           component: () => <p>Kanal</p>,
+        }),
+        createRoute({
+          getParentRoute: () => workspace,
+          path: "/",
+          component: () => <p>Start</p>,
         }),
       ]),
     ]),
@@ -964,6 +978,69 @@ const owned = (): ServerDetail => ({
 });
 const confirmName = () =>
   page.getByRole("textbox", { name: "Name des Servers zur Bestätigung" });
+
+/** Home, without a question about the unsaved name on the way. */
+async function goesHome(router: Awaited<ReturnType<typeof open>>) {
+  await expect.element(page.getByText("Start")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  await expect.element(question()).not.toBeInTheDocument();
+}
+
+it.each(["kicked", "banned", "server_blocked"])(
+  "goes home from an unsaved name when the gateway says %s",
+  async (e) => {
+    stubApi(() => undefined);
+    const listeners: ((err: ErrFrame) => void)[] = [];
+    const onErr = vi
+      .spyOn(getGateway(), "onErr")
+      .mockImplementation((listener) => {
+        listeners.push(listener);
+        return () => undefined;
+      });
+    const router = await open(
+      { ...SERVER, permissions: ["manage_server"] },
+      false,
+      undefined,
+      () => {
+        useRealtimeBridge("s1");
+        return <Outlet />;
+      },
+    );
+    await nameField().fill("Küche");
+
+    listeners.at(-1)!({ op: "err", e, s: "s1" });
+    await goesHome(router);
+    onErr.mockRestore();
+  },
+);
+
+it("asks only whether to leave the server, from its menu", async () => {
+  stubApi(() => [204, null]);
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    false,
+    undefined,
+    () => {
+      const leave = useLeaveFromMenu();
+      return (
+        <>
+          <button type="button" onClick={() => void leave(SERVER)}>
+            Menü: Server verlassen
+          </button>
+          <Outlet />
+        </>
+      );
+    },
+  );
+  await nameField().fill("Küche");
+
+  await page.getByRole("button", { name: "Menü: Server verlassen" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Server „Wohnzimmer“ verlassen?" })
+    .getByRole("button", { name: "Verlassen" })
+    .click();
+  await goesHome(router);
+});
 
 it("deletes the server only once its exact name is typed", async () => {
   const writes = stubApi(({ method }) =>
