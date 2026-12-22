@@ -437,7 +437,8 @@ Layout: overview column (scrolls) + member list (248px, forced visible). Overvie
 | bar | height 52, padding 0 24, flex gap 10, border-bottom, 600 15px/1.3 text: `ChatIcon 18` (muted) + **"Übersicht"** |
 | body | column, gap **32**, width 100%, max-width **760**, padding **32** (left-aligned, not centred) → content width **680 @1280**, **696 @1600** |
 | head | column gap 6: h1 server name 700 28px/1.15 ls −0.01em; p 400 13px/1.4 muted: **"{n} Mitglied(er)"** + optionally **" · {k} im Sprachkanal"** / **" · {k} in Sprachkanälen"** (`servers/overview.ts` `overviewLine`) |
-| alone row (exactly 1 member) | margin-top 10, flex wrap gap 8/16: p **"Noch keine weiteren Mitglieder."** + sm secondary **"Einladen"** (opens InviteDialog) |
+| first steps (v0.30, GEL-115; the owner, while the server is younger than 30 days, until all are done or **"Ausblenden"**) | h2 **"Erste Schritte"**; one button each: **"Leute einladen"** (InviteDialog; done with a second member), **"Serverbild festlegen"** (server settings; done with a picture), **"Kanal erstellen"** (channel dialog; done with a channel beyond the first ones), **"Einstellungen öffnen"** (server settings; done once opened). A done step is ticked and reads "Erledigt". Hiding and the last tick are kept on the device |
+| alone row (exactly 1 member, not where first steps show or were hidden) | margin-top 10, flex wrap gap 8/16: p **"Noch keine weiteren Mitglieder."** + sm secondary **"Einladen"** (opens InviteDialog) |
 | no voice channel | column gap 6: h2 (flex gap 10, min-height 28, 600 16px) `SpeakerIcon 18` muted + **"Kein Sprachkanal"**; p (manage_channels only) **"Erstelle einen Sprachkanal in der Seitenleiste."** |
 
 Voice card (the chosen room: current call → last visited → occupied → first; `overview.ts` `overviewRoom`), rendered by `voice/VoiceRoom.tsx` with `overview` (`VoiceRoom.tsx:428-436, 632-689`; CSS `voice/room.css`, overrides `overview.css:78-157`):
@@ -519,7 +520,7 @@ Choosing switches the title to "Server erstellen" / "Server beitreten" and shows
 
 ### 5.2 Create server (`ServerDialogs.tsx:111-192`)
 
-Title **"Server erstellen"**. Field **"Name"** (autofocus, maxLength 100, hint "Mit #allgemein und einem Sprachkanal."), FormError, buttons ghost **"Abbrechen"** (or "Zurück") + primary **"Erstellen"** (pending "Erstellen…"). On success navigates to the server and opens the InviteDialog automatically.
+Title **"Server erstellen"**. Field **"Name"** (autofocus, maxLength 100, hint "Mit #allgemein und einem Sprachkanal."), FormError, optional picture (v0.30, GEL-115; picked and cropped as in server settings, **"Entfernen"** drops it), buttons ghost **"Abbrechen"** (or "Zurück", which keeps name and picture) + primary **"Erstellen"** (pending "Erstellen…"). The server is created first and the picture uploaded after; if the upload fails, one toast says so and the server stays. On success navigates to the server and opens the InviteDialog automatically.
 
 ### 5.3 Join server form (`ServerDialogs.tsx:199-265`, `invite.css:125-137`)
 
