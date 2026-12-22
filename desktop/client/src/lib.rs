@@ -22,6 +22,7 @@ pub mod presence;
 pub mod preview;
 mod privacy;
 pub mod rank;
+mod server_order;
 mod server_tag;
 pub mod store;
 pub mod version;
@@ -49,6 +50,7 @@ pub use network::NetworkFault;
 pub use nicknames::{NICKNAME_MAX, Nickname, SERVER_NICKNAME_MAX, Shown, nickname_input};
 pub use preview::{Preview, preview_detail};
 pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
+pub use server_order::ORDER_SERVERS;
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
     AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,

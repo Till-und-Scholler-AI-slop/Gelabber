@@ -411,6 +411,11 @@ pub fn shortcut_groups(
                     shell::shortcuts_mention_channel(),
                 ),
                 (keys(&[ctrl, alt, "↑ / ↓"]), shell::shortcuts_server()),
+                // On a focused tile of the rail (rail/order.rs, GEL-189).
+                (
+                    keys(&[ctrl, shift, "↑ / ↓"]),
+                    shell::shortcuts_move_server(),
+                ),
                 // Whatever is open takes Esc first (chat `overlay_open`).
                 (keys(&["Esc"]), shell::shortcuts_escape()),
                 (keys(&[shift, "Esc"]), shell::shortcuts_server_read()),

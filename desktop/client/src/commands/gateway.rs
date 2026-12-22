@@ -337,6 +337,7 @@ impl Client {
             ServerFrame::Blocks => self.blocks_changed(),
             ServerFrame::Nicknames => self.load_nicknames(),
             ServerFrame::Privacy => self.load_privacy(),
+            ServerFrame::ServerOrder => self.refresh_servers(),
             ServerFrame::Scheduled => self.load_scheduled(),
             ServerFrame::Bookmarks { n } => {
                 if let Some(notice) = n {

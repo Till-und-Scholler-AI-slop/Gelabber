@@ -7,7 +7,8 @@
 //! saved, a change there says so in a toast with "Rückgängig". The DM
 //! button's adds "Alles als gelesen markieren" (GEL-225). A channel
 //! adds edit and delete for those who manage channels, a category its own
-//! entries, a server "Leute einladen" and "Server verlassen". A voice
+//! entries, a server "Leute einladen", "Nach oben" and "Nach unten" on the
+//! rail (GEL-189) and "Server verlassen". A voice
 //! channel's menu starts with "Beitreten" for who may join it, and "Kanal
 //! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
 //! entfernen" for who may (GEL-162).
@@ -18,6 +19,7 @@
 //! the submenu first, then the menu, and focus goes back to the row.
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
+use gelabber_client::rank::Direction;
 use gelabber_client::{
     Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
     Undo,
@@ -29,7 +31,7 @@ use super::call_status;
 use super::common::{self, paint_mid};
 use super::overlays::{self, Target, notify};
 use super::person_menu::{self, Person, Surface};
-use super::state;
+use super::{rail, state};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
@@ -194,8 +196,10 @@ enum Act {
     AddChannel,
     RenameCategory,
     DeleteCategory,
-    /// A server: "Leute einladen" and "Server verlassen".
+    /// A server: "Leute einladen", "Nach oben" or "Nach unten" on the rail
+    /// (GEL-189) and "Server verlassen".
     Invite,
+    Move(Direction),
     Leave,
     /// Someone live: "Zuschauen" and their profile.
     Watch,
@@ -267,12 +271,43 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
-/// `serverEntries`: invite for those who may, and for everyone but the
-/// owner a separator and leave.
-fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
+/// Which ways a server can go on the rail (`ServerMoves`).
+#[derive(Clone, Copy, Debug)]
+struct Moves {
+    up: bool,
+    down: bool,
+}
+
+/// `serverEntries`: invite for those who may, up and down the rail where it
+/// can be ordered, and for everyone but the owner a separator and leave.
+fn server_entries(owner: bool, can_invite: bool, moves: Option<Moves>) -> Vec<Entry> {
     let mut entries = Vec::new();
     if can_invite {
         entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
+    }
+    if let Some(Moves { up, down }) = moves {
+        let step = |label: &str, icon, direction, possible: bool| {
+            Entry::Leaf(Leaf::Item {
+                label: label.to_owned(),
+                icon: Some(icon),
+                hint: None,
+                danger: false,
+                disabled: !possible,
+                act: Act::Move(direction),
+            })
+        };
+        entries.push(step(
+            shell::server_menu_move_up(),
+            Icon::ArrowUp,
+            Direction::Up,
+            up,
+        ));
+        entries.push(step(
+            shell::server_menu_move_down(),
+            Icon::ArrowDown,
+            Direction::Down,
+            down,
+        ));
     }
     if !owner {
         if !entries.is_empty() {
@@ -288,6 +323,15 @@ fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
         }));
     }
     entries
+}
+
+/// The server's row on the rail and how many there are, where the rail can
+/// be ordered.
+fn rail_row(client: &gelabber_client::Client, server: Uuid) -> Option<(usize, usize)> {
+    client.with_state(|s| {
+        let index = s.servers.iter().position(|v| v.id == server)?;
+        s.orders_servers().then_some((index, s.servers.len()))
+    })
 }
 
 /// A channel's server while its mute silences the channel (GEL-199).
@@ -641,8 +685,12 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 })
             });
             if !previewing {
+                let moves = rail_row(app.client, *id).map(|(index, count)| Moves {
+                    up: rail::order::step(index, count, Direction::Up).is_some(),
+                    down: rail::order::step(index, count, Direction::Down).is_some(),
+                });
                 out.push(Entry::Leaf(Leaf::Separator));
-                out.extend(server_entries(owner, can_invite));
+                out.extend(server_entries(owner, can_invite, moves));
             }
         }
         // No entries close the menu: it does not outlast the Live.
@@ -1205,6 +1253,13 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Server(server, name), Act::Invite) => {
             super::dialogs::open_invite(ctx, *server, name)
         }
+        (Owner::Server(server, _), Act::Move(direction)) => {
+            if let Some(to) = rail_row(app.client, *server)
+                .and_then(|(index, count)| rail::order::step(index, count, direction))
+            {
+                rail::order::move_to(ctx, app.client, *server, to);
+            }
+        }
         (Owner::Server(server, name), Act::Leave) => {
             overlays::ask(ctx, overlays::Question::leave(*server, name))
         }
@@ -1681,7 +1736,7 @@ mod tests {
     /// separator and a red "Server verlassen" for all but the owner.
     #[test]
     fn a_server_offers_invite_and_leave() {
-        let member = server_entries(false, true);
+        let member = server_entries(false, true, None);
         assert_eq!(
             outline(&member),
             ["Leute einladen", "—", "Server verlassen"]
@@ -1704,9 +1759,41 @@ mod tests {
                 ..
             }))
         ));
-        assert_eq!(outline(&server_entries(true, true)), ["Leute einladen"]);
+        assert_eq!(
+            outline(&server_entries(true, true, None)),
+            ["Leute einladen"]
+        );
         // GEL-327: without create_invites only leaving is left.
-        assert_eq!(outline(&server_entries(false, false)), ["Server verlassen"]);
+        assert_eq!(
+            outline(&server_entries(false, false, None)),
+            ["Server verlassen"]
+        );
+    }
+
+    /// GEL-189: up and down the rail, greyed out at its ends.
+    #[test]
+    fn a_server_moves_along_the_rail() {
+        let top = Moves {
+            up: false,
+            down: true,
+        };
+        let entries = server_entries(false, true, Some(top));
+        assert_eq!(
+            outline(&entries),
+            [
+                "Leute einladen",
+                "Nach oben",
+                "Nach unten",
+                "—",
+                "Server verlassen"
+            ]
+        );
+        let greyed =
+            |entry: &Entry| matches!(entry, Entry::Leaf(Leaf::Item { disabled: true, .. }));
+        assert_eq!(
+            entries.iter().map(greyed).collect::<Vec<_>>(),
+            [false, true, false, false, false]
+        );
     }
 
     #[test]

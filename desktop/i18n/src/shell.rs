@@ -175,6 +175,8 @@ crate::strings! {
     shortcuts_mention_channel = "Vorheriger oder nächster Kanal mit Erwähnung"
         | "Previous or next channel with a mention";
     shortcuts_server = "Vorheriger oder nächster Server" | "Previous or next server";
+    shortcuts_move_server = "Angewählten Server nach oben oder unten schieben"
+        | "Move the focused server up or down";
     shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
@@ -231,6 +233,8 @@ crate::strings! {
     server_menu_profile = "Serverprofil bearbeiten" | "Edit server profile";
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
+    server_menu_move_up = "Nach oben" | "Move up";
+    server_menu_move_down = "Nach unten" | "Move down";
     server_menu_leave = "Server verlassen" | "Leave server";
     server_menu_report = "Server melden" | "Report server";
     /// For `manage_server` or `moderate_members` (GEL-157).
@@ -291,6 +295,7 @@ crate::strings! {
         | "More than 99 mentions further up";
     rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
         | "More than 99 mentions further down";
+    rail_order_not_saved = "Reihenfolge nicht gespeichert." | "Order not saved.";
     rail_live_above = "Live weiter oben" | "Live further up";
     rail_live_below = "Live weiter unten" | "Live further down";
 
@@ -863,6 +868,14 @@ pub fn rail_join_requests(count: u64) -> String {
             format!("{count} open join request"),
             format!("{count} open join requests"),
         ),
+    }
+}
+
+/// Where a moved server went on the rail (GEL-189).
+pub fn rail_position(position: usize, count: usize) -> String {
+    match get() {
+        Locale::De => format!("Position {position} von {count}"),
+        Locale::En => format!("Position {position} of {count}"),
     }
 }
 

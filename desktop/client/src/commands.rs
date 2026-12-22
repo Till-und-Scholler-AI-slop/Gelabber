@@ -217,4 +217,6 @@ mod tests_pins;
 #[cfg(test)]
 mod tests_polls;
 #[cfg(test)]
+mod tests_server_order;
+#[cfg(test)]
 mod tests_shared;

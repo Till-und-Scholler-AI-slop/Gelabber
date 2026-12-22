@@ -67,7 +67,7 @@ impl Client {
         Ok((read, self.http().dms().await?))
     }
 
-    pub(super) async fn reload_servers(&self) {
+    pub(crate) async fn reload_servers(&self) {
         let epoch = self.epoch();
         if let Ok((read, list)) = self.read_servers().await {
             self.write_in(epoch, |s| s.show_servers(read, list));
