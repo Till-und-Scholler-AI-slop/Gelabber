@@ -2204,7 +2204,7 @@ mod drawn {
         wait_for(&mut h, "the sign-in page", |h| {
             h.query_by_label("Anmelden").is_some() && h.query_by_label("Dieses Gerät").is_none()
         });
-        assert!(api.saw("POST /auth/logout"));
+        wait_for(&mut h, "the sign-out", |_| api.saw("POST /auth/logout"));
         assert!(!api.saw("DELETE /auth/sessions/00000000-0000-4000-8000-0000000000d1"));
     }
 

@@ -137,12 +137,11 @@ impl Client {
 
     /// Opens (or creates) the DM with a user and shows it. Op key `dm`.
     pub fn start_dm(&self, user: Uuid) {
-        // At once: who waits for it does not see how the last one ended.
-        self.write(|s| s.ops.insert("dm".into(), OpState::Pending));
+        let op = self.begin("dm");
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
-            if let Some(dm) = this.op("dm", http.open_dm(user)).await {
+            if let Some(dm) = this.op(&op, http.open_dm(user)).await {
                 let id = dm.id;
                 this.write(|s| {
                     if s.dm(id).is_none() {

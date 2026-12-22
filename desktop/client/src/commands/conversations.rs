@@ -35,12 +35,12 @@ impl Client {
     /// A gone DM leaves the list; one the user closed is opened again with
     /// its peer and comes back into it (GEL-282).
     pub fn load_dm(&self, channel: Uuid) {
+        let op = self.begin(format!("dm_load:{channel}"));
         let this = self.clone();
         self.spawn(async move {
-            let epoch = this.epoch();
+            let (epoch, key) = (op.epoch, &op.key);
             let http = this.http().clone();
-            let key = format!("dm_load:{channel}");
-            match this.op(&key, http.dm(channel)).await {
+            match this.op(&op, http.dm(channel)).await {
                 Some(Conversation::Group(group)) => {
                     let added = this.write_in(epoch, |s| {
                         let known = s.group(group.id).is_some();
@@ -64,7 +64,7 @@ impl Client {
                 }
                 Some(Conversation::Dm(mut dm)) => {
                     if dm.closed_at.is_some() {
-                        match this.op(&key, http.open_dm(dm.peer.id)).await {
+                        match this.op_in(epoch, key, http.open_dm(dm.peer.id)).await {
                             Some(open) => dm = open,
                             None => return,
                         }
@@ -80,7 +80,7 @@ impl Client {
                 }
                 None => {
                     let gone = this.with_state(|s| {
-                        matches!(s.op(&key), Some(crate::store::OpState::Failed(e)) if e.is_gone())
+                        matches!(s.op(key), Some(crate::store::OpState::Failed(e)) if e.is_gone())
                     });
                     if gone {
                         this.write_in(epoch, |s| s.dms.retain(|d| d.id() != channel));

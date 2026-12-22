@@ -200,9 +200,7 @@ impl JoinRequests {
         banned
     }
 
-    /// "Rückfrage stellen": opens the conversation, or makes one. Not with
-    /// `start_dm`, whose operation starts late enough for the next frame to
-    /// read the failure of the one before.
+    /// "Rückfrage stellen": opens the conversation, or makes one.
     fn ask_back(&mut self, app: &mut AppCtx, user: Uuid) {
         let known = app.client.with_state(|s| s.dm_with(user).map(|dm| dm.id));
         match known {

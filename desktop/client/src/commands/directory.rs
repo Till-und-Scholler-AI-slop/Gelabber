@@ -317,10 +317,10 @@ impl Client {
 
     /// Fetches a server's detail again (retry after an error).
     pub fn refresh_server(&self, id: Uuid) {
+        let op = self.begin(format!("server:{id}"));
         let this = self.clone();
         self.spawn(async move {
-            let work = this.reload_server(id);
-            this.op(&format!("server:{id}"), work).await;
+            this.op(&op, this.reload_server(id)).await;
         });
     }
 }

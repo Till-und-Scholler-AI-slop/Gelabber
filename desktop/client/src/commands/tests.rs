@@ -1026,6 +1026,63 @@ fn a_friend_request_is_pending_before_its_task_runs() {
     assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
 }
 
+/// Commands whose op a form or a page waits for are pending when they
+/// return: the failure of an earlier try is never read as the answer to
+/// the new one (GEL-730).
+#[test]
+fn a_new_try_is_pending_before_its_task_runs() {
+    use crate::friends::FriendAction;
+    let (id, server) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    type Try<'a> = (String, &'a dyn Fn(&Client));
+    let tries: [Try; 14] = [
+        ("create_server".into(), &|c| {
+            c.create_server("Werkstatt", None, None);
+        }),
+        ("dm".into(), &|c| c.start_dm(id)),
+        ("join".into(), &|c| c.join_invite("abc")),
+        ("login".into(), &|c| c.login("ada@example.org", "x")),
+        ("register".into(), &|c| {
+            c.register("ada@example.org", "x", "Ada", "ada");
+        }),
+        ("password".into(), &|c| c.change_password("x", "y", None)),
+        (crate::SET_SERVER_TAG.into(), &|c| c.set_server_tag(None)),
+        (format!("server:{server}"), &|c| c.refresh_server(server)),
+        (format!("dm_load:{id}"), &|c| c.load_dm(id)),
+        (format!("kick:{id}"), &|c| c.kick(server, id, String::new())),
+        (format!("delete:{id}"), &|c| c.delete_message(id)),
+        (format!("nickname:{id}"), &|c| c.remove_nickname(id)),
+        (FriendAction::Accept.op(id), &|c| {
+            c.friend_action(FriendAction::Accept, id);
+        }),
+        (format!("block:{id}"), &|c| c.block_user(id, "Ada")),
+    ];
+    let mut late = Vec::new();
+    for (key, again) in tries {
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        client.fail_op(
+            &key,
+            ApiError::network(crate::NetworkFault::Interrupted, "earlier"),
+        );
+        let _held = HeldWorkers::hold(&client);
+        again(&client);
+        if !client.with_state(|s| matches!(s.op(&key), Some(OpState::Pending))) {
+            late.push(key);
+        }
+    }
+    assert!(late.is_empty(), "not pending on return: {late:?}");
+}
+
+/// A form forgets the last answer and sends again: the forgetting never
+/// comes after the new try and takes its state away (GEL-730).
+#[test]
+fn a_cleared_op_is_gone_at_once() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    client.finish_op("create_server");
+    let _held = HeldWorkers::hold(&client);
+    client.clear_op("create_server");
+    assert!(client.with_state(|s| s.op("create_server").is_none()));
+}
+
 /// A new role order is in the detail by the time its op is done, in the
 /// positions the server answered, before the detail is read again
 /// (GEL-317).

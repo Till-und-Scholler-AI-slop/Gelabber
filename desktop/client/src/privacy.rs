@@ -113,13 +113,11 @@ impl Client {
             return;
         };
         let http = self.http().clone();
-        let epoch = self.epoch();
+        let op = self.begin(SET_PRIVACY);
+        let epoch = op.epoch;
         let this = self.clone();
         self.spawn(async move {
-            match this
-                .op_in(epoch, SET_PRIVACY, http.set_privacy(patch))
-                .await
-            {
+            match this.op(&op, http.set_privacy(patch)).await {
                 Some(saved) => this.write_in(epoch, |s| s.privacy = Some(saved)),
                 None => this.write_in(epoch, |s| {
                     s.privacy = s.privacy.map(|now| now.undo(patch, before));
