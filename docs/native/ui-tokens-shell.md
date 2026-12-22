@@ -514,6 +514,7 @@ header 52 → "Übersicht" link → channel list (flex 1, min-height 156) → us
 | Muted mark | only when the server is muted: `BellOffIcon` 15px, `--lr-muted`, title "Stummgeschaltet" |
 | Chevron | `ChevronIcon` 16px, `--lr-muted`, pushed right (`margin-left:auto`); rotates 180° while the menu is open (120ms) |
 | Invite button | `.shell-icon-button` 30×34, radius 7, `--lr-muted`; hover bg `--lr-hover` + `--lr-text`; icon `LinkIcon` 16px; title "Einladen" |
+| Banner | v0.30 (GEL-130), only when the server has one: the picture covers the header under black 60 %, name and icons are `#fff` in every theme (at least 4.5:1 on a white picture); hover bg black 35 % |
 
 Geometry at 1280×800 (header content is 51 tall above the 1px border): menu button x 72..249, y 6.5..44.5; invite button x 251..281, y 8.5..42.5.
 
