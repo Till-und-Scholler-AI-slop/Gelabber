@@ -12,8 +12,7 @@
 //!
 //! Renaming, adding and leaving each write a line (`messages::system`), and
 //! every member's sockets hear of the change with the `group` frame, the
-//! leaver's too. A client that does not know groups (`crate::knows`) gets
-//! `404` from every route here.
+//! leaver's too.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -31,7 +30,6 @@ use crate::directory::tags::ServerTag;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{Recheck, delivery};
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::messages::system::{Named, SystemMessage};
 use crate::path::Id;
 use crate::servers::channel::ChannelKind;
@@ -182,10 +180,8 @@ pub(super) struct CreateBody {
 pub(super) async fn create(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Body(body): Body<CreateBody>,
 ) -> Result<(StatusCode, Json<Group>), ApiError> {
-    knows.require_groups()?;
     let mut errors = FieldErrors::new();
     let others = people(&body.user_ids, 2, &user, &mut errors);
     let name = group_name(body.name.as_deref(), &mut errors);
@@ -223,11 +219,9 @@ pub(super) struct RenameBody {
 pub(super) async fn rename(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
     Body(body): Body<RenameBody>,
 ) -> Result<Json<Group>, ApiError> {
-    knows.require_groups()?;
     let mut errors = FieldErrors::new();
     let name = group_name(body.name.as_deref(), &mut errors);
     crate::servers::validate::finish(errors)?;
@@ -271,11 +265,9 @@ pub(super) struct AddBody {
 pub(super) async fn add(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
     Body(body): Body<AddBody>,
 ) -> Result<Json<Group>, ApiError> {
-    knows.require_groups()?;
     let mut errors = FieldErrors::new();
     let added = people(&body.user_ids, 1, &user, &mut errors);
     crate::servers::validate::finish(errors)?;
@@ -311,10 +303,8 @@ pub(super) async fn add(
 pub(super) async fn leave(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<StatusCode, ApiError> {
-    knows.require_groups()?;
     let mut tx = state.db.begin().await?;
     let left = leave_in(&mut tx, channel_id, user.id, Some(named(&user))).await?;
     tx.commit().await?;

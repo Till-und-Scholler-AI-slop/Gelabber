@@ -15,7 +15,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    Bound, Message, MessagePage, MessageRow, forwards, messaging_channel,
+    Bound, Message, MessagePage, MessageRow, messaging_channel,
     replies::{self, Reader},
     resolve_bound,
     search_words::Words,
@@ -25,7 +25,6 @@ use crate::{
     attachments,
     auth::session::CurrentUser,
     error::{ApiError, FieldErrors},
-    knows::Knows,
     path::Id,
     previews,
     servers::membership,
@@ -204,13 +203,11 @@ async fn in_channel(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
-    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let reader = access.reader(user.id);
-    let page = across(&state.db, &[channel_id], &[], params.checked()?, reader).await?;
-    Ok(told(page, knows))
+    across(&state.db, &[channel_id], &[], params.checked()?, reader).await
 }
 
 /// Every channel of the server the caller sees, the chats of its voice
@@ -219,7 +216,6 @@ async fn in_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
@@ -234,18 +230,15 @@ async fn in_server(
         id: user.id,
         from: member.history_from(),
     };
-    let page = across(&state.db, &channels, &[], params.checked()?, reader).await?;
-    Ok(told(page, knows))
+    across(&state.db, &channels, &[], params.checked()?, reader).await
 }
 
 /// The caller's DMs as their list shows them: a request someone sent them is
 /// not among them until they accept it. Their groups too, each from when
-/// they joined it, for a client that knows groups (GEL-311; remove in
-/// v0.29).
+/// they joined it (GEL-311).
 async fn in_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let rows: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
@@ -253,10 +246,9 @@ async fn in_dms(
          FROM channels c JOIN channel_members me ON me.channel_id=c.id
          WHERE me.user_id=$1
            AND ((c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1))
-                OR (c.kind='group' AND $2))",
+                OR c.kind='group')",
     )
     .bind(user.id)
-    .bind(knows.groups)
     .fetch_all(&state.db)
     .await?;
     let channels: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
@@ -268,14 +260,7 @@ async fn in_dms(
         id: user.id,
         from: None,
     };
-    let page = across(&state.db, &channels, &joined, params.checked()?, reader).await?;
-    Ok(told(page, knows))
-}
-
-/// The hits as the caller's client is told them ([`forwards::tell`]).
-fn told(mut page: Json<SearchPage>, knows: Knows) -> Json<SearchPage> {
-    forwards::tell(&mut page.page.messages, knows);
-    page
+    across(&state.db, &channels, &joined, params.checked()?, reader).await
 }
 
 /// The newest messages of `channel` before `before` with a link in the text

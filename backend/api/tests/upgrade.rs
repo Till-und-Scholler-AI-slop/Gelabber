@@ -647,20 +647,6 @@ async fn get(client: &mut Client, path: &str) -> Value {
     res.body
 }
 
-/// `path` as a v0.28 client reads it, which knows group conversations.
-async fn get_knowing_groups(client: &mut Client, path: &str) -> Value {
-    let res = client
-        .send_with(Method::GET, path, None, |builder| {
-            builder
-                .headers_mut()
-                .unwrap()
-                .insert(gelabber_api::knows::HEADER, "groups".parse().unwrap());
-        })
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{path}: {}", res.body);
-    res.body
-}
-
 fn ids_of(list: &Value) -> Vec<&Value> {
     list.as_array()
         .unwrap_or_else(|| panic!("not a list: {list}"))
@@ -1053,7 +1039,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // Ada pinned her DM with Bob, and later the group she began with Cara
     // and added Bob to: both lead her list, the group first. The group's
     // newest line is that Gus left it.
-    let dms = get_knowing_groups(&mut ada, "/api/dms").await;
+    let dms = get(&mut ada, "/api/dms").await;
     assert_eq!(ids_of(&dms)[..2], [GROUP, DM], "{dms}");
     assert!(dms[0]["pinned_at"].is_string(), "{dms}");
     assert!(dms[1]["pinned_at"].is_string(), "{dms}");
@@ -1063,7 +1049,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(ids_of(&group["members"]), [ADA, CARA, BOB], "{group}");
     assert_eq!(group["last_message"]["id"], GROUP_LEFT, "{group}");
     // Bob closed the DM: his list leaves it out, read by id it says so.
-    let bobs_list = get_knowing_groups(&mut bob, "/api/dms").await;
+    let bobs_list = get(&mut bob, "/api/dms").await;
     assert!(
         !ids_of(&bobs_list).iter().any(|id| *id == DM),
         "{bobs_list}"

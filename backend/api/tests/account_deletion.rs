@@ -1623,18 +1623,11 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
         .collect();
     ada.befriend(bob.user_id()).await;
     ada.befriend(cara.user_id()).await;
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let created = ada
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": [bob.user_id(), cara.user_id()] })),
-            knows,
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1642,13 +1635,7 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
     let group_id = Uuid::parse_str(&group).unwrap();
     post(&mut ada, &group, json!({ "content": "von Ada" })).await;
     post(&mut bob, &group, json!({ "content": "von Bob" })).await;
-    let mut bob_ws = ws::connect_to(
-        addr,
-        "/ws?knows=groups",
-        Some(&bob.jar[common::SESSION]),
-        None,
-    )
-    .await;
+    let mut bob_ws = ws::connect(addr, &bob).await;
     ws::registered(&mut bob_ws).await;
 
     let res = delete_me(
@@ -1663,7 +1650,7 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
     })
     .await;
     let got = bob
-        .send_with(Method::GET, &format!("/api/dms/{group}"), None, knows)
+        .send(Method::GET, &format!("/api/dms/{group}"), None)
         .await;
     assert_eq!(got.status, StatusCode::OK, "{}", got.body);
     assert_eq!(

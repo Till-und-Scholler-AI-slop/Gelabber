@@ -1237,12 +1237,9 @@ impl Archive {
     /// it.
     fn scheduled_messages(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
-        let scheduled = self.handle.block_on(crate::messages::scheduled::load(
-            &db,
-            self.user_id,
-            None,
-            true,
-        ))?;
+        let scheduled =
+            self.handle
+                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
         let mut copied = HashSet::new();
         if self.options.files {
             let files: Vec<StoredFile> = self.wait(

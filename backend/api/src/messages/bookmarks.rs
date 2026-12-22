@@ -36,7 +36,6 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{ReminderNotice, UserFrame};
 use crate::i18n::Locale;
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::path::Id;
 use crate::previews;
 use crate::push;
@@ -80,16 +79,6 @@ macro_rules! mark_columns {
     };
 }
 
-/// SQL condition on bookmark `bookmarks`: a client that does not know
-/// groups (`$2` false) hears of no bookmark of a group's message (GEL-311;
-/// remove in v0.29).
-macro_rules! listed_for {
-    () => {
-        "($2 OR NOT EXISTS (SELECT 1 FROM messages lm JOIN channels lc ON lc.id = lm.channel_id \
-                            WHERE lm.id = bookmarks.message_id AND lc.kind = 'group'))"
-    };
-}
-
 #[derive(Serialize)]
 struct Marks {
     marks: Vec<Mark>,
@@ -98,17 +87,13 @@ struct Marks {
 async fn marks(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
 ) -> Result<Json<Marks>, ApiError> {
     let marks = sqlx::query_as(concat!(
         "SELECT ",
         mark_columns!(),
-        " FROM bookmarks WHERE user_id = $1 AND ",
-        listed_for!(),
-        " ORDER BY created_at DESC, message_id"
+        " FROM bookmarks WHERE user_id = $1 ORDER BY created_at DESC, message_id"
     ))
     .bind(user.id)
-    .bind(knows.groups)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(Marks { marks }))
@@ -174,21 +159,16 @@ struct SavedRow {
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
 ) -> Result<Json<Bookmarks>, ApiError> {
     let rows: Vec<BookmarkRow> = sqlx::query_as(concat!(
         "SELECT ",
         mark_columns!(),
-        ", created_at FROM bookmarks WHERE user_id = $1 AND ",
-        listed_for!(),
-        " ORDER BY created_at DESC, message_id"
+        ", created_at FROM bookmarks WHERE user_id = $1 ORDER BY created_at DESC, message_id"
     ))
     .bind(user.id)
-    .bind(knows.groups)
     .fetch_all(&state.db)
     .await?;
     let mut saved = readable(&state, user.id).await?;
-    super::forwards::tell(saved.values_mut().map(|saved| &mut saved.message), knows);
     let bookmarks = rows
         .into_iter()
         .map(|row| Bookmark {
@@ -417,16 +397,6 @@ async fn changed(state: &AppState, user: Uuid, reminder: Option<ReminderNotice>)
     crate::dms::publish(state, user, UserFrame::Bookmarks { n: reminder }).await;
 }
 
-/// [`changed`] for a reminder of a group's message: a client that does not
-/// know groups does not list it, so it hears nothing (remove in v0.29,
-/// `crate::knows`).
-async fn reminded_in_group(state: &AppState, user: Uuid, reminder: ReminderNotice) {
-    let frame = UserFrame::Bookmarks { n: Some(reminder) };
-    if let Err(error) = state.gateway.publish_group_user(user, &frame).await {
-        tracing::debug!(error = error.code(), "user frame not published");
-    }
-}
-
 pub fn start(state: AppState) {
     let Some(every) = state.workers.reminders else {
         return;
@@ -494,19 +464,14 @@ impl Due {
         if !claimed {
             return Ok(());
         }
-        match &notice {
-            Some((notice, true)) => reminded_in_group(state, self.user_id, notice.clone()).await,
-            Some((notice, false)) => changed(state, self.user_id, Some(notice.clone())).await,
-            None => changed(state, self.user_id, None).await,
-        }
-        if let Some((notice, _)) = notice {
+        changed(state, self.user_id, notice.clone()).await;
+        if let Some(notice) = notice {
             push::reminder::announce(state, self.user_id, notice);
         }
         Ok(())
     }
 
-    /// The notice, and whether its message is in a group.
-    async fn notice(&self, state: &AppState) -> Result<Option<(ReminderNotice, bool)>, ApiError> {
+    async fn notice(&self, state: &AppState) -> Result<Option<ReminderNotice>, ApiError> {
         let (access, message) = match message_for(&state.db, self.message_id, self.user_id).await {
             Ok(read) => read,
             Err(err @ ApiError::Internal(_)) => return Err(err),
@@ -518,8 +483,7 @@ impl Due {
             }
             MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => (None, false),
         };
-        let in_group = matches!(access, MessagingChannel::Group { .. });
-        let notice = ReminderNotice {
+        Ok(Some(ReminderNotice {
             id: Uuid::new_v4(),
             message: message.id,
             channel: message.channel_id,
@@ -528,8 +492,7 @@ impl Due {
             excerpt: push::excerpt(state, &message, server, self.locale).await?,
             from: message.author,
             at: Utc::now(),
-        };
-        Ok(Some((notice, in_group)))
+        }))
     }
 }
 

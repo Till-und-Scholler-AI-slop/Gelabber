@@ -109,20 +109,11 @@ impl ConnTable {
     }
 
     pub(super) async fn deliver_raw(&self, channel: &str, raw: &str) {
-        /// `{"op":"dm"|"group","c":…}` ([`super::super::delivery`]); a
-        /// notice without `op` is from before groups (GEL-311).
+        /// `{"op":"dm"|"group","c":…}` ([`super::super::delivery`]).
         #[derive(serde::Deserialize)]
         struct Discovery {
-            #[serde(default)]
-            op: Option<String>,
+            op: String,
             c: Uuid,
-        }
-        /// A user frame that concerns a group says so
-        /// ([`Gateway::publish_group_user`]).
-        #[derive(serde::Deserialize)]
-        struct Concerns {
-            #[serde(default)]
-            grp: bool,
         }
         if channel == RECHECK_CHANNEL {
             match serde_json::from_str::<Recheck>(raw) {
@@ -150,10 +141,8 @@ impl ConnTable {
                 raw_user.parse::<Uuid>(),
                 serde_json::from_str::<Discovery>(raw),
             ) {
-                // Each socket checks whether it knows groups when it sends
-                // (`Gateway::wants_frame`).
-                let frame = match op.as_deref() {
-                    Some("group") => ServerFrame::Group { c },
+                let frame = match op.as_str() {
+                    "group" => ServerFrame::Group { c },
                     _ => ServerFrame::Dm { c },
                 };
                 for socket in self
@@ -195,9 +184,6 @@ impl ConnTable {
                     let Some(frame) = frame.for_sockets() else {
                         return;
                     };
-                    // remove in v0.29: a socket that does not know groups
-                    // hears nothing about one (`crate::knows`).
-                    let group = serde_json::from_str::<Concerns>(raw).is_ok_and(|c| c.grp);
                     for socket in self
                         .inner
                         .sockets
@@ -205,7 +191,6 @@ impl ConnTable {
                         .await
                         .values()
                         .filter(|socket| socket.user_id == user)
-                        .filter(|socket| socket.knows.groups || !group)
                     {
                         socket.send(frame.clone());
                     }

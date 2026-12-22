@@ -1572,18 +1572,11 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
     let cara = signed_up(&state, "cara@example.com", "Cara").await;
     ada.befriend(bob.user_id()).await;
     ada.befriend(cara.user_id()).await;
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let created = ada
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": [bob.user_id(), cara.user_id()], "name": "Kino" })),
-            knows,
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1592,11 +1585,10 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
     post(&mut ada, &group, json!({ "forward_of": asked })).await;
     post(&mut bob, &group, json!({ "content": "Gern" })).await;
     let left = bob
-        .send_with(
+        .send(
             Method::DELETE,
             &format!("/api/dms/{group}/members/me"),
             None,
-            knows,
         )
         .await;
     assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
@@ -1649,19 +1641,12 @@ async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
     for friend in [bob.user_id(), cara.user_id(), dave.user_id()] {
         ada.befriend(friend).await;
     }
-    let knows = |builder: &mut axum::http::request::Builder| {
-        builder
-            .headers_mut()
-            .unwrap()
-            .insert("x-gelabber-knows", "groups".parse().unwrap());
-    };
     let user_ids = [bob.user_id(), cara.user_id(), dave.user_id()];
     let created = ada
-        .send_with(
+        .send(
             Method::POST,
             "/api/dms/groups",
             Some(json!({ "user_ids": user_ids, "name": "Kino" })),
-            knows,
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
@@ -1674,7 +1659,7 @@ async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
             format!("/api/dms/{group}/members/me"),
         ),
     ] {
-        let res = client.send_with(method, &path, None, knows).await;
+        let res = client.send(method, &path, None).await;
         assert!(res.status.is_success(), "{}", res.body);
     }
 

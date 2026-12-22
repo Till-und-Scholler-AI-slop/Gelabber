@@ -3,8 +3,7 @@
 //! A DM is a `channels` row (`kind = 'dm'`) with exactly two
 //! `channel_members`. Message history, send, edit, delete and the WS
 //! topic are the same paths as a text channel. A group of friends
-//! ([`group`], GEL-311) is listed among the DMs, for a client that knows
-//! groups (`crate::knows`).
+//! ([`group`], GEL-311) is listed among the DMs.
 //!
 //! Who may open one is the relation (#563): friends open an ordinary DM,
 //! people who share a server a message request ([`request`]), anyone else
@@ -57,7 +56,6 @@ use crate::directory::tags::ServerTag;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
-use crate::knows::Knows;
 use crate::messages::replies;
 use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
@@ -79,8 +77,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/dms/{id}/members/me", delete(group::leave))
 }
 
-/// An entry of the caller's list: a DM or, for a client that knows them,
-/// a group. Each says which by its `kind`.
+/// An entry of the caller's list: a DM or a group. Each says which by its
+/// `kind`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Conversation {
@@ -452,17 +450,14 @@ pub struct OpenDmBody {
 async fn list_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
 ) -> Result<Json<Vec<Conversation>>, ApiError> {
     let mut list: Vec<Conversation> = load_list(&state, user.id)
         .await?
         .into_iter()
         .map(|dm| Conversation::Dm(Box::new(dm)))
         .collect();
-    if knows.groups {
-        let groups = group::load(&state, user.id, None).await?;
-        list.extend(groups.into_iter().map(Conversation::Group));
-    }
+    let groups = group::load(&state, user.id, None).await?;
+    list.extend(groups.into_iter().map(Conversation::Group));
     list.sort_by(|a, b| {
         b.pinned_at()
             .cmp(&a.pinned_at())
@@ -475,24 +470,19 @@ async fn list_dms(
 async fn get_dm(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<Json<Conversation>, ApiError> {
-    Ok(Json(
-        load_conversation(&state, channel_id, user.id, knows).await?,
-    ))
+    Ok(Json(load_conversation(&state, channel_id, user.id).await?))
 }
 
-/// DM or group `channel_id` as the caller sees it; a group only for a
-/// client that knows groups.
+/// DM or group `channel_id` as the caller sees it.
 async fn load_conversation(
     state: &AppState,
     channel_id: Uuid,
     user_id: Uuid,
-    knows: Knows,
 ) -> Result<Conversation, ApiError> {
     match load_one(state, channel_id, user_id).await {
-        Err(ApiError::NotFound) if knows.groups => Ok(Conversation::Group(
+        Err(ApiError::NotFound) => Ok(Conversation::Group(
             group::load_one(state, channel_id, user_id).await?,
         )),
         dm => dm.map(|dm| Conversation::Dm(Box::new(dm))),
@@ -789,31 +779,28 @@ pub(crate) async fn accept_between(
 async fn pin_dm(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<Json<Conversation>, ApiError> {
-    set_pinned(&state, channel_id, user.id, knows, true).await
+    set_pinned(&state, channel_id, user.id, true).await
 }
 
 /// `DELETE /api/dms/{id}/pin`: the DM or group goes back among the others.
 async fn unpin_dm(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<Json<Conversation>, ApiError> {
-    set_pinned(&state, channel_id, user.id, knows, false).await
+    set_pinned(&state, channel_id, user.id, false).await
 }
 
 async fn set_pinned(
     state: &AppState,
     channel_id: Uuid,
     user_id: Uuid,
-    knows: Knows,
     pinned: bool,
 ) -> Result<Json<Conversation>, ApiError> {
     let mut tx = state.db.begin().await?;
-    let listed = lock_listed(&mut tx, channel_id, user_id, knows).await?;
+    let listed = lock_listed(&mut tx, channel_id, user_id).await?;
     // Past every other pin of the caller's, so a clock that stepped back
     // still puts the newest pin first.
     let changed = sqlx::query(
@@ -837,9 +824,7 @@ async fn set_pinned(
         crate::gateway::delivery::wake(state);
         info!(channel_id = %channel_id, user_id = %user_id, pinned, "dm pin changed");
     }
-    Ok(Json(
-        load_conversation(state, channel_id, user_id, knows).await?,
-    ))
+    Ok(Json(load_conversation(state, channel_id, user_id).await?))
 }
 
 /// `POST /api/dms/{id}/close`: the DM leaves the caller's list, read up to
@@ -850,12 +835,11 @@ async fn set_pinned(
 async fn close_dm(
     State(state): State<AppState>,
     session: CurrentSession,
-    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<StatusCode, ApiError> {
     let user_id = session.user.id;
     let mut tx = state.db.begin().await?;
-    match lock_listed(&mut tx, channel_id, user_id, knows).await? {
+    match lock_listed(&mut tx, channel_id, user_id).await? {
         Listed::Group => return Err(ApiError::GroupNotClosable),
         Listed::Dm {
             request_by: Some(_),
@@ -910,24 +894,21 @@ impl Listed {
 }
 
 /// Takes the channel lock of DM `channel_id` in the caller's list, or of a
-/// group they are in for a client that knows groups. `404` for one the
-/// caller is not in and for a request sent to them, which is not in their
-/// list.
+/// group they are in. `404` for one the caller is not in and for a request
+/// sent to them, which is not in their list.
 async fn lock_listed(
     tx: &mut Transaction<'_, Postgres>,
     channel_id: Uuid,
     user_id: Uuid,
-    knows: Knows,
 ) -> Result<Listed, ApiError> {
     crate::gateway::delivery::lock_channel(&mut *tx, channel_id).await?;
     let found: Option<(bool, Option<Uuid>)> = sqlx::query_as(
         "SELECT c.kind = 'group', c.dm_request_by FROM channels c \
          JOIN channel_members me ON me.channel_id = c.id AND me.user_id = $2 \
-         WHERE c.id = $1 AND (c.kind = 'dm' OR (c.kind = 'group' AND $3)) FOR UPDATE OF me",
+         WHERE c.id = $1 AND c.kind IN ('dm', 'group') FOR UPDATE OF me",
     )
     .bind(channel_id)
     .bind(user_id)
-    .bind(knows.groups)
     .fetch_optional(&mut **tx)
     .await?;
     match found {

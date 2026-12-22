@@ -137,9 +137,6 @@ pub(super) struct Socket {
     /// joined it: it reads nothing written before
     /// ([`Gateway::history_from`]). Refreshed by every access check.
     groups: HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
-    /// What the client said it knows (`/ws?knows=…`, [`crate::knows`]).
-    /// remove in v0.29.
-    pub(super) knows: crate::knows::Knows,
     pub(super) voice_rosters: HashMap<Uuid, Roster>,
     /// Channels this socket started typing in (`server`, `channel`).
     typing: HashSet<(Uuid, Uuid)>,
@@ -263,7 +260,6 @@ impl ConnTable {
                 scopes: HashMap::new(),
                 dms: HashSet::new(),
                 groups: HashMap::new(),
-                knows: crate::knows::Knows::default(),
                 voice_rosters: HashMap::new(),
                 typing: HashSet::new(),
                 topics: HashSet::new(),
@@ -310,13 +306,6 @@ impl ConnTable {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.dms.insert(group_id);
             socket.groups.insert(group_id, joined_at);
-        }
-    }
-
-    /// Records what the socket's client knows, before its first frame.
-    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
-        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
-            socket.knows = knows;
         }
     }
 
@@ -870,9 +859,7 @@ impl Gateway {
             return false;
         };
         match frame {
-            ServerFrame::Resync | ServerFrame::Dm { .. } => true,
-            // remove in v0.29 (`crate::knows`).
-            ServerFrame::Group { .. } => socket.knows.groups,
+            ServerFrame::Resync | ServerFrame::Dm { .. } | ServerFrame::Group { .. } => true,
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
@@ -1231,22 +1218,6 @@ impl Gateway {
         joined_at: chrono::DateTime<chrono::Utc>,
     ) {
         self.connections.mark_group(id, group_id, joined_at).await
-    }
-
-    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
-        self.connections.set_knows(id, knows).await
-    }
-
-    /// What the socket's client said it knows ([`Self::set_knows`]).
-    pub async fn knows(&self, id: ConnId) -> crate::knows::Knows {
-        self.connections
-            .inner
-            .sockets
-            .read()
-            .await
-            .get(&id)
-            .map(|socket| socket.knows)
-            .unwrap_or_default()
     }
 
     pub async fn socket_meta(&self, id: ConnId) -> Option<(Uuid, HashSet<Uuid>)> {
@@ -1613,25 +1584,6 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
-        self.publish_user_raw(user, raw).await
-    }
-
-    /// [`Self::publish_user`] for a frame about a group (GEL-311): only the
-    /// sockets that know groups get it. remove in v0.29 (`crate::knows`).
-    pub async fn publish_group_user(
-        &self,
-        user: Uuid,
-        frame: &super::protocol::UserFrame,
-    ) -> Result<(), ApiError> {
-        let mut value = serde_json::to_value(frame)
-            .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
-        if let Some(fields) = value.as_object_mut() {
-            fields.insert("grp".to_owned(), serde_json::Value::Bool(true));
-        }
-        self.publish_user_raw(user, value.to_string()).await
-    }
-
-    async fn publish_user_raw(&self, user: Uuid, raw: String) -> Result<(), ApiError> {
         self.connections.ensure_subscriber();
         let channel = format!("{USER_PREFIX}{user}");
         self.connections
