@@ -1,6 +1,0 @@
-{
-  global:
-    gm_*;
-  local:
-    *;
-};

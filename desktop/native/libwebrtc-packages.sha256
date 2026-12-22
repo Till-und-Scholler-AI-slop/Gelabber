@@ -1,6 +1,0 @@
-# SHA-256 of the stored libwebrtc packages, the assets of the
-# libwebrtc-packages release. CI fetches a package only when its line is
-# here and its hash matches; any other package is built from source. The run
-# that stores a new package prints the line to add.
-d3a7bbf58199fbc616bb0c35ba231c6debf518f5d204e7c4b3df50cdf91ccaed  libwebrtc-windows-x64-eae3cfcd711ebf55eec53029a9f2681bd1b966425e87e68473510a4f5d8a2bfc.tar.gz
-0c1dd4d151022f699c41cab4ebcbc2065565918e3446a4d877c360f28e86fade  libwebrtc-linux-x64-65a6975d0b4af98f264c3e390d3e65ae79f0b2c8f1b8a7f8bddcf99aa0f5ce94.tar.zst
