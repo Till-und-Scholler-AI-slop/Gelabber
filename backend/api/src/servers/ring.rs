@@ -4,8 +4,9 @@
 //! Whoever sits in the voice channel may ring a member who may join it. The
 //! one rung hears it on every open client (the `rg` frame) and by push when
 //! no page is in front (`push::voice::ring`); on "Nicht stören" or with the
-//! server muted only a quiet notice comes, no push. A ring is never stored:
-//! what limits it and what a tap on its push asks for lives in Redis.
+//! server or the channel's category muted only a quiet notice comes, no
+//! push. A ring is never stored: what limits it and what a tap on its push
+//! asks for lives in Redis.
 //!
 //! A caller who is blocked by the person gets the answer anyone gets, and
 //! nothing arrives. So that the limit on rings to one person does not tell
@@ -226,10 +227,19 @@ async fn deliver(
         " OR EXISTS (SELECT 1 FROM notification_settings n \
                      WHERE n.user_id = u.id AND n.scope_kind = 'server' AND n.scope_id = $2 \
                        AND n.muted AND (n.muted_until IS NULL OR n.muted_until > now())) \
-         FROM users u WHERE u.id = $1"
+             OR ",
+        crate::category_mutes!(),
+        " FROM users u \
+         LEFT JOIN channels ch ON ch.id = $3 \
+         LEFT JOIN notification_settings cs ON cs.user_id = u.id \
+           AND cs.scope_kind = 'channel' AND cs.scope_id = ch.id \
+         LEFT JOIN notification_settings gs ON gs.user_id = u.id \
+           AND gs.scope_kind = 'category' AND gs.scope_id = ch.category_id \
+         WHERE u.id = $1"
     ))
     .bind(target)
     .bind(room.server)
+    .bind(room.channel)
     .fetch_one(&state.db)
     .await?;
     let from = Author {

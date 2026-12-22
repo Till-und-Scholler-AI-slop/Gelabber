@@ -3355,6 +3355,135 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+/// GEL-171: a category's level and mute decide for a push about its
+/// channels, of a message, a Live, a call that begins and a reaction, unless
+/// the channel has a level of its own.
+#[sqlx::test]
+async fn a_category_setting_decides_what_pushes_from_its_channels(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let created = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/categories"),
+            Some(json!({"name": "Orga"})),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let category = created.body["id"].as_str().unwrap().to_owned();
+    let mut inside = Vec::new();
+    for (name, kind) in [
+        ("eins", "text"),
+        ("zwei", "text"),
+        ("drei", "text"),
+        ("Laut", "text"),
+        ("Runde", "voice"),
+        ("Zweite Runde", "voice"),
+    ] {
+        let r = a
+            .send(
+                Method::POST,
+                &format!("/api/servers/{server}/channels"),
+                Some(json!({"name": name, "kind": kind, "category_id": category})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        inside.push(r.body["id"].as_str().unwrap().to_owned());
+    }
+    let [first, second, third, loud, room, other_room] = &inside[..] else {
+        unreachable!()
+    };
+    let quiet = |level: Value, muted: bool| json!({"level": level, "muted": muted});
+    let category_path = format!("/api/categories/{category}/notification-settings");
+
+    // "Nothing" goes before the server's "all", for a mention too.
+    level(&mut b, "categories", &category, json!("none")).await;
+    post(&mut a, first, &format!("<@{bob}> nichts")).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 1").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
+
+    // "All" goes before a server whose default is "mentions".
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({"default_notify_level": "mentions"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    level(&mut b, "categories", &category, json!("all")).await;
+    post(&mut a, second, "alles").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "alles");
+
+    // Muted: no message, Live, call or reaction from it.
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({"level": "all", "voice": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"reactions": "all"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let own = post(&mut b, third, "von mir").await;
+    let r = b
+        .send(Method::PUT, &category_path, Some(quiet(json!(null), true)))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    post(&mut a, third, &format!("<@{bob}> stumm")).await;
+    let r = a
+        .send(
+            Method::PUT,
+            &format!(
+                "/api/messages/{}/reactions/%F0%9F%91%8D",
+                own["id"].as_str().unwrap()
+            ),
+            None,
+        )
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    go_live(&mut ada, &server, room).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 2").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
+
+    // A channel's own level goes before the category's mute.
+    level(&mut b, "channels", loud, json!("all")).await;
+    post(&mut a, loud, "hier schon").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "hier schon");
+
+    // The mute over, a call pushes again.
+    let r = b
+        .send(Method::PUT, &category_path, Some(quiet(json!(null), false)))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    sig(&mut ada, &server, other_room, "j", None).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist im Sprachkanal Zweite Runde."
+    );
+}
+
 /// Sets the member's own Live choice for the server (GEL-235).
 async fn live_choice(client: &mut Client, server: &str, live: bool) {
     let r = client
