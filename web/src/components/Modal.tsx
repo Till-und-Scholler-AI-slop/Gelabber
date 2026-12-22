@@ -17,6 +17,7 @@ import {
 } from "./modalClose.ts";
 import { IconButton } from "./ui/IconButton.tsx";
 import { useLastOpen, usePresence } from "./ui/usePresence.ts";
+import { useSheetDrag } from "./ui/useSheetDrag.ts";
 import "./ui/ui.css";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -51,9 +52,10 @@ type ModalProps = {
 /**
  * Native `<dialog>` so focus trapping, Escape and the backdrop come from the
  * browser. The title stays put while the body scrolls, and "Schließen" is
- * always there. Under 640px it is a bottom sheet. Closed, it lets go of the
- * page and focus at once, and stays drawn, inert and showing its last
- * content, for its exit.
+ * always there. Under 640px it is a bottom sheet with a handle; dragged down
+ * by it or the title, it does what Esc does. Closed, it lets go of the page
+ * and focus at once, and stays drawn, inert and showing its last content, for
+ * its exit.
  */
 export function Modal({
   open,
@@ -78,6 +80,7 @@ export function Modal({
     latest.current = { open, onClose, fallbackFocus };
   });
   const close = () => void requestClose({ dirty, onClose });
+  const drag = useSheetDrag(ref, open, close);
   const [backdrop] = useState(backdropClicks);
   const { mounted, state } = usePresence(open, ref);
   const [shownTitle, shownChildren, shownFooter] = useLastOpen(open, [
@@ -165,7 +168,8 @@ export function Modal({
     >
       {mounted ? (
         <>
-          <header className="gel-modal__header">
+          <div className="ui-sheet__grip" aria-hidden="true" {...drag} />
+          <header className="gel-modal__header" {...drag}>
             <h2 id={titleId}>{shownTitle}</h2>
           </header>
           <div className="gel-modal__body">{shownChildren}</div>

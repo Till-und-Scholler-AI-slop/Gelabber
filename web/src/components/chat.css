@@ -341,6 +341,38 @@ button.dm-peer-button:hover {
   padding-top: 1px;
   padding-bottom: 1px;
 }
+/* A finger swipes the message to the left to answer it (useSwipeToReply.ts);
+   up and down still scroll. The row follows by --lr-swipe, the icon stays in
+   place beside it and shows as the row clears it. */
+.lr-message-row[data-swipe] {
+  touch-action: pan-y pinch-zoom;
+}
+.lr-message-row:is([data-swipe="moving"], [data-swipe="armed"]) {
+  translate: calc(-1 * var(--lr-swipe));
+}
+.lr-message-row[data-swipe="returning"],
+.lr-message-row[data-swipe="returning"] .lr-message-swipe {
+  transition:
+    translate var(--lr-dur) var(--lr-ease-enter),
+    opacity var(--lr-dur) var(--lr-ease-enter);
+}
+.lr-message-swipe {
+  position: absolute;
+  inset-block: 0;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--lr-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+:is([data-swipe="moving"], [data-swipe="armed"]) > .lr-message-swipe {
+  translate: var(--lr-swipe);
+  opacity: calc(var(--lr-swipe-share) * 2 - 1);
+}
+[data-swipe="armed"] > .lr-message-swipe {
+  color: var(--lr-accent);
+}
 .lr-message-row:hover,
 .lr-message-row:focus-within {
   background: color-mix(in srgb, var(--lr-bg), var(--lr-text) 3.5%);

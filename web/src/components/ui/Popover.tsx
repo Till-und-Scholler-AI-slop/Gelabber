@@ -20,6 +20,7 @@ import {
 } from "./popoverPosition.ts";
 import type { PresenceState } from "./presence.ts";
 import { useLastOpen, usePresence } from "./usePresence.ts";
+import { useSheetDrag } from "./useSheetDrag.ts";
 import "./ui.css";
 
 export type { PopoverPlacement };
@@ -63,7 +64,8 @@ type SurfaceProps = PopoverProps & {
 /**
  * A small panel attached to the control that opened it. Esc, a press
  * outside and tabbing away close it; focus starts inside and returns to the
- * opener. Under 640px or on a touch screen it is a bottom sheet. Closed, it
+ * opener. Under 640px or on a touch screen it is a bottom sheet, which also
+ * closes when it is dragged down by its handle or title. Closed, it
  * stays a moment for its exit, inert and showing what it showed.
  */
 export function Popover(props: PopoverProps) {
@@ -244,6 +246,7 @@ function PopoverSheet({
     [onSurface],
   );
   const open = state === "open";
+  const drag = useSheetDrag(dialog, open, onClose);
   const [backdrop] = useState(backdropClicks);
   // Closed (or gone while open), it lets go of the page and focus at once,
   // so an entry that moves focus, like "Antworten" to the composer, keeps
@@ -279,7 +282,7 @@ function PopoverSheet({
           onClose();
       }}
     >
-      <div className="ui-sheet__grip" aria-hidden="true" />
+      <div className="ui-sheet__grip" aria-hidden="true" {...drag} />
       {/* Focus starts on the title, not on the first entry: on a phone that
           would open the keyboard for a text field or suggest a choice
           nobody made. */}
@@ -287,6 +290,7 @@ function PopoverSheet({
         className="ui-sheet__title"
         tabIndex={-1}
         {...dialogInitialFocus(true)}
+        {...drag}
       >
         {label}
       </h2>

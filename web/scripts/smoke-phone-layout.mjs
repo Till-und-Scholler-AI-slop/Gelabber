@@ -13,7 +13,10 @@
 //  - on a desktop, the user panel and the call bar form one strip, and the
 //    bar's controls keep one height whether they are on or off;
 //  - upright, only the navigation drawer's button is at the top left of a
-//    text channel and of the settings (GEL-89).
+//    text channel and of the settings (GEL-89);
+//  - the browser's own touch: a finger scrolls the messages up and down and
+//    swipes one to the left to answer it, and drags a sheet down to close it
+//    (GEL-341).
 // WebKit itself is not covered here; real phones remain device checks.
 // Run in web/: node scripts/smoke-phone-layout.mjs
 // GELABBER_PHONE_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
@@ -422,6 +425,132 @@ async function topLeft() {
   await done(device);
 }
 
+/** One finger from the middle of an element along `way`, a list of
+ * distances from there, as the browser's own touch input: the page scrolls
+ * and taps by it. Waits before it lifts, so that it ends as no flick. */
+async function finger(page, target, ...way) {
+  const box = await target.boundingBox();
+  const input = await page.context().newCDPSession(page);
+  const touch = (type, [dx, dy] = []) =>
+    input.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints:
+        dx === undefined
+          ? []
+          : [
+              {
+                x: box.x + box.width / 2 + dx,
+                y: box.y + box.height / 2 + dy,
+              },
+            ],
+    });
+  await touch("touchStart", [0, 0]);
+  let [x, y] = [0, 0];
+  for (const [toX, toY] of way) {
+    for (let step = 1; step <= 8; step++)
+      await touch("touchMove", [
+        x + ((toX - x) * step) / 8,
+        y + ((toY - y) * step) / 8,
+      ]);
+    [x, y] = [toX, toY];
+  }
+  await page.waitForTimeout(150);
+  return async () => {
+    await touch("touchEnd");
+    await input.detach();
+  };
+}
+
+/** Swiping a message and dragging its menu, with scrolling as it was. */
+async function gestures() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  const list = page.locator('[role="log"]');
+  const scrolled = () => list.evaluate((log) => Math.round(log.scrollTop));
+  const row = page.locator(".lr-message-row").filter({
+    hasText: "Nachricht 21:",
+  });
+  const text = row.locator(".lr-message-text");
+  const at = (target) =>
+    target.evaluate((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return [Math.round(left), Math.round(top)];
+    });
+  const bar = page.locator(".lr-composer-reply");
+
+  // Up and down, also a little aslant, the finger scrolls and nothing else.
+  const start = await scrolled();
+  await (
+    await finger(page, text, [20, 120])
+  )();
+  await page.waitForFunction(
+    (from) => document.querySelector('[role="log"]').scrollTop < from - 60,
+    start,
+  );
+  assert.equal(await bar.count(), 0, "scrolling started a reply");
+  await page.locator(".lr-jump-latest").waitFor();
+  await page.tap(".lr-jump-latest");
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role="log"]');
+    return log.scrollHeight - log.scrollTop - log.clientHeight <= 1;
+  });
+  await frames(page);
+
+  // A swipe that starts on a control does not press it as well.
+  const [rest] = await at(row);
+  const name = row.locator(".lr-message-author [data-person]");
+  const lift = await finger(page, name, [-70, 5]);
+  assert.equal((await at(row))[0], rest - 70, "the row is not at the finger");
+  await lift();
+  await bar.waitFor();
+  // The finger also drifted down a little: that scrolled nothing.
+  await atEnd(page, "after swiping a message");
+  assert.ok(
+    await page.evaluate(() =>
+      document.activeElement.matches(".lr-composer textarea"),
+    ),
+    "the composer has no focus after a swipe",
+  );
+  assert.equal(
+    await page.locator("dialog[open]").count(),
+    0,
+    "the swipe also pressed the author's name",
+  );
+  await page.waitForFunction(
+    () => !document.querySelector(".lr-message-swipe"),
+  );
+  assert.equal((await at(row))[0], rest, "the row did not go back");
+
+  // Held, the message opens its menu; the sheet goes with the finger.
+  const sheet = page.locator(".ui-sheet");
+  const held = await finger(page, text);
+  await sheet.waitFor();
+  await held();
+  const grip = sheet.locator(".ui-sheet__grip");
+  const settled = () =>
+    sheet.evaluate((element) =>
+      Promise.all(
+        element.getAnimations().map((animation) => animation.finished),
+      ),
+    );
+  await settled();
+  const [, top] = await at(sheet);
+  const early = await finger(page, grip, [0, 60]);
+  assert.equal(
+    (await at(sheet))[1],
+    top + 60,
+    "the sheet is not at the finger",
+  );
+  await early();
+  await settled();
+  assert.equal((await at(sheet))[1], top, "the sheet did not go back up");
+  await (
+    await finger(page, grip, [0, 160])
+  )();
+  await sheet.waitFor({ state: "detached" });
+  await done(device);
+}
+
 const VOICE_STATES = {
   "in a call with a stream": {
     status: "joined",
@@ -778,6 +907,11 @@ try {
   await topLeft();
   console.log(
     "PASS: upright, only the navigation button is at the top left, in a text channel and in the settings",
+  );
+  step = "gestures";
+  await gestures();
+  console.log(
+    "PASS: a finger scrolls the messages, swipes one to answer it, and drags its menu down to close it",
   );
   step = "phone on its side";
   await blockedSound();
