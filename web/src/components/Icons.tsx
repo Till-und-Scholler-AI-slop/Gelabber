@@ -380,6 +380,16 @@ export function UsersIcon(props: IconProps) {
   );
 }
 
+/** Someone who wants to join (GEL-146). */
+export function UserPlusIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="9" cy="7.5" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6" />
+    </svg>
+  );
+}
+
 /** Colors and designs: the themes. */
 export function PaletteIcon(props: IconProps) {
   return (

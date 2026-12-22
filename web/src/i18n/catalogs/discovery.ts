@@ -27,6 +27,8 @@ export const discovery = defineCatalog(
     "actions.open": "Öffnen",
     "request.title": "Beitritt anfragen",
     "request.lead": "Anfrage an {name}",
+    "request.moderators":
+      "Bis zur Entscheidung können die Moderatoren des Servers dein Profil sehen und dir schreiben.",
     "request.message": "Nachricht (optional)",
     "request.messageHint": "Bis zu 300 Zeichen.",
     "request.submit": "Anfrage senden",
@@ -35,6 +37,11 @@ export const discovery = defineCatalog(
     "actions.report": "Melden",
     "actions.withdraw": "Anfrage zurückziehen",
     "toasts.joined": "Du bist jetzt Mitglied von {name}.",
+    "joinNotice.one": "{name} möchte beitreten",
+    "joinNotice.many": {
+      one: "{count} neue Beitrittsanfrage",
+      other: "{count} neue Beitrittsanfragen",
+    },
     // The listing behind a clicked server tag (GEL-98).
     "card.title": "Server im Verzeichnis",
     "card.unavailable": "Dieser Server ist nicht verfügbar.",
@@ -63,6 +70,8 @@ export const discovery = defineCatalog(
     "actions.open": "Open",
     "request.title": "Request to join",
     "request.lead": "Request to {name}",
+    "request.moderators":
+      "Until they decide, the server’s moderators can see your profile and message you.",
     "request.message": "Message (optional)",
     "request.messageHint": "Up to 300 characters.",
     "request.submit": "Send request",
@@ -71,6 +80,11 @@ export const discovery = defineCatalog(
     "actions.report": "Report",
     "actions.withdraw": "Withdraw request",
     "toasts.joined": "You are now a member of {name}.",
+    "joinNotice.one": "{name} wants to join",
+    "joinNotice.many": {
+      one: "{count} new request to join",
+      other: "{count} new requests to join",
+    },
     "card.title": "Server in the directory",
     "card.unavailable": "This server is not available.",
     "card.loadFailed": "The listing couldn’t be loaded.",

@@ -24,6 +24,7 @@ vi.mock("../auth/scope.ts", async (importOriginal) => ({
 }));
 
 import { serverKeys } from "../servers/queries.ts";
+import { joinNotice, joinNoticeText } from "./joinNotices.ts";
 import {
   applyDirectoryFrame,
   directoryKeys,
@@ -143,6 +144,25 @@ describe("jq: a queue changed", () => {
     const queryClient = client();
     await applyDirectoryFrame(queryClient, stamp, { op: "ns" });
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+});
+
+describe("jq: new requests are announced", () => {
+  const lena = { id: "lena", name: "Lena", username: "lena", avatar_url: null };
+
+  it("reads who asked, or how many did", () => {
+    const one = joinNotice({ op: "jq", s: "home", n: 1, w: { n: 1, u: lena } });
+    expect(one).toEqual({ serverId: "home", count: 1, user: lena });
+    expect(joinNoticeText(one!)).toBe("Lena möchte beitreten");
+    const more = joinNotice({ op: "jq", s: "home", n: 5, w: { n: 3 } });
+    expect(more).toEqual({ serverId: "home", count: 3, user: null });
+    expect(joinNoticeText(more!)).toBe("3 neue Beitrittsanfragen");
+  });
+
+  it("is none for a count alone, nor for a malformed notice", () => {
+    expect(joinNotice({ op: "jq", s: "home", n: 3 })).toBeNull();
+    for (const w of [null, "new", {}, { n: 0 }, { n: "3" }])
+      expect(joinNotice({ op: "jq", s: "home", n: 3, w })).toBeNull();
   });
 });
 

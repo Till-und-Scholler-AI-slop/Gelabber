@@ -131,7 +131,7 @@ impl Toast {
     /// A request's card has a row of buttons under its text.
     fn height(&self) -> f32 {
         match self.source {
-            Source::Request(_) | Source::Ring(_) => HEIGHT + ACTIONS,
+            Source::Request(_) | Source::JoinRequests | Source::Ring(_) => HEIGHT + ACTIONS,
             _ => HEIGHT,
         }
     }
@@ -139,7 +139,10 @@ impl Toast {
     /// Its text is a sentence that names the person itself, over a row of
     /// buttons.
     fn asks(&self) -> bool {
-        matches!(self.source, Source::Request(_) | Source::Ring(_))
+        matches!(
+            self.source,
+            Source::Request(_) | Source::JoinRequests | Source::Ring(_)
+        )
     }
 
     /// What a burst stacks on: [`Source::key`].
@@ -164,6 +167,9 @@ pub struct MessageToasts {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last notice of new requests to join
+    /// (`State::join_requests_arrived`) handled.
+    join_request_seen: u64,
 }
 
 /// What a toast announces.
@@ -177,6 +183,8 @@ enum Source {
     Operator,
     Live(LiveToast),
     Request(RequestToast),
+    /// New requests to join the server (GEL-146): a click opens their queue.
+    JoinRequests,
     AtMessage(AtMessage),
     /// Someone rings the account into a voice channel (GEL-202): the card
     /// stays until the ring is answered or over.
@@ -500,10 +508,11 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Taken while quiet too, so they do not all come once it ends.
-    let (reactions, reminders) = app.client.with_state(|s| {
+    let (reactions, reminders, join_requests) = app.client.with_state(|s| {
         (
             s.reactions_arrived.since(&mut toasts.reaction_seen),
             s.reminders_arrived.since(&mut toasts.reminder_seen),
+            s.join_requests_arrived.since(&mut toasts.join_request_seen),
         )
     });
     let device = crate::platform::notify::rules::LiveDevice {
@@ -522,11 +531,48 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             toasts.push(incoming, now);
         }
     }
+    for (server, new) in join_requests {
+        let open = *app.nav.route() == Route::ServerSettings(server);
+        if !quiet
+            && !open
+            && device.toasts
+            && let Some(incoming) = join_request_toast(app, server, &new)
+        {
+            toasts.push(incoming, now);
+        }
+    }
     // Meant for this person alone: whatever the toasts' switch says, and on
     // "Nicht stören" too (GEL-202).
     let at = Instant::now();
     let rings = app.client.with_state(|s| s.open_rings(at));
     toasts.follow_rings(rings, now, at);
+}
+
+/// New requests to join a server (GEL-146) as a popup under its name: who
+/// asked, or how many are new.
+fn join_request_toast(
+    app: &AppCtx,
+    server: Uuid,
+    new: &gelabber_client::JoinRequestNotice,
+) -> Option<Incoming> {
+    use crate::platform::notify::rules;
+    let at = app.client.http().server_now();
+    app.client.with_state(|s| {
+        let name = s.server(server)?.name.clone();
+        rules::join_notice_wanted(s, server, at).then(|| Incoming {
+            channel: server,
+            server,
+            dm: false,
+            voice_chat: false,
+            author: new.u.as_ref().map_or(&name, |u| &u.name).clone(),
+            label: name,
+            avatar: new.u.as_ref().and_then(|u| u.avatar_url.clone()),
+            person: new.u.as_ref().map(|u| u.id),
+            mentioned: false,
+            preview: rules::join_notice_text(new),
+            source: Source::JoinRequests,
+        })
+    })
 }
 
 /// A reaction to the account's message (GEL-231) as a popup: under where
@@ -1097,11 +1143,14 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let ring = matches!(toast.source, Source::Ring(_));
                 let sense = if ring { Sense::hover() } else { Sense::click() };
                 let card = ui.interact(rect, Id::unique(("message-toast", toast.id)), sense);
+                // A request's card has buttons: with "Annehmen" where it
+                // can be answered from here.
                 let request = match toast.source {
-                    Source::Request(request) => Some(request),
+                    Source::Request(request) => Some(request.event == RequestEvent::Incoming),
+                    Source::JoinRequests => Some(false),
                     _ => None,
                 };
-                // Each request is one: no count.
+                // Each request is one, or its sentence counts: no count.
                 let where_ = if toast.countdown.count > 1 && request.is_none() {
                     chat::toast_new_count(&toast.label, u64::from(toast.countdown.count))
                 } else {
@@ -1117,7 +1166,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                         egui::WidgetInfo::labeled(
                             egui::Role::Button,
                             true,
-                            if matches!(toast.source, Source::Live(_) | Source::Request(_)) {
+                            if request.is_some() || matches!(toast.source, Source::Live(_)) {
                                 shell::toast_open_live_label(&where_, &toast.preview)
                             } else if toast.mentioned {
                                 shell::toast_open_mentioned_label(
@@ -1222,7 +1271,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     watch_clicked = ui.put(r, Button::new(label).small()).clicked();
                 }
                 let (accept_clicked, view_clicked) = match request {
-                    Some(request) => request_actions(ui, rect, request, &toast.preview),
+                    Some(answer) => request_actions(ui, rect, answer, &toast.preview),
                     None => (false, false),
                 };
                 if ring {
@@ -1298,6 +1347,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     request.event,
                     request.kind,
                 ));
+        } else if matches!(t.source, Source::JoinRequests) {
+            app.nav
+                .navigate(&crate::platform::notify::rules::join_requests_path(
+                    t.server,
+                ));
         } else if matches!(t.source, Source::Operator) {
             app.nav.navigate(&Route::OperatorMessages.path());
         } else if t.dm {
@@ -1335,10 +1389,10 @@ fn sentence(ui: &Ui, text: &str, color: egui::Color32, max_width: f32) -> Block 
     Block::new(ui, job, text::BODY)
 }
 
-/// A request card's buttons: "Ansehen", and for one that waits for the
-/// account's answer "Annehmen". Returns which was clicked.
-fn request_actions(ui: &mut Ui, rect: Rect, request: RequestToast, text: &str) -> (bool, bool) {
-    let accept = (request.event == RequestEvent::Incoming).then(|| {
+/// A request card's buttons: "Ansehen", and "Annehmen" for one to `answer`
+/// from here. Returns which was clicked.
+fn request_actions(ui: &mut Ui, rect: Rect, answer: bool, text: &str) -> (bool, bool) {
+    let accept = answer.then(|| {
         Button::new(gelabber_i18n::friends::action_accept())
             .small()
             .primary()
@@ -1761,6 +1815,25 @@ mod tests {
             );
             click_role(&mut h, Role::Button, "Ansehen");
             wait_for_path(&mut h, &format!("/d/{DM}"));
+        }
+
+        /// GEL-146: a new request to join pops up with who asked, once for
+        /// each notice; "Ansehen" leads to the queue. A frame that only
+        /// counts says nothing.
+        #[test]
+        fn a_new_request_to_join_opens_the_queue() {
+            let (_config, api, mut h) = start("toast-join-request");
+            api.gateway.push(json!({"op": "jq", "s": HOME, "n": 1}));
+            api.gateway.push(json!({
+                "op": "jq", "s": HOME, "n": 2, "w": {"n": 1, "u": jonas()}
+            }));
+            wait_for(&mut h, "the popup", |h| !actions(h).is_empty());
+            assert_eq!(
+                actions(&h),
+                [("Ansehen".to_owned(), "Jonas möchte beitreten".to_owned())]
+            );
+            click_role(&mut h, Role::Button, "Ansehen");
+            wait_for_path(&mut h, &format!("/s/{HOME}/settings"));
         }
     }
 

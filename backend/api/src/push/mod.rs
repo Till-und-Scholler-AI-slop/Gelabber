@@ -51,6 +51,7 @@
 //! The words of a push come from `crate::i18n`, in each recipient's locale
 //! (#314).
 
+pub mod join_requests;
 pub mod last_call;
 pub mod reaction;
 pub mod reminder;
@@ -99,7 +100,8 @@ use webpush::{Receiver, Vapid};
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Kind {
-    /// A message in a server channel, mention or not.
+    /// A message in a server channel, mention or not, and new requests to
+    /// join a server.
     Server,
     /// A direct message, and an operator message.
     Dm,

@@ -433,6 +433,7 @@ async fn join(
         return Err(ApiError::NotFound);
     }
     let already = is_member(&mut tx, server_id, user.id).await?;
+    let mut waited = false;
     if !already {
         let safety = Safety::load(&mut *tx, server_id).await?;
         safety.allow_join()?;
@@ -441,16 +442,15 @@ async fn join(
         }
         safety.allow_name(&user.name)?;
         joins::insert_member(&mut tx, server_id, user.id, &JoinedVia::Directory).await?;
-        sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = $2")
-            .bind(server_id)
-            .bind(user.id)
-            .execute(&mut *tx)
-            .await?;
+        waited = requests::drop_requests(&mut tx, server_id, &[user.id]).await?;
     }
     tx.commit().await?;
     if !already {
         info!(server_id = %server_id, user_id = %user.id, "member joined via directory");
         servers::publish_joined(&state, server_id, user.id).await;
+    }
+    if waited {
+        requests::publish_queue(&state, server_id).await;
     }
     let member = membership::load(&state.db, server_id, user.id).await?;
     Ok(Json(member.into()))
@@ -553,7 +553,7 @@ async fn request(
         "INSERT INTO server_join_requests (server_id, user_id, message) VALUES ($1, $2, $3) \
          ON CONFLICT (server_id, user_id) DO UPDATE SET \
              message = EXCLUDED.message, status = 'pending', created_at = now(), \
-             decided_at = NULL, decided_by = NULL",
+             decided_at = NULL, decided_by = NULL, announced = false",
     )
     .bind(server_id)
     .bind(user.id)
@@ -562,7 +562,7 @@ async fn request(
     .await?;
     tx.commit().await?;
     info!(server_id = %server_id, user_id = %user.id, "join requested");
-    requests::publish_queue(&state, server_id).await;
+    requests::arrived(&state, server_id).await;
     Ok((
         StatusCode::CREATED,
         Json(RequestAnswer {

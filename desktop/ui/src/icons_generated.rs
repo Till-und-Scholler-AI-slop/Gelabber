@@ -44,6 +44,7 @@ pub enum Icon {
     Ban,
     User,
     Users,
+    UserPlus,
     Palette,
     Grid,
     Focus,
@@ -102,7 +103,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 95] = [
+    pub const ALL: [Icon; 96] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -143,6 +144,7 @@ impl Icon {
         Icon::Ban,
         Icon::User,
         Icon::Users,
+        Icon::UserPlus,
         Icon::Palette,
         Icon::Grid,
         Icon::Focus,
@@ -243,6 +245,7 @@ impl Icon {
             Icon::Ban => include_bytes!("../assets/icons/ban.svg"),
             Icon::User => include_bytes!("../assets/icons/user.svg"),
             Icon::Users => include_bytes!("../assets/icons/users.svg"),
+            Icon::UserPlus => include_bytes!("../assets/icons/user-plus.svg"),
             Icon::Palette => include_bytes!("../assets/icons/palette.svg"),
             Icon::Grid => include_bytes!("../assets/icons/grid.svg"),
             Icon::Focus => include_bytes!("../assets/icons/focus.svg"),

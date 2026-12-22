@@ -4,7 +4,12 @@
 // Open to every member; `serverSettingsSections` says who sees which
 // section and row; transfer and deletion need the owner.
 
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import {
+  useNavigate,
+  useParams,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import {
   useContext,
   useEffect,
@@ -67,8 +72,9 @@ import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
   useDirectoryStatus,
-  useJoinRequestCount,
+  useOpenJoinRequests,
 } from "../discover/queries.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
 import {
@@ -130,7 +136,8 @@ import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { FormActions } from "./FormActions.tsx";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
-import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { JoinRequestQueue } from "./JoinRequests.tsx";
+import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
@@ -182,23 +189,34 @@ const SECTION_LABEL = {
 
 const sectionId = (id: SectionId) => `server-settings-${id}`;
 
-/** The section the address names (`#server-settings-…`), if any. */
-function openedSection(sections: readonly SectionId[]): SectionId | null {
-  if (typeof window === "undefined") return null;
-  const hash = window.location.hash.slice(1);
-  return sections.find((id) => sectionId(id) === hash) ?? null;
+/** A heading an address can name, and the section it is in. */
+type Target = { heading: string; section: SectionId };
+
+const sectionTarget = (section: SectionId): Target => ({
+  heading: sectionId(section),
+  section,
+});
+
+/** What `#server-settings-…` names, whether or not the page shows it. */
+function linkedTarget(hash: string): Target | null {
+  if (hash === JOIN_REQUESTS_FRAGMENT)
+    return { heading: hash, section: "verzeichnis" };
+  const section = (Object.keys(SECTION_LABEL) as SectionId[]).find(
+    (id) => sectionId(id) === hash,
+  );
+  return section ? sectionTarget(section) : null;
 }
 
 /**
- * Brings a section's heading up under the anchor row. Only this scroller
+ * Brings a target's heading up under the anchor row. Only this scroller
  * moves: scrollIntoView would also shift the shell around it (it scrolls
  * clipped ancestors too).
  */
 function scrollToSection(
   element: HTMLElement,
-  id: SectionId,
+  target: Target,
 ): HTMLElement | null {
-  const heading = document.getElementById(sectionId(id));
+  const heading = document.getElementById(target.heading);
   if (!heading) return null;
   const margin = parseFloat(getComputedStyle(heading).scrollMarginTop) || 0;
   element.scrollBy({
@@ -224,8 +242,13 @@ function useCurrentSection(
   const jumped = useRef<SectionJump<SectionId> | null>(null);
   // Opened at a section (`#server-settings-gefahrenzone` from Konto
   // löschen): go there and mark it, again while content loading above moves
-  // it, until the reader scrolls or clicks by themselves.
-  const opened = useRef(openedSection(sections));
+  // it, until the reader scrolls or clicks by themselves. The section may
+  // still be missing, as Verzeichnis is until the instance answered.
+  const opened = useRef(
+    typeof window === "undefined"
+      ? null
+      : linkedTarget(window.location.hash.slice(1)),
+  );
   const key = sections.join(" ");
 
   useEffect(() => {
@@ -233,10 +256,11 @@ function useCurrentSection(
     if (!element) return;
     const ids = key.split(" ") as SectionId[];
     const follow = () => {
-      const id = opened.current;
-      if (!id || !ids.includes(id) || !scrollToSection(element, id)) return;
-      jumped.current = { id, scrollTop: element.scrollTop };
-      setCurrent(id);
+      const target = opened.current;
+      if (!target || !ids.includes(target.section)) return;
+      if (!scrollToSection(element, target)) return;
+      jumped.current = { id: target.section, scrollTop: element.scrollTop };
+      setCurrent(target.section);
     };
     const release = () => {
       opened.current = null;
@@ -295,14 +319,27 @@ function useCurrentSection(
       row.scrollBy({ left: box.right - bounds.right + 32 });
   }, [current, nav]);
 
-  const jump = (id: SectionId) => {
+  const jumpTo = (target: Target) => {
     const element = scroller.current;
-    const heading = element && scrollToSection(element, id);
+    const heading = element && scrollToSection(element, target);
     if (!element || !heading) return;
     heading.focus({ preventScroll: true });
-    jumped.current = { id, scrollTop: element.scrollTop };
-    setCurrent(id);
+    jumped.current = { id: target.section, scrollTop: element.scrollTop };
+    setCurrent(target.section);
   };
+  const jump = (id: SectionId) => jumpTo(sectionTarget(id));
+
+  // A link to a section while the page is open already, as the server
+  // menu's "Beitrittsanfragen" (GEL-146): the page stays, so go there.
+  const router = useRouter();
+  useEffect(() =>
+    router.subscribe("onResolved", ({ toLocation, pathChanged }) => {
+      const target = linkedTarget(toLocation.hash);
+      if (!target || pathChanged) return;
+      opened.current = target;
+      jumpTo(target);
+    }),
+  );
   return [current, jump] as const;
 }
 
@@ -321,8 +358,7 @@ function Settings({ server }: { server: ServerDetail }) {
   const nav = useRef<HTMLElement>(null);
   const unsaved = useUnsavedForms();
   const [current, jump] = useCurrentSection(sections, scroller, nav);
-  // Only read here: the queue in the section loads it, `jq` keeps it current.
-  const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const requestCount = useOpenJoinRequests(server);
   const tr = useT(reports);
   // Read with the list in its section, like the requests.
   const flagCount = useFlagCount(server, false);
@@ -406,8 +442,11 @@ function Settings({ server }: { server: ServerDetail }) {
                   languages={directory.languages}
                 />
               ) : (
-                // Switched off by the operator: only a note (GEL-219).
-                <Section id="verzeichnis" hint={t("directory.off")} />
+                // Switched off by the operator (GEL-219): no listing, but
+                // requests from before are still answered.
+                <Section id="verzeichnis" hint={t("directory.off")}>
+                  <JoinRequestQueue server={server} />
+                </Section>
               )
             ) : null}
             {shows("gemeldet") ? (

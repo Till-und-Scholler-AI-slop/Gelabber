@@ -82,6 +82,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   requests. The server stores both choices with the account until it is
   deleted. Others are not shown the choice; they only no longer get the
   button to send such a request.
+- **Requests to join a server:** a person can ask to join a server in the
+  directory, with a short text. While the request waits, the server's
+  moderators see it, can open the person's profile and can send them a
+  message request; the dialog says so. Decided join requests are kept for
+  30 days with who decided and when, without the text. The server's
+  moderators see this list. It goes earlier when the person's account or the
+  server is deleted; deleting the account of whoever decided removes only
+  their name. A withdrawn request leaves nothing. The data export contains
+  the person's own decided requests.
 - **What a profile shows:** a person's profile shows when the account was
   created. To people who may see the whole profile it also shows which
   servers and which friends the two of them share, and since when they are

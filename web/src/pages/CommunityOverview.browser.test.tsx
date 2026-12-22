@@ -13,11 +13,15 @@ import { render } from "vitest-browser-react";
 // The app's tokens and sheets: the card is measured as the app draws it.
 import "../theme/startup.ts";
 import "../index.css";
+import { scopeGeneration } from "../auth/scope.ts";
+import { useSession } from "../auth/session.ts";
+import { directoryKeys } from "../discover/queries.ts";
 import type { Message } from "../messages/types.ts";
 import type { MissedCard } from "../servers/overview.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { closeInbox, useInboxView } from "../components/inboxView.ts";
 import {
+  JoinRequestsCard,
   MissedChannel,
   MoreChannels,
   StreamVideo,
@@ -177,6 +181,55 @@ async function mountMissedCard(messages?: Message[]) {
     </QueryClientProvider>,
   );
 }
+
+// GEL-146: requests to join show without opening the settings.
+describe("the join requests card", () => {
+  afterEach(() => useSession.setState({ status: "anonymous", user: null }));
+
+  it("leads to the queue while requests wait, and is gone after", async () => {
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "ada", name: "Ada", email: "ada@example.test" } as never,
+    });
+    const client = new QueryClient();
+    const count = directoryKeys.requestCount("ada", scopeGeneration(), "s1");
+    client.setQueryData(count, 2);
+    const server = {
+      id: "s1",
+      role: "member",
+      permissions: ["moderate_members"],
+    } as unknown as ServerDetail;
+    const root = createRootRoute();
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({
+          getParentRoute: () => root,
+          path: "/s/$serverId",
+          component: () => <JoinRequestsCard server={server} />,
+        }),
+        createRoute({
+          getParentRoute: () => root,
+          path: "/s/$serverId/settings",
+        }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/s/s1"] }),
+    });
+    await render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router as never} />
+      </QueryClientProvider>,
+    );
+    const card = page.getByRole("region", { name: "Beitrittsanfragen" });
+    await expect
+      .element(card.getByText("2 Personen möchten beitreten"))
+      .toBeVisible();
+    await expect
+      .element(card.getByRole("link", { name: "Ansehen" }))
+      .toHaveAttribute("href", "/s/s1/settings#server-settings-beitrittsanfragen");
+    client.setQueryData(count, 0);
+    await expect.element(card).not.toBeInTheDocument();
+  });
+});
 
 // GEL-250: the card's read button says what the rest of the app says.
 describe("a missed channel's card", () => {

@@ -996,6 +996,25 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   background: var(--lr-live);
   color: var(--lr-on-live);
 }
+/* Join requests that wait for an answer (GEL-146): on the corner across
+   from the unread count, in the text colour and with its glyph, so the two
+   never read as one number. */
+.server-tile-requests {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--lr-radius-small);
+  background: var(--lr-text);
+  color: var(--lr-rail);
+  font: 700 11px / 1 var(--lr-font);
+  letter-spacing: 0;
+  box-shadow: 0 0 0 2px var(--lr-rail);
+}
 /* Name and news beside a tile, on hover and keyboard focus. */
 .server-tile-tip {
   position: fixed;

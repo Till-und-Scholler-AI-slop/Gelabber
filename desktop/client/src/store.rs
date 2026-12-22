@@ -664,6 +664,9 @@ pub struct State {
     /// The due reminders of saved messages (`bm` with `n`, GEL-120), as
     /// `reactions_arrived`.
     pub reminders_arrived: Arrivals<ReminderNotice>,
+    /// The new requests to join a server (`jq` with `w`, GEL-146), as
+    /// `reactions_arrived`: the server, and what came in.
+    pub join_requests_arrived: Arrivals<(Uuid, JoinRequestNotice)>,
     /// The rings into voice channels (`rg`, GEL-202), as
     /// [`State::open_rings`] reads them.
     pub(crate) rings: Vec<Ring>,
@@ -1468,6 +1471,18 @@ impl State {
         let count = self.join_requests.entry(server).or_default();
         count.pending = pending;
         count.changes += 1;
+    }
+
+    /// The requests to join `server` that wait for the account's answer: 0
+    /// for who may not answer them.
+    pub fn open_join_requests(&self, server: Uuid) -> u64 {
+        let answers = self
+            .detail(server)
+            .map(|d| &d.server)
+            .or_else(|| self.server(server))
+            .is_some_and(Server::answers_join_requests);
+        let count = self.join_requests.get(&server).filter(|_| answers);
+        count.map_or(0, |c| u64::try_from(c.pending).unwrap_or(0))
     }
 
     /// `fl`: the number of a server's open flags changed.

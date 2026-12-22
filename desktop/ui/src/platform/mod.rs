@@ -722,6 +722,10 @@ impl Platform {
                 joined,
                 deafened,
                 operator_open: *app.nav().route() == crate::route::Route::OperatorMessages,
+                server_settings: match app.nav().route() {
+                    crate::route::Route::ServerSettings(server) => Some(*server),
+                    _ => None,
+                },
             },
         );
         if outcome.focus {

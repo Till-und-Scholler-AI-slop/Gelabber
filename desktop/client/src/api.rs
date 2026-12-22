@@ -16,6 +16,9 @@ pub const READ_RESTORE_MAX: usize = 500;
 /// The mentions one `GET /me/mentions` page holds (the route's default).
 pub const MENTIONS_PAGE: u32 = 30;
 
+/// How many requests to join one call declines at most.
+const JOIN_REQUESTS_AT_ONCE: usize = 100;
+
 type Result<T> = std::result::Result<T, ApiError>;
 
 /// The body of a kick or a ban.
@@ -2265,6 +2268,31 @@ impl Http {
         .await
     }
 
+    /// Declines the requests of `users`; one that is no longer open is left
+    /// as it is (GEL-146).
+    pub async fn decline_join_requests(&self, server: Uuid, users: &[Uuid]) -> Result<()> {
+        for chunk in users.chunks(JOIN_REQUESTS_AT_ONCE) {
+            let _: serde_json::Value = self
+                .send(
+                    Method::POST,
+                    &format!("/servers/{server}/join-requests/decline-all"),
+                    &json!({ "user_ids": chunk }),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The requests answered in the last 30 days, newest first, from
+    /// `before` (the last page's `next`) on (GEL-146).
+    pub async fn join_history(&self, server: Uuid, before: Option<i64>) -> Result<JoinHistoryPage> {
+        let mut path = format!("/servers/{server}/join-requests/history");
+        if let Some(before) = before {
+            path.push_str(&format!("?before={before}"));
+        }
+        self.get(&path).await
+    }
+
     // ---------------------------------------------------------- operator
 
     /// The operator overview's counts of what waits (operators only).
@@ -2718,6 +2746,13 @@ mod tests {
                     r#"[{"id":"00000000-0000-0000-0000-000000000009","target_kind":"server","target_name":"Filmclub","created_at":"2026-11-10T10:00:00Z"}]"#
                         .to_owned(),
                 ),
+                ["GET", path] if path.contains("/join-requests/history") => (
+                    "200 OK",
+                    r#"{"entries":[{"id":7,"user":{"id":"00000000-0000-0000-0000-000000000003","name":"Kai","avatar_url":null},"decision":"declined","by":null,"decided_at":"2026-12-20T10:00:00Z"},{"id":6,"decision":"withdrawn"}],"next":6}"#.to_owned(),
+                ),
+                ["POST", path] if path.ends_with("/decline-all") => {
+                    ("200 OK", r#"{"declined":1}"#.to_owned())
+                }
                 ["GET", path] if path.ends_with("/join-requests") => (
                     "200 OK",
                     r#"[{"user_id":"00000000-0000-0000-0000-000000000003","name":"Kai","avatar_url":null,"message":"","created_at":"2026-11-10T10:00:00Z"}]"#
@@ -2786,6 +2821,16 @@ mod tests {
             assert_eq!(http.join_requests(server).await.unwrap()[0].user_id, kai);
             http.accept_join_request(server, kai).await.unwrap();
             http.decline_join_request(server, kai).await.unwrap();
+            // More than one call takes go in two.
+            let many: Vec<Uuid> = (0..=JOIN_REQUESTS_AT_ONCE).map(|_| kai).collect();
+            http.decline_join_requests(server, &many).await.unwrap();
+            // An entry this client cannot read is left out.
+            let history = http.join_history(server, None).await.unwrap();
+            assert_eq!((history.entries.len(), history.next), (1, Some(6)));
+            assert_eq!(history.entries[0].decision, JoinDecision::Declined);
+            assert_eq!(history.entries[0].user.name, "Kai");
+            assert!(history.entries[0].by.is_none());
+            http.join_history(server, history.next).await.unwrap();
             // An alt text alone: the message's text is not sent and stays.
             http.edit_alt_text(message, picture, "Ein Hund.")
                 .await
@@ -2795,6 +2840,13 @@ mod tests {
         let s = "00000000-0000-0000-0000-000000000001";
         let u = "00000000-0000-0000-0000-000000000003";
         let m = "00000000-0000-0000-0000-000000000006";
+        let users = |n: usize| {
+            format!(
+                r#"{{"user_ids":[{}]}}"#,
+                vec![format!("\"{u}\""); n].join(",")
+            )
+        };
+        let (hundred, one) = (users(100), users(1));
         let expected = [
             (format!("POST /api/directory/listings/{s}/join"), ""),
             (
@@ -2840,6 +2892,19 @@ mod tests {
             ),
             (
                 format!("POST /api/servers/{s}/join-requests/{u}/decline"),
+                "",
+            ),
+            (
+                format!("POST /api/servers/{s}/join-requests/decline-all"),
+                hundred.as_str(),
+            ),
+            (
+                format!("POST /api/servers/{s}/join-requests/decline-all"),
+                one.as_str(),
+            ),
+            (format!("GET /api/servers/{s}/join-requests/history"), ""),
+            (
+                format!("GET /api/servers/{s}/join-requests/history?before=6"),
                 "",
             ),
             (

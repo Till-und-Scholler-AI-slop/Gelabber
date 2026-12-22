@@ -37,6 +37,7 @@ use uuid::Uuid;
 
 use crate::auth::oidc::routes::Peer;
 use crate::auth::session::CurrentUser;
+use crate::directory::requests;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, INVITE_PICTURE_PER_MIN, INVITE_PREVIEW_PER_MIN};
@@ -543,6 +544,7 @@ async fn join(
     .await?;
 
     moderation::require_not_banned(&mut *tx, invite.server_id, user.id).await?;
+    let mut waited = false;
     if !already {
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);
@@ -561,16 +563,15 @@ async fn join(
             .execute(&mut *tx)
             .await?;
         // In now, so a request to join through the directory is moot.
-        sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = $2")
-            .bind(invite.server_id)
-            .bind(user.id)
-            .execute(&mut *tx)
-            .await?;
+        waited = requests::drop_requests(&mut tx, invite.server_id, &[user.id]).await?;
     }
     tx.commit().await?;
     if !already {
         info!(server_id = %invite.server_id, user_id = %user.id, "member joined via invite");
         super::publish_joined(&state, invite.server_id, user.id).await;
+    }
+    if waited {
+        requests::publish_queue(&state, invite.server_id).await;
     }
 
     let member: Membership = membership::load(&state.db, invite.server_id, user.id).await?;

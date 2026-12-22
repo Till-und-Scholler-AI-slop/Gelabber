@@ -131,6 +131,7 @@ pub struct AppState {
     /// The end of operator measures (`operator::measure`).
     pub(crate) measure_worker_started: Arc<AtomicBool>,
     pub(crate) server_tag_worker_started: Arc<AtomicBool>,
+    pub(crate) join_request_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     pub(crate) afk_worker_started: Arc<AtomicBool>,
     /// The sending of scheduled messages (`messages::scheduled`).
@@ -202,6 +203,9 @@ pub struct Workers {
     pub afk: Option<Duration>,
     /// The announcements of changed server tags (`directory::tags`).
     pub server_tags: Option<Duration>,
+    /// The trailing notices of new join requests, and the end of the
+    /// history of decided ones (`directory::requests`).
+    pub join_requests: Option<Duration>,
 }
 
 impl Workers {
@@ -226,6 +230,7 @@ impl Workers {
             reminders: None,
             afk: None,
             server_tags: None,
+            join_requests: None,
         }
     }
 }
@@ -251,6 +256,7 @@ impl Default for Workers {
             reminders: Some(crate::messages::bookmarks::TICK),
             afk: Some(crate::servers::afk::SWEEP_EVERY),
             server_tags: Some(crate::directory::tags::TICK),
+            join_requests: Some(crate::directory::requests::SWEEP_EVERY),
         }
     }
 }
@@ -279,6 +285,7 @@ pub enum Worker {
     Reminders,
     Afk,
     ServerTags,
+    JoinRequests,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -465,6 +472,7 @@ impl AppState {
             report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             server_tag_worker_started: Arc::new(AtomicBool::new(false)),
+            join_request_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             afk_worker_started: Arc::new(AtomicBool::new(false)),
             scheduled_worker_started: Arc::new(AtomicBool::new(false)),

@@ -1604,6 +1604,52 @@ async fn the_archive_holds_the_pinned_and_closed_dms(pool: PgPool) {
     assert!(!download(&mut cara).await.contains_key("dm_list.json"));
 }
 
+/// GEL-146: `join_requests.json` has the person's own decided requests to
+/// join a server, without who decided; without any there is no file.
+#[sqlx::test]
+async fn the_archive_holds_the_decided_join_requests(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
+    let server = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Modellbau-Keller" })),
+        )
+        .await;
+    let server = id_of(&server.body);
+    sqlx::query(
+        "INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by) \
+         VALUES ($1, $2, 'declined', $3)",
+    )
+    .bind(uuid(&server))
+    .bind(uuid(lena.user_id()))
+    .bind(uuid(ada.user_id()))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for (person, any) in [(&mut lena, true), (&mut ada, false)] {
+        request_parts(person, json!({ "account": true })).await;
+        assert_eq!(built(&state, uuid(person.user_id())).await, "ready");
+        let entries = download(person).await;
+        assert_eq!(entries.contains_key("join_requests.json"), any);
+        if any {
+            let rows = json_entry(&entries, "join_requests.json");
+            assert_eq!(
+                rows,
+                json!([{
+                    "server_id": server,
+                    "server_name": "Modellbau-Keller",
+                    "decision": "declined",
+                    "decided_at": rows[0]["decided_at"],
+                }])
+            );
+        }
+    }
+}
+
 /// GEL-311: a group's file names the group and its members next to the
 /// person's messages; who left it learns neither any more.
 #[sqlx::test]

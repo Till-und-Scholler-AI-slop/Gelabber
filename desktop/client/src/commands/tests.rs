@@ -649,6 +649,7 @@ fn a_queue_frame_sets_the_count() {
         client.on_gateway(GatewayEvent::Frame(ServerFrame::JoinRequests {
             s: home,
             n,
+            w: None,
         }));
     };
     queue(3);
@@ -667,6 +668,32 @@ fn a_queue_frame_sets_the_count() {
     // A server that goes takes its count along.
     client.write(|s| s.forget_server(home));
     assert!(client.with_state(|s| s.join_requests.is_empty()));
+}
+
+/// `jq` with `w` announces new requests to join, once to each who asks
+/// (GEL-146); one without only counts. Only who answers them counts them.
+#[test]
+fn a_queue_frame_announces_new_requests() {
+    let (url, _seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let home = Uuid::from_u128(7);
+    for text in [
+        r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000007","n":0}"#,
+        r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000007","n":1,"w":{"n":1,"u":{"id":"00000000-0000-0000-0000-000000000003","name":"Kai","username":"kai","avatar_url":null}}}"#,
+        r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000007","n":4,"w":{"n":3}}"#,
+    ] {
+        client.on_gateway(GatewayEvent::Frame(serde_json::from_str(text).unwrap()));
+    }
+    let mut seen = 0;
+    let arrived = client.with_state(|s| s.join_requests_arrived.since(&mut seen));
+    let said: Vec<_> = arrived
+        .iter()
+        .map(|(server, w)| (*server, w.n, w.u.as_ref().map(|u| u.name.as_str())))
+        .collect();
+    assert_eq!(said, [(home, 1, Some("Kai")), (home, 3, None)]);
+    // No rights are known for the server: nothing waits for this account.
+    assert_eq!(client.with_state(|s| s.open_join_requests(home)), 0);
 }
 
 /// `fl` sets a server's open-flag count, as `jq` does, without a toast;

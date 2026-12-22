@@ -243,8 +243,9 @@ pub struct PublicProfile {
 
 /// Who may see `u`'s profile card (bound as `$1` = viewer): themselves,
 /// someone sharing a server, the peer of a DM or a member of a shared group
-/// (GEL-311), or a friend. A macro so the queries
-/// below stay `&'static str` (`concat!`).
+/// (GEL-311), a friend, or whoever answers `u`'s pending request to join a
+/// server (GEL-146). A macro so the queries below stay `&'static str`
+/// (`concat!`).
 macro_rules! card_visible_to_viewer {
     () => {
         "( \
@@ -257,7 +258,8 @@ macro_rules! card_visible_to_viewer {
                 JOIN channels c ON c.id = a.channel_id AND c.kind IN ('dm', 'group') \
                 WHERE a.user_id = $1 AND b.user_id = u.id) \
      OR EXISTS (SELECT 1 FROM friendships f \
-                WHERE f.user_low = LEAST($1, u.id) AND f.user_high = GREATEST($1, u.id)))"
+                WHERE f.user_low = LEAST($1, u.id) AND f.user_high = GREATEST($1, u.id)) \
+     OR EXISTS (SELECT 1 FROM join_requests_answered_by(u.id, $1)))"
     };
 }
 
@@ -271,7 +273,8 @@ pub struct SeenProfile {
 }
 
 /// `PublicProfile` of `target` if `viewer` may see it: themselves, someone
-/// sharing a server, the peer of a DM, or a friend (#563). Otherwise `None`, so a stranger's
+/// sharing a server, the peer of a DM, a friend (#563), or someone whose
+/// request to join the viewer answers (GEL-146). Otherwise `None`, so a stranger's
 /// id is indistinguishable from a missing one. Whoever [`card_whole!`]
 /// leaves out reads the reduced card ([`ProfileCard::reduced`]).
 pub async fn public_profile(

@@ -197,6 +197,9 @@ pub struct Nav {
     unsaved: Unsaved,
     /// The user agreed to close the window over unsaved forms.
     close_window: bool,
+    /// The part of the page the last link named (its fragment), until the
+    /// page takes it: also when the address already said so.
+    part: Option<String>,
 }
 
 impl Nav {
@@ -210,6 +213,7 @@ impl Nav {
             jump: None,
             unsaved: Unsaved::default(),
             close_window: false,
+            part: None,
         };
         nav.current = nav.arrive(href);
         nav
@@ -226,6 +230,7 @@ impl Nav {
             next.query.retain(|(key, _)| key != "m");
             self.jump = Some((conversation, message));
         }
+        self.part = (!next.fragment.is_empty()).then(|| next.fragment.clone());
         next
     }
 
@@ -233,6 +238,11 @@ impl Nav {
     /// conversation.
     pub fn take_jump(&mut self) -> Option<(Uuid, Uuid)> {
         self.jump.take()
+    }
+
+    /// The part of the page a link asked for since the last call.
+    pub fn take_part(&mut self) -> Option<String> {
+        self.part.take()
     }
 
     pub fn location(&self) -> &Location {

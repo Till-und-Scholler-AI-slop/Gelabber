@@ -233,6 +233,7 @@ pub fn show(
                     || detail.server.can(Permission::ModerateMembers))
                     && !previewing,
                 flags,
+                join_requests: app.client.with_state(|s| s.open_join_requests(server)),
             },
         );
     }
@@ -1464,6 +1465,8 @@ struct ServerMenu {
     pauses: bool,
     /// The open flags, counted beside the entry to the settings.
     flags: Option<u32>,
+    /// The requests to join that wait for an answer (GEL-146).
+    join_requests: u64,
 }
 
 /// The server menu under the name (`.shell-menu`): 208 wide at least,
@@ -1485,6 +1488,7 @@ fn server_menu(
     const ROLES: u8 = 9;
     /// The entry to the settings, which counts the open flags.
     const SETTINGS: u8 = 4;
+    const JOIN_REQUESTS: u8 = 10;
     let ServerMenu {
         muted,
         can_invite,
@@ -1496,7 +1500,9 @@ fn server_menu(
         reports,
         pauses,
         flags,
+        join_requests,
     } = menu;
+    let requests_label = shell::server_menu_join_requests(join_requests);
     let mut items: Vec<(Icon, &str, u8)> = Vec::new();
     if can_invite {
         items.push((Icon::Link, shell::server_menu_invite(), 0));
@@ -1520,6 +1526,9 @@ fn server_menu(
         items.push((Icon::Gear, shell::server_menu_settings(), SETTINGS));
     } else {
         items.push((Icon::Users, shell::server_menu_members(), SETTINGS));
+    }
+    if join_requests > 0 {
+        items.push((Icon::UserPlus, &requests_label, JOIN_REQUESTS));
     }
     if pauses {
         items.push((Icon::Lock, shell::server_menu_pause_joins(), PAUSE));
@@ -1588,6 +1597,9 @@ fn server_menu(
                 }
                 PROFILE => super::server_profile::open(ui.ctx(), server),
                 ROLES => super::role_choice::open(ui.ctx(), server),
+                JOIN_REQUESTS => app
+                    .nav
+                    .navigate(&crate::platform::notify::rules::join_requests_path(server)),
                 REPORT => super::overlays::open_report(
                     ui.ctx(),
                     super::overlays::report::Target::Server {

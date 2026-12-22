@@ -324,6 +324,10 @@ pub async fn mark_deleted(
     .bind(user_id)
     .fetch_all(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM server_join_decisions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM invites WHERE created_by = $1")
         .bind(user_id)
         .execute(&mut *tx)

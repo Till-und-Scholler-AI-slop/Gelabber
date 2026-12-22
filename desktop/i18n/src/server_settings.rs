@@ -394,6 +394,25 @@ crate::strings! {
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
+    join_requests_ask = "Rückfrage stellen" | "Ask a question";
+    join_requests_open = "Offen" | "Open";
+    join_requests_history = "Verlauf" | "History";
+    join_requests_decline_all = "Alle ablehnen" | "Decline all";
+    join_requests_decline_all_message = "Wer abgelehnt wird, kann erst nach 7 Tagen wieder anfragen. Anfragen, die inzwischen dazugekommen sind, bleiben offen."
+        | "Anyone declined can ask again only after 7 days. Requests that came in meanwhile stay open.";
+    join_requests_history_hint = "Entschiedene Anfragen bleiben 30 Tage im Verlauf."
+        | "Decided requests stay in the history for 30 days.";
+    join_requests_history_loading = "Lade den Verlauf…" | "Loading the history…";
+    join_requests_history_failed = "Der Verlauf konnte nicht geladen werden."
+        | "The history couldn’t be loaded.";
+    join_requests_history_empty = "In den letzten 30 Tagen wurde keine Anfrage entschieden."
+        | "No request was decided in the last 30 days.";
+    join_requests_history_more_failed = "Weitere Einträge konnten nicht geladen werden."
+        | "More entries couldn’t be loaded.";
+    join_requests_more = "Mehr laden" | "Load more";
+    join_requests_loading_more = "Lädt…" | "Loading…";
+    join_requests_accepted = "Angenommen" | "Accepted";
+    join_requests_declined = "Abgelehnt" | "Declined";
 
     // Sicherheit (web serverSettings safety.*, GEL-154).
     section_safety = "Sicherheit" | "Safety";
@@ -1093,6 +1112,38 @@ pub fn flags_count(count: u64) -> String {
             plural(count, "offene Meldung", "offene Meldungen")
         ),
         Locale::En => format!("{count} {}", plural(count, "open flag", "open flags")),
+    }
+}
+
+/// `joinRequests.declineAllTitle`.
+pub fn join_requests_decline_all_title(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Anfrage ablehnen?"),
+            format!("{count} Anfragen ablehnen?"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("Decline {count} request?"),
+            format!("Decline {count} requests?"),
+        ),
+    }
+}
+
+/// `joinRequests.acceptedBy`: who answered a request (GEL-146).
+pub fn join_requests_accepted_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Angenommen von {name}"),
+        Locale::En => format!("Accepted by {name}"),
+    }
+}
+
+/// `joinRequests.declinedBy`.
+pub fn join_requests_declined_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Abgelehnt von {name}"),
+        Locale::En => format!("Declined by {name}"),
     }
 }
 

@@ -412,6 +412,12 @@ count keeps the lower one.
 | Touch (web) | no tooltip: the call lines (as in the tooltip, `--lr-type-meta`, wrapping anywhere), or the marker's label while they are not known yet, head the tile's menu, over a 1px `--lr-border` rule, padding 4px 10px 8px (`RowMenu` `intro`, `.shell-row-menu-intro`) (GEL-508) |
 | Ink contrast over the built-in themes | muted vs rail ≥ 4.5:1, online vs rail ≥ 3.7:1, on-live vs live ≥ 4.7:1 |
 
+Join requests that wait (v0.30, GEL-146; `.server-tile-requests`, native `requests_badge`), for
+whoever answers them: left −5px, top −5px of the tile, height 18, padding 0 4px, gap 2px, radius
+`--lr-radius-small`, bg `--lr-text`, ink `--lr-rail`, the ring of the count; an 11px `UserPlusIcon`
+and the number in `700 11px / 1`, above nine "9+". It is never added to the count of mentions. The
+tile's tooltip and description say "2 Beitrittsanfragen". On a muted server it fades with the tile.
+
 The keyboard focus ring is drawn under the marker and the count: their rail-coloured rings
 cut it, not the other way round.
 
@@ -518,7 +524,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | Position | absolute, top = button bottom + 6px, left = button left; width max(button width, 208px) |
 | Box | flex column gap 2px, padding 8px, border 1px `--lr-border`, radius `--lr-radius-lg` 10px, bg `--lr-elevated`, shadow `--lr-shadow-1`, z 35 |
 | Item | min-height 36, padding 0 10px, gap 10px, radius 5px, `--lr-type-ui` (500 13px/1.35), `--lr-text`; icon 16px `--lr-muted`; hover bg `--lr-hover` |
-| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; `CheckIcon` "Rollen wählen" (v0.30, GEL-163: not for the owner, while the server has roles that members pick; ui-auth-settings-dialogs §8.5); last: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder" |
+| Items (order) | `LinkIcon` "Einladen"; `BellIcon` (or `BellOffIcon` if muted) "Benachrichtigungseinstellungen…"; if `manage_channels`: `PlusIcon` "Kanal erstellen", `PlusIcon` "Kategorie erstellen"; `CheckIcon` "Rollen wählen" (v0.30, GEL-163: not for the owner, while the server has roles that members pick; ui-auth-settings-dialogs §8.5); then: `GearIcon` "Servereinstellungen" (with `manage_server`) or `UsersIcon` "Mitglieder"; under it, while requests wait for the viewer (v0.30, GEL-146): `UserPlusIcon` "Beitrittsanfragen (2)" |
 | Open / close | opacity 0→1 + scale .96→1 from top-left, 180ms ease-enter; close 130ms ease-exit |
 | Geometry at 1280×800 | the `details` wrapper is 72..249 × 38 (y 6.5..44.5), so width = max(177, 208) = 208 → popup x 72..280, top y 50.5; height = 2·8 padding + 2 border + n·36 + (n−1)·2 (5 items → 196, so y 50.5..246.5) |
 
@@ -884,7 +890,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Rail marker and bands (a11y) | Im Sprachkanal, Du bist hier im Sprachkanal, Live im Sprachkanal, `<n> Erwähnung(en) weiter oben / unten`, Mehr als 99 Erwähnungen weiter oben / unten, Live weiter oben / unten |
 | Unread a11y | `<n> Benachrichtigungen`, Mehr als 99 Benachrichtigungen, Ungelesene Nachrichten |
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
-| Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder |
+| Server menu | Einladen, Benachrichtigungseinstellungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder, `Beitrittsanfragen (<n>)` |
 | Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
 | Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigen bei, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |

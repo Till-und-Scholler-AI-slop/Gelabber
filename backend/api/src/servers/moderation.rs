@@ -29,6 +29,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::directory::requests;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
@@ -512,11 +513,7 @@ async fn ban(
         .execute(&mut *tx)
         .await?;
     // A banned person's request to join, pending or declined, goes too.
-    sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = ANY($2)")
-        .bind(server_id)
-        .bind(targets)
-        .execute(&mut *tx)
-        .await?;
+    let waited = requests::drop_requests(&mut tx, server_id, targets).await?;
     audit::record_each(
         &mut tx,
         server_id,
@@ -534,6 +531,9 @@ async fn ban(
         .gateway
         .announce_recheck(recheck(server_id, targets))
         .await;
+    if waited {
+        requests::publish_queue(state, server_id).await;
+    }
     // Outside the server lock: banned, they write nothing new here. Should
     // this fail, the ban holds and repeating it deletes the rest.
     if let Some(window) = window {

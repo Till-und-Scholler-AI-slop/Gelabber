@@ -4,6 +4,7 @@ import { api } from "../api/client.ts";
 import { wholeServer } from "../servers/api.ts";
 import type {
   DirectoryStatus,
+  JoinHistoryPage,
   JoinRequest,
   Listing,
   ListingPage,
@@ -73,3 +74,31 @@ export const declineJoinRequest = (serverId: string, userId: string) =>
   api<null>(`/servers/${serverId}/join-requests/${userId}/decline`, {
     method: "POST",
   });
+
+/** How many requests one call declines at most (`directory::requests`). */
+export const DECLINE_ALL_MAX = 100;
+
+/** Declines the requests of `userIds` that are still open, no others. */
+export async function declineJoinRequests(
+  serverId: string,
+  userIds: readonly string[],
+): Promise<void> {
+  for (let from = 0; from < userIds.length; from += DECLINE_ALL_MAX)
+    await api<{ declined: number }>(
+      `/servers/${serverId}/join-requests/decline-all`,
+      {
+        method: "POST",
+        body: { user_ids: userIds.slice(from, from + DECLINE_ALL_MAX) },
+      },
+    );
+}
+
+export const listJoinHistory = (
+  serverId: string,
+  before: number | undefined,
+  signal?: AbortSignal,
+) =>
+  api<JoinHistoryPage>(
+    `/servers/${serverId}/join-requests/history${before === undefined ? "" : `?before=${before}`}`,
+    { signal },
+  );

@@ -849,6 +849,30 @@ pub fn preview_as(role: &str) -> String {
     }
 }
 
+/// A server tile's requests to join that wait for an answer (GEL-146).
+pub fn rail_join_requests(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} offene Beitrittsanfrage"),
+            format!("{count} offene Beitrittsanfragen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} open join request"),
+            format!("{count} open join requests"),
+        ),
+    }
+}
+
+/// `serverMenu.joinRequests`: the way to their queue.
+pub fn server_menu_join_requests(count: u64) -> String {
+    match get() {
+        Locale::De => format!("Beitrittsanfragen ({count})"),
+        Locale::En => format!("Join requests ({count})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

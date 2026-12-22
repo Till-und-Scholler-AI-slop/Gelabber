@@ -258,6 +258,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             // "Verpasst" box (GEL-75).
             let all_read = read_loaded && cards.is_empty();
             let top = notices(ui, app, &theme, (left, top, left_w));
+            let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
             let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
             if all_read
@@ -566,6 +567,77 @@ fn notices(ui: &mut Ui, app: &AppCtx, theme: &Theme, (left, top, width): (f32, f
         y += h;
     }
     rect.bottom() + GAP
+}
+
+/// `JoinRequestsCard`: the requests to join that wait for the account's
+/// answer, with the way to their queue (GEL-146); in the calls' card.
+/// Returns where the greeting starts.
+fn join_requests(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    theme: &Theme,
+    server: Uuid,
+    (left, top, width): (f32, f32, f32),
+) -> f32 {
+    let open = app.client.with_state(|s| s.open_join_requests(server));
+    if open == 0 {
+        return top;
+    }
+    let c = theme.c;
+    let title = servers::overview_join_requests();
+    let heading = Block::single(ui, title, H2, c.text);
+    heading.paint(ui.painter(), pos2(left, top));
+    let head = ui.interact(
+        Rect::from_min_size(pos2(left, top), heading.size()),
+        Id::unique("overview-join-requests"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&head, egui::Role::Heading, title);
+    let card = Rect::from_min_size(
+        pos2(left, top + heading.height() + 10.0),
+        vec2(width, CALL_ROW_H),
+    );
+    ui.painter().rect(
+        card,
+        corner(theme.radius.lg),
+        c.surface,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    let middle = card.center().y;
+    icons::paint(
+        ui.painter(),
+        Icon::UserPlus,
+        pos2(card.left() + 16.0, middle - 8.0),
+        16.0,
+        c.muted,
+    );
+    let button = Button::new(servers::overview_join_requests_open()).small();
+    let button_w = button.natural_width(ui);
+    let at = Rect::from_min_size(
+        pos2(card.right() - 12.0 - button_w, middle - 16.0),
+        vec2(button_w, 32.0),
+    );
+    let words = servers::overview_join_requests_waiting(open);
+    let text_left = card.left() + 16.0 + 16.0 + 8.0;
+    let room = (at.left() - 16.0 - text_left).max(0.0);
+    let block = line(ui, &words, text::UI, c.text, room);
+    let text_at = pos2(text_left, middle - block.height() / 2.0);
+    block.paint(ui.painter(), text_at);
+    let read = ui.interact(
+        Rect::from_min_size(text_at, block.size()),
+        Id::unique("overview-join-requests-waiting"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&read, egui::Role::Label, &words);
+    let response = ui.put(at, button);
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(words));
+    if response.clicked() {
+        app.nav
+            .navigate(&crate::platform::notify::rules::join_requests_path(server));
+    }
+    card.bottom() + GAP
 }
 
 /// `.overview-alone`: "Noch keine weiteren Mitglieder." (muted 13px) and

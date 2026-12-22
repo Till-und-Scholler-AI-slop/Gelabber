@@ -243,6 +243,8 @@ pub struct Context {
     pub deafened: bool,
     /// The page shows the official messages (`/d/operator`, GEL-191).
     pub operator_open: bool,
+    /// The server whose settings the page shows, with its requests to join.
+    pub server_settings: Option<Uuid>,
 }
 
 impl Context {
@@ -331,6 +333,9 @@ pub struct Notifier {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last notice of new requests to join
+    /// (`State::join_requests_arrived`) handled.
+    join_request_seen: u64,
     /// The open rings (`State::open_rings`) already announced.
     rings: Vec<Uuid>,
     /// The instance's host, which names the official messages'
@@ -376,6 +381,7 @@ impl Notifier {
             request_seen: 0,
             reaction_seen: 0,
             reminder_seen: 0,
+            join_request_seen: 0,
             rings: Vec::new(),
             host: String::new(),
         }
@@ -526,6 +532,7 @@ impl Notifier {
             self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
             self.reaction_seen = state.reactions_arrived.newest();
             self.reminder_seen = state.reminders_arrived.newest();
+            self.join_request_seen = state.join_requests_arrived.newest();
             self.waiting.clear();
             return out;
         }
@@ -602,6 +609,7 @@ impl Notifier {
         self.requests(state, me, cx, &mut out);
         self.reactions(state, me, cx, &mut out);
         self.reminders(state, me, cx, &mut out);
+        self.join_requests(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
         // comes without a cue, as the banner would.
         if (out.sound || out.live_sound) && self.backend.as_ref().is_some_and(|b| b.quiet()) {
@@ -946,6 +954,47 @@ impl Notifier {
                     reminder.message,
                     reminder.voice_chat,
                 ),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
+        }
+    }
+
+    /// New requests to join a server, for who answers them (GEL-146): a
+    /// message of that server's kind, out of front a system notification,
+    /// which a click opens at the queue, in front the cue with the popup.
+    fn join_requests(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        for (server, new) in state
+            .join_requests_arrived
+            .since(&mut self.join_request_seen)
+        {
+            if !rules::join_notice_wanted(state, server, cx.server_now) {
+                continue;
+            }
+            if cx.in_front {
+                let reading = cx.server_settings == Some(server);
+                let wanted = rules::sound_in_front(reading, cx.open_sound, cx.toasts, true, false);
+                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
+            if !rules::wants_desktop(cx.desktop(Kind::Server), cx.in_front, false) {
+                continue;
+            }
+            let body = match state.server(server) {
+                Some(entry) if !hides_content(state) => entry.name.clone(),
+                _ => String::new(),
+            };
+            let tag = rules::tag_of(me, Some(server));
+            let Some(mut notice) = Notice::new(tag, rules::join_notice_text(&new), body) else {
+                continue;
+            };
+            // The sentence counts the requests already.
+            notice.no_count = true;
+            let shown = Shown {
+                path: rules::join_requests_path(server),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -1441,6 +1490,7 @@ mod tests {
             joined: None,
             deafened: false,
             operator_open: false,
+            server_settings: None,
         }
     }
 
@@ -1840,6 +1890,84 @@ mod tests {
         assert!(!notifier.pass(&st, at(300_000, false)).sound);
         st.presence_mode = gelabber_client::ModeState::default();
         assert!(!notifier.pass(&st, at(360_000, false)).sound);
+        assert_eq!(fake.shown.lock().len(), 2);
+    }
+
+    /// GEL-146: a new request to join notifies who answers it with who
+    /// asked, several with how many; a click opens the queue. Muted, at
+    /// "nothing" or under do not disturb it says nothing, nor with the kind
+    /// for servers off; with the content hidden it does not name the
+    /// server. In front the cue with the popup, none on that page.
+    #[test]
+    fn new_requests_to_join_notify_and_open_the_queue() {
+        let (mut notifier, fake) = notifier();
+        let (me, server) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        st.servers = vec![detail(server, Uuid::new_v4()).server];
+        let ask = |st: &mut State, new: serde_json::Value| {
+            st.join_requests_arrived
+                .push((server, serde_json::from_value(new).unwrap()));
+        };
+        let kai = json!({"n": 1, "u": {"id": Uuid::new_v4(), "name": "Kai", "username": "kai"}});
+        let said = |fake: &Fake| {
+            let shown = fake.shown.lock();
+            shown.last().map(|n| (n.title.clone(), n.body.clone()))
+        };
+        let setting = |level: Option<&str>, muted: bool| -> Vec<NotificationSetting> {
+            serde_json::from_value(json!([{
+                "scope": "server", "id": server, "level": level, "muted": muted,
+                "muted_until": null, "voice": false, "live": null, "suppress_everyone": false,
+            }]))
+            .unwrap()
+        };
+
+        ask(&mut st, kai.clone());
+        assert!(notifier.pass(&st, without(Kind::Request, false, 0)).sound);
+        assert_eq!(
+            said(&fake),
+            Some(("Kai möchte beitreten".into(), "Runde".into()))
+        );
+        let tag = format!("gelabber:{me}:{server}");
+        assert_eq!(
+            notifier.targets.get(&tag).map(|(_, p)| p.clone()),
+            Some(format!(
+                "/s/{server}/settings#server-settings-beitrittsanfragen"
+            ))
+        );
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
+        ask(&mut st, json!({"n": 3}));
+        notifier.pass(&st, without(Kind::Request, false, 1));
+        assert_eq!(
+            said(&fake),
+            Some(("3 neue Beitrittsanfragen".into(), String::new()))
+        );
+
+        ask(&mut st, kai.clone());
+        assert!(!notifier.pass(&st, without(Kind::Server, false, 2)).sound);
+        for silent in [setting(None, true), setting(Some("none"), false)] {
+            st.notification_settings = silent;
+            ask(&mut st, kai.clone());
+            assert!(!notifier.pass(&st, without(Kind::Dm, false, 3)).sound);
+        }
+        st.notification_settings.clear();
+        st.presence_mode.mode = gelabber_client::PresenceMode::Dnd;
+        ask(&mut st, kai.clone());
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 4)).sound);
+        st.presence_mode = gelabber_client::ModeState::default();
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 5)).sound);
+        assert_eq!(fake.shown.lock().len(), 2);
+
+        ask(&mut st, kai.clone());
+        assert!(notifier.pass(&st, without(Kind::Dm, true, 6)).sound);
+        ask(&mut st, kai);
+        let there = Context {
+            server_settings: Some(server),
+            ..without(Kind::Dm, true, 7)
+        };
+        assert!(!notifier.pass(&st, there).sound);
         assert_eq!(fake.shown.lock().len(), 2);
     }
 

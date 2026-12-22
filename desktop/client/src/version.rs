@@ -56,6 +56,13 @@ pub fn self_assignable_roles(version: Option<&str>) -> bool {
     version.is_none_or(|v| at_least(v, 0, 30))
 }
 
+/// Whether the server that named `version` keeps the answered requests to
+/// join, declines all at once and lets who answers them write to the
+/// person (GEL-146): v0.30 on, or one that named none yet. Remove in v0.31.
+pub fn join_request_history(version: Option<&str>) -> bool {
+    version.is_none_or(|v| at_least(v, 0, 30))
+}
+
 /// Whether `app` and `server` are more than one minor version apart, and
 /// which is behind. `None` when either version cannot be read.
 pub fn gap(app: &str, server: &str) -> Option<VersionGap> {
@@ -106,6 +113,13 @@ mod tests {
         assert!(!self_assignable_roles(Some("0.29.4")));
         assert!(self_assignable_roles(Some("0.30.0")));
         assert!(self_assignable_roles(None));
+    }
+
+    #[test]
+    fn join_request_history_from_v030_on() {
+        assert!(!join_request_history(Some("0.29.2")));
+        assert!(join_request_history(Some("0.30.0")));
+        assert!(join_request_history(None));
     }
 
     #[test]
