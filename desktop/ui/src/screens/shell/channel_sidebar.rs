@@ -21,6 +21,7 @@ use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
+use crate::screens::layout;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
@@ -470,7 +471,7 @@ pub fn show(
             .collect()
     });
     // The row a bar was clicked for, scrolled to in this frame.
-    let reveal_id = Id::unique(("channel-edge-reveal", server));
+    let reveal_id = reveal_id(server);
     let reveal = ui.data_mut(|d| d.remove_temp::<Uuid>(reveal_id));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
@@ -911,6 +912,48 @@ pub(super) fn open_from_menu(ctx: &egui::Context, app: &mut AppCtx, server: Uuid
 /// The link of `channel`'s row.
 fn row_link_id(channel: Uuid) -> Id {
     Id::unique(("channel-row", channel))
+}
+
+/// Where the channel to scroll to in the next frame is kept.
+fn reveal_id(server: Uuid) -> Id {
+    Id::unique(("channel-edge-reveal", server))
+}
+
+/// Shows the new voice channel in the list (GEL-178): opens its category
+/// and a narrow window's list, scrolls to its row and focuses it, unless a
+/// dialog opened meanwhile has the focus.
+pub(super) fn show_channel(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) {
+    if super::dialog_open(ctx) || super::overlays::is_open(ctx) {
+        return;
+    }
+    let Some((account, detail)) = app
+        .client
+        .with_state(|s| Some((s.me()?.id, s.detail(server)?.clone())))
+    else {
+        return;
+    };
+    // By place, not `category_id`: see `listed`.
+    let mut category = None;
+    for item in listed(&detail) {
+        match item {
+            Listed::Category(c) => category = Some(c.id),
+            Listed::Channel(c) if c.id == channel => break,
+            _ => {}
+        }
+    }
+    if let Some(category) = category
+        && collapsed::of(ctx, account, server).contains(&category)
+    {
+        let existing = detail.categories.iter().map(|c| c.id);
+        collapsed::toggle(ctx, account, server, category, existing);
+    }
+    if layout::channels_narrow(ctx.content_rect().width()) {
+        layout::set_collapsed(ctx, false);
+    }
+    ctx.data_mut(|d| d.insert_temp(reveal_id(server), channel));
+    ctx.memory_mut(|m| m.request_focus(row_link_id(channel)));
+    crate::widgets::set_keyboard_focus(ctx, true);
+    ctx.request_repaint();
 }
 
 /// Hands the focus from one of the row's actions to its link: after a

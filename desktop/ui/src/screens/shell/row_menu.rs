@@ -209,6 +209,7 @@ enum Act {
     /// A channel's address (GEL-310).
     CopyLink,
     EditChannel,
+    DuplicateChannel,
     DeleteChannel,
     AddChannel,
     RenameCategory,
@@ -773,6 +774,11 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 shell::row_menu_edit_channel(),
                 Icon::Pencil,
                 Act::EditChannel,
+            ));
+            out.push(item(
+                shell::row_menu_duplicate_channel(),
+                Icon::Copy,
+                Act::DuplicateChannel,
             ));
             out.push(Entry::Leaf(Leaf::Separator));
             out.push(danger(
@@ -1385,6 +1391,9 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
         (Owner::Channel(server, ch), Act::EditChannel) => {
             super::dialogs::open_channel(ctx, *server, Some(ch), ch.category_id)
+        }
+        (Owner::Channel(server, ch), Act::DuplicateChannel) => {
+            super::dialogs::open_duplicate(ctx, app, *server, ch)
         }
         (Owner::Channel(server, ch), Act::DeleteChannel) => {
             super::dialogs::confirm_delete_channel(ctx, *server, ch)

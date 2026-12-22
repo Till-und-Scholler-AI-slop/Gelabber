@@ -117,6 +117,7 @@ crate::strings! {
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
+    row_menu_duplicate_channel = "Kanal duplizieren" | "Duplicate channel";
     row_menu_join = "Beitreten" | "Join";
     row_menu_open_channel = "Kanal öffnen" | "Open channel";
 
