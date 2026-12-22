@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use super::languages;
+use super::{languages, topics};
 use crate::error::FieldErrors;
 use crate::servers::{self, validate::line};
 
@@ -88,6 +88,23 @@ pub fn language(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static 
     found
 }
 
+/// A key from [`topics::TOPICS`], required while the server is `listed`; empty
+/// is none (`Some(None)`).
+pub fn topic(raw: &str, listed: bool, errors: &mut FieldErrors) -> Option<Option<&'static str>> {
+    if raw.is_empty() {
+        if listed {
+            errors.insert("topic", "required");
+            return None;
+        }
+        return Some(None);
+    }
+    let found = topics::find(raw);
+    if found.is_none() {
+        errors.insert("topic", "invalid");
+    }
+    found.map(Some)
+}
+
 /// `open` or `request`.
 pub fn join_mode(raw: Option<&str>, errors: &mut FieldErrors) -> Option<JoinMode> {
     let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
@@ -164,6 +181,12 @@ pub fn language_filter(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'
         errors.insert("language", "invalid");
     }
     found
+}
+
+/// The search's topic filter: absent or empty is every topic, anything else
+/// must be a key from [`topics::TOPICS`].
+pub fn topic_filter(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static str> {
+    topic(raw.unwrap_or_default(), false, errors).flatten()
 }
 
 /// The search's `offset`: absent is 0, otherwise a multiple of [`PAGE`]
@@ -307,6 +330,23 @@ mod tests {
         for bad in ["xx", "DE", "deu", " de"] {
             assert_eq!(
                 code("language", |e| language(Some(bad), e)),
+                Some("invalid"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_topic_is_one_of_the_list_and_required_while_listed() {
+        assert_eq!(run(|e| topic("music", true, e)).0, Some(Some("music")));
+        assert_eq!(
+            run(|e| topic("", false, e)),
+            (Some(None), FieldErrors::new())
+        );
+        assert_eq!(code("topic", |e| topic("", true, e)), Some("required"));
+        for bad in ["Musik", "MUSIC", " music", "games"] {
+            assert_eq!(
+                code("topic", |e| topic(bad, false, e)),
                 Some("invalid"),
                 "{bad}"
             );

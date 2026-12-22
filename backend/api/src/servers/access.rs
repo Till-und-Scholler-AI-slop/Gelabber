@@ -173,8 +173,9 @@ pub async fn announce(state: &AppState, server_id: Uuid) {
 
 /// The `{"k": "a"}` event alone ("server detail changed"), for changes that
 /// alter no access: a role, category or channel created, renamed or
-/// recoloured, the server's name, description, pictures or emoji changed. Members
-/// refetch the server detail and list. Best effort, after the commit.
+/// recoloured, the server's name, description, pictures or emoji changed, or
+/// whether and how the directory lets strangers in. Members refetch the server
+/// detail and list. Best effort, after the commit.
 pub async fn publish_changed(state: &AppState, server_id: Uuid) {
     publish_detail(state, server_id, serde_json::json!({ "k": "a" })).await;
 }

@@ -57,6 +57,7 @@ struct Settings {
 struct Directory {
     listed: bool,
     language: String,
+    topic: Option<String>,
     join_mode: String,
     tag: Option<String>,
     tag_emoji: Option<String>,
@@ -128,7 +129,7 @@ pub async fn load(
         return Ok(None);
     };
     let directory: Option<Directory> = sqlx::query_as(
-        "SELECT listed, language, join_mode, tag, tag_emoji FROM server_listings \
+        "SELECT listed, language, topic, join_mode, tag, tag_emoji FROM server_listings \
          WHERE server_id = $1",
     )
     .bind(server_id)

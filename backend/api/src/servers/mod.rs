@@ -262,6 +262,10 @@ pub struct ServerDetail {
     pub emoji: Vec<emoji::Emoji>,
     /// The text at the top of the overview (GEL-156).
     pub welcome: Option<Welcome>,
+    /// How strangers get in through the directory, so that every member sees
+    /// that they can (GEL-168); `None` while the directory does not show the
+    /// server.
+    pub directory_join_mode: Option<directory::validate::JoinMode>,
 }
 
 /// What `PATCH /api/servers/{id}` answers: the server with the settings that
@@ -415,13 +419,14 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji, welcome) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji, welcome, directory_join_mode) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(state, server_id, member.user_id),
         roles::list(db, server_id),
         emoji::list(db, server_id),
         welcome::load(db, server_id),
+        directory::shown_join_mode(state, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
@@ -458,6 +463,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         roles,
         emoji,
         welcome,
+        directory_join_mode,
     })
 }
 

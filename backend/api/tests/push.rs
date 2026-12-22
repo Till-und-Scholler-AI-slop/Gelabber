@@ -2135,8 +2135,8 @@ async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
     state.directory = true;
     sqlx::query(
         "WITH s AS (UPDATE servers SET description = 'Kommt vorbei.' WHERE id = $1 RETURNING id) \
-         INSERT INTO server_listings (server_id, listed, language, listed_at) \
-         SELECT id, true, 'de', now() FROM s",
+         INSERT INTO server_listings (server_id, listed, language, topic, listed_at) \
+         SELECT id, true, 'de', 'other', now() FROM s",
     )
     .bind(server.parse::<Uuid>().unwrap())
     .execute(&pool)
@@ -2255,8 +2255,8 @@ async fn a_declined_join_request_pushes_to_who_asked(pool: PgPool) {
     } = setup(pool.clone()).await;
     state.directory = true;
     sqlx::query(
-        "INSERT INTO server_listings (server_id, listed, language, listed_at) \
-         VALUES ($1, true, 'de', now())",
+        "INSERT INTO server_listings (server_id, listed, language, topic, listed_at) \
+         VALUES ($1, true, 'de', 'other', now())",
     )
     .bind(server.parse::<Uuid>().unwrap())
     .execute(&pool)
