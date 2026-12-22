@@ -38,6 +38,7 @@ use super::access;
 use super::audit::{self, Action, Changes, Entry};
 use super::membership::{self, Membership};
 use super::permissions::Permission;
+use super::position::channel_order;
 use super::roles;
 use super::validate;
 
@@ -615,7 +616,7 @@ pub async fn list_categories(
     Ok(sqlx::query_as::<_, Category>(concat!(
         "SELECT ",
         category_columns!(),
-        " FROM categories ca WHERE ca.server_id = $1 ORDER BY ca.created_at, ca.id"
+        " FROM categories ca WHERE ca.server_id = $1 ORDER BY ca.position, ca.created_at, ca.id"
     ))
     .bind(server_id)
     .fetch_all(db)
@@ -643,24 +644,24 @@ pub async fn list_channels(
     Ok(sqlx::query_as::<_, Channel>(concat!(
         "SELECT ",
         channel_columns!(),
-        " FROM channels c WHERE c.server_id = $1 ORDER BY c.created_at, c.id"
+        " FROM channels c WHERE c.server_id = $1 ORDER BY ",
+        channel_order!()
     ))
     .bind(server_id)
     .fetch_all(db)
     .await?)
 }
 
+/// Last in the list.
 pub async fn insert_category<'e>(
     db: impl PgExecutor<'e>,
     server_id: Uuid,
     name: &str,
 ) -> Result<Category, ApiError> {
-    // `clock_timestamp()`, not `now()`: a transaction that waited for the
-    // server's row gets its place in `ORDER BY created_at` after the one it
-    // waited for.
     Ok(sqlx::query_as::<_, Category>(concat!(
-        "INSERT INTO categories AS ca (server_id, name, created_at) \
-         VALUES ($1, $2, clock_timestamp()) \
+        "INSERT INTO categories AS ca (server_id, name, position) \
+         VALUES ($1, $2, (SELECT COALESCE(max(position) + 1, 0) FROM categories \
+                           WHERE server_id = $1)) \
          RETURNING ",
         category_columns!()
     ))
@@ -670,6 +671,7 @@ pub async fn insert_category<'e>(
     .await?)
 }
 
+/// Last in its category, or among those of its kind without one.
 pub async fn insert_channel<'e>(
     db: impl PgExecutor<'e>,
     server_id: Uuid,
@@ -679,9 +681,12 @@ pub async fn insert_channel<'e>(
     topic: Option<&str>,
 ) -> Result<Channel, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
-        // See `insert_category` for `clock_timestamp()`.
-        "INSERT INTO channels AS c (server_id, category_id, name, kind, topic, created_at) \
-         VALUES ($1, $2, $3, $4, $5, clock_timestamp()) \
+        // `clock_timestamp()`, not `now()`: two created at once can get the
+        // same position, and then the later one goes last.
+        "INSERT INTO channels AS c \
+             (server_id, category_id, name, kind, topic, created_at, position) \
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp(), \
+                 (SELECT COALESCE(max(position) + 1, 0) FROM channels WHERE server_id = $1)) \
          RETURNING ",
         channel_columns!()
     ))
@@ -773,7 +778,8 @@ pub struct UpdateChannelBody {
     /// `""` clears it: the user, who saw the starter's name in their
     /// language, chose the stored one.
     pub starter_key: Option<String>,
-    /// `""` moves the channel out of its category.
+    /// `""` moves the channel out of its category. It goes last in another
+    /// one.
     pub category_id: Option<String>,
     /// A list with none of its fields given is unchanged.
     #[serde(flatten)]
@@ -1120,12 +1126,10 @@ async fn update_channel(
     }
 
     // A change of a role list runs the access-change flow inside the
-    // exclusive server lock; the other fields alone need no lock.
-    let mut tx = if any {
-        membership::lock_server(&state.db, server_id, true).await?
-    } else {
-        state.db.begin().await?
-    };
+    // exclusive server lock. The other fields alone share it: a move
+    // (`super::position`) holds it while it writes many channels, and this
+    // change must not hold one of them while it waits for the server.
+    let mut tx = membership::lock_server(&state.db, server_id, any).await?;
     // The channel as this change finds it, for the audit entry. The lock is
     // the one the update below takes, held from here so a concurrent rename
     // cannot slip in between.
@@ -1159,6 +1163,9 @@ async fn update_channel(
          SET name = COALESCE($2, c.name), \
              starter_key = CASE WHEN $8 OR $2 <> c.name THEN NULL ELSE c.starter_key END, \
              category_id = CASE WHEN $3 THEN $4 ELSE c.category_id END, \
+             position = CASE WHEN $3 AND $4 IS DISTINCT FROM c.category_id \
+                 THEN (SELECT max(position) + 1 FROM channels WHERE server_id = c.server_id) \
+                 ELSE c.position END, \
              user_limit = CASE WHEN $5 THEN $6 ELSE c.user_limit END, \
              audio_quality = COALESCE($7, c.audio_quality), \
              topic = CASE WHEN $9 THEN $10 ELSE c.topic END, \
