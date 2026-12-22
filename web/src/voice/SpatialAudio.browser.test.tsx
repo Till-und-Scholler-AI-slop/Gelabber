@@ -70,6 +70,21 @@ async function receive(hertz: number): Promise<MediaStreamTrack> {
   return track;
 }
 
+/** How loud a tone is right now in one output of `from`, in dB. */
+function toneLevel(from: AudioNode, output = 0): (hertz: number) => number {
+  const analyser = new AnalyserNode(ctx, {
+    fftSize: 8192,
+    smoothingTimeConstant: 0,
+  });
+  from.connect(analyser, output);
+  return (hertz) => {
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    analyser.getFloatFrequencyData(bins);
+    const at = Math.round((hertz * analyser.fftSize) / ctx.sampleRate);
+    return Math.max(...bins.subarray(at - 3, at + 4));
+  };
+}
+
 /** How loud a tone is on each side of the shared output, in dB. */
 function meter() {
   const source = ctx.createMediaStreamSource(
@@ -77,19 +92,8 @@ function meter() {
   );
   const sides = ctx.createChannelSplitter(2);
   source.connect(sides);
-  const [left, right] = [0, 1].map((side) => {
-    const analyser = new AnalyserNode(ctx, {
-      fftSize: 8192,
-      smoothingTimeConstant: 0,
-    });
-    sides.connect(analyser, side);
-    return (hertz: number) => {
-      const bins = new Float32Array(analyser.frequencyBinCount);
-      analyser.getFloatFrequencyData(bins);
-      const at = Math.round((hertz * analyser.fftSize) / ctx.sampleRate);
-      return Math.max(...bins.subarray(at - 3, at + 4));
-    };
-  }) as [(hertz: number) => number, (hertz: number) => number];
+  const left = toneLevel(sides, 0);
+  const right = toneLevel(sides, 1);
   return {
     left,
     /** Right over left; NaN until the tone is there on both sides. */
@@ -143,7 +147,9 @@ describe("spatial audio in a test call", () => {
     const join = async (owner: string, k: "a" | "sa", hertz: number) => {
       const track = await receive(hertz);
       identities.set(track, { owner, k } as ReceivedSource);
-      audio.attachIncoming(track, new MediaStream([track]));
+      const stream = new MediaStream([track]);
+      audio.attachIncoming(track, stream);
+      return stream;
     };
     return { audio, join };
   }
@@ -155,9 +161,13 @@ describe("spatial audio in a test call", () => {
     placeVoices(["mia", "ben"], { mia: -0.6, ben: 0.6 });
     const { audio, join } = await call();
     await join("mia", "a", MIA);
-    await join("ben", "a", BEN);
+    const ben = await join("ben", "a", BEN);
     await join("mia", "sa", LIVE);
     const { left, balance } = meter();
+    // The left, Ben's near side from the second view on, against what arrives
+    // from them at that moment: a late packet makes the tone dip in both.
+    const arriving = toneLevel(ctx.createMediaStreamSource(ben));
+    const benVolume = () => left(BEN) - arriving(BEN);
 
     // 0.325 of a voice on its far side: 9.8 dB less, and never nothing.
     await expect.poll(() => balance(MIA)).toBeCloseTo(-9.8, 0);
@@ -172,10 +182,10 @@ describe("spatial audio in a test call", () => {
     await expect.poll(() => balance(LIVE)).toBeCloseTo(0, 0);
 
     // A person's volume and mute, and deafen, as without it.
-    const before = left(BEN);
+    await expect.poll(benVolume).toBeCloseTo(0, 0);
     useUserVolumes.getState().setVolume("ben", 0.5);
     audio.applyUserVolumes();
-    await expect.poll(() => left(BEN) - before).toBeCloseTo(-6, 0);
+    await expect.poll(benVolume).toBeCloseTo(-6, 0);
     await expect.poll(() => balance(BEN)).toBeCloseTo(-9.8, 0);
     useUserVolumes.getState().setMuted("ben", true);
     audio.applyUserVolumes();
