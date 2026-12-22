@@ -26,7 +26,7 @@ use super::measure::{self, MeasureBody};
 use super::messages;
 use super::report_notices::{self, Addressed, ClosedBy};
 use crate::auth::validate;
-use crate::directory::state_of;
+use crate::directory::{requests, state_of};
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::Recheck;
 use crate::i18n::{self, Locale};
@@ -532,7 +532,8 @@ async fn block(
 
 /// `POST /api/operator/servers/{id}/unblock`: only clears the block, with
 /// its reason and end date.
-/// Members get the server back with their next fetch.
+/// Members get the server back with their next fetch; whoever answers its
+/// requests to join hears how many wait.
 async fn unblock(
     State(state): State<AppState>,
     op: Operator,
@@ -560,6 +561,9 @@ async fn unblock(
     .await?;
     let server = load(&mut tx, id).await?;
     tx.commit().await?;
+    if blocked {
+        requests::publish_queue(&state, id).await;
+    }
     Ok(Json(server))
 }
 

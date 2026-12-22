@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::audit::{self, Action, Actor, Targets};
 use crate::config::OperatorContact;
+use crate::directory::requests;
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::Locale;
 use crate::mail::{Mail, MeasureNotice};
@@ -229,7 +230,7 @@ pub async fn sweep(state: &AppState) -> Result<(), ApiError> {
         user: Some(id),
         ..Targets::default()
     };
-    let lifted = (unblocked.into_iter()).map(|id| (Action::ServersUnblock, server(id)));
+    let lifted = (unblocked.iter()).map(|id| (Action::ServersUnblock, server(*id)));
     let lifted = lifted
         .chain(
             relisted
@@ -246,6 +247,9 @@ pub async fn sweep(state: &AppState) -> Result<(), ApiError> {
         audit::record_by(&mut tx, Actor::System, action, targets, detail).await?;
     }
     tx.commit().await?;
+    for id in unblocked {
+        requests::publish_queue(state, id).await;
+    }
     Ok(())
 }
 

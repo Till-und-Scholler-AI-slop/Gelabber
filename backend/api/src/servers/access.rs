@@ -168,7 +168,7 @@ pub async fn announce(state: &AppState, server_id: Uuid) {
         .announce_recheck(Recheck::Server(server_id))
         .await;
     publish_changed(state, server_id).await;
-    crate::directory::requests::access_changed(state, server_id).await;
+    crate::directory::requests::publish_queue(state, server_id).await;
 }
 
 /// The `{"k": "a"}` event alone ("server detail changed"), for changes that

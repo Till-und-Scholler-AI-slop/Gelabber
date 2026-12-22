@@ -332,25 +332,25 @@ fn require_may_attach(creator: &Membership, roles: &[&Role]) -> Result<(), ApiEr
 
 /// Gives `user_id`, who just became a member, the roles on `invite`: those
 /// its creator may still put on a link now ([`require_may_attach`]). The
-/// others are skipped, and all of them once the creator left. True when it gave
-/// any. Run it on the transaction that inserts the membership, under the
-/// exclusive server lock.
+/// others are skipped, and all of them once the creator left. Run it on the
+/// transaction that inserts the membership, under the exclusive server
+/// lock.
 pub(crate) async fn give_roles(
     db: &mut PgConnection,
     invite: &Invite,
     user_id: Uuid,
-) -> Result<bool, ApiError> {
+) -> Result<(), ApiError> {
     let on_link: Vec<Uuid> =
         sqlx::query_scalar("SELECT role_id FROM invite_roles WHERE invite_code = $1")
             .bind(&invite.code)
             .fetch_all(&mut *db)
             .await?;
     if on_link.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     let creator = match membership::load(&mut *db, invite.server_id, invite.created_by).await {
         Ok(creator) => creator,
-        Err(ApiError::NotFound) => return Ok(false),
+        Err(ApiError::NotFound) => return Ok(()),
         Err(err) => return Err(err),
     };
     let given: Vec<Uuid> = roles::list(&mut *db, invite.server_id)
@@ -368,7 +368,7 @@ pub(crate) async fn give_roles(
     .bind(&given)
     .execute(&mut *db)
     .await?;
-    Ok(!given.is_empty())
+    Ok(())
 }
 
 async fn revoke_invite(
@@ -544,7 +544,7 @@ async fn join(
     .await?;
 
     moderation::require_not_banned(&mut *tx, invite.server_id, user.id).await?;
-    let (mut waited, mut ranked) = (false, false);
+    let mut waited = false;
     if !already {
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);
@@ -557,7 +557,7 @@ async fn join(
             created_by: invite.created_by,
         };
         joins::insert_member(&mut tx, invite.server_id, user.id, &via).await?;
-        ranked = give_roles(&mut tx, &invite, user.id).await?;
+        give_roles(&mut tx, &invite, user.id).await?;
         sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1")
             .bind(&invite.code)
             .execute(&mut *tx)
@@ -572,9 +572,6 @@ async fn join(
     }
     if waited {
         requests::publish_queue(&state, invite.server_id).await;
-    } else if ranked {
-        // Whoever answers requests to join from now on hears how many wait.
-        requests::access_changed(&state, invite.server_id).await;
     }
 
     let member: Membership = membership::load(&state.db, invite.server_id, user.id).await?;

@@ -1726,45 +1726,122 @@ async fn requests_within_five_minutes_are_announced_together(pool: PgPool) {
     hears_no(&mut ws, "jq").await;
 }
 
-/// GEL-127: a link can make someone a moderator, who then hears how many
-/// requests wait without connecting again.
-#[sqlx::test]
-async fn joining_as_a_moderator_tells_how_many_wait(pool: PgPool) {
+/// Someone who may answer the requests to join from now on hears how many
+/// wait, 0 included, without connecting again.
+async fn hears_the_count(ws: &mut Ws, server: Uuid, n: i64) {
+    let count = next_count(ws).await;
+    assert_eq!(count, json!({ "op": "jq", "s": server, "n": n }));
+}
+
+/// A server of Ada's with Lena's request, on a state with an operator.
+async fn waiting(pool: &PgPool) -> (AppState, std::net::SocketAddr, Client, Uuid, Uuid) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
+    state.operators = std::sync::Arc::new(std::collections::HashSet::from([
+        "op@example.test".to_owned()
+    ]));
     let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
-    let mut mira = registered(&state, "mira@example.test", "Mira").await;
-    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let lena = registered(&state, "lena@example.test", "Lena").await;
     let keller = create_server(&mut ada, "Modellbau-Keller").await;
-    list_with(&mut ada, keller, "de", "request").await;
-    let res = ask(&mut lena, keller, "").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let role: Uuid = sqlx::query_scalar(
-        "INSERT INTO server_roles (server_id, name, color, permissions, position) \
-         VALUES ($1, 'Moderation', 'blue', 256, 0) RETURNING id",
-    )
-    .bind(keller)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let link = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{keller}/invites"),
-            Some(json!({ "role_ids": [role] })),
-        )
-        .await;
-    assert_eq!(link.status, StatusCode::CREATED, "{}", link.body);
+    insert_request(pool, keller, id_of(&lena), "").await;
+    (state, addr, ada, keller, id_of(&lena))
+}
 
+async fn sent(client: &mut Client, method: Method, path: String, body: Value) -> Value {
+    let res = client.send(method, &path, Some(body)).await;
+    assert!(res.status.is_success(), "{path}: {}", res.body);
+    res.body
+}
+
+/// By a link with a moderator's role (GEL-127), or where every member may
+/// moderate.
+#[sqlx::test]
+async fn joining_as_a_moderator_tells_how_many_wait(pool: PgPool) {
+    let (state, addr, mut ada, keller, _) = waiting(&pool).await;
+    let of = |path: &str| format!("/api/servers/{keller}{path}");
+    let role =
+        json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] });
+    let role = sent(&mut ada, Method::POST, of("/roles"), role).await;
+    let with_role = json!({ "role_ids": [role["id"]] });
+    let link = sent(&mut ada, Method::POST, of("/invites"), with_role).await;
+    let plain = sent(&mut ada, Method::POST, of("/invites"), json!({})).await;
+
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    for (person, invite) in [(&mut mira, link), (&mut tom, plain)] {
+        let mut ws = connect(addr, person).await;
+        let join = format!("/api/invites/{}/join", invite["code"].as_str().unwrap());
+        sent(person, Method::POST, join, json!({})).await;
+        hears_the_count(&mut ws, keller, 1).await;
+        // From now on for whoever joins without a role.
+        let all = json!({ "member_permissions": ["moderate_members"] });
+        sent(&mut ada, Method::PATCH, of(""), all).await;
+    }
+}
+
+#[sqlx::test]
+async fn a_new_owner_hears_how_many_wait(pool: PgPool) {
+    let (state, addr, mut ada, keller, _) = waiting(&pool).await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
     let mut ws = connect(addr, &mira).await;
-    let code = link.body["code"].as_str().unwrap();
-    let res = mira
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let count = next_count(&mut ws).await;
-    assert_eq!(count, json!({ "op": "jq", "s": keller, "n": 1 }));
+    let to = json!({ "user_id": mira.user_id() });
+    let path = format!("/api/servers/{keller}/transfer");
+    sent(&mut ada, Method::POST, path, to).await;
+    hears_the_count(&mut ws, keller, 1).await;
+}
+
+/// The clients keep the last count while someone may not answer.
+#[sqlx::test]
+async fn a_moderator_again_hears_that_none_wait_any_more(pool: PgPool) {
+    let (state, addr, mut ada, keller, lena) = waiting(&pool).await;
+    let mut mira = registered(&state, "mira@example.test", "Mira").await;
+    invite_and_join(&mut ada, &mut mira, keller).await;
+    let of = |path: &str| format!("/api/servers/{keller}{path}");
+    let role =
+        json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] });
+    let role = sent(&mut ada, Method::POST, of("/roles"), role).await;
+    let mut ws = connect(addr, &mira).await;
+    let roles = of(&format!("/members/{}/roles", mira.user_id()));
+    let given = json!({ "role_ids": [role["id"]] });
+    sent(&mut ada, Method::PUT, roles.clone(), given.clone()).await;
+    hears_the_count(&mut ws, keller, 1).await;
+    sent(
+        &mut ada,
+        Method::PUT,
+        roles.clone(),
+        json!({ "role_ids": [] }),
+    )
+    .await;
+    let decline = of(&format!("/join-requests/{lena}/decline"));
+    sent(&mut ada, Method::POST, decline, json!({})).await;
+    sent(&mut ada, Method::PUT, roles, given).await;
+    hears_the_count(&mut ws, keller, 0).await;
+}
+
+/// Nobody is told while an operator blocks the server.
+#[sqlx::test]
+async fn an_unblocked_server_tells_how_many_wait(pool: PgPool) {
+    let (state, addr, ada, keller, _) = waiting(&pool).await;
+    let mut op = registered(&state, "op@example.test", "Betrieb").await;
+    let of = |path: &str| format!("/api/operator/servers/{keller}/{path}");
+    let reason = json!({ "reason": "Spam" });
+    sent(&mut op, Method::POST, of("block"), reason.clone()).await;
+    let mut ws = connect(addr, &ada).await;
+    sent(&mut op, Method::POST, of("unblock"), json!({})).await;
+    hears_the_count(&mut ws, keller, 1).await;
+
+    sent(&mut op, Method::POST, of("block"), reason).await;
+    sqlx::query("UPDATE servers SET blocked_until = now() WHERE id = $1")
+        .bind(keller)
+        .execute(&pool)
+        .await
+        .unwrap();
+    gelabber_api::operator::measure::sweep(&state)
+        .await
+        .unwrap();
+    hears_the_count(&mut ws, keller, 1).await;
 }
 
 async fn history(client: &mut Client, server: Uuid, query: &str) -> common::Response {

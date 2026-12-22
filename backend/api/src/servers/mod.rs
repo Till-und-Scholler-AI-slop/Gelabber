@@ -524,7 +524,8 @@ async fn list_members(
 /// A server event `{"t": "c", "i": <user>, "d": {"k": "j", "member": …}}`
 /// carrying the row `GET /api/servers/{id}` lists. Best effort, like the
 /// other server events: a client that misses it has the member on its next
-/// detail read. Nothing when they already left again.
+/// detail read. Nothing when they already left again. Someone who answers
+/// the requests to join from now on hears how many wait.
 ///
 /// Read and published under the server row, shared (GEL-68). A leave, kick
 /// or ban holds the row exclusively while it removes the member and
@@ -586,6 +587,7 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
     if let Err(err) = tx.commit().await {
         warn!(error = %err, %server_id, "join event lock not released cleanly");
     }
+    crate::directory::requests::tell_joined(state, server_id, user_id).await;
 }
 
 /// Whether `channel_id` is a channel of `kind` in the server that `member`
@@ -984,7 +986,8 @@ pub(crate) async fn hand_over(
 }
 
 /// After a [`hand_over`] committed: every socket of the server rechecks,
-/// and members learn the new owner (`k: "o"`).
+/// members learn the new owner (`k: "o"`), who hears how many requests to
+/// join wait.
 pub(crate) async fn announce_owner(state: &AppState, server_id: Uuid, from: Uuid, to: Uuid) {
     state
         .gateway
@@ -1001,6 +1004,7 @@ pub(crate) async fn announce_owner(state: &AppState, server_id: Uuid, from: Uuid
     {
         warn!(error = err.code(), %server_id, "ownership event not published");
     }
+    crate::directory::requests::publish_queue(state, server_id).await;
     info!(server_id = %server_id, %from, %to, "server ownership transferred");
 }
 

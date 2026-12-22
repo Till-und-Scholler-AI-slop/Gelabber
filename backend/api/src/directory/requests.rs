@@ -414,18 +414,26 @@ pub(crate) async fn open_counts(db: &PgPool, user_id: Uuid) -> Result<Vec<(Uuid,
 }
 
 /// After the commit: the server's pending count to everyone who answers
-/// its requests (`jq`). Best effort; a client catches up on its next read.
+/// its requests (`jq`), 0 included. Also after a change of who that is: a
+/// client keeps its last count while its account may not answer. Best
+/// effort; a client catches up on its next read.
 pub(crate) async fn publish_queue(state: &AppState, server_id: Uuid) {
     tell(state, server_id, None).await;
 }
 
-/// After a change of what members may do: who answers the requests only now
-/// hears how many wait. Nothing while none do.
-pub(crate) async fn access_changed(state: &AppState, server_id: Uuid) {
-    match pending(&state.db, server_id).await {
-        Ok(0) => {}
-        Ok(_) => publish_queue(state, server_id).await,
-        Err(error) => debug!(error = error.code(), %server_id, "join queue not counted"),
+/// [`publish_queue`] to `user_id` alone, who just joined, if they answer the
+/// server's requests: by a role of their invite or the base role.
+pub(crate) async fn tell_joined(state: &AppState, server_id: Uuid, user_id: Uuid) {
+    let told = async {
+        let counts = open_counts(&state.db, user_id).await?;
+        let Some((s, n)) = counts.into_iter().find(|(s, _)| *s == server_id) else {
+            return Ok(());
+        };
+        let frame = UserFrame::JoinRequests { s, n, w: None };
+        state.gateway.publish_user(user_id, &frame).await
+    };
+    if let Err(error) = told.await {
+        debug!(error = error.code(), %server_id, "join queue count not announced");
     }
 }
 
