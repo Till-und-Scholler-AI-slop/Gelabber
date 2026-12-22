@@ -1,5 +1,6 @@
 //! `/invite/{code}` (pages/InvitePage.tsx): the server an invite opens,
-//! and one click to join it.
+//! and one click to join it; without a session the way to an account and
+//! back (GEL-123).
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::intl::{Unit, format_relative};
@@ -8,7 +9,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{Request, layout, result_lines, submit, wide_button};
-use crate::app::AppCtx;
+use crate::app::{AppCtx, SessionStatus, with_query};
 use crate::images::ImageState;
 use crate::initials::{initials, tile_tone};
 use crate::rules::{Failure, error_message, failure_message, shown_reference};
@@ -19,6 +20,8 @@ use crate::widgets::{Button, FormError};
 
 pub struct State {
     code: String,
+    /// Whether the rest is what someone signed in sees.
+    signed_in: bool,
     preview: Option<Result<Value, Failure>>,
     load: Request,
     join: Request,
@@ -29,6 +32,7 @@ impl State {
     pub fn new(code: &str) -> Self {
         Self {
             code: code.to_owned(),
+            signed_in: false,
             preview: None,
             load: None,
             join: None,
@@ -40,19 +44,33 @@ impl State {
 /// Answers that say the link itself is no good, not that loading failed.
 const DEAD: [&str; 4] = ["not_found", "invite_invalid", "banned", "server_blocked"];
 
-fn load(app: &AppCtx, code: &str) -> Request {
+fn load(app: &AppCtx, s: &State) -> Request {
     let http = app.client.http().clone();
-    let path = format!("/invites/{code}");
+    let public = if s.signed_in { "" } else { "/public" };
+    let path = format!("/invites/{}{public}", s.code);
     Some(Pending::spawn(app.client, async move {
         http.get::<Value>(&path).await
     }))
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
+    let signed_in = matches!(app.session.status, SessionStatus::Authenticated(_));
+    if s.signed_in != signed_in {
+        *s = State {
+            signed_in,
+            ..State::new(&s.code)
+        };
+    }
     if s.preview.is_none() && s.load.is_none() {
-        s.load = load(app, &s.code);
+        s.load = load(app, s);
     }
     if let Some(result) = poll(&mut s.load) {
+        // A v0.29 server shows nothing without a session: registration
+        // comes first there. remove in v0.31
+        if !signed_in && matches!(&result, Err(error) if error.status() == Some(404)) {
+            app.nav.replace(&back_here("/register", &s.code));
+            return;
+        }
         s.preview = Some(result.map_err(|e| Failure::from_api(&e)));
     }
     if let Some(result) = poll(&mut s.join) {
@@ -77,7 +95,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         _ => None,
     };
     if let Some(failure) = dead_join.or(dead_load).filter(|_| s.preview.is_some()) {
-        dead(ui, app, &failure);
+        dead(ui, app, &failure, signed_in);
         return;
     }
     match &s.preview {
@@ -106,19 +124,51 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     )
                     .clicked();
                 ui.add_space(space::S2);
-                if wide_button(ui, auth::invite_to_servers(), true) {
-                    app.nav.navigate("/");
+                if signed_in {
+                    if wide_button(ui, auth::invite_to_servers(), true) {
+                        app.nav.navigate("/");
+                    }
+                } else if wide_button(ui, auth::page_to_sign_in(), true) {
+                    app.nav.navigate(&back_here("/login", &s.code));
                 }
             });
             if retry && !reloading {
-                s.load = load(app, &s.code);
+                s.load = load(app, s);
             }
         }
         Some(Ok(preview)) => {
             let preview = preview.clone();
-            loaded(ui, app, s, &preview);
+            if signed_in {
+                loaded(ui, app, s, &preview);
+            } else {
+                signed_out(ui, app, &s.code, &preview);
+            }
         }
     }
+}
+
+/// `page` that leads back to the invite once someone is signed in.
+fn back_here(page: &str, code: &str) -> String {
+    with_query(page, &[("redirect", &format!("/invite/{code}"))])
+}
+
+/// `SignedOutInvite`: the server, then an account or the sign-in.
+fn signed_out(ui: &mut Ui, app: &mut AppCtx, code: &str, preview: &Value) {
+    layout::frame(ui, app, "invite", |ui, app| {
+        invite_server(ui, app, preview);
+        ui.add_space(space::S6);
+        let register = Button::new(auth::invite_create_account())
+            .primary()
+            .large()
+            .fill();
+        if ui.add(register).clicked() {
+            app.nav.navigate(&back_here("/register", code));
+        }
+        ui.add_space(space::S2);
+        if wide_button(ui, auth::invite_sign_in(), false) {
+            app.nav.navigate(&back_here("/login", code));
+        }
+    });
 }
 
 fn loaded(ui: &mut Ui, app: &mut AppCtx, s: &mut State, preview: &Value) {
@@ -181,7 +231,8 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     let c = &theme.c;
     let server = &preview["server"];
     let name = server["name"].as_str().unwrap_or_default();
-    let id = server["id"].as_str().unwrap_or_default();
+    // The public preview names no server id: the code picks the tint.
+    let tone = server["id"].as_str().or(preview["code"].as_str());
     let member = preview["member"].as_bool().unwrap_or(false);
     let width = ui.available_width();
     let (tile, _) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::hover());
@@ -200,8 +251,11 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
             );
         }
         _ => {
-            ui.painter()
-                .rect_filled(tile, corner(theme.radius.lg), theme.tile(tile_tone(id)));
+            ui.painter().rect_filled(
+                tile,
+                corner(theme.radius.lg),
+                theme.tile(tile_tone(tone.unwrap_or_default())),
+            );
             let style = TextStyle::new(20.0, 600.0, 1.0).tracking(0.02);
             let letters = Block::single(ui, &initials(name), style, c.text);
             letters.paint(
@@ -276,10 +330,12 @@ fn expiry_text(left_ms: i64) -> String {
 }
 
 /// `DeadInvite`.
-fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure) {
+fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure, signed_in: bool) {
     let code = failure.code.as_str();
     let banned = code == "banned";
-    let message = if code == "not_found" {
+    let message = if !signed_in {
+        auth::invite_dead_signed_out()
+    } else if code == "not_found" {
         auth::invite_not_found()
     } else {
         error_message(code)
@@ -306,8 +362,12 @@ fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure) {
         }
         result_lines(ui, &lines);
         ui.add_space(space::S6);
-        if wide_button(ui, auth::invite_to_servers(), false) {
-            app.nav.navigate("/");
+        if signed_in {
+            if wide_button(ui, auth::invite_to_servers(), false) {
+                app.nav.navigate("/");
+            }
+        } else if wide_button(ui, auth::page_to_sign_in(), false) {
+            app.nav.navigate("/login");
         }
     });
 }

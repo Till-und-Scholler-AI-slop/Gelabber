@@ -77,6 +77,8 @@ pub struct InviteState {
     /// When the dialog opened: a link from before says what is left of it
     /// as of then (InviteDialog's `now`).
     pub opened_at: f64,
+    /// The friends the link goes to with one click.
+    pub friends: super::invite_friends::InviteFriends,
 }
 
 impl InviteState {
@@ -96,6 +98,7 @@ impl InviteState {
             looking: None,
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
+            friends: Default::default(),
         }
     }
 

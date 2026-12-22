@@ -19,6 +19,7 @@ mod edges;
 pub mod friends;
 pub mod groups;
 mod home;
+mod invite_friends;
 mod joins_pause;
 pub(crate) mod member_messages;
 mod members;

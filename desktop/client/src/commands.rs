@@ -23,7 +23,7 @@ mod shared;
 mod voice;
 
 pub use bookmarks::BookmarkChange;
-pub use messages::ForwardTarget;
+pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 

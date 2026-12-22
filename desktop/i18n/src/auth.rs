@@ -264,6 +264,11 @@ crate::strings! {
 
     // /invite/{code}
     invite_load_failed = "Einladung konnte nicht geladen werden" | "The invite couldn’t be loaded";
+    /// Without a session (GEL-123).
+    invite_create_account = "Konto anlegen und beitreten" | "Create account to join";
+    invite_sign_in = "Anmelden" | "Sign in";
+    invite_dead_signed_out = "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht."
+        | "This invite link is wrong, expired or used up.";
     invite_to_servers = "Zu deinen Servern" | "Go to your servers";
     invite_to_server = "Zum Server" | "Go to server";
     invite_join = "Beitreten" | "Join";

@@ -2442,6 +2442,10 @@ pub struct Friend {
     /// As [`User::status_emoji`]; none from a v0.28 server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_emoji: Option<String>,
+    /// The friend deactivated their account (GEL-123); a v0.29 server
+    /// does not say so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
     #[serde(flatten)]
     pub frame: FrameStyle,
 }

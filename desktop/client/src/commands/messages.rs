@@ -9,6 +9,7 @@ use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
     connection_lost,
 };
+use std::sync::Weak;
 use uuid::Uuid;
 
 /// A conversation a message is forwarded to, with the nonces of the copy
@@ -36,6 +37,27 @@ impl ForwardTarget {
 
     pub fn comment_op(&self) -> String {
         format!("forward_comment:{}", self.comment_nonce)
+    }
+}
+
+/// An invite link on its way to a friend (GEL-123), with the nonce of its
+/// message: the same one on a retry, for an answer may only have been lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InviteSend {
+    pub friend: Uuid,
+    pub nonce: Uuid,
+}
+
+impl InviteSend {
+    pub fn new(friend: Uuid) -> Self {
+        Self {
+            friend,
+            nonce: Uuid::new_v4(),
+        }
+    }
+
+    pub fn op(&self) -> String {
+        format!("invite_send:{}", self.nonce)
     }
 }
 
@@ -596,25 +618,73 @@ impl Client {
         op: &str,
         work: impl Future<Output = Result<Sent, ApiError>>,
     ) -> bool {
-        let work = async {
-            let sent = work.await;
-            match &sent {
-                Ok(sent) => {
-                    let request = self.write_in(epoch, |s| {
-                        s.apply_message(sent.message.clone());
-                        s.count_request_send(to.channel)
-                    });
-                    self.say_dropped(&sent.dropped_mentions);
-                    if request == Some(true) {
-                        self.load_dm(to.channel);
-                    }
-                }
-                Err(error) if error.code() == "blocked" => self.blocks_changed(),
-                Err(_) => {}
-            }
-            sent
-        };
+        let work = self.post_and_show(epoch, to.channel, work);
         self.op_in(epoch, op, work).await.is_some()
+    }
+
+    /// Awaits a message `work` posts in `channel` and shows it there.
+    async fn post_and_show(
+        &self,
+        epoch: u64,
+        channel: Uuid,
+        work: impl Future<Output = Result<Sent, ApiError>>,
+    ) -> Result<Sent, ApiError> {
+        let sent = work.await;
+        match &sent {
+            Ok(sent) => {
+                let request = self.write_in(epoch, |s| {
+                    s.apply_message(sent.message.clone());
+                    s.count_request_send(channel)
+                });
+                self.say_dropped(&sent.dropped_mentions);
+                if request == Some(true) {
+                    self.load_dm(channel);
+                }
+            }
+            Err(error) if error.code() == "blocked" => self.blocks_changed(),
+            Err(_) => {}
+        }
+        sent
+    }
+
+    /// Posts the invite `link` into the DM with a friend, opened or created
+    /// first (GEL-123). Op key [`InviteSend::op`]. Once `dialog` is gone a
+    /// failure is a toast.
+    pub fn send_invite(&self, to: InviteSend, name: &str, link: &str, dialog: Weak<()>) {
+        let op = to.op();
+        let epoch = self.write(|s| {
+            s.ops.insert(op.clone(), OpState::Pending);
+            s.epoch()
+        });
+        let http = self.http().clone();
+        let this = self.clone();
+        let (name, link) = (name.to_owned(), link.to_owned());
+        self.spawn(async move {
+            let send = async {
+                let dm = http.open_dm(to.friend).await?;
+                let channel = dm.id;
+                this.write_in(epoch, |s| s.put_dm(dm));
+                let body = NewMessage {
+                    content: link,
+                    nonce: Some(to.nonce),
+                    ..NewMessage::default()
+                };
+                this.post_and_show(epoch, channel, http.create_message(channel, &body))
+                    .await
+            };
+            if this.op_in(epoch, &op, send).await.is_some() || dialog.strong_count() > 0 {
+                return;
+            }
+            let failed = this.with_state(|s| match s.op(&op) {
+                Some(OpState::Failed(error)) if s.epoch() == epoch => Some(
+                    gelabber_i18n::servers::invite_not_sent_to(&name, error.said()),
+                ),
+                _ => None,
+            });
+            if let Some(failed) = failed {
+                this.notify(Notice::Error(failed));
+            }
+        });
     }
 
     /// A moderator takes reactions off a message (GEL-149): `user`'s, or

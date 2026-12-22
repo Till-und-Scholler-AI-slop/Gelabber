@@ -98,6 +98,12 @@ crate::strings! {
     invite_terms_editor = "Ablauf & Limit ändern" | "Change expiry & limit";
     invite_expires_after = "Läuft ab nach" | "Expires after";
     invite_uses_label = "Wie oft nutzbar" | "How many uses";
+    /// The friends in the invite dialog (GEL-123).
+    invite_friends = "An Freunde senden" | "Send to friends";
+    invite_send = "Senden" | "Send";
+    invite_sent = "Gesendet" | "Sent";
+    /// A friend who is in the server already.
+    invite_member = "Mitglied" | "Member";
 
     terms_expiry_hour = "1 Stunde" | "1 hour";
     terms_expiry_day = "24 Stunden" | "24 hours";
@@ -269,6 +275,23 @@ pub fn invite_create_failed(reason: &str) -> String {
     match get() {
         Locale::De => format!("Der Einladungslink konnte nicht erstellt werden. {reason}"),
         Locale::En => format!("The invite link couldn’t be created. {reason}"),
+    }
+}
+
+/// "Senden an {name}": the button in a friend's row, read out.
+pub fn invite_send_to(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Senden an {name}"),
+        Locale::En => format!("Send to {name}"),
+    }
+}
+
+/// "Einladung an {name} nicht gesendet. {reason}": once the dialog that
+/// sent it is closed.
+pub fn invite_not_sent_to(name: &str, reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Einladung an {name} nicht gesendet. {reason}"),
+        Locale::En => format!("Invite to {name} not sent. {reason}"),
     }
 }
 
