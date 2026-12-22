@@ -3,6 +3,7 @@
 //! the channel is there.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -14,10 +15,11 @@ use uuid::Uuid;
 use super::new_channel::copy_name;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, click, click_last,
-    click_role, focused_label, launcher, member_workspace, wait_for, wait_for_label, wait_for_path,
-    wait_until_idle, workspace,
+    click_role, eventually, focused_label, launcher, member_workspace, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::layout;
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 type Handler = fn(&str, &str) -> Option<Reply>;
@@ -33,12 +35,16 @@ const IN_USE: &str = "Es gibt schon einen Kanal mit diesem Namen";
 struct Server {
     api: FakeApi,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
+    /// The server's channels come without the created one.
+    unlisted: Arc<AtomicBool>,
 }
 
 impl Server {
     fn start(rest: Handler) -> Self {
         let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let log = sent.clone();
+        let unlisted: Arc<AtomicBool> = Arc::default();
+        let leaves_out = unlisted.clone();
         let made: Mutex<Option<Value>> = Mutex::default();
         let api = FakeApi::start(true, move |method, path, body| {
             let body: Value = serde_json::from_str(body).unwrap_or_default();
@@ -75,17 +81,23 @@ impl Server {
                         channel["audio_quality"] = json!("high");
                     }
                 }
-                channels.extend(made.lock().clone());
+                if !leaves_out.load(Ordering::Relaxed) {
+                    channels.extend(made.lock().clone());
+                }
             }
             Some(reply)
         });
-        Self { api, sent }
+        Self {
+            api,
+            sent,
+            unlisted,
+        }
     }
 
     /// The app with "allgemein" open.
     fn open(&self) -> Harness {
         let mut h = launcher(&self.api, &allgemein());
-        wait_for_label(&mut h, "musik");
+        wait_for_label(&mut h, "Lounge");
         wait_until_idle(&mut h);
         h
     }
@@ -101,6 +113,22 @@ impl Server {
         self.body_of(&format!("POST /servers/{HOME}/channels"))
             .expect("the create")
     }
+}
+
+/// `workspace` with more voice channels than the window has room for.
+fn crowded(method: &str, path: &str) -> Option<Reply> {
+    let mut reply = workspace(method, path)?;
+    if method == "GET" && path == format!("/servers/{HOME}") {
+        let channels = reply.body["channels"].as_array_mut()?;
+        let lounge = channels.iter().find(|c| c["id"] == LOUNGE)?.clone();
+        channels.extend((0..40).map(|n| {
+            let mut channel = lounge.clone();
+            channel["id"] = json!(Uuid::from_u128(0xf00 + n));
+            channel["name"] = json!(format!("Raum {n}"));
+            channel
+        }));
+    }
+    Some(reply)
 }
 
 fn allgemein() -> String {
@@ -149,6 +177,38 @@ fn wait_for_focus(h: &mut Harness, row: &str) {
     wait_for(h, "the new row's focus", |h| {
         focused_label(h).is_some_and(|label| label.starts_with(row))
     });
+}
+
+fn client(h: &mut Harness) -> gelabber_client::Client {
+    let app = h.state_mut().app().expect("the app");
+    app.client().clone()
+}
+
+/// Enter, and the server's answer with no frame drawn in between. Only the
+/// key's press: its release draws a frame of its own.
+fn answer_before_the_next_frame(h: &mut Harness) {
+    h.get_by_role_and_label(Role::TextInput, "Name").focus();
+    h.step();
+    h.key_down(egui::Key::Enter);
+    h.step();
+    let client = client(h);
+    eventually("the channel, with no frame drawn", || !client.busy());
+}
+
+/// Reads the server's channels again, as its event does.
+fn read_again(h: &mut Harness) {
+    client(h).refresh_server(HOME.parse().expect("id"));
+    settle(h);
+}
+
+fn focused(h: &Harness) -> String {
+    focused_label(h).unwrap_or_default()
+}
+
+/// Until nothing is on its way, and a few frames more.
+fn settle(h: &mut Harness) {
+    wait_until_idle(h);
+    h.run_steps(3);
 }
 
 fn in_a_call(h: &mut Harness) -> bool {
@@ -231,6 +291,82 @@ fn a_new_voice_channel_opens_its_folded_category() {
     assert!(h.query_by_role_and_label(Role::Link, "Lounge").is_some());
     wait_for_path(&mut h, &allgemein());
     assert!(!in_a_call(&mut h));
+}
+
+/// A slow frame gives the server time to answer before the next one, the
+/// first without the dialog. egui still keeps the page's rows from the
+/// focus then, as under the dialog (GEL-735).
+#[test]
+fn a_new_voice_channel_answered_before_the_next_frame_gets_the_focus() {
+    let _config = TempConfig::new("new-voice-at-once");
+    let server = Server::start(workspace);
+    let mut h = server.open();
+    duplicate(&mut h, "Lounge");
+    answer_before_the_next_frame(&mut h);
+    settle(&mut h);
+    assert!(focused(&h).starts_with("Lounge 2"), "{}", focused(&h));
+}
+
+/// The server's channels can come without the new one, while a move in the
+/// list is on its way or when reading them fails: its row, here far below
+/// the window's edge, is shown once they have it.
+#[test]
+fn a_new_voice_channel_is_shown_once_the_list_has_it() {
+    let _config = TempConfig::new("new-voice-late");
+    let server = Server::start(crowded);
+    let mut h = server.open();
+    server.unlisted.store(true, Ordering::Relaxed);
+    duplicate(&mut h, "Lounge");
+    submit(&mut h);
+    settle(&mut h);
+    assert!(!focused(&h).starts_with("Lounge 2"));
+
+    server.unlisted.store(false, Ordering::Relaxed);
+    read_again(&mut h);
+    assert!(focused(&h).starts_with("Lounge 2"), "{}", focused(&h));
+    // The list glides there.
+    wait_for(&mut h, "the row in view", |h| {
+        let row = h.get_by(|n| n.is_focused()).rect();
+        row.top() > 100.0 && row.bottom() < 740.0
+    });
+}
+
+/// A dialog opened before the row could be shown keeps the focus, and the
+/// row does not take it later.
+#[test]
+fn a_dialog_opened_meanwhile_keeps_the_focus() {
+    let _config = TempConfig::new("new-voice-dialog");
+    let server = Server::start(workspace);
+    let mut h = server.open();
+    server.unlisted.store(true, Ordering::Relaxed);
+    duplicate(&mut h, "Lounge");
+    submit(&mut h);
+    settle(&mut h);
+    super::dialogs::open_category(&h.ctx.clone(), HOME.parse().expect("id"), None);
+    wait_for_label(&mut h, "Erstellen");
+
+    server.unlisted.store(false, Ordering::Relaxed);
+    read_again(&mut h);
+    assert_eq!(focused(&h), "Name");
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert!(!focused(&h).starts_with("Lounge 2"));
+}
+
+/// The user folded the channel list away: the row waits for it.
+#[test]
+fn a_new_voice_channel_waits_for_the_folded_list() {
+    let _config = TempConfig::new("new-voice-no-list");
+    let server = Server::start(workspace);
+    let mut h = server.open();
+    duplicate(&mut h, "Lounge");
+    layout::set_collapsed(&h.ctx.clone(), true);
+    submit(&mut h);
+    settle(&mut h);
+    assert!(!focused(&h).starts_with("Lounge 2"));
+    layout::set_collapsed(&h.ctx.clone(), false);
+    settle(&mut h);
+    assert!(focused(&h).starts_with("Lounge 2"), "{}", focused(&h));
 }
 
 /// The hint counts every channel of the server, compares what is saved
