@@ -102,6 +102,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   the data export contains it. While the server is not in the directory, its
   tag shows nowhere, but the choice stays stored. Your privacy text should
   say so.
+- **Welcome messages:** a server can show in one of its text channels who
+  joined and when, as a line that everyone who can read the channel sees.
+  This is on for new servers and off for older ones until someone who may
+  manage the server changes it. The line belongs to the person who joined
+  and stays when they leave the server. It is deleted with their account,
+  also when the account's other messages stay. The person's data export
+  contains it.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

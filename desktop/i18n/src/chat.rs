@@ -104,6 +104,8 @@ crate::strings! {
     row_discard = "Verwerfen" | "Discard";
     row_reply_deleted = "Die ursprüngliche Nachricht wurde gelöscht." | "The original message was deleted.";
     row_reply_attachment = "Anhang" | "Attachment";
+    /// A quoted line that its author joined the server, after their name.
+    row_reply_joined = "ist dem Server beigetreten" | "joined the server";
 
     // A forwarded message and the dialog that forwards one (GEL-151).
     forward_action = "Weiterleiten" | "Forward";
@@ -551,6 +553,14 @@ crate::strings! {
     /// Manual presence (#590), web shell `presence.d`, `presence.v`.
     presence_dnd = "Nicht stören" | "Do not disturb";
     presence_invisible = "Unsichtbar" | "Invisible";
+}
+
+/// The line that someone joined the server (GEL-138).
+pub fn system_member_joined(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} ist dem Server beigetreten."),
+        Locale::En => format!("{name} joined the server."),
+    }
 }
 
 /// The question's checkbox: links to `domain` open without asking.

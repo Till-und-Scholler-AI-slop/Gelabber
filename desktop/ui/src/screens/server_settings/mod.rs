@@ -220,6 +220,8 @@ struct State {
     notify_pick: Option<NotificationLevel>,
     /// The AFK channel and time picked, until the server answered.
     afk_pick: Option<(Option<Uuid>, u32)>,
+    /// The channel of the welcome messages picked, likewise.
+    welcome_pick: Option<Option<Uuid>>,
     icon_status: Status,
     icon: Load<gelabber_client::Server>,
     icon_removing: bool,
@@ -1258,7 +1260,74 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
+        welcome_settings(ui, app, s, detail);
     });
+}
+
+/// Whether a line in a text channel says who joined, and which channel
+/// (GEL-138), saved as they are picked. A v0.29 server has no such lines,
+/// so nothing shows (remove in v0.31).
+fn welcome_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+    let server = &detail.server;
+    let Some(saved) = server.system_channel_id else {
+        return;
+    };
+    let op = format!("system_channel:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    if !saving {
+        s.welcome_pick = None;
+    }
+    let current = s.welcome_pick.unwrap_or(saved);
+    let channels = || {
+        let all = detail.channels.iter();
+        all.filter(|c| c.kind == ChannelKind::Text)
+    };
+    // Switched on, it starts with a channel that new members see.
+    let first = channels()
+        .find(|c| !c.limited)
+        .or_else(|| channels().next())
+        .map(|c| c.id);
+    let editable = !saving && server.can(Permission::ManageServer);
+    let hint = match first {
+        Some(_) => texts::welcome_hint(),
+        None => texts::welcome_no_channel(),
+    };
+    ui.add_space(crate::theme::space::S5);
+    let mut on = current.is_some();
+    let mut choice = current;
+    let disabled = !editable || (current.is_none() && first.is_none());
+    if controls::switch_row_open(
+        ui,
+        "welcome",
+        texts::welcome_label(),
+        Some(hint),
+        &mut on,
+        disabled,
+    ) {
+        choice = first.filter(|_| on);
+    } else if let Some(id) = current {
+        let chosen = channels().find(|c| c.id == id);
+        let mut options = Vec::new();
+        if chosen.is_none() {
+            options.push((id.to_string(), texts::afk_hidden().to_owned()));
+        }
+        options.extend(channels().map(|c| (c.id.to_string(), c.name.clone())));
+        let note = chosen
+            .filter(|c| c.limited)
+            .map(|_| texts::welcome_limited());
+        let label = (texts::welcome_channel_label(), note);
+        let mut picked = id.to_string();
+        ui.add_enabled_ui(editable, |ui| {
+            safety::labelled_select(ui, ("welcome", "channel"), label, &options, &mut picked)
+        });
+        choice = picked.parse().ok();
+    }
+    if choice != current {
+        s.welcome_pick = Some(choice);
+        app.client.set_system_channel(server.id, choice);
+    }
 }
 
 /// Where idle members of voice channels go, and after how long (GEL-198),
@@ -3860,6 +3929,103 @@ mod tests {
                 serde_json::json!({"afk_timeout_s": 300}),
             ]
         );
+    }
+
+    /// Allgemein of a server whose settings hold `welcome`, the writes to
+    /// the server going to the log.
+    fn welcome_page(
+        log: &Log,
+        welcome: serde_json::Value,
+    ) -> (
+        crate::app::testkit::FakeApi,
+        egui_kittest::Harness<'static, crate::setup::Launcher>,
+    ) {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label, workspace};
+        let seen = log.clone();
+        let held = parking_lot::Mutex::new(welcome);
+        let put = |server: &mut serde_json::Value, held: &serde_json::Value| {
+            for (field, value) in held.as_object().unwrap() {
+                server[field] = value.clone();
+            }
+        };
+        let api = FakeApi::start(true, move |method, path, body| {
+            let home = format!("/servers/{HOME}");
+            if (method, path) == ("PATCH", home.as_str()) {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                let mut patch: serde_json::Value = serde_json::from_str(body).unwrap();
+                if patch["system_channel_id"] == "" {
+                    patch["system_channel_id"] = serde_json::Value::Null;
+                }
+                put(&mut held.lock(), &patch);
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                put(&mut server, &held.lock());
+                return Some(Reply::json(server));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == "/servers" {
+                put(&mut reply.body[0], &held.lock());
+            } else if path == home {
+                put(&mut reply.body, &held.lock());
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        wait_for_label(&mut harness, "AFK-Kanal");
+        (api, harness)
+    }
+
+    /// GEL-138: switched on, the lines go to the first channel that new
+    /// members see; one limited to roles can be chosen and says so.
+    #[test]
+    fn the_welcome_messages_switch_on_and_off_and_take_a_channel() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, wait_for};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        const CHANNEL: &str = "Kanal für Willkommensnachrichten";
+        const LINES: &str = "Willkommensnachrichten";
+        const NOTE: &str = "Dieser Kanal ist auf Rollen beschränkt";
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-welcome");
+        let log = Log::default();
+        let off = serde_json::json!({"system_channel_id": null});
+        let (_api, mut harness) = welcome_page(&log, off);
+        let path = format!("/servers/{HOME}");
+        let saved = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, n: usize| {
+            wait_for(h, "the save", |_| logged(&log, "PATCH", &path).len() == n);
+            crate::app::testkit::wait_until_idle(h);
+        };
+        // The row and the switch in it share the label.
+        let switch = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            click_node(h, LINES, |h| h.query_all_by_label(LINES).next().map(id_of));
+        };
+        assert!(harness.query_by_label(CHANNEL).is_none());
+        switch(&mut harness);
+        saved(&mut harness, 1);
+        assert_eq!(harness.query_all_by_label_contains(NOTE).count(), 0);
+        click(&mut harness, CHANNEL);
+        click_role(&mut harness, A11y::ListBoxOption, "spiele");
+        saved(&mut harness, 2);
+        assert!(crate::screens::auth::tests::painted(&harness, NOTE));
+        switch(&mut harness);
+        saved(&mut harness, 3);
+        assert!(harness.query_by_label(CHANNEL).is_none());
+        let sent: Vec<serde_json::Value> = logged(&log, "PATCH", &path)
+            .iter()
+            .map(|body| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(
+            sent,
+            [ALLGEMEIN, SPIELE, ""].map(|id| serde_json::json!({"system_channel_id": id}))
+        );
+    }
+
+    /// A v0.29 server writes no such lines (remove in v0.31).
+    #[test]
+    fn a_server_without_welcome_messages_does_not_offer_them() {
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-v029");
+        let (_api, harness) = welcome_page(&Log::default(), serde_json::json!({}));
+        assert!(harness.query_by_label("Willkommensnachrichten").is_none());
     }
 
     /// Raid protection (GEL-157): the waits the server holds are chosen,

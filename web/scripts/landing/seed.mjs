@@ -187,6 +187,8 @@ if (existing.some((s) => s.name === TEXT.server)) {
 
 // Lena's server, everyone joins. Its first voice room becomes Lounge.
 const home = await lena.call("POST", "/servers", { name: TEXT.server });
+// The pictures show the conversation alone: without a line per join.
+await lena.call("PATCH", `/servers/${home.id}`, { system_channel_id: "" });
 const detail = await lena.call("GET", `/servers/${home.id}`);
 const general = detail.channels.find((c) => c.kind === "text");
 const lounge = detail.channels.find((c) => c.kind === "voice");
@@ -215,6 +217,7 @@ for (const p of [jonas, mira, tom, ada])
 
 // Jonas' server, so the rail shows a second one.
 const other = await jonas.call("POST", "/servers", { name: TEXT.other });
+await jonas.call("PATCH", `/servers/${other.id}`, { system_channel_id: "" });
 const otherInvite = await jonas.call(
   "POST",
   `/servers/${other.id}/invites`,

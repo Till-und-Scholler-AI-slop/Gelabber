@@ -584,9 +584,10 @@ Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message t
 
 ## 17. System messages
 
-Lines the server writes (v0.23, GEL-90): `system` of the message, one kind, `poll_ended`. One muted line in the text column (13.5px/1.5, `overflow-wrap: anywhere`), `PollIcon` 14 centred in the avatar's 36 px, the time at the end; no author, no reply header, never part of a group. Reactions, reply, delete and the menu are those of a message; there is no edit. From someone blocked it folds like their messages.
+Lines the server writes (v0.23, GEL-90): `system` of the message. One muted line in the text column (13.5px/1.5, `overflow-wrap: anywhere`), `PollIcon` 14 centred in the avatar's 36 px, the time at the end; no author, no reply header, never part of a group. Reactions, reply, delete and the menu are those of a message; there is no edit. From someone blocked it folds like their messages.
 
 - Text: "Die Umfrage „{question}“ ist beendet." and then "Gewonnen hat „{answer}“.", on a tie "Gleichstand zwischen „{a}“ und „{b}“." (more: commas, "und" before the last), without votes "Niemand hat abgestimmt.". A kind the client does not know shows `content`.
+- `member_joined` (v0.30, GEL-138): "{name} ist dem Server beigetreten.", the name (600, text colour) the author's as the reader sees them; a click on it or on the avatar (20, in place of the icon) opens the profile. A reply quotes it as the name and "ist dem Server beigetreten".
 - Behind it the link "Umfrage ansehen" jumps to the poll (as a reply header does); it is missing when the poll was deleted or is unavailable.
 - It counts as unread. It raises no toast, sound or system notification.
 

@@ -36,6 +36,15 @@ crate::strings! {
     afk_none = "Keiner" | "None";
     afk_hidden = "Ein Kanal, den du nicht siehst" | "A channel you can’t see";
     afk_time_label = "Zeit bis AFK" | "Time until AFK";
+    /// The lines that say who joined (GEL-138).
+    welcome_label = "Willkommensnachrichten" | "Welcome messages";
+    welcome_hint = "Tritt jemand bei, steht das als Zeile im gewählten Textkanal. Benachrichtigt wird niemand."
+        | "When someone joins, a line in the chosen text channel says so. Nobody is notified.";
+    welcome_no_channel = "Dafür braucht der Server einen Textkanal."
+        | "The server needs a text channel for this.";
+    welcome_channel_label = "Kanal für Willkommensnachrichten" | "Channel for welcome messages";
+    welcome_limited = "Dieser Kanal ist auf Rollen beschränkt: Neue Mitglieder sehen die Zeile nicht."
+        | "This channel is limited to roles: new members can’t see the line.";
     icon_upload = "Bild hochladen" | "Upload picture";
     icon_uploading = "Lädt hoch…" | "Uploading…";
     icon_removing = "Entfernt…" | "Removing…";

@@ -76,6 +76,16 @@ impl Client {
         self.server_update(format!("afk:{id}"), id, patch);
     }
 
+    /// Where a line says who joined (GEL-138), `None` for nowhere. Op key
+    /// `system_channel:<id>`.
+    pub fn set_system_channel(&self, id: Uuid, channel: Option<Uuid>) {
+        let patch = ServerPatch {
+            system_channel_id: Some(channel.map(|c| c.to_string()).unwrap_or_default()),
+            ..Default::default()
+        };
+        self.server_update(format!("system_channel:{id}"), id, patch);
+    }
+
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
     /// `member_permissions:<id>:<seq>`; see

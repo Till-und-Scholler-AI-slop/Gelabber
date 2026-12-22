@@ -293,9 +293,15 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     });
     wait(&jonas, "pending confirmed", |s| {
         s.messages(text)
-            .is_some_and(|h| h.pending.is_empty() && h.messages.len() == 1)
+            .is_some_and(|h| h.pending.is_empty() && h.messages.len() == 2)
     });
-    let message = jonas.with_state(|s| s.messages(text).unwrap().messages[0].clone());
+    // The line that he joined stands before his message.
+    let (joined, message) = jonas.with_state(|s| {
+        let messages = &s.messages(text).unwrap().messages;
+        (messages[0].clone(), messages[1].clone())
+    });
+    assert!(joined.system.is_some_and(|line| line.member_joined()));
+    assert_eq!(joined.author.id, jonas_id);
     assert_eq!(message.author.id, jonas_id);
     assert!(message.nonce.is_some());
 
@@ -341,7 +347,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         s.find_message(message.id).is_none()
     });
     lena.with_state(|s| {
-        let reply = s.messages(text).unwrap().messages[0].reply.clone().unwrap();
+        let reply = s.messages(text).unwrap().messages[1].reply.clone().unwrap();
         assert!(reply.deleted);
     });
 

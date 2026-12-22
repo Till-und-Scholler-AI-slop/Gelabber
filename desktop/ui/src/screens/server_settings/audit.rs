@@ -405,7 +405,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 30] = [
+const FIELDS: [(&str, Text, Shape); 31] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
@@ -468,6 +468,7 @@ const FIELDS: [(&str, Text, Shape); 30] = [
     ),
     ("afk_channel", texts::afk_channel_label, Shape::Value),
     ("afk_timeout_s", texts::afk_time_label, Shape::Seconds),
+    ("system_channel", texts::welcome_label, Shape::Value),
 ];
 
 /// The changed field that holds a timeout's end.
@@ -887,6 +888,20 @@ mod tests {
                 "AFK-Kanal: keine \u{2192} Pause",
                 "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
             ]
+        );
+    }
+
+    /// GEL-138: the channel of the welcome messages by its name.
+    #[test]
+    fn the_welcome_messages_channel_reads_by_its_name() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"system_channel": {"old": "allgemein", "new": null}}
+        }));
+        assert_eq!(
+            describe(&e).changes,
+            ["Willkommensnachrichten: allgemein \u{2192} keine"]
         );
     }
 
