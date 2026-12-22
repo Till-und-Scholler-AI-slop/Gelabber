@@ -185,11 +185,10 @@ pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         };
         let block = Block::single(ui, h2, text::TITLE_SM, c.text);
         block.paint(ui.painter(), inner.min);
-        let mut y = inner.top() + block.height() + 8.0;
         if let Some(p) = p {
+            let y = inner.top() + block.height() + 8.0;
             let block = Block::wrapped(ui, p, text::BODY, c.muted, inner.width());
             block.paint(ui.painter(), pos2(inner.left(), y));
-            y += block.height() + 12.0;
         }
         let action = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 44.0), inner.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(action));
@@ -215,8 +214,12 @@ pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         {
             super::dialogs::open_add(ui.ctx(), state::AddStep::Join);
         }
-        let _ = y;
     }
+    // `.welcome__next`, under the cards: in a narrow window it is wider
+    // than one of them.
+    let next = Rect::from_min_size(pos2(left, top + card_h + 24.0), Vec2::new(width, 20.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(next));
+    super::dialogs::discover_link(&mut child, app);
 }
 
 #[cfg(test)]

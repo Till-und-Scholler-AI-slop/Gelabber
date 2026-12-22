@@ -29,7 +29,7 @@ use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::crop::CropTarget;
-use crate::widgets::{Button, FormError, InlineStatus, Modal, StatusTone, TextField};
+use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
     (servers::terms_expiry_hour, Some(1)),
@@ -407,16 +407,36 @@ fn add_server(
                         }
                     }
                     AddStep::Join => {
+                        let example = servers::join_example(
+                            &app.client.http().invite_link(EXAMPLE_CODE),
+                            EXAMPLE_CODE,
+                        );
                         let field = TextField::new("join-invite", code)
                             .label(servers::join_input_label())
                             .placeholder(servers::join_input_placeholder())
                             .autofocus(true)
+                            .hint(Some(&example))
                             .error(error.as_deref())
                             .show(ui);
                         if field.response.changed() {
                             *error = None;
                         }
                         let mut submit = field.submitted;
+                        let parsed = parse_invite(code, &app.client.http().invite_link("x"));
+                        if let (Some(_), Err(InviteError::Foreign(Some(invite)))) =
+                            (&error, &parsed)
+                        {
+                            let label = servers::join_open_foreign(&invite.host);
+                            let button = Button::new(&label)
+                                .external()
+                                .max_width(ui.available_width());
+                            if ui.add(button).clicked() {
+                                crate::platform::open_link(ui.ctx(), &invite.url);
+                            }
+                        }
+                        if discover_link(ui, app) {
+                            close = true;
+                        }
                         buttons(ui, |ui| {
                             submit |= ui
                                 .add(Button::new(gelabber_i18n::common::next()).primary())
@@ -429,13 +449,12 @@ fn add_server(
                             }
                         });
                         if submit {
-                            let origin = app.client.http().invite_link("x");
-                            match parse_invite(code, &origin) {
+                            match parsed {
                                 Ok(code) => {
                                     app.nav.navigate(&format!("/invite/{code}"));
                                     close = true;
                                 }
-                                Err(message) => *error = Some(message.to_owned()),
+                                Err(e) => *error = Some(e.message().to_owned()),
                             }
                         }
                     }
@@ -553,27 +572,82 @@ fn choice(ui: &mut Ui, icon: Icon, title: &str, detail: &str) -> egui::Response 
     response
 }
 
+/// The code in the example under the join field.
+const EXAMPLE_CODE: &str = "abcd2345efgh";
+
+/// "Keine Einladung? Server entdecken", only once the instance answered
+/// that its directory is on. True when it led to Entdecken.
+pub fn discover_link(ui: &mut Ui, app: &mut AppCtx) -> bool {
+    if crate::screens::discover::enabled(ui.ctx(), app) != Some(true) {
+        return false;
+    }
+    let clicked = ui
+        .add(Link::new(servers::join_discover()).style(text::UI))
+        .clicked();
+    if clicked {
+        app.nav.navigate("/discover");
+    }
+    clicked
+}
+
+/// An invite to another instance, to open in the browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignInvite {
+    /// To show, as the browser resolves it: punycode for letters outside
+    /// ASCII, so a look-alike name shows. A long one loses its start, as
+    /// its end says whose it is.
+    pub host: String,
+    /// Only scheme, host and code of what was entered.
+    pub url: String,
+}
+
+const HOST_SHOWN: usize = 32;
+
+/// Why an input is no invite of this instance (`InviteInputError`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InviteError {
+    Empty,
+    Invalid,
+    /// Another instance's; the invite only for
+    /// `http(s)://<host>/invite/<code>`.
+    Foreign(Option<ForeignInvite>),
+}
+
+impl InviteError {
+    /// `inviteInputMessage`.
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Empty => servers::join_error_empty(),
+            Self::Invalid => servers::join_error_invalid(),
+            Self::Foreign(_) => servers::join_error_foreign(),
+        }
+    }
+}
+
 /// `parseInvite`: a full link, a link without scheme, `/invite/<code>` or
 /// the bare 12-character code.
-pub fn parse_invite(input: &str, own_link: &str) -> Result<String, &'static str> {
+pub fn parse_invite(input: &str, own_link: &str) -> Result<String, InviteError> {
     let value = input.trim();
     if value.is_empty() {
-        return Err(servers::join_error_empty());
+        return Err(InviteError::Empty);
     }
-    let invalid = servers::join_error_invalid();
     let bare = |v: &str| {
         let code = v.to_lowercase();
         let ok = code.chars().count() == 12
             && code
                 .chars()
                 .all(|c| "abcdefghjkmnpqrstuvwxyz23456789".contains(c));
-        if ok { Ok(code) } else { Err(invalid) }
+        if ok {
+            Ok(code)
+        } else {
+            Err(InviteError::Invalid)
+        }
     };
     let from_path = |path: &str| {
-        let rest = path.strip_prefix("/invite/").ok_or(invalid)?;
+        let rest = path.strip_prefix("/invite/").ok_or(InviteError::Invalid)?;
         let rest = rest.strip_suffix('/').unwrap_or(rest);
         if rest.is_empty() || rest.contains(['/', '?', '#']) {
-            return Err(invalid);
+            return Err(InviteError::Invalid);
         }
         bare(rest)
     };
@@ -582,14 +656,15 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, &'static str>
     }
     let own = url::Url::parse(own_link).ok();
     let lower = value.to_lowercase();
-    let url = if lower.starts_with("http://") || lower.starts_with("https://") {
-        Some(url::Url::parse(value).map_err(|_| invalid)?)
+    let with_scheme = lower.starts_with("http://") || lower.starts_with("https://");
+    let url = if with_scheme {
+        Some(url::Url::parse(value).map_err(|_| InviteError::Invalid)?)
     } else if value.contains("/invite/")
         && !value.contains(char::is_whitespace)
         && value.split('/').next().is_some_and(|h| h.contains('.'))
     {
         let scheme = own.as_ref().map_or("https", |u| u.scheme());
-        Some(url::Url::parse(&format!("{scheme}://{value}")).map_err(|_| invalid)?)
+        Some(url::Url::parse(&format!("{scheme}://{value}")).map_err(|_| InviteError::Invalid)?)
     } else {
         None
     };
@@ -602,10 +677,23 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, &'static str>
                     u.port().map(|p| format!(":{p}")).unwrap_or_default()
                 )
             };
-            if own.as_ref().is_some_and(|o| host(o) != host(&url)) {
-                return Err(servers::join_error_foreign());
+            let invite = from_path(url.path());
+            if own.as_ref().is_none_or(|o| host(o) == host(&url)) {
+                return invite;
             }
-            from_path(url.path())
+            Err(InviteError::Foreign(
+                invite.ok().filter(|_| with_scheme).map(|code| {
+                    let host = host(&url);
+                    ForeignInvite {
+                        url: format!("{}://{host}/invite/{code}", url.scheme()),
+                        // ASCII, as `url` keeps every host.
+                        host: match host.len().checked_sub(HOST_SHOWN) {
+                            None | Some(0) => host,
+                            Some(over) => format!("…{}", &host[over + 1..]), // i18n-ok
+                        },
+                    }
+                }),
+            ))
         }
         None => bare(value),
     }
@@ -2081,16 +2169,55 @@ mod tests {
         );
         assert_eq!(
             parse_invite("https://example.org/invite/abcdefghjkmn", own),
-            Err("Dieser Link gehört zu einem anderen Gelabber-Server.")
+            Err(InviteError::Foreign(Some(ForeignInvite {
+                host: "example.org".into(),
+                url: "https://example.org/invite/abcdefghjkmn".into(),
+            })))
         );
+        assert_eq!(parse_invite("  ", own), Err(InviteError::Empty));
+        for input in ["hallo", "/invite/%", "http://127.0.0.1:5180/s/abcdefghjkmn"] {
+            assert_eq!(parse_invite(input, own), Err(InviteError::Invalid));
+        }
+    }
+
+    /// Only scheme, host and code of a link to another instance are kept,
+    /// and only for `http(s)://<host>/invite/<code>`.
+    #[test]
+    fn a_foreign_invite_says_where_it_leads() {
+        let own = "https://gelabber.example/invite/x";
+        let foreign = |input: &str| match parse_invite(input, own) {
+            Err(InviteError::Foreign(invite)) => invite,
+            other => panic!("{input}: {other:?}"),
+        };
         assert_eq!(
-            parse_invite("  ", own),
-            Err("Bitte einen Einladungslink oder Code eingeben.")
+            foreign("http://gelabber.example@other.example:8080/invite/ABCDEFGHJKMN/?next=x#y"),
+            Some(ForeignInvite {
+                host: "other.example:8080".into(),
+                url: "http://other.example:8080/invite/abcdefghjkmn".into(),
+            })
         );
+        // A Cyrillic "е": the name that looks alike shows as what it is.
+        let alike = foreign("https://gelabb\u{435}r.example/invite/abcdefghjkmn");
+        assert_eq!(alike.unwrap().host, "xn--gelabbr-dhg.example");
+        // Cut at the end, it would pass for this instance.
+        let long = format!("gelabber.example.{}.other.example", "a".repeat(30));
+        let url = format!("https://{long}/invite/abcdefghjkmn");
         assert_eq!(
-            parse_invite("hallo", own),
-            Err("Das sieht nicht wie ein Einladungslink aus.")
+            foreign(&url),
+            Some(ForeignInvite {
+                host: format!("…{}.other.example", "a".repeat(17)),
+                url,
+            })
         );
+        for input in [
+            "other.example/invite/abcdefghjkmn",
+            "https://other.example/invite/kurz",
+            "https://other.example/s/abcdefghjkmn",
+            "https://other.example/app/invite/abcdefghjkmn",
+            "https://other.example/",
+        ] {
+            assert_eq!(foreign(input), None, "{input}");
+        }
     }
 
     #[test]

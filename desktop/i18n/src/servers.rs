@@ -24,6 +24,7 @@ crate::strings! {
     join_hint = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
     join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
+    join_discover = "Keine Einladung? Server entdecken" | "No invite? Browse Discover";
     join_error_empty = "Bitte einen Einladungslink oder Code eingeben."
         | "Enter an invite link or code.";
     join_error_foreign = "Dieser Link gehört zu einem anderen Gelabber-Server."
@@ -583,6 +584,22 @@ pub fn joins_paused_until_dms(time: &str) -> String {
     match get() {
         Locale::De => format!("Beitritte und neue Direktnachrichten pausiert bis {time}"),
         Locale::En => format!("Joins and new direct messages paused until {time}"),
+    }
+}
+
+/// The example under the join field.
+pub fn join_example(link: &str, code: &str) -> String {
+    match get() {
+        Locale::De => format!("Zum Beispiel: {link} oder {code}"),
+        Locale::En => format!("For example: {link} or {code}"),
+    }
+}
+
+/// The button for an invite of another instance.
+pub fn join_open_foreign(host: &str) -> String {
+    match get() {
+        Locale::De => format!("{host} im Browser öffnen"),
+        Locale::En => format!("Open {host} in browser"),
     }
 }
 
