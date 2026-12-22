@@ -1,6 +1,7 @@
-/* global setTimeout, clearTimeout, URL */
+/* global setTimeout, clearTimeout, setImmediate, URL */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { setImmediate as settle } from "node:timers/promises";
 import vm from "node:vm";
 import {
   heldMedia,
@@ -10,6 +11,12 @@ import {
 } from "./access.mjs";
 import { deadlineProbe, NativeInterfaceFailure } from "./native-evaluate.mjs";
 import { CheckFailure } from "./harness.mjs";
+// Native work that never answers. It uses up its budget on the mocked clock,
+// and only once it was asked for, so no slow runner can expire it earlier.
+function hung(t, budgetMs) {
+  setImmediate(() => t.mock.timers.tick(budgetMs));
+  return new Promise(() => {});
+}
 function actorFor(stats, outerPending = false) {
   let evaluates = 0,
     closes = 0;
@@ -127,19 +134,29 @@ test("actual hold establishes known positive video counters before any fault and
   for (const stats of [new Map(), report(0)])
     await assert.rejects(holdActiveMedia(make(stats)), CheckFailure);
 });
-test("actual heldMedia hung getStats is phase-labelled, quarantined, never fabricated as frames0 and release never reevaluates it", async () => {
+test("actual heldMedia hung getStats is phase-labelled, quarantined, never fabricated as frames0 and release never reevaluates it", async (t) => {
+  // A mocked clock: the page's own getStats deadline has to end the wait
+  // before the 30 ms budget does. On the real clock both ended within 3 ms,
+  // and a slow runner reported the outer one.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const r = actorFor(() => new Promise(() => {}));
+  const probe = deadlineProbe(() => heldMedia(r.actor), Date.now() + 30);
+  probe.catch(() => {});
+  await settle();
+  assert.equal(r.evaluates(), 1, "heldMedia did not ask the page");
+  t.mock.timers.tick(29);
+  await settle();
+  t.mock.timers.tick(1);
   await assert.rejects(
-    deadlineProbe(() => heldMedia(r.actor), Date.now() + 30),
+    probe,
     (e) =>
       e instanceof NativeInterfaceFailure &&
       e.metrics.stage === "native-getStats" &&
       e.metrics.nativeDataAvailable === false,
   );
-  const count = r.evaluates();
   await releaseHeld(r.actor);
   await r.actor.nativeAbortClose;
-  assert.equal(r.evaluates(), count);
+  assert.equal(r.evaluates(), 1);
   assert.equal(r.closes(), 1);
 });
 test("actual heldMedia pending outer evaluate cannot bypass quarantine or trigger a second probe", async (t) => {
@@ -149,7 +166,7 @@ test("actual heldMedia pending outer evaluate cannot bypass quarantine or trigge
   const r = actorFor(() => Promise.resolve(report(5)), true);
   const probe = deadlineProbe(() => heldMedia(r.actor), Date.now() + 5);
   probe.catch(() => {});
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  await settle();
   assert.equal(r.evaluates(), 1, "heldMedia did not ask the page");
   t.mock.timers.tick(5);
   await assert.rejects(probe, NativeInterfaceFailure);
@@ -169,9 +186,6 @@ test("actual heldMedia rejects late native answer but records normal increasing 
   // slowly this machine runs (on the real clock, a late start expired the
   // budget before heldMedia ran, and nothing was quarantined).
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
-  const settle = async () => {
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-  };
   const late = actorFor(
     () => new Promise((resolve) => setTimeout(() => resolve(report(99)), 30)),
   );
@@ -204,7 +218,8 @@ test("actual heldMedia rejects late native answer but records normal increasing 
   assert.equal(after.frames, b.frames);
   assert.equal(after.openSockets, 0);
 });
-test("actual access finally attempts every own context after restore rejection and close timeout, with redacted failure stages", async () => {
+test("actual access finally attempts every own context after restore rejection and close timeout, with redacted failure stages", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const actions = [];
   const bad = {
     page: {
@@ -217,7 +232,7 @@ test("actual access finally attempts every own context after restore rejection a
     context: {
       close: () => {
         actions.push("close0");
-        return new Promise(() => {});
+        return hung(t, 5);
       },
     },
   };
@@ -340,18 +355,22 @@ for (const [boundary, source] of Object.entries(stopChecks)) {
 
 import * as nativeInterface from "./native-evaluate.mjs";
 import * as teardown from "./teardown.mjs";
-async function independentSessionControl({
-  ownerLogoutStatus = 200,
-  ownerSessionStatus = 200,
-  ownerStillSignedIn = false,
-  beforeStatus = 200,
-  afterStatus = 200,
-  cleanupLogoutStatus = 200,
-  newPageError = false,
-  newPagePending = false,
-  contextCloseError = false,
-  contextClosePending = false,
-} = {}) {
+async function independentSessionControl(
+  t,
+  {
+    ownerLogoutStatus = 200,
+    ownerSessionStatus = 200,
+    ownerStillSignedIn = false,
+    beforeStatus = 200,
+    afterStatus = 200,
+    cleanupLogoutStatus = 200,
+    newPageError = false,
+    newPagePending = false,
+    contextCloseError = false,
+    contextClosePending = false,
+  } = {},
+) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const actions = [],
     owner = {
       id: "owned-user",
@@ -400,24 +419,12 @@ async function independentSessionControl({
         };
       },
     },
-    "./native-evaluate.mjs": {
-      ...nativeInterface,
-      // Bound only the pending infrastructure controls to 5ms. Execute the
-      // actual helper; the scenario's committed 5/12s budgets stay unchanged.
-      deadlineProbe: (work, deadline) =>
-        nativeInterface.deadlineProbe(
-          work,
-          (newPagePending && work.toString().includes(".newPage()")) ||
-            (contextClosePending &&
-              work.toString().includes(".context.close()"))
-            ? Math.min(deadline, Date.now() + 5)
-            : deadline,
-        ),
-    },
+    "./native-evaluate.mjs": nativeInterface,
     "./teardown.mjs": teardown,
     "./media.mjs": { progress: async () => {} },
   };
-  const context = vm.createContext({});
+  // The scenario sets its deadlines on the mocked clock too.
+  const context = vm.createContext({ Date });
   const source = new vm.SourceTextModule(
     await readFile(new URL("./access.mjs", import.meta.url), "utf8"),
     { context },
@@ -443,14 +450,14 @@ async function independentSessionControl({
           newPage: async () => {
             actions.push("independent.newPage");
             if (newPageError) throw new Error("PRIVATE-newPage-error");
-            if (newPagePending) return new Promise(() => {});
+            if (newPagePending) return hung(t, 5_000);
             return page;
           },
           close: async () => {
             actions.push("independent.context.close");
             if (contextCloseError)
               throw new Error("PRIVATE-context-close-error");
-            if (contextClosePending) return new Promise(() => {});
+            if (contextClosePending) return hung(t, 5_000);
           },
         };
       },
@@ -479,8 +486,8 @@ for (const options of [
   { newPageError: true, contextClosePending: true },
   { newPagePending: true },
 ]) {
-  test(`actual acquired independent context closes without Page or logout on acquisition failure ${JSON.stringify(options)}`, async () => {
-    const r = await independentSessionControl(options);
+  test(`actual acquired independent context closes without Page or logout on acquisition failure ${JSON.stringify(options)}`, async (t) => {
+    const r = await independentSessionControl(t, options);
     assert.ok(r.error);
     assert.equal(r.result, undefined);
     assert.deepEqual(r.actions, [
@@ -500,8 +507,8 @@ for (const options of [
     assert.ok(!JSON.stringify(r.error).includes("PRIVATE"));
   });
 }
-test("actual independent-session task requires successful owner logout and retains/cleans the other session", async () => {
-  const r = await independentSessionControl();
+test("actual independent-session task requires successful owner logout and retains/cleans the other session", async (t) => {
+  const r = await independentSessionControl(t);
   assert.equal(r.error, undefined);
   assert.equal(r.result.independentSessionRetained, true);
   assert.ok(r.actions.includes("independent.logout"));
@@ -516,8 +523,8 @@ for (const options of [
   { afterStatus: 503 },
   { cleanupLogoutStatus: 503 },
 ]) {
-  test(`actual independent-session task rejects an unexercised/failed boundary ${JSON.stringify(options)}`, async () => {
-    const r = await independentSessionControl(options);
+  test(`actual independent-session task rejects an unexercised/failed boundary ${JSON.stringify(options)}`, async (t) => {
+    const r = await independentSessionControl(t, options);
     assert.ok(r.error);
     assert.equal(r.result?.independentSessionRetained, undefined);
     assert.ok(r.actions.includes("independent.logout"));

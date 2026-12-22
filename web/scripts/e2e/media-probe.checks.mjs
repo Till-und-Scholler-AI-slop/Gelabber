@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setImmediate as settle } from "node:timers/promises";
 import { createContext, runInContext } from "node:vm";
 import {
   instrument,
@@ -55,10 +56,19 @@ test("Watch action waits for the real source control instead of skipping an asyn
   assert.equal(f.reads(), 2);
 });
 
-test("Watch action rejects a missing source within its existing deadline and never clicks a foreign fallback", async () => {
+test("Watch action rejects a missing source within its existing deadline and never clicks a foreign fallback", async (t) => {
+  // A mocked clock: the deadline passes only after the control was looked for.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const f = watchControlFixture(Infinity);
+  const watch = watchSource(f.actor, "live", {
+    deadlineEpochMs: Date.now() + 20,
+  });
+  watch.catch(() => {});
+  await settle();
+  assert.equal(f.reads(), 1, "the control was not looked for");
+  t.mock.timers.tick(20);
   await assert.rejects(
-    watchSource(f.actor, "live", { deadlineEpochMs: Date.now() + 20 }),
+    watch,
     (error) =>
       error instanceof CheckFailure &&
       error.message === "source-watch-control-not-ready",
