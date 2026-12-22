@@ -53,7 +53,7 @@ async fn join(owner: &mut Client, member: &mut Client, server: &str) {
 async fn save(owner: &mut Client, server: &str, more: Value) -> common::Response {
     let mut form = json!({
         "listed": true, "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open",
+        "language": "de", "topic": "art", "join_mode": "open",
     });
     let more = more.as_object().unwrap().clone();
     form.as_object_mut().unwrap().extend(more);

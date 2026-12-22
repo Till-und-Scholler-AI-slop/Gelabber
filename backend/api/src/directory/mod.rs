@@ -37,7 +37,6 @@ use std::collections::HashMap;
 
 use axum::Router;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
 use axum::response::{Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
@@ -77,10 +76,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/directory/listings", get(list_listings))
         .route("/api/directory/listings/{id}", get(listing))
         .route("/api/directory/listings/{id}/join", post(join))
-        .route(
-            "/api/directory/listings/{id}/request",
-            post(request).delete(withdraw),
-        )
+        .route("/api/directory/listings/{id}/request", post(request))
         .merge(own::router())
         .merge(requests::router())
 }
@@ -570,15 +566,4 @@ async fn request(
         .await?
         .ok_or(ApiError::NotFound)?;
     own::file(&state, filing, None).await
-}
-
-/// `DELETE /api/directory/listings/{id}/request`: [`own::withdraw`] for a
-/// v0.29 client. remove in v0.31
-async fn withdraw(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Id(server_id): Id,
-) -> Result<StatusCode, ApiError> {
-    require_enabled(&state)?;
-    own::withdraw(&state, server_id, user.id).await
 }

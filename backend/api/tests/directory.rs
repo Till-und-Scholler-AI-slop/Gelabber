@@ -226,6 +226,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "listed": true,
             "description": "  Jeden Freitag ein Film.  ",
             "language": "de",
+            "topic": "art",
             "join_mode": "open",
         }),
     )
@@ -271,6 +272,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
                 "listed": listed,
                 "description": "Jeden Freitag ein Film.",
                 "language": "de",
+                "topic": "art",
                 "join_mode": "request",
             }),
         )
@@ -423,7 +425,7 @@ async fn the_form_is_validated(pool: PgPool) {
     let res = put_listing(
         &mut ada,
         server,
-        json!({ "listed": true, "description": "ä".repeat(300), "language": "uk", "join_mode": "request" }),
+        json!({ "listed": true, "description": "ä".repeat(300), "language": "uk", "topic": "other", "join_mode": "request" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -478,7 +480,7 @@ async fn the_status_counts_the_listings_the_caller_can_see(pool: PgPool) {
     let res = put_listing(
         &mut mira,
         rust,
-        json!({ "listed": true, "description": "Neu", "language": "en", "join_mode": "open" }),
+        json!({ "listed": true, "description": "Neu", "language": "en", "topic": "other", "join_mode": "open" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -599,16 +601,6 @@ pub async fn ask(client: &mut Client, server: Uuid, message: &str) -> common::Re
         .await
 }
 
-async fn withdraw(client: &mut Client, server: Uuid) -> common::Response {
-    client
-        .send(
-            Method::DELETE,
-            &format!("/api/directory/listings/{server}/request"),
-            None,
-        )
-        .await
-}
-
 pub async fn request_rows(pool: &PgPool, server: Uuid) -> Vec<(Uuid, String)> {
     sqlx::query_as(
         "SELECT user_id, status FROM server_join_requests WHERE server_id = $1 ORDER BY user_id",
@@ -654,7 +646,6 @@ async fn while_off_the_listing_routes_are_not_found(pool: PgPool) {
         search(&mut lena, "").await,
         join(&mut lena, server).await,
         ask(&mut lena, server, "").await,
-        withdraw(&mut lena, server).await,
         report(&mut lena, server, json!({ "reason": "spam" })).await,
     ] {
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
@@ -877,8 +868,7 @@ async fn the_search_filters_by_topic(pool: PgPool) {
     assert_eq!(counts(&mut lena).await, pairs(&[("de", 1), ("en", 2)]));
 }
 
-/// GEL-168: a listed server needs a topic. A v0.29 client sends none: the
-/// stored one stays, and a first listing gets `other` (remove in v0.31).
+/// GEL-168: a listed server needs a topic; an unlisted one may have none.
 #[sqlx::test]
 async fn a_listed_server_has_a_topic(pool: PgPool) {
     let state = directory_state(pool);
@@ -895,28 +885,25 @@ async fn a_listed_server_has_a_topic(pool: PgPool) {
     };
 
     let filmclub = create_server(&mut ada, "Filmclub").await;
-    for (topic, code) in [("", "required"), ("film", "invalid")] {
-        let res = put_listing(&mut ada, filmclub, form(true, Some(topic))).await;
+    let refused = [
+        (None, "required"),
+        (Some(""), "required"),
+        (Some("film"), "invalid"),
+    ];
+    for (topic, code) in refused {
+        let res = put_listing(&mut ada, filmclub, form(true, topic)).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
         assert_eq!(res.body["fields"], json!({ "topic": code }));
     }
     for (listed, sent, stored) in [
         (false, Some(""), Value::Null),
         (true, Some("art"), json!("art")),
-        (true, None, json!("art")),
-        (false, None, json!("art")),
-        (false, Some(""), Value::Null),
+        (false, Some("art"), json!("art")),
+        (false, None, Value::Null),
     ] {
         let res = put_listing(&mut ada, filmclub, form(listed, sent)).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
         assert_eq!(res.body["topic"], stored, "{listed} {sent:?}");
-    }
-
-    let keller = create_server(&mut ada, "Modellbau-Keller").await;
-    for (listed, stored) in [(false, Value::Null), (true, json!("other"))] {
-        let res = put_listing(&mut ada, keller, form(listed, None)).await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-        assert_eq!(res.body["topic"], stored);
     }
 }
 
@@ -1268,7 +1255,7 @@ pub async fn own_requests(client: &mut Client) -> Vec<Value> {
     res.body.as_array().unwrap().clone()
 }
 
-pub async fn withdraw_own(client: &mut Client, server: Uuid) -> common::Response {
+pub async fn withdraw(client: &mut Client, server: Uuid) -> common::Response {
     client
         .send(
             Method::DELETE,
@@ -1338,10 +1325,10 @@ async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
     assert!(own_requests(&mut ada).await.is_empty());
 
     // A pending one goes, a declined one keeps its waiting time.
-    let res = withdraw_own(&mut lena, keller).await;
+    let res = withdraw(&mut lena, keller).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     for server in [keller, filmclub] {
-        let res = withdraw_own(&mut lena, server).await;
+        let res = withdraw(&mut lena, server).await;
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     }
     assert!(request_rows(&pool, keller).await.is_empty());
@@ -1360,8 +1347,8 @@ async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
     assert!(own_requests(&mut lena).await.is_empty());
 }
 
-/// GEL-150: the question and the required message are the server's, whatever
-/// an older client saves or sends.
+/// GEL-150: the question and the required message are the server's: a save
+/// without them keeps them, and a request without a message is refused.
 #[sqlx::test]
 async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
     let state = directory_state(pool.clone());
@@ -1370,7 +1357,8 @@ async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
     let keller = create_server(&mut ada, "Modellbau-Keller").await;
     let form = |extra: Value| {
         let mut form = json!({
-            "listed": true, "description": "Schiffe.", "language": "de", "join_mode": "request",
+            "listed": true, "description": "Schiffe.", "language": "de", "topic": "art",
+            "join_mode": "request",
         });
         form.as_object_mut()
             .unwrap()
@@ -1388,7 +1376,7 @@ async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
     let asked = json!({ "request_prompt": " Was baust du? ", "message_required": true });
     let res = put_listing(&mut ada, keller, form(asked)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    // A v0.29 client saves neither field.
+    // Saved without either field, as a form that does not show them does.
     let res = put_listing(&mut ada, keller, form(json!({}))).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     for shown in [

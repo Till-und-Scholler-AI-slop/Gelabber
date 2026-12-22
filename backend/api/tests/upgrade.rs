@@ -863,7 +863,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // As her friend he reads the whole card.
     assert_eq!(profile["bio"], "Baut Möbel", "{profile}");
     assert_eq!(profile["status_emoji"], "🔨", "{profile}");
-    // His own about text is as long as v0.29 allows.
+    // His own about text is as long as one may be.
     let profile = get(&mut ada, &format!("/api/users/{BOB}")).await;
     assert_eq!(profile["bio"], "Hobel".repeat(60), "{profile}");
     let res = bob
