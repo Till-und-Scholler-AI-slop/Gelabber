@@ -8,7 +8,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
-import { useDirectoryStatus } from "../discover/queries.ts";
+import { useDirectoryStatus, useOwnJoinRequests } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
@@ -51,6 +51,7 @@ import type {
   ServerDetail,
 } from "../servers/types.ts";
 import { ownOrigin } from "../messages/appLinks.ts";
+import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
 import { serverSettingsSections } from "../pages/serverSettingsSections.ts";
 import {
   ChannelAccessField,
@@ -93,6 +94,7 @@ export function AddServerDialog({
   const [from, setFrom] = useState<"create" | "join" | null>(null);
   const [dirty, setDirty] = useState(false);
   const draft = useNewServer();
+  const { data: requests } = useOwnJoinRequests(open);
   const close = () => {
     onClose();
     draft.clear();
@@ -151,6 +153,15 @@ export function AddServerDialog({
               <small>{t("join.hint")}</small>
             </span>
           </button>
+          {requests?.length ? (
+            <Link
+              to={OWN_REQUESTS_PATH}
+              onClick={close}
+              className="join-server__discover"
+            >
+              {t("add.ownRequests")}
+            </Link>
+          ) : null}
         </div>
       )}
     </Modal>

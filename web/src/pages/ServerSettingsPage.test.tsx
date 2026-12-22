@@ -1256,6 +1256,8 @@ describe("server settings Verzeichnis", () => {
     description: "Gemütliche Abende mit Freunden.",
     language: "de",
     join_mode: "request" as const,
+    request_prompt: null,
+    message_required: false,
     delisted: false,
     delisting: null,
     listed_at: created_at,

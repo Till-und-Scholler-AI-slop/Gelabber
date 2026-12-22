@@ -225,6 +225,15 @@ export type AccountFrame =
       s: string;
     }
   | {
+      /** The account's request to join server `s`, named `n`, was declined;
+       * `u` is when it may ask again (GEL-150, discover/joinNotices.ts). */
+      op: "jd";
+      s: string;
+      n: unknown;
+      i?: unknown;
+      u: unknown;
+    }
+  | {
       /** The pending join requests of server `s` changed; `n` are open.
        * On connecting it comes for every server whose requests the account
        * answers. `w` announces new ones (GEL-146,
@@ -438,6 +447,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "lc" ||
     op === "pm" ||
     op === "jn" ||
+    op === "jd" ||
     op === "jq" ||
     op === "fl" ||
     op === "rh" ||

@@ -36,6 +36,8 @@ const film: Listing = {
   language: "de",
   member_count: 12,
   join_mode: "request",
+  request_prompt: null,
+  message_required: false,
   member: false,
   request: null,
   retry_at: null,

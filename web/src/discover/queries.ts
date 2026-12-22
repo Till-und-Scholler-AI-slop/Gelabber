@@ -44,6 +44,7 @@ import type {
   ListingPage,
   ListingQuery,
   ListingSettingsInput,
+  OwnJoinRequest,
 } from "./types.ts";
 
 export const directoryKeys = {
@@ -65,6 +66,9 @@ export const directoryKeys = {
     ] as const,
   listing: (userId: string, generation: number, serverId: string) =>
     ["user", userId, generation, "directory", "listing", serverId] as const,
+  /** `useOwnJoinRequests` (GEL-150). */
+  ownRequests: (userId: string, generation: number) =>
+    ["user", userId, generation, "directory", "ownRequests"] as const,
   /** `useServerTagChoices` (GEL-98). */
   tag: (userId: string, generation: number) =>
     ["user", userId, generation, "directory", "tag"] as const,
@@ -157,6 +161,18 @@ export function useListing(serverId: string) {
   });
 }
 
+/** The caller's own requests to join, wherever the servers are now. Read
+ * anew by every page and dialog that shows them. */
+export function useOwnJoinRequests(enabled = true) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: directoryKeys.ownRequests(userId, generation),
+    queryFn: ({ signal }) => remote.listOwnRequests(signal),
+    enabled: userId.length > 0 && enabled,
+  });
+}
+
 /** Rewrites one server's row in every cached search and its card. */
 function patchListing(
   client: QueryClient,
@@ -224,7 +240,7 @@ export function useJoinListing() {
   });
 }
 
-/** "Beitritt anfragen", with an optional message. */
+/** "Beitritt anfragen", with a message. */
 export function useRequestJoin() {
   const client = useQueryClient();
   return useMutation({
@@ -243,6 +259,9 @@ export function useRequestJoin() {
         request: answer.request,
         retry_at: null,
       }));
+      void client.invalidateQueries({
+        queryKey: directoryKeys.ownRequests(stamp.userId, stamp.generation),
+      });
     },
     onError: (_error, _input, stamp) => {
       if (stampHolds(stamp)) refreshDirectory(client, stamp);
@@ -258,6 +277,10 @@ export function useWithdrawRequest() {
     onMutate: () => takeStamp(),
     onSuccess: (_answer, serverId, stamp) => {
       if (!stampHolds(stamp)) return;
+      client.setQueryData<OwnJoinRequest[]>(
+        directoryKeys.ownRequests(stamp.userId, stamp.generation),
+        (own) => own?.filter((request) => request.server_id !== serverId),
+      );
       patchListing(client, stamp, serverId, (listing) => ({
         ...listing,
         request: null,
@@ -356,8 +379,10 @@ export function useJoinHistory(serverId: string) {
 
 /**
  * The directory's account frames: `jn` (a request was accepted) adds the
- * server to the list and says so, `jq` (a queue changed) sets its count
- * and reloads the queue. Both are best effort; the next read catches up.
+ * server to the list and says so, `jd` (one was declined, announced by
+ * joinNotices.ts) reads the own requests again, `jq` (a queue changed) sets
+ * its count and reloads the queue. All are best effort; the next read
+ * catches up.
  */
 export function useDirectoryBridge(): void {
   const client = useQueryClient();
@@ -378,7 +403,7 @@ export function useDirectoryBridge(): void {
   }, [client, userId, generation]);
 }
 
-/** What `jn` and `jq` change in the cache; other frames pass by. */
+/** What `jn`, `jd` and `jq` change in the cache; other frames pass by. */
 export async function applyDirectoryFrame(
   client: QueryClient,
   stamp: { userId: string; generation: number },
@@ -386,6 +411,10 @@ export async function applyDirectoryFrame(
 ): Promise<void> {
   if (frame.op === "jn" && typeof frame.s === "string") {
     await announceJoin(client, stamp, frame.s);
+    return;
+  }
+  if (frame.op === "jd") {
+    refreshDirectory(client, stamp);
     return;
   }
   if (

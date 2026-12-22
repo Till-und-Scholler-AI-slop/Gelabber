@@ -22,6 +22,7 @@ import {
 import {
   validateDescription,
   validateLanguage,
+  validatePrompt,
   validateTag,
 } from "../discover/rules.ts";
 import type {
@@ -73,6 +74,8 @@ type Form = {
   join_mode: JoinMode;
   tag: string;
   tag_emoji: string;
+  request_prompt: string;
+  message_required: boolean;
 };
 
 /** The description is the server's own, which "Allgemein" edits too. */
@@ -83,6 +86,8 @@ const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
   join_mode: settings.join_mode,
   tag: settings.tag ?? "",
   tag_emoji: settings.tag_emoji ?? "",
+  request_prompt: settings.request_prompt ?? "",
+  message_required: settings.message_required,
 });
 
 function ListingForm({
@@ -109,15 +114,21 @@ function ListingForm({
   // Only a listed server has a tag (GEL-98). A v0.28 server has none to set
   // (remove in v0.30).
   const offersTag = form.listed && settings.tag !== undefined;
+  // What a request has to say (GEL-150): only where there are requests.
+  const offersPrompt = form.join_mode === "request";
   const dirty =
     form.listed !== saved.listed ||
     form.description.trim() !== saved.description ||
     form.language !== saved.language ||
     form.join_mode !== saved.join_mode ||
     (offersTag &&
-      (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji));
+      (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji)) ||
+    (offersPrompt &&
+      (form.request_prompt.trim() !== saved.request_prompt ||
+        form.message_required !== saved.message_required));
   const languageId = `${ids}-language`;
   const tagId = `${ids}-tag`;
+  const promptId = `${ids}-prompt`;
 
   const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -137,6 +148,13 @@ function ListingForm({
       fields.tag = t(
         tag === "required" ? "directory.tagRequired" : "directory.tagInvalid",
       );
+    const prompt = offersPrompt ? validatePrompt(form.request_prompt) : null;
+    if (prompt)
+      fields.request_prompt = t(
+        prompt === "too_long"
+          ? "directory.promptTooLong"
+          : "directory.promptInvalid",
+      );
     if (Object.keys(fields).length > 0) {
       setFields(fields);
       return;
@@ -150,6 +168,12 @@ function ListingForm({
         join_mode: form.join_mode,
         ...(offersTag
           ? { tag: form.tag.trim(), tag_emoji: form.tag_emoji }
+          : {}),
+        ...(offersPrompt
+          ? {
+              request_prompt: form.request_prompt.trim(),
+              message_required: form.message_required,
+            }
           : {}),
       },
       {
@@ -170,10 +194,13 @@ function ListingForm({
     language: form.language,
     member_count: server.members.length,
     join_mode: form.join_mode,
+    request_prompt: null,
+    message_required: false,
     member: false,
     request: null,
     retry_at: null,
   };
+  const promptError = errors.fields.request_prompt;
   const tagError = errors.fields.tag ?? errors.fields.tag_emoji;
 
   return (
@@ -252,6 +279,33 @@ function ListingForm({
           description={t("directory.joinRequestHint")}
         />
       </fieldset>
+      {offersPrompt ? (
+        <>
+          <FormField
+            id={promptId}
+            label={t("directory.prompt")}
+            hint={t("directory.promptHint")}
+            error={promptError}
+          >
+            <Input
+              id={promptId}
+              value={form.request_prompt}
+              autoComplete="off"
+              onChange={(event) => edit("request_prompt", event.target.value)}
+              invalid={Boolean(promptError)}
+              aria-describedby={fieldDescription(promptId, {
+                error: promptError,
+                hint: t("directory.promptHint"),
+              })}
+            />
+          </FormField>
+          <Switch
+            label={t("directory.messageRequired")}
+            checked={form.message_required}
+            onChange={(event) => edit("message_required", event.target.checked)}
+          />
+        </>
+      ) : null}
       {offersTag ? (
         <FormField
           id={tagId}

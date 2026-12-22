@@ -49,7 +49,15 @@ export function validateConversationSearch(
 
 /** First path segments the app answers itself; `/api`, uploads and the
  * rest stay ordinary links. */
-const IN_APP = new Set(["s", "d", "invite", "settings", "discover", "profile"]);
+const IN_APP = new Set([
+  "s",
+  "d",
+  "invite",
+  "settings",
+  "discover",
+  "join-requests",
+  "profile",
+]);
 
 export type AppLink = {
   /** Path, query and hash, for the router. */

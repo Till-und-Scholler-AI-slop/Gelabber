@@ -17,6 +17,7 @@ export const servers = defineCatalog(
     "starter.livingRoom": "Wohnzimmer",
 
     "add.title": "Server hinzufügen",
+    "add.ownRequests": "Deine Beitrittsanfragen",
     "create.title": "Server erstellen",
     "create.hint": "Mit #allgemein und einem Sprachkanal.",
     "join.title": "Server beitreten",
@@ -307,6 +308,7 @@ export const servers = defineCatalog(
     "starter.livingRoom": "Living room",
 
     "add.title": "Add a server",
+    "add.ownRequests": "Your requests to join",
     "create.title": "Create a server",
     "create.hint": "With #general and a voice channel.",
     "join.title": "Join a server",

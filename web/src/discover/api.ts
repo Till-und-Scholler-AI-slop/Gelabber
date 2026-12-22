@@ -11,6 +11,7 @@ import type {
   ListingQuery,
   ListingSettings,
   ListingSettingsInput,
+  OwnJoinRequest,
   RequestState,
 } from "./types.ts";
 
@@ -47,8 +48,12 @@ export const requestJoin = (serverId: string, message: string) =>
     body: { message },
   });
 
+export const listOwnRequests = (signal?: AbortSignal) =>
+  api<OwnJoinRequest[]>("/users/me/join-requests", { signal });
+
+/** Also once the server left the directory. */
 export const withdrawRequest = (serverId: string) =>
-  api<null>(`/directory/listings/${serverId}/request`, { method: "DELETE" });
+  api<null>(`/users/me/join-requests/${serverId}`, { method: "DELETE" });
 
 export const getListingSettings = (serverId: string, signal?: AbortSignal) =>
   api<ListingSettings>(`/servers/${serverId}/listing`, { signal });

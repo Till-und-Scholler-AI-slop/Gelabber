@@ -15,7 +15,8 @@ import { FormError } from "./FormError.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 
-/** "Beitritt anfragen": the server's name and an optional message. */
+/** "Beitritt anfragen": the server's name and a message, under the server's
+ * question if it asks one (GEL-150). */
 export function RequestJoinDialog({
   listing,
   onClose,
@@ -55,7 +56,7 @@ function RequestJoinForm({
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const code = validateMessage(message);
+    const code = validateMessage(message, listing.message_required);
     if (code) {
       setFields({ message: fieldMessage("message", code) });
       return;
@@ -79,8 +80,21 @@ function RequestJoinForm({
       <p className="discover-request-note">{t("request.moderators")}</p>
       <Field
         id="discover-request-message"
-        label={t("request.message")}
-        hint={t("request.messageHint")}
+        label={
+          listing.request_prompt ??
+          t(
+            listing.message_required
+              ? "request.messageRequired"
+              : "request.message",
+          )
+        }
+        // The server's question does not say that an answer is optional.
+        hint={t(
+          listing.request_prompt && !listing.message_required
+            ? "request.answerHint"
+            : "request.messageHint",
+        )}
+        required={listing.message_required}
         type="text"
         autoComplete="off"
         autoFocus

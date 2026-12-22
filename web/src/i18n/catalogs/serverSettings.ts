@@ -501,6 +501,8 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Beschreibung",
     "audit.field.language": "Sprache",
     "audit.field.joinMode": "Beitritt",
+    "audit.field.requestPrompt": "Frage an Anfragende",
+    "audit.field.messageRequired": "Nachricht erforderlich",
     "audit.field.tag": "Server-Tag",
     "audit.field.tagEmoji": "Emoji des Server-Tags",
     "audit.field.mentionLimit": "Erwähnungen pro Nachricht",
@@ -550,6 +552,12 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "Auf Anfrage",
     "directory.joinRequestHint":
       "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an.",
+    "directory.prompt": "Frage an Anfragende",
+    "directory.promptHint":
+      "Steht in der Anfrage über dem Textfeld, höchstens 200 Zeichen.",
+    "directory.promptInvalid": "Die Frage enthält ungültige Zeichen.",
+    "directory.promptTooLong": "Die Frage ist zu lang.",
+    "directory.messageRequired": "Nachricht erforderlich",
     // The server tag (GEL-98), offered while the server is listed.
     "directory.tag": "Server-Tag",
     "directory.tagHint":
@@ -1093,6 +1101,8 @@ export const serverSettings = defineCatalog(
     "audit.field.description": "Description",
     "audit.field.language": "Language",
     "audit.field.joinMode": "Joining",
+    "audit.field.requestPrompt": "Question for requesters",
+    "audit.field.messageRequired": "Message required",
     "audit.field.tag": "Server tag",
     "audit.field.tagEmoji": "Server tag emoji",
     "audit.field.mentionLimit": "Mentions per message",
@@ -1140,6 +1150,12 @@ export const serverSettings = defineCatalog(
     "directory.joinRequest": "On request",
     "directory.joinRequestHint":
       "You or anyone who may moderate members accepts requests.",
+    "directory.prompt": "Question for requesters",
+    "directory.promptHint":
+      "Shown above the text field of the request, up to 200 characters.",
+    "directory.promptInvalid": "The question contains invalid characters.",
+    "directory.promptTooLong": "The question is too long.",
+    "directory.messageRequired": "Message required",
     "directory.tag": "Server tag",
     "directory.tagHint":
       "2 to 4 letters or digits. Members can show the tag after their name. Empty: no tag.",

@@ -146,6 +146,11 @@ const FIELDS: Record<string, Field> = {
   },
   language: { label: "audit.field.language" },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
+  request_prompt: {
+    label: "audit.field.requestPrompt",
+    name: orNone((text) => text),
+  },
+  message_required: { label: "audit.field.messageRequired" },
   tag: { label: "audit.field.tag" },
   tag_emoji: { label: "audit.field.tagEmoji" },
   mention_limit: { label: "audit.field.mentionLimit" },

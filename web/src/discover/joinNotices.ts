@@ -4,6 +4,10 @@
 // after it together (backend/api/src/directory/requests.rs). A server that
 // is muted or at "nothing" announces none; do not disturb holds as for a
 // message (messages/notify.ts `dmNoticeDecision`).
+//
+// And the decline of one's own request (`jd`, GEL-150), which leads to the
+// own requests. The account is no member of that server, so only do not
+// disturb holds it back.
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
@@ -20,6 +24,7 @@ import { person } from "../friends/notices.ts";
 import type { FriendPerson } from "../friends/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
+import { formatDate } from "../i18n/format.ts";
 import {
   hidesContent,
   privacyKey,
@@ -31,8 +36,12 @@ import {
   type NotificationSetting,
 } from "../messages/notificationSettings.ts";
 import { isMuted } from "../messages/notifyLevel.ts";
-import { dmNoticeDecision, joinRequestsPath } from "../messages/notify.ts";
-import { useMessageToasts } from "../messages/toasts.ts";
+import {
+  dmNoticeDecision,
+  joinRequestsPath,
+  OWN_REQUESTS_PATH,
+} from "../messages/notify.ts";
+import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
@@ -70,17 +79,41 @@ export function joinNoticeText(notice: JoinNotice): string {
     : translate(discovery, "joinNotice.many", { count: notice.count });
 }
 
-/** The popup, the system notification and the cue for one notice. */
+export type DeclineNotice = {
+  serverId: string;
+  server: string;
+  icon: string | null;
+  /** When the account may ask again. */
+  retryAt: string;
+};
+
+/** The notice of a `jd` frame; `null` for any other or a malformed one. */
+export function declineNotice(frame: AccountFrame): DeclineNotice | null {
+  if (frame.op !== "jd" || typeof frame.s !== "string") return null;
+  const { s, n, i, u } = frame;
+  if (typeof n !== "string" || typeof u !== "string") return null;
+  if (Number.isNaN(Date.parse(u))) return null;
+  return {
+    serverId: s,
+    server: n,
+    icon: typeof i === "string" ? i : null,
+    retryAt: u,
+  };
+}
+
+type Context = {
+  client: QueryClient;
+  stamp: ScopeStamp;
+  /** The path of the page in front. */
+  pathname: string;
+  serverNow: number;
+  open: (path: string) => void;
+};
+
+/** The popup, the system notification and the cue for new requests. */
 export function announceJoinRequests(
   notice: JoinNotice,
-  context: {
-    client: QueryClient;
-    stamp: ScopeStamp;
-    /** The path of the page in front. */
-    pathname: string;
-    serverNow: number;
-    open: (path: string) => void;
-  },
+  context: Context,
 ): void {
   const { client, stamp } = context;
   const server = client
@@ -97,7 +130,67 @@ export function announceJoinRequests(
     (setting.level ?? server.default_notify_level) === "none"
   )
     return;
-  const path = joinRequestsPath(server.id);
+  const text = joinNoticeText(notice);
+  present(context, {
+    serverId: server.id,
+    path: joinRequestsPath(server.id),
+    toast: {
+      channelId: `join-requests:${server.id}`,
+      channelLabel: server.name,
+      author: notice.user?.name ?? server.name,
+      authorId: notice.user?.id ?? null,
+      authorAvatar: notice.user?.avatar_url ?? null,
+      preview: text,
+      joinRequests: "queue",
+    },
+    title: text,
+    body: server.name,
+    icon: notice.user?.avatar_url ?? null,
+  });
+}
+
+/** The same for the decline of one's own request. */
+export function announceDecline(notice: DeclineNotice, context: Context): void {
+  const title = translate(discovery, "declineNotice.title");
+  const retry = translate(discovery, "actions.declinedUntil", {
+    date: formatDate(notice.retryAt),
+  });
+  present(context, {
+    serverId: notice.serverId,
+    path: OWN_REQUESTS_PATH,
+    toast: {
+      channelId: `join-declined:${notice.serverId}`,
+      channelLabel: notice.server,
+      author: notice.server,
+      authorId: notice.serverId,
+      authorAvatar: notice.icon,
+      preview: `${title}. ${retry}`,
+      joinRequests: "own",
+    },
+    title,
+    body: translate(discovery, "declineNotice.body", {
+      name: notice.server,
+      retry,
+    }),
+    icon: null,
+  });
+}
+
+/** Shows a notice where the page and the settings let it show. */
+function present(
+  { client, stamp, pathname, serverNow, open }: Context,
+  notice: {
+    serverId: string;
+    /** Where it leads. */
+    path: string;
+    toast: Omit<MessageToast, "id" | "count" | "at" | "serverId" | "dm">;
+    title: string;
+    /** Left out with the content of notifications hidden. */
+    body: string;
+    icon: string | null;
+  },
+): void {
+  const { serverId, path } = notice;
   const settings = useMediaSettings.getState();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
@@ -105,12 +198,11 @@ export function announceJoinRequests(
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
-    viewing: context.pathname === path.split("#")[0],
+    viewing: pathname === path.split("#")[0],
     doNotDisturb: isDoNotDisturb(),
     ageMs: 0,
-    announcedElsewhere: announcedElsewhere(server.id) !== null,
+    announcedElsewhere: announcedElsewhere(serverId) !== null,
   });
-  const text = joinNoticeText(notice);
   const cue = () => {
     if (useInstallation.getState().mobile || useVoice.getState().deafened)
       return;
@@ -118,34 +210,24 @@ export function announceJoinRequests(
   };
   if (decision.sound) cue();
   if (decision.toast)
-    useMessageToasts.getState().push({
-      channelId: `join-requests:${server.id}`,
-      serverId: server.id,
-      dm: false,
-      channelLabel: server.name,
-      author: notice.user?.name ?? server.name,
-      authorId: notice.user?.id ?? null,
-      authorAvatar: notice.user?.avatar_url ?? null,
-      preview: text,
-      joinRequests: true,
-    });
+    useMessageToasts.getState().push({ ...notice.toast, serverId, dm: false });
   if (!decision.desktop) return;
   void showMessageNotification(
     {
-      title: text,
+      title: notice.title,
       body: hidesContent(
         client.getQueryState<NotificationPrivacy>(privacyKey(stamp)),
       )
         ? ""
-        : server.name,
-      channelId: server.id,
+        : notice.body,
+      channelId: serverId,
       messageId: crypto.randomUUID(),
-      createdAt: new Date(context.serverNow).toISOString(),
+      createdAt: new Date(serverNow).toISOString(),
       path,
       user: stamp.userId,
-      icon: notice.user?.avatar_url ?? null,
+      icon: notice.icon,
     },
-    () => context.open(path),
+    () => open(path),
   ).then((shown) => {
     if (shown === "worker" || shown === "page") cue();
   });
@@ -168,9 +250,10 @@ export function useJoinNoticeBridge(): void {
     if (!userId) return;
     const stamp = { userId, generation };
     return getGateway().onAccount((frame) => {
-      const notice = joinNotice(frame);
-      if (!notice || !stampHolds(stamp)) return;
-      announceJoinRequests(notice, {
+      const requests = joinNotice(frame);
+      const decline = declineNotice(frame);
+      if (!(requests || decline) || !stampHolds(stamp)) return;
+      const context: Context = {
         client,
         stamp,
         pathname: shown.current,
@@ -180,7 +263,9 @@ export function useJoinNoticeBridge(): void {
           window.focus();
           void navigate({ to: path });
         },
-      });
+      };
+      if (requests) announceJoinRequests(requests, context);
+      if (decline) announceDecline(decline, context);
     });
   }, [client, userId, generation, navigate]);
 }

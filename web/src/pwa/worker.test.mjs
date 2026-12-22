@@ -407,6 +407,8 @@ describe("PWA notification taps", () => {
       ],
       ["/s/srv/settings#other", "/s/srv/settings"],
       ["/settings#server-settings-beitrittsanfragen", "/settings"],
+      // One's own requests (GEL-150).
+      ["/join-requests", "/join-requests"],
     ]) {
       await w.tap({ path, user: "user-1" });
       expect(w.openWindow, path).toHaveBeenLastCalledWith(target);

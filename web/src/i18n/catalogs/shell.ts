@@ -380,6 +380,7 @@ export const shell = defineCatalog(
     "place.dms": "Direktnachrichten",
     "place.operator": "Betrieb",
     "place.discover": "Entdecken",
+    "place.joinRequests": "Deine Anfragen",
     noServers:
       "Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink.",
     "drawer.openLabel": "Navigation öffnen",
@@ -762,6 +763,7 @@ export const shell = defineCatalog(
     "place.dms": "Direct messages",
     "place.operator": "Operations",
     "place.discover": "Discover",
+    "place.joinRequests": "Your requests",
     noServers:
       "No servers. Create one with + in the server bar or open an invite link.",
     "drawer.openLabel": "Open navigation",

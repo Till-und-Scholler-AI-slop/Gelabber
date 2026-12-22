@@ -63,6 +63,7 @@ import { ConfirmEmailPage } from "./pages/ConfirmEmailPage.tsx";
 import { WorkspaceIndexPage } from "./pages/WorkspaceIndexPage.tsx";
 import { WorkspaceLayout } from "./pages/WorkspaceLayout.tsx";
 import { DiscoverPage } from "./pages/DiscoverPage.tsx";
+import { OwnRequestsPage } from "./pages/OwnRequestsPage.tsx";
 import { ensureDirectoryStatus } from "./discover/queries.ts";
 import { ensureFeedbackStatus } from "./feedback/queries.ts";
 import { validateDiscoverSearch } from "./discover/search.ts";
@@ -589,6 +590,13 @@ const discoverRoute = createRoute({
   },
 });
 
+/** One's own requests to join, also while the directory is off. */
+const ownRequestsRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/join-requests",
+  component: OwnRequestsPage,
+});
+
 const routeTree = rootRoute.addChildren([
   profileRoute,
   approveDeviceRoute,
@@ -622,6 +630,7 @@ const routeTree = rootRoute.addChildren([
     oldOperatorRoute,
     oldOperatorPageRoute,
     discoverRoute,
+    ownRequestsRoute,
   ]),
 ]);
 
