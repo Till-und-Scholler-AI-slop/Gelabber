@@ -72,6 +72,12 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   gives their servers, and the folders they group them into with their names
   and colours, until they change them or their account is deleted. Only the
   person sees them. The data export contains them.
+- **Notification settings:** a person can choose for each server, category,
+  channel and conversation what notifies them, and mute it, also for a
+  time. The server stores these choices until the person sets them back, the
+  place they are for is deleted or their account is deleted. For a server and
+  its categories and channels they also stay after the person leaves the
+  server. Only the person sees them. The data export contains them.
 - **Profiles in a server:** a person can choose a name, a picture, a banner,
   an "About me" text and pronouns of their own for each server they are a
   member of. They are visible in that server, in place of the account's.
