@@ -37,6 +37,7 @@ pub mod overlays;
 pub(crate) mod overview;
 mod people;
 pub(crate) mod person_menu;
+mod personal_list;
 pub(crate) mod preview;
 mod rail;
 mod role_choice;
@@ -51,6 +52,8 @@ mod tests_groups;
 mod tests_join;
 #[cfg(test)]
 mod tests_join_requests;
+#[cfg(test)]
+mod tests_list_options;
 #[cfg(test)]
 mod tests_list_order;
 #[cfg(test)]
@@ -947,11 +950,12 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         return;
     }
     let now = chrono::Utc::now();
-    let ids: Vec<Uuid> = app.client.with_state(|s| match server {
-        Some(server) => s
-            .detail(server)
-            .map(channel_sidebar::channel_order)
-            .unwrap_or_default(),
+    let ids: Vec<Uuid> = match server {
+        Some(server) => {
+            let detail = app.client.with_state(|s| s.detail(server).cloned());
+            let order = |d| personal_list::Personal::of(ctx, app, d).order(d);
+            detail.as_ref().map(order).unwrap_or_default()
+        }
         None if matches!(
             route,
             Route::Dms
@@ -961,13 +965,13 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
                 | Route::Dm(_)
         ) =>
         {
-            s.dms
-                .iter()
-                .map(gelabber_client::Conversation::id)
-                .collect()
+            app.client.with_state(|s| {
+                let ids = s.dms.iter().map(gelabber_client::Conversation::id);
+                ids.collect()
+            })
         }
         None => Vec::new(),
-    });
+    };
     let index = current.and_then(|c| ids.iter().position(|x| *x == c));
     let at = if kind == Step::Channel {
         step_index(ids.len(), index, step)

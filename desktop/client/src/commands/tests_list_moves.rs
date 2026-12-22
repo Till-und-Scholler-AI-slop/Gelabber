@@ -25,7 +25,7 @@ fn shown(client: &Client) -> String {
 
 fn down(client: &Client, row: ListRow) -> bool {
     client
-        .move_in_list(SERVER, |detail| detail.stepped(row, Direction::Down))
+        .move_in_list(SERVER, |detail| detail.stepped(row, Direction::Down, &[]))
         .is_some()
 }
 

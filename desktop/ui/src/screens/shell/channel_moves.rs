@@ -1,16 +1,19 @@
-//! Moving channels and categories in the channel list (GEL-174; the web's
-//! `components/useChannelMoves.ts`): by dragging a row, with
+//! Moving channels and categories in the channel list, for everyone
+//! (GEL-174) or, among the pinned channels, for the user alone (GEL-182; the
+//! web's `components/useChannelMoves.ts`): by dragging a row, with
 //! Strg/⌘+Umschalt+↑/↓ on a focused one, and from its menu.
 
 use egui::{Context, Id, Rect, Response, Ui, Vec2, pos2};
 use gelabber_client::rank::Direction;
-use gelabber_client::{Client, ListDrop, ListMove, ListRow, ListSlot, ServerDetail, SlotKind};
+use gelabber_client::{ListMove, ListRow, ListSlot, ServerDetail, SlotKind};
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::arranging;
 use super::channel_sidebar::{Listed, listed};
 use super::collapsed;
+use super::personal_list::{self, Personal, PinMove};
+use crate::app::AppCtx;
 use crate::theme::{Theme, corner};
 
 /// The list's name for [`arranging`].
@@ -30,6 +33,80 @@ pub(super) struct Drag {
     held: Option<(Uuid, f64)>,
     /// The categories that opened on the way.
     opened: Vec<Uuid>,
+}
+
+/// The list as it is drawn.
+pub(super) struct View<'a> {
+    pub server: &'a ServerDetail,
+    pub personal: &'a Personal,
+    pub slots: Vec<ListSlot>,
+    /// How many of the `slots` at the top belong to the pinned channels.
+    pub pins: usize,
+}
+
+/// A move in the order for everyone, or among the pinned channels.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Made {
+    Shared(ListMove),
+    Pin(PinMove),
+}
+
+/// The height of the line that marks a drop, and its move.
+pub(super) struct Drop {
+    top: f32,
+    pub made: Made,
+}
+
+impl View<'_> {
+    /// The nearest place to `y` for `row`; `None` where that is its own. The
+    /// pinned channels keep to themselves: they go nowhere else, and nothing
+    /// else goes there.
+    fn drop_at(&self, row: ListRow, y: f32) -> Option<Drop> {
+        let (pins, shared) = self.slots.split_at(self.pins);
+        let over_pins = pins.last().is_some_and(|slot| y < slot.end);
+        match (self.personal.pinned.contains(&row.id()), over_pins) {
+            (true, true) => pin_drop(pins, row.id(), y),
+            (false, false) => {
+                let unseen = &self.personal.unseen;
+                let drop = self.server.drop_at(shared, row, y, unseen)?;
+                Some(Drop {
+                    top: drop.top,
+                    made: Made::Shared(drop.made),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// [`View::drop_at`] in the gaps between the pinned channels.
+fn pin_drop(pins: &[ListSlot], id: Uuid, y: f32) -> Option<Drop> {
+    let mut channels: Vec<(Uuid, egui::Rangef)> = Vec::new();
+    for slot in pins {
+        match slot.kind {
+            SlotKind::Row(row) => {
+                channels.push((row.id(), egui::Rangef::new(slot.start, slot.end)));
+            }
+            SlotKind::People => {
+                if let Some((_, range)) = channels.last_mut() {
+                    range.max = slot.end;
+                }
+            }
+            SlotKind::Heading | SlotKind::Empty => {}
+        }
+    }
+    let (_, own) = channels.iter().find(|(other, _)| *other == id)?;
+    let first = channels.first().map(|(_, range)| (None, range.min));
+    let below = channels.iter().map(|(id, range)| (Some(*id), range.max));
+    let (after, top) = first
+        .into_iter()
+        .chain(below)
+        .min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))?;
+    // The gaps above and below it are its own.
+    (!own.contains(y) && top != own.min && top != own.max).then_some(Drop {
+        top,
+        made: Made::Pin(PinMove { id, after }),
+    })
 }
 
 fn drag_id() -> Id {
@@ -66,11 +143,10 @@ pub(super) fn drag(
     ui: &Ui,
     response: &Response,
     row: ListRow,
-    server: &ServerDetail,
-    slots: &[ListSlot],
+    view: &View,
     list: Rect,
     top: f32,
-) -> Option<ListDrop> {
+) -> Option<Drop> {
     let pointer = ui.ctx().pointer_latest_pos()?;
     if response.dragged_by(egui::PointerButton::Primary) {
         let last: Option<Drag> = ui.data(|d| d.get_temp(drag_id()));
@@ -90,22 +166,14 @@ pub(super) fn drag(
     // After Esc the button is still down.
     let let_go = response.drag_stopped_by(egui::PointerButton::Primary);
     (let_go && list.contains(pointer))
-        .then(|| server.drop_at(slots, row, pointer.y - top))
+        .then(|| view.drop_at(row, pointer.y - top))
         .flatten()
 }
 
 /// Where the carried row would go, as a line between two rows. A folded
 /// category opens while a channel is held over it, and the list scrolls
 /// while the row is held at its edge.
-pub(super) fn mark(
-    ui: &Ui,
-    theme: &Theme,
-    account: Uuid,
-    server: &ServerDetail,
-    slots: &[ListSlot],
-    list: Rect,
-    area: Rect,
-) {
+pub(super) fn mark(ui: &Ui, theme: &Theme, view: &View, list: Rect, area: Rect) {
     let Some(mut drag): Option<Drag> = ui.data(|d| d.get_temp(drag_id())) else {
         return;
     };
@@ -114,7 +182,7 @@ pub(super) fn mark(
         return;
     };
     let y = at.y - area.top();
-    if let Some(drop) = server.drop_at(slots, drag.row, y) {
+    if let Some(drop) = view.drop_at(drag.row, y) {
         let line = Rect::from_x_y_ranges(
             area.left() + 10.0..=area.right() - 10.0,
             area.top() + drop.top - 2.0..=area.top() + drop.top + 1.0,
@@ -126,10 +194,16 @@ pub(super) fn mark(
             .with_layer_id(arranging::carried_layer());
         painter.rect_filled(line, corner(2.0), theme.c.accent);
     }
+    let (account, server) = (view.personal.account, view.server);
     let folded = collapsed::of(ui.ctx(), account, server.server.id);
-    let over = slots.iter().find(|slot| y >= slot.start && y < slot.end);
+    let over = view
+        .slots
+        .iter()
+        .find(|slot| y >= slot.start && y < slot.end);
     let over = over.and_then(|slot| match (drag.row, slot.kind) {
-        (ListRow::Channel(_), SlotKind::Row(ListRow::Category(id))) => Some(id),
+        (ListRow::Channel(channel), SlotKind::Row(ListRow::Category(id))) => {
+            (!view.personal.pinned.contains(&channel)).then_some(id)
+        }
         _ => None,
     });
     let now = ui.input(|i| i.time);
@@ -154,7 +228,11 @@ pub(super) fn mark(
 
 /// Where the list shows `row`: its place, of how many, and under which
 /// heading, `None` above the first.
-fn standing(server: &ServerDetail, row: ListRow) -> Option<(usize, usize, Option<String>)> {
+fn standing(
+    server: &ServerDetail,
+    row: ListRow,
+    unseen: &[Uuid],
+) -> Option<(usize, usize, Option<String>)> {
     if let ListRow::Category(id) = row {
         let at = server.categories.iter().position(|c| c.id == id)?;
         return Some((at + 1, server.categories.len(), None));
@@ -163,6 +241,7 @@ fn standing(server: &ServerDetail, row: ListRow) -> Option<(usize, usize, Option
     let mut ids: Vec<Uuid> = Vec::new();
     for item in listed(server) {
         let next = match item {
+            Listed::Channel(channel) if unseen.contains(&channel.id) => continue,
             Listed::Channel(channel) => {
                 ids.push(channel.id);
                 continue;
@@ -181,12 +260,52 @@ fn standing(server: &ServerDetail, row: ListRow) -> Option<(usize, usize, Option
     Some((at + 1, ids.len(), heading))
 }
 
-/// Makes the move that `next` picks and says where the row stands then. A
-/// folded category that a channel goes into opens.
-pub(super) fn go(
+/// Makes a move that a drop picked and says where the row stands then.
+pub(super) fn go(ctx: &Context, app: &AppCtx, server: Uuid, personal: &Personal, made: Made) {
+    match made {
+        Made::Shared(made) => go_for_everyone(ctx, app, server, personal, |_| Some(made)),
+        Made::Pin(made) => {
+            personal_list::change(ctx, personal.account, server, |o| made.make(&mut o.pinned));
+            let mut pinned = personal.pinned.clone();
+            made.make(&mut pinned);
+            say_pin(ctx, &pinned, made.id);
+        }
+    }
+}
+
+/// Pins the channel below those pinned already, or unpins it.
+pub(super) fn toggle_pin(ctx: &Context, app: &AppCtx, server: Uuid, id: Uuid) {
+    let detail = app.client.with_state(|s| s.detail(server).cloned());
+    let Some(detail) = detail else { return };
+    let personal = Personal::of(ctx, app, &detail);
+    let pin = !personal.pinned.contains(&id);
+    personal_list::change(ctx, personal.account, server, |options| {
+        options.pinned.retain(|other| *other != id);
+        if pin {
+            options.pinned.push(id);
+        }
+    });
+    if pin {
+        say_pin(ctx, &[&personal.pinned[..], &[id]].concat(), id);
+    } else {
+        arranging::moved(ctx, LIST, id, String::new());
+    }
+}
+
+fn say_pin(ctx: &Context, pinned: &[Uuid], id: Uuid) {
+    let at = pinned.iter().position(|other| *other == id);
+    let position = at.map_or(pinned.len(), |at| at + 1);
+    let text = shell::channels_position_in(position, pinned.len(), shell::channels_pinned());
+    arranging::moved(ctx, LIST, id, text);
+}
+
+/// Makes the move that `next` picks. A folded category that a channel goes
+/// into opens.
+fn go_for_everyone(
     ctx: &Context,
-    client: &Client,
+    app: &AppCtx,
     server: Uuid,
+    personal: &Personal,
     next: impl FnOnce(&ServerDetail) -> Option<ListMove>,
 ) {
     let category_of = |detail: &ServerDetail, id: Uuid| {
@@ -194,7 +313,7 @@ pub(super) fn go(
         channels.find(|c| c.id == id).and_then(|c| c.category_id)
     };
     let mut from = None;
-    let made = client.move_in_list(server, |detail| {
+    let made = app.client.move_in_list(server, |detail| {
         let made = next(detail)?;
         if let ListMove::Channel { id, .. } = made {
             from = category_of(detail, id);
@@ -206,7 +325,7 @@ pub(super) fn go(
         ListMove::Channel { id, .. } => ListRow::Channel(id),
         ListMove::Category { id, .. } => ListRow::Category(id),
     };
-    let Some((position, count, heading)) = standing(&after, row) else {
+    let Some((position, count, heading)) = standing(&after, row, &personal.unseen) else {
         return;
     };
     let mut text = match (row, &heading) {
@@ -219,24 +338,26 @@ pub(super) fn go(
         if from != to.category && after.categories.iter().any(|c| limited(&c)) {
             text = format!("{text}. {}", shell::channels_access_stays());
         }
-        let account = client.with_state(|s| s.me().map(|me| me.id));
         let kind = after.channels.iter().find(|c| c.id == id).map(|c| c.kind);
         if let Some(into) = kind.and_then(|kind| after.category_showing(kind, to)) {
-            fold(ctx, account.unwrap_or_default(), &after, into, false);
+            fold(ctx, personal.account, &after, into, false);
         }
     }
     arranging::moved(ctx, LIST, row.id(), text);
 }
 
-/// Moves `row` one step.
-pub(super) fn step(
-    ctx: &Context,
-    client: &Client,
-    server: Uuid,
-    row: ListRow,
-    direction: Direction,
-) {
-    go(ctx, client, server, |detail| detail.stepped(row, direction));
+/// Moves `row` one step, a pinned channel among the pinned ones.
+pub(super) fn step(ctx: &Context, app: &AppCtx, server: Uuid, row: ListRow, direction: Direction) {
+    let detail = app.client.with_state(|s| s.detail(server).cloned());
+    let Some(detail) = detail else { return };
+    let personal = Personal::of(ctx, app, &detail);
+    if !personal.pinned.contains(&row.id()) {
+        go_for_everyone(ctx, app, server, &personal, |detail| {
+            detail.stepped(row, direction, &personal.unseen)
+        });
+    } else if let Some(made) = PinMove::step(&personal.pinned, row.id(), direction) {
+        go(ctx, app, server, &personal, Made::Pin(made));
+    }
 }
 
 /// The row moved in the last frame, to scroll to.

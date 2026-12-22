@@ -501,17 +501,15 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungseinstellungen…",
+      "Stumme Kanäle ausblenden",
+      "Teilnehmer nur als Avatare",
       "Serverprofil bearbeiten",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
     ]);
     expect(entries.map((entry) => entry.danger)).toEqual([
-      false,
-      false,
-      false,
-      false,
-      false,
+      ...Array<boolean>(7).fill(false),
       true,
     ]);
   });
@@ -529,6 +527,8 @@ describe("server menu", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Benachrichtigungseinstellungen…",
+      "Stumme Kanäle ausblenden",
+      "Teilnehmer nur als Avatare",
       "Serverprofil bearbeiten",
       "Mitglieder",
       "Server melden",
@@ -612,6 +612,8 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungseinstellungen…",
+      "Stumme Kanäle ausblenden",
+      "Teilnehmer nur als Avatare",
       "Serverprofil bearbeiten",
       "Kanal erstellen",
       "Kategorie erstellen",

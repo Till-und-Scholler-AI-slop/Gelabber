@@ -28,31 +28,39 @@ const inGroup = (moved: Channel, category: string | null) => (other: Channel) =>
   // Without a category, text and voice channels are listed apart.
   (category !== null || other.kind === moved.kind);
 
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * The gaps of the list that `moved` can go into, from top to bottom, without
- * `moved` itself. A gap is one place, except where the voice channels
- * without a category end in the category that shows them at its top: there it
- * is the last of those and the first of the category's own.
+ * `moved` itself. A gap is one place, except where the list shows several as
+ * one: around the `unseen` channels, which the user pinned or hid (GEL-182),
+ * and where the voice channels without a category end in the category that
+ * shows them at its top. There it is the last of those and the first of the
+ * category's own.
  */
 export function gapsFor(
   server: ServerDetail,
   moved: Channel,
+  unseen = NONE,
 ): ChannelPlace[][] {
-  const places = (category: string | null): ChannelPlace[] =>
-    [
-      null,
-      ...server.channels.filter(inGroup(moved, category)).map(({ id }) => id),
-    ].map((after) => ({ category, after }));
+  const places = (category: string | null): ChannelPlace[][] => {
+    const gaps: ChannelPlace[][] = [[{ category, after: null }]];
+    for (const { id } of server.channels.filter(inGroup(moved, category))) {
+      const place = { category, after: id };
+      if (unseen.has(id)) gaps.at(-1)!.push(place);
+      else gaps.push([place]);
+    }
+    return gaps;
+  };
   const home =
     moved.kind === "voice"
       ? voiceHeadingCategory(server.categories)?.id
       : undefined;
-  const alone = (place: ChannelPlace) => [place];
-  const loose = places(null).map(alone);
+  const loose = places(null);
   const gaps = home ? [] : loose;
   for (const { id } of server.categories) {
     if (isPendingId(id)) continue;
-    const own = places(id).map(alone);
+    const own = places(id);
     if (id === home) {
       const shared = [...loose.pop()!, ...own.shift()!];
       gaps.push(...loose, shared);
@@ -62,13 +70,20 @@ export function gapsFor(
   return gaps;
 }
 
-/** The place in `gap` for a channel of `category`: its own group's, if that
- * is one of them. */
-export const placeIn = (
+/** The place in `gap` for a channel of `category` that goes `up` or down the
+ * list: in its own group, if that is one of them, and past as few of the
+ * unseen channels as it can. */
+export function placeIn(
   gap: readonly ChannelPlace[],
   category: string | null,
-): ChannelPlace =>
-  gap.find((place) => place.category === category) ?? gap.at(-1)!;
+  up: boolean,
+): ChannelPlace {
+  const group = gap.some((place) => place.category === category)
+    ? category
+    : gap.at(-1)!.category;
+  const places = gap.filter((place) => place.category === group);
+  return places.at(up ? -1 : 0)!;
+}
 
 /** The index of the gap `moved` is in now. */
 export function ownGap(
@@ -95,6 +110,7 @@ export function stepped(
   kind: ListMove["kind"],
   id: string,
   by: 1 | -1,
+  unseen = NONE,
 ): ListMove | null {
   if (isPendingId(id)) return null;
   if (kind === "category") {
@@ -109,9 +125,9 @@ export function stepped(
   }
   const moved = server.channels.find((channel) => channel.id === id);
   if (!moved) return null;
-  const gaps = gapsFor(server, moved);
+  const gaps = gapsFor(server, moved, unseen);
   const gap = gaps[ownGap(gaps, server, moved) + by];
-  return gap ? { kind, id, to: placeIn(gap, moved.category_id) } : null;
+  return gap ? { kind, id, to: placeIn(gap, moved.category_id, by < 0) } : null;
 }
 
 function insertAfter<T extends { id: string }>(
@@ -175,11 +191,13 @@ export type Standing = {
   heading: string | null;
 };
 
-/** Where the list shows the channel or category `id`. */
+/** Where the list shows the channel or category `id`, not counting the
+ * `unseen` channels. */
 export function standing(
   server: ServerDetail,
   kind: ListMove["kind"],
   id: string,
+  unseen = NONE,
 ): Standing | null {
   if (kind === "category") {
     const position = server.categories.findIndex((row) => row.id === id) + 1;
@@ -190,7 +208,8 @@ export function standing(
   let heading: string | null = null;
   let ids: string[] = [];
   for (const row of sidebarRows(server)) {
-    if (row.kind === "channel") ids.push(row.channel.id);
+    if (row.kind === "channel" && !unseen.has(row.channel.id))
+      ids.push(row.channel.id);
     if (row.kind !== "category" && row.kind !== "section") continue;
     if (ids.includes(id)) break;
     heading = row.kind === "category" ? row.category.name : row.label;

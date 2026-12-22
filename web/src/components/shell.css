@@ -102,6 +102,9 @@
   flex-shrink: 0;
   width: 18px;
 }
+.server-sidebar-menu .shell-menu-icon-space {
+  width: 16px;
+}
 .shell-menu-item[aria-checked="true"] > svg {
   color: var(--lr-accent-text);
 }

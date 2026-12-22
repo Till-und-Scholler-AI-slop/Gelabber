@@ -14,7 +14,6 @@ import {
   useLastChannel,
 } from "../servers/lastChannel.ts";
 import { isPendingId, useServer, useServers } from "../servers/queries.ts";
-import { channelOrder } from "../servers/rows.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { useSettingsEntry } from "../pages/lastSettingsArea.ts";
 import { useVoice } from "../voice/voiceStore.ts";
@@ -22,6 +21,7 @@ import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { CHANNEL_LIST_TOGGLE_ID } from "./SidebarEdge.tsx";
 import { toggleSidePanel } from "./sidePanel.ts";
 import { matchesMediaQuery } from "./useMediaQuery.ts";
+import { usePersonalRows } from "./voiceRows.ts";
 import {
   NAVIGATION_BREAKPOINT,
   sidebarLayout,
@@ -107,6 +107,8 @@ export function useShellShortcuts({
   const userId = useUserId();
   const { data: servers } = useServers();
   const { data: server } = useServer(serverId);
+  // As the list shows them; a folded category's are among them.
+  const { rows: listed } = usePersonalRows(server, channelId);
   const { data: dms } = useDms();
   const badges = useBadges();
   const byUser = useLastChannel((s) => s.byUser);
@@ -164,8 +166,8 @@ export function useShellShortcuts({
     }
     // Channels of the server open, or the direct messages.
     const ids = server
-      ? channelOrder(server)
-          .map((channel) => channel.id)
+      ? listed
+          .flatMap((row) => (row.kind === "channel" ? [row.channel.id] : []))
           .filter((id) => !isPendingId(id))
       : onDms
         ? (dms ?? []).map((dm) => dm.id)

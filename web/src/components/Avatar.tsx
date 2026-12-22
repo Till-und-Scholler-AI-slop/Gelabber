@@ -28,6 +28,8 @@ type AvatarProps = {
   /** The name is written right next to it: hide the picture from screen
    * readers instead of reading the name twice. */
   decorative?: boolean;
+  /** Its tooltip, where the name is not written beside it. */
+  title?: string;
   animate?: AvatarAnimate;
 };
 
@@ -84,6 +86,7 @@ export function Avatar({
   size = "sm",
   className = "",
   decorative = false,
+  title,
   animate = "hover",
 }: AvatarProps) {
   const t = useT(shell);
@@ -99,6 +102,7 @@ export function Avatar({
   return (
     <span
       className={`gel-avatar gel-avatar-${size} ${className}`}
+      title={title}
       style={
         picture.kind === "initials"
           ? ({ "--avatar-tint": personTint(id ?? name) } as CSSProperties)
