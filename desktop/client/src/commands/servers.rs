@@ -2,7 +2,8 @@ use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
     CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole,
-    NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
+    NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch, ServerPicture,
+    ServerProfile, ServerProfilePatch,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -331,29 +332,57 @@ impl Client {
         });
     }
 
-    /// Whether the server keeps nicknames per server (GEL-91); a v0.28
-    /// server does not, and offers neither setting nor resetting one
+    /// Whether the server keeps profiles per server (GEL-91, GEL-94); a
+    /// v0.28 server does not, and offers neither setting nor resetting one
     /// (remove in v0.30).
-    pub fn keeps_server_nicknames(&self) -> bool {
+    pub fn keeps_server_profiles(&self) -> bool {
         self.http()
             .server_version()
             .is_none_or(|v| crate::version::at_least(&v, 0, 29))
     }
 
-    /// The account's own nickname in `server` (GEL-91); blank clears it.
-    /// Op key `server_nickname:{server}`, whose failure the dialog shows.
-    pub fn set_server_nickname(&self, server: Uuid, nickname: String) {
+    /// The account's own texts in `server` (GEL-91, GEL-94). Op key
+    /// `server_profile:{server}`, whose failure the dialog shows; the
+    /// pictures below share it.
+    pub fn set_server_texts(&self, server: Uuid, texts: ServerProfilePatch) {
         let http = self.http().clone();
+        self.server_profile_op(server, async move {
+            http.set_server_texts(server, &texts).await
+        });
+    }
+
+    pub fn upload_server_picture(
+        &self,
+        server: Uuid,
+        picture: ServerPicture,
+        content_type: &str,
+        data: Vec<u8>,
+    ) {
+        let (http, content_type) = (self.http().clone(), content_type.to_owned());
+        self.server_profile_op(server, async move {
+            http.upload_server_picture(server, picture, &content_type, data)
+                .await
+        });
+    }
+
+    pub fn remove_server_picture(&self, server: Uuid, picture: ServerPicture) {
+        let http = self.http().clone();
+        self.server_profile_op(server, async move {
+            http.remove_server_picture(server, picture).await
+        });
+    }
+
+    fn server_profile_op(
+        &self,
+        server: Uuid,
+        work: impl Future<Output = Result<ServerProfile, ApiError>> + Send + 'static,
+    ) {
         let me = self.with_state(|s| s.me().map(|u| u.id));
-        self.run(
-            format!("server_nickname:{server}"),
-            async move { http.set_server_nickname(server, &nickname).await },
-            move |s, kept| {
-                if let Some(me) = me {
-                    s.set_server_nickname(server, me, kept);
-                }
-            },
-        );
+        self.run(format!("server_profile:{server}"), work, move |s, kept| {
+            if let Some(me) = me {
+                s.keep_server_profile(server, me, kept);
+            }
+        });
     }
 
     /// A moderator takes `user`'s nickname in `server` away (GEL-91). Op

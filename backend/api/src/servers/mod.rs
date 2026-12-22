@@ -20,9 +20,9 @@ pub mod icon;
 pub mod invite;
 pub mod joins;
 pub mod live_preview;
+pub mod member_profile;
 pub mod membership;
 pub mod moderation;
-pub mod nickname;
 pub mod permissions;
 pub mod ring;
 pub mod roles;
@@ -75,8 +75,8 @@ pub fn router() -> Router<AppState> {
         .merge(invite::router())
         .merge(joins::router())
         .merge(live_preview::router())
+        .merge(member_profile::router())
         .merge(moderation::router())
-        .merge(nickname::router())
         .merge(ring::router())
         .merge(roles::router())
         .merge(safety::router())
@@ -198,9 +198,11 @@ pub struct MemberRow {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub profile: ProfileSummary,
-    /// The name the member chose for this server (GEL-91); `None`: their
-    /// account name.
-    pub nickname: Option<String>,
+    /// The name and the picture the member chose for this server (GEL-91,
+    /// GEL-94).
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub shown: member_profile::Shown,
     pub joined_at: DateTime<Utc>,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
@@ -449,7 +451,8 @@ macro_rules! member_rows {
     };
     ($($more:expr),+) => {
         concat!(
-            "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, m.joined_at, ",
+            "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, \
+                 m.avatar_url AS server_avatar_url, m.joined_at, ",
             $crate::status_columns!(),
             ", u.accent_color, \
              u.avatar_decoration, u.name_font, u.name_color, \

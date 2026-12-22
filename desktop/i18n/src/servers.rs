@@ -155,12 +155,15 @@ crate::strings! {
     error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
     /// A moderator's reset of someone's nickname in the server (GEL-91).
     error_nickname_not_reset = "Spitzname nicht zurückgesetzt." | "Nickname not reset.";
-    /// "Serverprofil bearbeiten" (GEL-91): the name the user goes by in
-    /// one server, in place of their account's name there.
+    /// "Serverprofil bearbeiten" (GEL-91, GEL-94): what the user shows in
+    /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
     server_profile_label = "Spitzname" | "Nickname";
-    server_profile_hint = "Nur auf diesem Server. Leer lassen, um deinen Kontonamen zu zeigen."
-        | "Only on this server. Leave it empty to show your account name.";
+    server_profile_hint = "Nur auf diesem Server. Was du nicht setzt, zeigt den Wert deines Kontos."
+        | "Only on this server. What you do not set shows your account’s value.";
+    server_profile_use_account = "Kontowert verwenden" | "Use account value";
+    server_profile_saved = "Gespeichert." | "Saved.";
+    server_profile_load_failed = "Serverprofil nicht geladen." | "Server profile not loaded.";
     server_profile_saving = "Speichert…" | "Saving…";
     server_profile_too_long = "Höchstens 64 Zeichen." | "64 characters at most.";
     server_profile_invalid = "Der Spitzname enthält Steuerzeichen."
@@ -474,6 +477,15 @@ pub fn waiting_until(when: &str) -> String {
     match get() {
         Locale::De => format!("Du kannst {when} schreiben."),
         Locale::En => format!("You can write {when}."),
+    }
+}
+
+/// "Kontowert verwenden" of one field of the server profile, for screen
+/// readers: every field has the button (GEL-94).
+pub fn server_profile_use_account_for(field: &str) -> String {
+    match get() {
+        Locale::De => format!("{field}: Kontowert verwenden"),
+        Locale::En => format!("{field}: use account value"),
     }
 }
 

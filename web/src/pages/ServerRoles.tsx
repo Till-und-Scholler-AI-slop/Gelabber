@@ -114,6 +114,7 @@ import type {
 } from "../servers/types.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import "./serverRoles.css";
+import { memberPicture } from "../people/displayName.ts";
 
 type Status = ReturnType<typeof useInlineStatus>;
 
@@ -1206,7 +1207,7 @@ function RoleMembers({
                 <Avatar
                   id={member.user_id}
                   name={member.name}
-                  url={member.avatar_url}
+                  url={memberPicture(member)}
                   decorative
                 />
                 <span className="role-members__name">{member.name}</span>
@@ -1257,7 +1258,7 @@ function RoleMembers({
                       <Avatar
                         id={member.user_id}
                         name={member.name}
-                        url={member.avatar_url}
+                        url={memberPicture(member)}
                         decorative
                       />
                       {member.name}

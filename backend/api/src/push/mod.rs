@@ -85,6 +85,7 @@ use crate::{
     previews::urls::{mask_spoilers, unmarked},
     servers::{
         DefaultLevel,
+        member_profile::Shown,
         permissions::{Permission, Permissions},
     },
     state::AppState,
@@ -800,16 +801,18 @@ async fn deliver(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
-    let author_name = shown_name(state, server, author, &message.author.name).await?;
+    let shown = shown_person(
+        state,
+        server,
+        author,
+        &message.author.name,
+        message.author.avatar_url.as_deref(),
+    )
+    .await?;
+    let author_name = shown.name;
+    let icon = shown.icon.as_deref();
     let link = navigate(state, &path);
     let link = link.as_str();
-    // An uploaded picture only: a link to another host is left alone, so a
-    // notification never contacts one.
-    let icon = message
-        .author
-        .avatar_url
-        .as_deref()
-        .filter(|url| crate::avatars::UploadedAvatar::parse(url).is_some());
     let named = if targets.iter().all(|t| t.hide_content) {
         String::new()
     } else {
@@ -1361,7 +1364,10 @@ async fn send_recall(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
-    let author_name = shown_name(state, server, message.author_id, &message.author_name).await?;
+    // A recall shows no picture.
+    let author_name = shown_person(state, server, message.author_id, &message.author_name, None)
+        .await?
+        .name;
     let link = navigate(state, &path);
     let link = link.as_str();
     let crowd = match server {
@@ -1806,26 +1812,44 @@ enum Place {
     },
 }
 
-/// How a push about something in `server` names `user` (GEL-91): by their
-/// nickname there, else by `name`, their account name. A private nickname
-/// (GEL-313) never goes into a push.
-pub(crate) async fn shown_name(
+/// Someone as a push shows them.
+pub(crate) struct ShownPerson {
+    pub name: String,
+    /// An uploaded picture only: a link to another host is left alone, so a
+    /// notification never contacts one.
+    pub icon: Option<String>,
+}
+
+/// How a push about something in `server` shows `user`: by their nickname
+/// (GEL-91) and picture (GEL-94) there, else by their account's `name` and
+/// `avatar_url`. A private nickname (GEL-313) never goes into a push.
+pub(crate) async fn shown_person(
     state: &AppState,
     server: Option<Uuid>,
     user: Uuid,
     name: &str,
-) -> Result<String, ApiError> {
-    let Some(server) = server else {
-        return Ok(name.to_owned());
+    avatar_url: Option<&str>,
+) -> Result<ShownPerson, ApiError> {
+    let shown: Shown = match server {
+        Some(server) => sqlx::query_as(
+            "SELECT nickname, avatar_url AS server_avatar_url FROM server_members
+             WHERE server_id=$1 AND user_id=$2",
+        )
+        .bind(server)
+        .bind(user)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or_default(),
+        None => Shown::default(),
     };
-    let nickname: Option<String> =
-        sqlx::query_scalar("SELECT nickname FROM server_members WHERE server_id=$1 AND user_id=$2")
-            .bind(server)
-            .bind(user)
-            .fetch_optional(&state.db)
-            .await?
-            .flatten();
-    Ok(nickname.unwrap_or_else(|| name.to_owned()))
+    Ok(ShownPerson {
+        name: shown.nickname.unwrap_or_else(|| name.to_owned()),
+        icon: shown.server_avatar_url.or_else(|| {
+            avatar_url
+                .filter(|url| crate::avatars::UploadedAvatar::parse(url).is_some())
+                .map(str::to_owned)
+        }),
+    })
 }
 
 /// Where the message was written, and where a tap leads

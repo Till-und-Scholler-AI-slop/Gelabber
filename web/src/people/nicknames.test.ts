@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   displayName,
-  serverNicknames,
+  serverLooks,
   shownPerson,
-  type ServerNicknames,
+  type ServerLooks,
 } from "./displayName.ts";
 import { asNicknames } from "./api.ts";
 import { nicknameProblem } from "./nicknames.ts";
@@ -41,23 +41,35 @@ describe("displayName", () => {
 
 describe("shownPerson in a server (GEL-91)", () => {
   const mine = new Map([["u2", "Bienchen"]]);
-  const server = serverNicknames([
+  const server = serverLooks([
     { user_id: "u2", nickname: "Beatrix" },
     { user_id: "u3", nickname: "Cleopatra" },
     { user_id: "u4", nickname: null },
     { user_id: "u5" },
   ]);
-  const name = (
-    id: string,
-    nicknames = mine,
-    inServer: ServerNicknames = server,
-  ) => shownPerson({ id, name: `account ${id}` }, nicknames, inServer).name;
+  const name = (id: string, nicknames = mine, inServer: ServerLooks = server) =>
+    shownPerson({ id, name: `account ${id}` }, nicknames, inServer).name;
 
   it("shows the viewer's nickname, else the server's, else the account's name", () => {
     expect(name("u2")).toBe("Bienchen");
     expect(name("u3")).toBe("Cleopatra");
     expect(name("u4")).toBe("account u4");
     expect(name("u5")).toBe("account u5");
+  });
+
+  it("shows the picture uploaded for the server, the account's elsewhere (GEL-94)", () => {
+    const looks = serverLooks([
+      { user_id: "u2", server_avatar_url: "/api/server-avatars/s/u2/f" },
+      { user_id: "u3", nickname: "Cleopatra", server_avatar_url: null },
+    ]);
+    const picture = (id: string, inServer: ServerLooks) =>
+      shownPerson({ id, name: id, avatar_url: "/a.webp" }, mine, inServer)
+        .avatarUrl;
+    expect(picture("u2", looks)).toBe("/api/server-avatars/s/u2/f");
+    expect(picture("u3", looks)).toBe("/a.webp");
+    // Someone who left the server: their messages show the account's.
+    expect(picture("gone", looks)).toBe("/a.webp");
+    expect(picture("u2", null)).toBe("/a.webp");
   });
 
   it("applies no server's nickname outside a server", () => {

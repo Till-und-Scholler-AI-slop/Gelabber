@@ -120,7 +120,7 @@ impl Pictures {
     /// first time, and again after a failure.
     pub fn want(&self, avatar: Option<&str>) -> Lookup {
         let Some(url) =
-            avatar.filter(|url| crate::screens::settings::profile::is_uploaded_avatar(url))
+            avatar.filter(|url| crate::screens::settings::profile::is_stored_avatar(url))
         else {
             return Lookup::None;
         };

@@ -19,7 +19,14 @@ export type ReportInput = {
 export type ReportTarget =
   | { kind: "server"; id: string; name: string }
   | { kind: "message"; id: string; author: ReportedPerson }
-  | { kind: "account"; id: string; name: string }
+  | {
+      kind: "account";
+      id: string;
+      name: string;
+      /** The server their profile was seen in (GEL-94): the report keeps
+       * what they show there too. */
+      server?: string | undefined;
+    }
   | { kind: "flag"; id: string; author: ReportedPerson; excerpt: string };
 
 export type ReportedPerson = { id: string; name: string };

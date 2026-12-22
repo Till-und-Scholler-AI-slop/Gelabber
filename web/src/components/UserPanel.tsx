@@ -434,6 +434,7 @@ function StatusCard({
           }}
           savedUntil={user.status_until}
           errors={errors}
+          autoFocus
           action={
             <Button
               type="submit"

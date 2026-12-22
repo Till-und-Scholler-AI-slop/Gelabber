@@ -60,6 +60,12 @@
   min-width: 0;
   padding: 46px 18px 18px;
 }
+/* Beside the picture, under the banner (GEL-94). */
+.profile-card__server {
+  position: absolute;
+  top: 108px;
+  right: 18px;
+}
 .profile-card__identity h3 {
   font-size: 22px;
   font-weight: 650;

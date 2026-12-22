@@ -255,6 +255,53 @@ pub struct PublicProfile {
     pub mutual_servers: Option<SharedList<MutualServer>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutual_friends: Option<SharedList<FriendPerson>>,
+    /// What they show in the server the profile was asked for (GEL-94):
+    /// only there, and only while both are members. A v0.28 server sends
+    /// none (remove in v0.30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_profile: Option<ServerProfile>,
+}
+
+/// A member's own values in one server (GEL-94); a field that is `None`
+/// shows the account's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerProfile {
+    pub nickname: Option<String>,
+    /// `/api/server-avatars/{server}/{user}/{file}`.
+    pub avatar_url: Option<String>,
+    /// `/api/server-banners/{server}/{user}/{file}`.
+    pub banner_url: Option<String>,
+    pub bio: Option<String>,
+    pub pronouns: Option<String>,
+}
+
+/// `PATCH /api/servers/{id}/members/me` (GEL-94): absent = unchanged,
+/// `""` = the account's value again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerProfilePatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bio: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
+}
+
+/// The two pictures of a server profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ServerPicture {
+    Avatar,
+    Banner,
+}
+
+impl ServerPicture {
+    /// The API's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Avatar => "avatar",
+            Self::Banner => "banner",
+        }
+    }
 }
 
 /// The first entries by name, and how many come after them.
@@ -1539,6 +1586,10 @@ pub struct Member {
     /// sees in place of [`Self::name`]. A v0.28 server sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// The member's picture in this server (GEL-94), shown there in place
+    /// of [`Self::avatar_url`]. A v0.28 server sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_avatar_url: Option<String>,
 }
 
 impl Member {
@@ -1547,6 +1598,14 @@ impl Member {
     /// ([`crate::State::shown_member`]).
     pub fn server_name(&self) -> &str {
         self.nickname.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The picture everyone in the server sees: the one there, else the
+    /// account's.
+    pub fn server_avatar(&self) -> Option<&str> {
+        self.server_avatar_url
+            .as_deref()
+            .or(self.avatar_url.as_deref())
     }
 }
 
@@ -3934,6 +3993,10 @@ pub struct ReportBody {
     /// Required for [`ReportReason::Other`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    /// For a person only: the server they are reported from, whose values
+    /// the report keeps too (GEL-94).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<Uuid>,
 }
 
 /// The answer of a report: `201` new, `200` the reporter's open one.
@@ -5390,15 +5453,13 @@ impl EventFrame {
         serde_json::from_value(self.d.as_ref()?.get("profile")?.clone()).ok()
     }
 
-    /// The member's nickname in the event's server that a member event
-    /// carries (GEL-91): from v0.29 every one says the current one, `null`
-    /// for none. Absent, as from a v0.28 server, it is none.
-    pub fn member_nickname(&self) -> Option<String> {
-        self.d
-            .as_ref()?
-            .get("nickname")?
-            .as_str()
-            .map(str::to_owned)
+    /// The nickname (GEL-91) and the picture (GEL-94) a member event says
+    /// the member has in the event's server: from v0.29 every one says the
+    /// current ones, `null` for none. Absent, as from a v0.28 server, it is
+    /// none.
+    pub fn member_look(&self) -> (Option<String>, Option<String>) {
+        let text = |field| Some(self.d.as_ref()?.get(field)?.as_str()?.to_owned());
+        (text("nickname"), text("server_avatar_url"))
     }
 
     /// `d.k` of a server-level event: why a member left (`k` kick, `b`

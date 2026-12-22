@@ -30,7 +30,9 @@ import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import type { PublicProfile } from "../auth/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
+import { profileKeys } from "../profile/queries.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
 import { endPreview, usePreviewLens } from "./preview.ts";
@@ -54,6 +56,8 @@ import type {
   Server,
   ServerNotifyLevel,
   ServerDetail,
+  ServerLook,
+  ServerProfile,
   ServerRole,
   ServerSafetyInput,
   UpdateCategoryInput,
@@ -1644,25 +1648,27 @@ export function applyMemberProfile(
   }
 }
 
-/** A member's nickname in a server (GEL-91): their row there shows it;
- * the same nickname again changes nothing. */
-export function applyMemberNickname(
+/** What a member shows in a server (GEL-91, GEL-94): their row there shows
+ * it; the same again changes nothing. */
+export function applyServerLook(
   client: QueryClient,
   ownerId: string,
   generation: number,
   serverId: string,
   memberId: string,
-  nickname: string | null,
+  look: ServerLook,
 ): void {
+  const differs = (member: Member) =>
+    member.user_id === memberId &&
+    (Object.keys(look) as (keyof ServerLook)[]).some(
+      (part) => (member[part] ?? null) !== (look[part] ?? null),
+    );
   patchDetail(client, ownerId, generation, serverId, (detail) =>
-    detail.members.some(
-      (member) =>
-        member.user_id === memberId && (member.nickname ?? null) !== nickname,
-    )
+    detail.members.some(differs)
       ? {
           ...detail,
           members: detail.members.map((member) =>
-            member.user_id === memberId ? { ...member, nickname } : member,
+            member.user_id === memberId ? { ...member, ...look } : member,
           ),
         }
       : detail,
@@ -1886,22 +1892,24 @@ export function useLiftTimeout(serverId: string) {
   });
 }
 
-/** Saves the user's own nickname in the server (GEL-91); their row shows
- * what the server kept. A failure is the caller's to show. */
-export function useSetOwnNickname(serverId: string) {
+/** Saves a part of the user's own server profile (GEL-91, GEL-94); their
+ * row and their card there show what the server kept. A failure is the
+ * caller's to show. */
+export function useSaveServerProfile(serverId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (nickname: string) => remote.setOwnNickname(serverId, nickname),
+    mutationFn: (save: () => Promise<ServerProfile>) => save(),
     onMutate: () => takeStamp(),
-    onSuccess: ({ nickname }, _nickname, ctx) => {
+    onSuccess: (profile, _save, ctx) => {
       if (!stampHolds(ctx)) return;
-      applyMemberNickname(
-        client,
-        ctx.userId,
-        ctx.generation,
-        serverId,
-        ctx.userId,
-        nickname,
+      const { userId, generation } = ctx;
+      applyServerLook(client, userId, generation, serverId, userId, {
+        nickname: profile.nickname,
+        server_avatar_url: profile.avatar_url,
+      });
+      client.setQueryData<PublicProfile>(
+        profileKeys.detail(userId, generation, userId, serverId),
+        (card) => card && { ...card, server_profile: profile },
       );
     },
   });
@@ -1915,14 +1923,9 @@ export function useResetNickname(serverId: string) {
     onMutate: () => takeStamp(),
     onSuccess: (_data, memberId, ctx) => {
       if (!stampHolds(ctx)) return;
-      applyMemberNickname(
-        client,
-        ctx.userId,
-        ctx.generation,
-        serverId,
-        memberId,
-        null,
-      );
+      applyServerLook(client, ctx.userId, ctx.generation, serverId, memberId, {
+        nickname: null,
+      });
       const name = client
         .getQueryData<ServerDetail>(
           serverKeys.detail(ctx.userId, ctx.generation, serverId),

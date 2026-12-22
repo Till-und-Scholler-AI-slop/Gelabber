@@ -70,9 +70,9 @@ import type { Message } from "./types.ts";
 import { isMessage } from "../api/wire.ts";
 import {
   displayName,
-  serverNicknames,
+  serverLooks,
   shownPerson,
-  type ServerNicknames,
+  type ServerLooks,
 } from "../people/displayName.ts";
 import { nicknamesOf } from "../people/nicknames.ts";
 import { asGif } from "./types.ts";
@@ -214,20 +214,20 @@ function conversationNames(
   };
 }
 
-/** The nicknames members set in the event's server (GEL-91), as cached;
+/** What members show in the event's server (GEL-91, GEL-94), as cached;
  * none in a DM. */
-function eventNicknames(
+export function eventLooks(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
   event: Place,
   dm: boolean,
-): ServerNicknames {
+): ServerLooks {
   if (dm) return null;
   const members = client.getQueryData<ServerDetail>(
     serverKeys.detail(userId, generation, event.s),
   )?.members;
-  return members ? serverNicknames(members) : null;
+  return members ? serverLooks(members) : null;
 }
 
 /** The server's name, for a notification's title; none while its detail is
@@ -453,7 +453,8 @@ export function createMessageNotices(
     );
     const voiceChat =
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";
-    const nicknames = eventNicknames(client, userId, generation, event, dm);
+    const looks = eventLooks(client, userId, generation, event, dm);
+    const author = shownPerson(message.author, nicknamesOf(userId), looks);
     if (decision.toast)
       deps.toast({
         // On its stage, with the chat closed: the preview there.
@@ -465,10 +466,9 @@ export function createMessageNotices(
         channelLabel: label,
         // As the viewer sees the author: their nickname for them (GEL-313),
         // else, in a server, the author's there (GEL-91).
-        author: shownPerson(message.author, nicknamesOf(userId), nicknames)
-          .name,
+        author: author.name,
         authorId: message.author.id,
-        authorAvatar: message.author.avatar_url ?? null,
+        authorAvatar: author.avatarUrl,
         mentioned,
         preview,
       });
@@ -496,7 +496,7 @@ export function createMessageNotices(
             {
               // As a push names them: never by the viewer's own
               // nickname, in a server by the author's there (GEL-91).
-              author: displayName(message.author, new Map(), nicknames),
+              author: displayName(message.author, new Map(), looks),
               // A group's author does not name it: titled like a
               // channel, with the group as the place (GEL-311).
               dm:
@@ -513,7 +513,7 @@ export function createMessageNotices(
           createdAt: announced.at,
           path: conversationPath(dm, event.s, channelId, voiceChat),
           user: userId,
-          icon: message.author.avatar_url ?? null,
+          icon: author.avatarUrl,
           counted: true,
           missed,
         },

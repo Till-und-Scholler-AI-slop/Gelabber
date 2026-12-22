@@ -314,6 +314,7 @@ impl MessageToasts {
                      ring,
                      server_name,
                      channel_name,
+                     avatar_url,
                  }| {
                     if let Some(card) = old.iter().find(|t| t.key() == ring.id) {
                         return card.clone();
@@ -331,7 +332,7 @@ impl MessageToasts {
                         label: server_name,
                         preview: voice::ring_notice(name, &channel_name),
                         author: name.to_owned(),
-                        avatar: ring.from.avatar_url.clone(),
+                        avatar: avatar_url,
                         person: Some(ring.from.id),
                         mentioned: false,
                         source: Source::Ring(ring.id),
@@ -552,7 +553,7 @@ fn reaction_toast(
         voice_chat,
         label,
         author,
-        avatar: notice.from.avatar_url.clone(),
+        avatar: picture_of(app, notice.channel, &notice.from),
         person: Some(notice.from.id),
         mentioned: false,
         preview: notice.excerpt.clone(),
@@ -587,7 +588,7 @@ fn reminder_toast(
         voice_chat: notice.voice_chat,
         label,
         author,
-        avatar: notice.from.avatar_url.clone(),
+        avatar: picture_of(app, notice.channel, &notice.from),
         person: Some(notice.from.id),
         mentioned: false,
         preview,
@@ -597,6 +598,14 @@ fn reminder_toast(
             name: notice.from.shown_name().to_owned(),
             reminder: true,
         }),
+    })
+}
+
+/// The picture `author` has where the notice is from (GEL-94).
+fn picture_of(app: &AppCtx, channel: Uuid, author: &gelabber_client::Author) -> Option<String> {
+    app.client.with_state(|s| {
+        let shown = s.shown_author(channel, author);
+        shown.avatar_url.map(str::to_owned)
     })
 }
 
@@ -792,10 +801,8 @@ fn live_toasts(
             let detail = s.detail(start.server)?;
             let voice = detail.channels.iter().find(|c| c.id == start.channel)?;
             let member = detail.members.iter().find(|m| m.user_id == start.user);
-            let author = member.map_or_else(
-                || shell::someone().to_owned(),
-                |m| s.shown_member(m).name.to_owned(),
-            );
+            let shown = member.map(|m| s.shown_member(m));
+            let author = shown.map_or(shell::someone(), |p| p.name).to_owned();
             Some(Incoming {
                 channel: start.channel,
                 server: start.server,
@@ -804,7 +811,7 @@ fn live_toasts(
                 label: detail.server.name.clone(),
                 preview: crate::platform::notify::rules::live_text(&author, &voice.name),
                 author,
-                avatar: member.and_then(|m| m.avatar_url.clone()),
+                avatar: shown.and_then(|p| p.avatar_url).map(str::to_owned),
                 person: Some(start.user),
                 mentioned: false,
                 source: Source::Live(LiveToast {

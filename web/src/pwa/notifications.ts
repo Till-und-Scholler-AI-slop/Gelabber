@@ -4,7 +4,7 @@
 // tap. Where no worker runs (vite dev, plain HTTP) the page shows it directly,
 // as it always did. Either way this only works while the page is alive;
 // delivery to a closed app would need Web Push.
-import { isUploadedAvatar } from "../auth/avatarUrl.ts";
+import { isStoredAvatar } from "../auth/avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { isConversationPath } from "../messages/notify.ts";
@@ -120,7 +120,7 @@ const ICON_WAIT_MS = 400;
 export async function notificationIcon(
   path: string | null | undefined,
 ): Promise<string | undefined> {
-  if (!path || !isUploadedAvatar(path)) return undefined;
+  if (!path || !isStoredAvatar(path)) return undefined;
   try {
     const response = await fetch(path, {
       credentials: "same-origin",

@@ -3,11 +3,11 @@
 // where the message itself may be far up. What is missed shows as due in the
 // "Saved" list.
 
+import { filled } from "../api/shapes.ts";
 import { personName } from "../components/personName.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import {
-  filled,
   messageNotice,
   useMessageNotices,
   type MessageNotice,

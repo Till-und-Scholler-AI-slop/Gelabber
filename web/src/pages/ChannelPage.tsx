@@ -68,6 +68,7 @@ import { channelOrder } from "../servers/rows.ts";
 import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
+import { memberPicture } from "../people/displayName.ts";
 
 export function ChannelPage() {
   const { serverId, channelId } = useParams({
@@ -296,7 +297,7 @@ function TextChat({
         id: m.user_id,
         name: m.name,
         username: m.username,
-        avatar_url: m.avatar_url,
+        avatar_url: memberPicture(m),
       })),
     [server.members],
   );
@@ -308,7 +309,7 @@ function TextChat({
         id: m.user_id,
         name: m.name,
         username: m.username,
-        avatar_url: m.avatar_url,
+        avatar_url: memberPicture(m),
       })),
     [server, channel],
   );

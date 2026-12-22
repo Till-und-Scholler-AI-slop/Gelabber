@@ -92,18 +92,18 @@ async fn a_member_sets_and_clears_their_nickname(pool: PgPool) {
 
     let res = set(&mut bob, &server_id, json!("  Bobby  ")).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "nickname": "Bobby" }));
+    assert_eq!(res.body["nickname"], "Bobby", "{}", res.body);
     assert_eq!(listed(&mut ada, &server_id, &bob_id).await, "Bobby");
     // Again: the same answer.
     let res = set(&mut bob, &server_id, json!("Bobby")).await;
-    assert_eq!(res.body, json!({ "nickname": "Bobby" }), "{}", res.body);
+    assert_eq!(res.body["nickname"], "Bobby", "{}", res.body);
 
     for clear in [Value::Null, json!(""), json!("   ")] {
         let res = set(&mut bob, &server_id, json!("Bobby")).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
         let res = set(&mut bob, &server_id, clear.clone()).await;
         assert_eq!(res.status, StatusCode::OK, "{clear}: {}", res.body);
-        assert_eq!(res.body, json!({ "nickname": null }), "{clear}");
+        assert_eq!(res.body["nickname"], Value::Null, "{clear}");
         assert_eq!(listed(&mut ada, &server_id, &bob_id).await, Value::Null);
     }
 }

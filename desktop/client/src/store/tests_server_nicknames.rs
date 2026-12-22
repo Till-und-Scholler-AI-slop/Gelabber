@@ -1,5 +1,5 @@
-//! Nicknames per server (GEL-91): who is shown how inside a server, and
-//! the member event that changes it live.
+//! Nicknames (GEL-91) and pictures (GEL-94) per server: who is shown how
+//! inside a server, and the member event that changes it live.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -54,6 +54,54 @@ fn a_person_shows_by_the_viewers_nickname_then_theirs_there_then_the_account() {
     assert_eq!(row.name, "Jonas");
     let picture = s.shown(server, kai, "Kai", Some("/a/kai.png"));
     assert_eq!(picture.avatar_url, Some("/a/kai.png"));
+}
+
+/// GEL-94: inside the server the picture there comes first; outside it, in
+/// another server, for someone without one and for someone who left, the
+/// account's as the caller holds it.
+#[test]
+fn a_person_shows_the_picture_they_have_in_the_server() {
+    let mut s = workspace();
+    let (jonas, kai) = (id(1), id(3));
+    let there = "/api/server-avatars/1/1/1";
+    s.set_server_look(id(1), jonas, None, Some(there.into()));
+    let picture = |place, user| {
+        s.shown(place, user, "Jonas", Some("/a/jonas.png"))
+            .avatar_url
+    };
+
+    assert_eq!(picture(Some(id(1)), jonas), Some(there));
+    assert_eq!(picture(None, jonas), Some("/a/jonas.png"));
+    assert_eq!(picture(Some(id(2)), jonas), Some("/a/jonas.png"));
+    assert_eq!(picture(Some(id(1)), kai), Some("/a/jonas.png"));
+    assert_eq!(picture(Some(id(1)), id(7)), Some("/a/jonas.png"));
+    let row = &s.server_details[&id(1)].members[0];
+    assert_eq!(s.shown_member(row).avatar_url, Some(there));
+}
+
+/// GEL-94: the member event also names the picture in its server, and a
+/// profile change of the account leaves it as the event says it is.
+#[test]
+fn the_member_event_sets_and_clears_the_picture_live() {
+    let mut s = workspace();
+    let jonas = id(1);
+    let shown = |s: &State| {
+        let row = &s.server_details[&id(1)].members[0];
+        s.shown_member(row).avatar_url.map(str::to_owned)
+    };
+    s.apply_event(&member_event(
+        jonas,
+        "Jonas",
+        serde_json::json!({"nickname": "Jo", "server_avatar_url": "/s/jo"}),
+    ));
+    assert_eq!(shown(&s).as_deref(), Some("/s/jo"));
+    assert_eq!(nickname_in(&s, jonas), Some("Jo"));
+    s.apply_event(&member_event(
+        jonas,
+        "Jonas",
+        serde_json::json!({"nickname": "Jo", "server_avatar_url": null}),
+    ));
+    assert_eq!(shown(&s), None);
 }
 
 /// The member list is by the name each is shown with.

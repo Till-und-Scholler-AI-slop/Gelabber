@@ -951,7 +951,8 @@ try {
       const field = account.locator("#user-status-text");
       if (touch) {
         // A touch screen gets the bottom sheet, which starts on its title;
-        // Tab leads into the status field. Elsewhere it is the popover.
+        // Tab leads over the emoji button into the status field. Elsewhere
+        // it is the popover, which starts in the field.
         assert.ok(
           await focused(
             account.getByRole("heading", {
@@ -960,6 +961,11 @@ try {
             }),
           ),
           "the account sheet does not start on its title",
+        );
+        await page.keyboard.press("Tab");
+        assert.ok(
+          await focused(account.locator(".status-editor button").first()),
+          "Tab from the title does not reach the emoji button",
         );
         await page.keyboard.press("Tab");
       }

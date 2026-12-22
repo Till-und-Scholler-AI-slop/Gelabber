@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 
 import { isUploadedBanner, safeColor } from "../auth/rules.ts";
+import type { Member, ServerProfile } from "../servers/types.ts";
 import type {
   AvatarDecoration,
   AvatarFrameFields,
@@ -76,4 +77,27 @@ export function withCard(
   userId: string,
 ): CardPerson {
   return card?.id === userId ? { ...known, ...card } : known;
+}
+
+/**
+ * `person`'s card as the server shows it (GEL-94): what they set there in
+ * place of the account's values, `null` when they set nothing. The member
+ * row knows the picture before `profile`, which their card brings, is there.
+ */
+export function inServer(
+  person: CardPerson,
+  member: Pick<Member, "nickname" | "server_avatar_url">,
+  profile: ServerProfile | null | undefined,
+): CardPerson | null {
+  const { banner_url, bio, pronouns } = profile ?? {};
+  const avatar_url = member.server_avatar_url;
+  if (![member.nickname, avatar_url, banner_url, bio, pronouns].some(Boolean))
+    return null;
+  return {
+    ...person,
+    avatar_url: avatar_url ?? person.avatar_url,
+    banner_url: banner_url ?? person.banner_url,
+    bio: bio ?? person.bio,
+    pronouns: pronouns ?? person.pronouns,
+  };
 }

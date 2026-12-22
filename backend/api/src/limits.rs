@@ -641,7 +641,10 @@ fn is_upload(method: &Method, path: &str) -> bool {
     (*method == Method::POST && path.ends_with("/attachments"))
         || (*method == Method::PUT
             && (matches!(path, "/api/me/avatar" | "/api/me/banner")
-                || (path.starts_with("/api/servers/") && path.ends_with("/icon"))))
+                || (path.starts_with("/api/servers/")
+                    && ["/icon", "/members/me/avatar", "/members/me/banner"]
+                        .iter()
+                        .any(|end| path.ends_with(end)))))
         || (*method == Method::POST && path == "/api/feedback/images")
 }
 
@@ -1160,6 +1163,8 @@ mod tests {
             (Method::PUT, "/api/me/avatar"),
             (Method::PUT, "/api/me/banner"),
             (Method::PUT, "/api/servers/x/icon"),
+            (Method::PUT, "/api/servers/x/members/me/avatar"),
+            (Method::PUT, "/api/servers/x/members/me/banner"),
             (Method::POST, "/api/feedback/images"),
         ] {
             assert!(is_upload(&method, path), "{method} {path}");
@@ -1172,6 +1177,8 @@ mod tests {
             // A recent avatar made current again stores nothing (GEL-332).
             (Method::PUT, "/api/me/avatar/x"),
             (Method::PUT, "/api/servers/x/read"),
+            (Method::DELETE, "/api/servers/x/members/me/avatar"),
+            (Method::PATCH, "/api/servers/x/members/me"),
         ] {
             assert!(!is_upload(&method, path), "{method} {path}");
         }

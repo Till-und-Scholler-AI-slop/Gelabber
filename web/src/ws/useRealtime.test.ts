@@ -2347,4 +2347,27 @@ describe("live profile changes (GEL-278)", () => {
     applyGatewayEvent(queryClient, "user-a", 1, named(null));
     expect(bea("s1")?.nickname).toBeNull();
   });
+
+  it("shows a member's picture for that server there alone, and reads their card in it again (GEL-94)", () => {
+    const queryClient = seeded();
+    const bea = (server: string) =>
+      members(queryClient, server)?.find((row) => row.user_id === "user-b");
+    const card = profileKeys.detail("user-a", 1, "user-b", "s1");
+    queryClient.setQueryData(card, { id: "user-b" });
+    const pictured = (server_avatar_url: unknown) =>
+      changed(profile(), {
+        d: { k: "m", profile: profile(), server_avatar_url },
+      });
+
+    applyGatewayEvent(queryClient, "user-a", 1, pictured("/api/x"));
+    expect(bea("s1")).toMatchObject({
+      avatar_url: profile().avatar_url,
+      server_avatar_url: "/api/x",
+    });
+    expect(bea("s2")?.server_avatar_url ?? null).toBeNull();
+    expect(queryClient.getQueryState(card)?.isInvalidated).toBe(true);
+
+    applyGatewayEvent(queryClient, "user-a", 1, pictured(null));
+    expect(bea("s1")?.server_avatar_url).toBeNull();
+  });
 });

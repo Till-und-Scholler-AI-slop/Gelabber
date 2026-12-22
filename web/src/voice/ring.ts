@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { translate } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { conversationPath, RING_FRAGMENT } from "../messages/notify.ts";
+import { memberPicture } from "../people/displayName.ts";
 import type { MessageNotification } from "../pwa/notifications.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
@@ -168,9 +169,11 @@ export function createRings(deps: RingDeps): Rings {
         deps.inside(serverId, channelId)
       )
         return;
-      const { quiet, ...rest } = notice;
+      const { quiet, from, ...rest } = notice;
+      const caller = server.members.find((row) => row.user_id === from.id);
       const ring: Ring = {
         ...rest,
+        from: caller ? { ...from, avatar_url: memberPicture(caller) } : from,
         serverId,
         serverName: server.name,
         channelId,

@@ -1142,8 +1142,8 @@ impl Notifier {
             &crate::screens::chat::mentions::known_channels(state),
         );
         let preview = rules::preview_text(&text, &message.attachments, message.gif.is_some());
-        // As a push names them: in a server by their nickname there
-        // (GEL-91), never by the viewer's own nickname for them.
+        // As a push shows them: in a server by their nickname (GEL-91) and
+        // picture (GEL-94) there, never by the viewer's own nickname.
         let member = (!dm)
             .then(|| state.server_details.get(&event.s))
             .flatten()
@@ -1170,7 +1170,9 @@ impl Notifier {
                 notice
             },
             path,
-            avatar: message.author.avatar_url.clone(),
+            avatar: member
+                .and_then(|m| m.server_avatar_url.clone())
+                .or_else(|| message.author.avatar_url.clone()),
             addressed: dm || mentioned,
             missed,
         })
@@ -3227,6 +3229,41 @@ mod tests {
         assert!(!notifier.pass(&st, at(true, 10_500)).sound);
         notifier.pass(&st, at(false, 10_000 + picture::WAIT_MS));
         assert!(fake.shown.lock().is_empty());
+    }
+
+    /// GEL-94: a message in a server comes with the picture its author has
+    /// there, a direct message with their account's.
+    #[test]
+    fn a_server_message_comes_with_the_picture_there() {
+        use picture::tests::AVATAR;
+        let there = format!(
+            "/api/server-avatars/{id}/{id}/{id}",
+            id = Uuid::from_u128(1)
+        );
+        let (server, channel, dm) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (me, anna) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let mut detail = detail(server, channel);
+        detail.members = serde_json::from_value(json!([{
+            "user_id": anna, "name": "Anna", "username": "anna", "avatar_url": AVATAR,
+            "server_avatar_url": there, "joined_at": "2026-10-01T00:00:00Z",
+            "status_text": null, "accent_color": null, "avatar_decoration": null,
+            "role": "member", "role_ids": [], "deactivated": false,
+        }]))
+        .unwrap();
+        st.server_details.insert(server, detail);
+        for (event, picture) in [
+            (
+                created(server, channel, anna, "hallo", &[me]),
+                there.as_str(),
+            ),
+            (created(dm, dm, anna, "hallo", &[]), AVATAR),
+        ] {
+            let (mut notifier, _fake) = notifier();
+            notifier.tap(Arc::new(|| {}))(&pictured(event, AVATAR));
+            notifier.pass(&st, cx(false));
+            assert_eq!(notifier.pictures.take_wanted(), [picture]);
+        }
     }
 
     /// A picture that is slow (the fetch may run far longer than a notice

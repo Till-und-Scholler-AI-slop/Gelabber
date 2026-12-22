@@ -1,6 +1,8 @@
 //! Durable object cleanup. No pool connection is held during S3 requests.
 //! `storage_cleanup` holds attachment keys and uploaded profile image keys
 //! (`avatars/{user}/{file}`, `banners/{user}/{file}`, see `crate::avatars`),
+//! those of server profiles (`server-avatars/{server}/{user}/{file}`,
+//! `server-banners/…`, queued by the `server_member_picture_*` triggers),
 //! the archives of data exports (`exports/{user}/{id}.zip`, queued by the
 //! `account_export_cleanup` trigger) and feedback images
 //! (`feedback/{user}/{file}`, staged by `crate::feedback` and queued by the

@@ -128,7 +128,12 @@ export function usePersonEntries(
         }),
       unblock: () => unblock.mutate({ id: person.id, name: shown }),
       report: () =>
-        openReport({ kind: "account", id: person.id, name: person.name }),
+        openReport({
+          kind: "account",
+          id: person.id,
+          name: person.name,
+          server: server?.id,
+        }),
       liftTimeout: () => lift.mutate(person.id),
       timeout: () => moderate("timeout"),
       kick: () => moderate("kick"),

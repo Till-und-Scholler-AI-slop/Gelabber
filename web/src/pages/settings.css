@@ -534,14 +534,6 @@
   color: var(--lr-muted);
 }
 
-/* Under "Über mich": the count, and the emoji button at the end (GEL-87). */
-.settings-bio-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 /* Profilkarte: the form next to a preview that stays in view. */
 .profile-card-editor {
   display: flex;

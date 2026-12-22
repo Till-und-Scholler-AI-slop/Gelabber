@@ -278,6 +278,27 @@ describe("a person in a server (GEL-91)", () => {
       .toBeVisible();
   });
 
+  it("shows the author by their picture for the server there, by the account's elsewhere (GEL-94)", async () => {
+    const id = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+    const picture = `/api/server-avatars/${id}/${BEA}/${id}`;
+    const [member] = nicknames([BEA, "Beatrix"]);
+    const screen = await render(
+      <Pane>
+        <InServer
+          server={{ members: [{ ...member!, server_avatar_url: picture }] }}
+        >
+          {row}
+        </InServer>
+      </Pane>,
+    );
+    const shown = () =>
+      screen.container.querySelector(".gel-avatar img")?.getAttribute("src");
+    // Its first load fails here and leaves the initials: read it at once.
+    expect(shown()).toBe(picture);
+    await screen.rerender(<Pane>{row}</Pane>);
+    expect(shown()).toBeUndefined();
+  });
+
   it("finds someone by their nickname there and by their username, and mentions the account", async () => {
     const screen = await render(
       <Pane

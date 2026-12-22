@@ -12,6 +12,9 @@ export const record = (value: unknown): value is Fields =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 export const text = (value: unknown): value is string =>
   typeof value === "string";
+/** A text that is not empty. */
+export const filled = (value: unknown): value is string =>
+  text(value) && value.length > 0;
 export const textOrNull = (value: unknown) => value === null || text(value);
 export const count = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);

@@ -534,7 +534,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             own.then(|| me_user.and_then(|u| u.avatar_url.clone()))
                 .flatten()
         });
-        // As the viewer sees them in the server (GEL-313, GEL-91); the
+        // As the viewer sees them in the server (GEL-313, GEL-91, GEL-94); the
         // avatar's initials and the person menu keep the account's name.
         let shown = s.shown(Some(server), id, &name, avatar.as_deref());
         let (shown_name, avatar) = (shown.name.to_owned(), shown.avatar_url.map(str::to_owned));

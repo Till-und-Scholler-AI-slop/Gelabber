@@ -32,7 +32,8 @@
 //! ([`ExportOptions`], GEL-331). `README.txt` says which parts those are:
 //!
 //! - **account:** `account.json`, `profile/` images (recent avatars in
-//!   `profile/recent-avatars/`, GEL-332), their feedback with the
+//!   `profile/recent-avatars/`, GEL-332, and those of their server profiles
+//!   in `profile/servers/`, GEL-94), their feedback with the
 //!   diagnostics sent along and the replies to it in `feedback.json`, and
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191);
@@ -606,7 +607,8 @@ struct SessionRow {
 }
 
 /// One of `servers` in `account.json`: a membership, with the nickname
-/// the person chose there (GEL-91).
+/// (GEL-91), the about text and the pronouns (GEL-94) the person chose
+/// there. Its pictures are files of their own.
 #[derive(Serialize, FromRow)]
 struct ServerRow {
     id: Uuid,
@@ -614,6 +616,12 @@ struct ServerRow {
     owner: bool,
     joined_at: DateTime<Utc>,
     nickname: Option<String>,
+    bio: Option<String>,
+    pronouns: Option<String>,
+    #[serde(skip)]
+    avatar_url: Option<String>,
+    #[serde(skip)]
+    banner_url: Option<String>,
 }
 
 /// A friend, or the other side of a pending friend request (#563), and
@@ -900,7 +908,8 @@ impl Archive {
         )?;
         let servers: Vec<ServerRow> = self.wait(
             sqlx::query_as(
-                "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname \
+                "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname, \
+                        m.bio, m.pronouns, m.avatar_url, m.banner_url \
                  FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
             )
@@ -1051,6 +1060,16 @@ impl Archive {
             for (key, suffix) in recent.objects() {
                 let name = format!("profile/recent-avatars/{}{suffix}", recent.file);
                 self.profile_image(&key, &name)?;
+            }
+        }
+        for server in servers {
+            let images = [("avatar", server.avatar_url), ("banner", server.banner_url)];
+            for (name, url) in images {
+                let Some(url) = url else { continue };
+                self.profile_image(
+                    servers::member_profile::stored_at(&url),
+                    &format!("profile/servers/{}/{name}", server.id),
+                )?;
             }
         }
         Ok(())

@@ -1,7 +1,7 @@
 import type { FriendPerson } from "../friends/types.ts";
 import type { Locale } from "../i18n/locale.ts";
 import type { ServerTag } from "../people/serverTag.ts";
-import type { PaletteColor } from "../servers/types.ts";
+import type { PaletteColor, ServerProfile } from "../servers/types.ts";
 
 export type AvatarDecoration = "ring" | "glow" | "rainbow" | "stars";
 
@@ -97,6 +97,9 @@ export type PublicProfile = ProfileCard & {
   /** An instance operator who shows it (GEL-106). Absent from a v0.28
    * server (remove in v0.30). */
   operator?: boolean;
+  /** What they show in the server the card was read for (GEL-94); null
+   * without one, absent from a v0.28 server (remove in v0.30). */
+  server_profile?: ServerProfile | null;
 };
 
 /** What a profile lists of the viewer's own (GEL-102): the first entries by
