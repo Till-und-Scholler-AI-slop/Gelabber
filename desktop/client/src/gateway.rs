@@ -885,7 +885,7 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        .ws_url(&format!("/ws?knows={}", crate::http::KNOWS))
+        .ws_url("/ws")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1233,7 +1233,6 @@ mod tests {
                     username: "ada".into(),
                     avatar_url: None,
                     status_text: Some("da".into()),
-                    // A v0.28 server sends no emoji.
                     status_emoji: None,
                     accent_color: Some("#aabbcc".into()),
                     avatar_decoration: None,
@@ -1721,9 +1720,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        // The app knows groups, which a v0.28 server asks for (GEL-311;
-        // remove in v0.30).
-        assert!(uri.ends_with("/ws?knows=groups"), "{uri}");
+        assert!(uri.ends_with("/ws"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

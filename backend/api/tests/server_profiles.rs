@@ -125,7 +125,7 @@ async fn a_member_shows_their_own_values_in_one_server_only(pool: PgPool) {
         "bio": "**Tank**", "pronouns": "er/ihm",
     });
 
-    // The account's own values stay beside them, for a v0.28 client.
+    // The account's own values stay beside them.
     let there = card(&mut ada, &bob_id, &runde).await;
     assert_eq!(there["server_profile"], shown);
     assert_eq!(there["bio"], "Konto");

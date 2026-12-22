@@ -522,12 +522,6 @@ pub const USER_AGENT: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSIO
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub const USER_AGENT: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION"), " (linux)");
 
-/// What this app knows that a server of the previous minor version did
-/// not (GEL-311): `X-Gelabber-Knows` on every `/api` request and `knows`
-/// on the `/ws` URL. Without `groups` a v0.28 server leaves groups out of
-/// every answer; a newer one does not read it (remove in v0.30).
-pub const KNOWS: &str = "groups";
-
 /// `Accept-Language` for the interface's language right now.
 fn accept_language() -> &'static str {
     match gelabber_i18n::get() {
@@ -578,7 +572,6 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
-        headers.insert("X-Gelabber-Knows", header::HeaderValue::from_static(KNOWS));
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
             .cookie_provider(Arc::new(Cookies {
@@ -1865,22 +1858,6 @@ mod tests {
             }
         });
         (format!("http://{addr}"), seen)
-    }
-
-    /// A v0.28 server shows groups only to an app that says it knows them
-    /// (GEL-311): every `/api` request says so (remove in v0.30).
-    #[test]
-    fn every_api_request_says_the_app_knows_groups() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (url, seen) = serve(|_| {
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".to_vec()
-        });
-        let http = Http::new(&url).unwrap();
-        runtime
-            .block_on(http.get::<serde_json::Value>("/dms"))
-            .unwrap();
-        let head = seen.lock()[0].to_ascii_lowercase();
-        assert!(head.contains("\r\nx-gelabber-knows: groups\r\n"), "{head}");
     }
 
     /// The session answer names the server's version (GEL-283); a server

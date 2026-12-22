@@ -456,15 +456,6 @@ impl Client {
         });
     }
 
-    /// Whether the server keeps profiles per server (GEL-91, GEL-94); a
-    /// v0.28 server does not, and offers neither setting nor resetting one
-    /// (remove in v0.30).
-    pub fn keeps_server_profiles(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_none_or(|v| crate::version::at_least(&v, 0, 29))
-    }
-
     /// The account's own texts in `server` (GEL-91, GEL-94). Op key
     /// `server_profile:{server}`, whose failure the dialog shows; the
     /// pictures below share it.

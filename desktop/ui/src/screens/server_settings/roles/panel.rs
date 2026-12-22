@@ -354,10 +354,7 @@ fn settings_tab(
             Some(before),
         );
     }
-    // A server before v0.29 has neither (remove in v0.30).
-    if super::name_styles(app) {
-        gradient_and_icon(ui, app, r, (actor, server), role, locked);
-    }
+    gradient_and_icon(ui, app, r, (actor, server), role, locked);
     ui.add_space(16.0);
 
     // "In der Mitgliederliste getrennt anzeigen" (GEL-321): `.roles-hoist`,

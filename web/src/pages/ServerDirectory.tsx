@@ -121,9 +121,8 @@ function ListingForm({
     useFormErrors(formRef);
   const save = useSaveListingSettings(server.id);
   const status = useInlineStatus();
-  // Only a listed server has a tag (GEL-98). A v0.28 server has none to set
-  // (remove in v0.30).
-  const offersTag = form.listed && settings.tag !== undefined;
+  // Only a listed server has a tag (GEL-98).
+  const offersTag = form.listed;
   // Every way in takes a request (GEL-153): the listing's own choice waits,
   // and what a request is asked is edited with that setting.
   const approval = server.join_approval ?? false;

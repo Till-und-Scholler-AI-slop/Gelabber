@@ -1522,7 +1522,7 @@ fn my_status_follows_another_device_with_its_end() {
     client.write(|s| {
         if let Session::Authenticated(me) = &mut s.session {
             me.status_text = Some("Im Zug".into());
-            me.status_until = Some(Some(at(18)));
+            me.status_until = Some(at(18));
         }
     });
     let profile = |text: Option<&str>| {
@@ -1547,10 +1547,7 @@ fn my_status_follows_another_device_with_its_end() {
     for until in [Some(at(20)), None] {
         send(Some("Im Bus"), until);
         assert_eq!(shown().as_deref(), Some("Im Bus"), "{until:?}");
-        assert_eq!(
-            client.with_state(|s| s.me().unwrap().status_until),
-            Some(until)
-        );
+        assert_eq!(client.with_state(|s| s.me().unwrap().status_until), until);
     }
     send(None, None);
     assert_eq!(shown(), None);
@@ -1612,7 +1609,8 @@ fn rereads_after(changed: GatewayEvent) {
             "avatar_url": null, "created_at": "2026-10-01T00:00:00Z", "bio": bio,
             "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
-            "can_message": true, "can_friend": true,
+            "can_message": true, "can_friend": true, "operator": false, "mutual_servers": {"items": [], "more": 0},
+            "mutual_friends": {"items": [], "more": 0},
         })
         .to_string();
         let head = format!(

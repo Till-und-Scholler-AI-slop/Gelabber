@@ -297,18 +297,6 @@ describe("api client", () => {
     },
   );
 
-  // GEL-311: without the header a v0.28 server leaves groups out of every
-  // answer (remove in v0.30).
-  it("says on every request, reads and writes, that it knows groups", async () => {
-    const calls = install(() => jsonResponse(200, {}));
-    await api("/dms");
-    await api("/dms/groups", { method: "POST", body: { user_ids: [] } });
-    expect(calls.map((call) => header(call, "X-Gelabber-Knows"))).toEqual([
-      "groups",
-      "groups",
-    ]);
-  });
-
   it("keeps a refused group member's sentence as the server says it (GEL-311)", async () => {
     install(() =>
       jsonResponse(403, {

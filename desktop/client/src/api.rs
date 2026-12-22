@@ -553,13 +553,9 @@ impl Http {
             .await
     }
 
-    /// `GET /api/me/avatars` (GEL-332). A v0.28 server has no such route
-    /// and keeps none: its 404 is an empty list (remove in v0.30).
+    /// `GET /api/me/avatars` (GEL-332).
     pub async fn recent_avatars(&self) -> Result<Vec<RecentAvatar>> {
-        match self.get("/me/avatars").await {
-            Err(error) if error.status() == Some(404) => Ok(Vec::new()),
-            other => other,
-        }
+        self.get("/me/avatars").await
     }
 
     /// `PUT /api/me/avatar/{file}`: a recent upload becomes the picture
@@ -582,8 +578,7 @@ impl Http {
             .await
     }
 
-    /// `server`: with what `user` shows there (GEL-94). A v0.28 server
-    /// ignores it (remove in v0.30).
+    /// `server`: with what `user` shows there (GEL-94).
     pub async fn user_profile(&self, user: Uuid, server: Option<Uuid>) -> Result<PublicProfile> {
         let query = server.map_or_else(String::new, |server| format!("?server={server}"));
         self.get(&format!("/users/{user}{query}")).await

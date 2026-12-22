@@ -33,6 +33,8 @@ const member = (user_id: string, name: string) => ({
   name,
   username: user_id,
   avatar_url: null,
+  nickname: null,
+  server_avatar_url: null,
   joined_at: "2026-09-13T00:00:00Z",
   deactivated: false,
   role: "member",
@@ -123,7 +125,12 @@ describe("someone live in the channel list (GEL-234)", () => {
         row={{
           kind: "participant",
           key: `p-${userId}`,
-          member: { user_id: userId, name, avatar_url: null },
+          member: {
+            user_id: userId,
+            name,
+            avatar_url: null,
+            server_avatar_url: null,
+          },
           flags: inSofa,
           live: isLive,
         }}

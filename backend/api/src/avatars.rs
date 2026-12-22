@@ -49,8 +49,8 @@ pub const BANNER_MAX_HEIGHT: u32 = 320;
 
 /// An uploaded avatar, current or recent: the still `avatars/{user}/{file}`
 /// and, for an animated one, the animation `avatars/{user}/{file}/animated`.
-/// Its URL is `/api/avatars/{user}/{file}` either way, the shape v0.28
-/// clients accept, and serves the still. What marks an animated one is its
+/// Its URL is `/api/avatars/{user}/{file}` either way, the shape clients
+/// take for an upload, and serves the still. What marks an animated one is its
 /// file name: a version-8 UUID (RFC 9562, custom), where every other upload
 /// has a random version-4 one. Clients read the version digit to find the
 /// animation (`web/src/auth/avatarUrl.ts`, `desktop/ui/src/screens/settings/profile.rs`).
@@ -694,13 +694,12 @@ mod tests {
         );
     }
 
-    /// v0.28 clients (desktop `is_uploaded_avatar`, web `isUploadedAvatar`)
-    /// take an avatar for an upload only when its path is two UUIDs and
+    /// Clients (desktop `is_uploaded_avatar`, web `isUploadedAvatar`) take an avatar for an upload only when its path is two UUIDs and
     /// nothing else; otherwise their profile form calls it invalid and will
     /// not save (GEL-330 review). An animated avatar's URL must pass.
     #[test]
-    fn an_animated_avatar_url_is_one_v0_28_clients_accept() {
-        fn v0_28_uploaded(url: &str) -> bool {
+    fn an_animated_avatar_url_is_one_clients_accept() {
+        fn uploaded(url: &str) -> bool {
             url.strip_prefix("/api/avatars/").is_some_and(|rest| {
                 let mut parts = rest.split('/');
                 matches!(
@@ -712,7 +711,7 @@ mod tests {
         }
         for animated in [false, true] {
             let url = UploadedAvatar::new(Uuid::new_v4(), animated).url();
-            assert!(v0_28_uploaded(&url), "{url}");
+            assert!(uploaded(&url), "{url}");
         }
     }
 

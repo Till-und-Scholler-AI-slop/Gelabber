@@ -159,6 +159,13 @@ mod tests {
                 color2: Some(RoleColor::Violet)
             }
         );
+        assert_eq!(
+            style(own.clone(), &[REGULARS]).paint,
+            NamePaint::Role {
+                color: RoleColor::Green,
+                color2: None
+            }
+        );
         // A role without a colour gives none: the own colour shows.
         assert_eq!(
             style(own.clone(), &[PLAIN]).paint,
@@ -216,29 +223,5 @@ mod tests {
         assert_eq!(text(&s).as_deref(), Some("FILM"));
         assert_eq!(text(&s.offline()).as_deref(), Some("FILM"));
         assert_eq!(style(json!({"tag": null}), &[MODS]).tag, None);
-    }
-
-    /// A v0.28 server sends neither the person's style nor `color2` and
-    /// `icon`: the role's one colour, no icon, the place's own font.
-    #[test]
-    fn a_v028_server() {
-        let mut s = server(json!({}), &[MODS]);
-        for role in &mut s.roles {
-            role.color2 = None;
-            role.icon = None;
-        }
-        let v028 = NameStyle::member(&s.members[0], &s);
-        assert_eq!(
-            v028,
-            NameStyle {
-                font: None,
-                paint: NamePaint::Role {
-                    color: RoleColor::Blue,
-                    color2: None
-                },
-                icon: None,
-                tag: None,
-            }
-        );
     }
 }

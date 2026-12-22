@@ -2213,7 +2213,8 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
             "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
             "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
-            "can_message": true, "can_friend": true,
+            "can_message": true, "can_friend": true, "operator": false, "mutual_servers": {"items": [], "more": 0},
+            "mutual_friends": {"items": [], "more": 0},
         }))
         .unwrap()
     };

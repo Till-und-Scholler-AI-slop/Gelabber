@@ -39,7 +39,8 @@ fn profile(id: &str, name: &str) -> Value {
         "avatar_url": null, "created_at": "2025-03-04T12:00:00Z", "bio": null,
         "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
         "banner_url": null, "avatar_decoration": null,
-        "can_message": true, "can_friend": true
+        "can_message": true, "can_friend": true, "operator": false, "mutual_servers": {"items": [], "more": 0},
+        "mutual_friends": {"items": [], "more": 0}
     })
 }
 

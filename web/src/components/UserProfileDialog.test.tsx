@@ -44,6 +44,11 @@ const card = (id: string, extra: Partial<PublicProfile>): PublicProfile => ({
   deactivated: false,
   can_message: true,
   can_friend: true,
+  friends_since: null,
+  mutual_servers: { items: [], more: 0 },
+  mutual_friends: { items: [], more: 0 },
+  operator: false,
+  server_profile: null,
   ...extra,
 });
 
@@ -257,16 +262,9 @@ describe("DM peer profile dialog", () => {
     );
 
     it("leaves out what there is nothing to say about", () => {
-      const nothing = card(PEER, {
-        friends_since: null,
-        mutual_servers: { items: [], more: 0 },
-        mutual_friends: { items: [], more: 0 },
-      });
-      // A v0.28 server sends none of the three (remove in v0.30).
-      for (const html of [render(nothing), render(card(PEER, {}))]) {
-        expect(facts(html)).toEqual({ "Konto erstellt": "01.10.2026" });
-        expect(html).not.toContain("Gemeinsame");
-      }
+      const html = render(card(PEER, {}));
+      expect(facts(html)).toEqual({ "Konto erstellt": "01.10.2026" });
+      expect(html).not.toContain("Gemeinsame");
     });
   });
 });

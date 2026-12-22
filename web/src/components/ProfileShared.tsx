@@ -77,7 +77,7 @@ function SharedSection<T extends { id: string }>({
   children,
 }: {
   title: string;
-  /** Absent from a v0.28 server (remove in v0.30). */
+  /** Absent until the profile is read. */
   list: SharedList<T> | undefined;
   children: (item: T) => ReactNode;
 }) {

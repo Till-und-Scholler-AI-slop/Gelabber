@@ -20,6 +20,8 @@ const role = (id: string, position: number, hoist: boolean): ServerRole => ({
   server_id: "s",
   name: id,
   color: "blue",
+  color2: null,
+  icon: null,
   permissions: [],
   position,
   hoist,

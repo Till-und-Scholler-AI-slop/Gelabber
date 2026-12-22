@@ -83,6 +83,8 @@ const server: ServerDetail = {
       name: "Ada",
       username: "ada",
       avatar_url: "/avatars/ada.png",
+      nickname: null,
+      server_avatar_url: null,
       joined_at: "2026-10-01T00:00:00Z",
       deactivated: false,
       role: "member",

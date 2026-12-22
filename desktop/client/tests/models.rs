@@ -1187,8 +1187,7 @@ fn roles_and_limited_channels() {
 }
 
 /// GEL-82: roles carry a second colour and an icon, people a name font and
-/// colour; a v0.28 server sends none of them, and a value this client does
-/// not know reads as none. Requests send them only when set, `""` clears.
+/// colour; a value this client does not know reads as none. Requests send them only when set, `""` clears.
 #[test]
 fn name_styles_and_role_gradients() {
     use serde_json::json;
@@ -1198,15 +1197,15 @@ fn name_styles_and_role_gradients() {
         "color": "blue", "permissions": [], "position": 0, "hoist": false,
         "mentionable": false, "created_at": "2026-01-01T00:00:00Z"
     });
-    let v028: ServerRole = serde_json::from_value(role.clone()).unwrap();
-    assert_eq!((v028.color2, v028.icon.as_deref()), (None, None));
-    assert_eq!(serde_json::to_value(&v028).unwrap(), role, "nothing added");
+    let plain: ServerRole = serde_json::from_value(role.clone()).unwrap();
+    assert_eq!((plain.color2, plain.icon.as_deref()), (None, None));
+    assert_eq!(serde_json::to_value(&plain).unwrap(), role, "nothing added");
     role["color2"] = json!("violet");
     role["icon"] = json!("🛡️");
-    let v029: ServerRole = serde_json::from_value(role.clone()).unwrap();
-    assert_eq!(v029.color2, Some(RoleColor::Violet));
-    assert_eq!(v029.icon.as_deref(), Some("🛡️"));
-    assert_eq!(serde_json::to_value(&v029).unwrap(), role);
+    let styled: ServerRole = serde_json::from_value(role.clone()).unwrap();
+    assert_eq!(styled.color2, Some(RoleColor::Violet));
+    assert_eq!(styled.icon.as_deref(), Some("🛡️"));
+    assert_eq!(serde_json::to_value(&styled).unwrap(), role);
     for unknown in [json!("mauve"), json!("none"), json!(null)] {
         role["color2"] = unknown;
         let read: ServerRole = serde_json::from_value(role.clone()).unwrap();
@@ -1214,7 +1213,6 @@ fn name_styles_and_role_gradients() {
     }
 
     let mut member = fixture("server_detail")["members"][0].clone();
-    assert!(member.get("name_font").is_none(), "recorded from v0.28");
     let plain: Member = serde_json::from_value(member.clone()).unwrap();
     assert_eq!(plain.style, PersonStyle::default());
     member["name_font"] = json!("italic");
@@ -2075,10 +2073,7 @@ fn directory_listings_settings_requests_and_reports() {
     // Without a `delisting` there is none to name.
     assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
-    // A v0.28 server says nothing of a server tag (GEL-98), a newer one
-    // that there is none.
-    assert_eq!(read.tag, None);
-    // Nor a v0.29 server of what a request has to say (GEL-150).
+    // A v0.29 server says nothing of what a request has to say (GEL-150).
     assert_eq!(read.message_required, None);
     let mut asking = saved.clone();
     asking["request_prompt"] = Value::Null;
@@ -2104,11 +2099,11 @@ fn directory_listings_settings_requests_and_reports() {
     tagged["tag"] = Value::Null;
     tagged["tag_emoji"] = Value::Null;
     let read: ListingSettings = serde_json::from_value(tagged.clone()).unwrap();
-    assert_eq!((read.tag, read.tag_emoji), (Some(None), None));
+    assert_eq!((read.tag, read.tag_emoji), (None, None));
     tagged["tag"] = json!("FILM");
     tagged["tag_emoji"] = json!("🎬");
     let read: ListingSettings = serde_json::from_value(tagged).unwrap();
-    assert_eq!(read.tag, Some(Some("FILM".into())));
+    assert_eq!(read.tag.as_deref(), Some("FILM"));
     assert_eq!(read.tag_emoji.as_deref(), Some("🎬"));
     // The owner reads why and until when (GEL-176); a member reads `null`.
     let mut owned = saved.clone();
