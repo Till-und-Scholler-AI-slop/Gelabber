@@ -1036,9 +1036,11 @@ fn disclosure(
     let frame_idx = painter.add(egui::Shape::Noop);
     painter.rect_filled(summary, corner(theme.radius.md), hover);
     // The chevron: a 6px box with two borders, rotated.
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("open"), *open, crate::theme::motion::STANDARD);
+    let t = ui.ctx().animate_bool_with_time(
+        id.with("open"),
+        *open,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::STANDARD),
+    );
     let center = pos2(summary.left() + 14.0 + 4.0, summary.center().y);
     let ang = (-45.0_f32 + 90.0 * t).to_radians();
     let rot = |x: f32, y: f32| {

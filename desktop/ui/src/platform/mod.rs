@@ -14,6 +14,7 @@ pub mod idle;
 pub mod inhibit;
 pub mod instance;
 pub mod log;
+pub mod motion;
 pub mod notify;
 mod open;
 pub mod paths;
@@ -476,11 +477,12 @@ impl Platform {
             self.badge = tray::unity::Badge::start(None).map(|b| (b, u32::MAX));
             // winit reports no light or dark on Linux; "System" and the
             // setup screen follow the portal's preference, "System" its
-            // accent colour too.
+            // accent colour too, and "Follow system" its motion.
             let scheme = ctx.clone();
             scheme::watch(None, move |change| match change {
                 scheme::Change::Dark(dark) => crate::theme::set_os_dark(&scheme, dark),
                 scheme::Change::Accent(accent) => crate::theme::set_os_accent(&scheme, accent),
+                scheme::Change::ReducedMotion(on) => motion::set_system(&scheme, Some(on)),
             });
             // ... and the desktop theme's colours (Omarchy, KDE).
             if let Some(places) = system_colors::Places::from_env() {
@@ -495,6 +497,9 @@ impl Platform {
         }
         self.tray = tray::Tray::start(self.tray_events.clone(), waker(&self.wake));
         self.updates.start(Instant::now());
+        // Tests keep their animations, whatever the test machine is set to.
+        #[cfg(all(windows, not(test)))]
+        motion::watch(ctx.clone());
         // Tests stay on window input: the process-wide source would leak
         // the test machine's input into every client.
         #[cfg(not(test))]

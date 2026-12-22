@@ -125,8 +125,7 @@ impl Presence {
 /// Whether an avatar in `rect` plays its animation (GEL-330): in the open
 /// profile card (`open`) and under the pointer, never under reduced motion.
 pub fn plays(ui: &Ui, rect: Rect, open: bool) -> bool {
-    (open || ui.rect_contains_pointer(rect))
-        && !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion
+    (open || ui.rect_contains_pointer(rect)) && !crate::theme::motion::reduced(ui.ctx())
 }
 
 /// What an avatar of `url` in `rect` draws now (GEL-330): its still
@@ -447,7 +446,9 @@ mod tests {
         let _config = TempConfig::new("avatar-reduced-motion");
         let api = api();
         let mut h = launcher(&api, "/");
-        crate::screens::settings::prefs::update(&h.ctx, |p| p.reduced_motion = true);
+        crate::screens::settings::prefs::update(&h.ctx, |p| {
+            p.motion = crate::screens::settings::prefs::Motion::Reduce;
+        });
         wait_for(&mut h, "the still", |_| api.saw(&get(STILL)));
         let at = panel_avatar(&h);
         h.event(egui::Event::PointerMoved(at));

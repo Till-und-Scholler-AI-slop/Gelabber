@@ -254,9 +254,7 @@ pub fn paint_picture(
 /// Whether a GIF under `resp` plays: with reduced motion only under the
 /// pointer or the focus.
 fn plays(ui: &Ui, resp: &egui::Response) -> bool {
-    !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion
-        || resp.hovered()
-        || resp.has_focus()
+    !crate::theme::motion::reduced(ui.ctx()) || resp.hovered() || resp.has_focus()
 }
 
 /// What a click in a grid asks for.

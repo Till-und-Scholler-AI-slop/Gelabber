@@ -25,7 +25,7 @@ pub const MARK_ON_PICTURE: Color32 = Color32::from_rgb(0xf3, 0x9b, 0x98);
 
 /// `lr-speaking-glow`: opacity .45 → 1 → .45 over 1.2s, ease-in-out.
 pub fn glow_opacity(ui: &Ui) -> f32 {
-    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let reduced = crate::theme::motion::reduced(ui.ctx());
     if reduced {
         return 0.45;
     }

@@ -623,13 +623,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             let (area, _) =
                 ui.allocate_exact_size(Vec2::new(rect.width(), content_h), egui::Sense::hover());
             if !loaded {
-                let t = ui.input(|i| i.time) as f32;
-                // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
-                let phase = (t / 1.4) % 2.0;
-                let k = if phase < 1.0 { phase } else { 2.0 - phase };
-                let alpha = if failed {
+                let still = failed || motion::reduced(ui.ctx());
+                let alpha = if still {
                     1.0
                 } else {
+                    ui.ctx().request_repaint();
+                    let t = ui.input(|i| i.time) as f32;
+                    // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
+                    let phase = (t / 1.4) % 2.0;
+                    let k = if phase < 1.0 { phase } else { 2.0 - phase };
                     1.0 - 0.55 * (0.5 - 0.5 * (k * std::f32::consts::PI).cos())
                 };
                 for i in 0..3 {
@@ -639,9 +641,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         TILE / 2.0,
                         c.surface.gamma_multiply(alpha),
                     );
-                }
-                if !failed {
-                    ui.ctx().request_repaint();
                 }
                 return;
             }
@@ -663,12 +662,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 if reveal == Some(i) {
                     // With reduced motion the list is there at once (the
                     // web's `behavior: "auto"`); egui glides by default.
-                    let glide = if crate::screens::settings::prefs::get(ui.ctx()).reduced_motion {
-                        egui::style::ScrollAnimation::none()
-                    } else {
-                        ui.style().scroll_animation
-                    };
-                    ui.scroll_to_rect_animation(tile, Some(egui::Align::Center), glide);
+                    ui.scroll_to_rect(tile, Some(egui::Align::Center));
                     // The pill goes once this tile is in view, and the
                     // focus it had would go with it: it comes here.
                     ui.memory_mut(|m| m.request_focus(item));
@@ -810,7 +804,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 );
                 ui.data_mut(|d| d.insert_temp(seen_id, seen));
                 if let Some(marker) = server.marker {
-                    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+                    let reduced = motion::reduced(ui.ctx());
                     let grown = marker_grown(seen, now, reduced);
                     if grown < 1.0 {
                         ui.ctx().request_repaint();
@@ -1265,9 +1259,11 @@ fn action_tile(
     active: bool,
 ) -> f32 {
     let c = &theme.c;
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id, active || hovered, motion::FAST);
+    let t = ui.ctx().animate_bool_with_time(
+        id,
+        active || hovered,
+        motion::time(ui.ctx(), motion::FAST),
+    );
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let (fill, fg) = if active {
@@ -1287,7 +1283,9 @@ fn action_tile(
 /// active one; an accent ring would read as the keyboard focus ring.
 fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server, square: bool) {
     let id = Id::unique(("rail-radius", server.id));
-    let t = ui.ctx().animate_bool_with_time(id, square, motion::FAST);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id, square, motion::time(ui.ctx(), motion::FAST));
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let style = TextStyle::new(15.0, 600.0, 1.0).tracking(0.01);
@@ -1423,7 +1421,6 @@ fn requests_badge(ui: &Ui, theme: &Theme, tile: Rect, count: u64) {
 /// One edge band's buttons in `area`, a Live's first: the row of the one
 /// clicked.
 fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Option<usize> {
-    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
     let mut y = area.top() + 4.0;
     let mut clicked = None;
     let slots = [
@@ -1438,7 +1435,7 @@ fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Opt
         let shown = ui.ctx().animate_bool_with_time(
             Id::unique(("rail-jump-shown", up, kind == Jump::Live)),
             index.is_some(),
-            if reduced { 0.0 } else { motion::STANDARD },
+            motion::time(ui.ctx(), motion::STANDARD),
         );
         let Some(index) = index else { continue };
         let face = Rect::from_min_size(pos2(area.left(), y), Vec2::new(area.width(), 18.0));
@@ -1562,7 +1559,9 @@ fn pill(
     } else {
         (0.0, c.muted)
     };
-    let shown = ui.ctx().animate_value_with_time(id, height, motion::FAST);
+    let shown = ui
+        .ctx()
+        .animate_value_with_time(id, height, motion::time(ui.ctx(), motion::FAST));
     if shown < 0.5 {
         return;
     }
@@ -2699,7 +2698,9 @@ mod tests {
         assert!(glide.len() > 2, "a glide passes places between: {glide:?}");
         let (top, end) = (glide[0], glide[glide.len() - 1]);
 
-        crate::screens::settings::prefs::update(&h.ctx, |p| p.reduced_motion = true);
+        crate::screens::settings::prefs::update(&h.ctx, |p| {
+            p.motion = crate::screens::settings::prefs::Motion::Reduce;
+        });
         let jump = places_after_click(&mut h, ABOVE, BELOW);
         assert_eq!(jump, [end, top], "there in one step");
     }

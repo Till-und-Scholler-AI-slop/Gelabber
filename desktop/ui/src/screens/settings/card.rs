@@ -342,7 +342,7 @@ impl LaidCard<'_> {
         // motion, and takes no clicks.
         let decor = accent.unwrap_or(c.accent);
         let effect = person.style.profile_effect.as_deref();
-        let still = preview || super::prefs::get(ui.ctx()).reduced_motion;
+        let still = preview || crate::theme::motion::reduced(ui.ctx());
         let opened = effect.filter(|_| !still).map(|effect| {
             let id = ui.scope_id().with(("card-effect", person.id, effect));
             card_style::open_for(ui, id)
@@ -2583,7 +2583,11 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::ensure(ui.ctx());
                 crate::screens::settings::prefs::update(ui.ctx(), |p| {
-                    p.reduced_motion = reduced_motion;
+                    p.motion = if reduced_motion {
+                        super::super::prefs::Motion::Reduce
+                    } else {
+                        super::super::prefs::Motion::Full
+                    };
                 });
                 let laid = super::lay_card(ui, 320.0, &person, None, &Default::default());
                 laid.paint(ui, crate::images::tests::none(), egui::pos2(10.0, 10.0));

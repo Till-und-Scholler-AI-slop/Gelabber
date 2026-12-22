@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use egui::style::ScrollAnimation;
 use egui::{Context, Id};
 use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{SoundGroup, SoundGroups};
@@ -151,6 +152,75 @@ impl Spoilers {
     }
 }
 
+/// "Bewegung reduzieren" (GEL-252): whether animations play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// As the system asks; they play where it does not tell.
+    #[default]
+    System,
+    /// None do.
+    Reduce,
+    /// All do, also where the system asks for less.
+    Full,
+}
+
+impl Motion {
+    pub const ALL: [Self; 3] = [Self::System, Self::Reduce, Self::Full];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => gelabber_i18n::settings::appearance_motion_system(),
+            Self::Reduce => gelabber_i18n::settings::appearance_motion_reduce(),
+            Self::Full => gelabber_i18n::settings::appearance_motion_full(),
+        }
+    }
+
+    /// What the choice does here.
+    pub fn hint(self, ctx: &Context) -> &'static str {
+        match self {
+            Self::System if crate::platform::motion::system(ctx).is_none() => {
+                gelabber_i18n::settings::appearance_motion_system_unknown_hint()
+            }
+            Self::System => gelabber_i18n::settings::appearance_motion_system_hint(),
+            Self::Reduce => gelabber_i18n::settings::appearance_motion_reduce_hint(),
+            Self::Full => gelabber_i18n::settings::appearance_motion_full_hint(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Reduce => "reduce",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.key() == key)
+            .unwrap_or_default()
+    }
+
+    /// The stored choice. Up to v0.30 it was the switch `reducedMotion`.
+    fn stored(v: &Value) -> Self {
+        match v.get("motion").and_then(Value::as_str) {
+            Some(key) => Self::parse(key),
+            None if v.get("reducedMotion") == Some(&Value::Bool(true)) => Self::Reduce,
+            None => Self::System,
+        }
+    }
+
+    /// Whether animations stand still under this choice.
+    pub fn reduced(self, ctx: &Context) -> bool {
+        match self {
+            Self::System => crate::platform::motion::system(ctx) == Some(true),
+            Self::Reduce => true,
+            Self::Full => false,
+        }
+    }
+}
+
 /// The camera's backgrounds, as the media core names them: none, the blur and
 /// the built-in pictures (web voice/settings.ts).
 pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest", "sand"];
@@ -163,7 +233,7 @@ pub struct Prefs {
     /// A full voice channel's people show with their names in the channel
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
-    pub reduced_motion: bool,
+    pub motion: Motion,
     /// "Nachrichtenvorschau in der DM-Liste" (GEL-279): a DM row shows the
     /// start of its last message under the name, else the status text.
     pub dm_preview: bool,
@@ -302,7 +372,7 @@ impl Default for Prefs {
             ui_scale: UiScale::Compact,
             compact_rooms: false,
             participant_names: false,
-            reduced_motion: false,
+            motion: Motion::System,
             dm_preview: true,
             emoticons: false,
             spoilers: Spoilers::Click,
@@ -457,7 +527,7 @@ impl Prefs {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             compact_rooms: b("compactRooms", d.compact_rooms),
             participant_names: b("participantNames", d.participant_names),
-            reduced_motion: b("reducedMotion", d.reduced_motion),
+            motion: Motion::stored(v),
             dm_preview: b("dmPreview", d.dm_preview),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
@@ -603,7 +673,9 @@ impl Prefs {
         put("uiScale", json!(self.ui_scale.key()));
         put("compactRooms", json!(self.compact_rooms));
         put("participantNames", json!(self.participant_names));
-        put("reducedMotion", json!(self.reduced_motion));
+        put("motion", json!(self.motion.key()));
+        // For an app up to v0.30 on this device (remove in v0.33).
+        put("reducedMotion", json!(self.motion == Motion::Reduce));
         put("dmPreview", json!(self.dm_preview));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
@@ -744,6 +816,12 @@ pub fn get(ctx: &Context) -> Prefs {
     shared(ctx).lock().clone()
 }
 
+/// [`Prefs::motion`] alone, without a copy of them all: every animation asks
+/// in every frame.
+pub fn motion(ctx: &Context) -> Motion {
+    shared(ctx).lock().motion
+}
+
 /// Changes and stores them (`patch`), and applies what affects the whole
 /// window (text size, motion).
 pub fn update(ctx: &Context, change: impl FnOnce(&mut Prefs)) {
@@ -801,8 +879,9 @@ pub fn drawn_scale(ctx: &Context, prefs: &Prefs) -> UiScale {
 }
 
 /// Text size as egui zoom (the web's `zoom: var(--lr-ui-scale)`), limited
-/// by the window's width, and reduced motion as instant animations. Strg+Plus
-/// and its like are the app's ([`super::text_size`]), not egui's own zoom.
+/// by the window's width, and reduced motion as instant animations and jumps
+/// instead of scrolling, for what egui animates itself. Strg+Plus and its
+/// like are the app's ([`super::text_size`]), not egui's own zoom.
 pub fn apply(ctx: &Context, prefs: &Prefs) {
     if ctx.options(|o| o.zoom_with_keyboard) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -811,13 +890,16 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
     if (ctx.zoom_factor() - factor).abs() > 0.001 {
         ctx.set_zoom_factor(factor);
     }
-    let time = if prefs.reduced_motion {
-        0.0
+    let (time, scroll) = if prefs.motion.reduced(ctx) {
+        (0.0, ScrollAnimation::none())
     } else {
-        crate::theme::motion::STANDARD
+        (crate::theme::motion::STANDARD, ScrollAnimation::default())
     };
     if ctx.global_style().animation_time != time {
-        ctx.all_styles_mut(|s| s.animation_time = time);
+        ctx.all_styles_mut(|s| {
+            s.animation_time = time;
+            s.scroll_animation = scroll;
+        });
     }
 }
 
@@ -1196,6 +1278,59 @@ mod tests {
             ["a.example", "b.example"]
         );
         assert!(read(json!("example.org")).is_empty());
+    }
+
+    /// GEL-252: the switch of v0.30 and before is taken over, and what is
+    /// stored still tells such an app the same.
+    #[test]
+    fn the_motion_choice_takes_over_the_older_switch() {
+        for (stored, motion, switch) in [
+            (json!({}), Motion::System, false),
+            (json!({"reducedMotion": false}), Motion::System, false),
+            (json!({"reducedMotion": true}), Motion::Reduce, true),
+            (json!({"motion": "reduce"}), Motion::Reduce, true),
+            (json!({"motion": "slow"}), Motion::System, false),
+            (
+                json!({"motion": "full", "reducedMotion": true}),
+                Motion::Full,
+                false,
+            ),
+        ] {
+            let p = Prefs::from_json(&stored);
+            assert_eq!(p.motion, motion, "{stored}");
+            let written = p.to_json();
+            assert_eq!(written["reducedMotion"], json!(switch), "{stored}");
+            assert_eq!(Prefs::from_json(&written).motion, motion, "{stored}");
+        }
+    }
+
+    /// GEL-252: "Follow system" goes with the system, and plays where it
+    /// does not tell; the other two never ask it. egui's own animations and
+    /// scrolling follow while the app runs.
+    #[test]
+    fn only_follow_system_asks_the_system() {
+        use crate::platform::motion::set_system;
+        use crate::theme::motion;
+        let _config = crate::platform::paths::testing::TempConfig::new("motion");
+        let ctx = Context::default();
+        for (choice, [unknown, plays, reduces]) in [
+            (Motion::System, [false, false, true]),
+            (Motion::Reduce, [true, true, true]),
+            (Motion::Full, [false, false, false]),
+        ] {
+            update(&ctx, |p| p.motion = choice);
+            for (system, still) in [(None, unknown), (Some(false), plays), (Some(true), reduces)] {
+                set_system(&ctx, system);
+                apply(&ctx, &get(&ctx));
+                assert_eq!(motion::reduced(&ctx), still, "{choice:?} with {system:?}");
+                assert_eq!(motion::time(&ctx, 0.2) == 0.0, still);
+                assert_eq!(ctx.global_style().animation_time == 0.0, still);
+                assert_eq!(
+                    ctx.global_style().scroll_animation == ScrollAnimation::none(),
+                    still
+                );
+            }
+        }
     }
 
     /// GEL-204: what an older version stored says nothing about the two

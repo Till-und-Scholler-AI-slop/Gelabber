@@ -478,7 +478,7 @@ pub(super) fn draw(
     let all = lives(room);
     let mut float = load(&ctx);
     let settings = prefs::get(&ctx);
-    let reduced = settings.reduced_motion;
+    let reduced = settings.motion.reduced(&ctx);
     // "Ausblenden" played its way out: the picture goes for that Live.
     if let Some((owner, at)) = float.leaving
         && (reduced || now - at >= f64::from(motion::EXIT))

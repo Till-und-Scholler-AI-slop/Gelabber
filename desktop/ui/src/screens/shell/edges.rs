@@ -373,9 +373,11 @@ pub fn paint(ui: &Ui) {
         // focused from the keyboard (in the focus colour then).
         let rest = ui.input(|i| i.pointer.time_since_last_movement()) >= REST;
         let on = e.dragged || e.focused || (e.near && rest);
-        let t = ui
-            .ctx()
-            .animate_bool_with_time(id.with("lit"), on, crate::theme::motion::FAST);
+        let t = ui.ctx().animate_bool_with_time(
+            id.with("lit"),
+            on,
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+        );
         if e.near && !rest {
             ui.ctx().request_repaint_after_secs(REST);
         }

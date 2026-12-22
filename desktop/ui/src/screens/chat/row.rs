@@ -1657,7 +1657,12 @@ fn author_links(
     })
 }
 
+/// A message on its way: a turning ring, a clock under reduced motion.
 fn paint_spinner(ui: &Ui, min: Pos2, color: Color32) {
+    if crate::theme::motion::reduced(ui.ctx()) {
+        icons::paint(ui.painter(), Icon::Clock, min, 10.0, color);
+        return;
+    }
     let t = ui.input(|i| i.time) as f32;
     let center = min + Vec2::splat(5.0);
     let start = (t / 0.8).fract() * std::f32::consts::TAU;
@@ -3145,6 +3150,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// GEL-252: a message on its way turns a ring; under reduced motion a
+    /// clock stands there, and nothing asks for the next frame.
+    #[test]
+    fn a_sending_row_stands_still_under_reduced_motion() {
+        use crate::screens::settings::prefs::{self, Motion};
+        let _config = crate::platform::paths::testing::TempConfig::new("sending-still");
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let pass = |motion, time| {
+            prefs::update(&ctx, |p| p.motion = motion);
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                paint_spinner(ui, pos2(10.0, 10.0), Color32::WHITE);
+            });
+            out.textures_delta.clear();
+            let repaint = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            let drawn: Vec<_> = out.shapes.into_iter().map(|s| s.shape).collect();
+            (drawn, repaint.is_zero())
+        };
+        // The changed setting itself asks for a pass or two.
+        for time in [0.0, 0.1, 0.2] {
+            pass(Motion::Reduce, time);
+        }
+        let (first, repaints) = pass(Motion::Reduce, 1.0);
+        assert!(!first.is_empty() && !repaints);
+        assert_eq!(pass(Motion::Reduce, 1.3), (first, false));
+        let (turned, repaints) = pass(Motion::Full, 1.6);
+        assert!(repaints);
+        assert_ne!(pass(Motion::Full, 1.9).0, turned);
     }
 
     /// GEL-306: a send that waits for the connection says so and offers

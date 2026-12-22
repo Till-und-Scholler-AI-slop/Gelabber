@@ -8,7 +8,7 @@ use gelabber_i18n::{Locale, Text, common, language, settings as texts};
 
 use super::Section;
 use super::controls::{self, Scope, Status};
-use super::prefs::{self, UiScale};
+use super::prefs::{self, Motion, UiScale};
 use super::themes::{self, preset};
 use crate::app::AppCtx;
 use crate::text::{self, Block};
@@ -389,67 +389,32 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let mut p = prefs::get(ui.ctx());
     let before = p.clone();
     controls::section_legend(ui, Section::View, texts::appearance_view(), Scope::Device);
-    // Stacked row: label, hint, the select and, in a narrow window, which
-    // size it draws meanwhile.
-    let row_top = ui.cursor().min;
-    ui.add_space(12.0);
-    controls::paint(
-        ui,
-        ui.cursor().min,
-        texts::appearance_text_size(),
-        text::UI,
-        c.text,
-    );
-    ui.add_space(text::UI.line_px() + 4.0);
-    controls::paint(
-        ui,
-        ui.cursor().min,
-        texts::appearance_text_size_hint(),
-        controls::HINT,
-        c.muted,
-    );
-    ui.add_space(18.0 + 10.0);
-    let options: Vec<(String, String)> = UiScale::ALL
-        .iter()
-        .map(|s| (s.key().to_owned(), s.label().to_owned()))
-        .collect();
-    // As wide as the longest step, as the web's select in a stacked row.
-    let widest = UiScale::ALL
-        .iter()
-        .map(|s| Block::single(ui, s.label(), text::BODY, c.text).width())
-        .fold(0.0, f32::max);
-    let mut key = p.ui_scale.key().to_owned();
+    // In a narrow window the row also says which size it draws meanwhile.
     let name = texts::appearance_text_size();
-    if controls::column(ui, widest + 12.0 + 34.0, |ui| {
-        controls::select_named(ui, "ui-scale", Some(name), &options, &mut key)
-    }) {
-        p.ui_scale = UiScale::parse(&key);
-    }
-    let drawn = prefs::drawn_scale(ui.ctx(), &p);
-    if drawn != p.ui_scale {
-        ui.add_space(10.0);
-        let said = super::text_size::said(p.ui_scale, drawn);
-        let w = ui.available_width();
-        let id = "gelabber-text-size-narrow";
-        controls::read_paragraph(
-            ui,
-            id,
-            egui::Role::Status,
-            &said,
-            controls::HINT,
-            c.muted,
-            w,
-        );
-    }
-    ui.add_space(12.0);
-    let bottom = ui.cursor().min.y;
-    crate::widgets::rule_h(
-        ui.painter(),
-        c.border,
-        row_top.x..=row_top.x + ui.available_width(),
-        bottom,
-    );
-    ui.add_space(1.0);
+    let hint = texts::appearance_text_size_hint();
+    stacked_row(ui, "text-size-hint", name, hint, |ui| {
+        let options = UiScale::ALL.map(|s| (s.key().to_owned(), s.label().to_owned()));
+        let mut key = p.ui_scale.key().to_owned();
+        if stacked_select(ui, "ui-scale", name, &options, &mut key) {
+            p.ui_scale = UiScale::parse(&key);
+        }
+        let drawn = prefs::drawn_scale(ui.ctx(), &p);
+        if drawn != p.ui_scale {
+            ui.add_space(10.0);
+            let said = super::text_size::said(p.ui_scale, drawn);
+            let w = ui.available_width();
+            let id = "gelabber-text-size-narrow";
+            controls::read_paragraph(
+                ui,
+                id,
+                egui::Role::Status,
+                &said,
+                controls::HINT,
+                c.muted,
+                w,
+            );
+        }
+    });
     controls::switch_row(
         ui,
         "compact-rooms",
@@ -466,14 +431,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.participant_names,
         false,
     );
-    controls::switch_row(
-        ui,
-        "reduced-motion",
-        texts::appearance_reduced_motion(),
-        Some(texts::appearance_reduced_motion_hint()),
-        &mut p.reduced_motion,
-        false,
-    );
+    let name = texts::appearance_reduced_motion();
+    let hint = p.motion.hint(ui.ctx());
+    stacked_row(ui, "reduced-motion-hint", name, hint, |ui| {
+        let options = Motion::ALL.map(|m| (m.key().to_owned(), m.label().to_owned()));
+        let mut key = p.motion.key().to_owned();
+        if stacked_select(ui, "reduced-motion", name, &options, &mut key) {
+            p.motion = Motion::parse(&key);
+        }
+    });
     controls::switch_row(
         ui,
         "dm-preview",
@@ -485,6 +451,57 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if p != before {
         prefs::update(ui.ctx(), |x| *x = p);
     }
+}
+
+/// `.settings-row--stacked`: the name, its hint, the control below and the
+/// hairline.
+fn stacked_row(
+    ui: &mut Ui,
+    hint_id: &'static str,
+    name: &str,
+    hint: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    let left = ui.cursor().left();
+    ui.add_space(12.0);
+    controls::paint(ui, ui.cursor().min, name, text::UI, c.text);
+    ui.add_space(text::UI.line_px() + 4.0);
+    controls::read_paragraph(
+        ui,
+        hint_id,
+        egui::Role::Label,
+        hint,
+        controls::HINT,
+        c.muted,
+        width,
+    );
+    ui.add_space(10.0);
+    control(ui);
+    ui.add_space(12.0);
+    let bottom = ui.cursor().min.y;
+    crate::widgets::rule_h(ui.painter(), c.border, left..=left + width, bottom);
+    ui.add_space(1.0);
+}
+
+/// The select of a [`stacked_row`], as wide as its longest option, as on the
+/// web.
+fn stacked_select(
+    ui: &mut Ui,
+    id: &str,
+    name: &str,
+    options: &[(String, String)],
+    key: &mut String,
+) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let widest = options
+        .iter()
+        .map(|(_, label)| Block::single(ui, label, text::BODY, c.text).width())
+        .fold(0.0, f32::max);
+    controls::column(ui, widest + 12.0 + 34.0, |ui| {
+        controls::select_named(ui, id, Some(name), options, key)
+    })
 }
 
 /// The language a save is under way for (`changeAccountLocale`'s `next`).
@@ -685,14 +702,17 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
 
 #[cfg(test)]
 mod tab_tests {
+    use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
-    use gelabber_i18n::Locale;
+    use gelabber_i18n::{Locale, settings as texts};
     use serde_json::json;
 
     use crate::app::testkit::{
-        FakeApi, Reply, click, focused_label, launcher, lena, wait_for, wait_for_label, workspace,
+        FakeApi, Reply, click, click_role, focused_label, launcher, lena, wait_for, wait_for_label,
+        wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::settings::prefs::{self, Motion};
 
     /// Lena, German; `PUT /me/locale` saves or fails.
     fn language_api(saves: bool) -> FakeApi {
@@ -872,6 +892,41 @@ mod tab_tests {
         click(&mut harness, "Hell");
         wait_for_label(&mut harness, "Gespeichert.");
         assert!(api.saw("PUT /me/themes"));
+    }
+
+    /// GEL-252: the hint under "Bewegung reduzieren" follows the choice, and
+    /// says when the system's own setting cannot be read.
+    #[test]
+    fn the_motion_setting_says_what_the_choice_does() {
+        use crate::platform::motion::set_system;
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-motion");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        // Nothing tells the system's setting here yet.
+        wait_for_label(&mut harness, texts::appearance_motion_system_unknown_hint());
+        set_system(&harness.ctx, Some(true));
+        wait_for_label(&mut harness, texts::appearance_motion_system_hint());
+        let below = harness.query_all_by_label("Nachrichtenvorschau in der DM-Liste");
+        below.last().expect("the row below").scroll_to_me();
+        wait_until_idle(&mut harness);
+        for (choice, label, hint) in [
+            (
+                Motion::Reduce,
+                "Reduzieren",
+                "Animationen stehen still, auch wenn dein Gerät sie erlaubt.",
+            ),
+            (
+                Motion::Full,
+                "Nicht reduzieren",
+                "Animationen laufen, auch wenn dein Gerät sie reduziert.",
+            ),
+        ] {
+            click_role(&mut harness, Role::ComboBox, "Bewegung reduzieren");
+            click_role(&mut harness, Role::ListBoxOption, label);
+            wait_for_label(&mut harness, hint);
+            assert_eq!(prefs::get(&harness.ctx).motion, choice);
+        }
     }
 
     /// The area's heading holds the focus on arrival, then the controls

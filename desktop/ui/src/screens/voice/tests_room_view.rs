@@ -278,7 +278,13 @@ fn people_move_as_motion_is_wanted() {
     for reduced in [false, true] {
         let seats = Arc::new(Mutex::new([0, 1, 2]));
         let (mut h, _call) = drawn(744.0, seats.clone());
-        prefs::update(&h.ctx, |p| p.reduced_motion = reduced);
+        prefs::update(&h.ctx, |p| {
+            p.motion = if reduced {
+                prefs::Motion::Reduce
+            } else {
+                prefs::Motion::Full
+            };
+        });
         let x = |h: &super::drawn::H| h.get_by_label("Profil von Jonas").rect().center().x;
         let from = x(&h);
         seats.lock()[1] = 2;

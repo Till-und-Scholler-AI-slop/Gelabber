@@ -1318,7 +1318,7 @@ fn picture_ring(ui: &Ui, response: &egui::Response, rect: Rect) {
 
 /// The browser animates pictures unless motion is reduced.
 fn animate(ui: &Ui) -> bool {
-    !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion
+    !crate::theme::motion::reduced(ui.ctx())
 }
 
 /// A 1px dashed rounded box (`border: 1px dashed`), dashes 3 and gaps 3.
@@ -1936,7 +1936,7 @@ fn lightbox(
     ctx.memory_mut(|m| m.set_modal_layer(area.layer()));
     crate::widgets::opener::dialog_shown(ctx, area.layer());
     let first = crate::widgets::field::mounted(ctx, egui::Id::unique("gelabber-lightbox-open"));
-    let play = !crate::screens::settings::prefs::get(ctx).reduced_motion;
+    let play = !crate::theme::motion::reduced(ctx);
     area.show(ctx, |ui| {
         let backdrop = ui.allocate_rect(screen, Sense::click());
         ui.painter()

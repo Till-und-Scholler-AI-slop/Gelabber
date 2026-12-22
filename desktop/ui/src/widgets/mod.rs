@@ -147,7 +147,11 @@ pub fn focus_ring_inset(painter: &Painter, rect: Rect, radius: f32, theme: &Them
 /// A colour change eased over `--lr-dur-fast`, like the CSS transitions on
 /// hover and pressed states.
 pub fn eased(ctx: &egui::Context, id: egui::Id, on: bool, from: Color32, to: Color32) -> Color32 {
-    let t = ctx.animate_bool_with_time(id, on, crate::theme::motion::FAST);
+    let t = ctx.animate_bool_with_time(
+        id,
+        on,
+        crate::theme::motion::time(ctx, crate::theme::motion::FAST),
+    );
     lerp(from, to, t)
 }
 

@@ -37,11 +37,11 @@ pub fn join_button(ui: &mut Ui, theme: &Theme, row: Rect, label: &str, id: Id) -
     let scale = ui.ctx().animate_value_with_time(
         response.id.with("press"),
         if pressed {
-            crate::theme::motion::PRESS_SCALE
+            crate::theme::motion::press_scale(ui.ctx())
         } else {
             1.0
         },
-        crate::theme::motion::MICRO,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::MICRO),
     );
     let shown = snap(
         ui.ctx(),
@@ -648,9 +648,11 @@ pub fn view_menu(
 /// entry is the control.
 fn switch_track(ui: &Ui, rect: Rect, id: Id, on: bool) {
     let c = Theme::of(ui.ctx()).c;
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("track"), on, crate::theme::motion::FAST);
+    let t = ui.ctx().animate_bool_with_time(
+        id.with("track"),
+        on,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+    );
     let mix = |from, to| crate::widgets::lerp(from, to, t);
     ui.painter().rect(
         rect,
