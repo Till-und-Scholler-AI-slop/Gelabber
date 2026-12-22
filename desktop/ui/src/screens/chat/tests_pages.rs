@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
 
 const DM: &str = "00000000-0000-4000-8000-0000000000d1";
 
@@ -1711,11 +1712,11 @@ fn a_picker_closes_when_the_route_changes() {
     wait_for(&mut harness, "the picker", |h| {
         h.query_all_by_label("Emoji einfügen").count() > 1
     });
-    harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    press(&mut harness, Row::History, 0);
     wait_for_label(&mut harness, "Nachricht an #spiele");
     harness.run_steps(4);
     assert_eq!(harness.query_all_by_label("Emoji einfügen").count(), 1);
-    harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowRight);
+    press(&mut harness, Row::History, 1);
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     assert_eq!(

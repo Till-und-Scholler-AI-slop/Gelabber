@@ -6101,8 +6101,8 @@ impl LegalPageKind {
     }
 }
 
-/// A published legal page's path per language (`/de/impressum`,
-/// `/en/imprint`); at least one is set.
+/// A published page's path per language (`/de/impressum`, `/en/imprint`);
+/// at least one is set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LegalPage {
     pub de: Option<String>,
@@ -6128,6 +6128,8 @@ pub struct PublicPages {
     pub landing: bool,
     /// The published legal pages, in [`LegalPageKind::ALL`]'s order.
     pub legal: Vec<(LegalPageKind, LegalPage)>,
+    /// The help pages (GEL-206); servers before v0.31 have none.
+    pub help: Option<LegalPage>,
     /// The instance's status page (`GELABBER_STATUS_URL`, GEL-308), which
     /// the "Server antwortet nicht" card links to: an http or https
     /// address only.
@@ -6147,16 +6149,19 @@ impl PublicPages {
             (path.starts_with('/') && !path.starts_with("//") && !path.contains('\\'))
                 .then(|| path.to_owned())
         };
+        let page = |entry: &serde_json::Value| {
+            entry.as_object()?;
+            let page = LegalPage {
+                de: local(entry.get("de")),
+                en: local(entry.get("en")),
+            };
+            (page.de.is_some() || page.en.is_some()).then_some(page)
+        };
         let legal = LegalPageKind::ALL
             .into_iter()
             .filter_map(|kind| {
                 let entry = json.get("legal")?.as_object()?.get(kind.key())?;
-                entry.as_object()?;
-                let page = LegalPage {
-                    de: local(entry.get("de")),
-                    en: local(entry.get("en")),
-                };
-                (page.de.is_some() || page.en.is_some()).then_some((kind, page))
+                Some((kind, page(entry)?))
             })
             .collect();
         let status_url = json
@@ -6168,6 +6173,7 @@ impl PublicPages {
         Self {
             landing: json.get("landing") == Some(&serde_json::Value::Bool(true)),
             legal,
+            help: json.get("help").and_then(page),
             status_url,
         }
     }

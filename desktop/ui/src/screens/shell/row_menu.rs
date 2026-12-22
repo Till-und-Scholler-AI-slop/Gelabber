@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use super::call_status;
 use super::common::{self, paint_mid};
+use super::overlays::shortcut_sheet::{self, Row};
 use super::overlays::{self, Target, notify};
 use super::person_menu::{self, Person, Surface};
 use super::state;
@@ -164,7 +165,7 @@ pub fn is_open_for_rail_dm(ctx: &egui::Context, id: Uuid) -> bool {
 pub fn menu_key(ui: &Ui, response: &egui::Response) -> bool {
     response.has_focus()
         && ui.input_mut(|i| {
-            i.consume_key(Modifiers::SHIFT, Key::F10) || i.consume_key(Modifiers::NONE, Key::Menu)
+            shortcut_sheet::take(i, Row::EntryMenu) || shortcut_sheet::take(i, Row::EntryMenuKey)
         })
 }
 
@@ -2087,24 +2088,24 @@ mod tests {
         assert_eq!(focused_label(&harness).as_deref(), Some("allgemein"));
         let mut seen = Vec::new();
         let mut press = |harness: &mut egui_kittest::Harness<'_, crate::setup::Launcher>,
-                         modifiers: Modifiers,
-                         key: Key| {
-            harness.key_press_modifiers(modifiers, key);
+                         row: Row,
+                         n: usize| {
+            shortcut_sheet::press(harness, row, n);
             harness.run_steps(3);
             seen.push(focused_label(harness).unwrap_or_default());
         };
-        press(&mut harness, Modifiers::SHIFT, Key::F10);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowRight);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowLeft);
-        press(&mut harness, Modifiers::NONE, Key::End);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
-        press(&mut harness, Modifiers::NONE, Key::ArrowRight);
-        press(&mut harness, Modifiers::NONE, Key::Escape);
+        press(&mut harness, Row::EntryMenu, 0);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::EntrySide, 1);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::EntrySide, 0);
+        press(&mut harness, Row::EntryEnds, 1);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::Entry, 1);
+        press(&mut harness, Row::EntrySide, 1);
+        press(&mut harness, Row::Escape, 0);
         assert!(harness.query_by_label("15 Minuten").is_none());
-        press(&mut harness, Modifiers::NONE, Key::Escape);
+        press(&mut harness, Row::Escape, 0);
         assert_eq!(
             seen,
             [
@@ -2122,6 +2123,8 @@ mod tests {
             ]
         );
         assert!(harness.query_by_label("Kanal löschen").is_none());
+        shortcut_sheet::press(&mut harness, Row::EntryMenuKey, 0);
+        wait_for_label(&mut harness, "Kanal löschen");
     }
 
     /// An open menu that nothing happens in lets the app rest.

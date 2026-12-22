@@ -479,7 +479,9 @@ The socket stays open either way and gets no error, so the apps do not reconnect
 
 ## Public pages
 
-An instance can publish a landing page and the legal pages Impressum, Datenschutz (privacy) and Nutzungsbedingungen (terms), in German and English. They are static HTML. The legal pages have no script; the landing page loads two from the instance itself, for its light or dark design and for what moves and answers there, and reads in full without them. The web container builds them at every start from values in `.env` and text files in `deploy/compose/legal/`; Gelabber ships no legal texts of its own. With none of it set, nothing changes: `/` goes to sign-in, and no links appear.
+An instance can publish a landing page and the legal pages Impressum, Datenschutz (privacy) and Nutzungsbedingungen (terms), in German and English. They are static HTML. The legal pages have no script; the landing page loads two from the instance itself, for its light or dark design and for what moves and answers there, and reads in full without them. The web container builds them at every start from values in `.env` and text files in `deploy/compose/legal/`; Gelabber ships no legal texts of its own. With none of it set, `/` goes to sign-in, no links to these pages appear, and only the help pages are published.
+
+The help pages (`/de/hilfe`, `/en/help` and three pages below each: microphone, Go Live, invites) come with the web image and need no value, so every instance has them. "Hilfe" ("Help") in the account menu opens them.
 
 | Page | German | English |
 |---|---|---|
@@ -488,6 +490,7 @@ An instance can publish a landing page and the legal pages Impressum, Datenschut
 | Datenschutz | `/de/datenschutz` | `/en/privacy` |
 | Nutzungsbedingungen | `/de/nutzungsbedingungen` | `/en/terms` |
 | Feedback | `/de/feedback` | `/en/feedback` |
+| Help | `/de/hilfe` | `/en/help` |
 
 Values, all empty by default (commented in `.env.example`):
 
@@ -516,8 +519,8 @@ They are UTF-8 HTML fragments (headings from `h2`, paragraphs, lists, links), in
 What is left out when something is missing: a page that is not published has no file, so its addresses show the app's not-found page and no link to it appears, neither on the public pages nor under the sign-in card. Placeholders are never shown. The landing page can be on without an Impressum (outside Germany one may not be needed); the log then warns.
 
 - **Who sees the landing page:** `/` serves it only to visitors without a session cookie and without a query string, in German when the browser's first language is German, otherwise in English. Signed-in people get the app as before.
-- **Search engines:** `/robots.txt` allows only `/`, `/de/`, `/en/` and the published legal pages while the landing page is on, and points to `/sitemap.xml` when `APP_PUBLIC_URL` is set. It disallows `/de/feedback` and `/en/feedback`, which the sitemap does not list either. With the landing page off it answers `Disallow: /`.
-- **`/public-pages.json`** says which pages are published, and holds `status_url` when `GELABBER_STATUS_URL` is set; the sign-in pages and the desktop app read it for their links.
+- **Search engines:** `/robots.txt` allows only `/`, `/de/`, `/en/` and the published legal pages while the landing page is on, and points to `/sitemap.xml` when `APP_PUBLIC_URL` is set. The sitemap lists the help pages too. It disallows `/de/feedback` and `/en/feedback`, which the sitemap does not list either. With the landing page off it answers `Disallow: /`.
+- **`/public-pages.json`** says which pages are published (the help pages under `help`), and holds `status_url` when `GELABBER_STATUS_URL` is set; the sign-in pages and the desktop app read it for their links.
 - **Proxies:** the bundled Caddy and `Caddyfile.homelab` already hand these paths to `web`; a proxy of your own needs no change either, as long as it sends everything that is not `/api`, `/ws` or `/media` to `web`.
 
 **The feedback form** (`/de/feedback`, `/en/feedback`) lets visitors without an account send feedback to the operators (see "Feedback"). It is static HTML without script like the legal pages, and it is published only when all three hold:

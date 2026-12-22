@@ -68,6 +68,7 @@ import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { avatarFrames } from "./profileStyle.ts";
+import { typed } from "./shortcutSheet.testing.ts";
 import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
@@ -236,12 +237,12 @@ describe("message menu", () => {
       menu.getByRole("menuitem", { name }).element();
     expect(document.activeElement).toBe(entry("Mit 👍 reagieren"));
 
-    await userEvent.keyboard("{End}");
+    await userEvent.keyboard(typed("entryEnds", 1));
     expect(document.activeElement).toBe(entry("Löschen"));
     // Round from the last entry to the first.
-    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard(typed("entry", 1));
     expect(document.activeElement).toBe(entry("Mit 👍 reagieren"));
-    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    await userEvent.keyboard(typed("entry", 0).repeat(2));
     expect(document.activeElement).toBe(entry("Text kopieren"));
 
     await userEvent.keyboard("{Escape}");
@@ -311,7 +312,7 @@ describe("message menu", () => {
     await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
     expect(document.activeElement).toBe(editor.element());
 
-    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard(typed("cancelWriting"));
     await expect.element(editor).not.toBeInTheDocument();
     // The button is drawn again after the editor closes, a new element.
     expect(document.activeElement).toBe(

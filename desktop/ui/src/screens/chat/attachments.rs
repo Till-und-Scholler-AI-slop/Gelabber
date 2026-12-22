@@ -3968,6 +3968,56 @@ mod tests {
         assert_eq!(one.index, 0);
     }
 
+    /// The viewer's keys, as the shortcut sheet names them (GEL-206).
+    #[test]
+    fn the_sheets_keys_work_the_viewer() {
+        use crate::images::tests::{animated_gif, serve};
+        use crate::screens::shell::overlays::shortcut_sheet::{Row, keys_of};
+        let paths = ["/p0", "/p1", "/p2"];
+        let origin = serve(paths.map(|p| (p, animated_gif(64, 64, 2))).to_vec());
+        let images = Images::new(gelabber_client::Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let picture = |path: &str| Picture {
+            url: path.into(),
+            preview: None,
+            name: path.into(),
+            size: None,
+            alt: None,
+        };
+        let mut view = Lightbox::new(paths.map(picture).to_vec(), 0);
+        let mut press = |row, n: usize| {
+            let (modifiers, on) = keys_of(row);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))),
+                events: vec![egui::Event::Key {
+                    key: on[n],
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                action = action.or(lightbox(ui.ctx(), &images, &mut view, None));
+            });
+            output.textures_delta.clear();
+            (view.index, view.zoom, action)
+        };
+        assert_eq!(press(Row::Picture, 1).0, 1);
+        assert_eq!(press(Row::Picture, 0).0, 0);
+        let mut larger = 1.0;
+        crate::app::testkit::eventually("the picture to zoom", || {
+            larger = press(Row::PictureZoom, 0).1;
+            larger > 1.0
+        });
+        assert!(press(Row::PictureZoom, 1).1 < larger);
+        press(Row::PictureZoom, 0);
+        assert_eq!(press(Row::PictureWhole, 0), (0, 1.0, None));
+        assert_eq!(press(Row::PictureClose, 0).2, Some(ViewerAction::Close));
+    }
+
     /// GEL-330: the largest animation the server takes as an avatar plays
     /// in the viewer, not marked as too large.
     #[test]

@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::images::Images;
 use crate::route::Route;
+use crate::screens::shell::overlays::shortcut_sheet;
 use crate::screens::{self, ScreenState};
 use crate::task::{Pending, poll};
 use crate::theme::{self, Theme};
@@ -348,12 +349,13 @@ impl GelabberApp {
         let side = |i: &egui::InputState, b| {
             !recording && !taken.contains(&b) && i.pointer.button_pressed(b)
         };
+        let (held, arrows) = shortcut_sheet::keys_of(shortcut_sheet::Row::History);
+        let arrow =
+            |i: &egui::InputState, n: usize| i.modifiers.contains(held) && i.key_pressed(arrows[n]);
         let (back, forward) = ctx.input(|i| {
             (
-                side(i, egui::PointerButton::Extra1)
-                    || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)),
-                side(i, egui::PointerButton::Extra2)
-                    || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight)),
+                side(i, egui::PointerButton::Extra1) || arrow(i, 0),
+                side(i, egui::PointerButton::Extra2) || arrow(i, 1),
             )
         });
         if back {
