@@ -110,7 +110,6 @@ pub async fn owned_servers(
 pub(crate) struct LockedServer {
     pub id: Uuid,
     pub name: String,
-    icon_url: Option<String>,
 }
 
 /// Locks `server_id` exclusively, `None` when `owner_id` no longer owns it
@@ -120,17 +119,16 @@ pub(crate) async fn lock_owned(
     server_id: Uuid,
     owner_id: Uuid,
 ) -> Result<Option<LockedServer>, ApiError> {
-    let locked: Option<(String, Uuid, Option<String>)> =
-        sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
+    let locked: Option<(String, Uuid)> =
+        sqlx::query_as("SELECT name, owner_id FROM servers WHERE id = $1 FOR UPDATE")
             .bind(server_id)
             .fetch_optional(&mut *tx)
             .await?;
     Ok(locked
-        .filter(|(_, owner, _)| *owner == owner_id)
-        .map(|(name, _, icon_url)| LockedServer {
+        .filter(|(_, owner)| *owner == owner_id)
+        .map(|(name, _)| LockedServer {
             id: server_id,
             name,
-            icon_url,
         }))
 }
 
@@ -159,8 +157,7 @@ impl Handoff {
         tx: &mut PgConnection,
         server: &LockedServer,
     ) -> Result<(), ApiError> {
-        self.removals
-            .push(servers::remove(tx, server.id, server.icon_url.as_deref()).await?);
+        self.removals.push(servers::remove(tx, server.id).await?);
         Ok(())
     }
 

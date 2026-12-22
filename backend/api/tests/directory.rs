@@ -72,6 +72,12 @@ async fn get_listing(client: &mut Client, server: Uuid) -> common::Response {
         .await
 }
 
+async fn patch(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+    client
+        .send(Method::PATCH, &format!("/api/servers/{server}"), Some(body))
+        .await
+}
+
 async fn list(client: &mut Client, server: Uuid, language: &str, description: &str) {
     let res = put_listing(
         client,
@@ -268,6 +274,59 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(rows, 1);
+}
+
+/// GEL-130: the server has one description, whoever changes it where.
+#[sqlx::test]
+async fn the_form_and_the_server_share_one_description(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut bob, server).await;
+    let detail = format!("/api/servers/{server}");
+
+    let res = patch(&mut bob, server, json!({ "description": "Meins" })).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    // Unlisted servers have one too, and may drop it.
+    for (sent, kept) in [("  Wir schauen Filme. ", "Wir schauen Filme."), ("", "")] {
+        let res = patch(&mut ada, server, json!({ "description": sent })).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["description"], kept);
+        assert_eq!(
+            get_listing(&mut ada, server).await.body["description"],
+            kept
+        );
+    }
+    for (sent, code) in [("x".repeat(301), "too_long"), ("a\nb".into(), "invalid")] {
+        let res = patch(&mut ada, server, json!({ "description": sent })).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["description"], code);
+    }
+
+    // The form writes the server's.
+    list(&mut ada, server, "de", "Jeden Freitag ein Film.").await;
+    let res = bob.send(Method::GET, &detail, None).await;
+    assert_eq!(res.body["description"], "Jeden Freitag ein Film.");
+    // The server's settings write the form's and the directory's.
+    let res = patch(&mut ada, server, json!({ "description": "Zwei Filme." })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = get_listing(&mut ada, server).await;
+    assert_eq!(res.body["description"], "Zwei Filme.");
+    let found = search(&mut lena, "?q=zwei").await;
+    assert_eq!(found.body["listings"][0]["description"], "Zwei Filme.");
+
+    // The directory needs one for as long as the server is listed.
+    let res = patch(&mut ada, server, json!({ "description": " " })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["description"], "required");
+    let log = crate::server_audit::entries(&mut ada, &server.to_string(), "server").await;
+    assert_eq!(log[0]["action"], "server.update");
+    assert_eq!(
+        log[0]["changes"],
+        json!({ "description": { "old": "Jeden Freitag ein Film.", "new": "Zwei Filme." } })
+    );
 }
 
 #[sqlx::test]
@@ -571,8 +630,8 @@ async fn while_off_the_listing_routes_are_not_found(pool: PgPool) {
     let server = create_server(&mut ada, "Filmclub").await;
     // Listed while the directory was on, then switched off.
     sqlx::query(
-        "INSERT INTO server_listings (server_id, listed, description, language, join_mode, listed_at) \
-         VALUES ($1, true, 'Kino', 'de', 'open', now())",
+        "INSERT INTO server_listings (server_id, listed, language, join_mode, listed_at) \
+         VALUES ($1, true, 'de', 'open', now())",
     )
     .bind(server)
     .execute(&pool)
@@ -758,11 +817,11 @@ async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
     list(&mut ada, big, "de", "Am meisten Mitglieder.").await;
     // 31 more without members, listed one second apart.
     sqlx::query(
-        "WITH s AS (INSERT INTO servers (name, owner_id) \
-                    SELECT 'Bulk ' || lpad(g::text, 2, '0'), $1 FROM generate_series(1, 31) g \
+        "WITH s AS (INSERT INTO servers (name, owner_id, description) \
+                    SELECT 'Bulk ' || lpad(g::text, 2, '0'), $1, 'Viele' FROM generate_series(1, 31) g \
                     RETURNING id, name) \
-         INSERT INTO server_listings (server_id, listed, description, language, join_mode, listed_at) \
-         SELECT id, true, 'Viele', 'en', 'open', \
+         INSERT INTO server_listings (server_id, listed, language, join_mode, listed_at) \
+         SELECT id, true, 'en', 'open', \
                 now() + make_interval(secs => substr(name, 6)::int) FROM s",
     )
     .bind(id_of(&ada))
@@ -2207,7 +2266,8 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     let res = put_listing(&mut ada, filmclub, tagged).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let snapshot = json!({
-        "name": "Filmclub", "icon_url": null, "description": "Jeden Freitag ein Film.",
+        "name": "Filmclub", "icon_url": null, "banner_url": null,
+        "description": "Jeden Freitag ein Film.",
         "language": "de", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
     });
 
@@ -2246,14 +2306,22 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     assert_eq!(
         report_rows(&pool, filmclub).await[1].2,
         Some(json!({
-            "name": "Filmclub", "icon_url": null, "description": "Etwas ganz anderes.",
+            "name": "Filmclub", "icon_url": null, "banner_url": null,
+            "description": "Etwas ganz anderes.",
             "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
         }))
     );
-    // A member of an unlisted server reports without a snapshot.
+    // A member's report of an unlisted server keeps what members see of it.
+    let res = patch(&mut ada, privat, json!({ "description": "Nur wir." })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let res = report(&mut ada, privat, json!({ "reason": "spam" })).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(report_rows(&pool, privat).await[0].2, None);
+    assert_eq!(
+        report_rows(&pool, privat).await[0].2,
+        Some(json!({
+            "name": "Privat", "icon_url": null, "banner_url": null, "description": "Nur wir.",
+        }))
+    );
 
     // The operator package's validation holds for non-members too.
     let res = report(&mut kai, filmclub, json!({ "reason": "other" })).await;
@@ -2332,7 +2400,8 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     list(&mut ada, filmclub, "en", "Nothing to see here.").await;
 
     let snapshot = json!({
-        "name": "Filmclub", "icon_url": null, "description": "Jeden Freitag ein Film.",
+        "name": "Filmclub", "icon_url": null, "banner_url": null,
+        "description": "Jeden Freitag ein Film.",
         "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
     });
     let res = op.send(Method::GET, "/api/operator/reports", None).await;
@@ -2343,10 +2412,9 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     assert_eq!(reports[0]["reason"], "other");
     assert_eq!(reports[0]["details"], "Wirbt für Fremdseiten.");
     assert_eq!(reports[0]["snapshot"], snapshot);
-    // A report without a listing has `snapshot: null`, not a missing key.
     assert_eq!(reports[1]["server"]["id"], privat.to_string());
-    assert_eq!(reports[1]["snapshot"], Value::Null);
-    assert!(reports[1].as_object().unwrap().contains_key("snapshot"));
+    assert_eq!(reports[1]["snapshot"]["name"], "Privat");
+    assert!(reports[1]["snapshot"]["language"].is_null());
 
     // Closing the report keeps the snapshot, in the answer and the list.
     let res = op

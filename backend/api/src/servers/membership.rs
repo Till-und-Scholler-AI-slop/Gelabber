@@ -556,6 +556,8 @@ mod tests {
                 owner_id: owner,
                 member_permissions,
                 icon_url: None,
+                banner_url: None,
+                description: String::new(),
                 created_at: Utc::now(),
                 default_notify_level: crate::servers::DefaultLevel::All,
                 afk_channel_id: None,

@@ -2492,7 +2492,11 @@ async fn members_report_a_server_once_while_it_is_open(pool: PgPool) {
             .unwrap();
     assert_eq!(stored.0, "harassment");
     assert_eq!(stored.1, "Beleidigungen im Chat");
-    assert_eq!(stored.2, None);
+    // What the server showed, without a listing (GEL-130).
+    let shown = json!({
+        "name": "Abend", "icon_url": null, "banner_url": null, "description": ""
+    });
+    assert_eq!(stored.2, Some(shown));
     assert_eq!(stored.3, Some(Uuid::parse_str(ben.user_id()).unwrap()));
 
     // Again while it is open: the same report, unchanged.

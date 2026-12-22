@@ -30,6 +30,8 @@ pub struct OwnedServer {
 #[derive(Debug, Serialize)]
 struct Settings {
     icon_url: Option<String>,
+    banner_url: Option<String>,
+    description: String,
     default_notify_level: DefaultLevel,
     afk_channel_id: Option<Uuid>,
     afk_timeout_s: i32,
@@ -47,7 +49,6 @@ struct Settings {
 #[derive(Debug, Serialize, FromRow)]
 struct Directory {
     listed: bool,
-    description: String,
     language: String,
     join_mode: String,
     tag: Option<String>,
@@ -120,7 +121,7 @@ pub async fn load(
         return Ok(None);
     };
     let directory: Option<Directory> = sqlx::query_as(
-        "SELECT listed, description, language, join_mode, tag, tag_emoji FROM server_listings \
+        "SELECT listed, language, join_mode, tag, tag_emoji FROM server_listings \
          WHERE server_id = $1",
     )
     .bind(server_id)
@@ -134,6 +135,8 @@ pub async fn load(
         created_at: server.created_at,
         settings: Settings {
             icon_url: server.icon_url,
+            banner_url: server.banner_url,
+            description: server.description,
             default_notify_level: server.default_notify_level,
             afk_channel_id: server.afk_channel_id,
             afk_timeout_s: server.afk_timeout_s,

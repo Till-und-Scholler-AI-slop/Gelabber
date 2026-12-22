@@ -3,11 +3,12 @@
 //! visitor sees the public preview, goes through login/register and lands
 //! back here.
 //!
-//! The public preview and its picture (GEL-123) are all an invite tells
-//! without a session: name, picture, member count and when the link ends.
+//! The public preview and its pictures (GEL-123) are all an invite tells
+//! without a session: name, picture, banner, description, member count and
+//! when the link ends.
 //! Whatever keeps a link from working (unknown, expired, used up, a blocked
 //! server) gets the same `invite_invalid`, so trying codes teaches nothing;
-//! only a pause of joins says so. Both routes are counted per client address.
+//! only a pause of joins says so. All these routes are counted per client address.
 //!
 //! Any member may create an invite (that is how communities grow); listing
 //! and revoking the server's invites needs `manage_server`, except that the
@@ -46,7 +47,7 @@ use crate::state::AppState;
 
 use super::ServerView;
 use super::audit::{self, Action, Changes, Entry};
-use super::icon;
+use super::image::{self, ServerImage};
 use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
@@ -68,6 +69,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/invites/{code}/public", get(public_preview))
         .route("/api/invites/{code}/public/picture", get(public_picture))
+        .route("/api/invites/{code}/public/banner", get(public_banner))
         .route("/api/invites/{code}/join", post(join))
 }
 
@@ -152,6 +154,9 @@ pub struct InviteServer {
     pub id: Uuid,
     pub name: String,
     pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
+    /// `""` without one.
+    pub description: String,
     pub member_count: i64,
 }
 
@@ -163,12 +168,14 @@ pub struct PublicInvitePreview {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// Without the server's id, which `icon_url` of a session's preview holds
-/// too: this one goes by the invite's code.
+/// Without the server's id, which the pictures' URLs of a session's preview
+/// hold too: these go by the invite's code.
 #[derive(Debug, Serialize)]
 pub struct PublicInviteServer {
     pub name: String,
     pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub description: String,
     pub member_count: i64,
 }
 
@@ -405,7 +412,7 @@ async fn revoke_invite(
 
 /// What the join page shows before the button is pressed. Unlike every
 /// other server read this does *not* require membership — that is the point
-/// of a link — but it also exposes nothing beyond name and size. A blocked
+/// of a link — but it also exposes nothing beyond what the server shows of itself and its size. A blocked
 /// server's link is dead for everyone, members included.
 async fn preview_invite(
     State(state): State<AppState>,
@@ -464,6 +471,10 @@ async fn public_preview(
             icon_url: server
                 .icon_url
                 .map(|_| format!("/api/invites/{}/public/picture", invite.code)),
+            banner_url: server
+                .banner_url
+                .map(|_| format!("/api/invites/{}/public/banner", invite.code)),
+            description: server.description,
             member_count: server.member_count,
         },
         code: invite.code,
@@ -471,25 +482,40 @@ async fn public_preview(
     }))
 }
 
-/// The server's picture for [`public_preview`], for as long as the link
-/// works; every other way to a server picture needs a session. Not stored
-/// by the browser: the address stays while picture and link may go.
 async fn public_picture(
     State(state): State<AppState>,
     Peer(peer): Peer,
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<Response, ApiError> {
-    limits::address_hit(
-        &state,
-        "invite_picture",
-        INVITE_PICTURE_PER_MIN,
-        &headers,
-        peer,
-    )?;
+    const BUCKET: &str = "invite_picture";
+    limits::address_hit(&state, BUCKET, INVITE_PICTURE_PER_MIN, &headers, peer)?;
     let (_, server) = open_invite(&state.db, &code).await?;
-    let url = server.icon_url.ok_or(ApiError::NotFound)?;
-    let mut picture = icon::stored(&state, &url).await?;
+    public_image(&state, ServerImage::Icon, server.icon_url).await
+}
+
+async fn public_banner(
+    State(state): State<AppState>,
+    Peer(peer): Peer,
+    headers: HeaderMap,
+    Path(code): Path<String>,
+) -> Result<Response, ApiError> {
+    const BUCKET: &str = "invite_banner";
+    limits::address_hit(&state, BUCKET, INVITE_PICTURE_PER_MIN, &headers, peer)?;
+    let (_, server) = open_invite(&state.db, &code).await?;
+    public_image(&state, ServerImage::Banner, server.banner_url).await
+}
+
+/// A picture of the server for [`public_preview`], for as long as the link
+/// works; every other way to it needs a session. Not stored by the browser:
+/// the address stays while picture and link may go.
+async fn public_image(
+    state: &AppState,
+    image: ServerImage,
+    url: Option<String>,
+) -> Result<Response, ApiError> {
+    let url = url.ok_or(ApiError::NotFound)?;
+    let mut picture = image::stored(state, image, &url).await?;
     picture
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -602,7 +628,7 @@ async fn by_code(db: &PgPool, code: &str) -> Result<Invite, ApiError> {
 
 async fn server_summary(db: &PgPool, server_id: Uuid) -> Result<InviteServer, ApiError> {
     sqlx::query_as::<_, InviteServer>(
-        "SELECT s.id, s.name, s.icon_url, \
+        "SELECT s.id, s.name, s.icon_url, s.banner_url, s.description, \
                 (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count \
          FROM servers s WHERE s.id = $1",
     )

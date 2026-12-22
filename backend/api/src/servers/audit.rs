@@ -90,11 +90,15 @@ pub enum Action {
     /// An invite made; the changes name the `roles` it gives (GEL-127).
     InviteCreate,
     InviteRevoke,
-    /// The name or the base role's permissions.
+    /// The name, the description, the base role's permissions and the other
+    /// fields of `PATCH /api/servers/{id}`.
     ServerUpdate,
     /// An icon set or replaced.
     ServerIcon,
     ServerIconRemove,
+    /// A banner set or replaced (GEL-130).
+    ServerBanner,
+    ServerBannerRemove,
     /// One of the server's own emoji (GEL-349): the target, by its name. A
     /// new name is among the changes.
     ServerEmojiAdd,
@@ -119,7 +123,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 43] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -151,6 +155,8 @@ impl Action {
         Self::ServerUpdate,
         Self::ServerIcon,
         Self::ServerIconRemove,
+        Self::ServerBanner,
+        Self::ServerBannerRemove,
         Self::ServerEmojiAdd,
         Self::ServerEmojiRename,
         Self::ServerEmojiDelete,
@@ -196,6 +202,8 @@ impl Action {
             Self::ServerUpdate => "server.update",
             Self::ServerIcon => "server.icon",
             Self::ServerIconRemove => "server.icon_remove",
+            Self::ServerBanner => "server.banner",
+            Self::ServerBannerRemove => "server.banner_remove",
             Self::ServerEmojiAdd => "server.emoji_add",
             Self::ServerEmojiRename => "server.emoji_rename",
             Self::ServerEmojiDelete => "server.emoji_delete",

@@ -10,6 +10,8 @@ use super::channel::{AudioQuality, ChannelKind};
 use super::permissions::Permissions;
 
 pub const NAME_MAX: usize = 100;
+/// Longest description of a server (the column's check).
+pub const DESCRIPTION_MAX: usize = 300;
 pub const INVITE_MAX_USES_MAX: i32 = 10_000;
 pub const INVITE_EXPIRES_HOURS_MAX: i64 = 24 * 365;
 pub const ROLE_NAME_MAX: usize = 32;
@@ -53,6 +55,33 @@ pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     }
     if value.chars().any(char::is_control) {
         errors.insert("name", "invalid");
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// What a server says about itself (GEL-130), in its settings and in the
+/// directory: one line of at most [`DESCRIPTION_MAX`] characters, or none.
+pub fn description(raw: &str, errors: &mut FieldErrors) -> Option<String> {
+    line("description", raw, DESCRIPTION_MAX, errors)
+}
+
+/// One line of text a person typed: trimmed, no control characters (which
+/// includes line breaks; Postgres would also refuse NUL with a 500), at
+/// most `max` characters.
+pub fn line(
+    field: &'static str,
+    raw: &str,
+    max: usize,
+    errors: &mut FieldErrors,
+) -> Option<String> {
+    let value = raw.trim();
+    if value.chars().any(char::is_control) {
+        errors.insert(field, "invalid");
+        return None;
+    }
+    if value.chars().count() > max {
+        errors.insert(field, "too_long");
         return None;
     }
     Some(value.to_owned())

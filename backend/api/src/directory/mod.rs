@@ -217,7 +217,7 @@ pub struct ListParams {
 macro_rules! visible_listings {
     () => {
         concat!(
-            "SELECT s.id AS server_id, s.name, s.icon_url, l.description, l.language, \
+            "SELECT s.id AS server_id, s.name, s.icon_url, s.description, l.language, \
                 (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, \
                 l.join_mode, \
                 EXISTS (SELECT 1 FROM server_members m \
@@ -295,7 +295,7 @@ async fn list_listings(
     let mut listings: Vec<Listing> = sqlx::query_as(concat!(
         visible_listings!(),
         " AND ($3::text IS NULL \
-               OR s.name ILIKE $3 ESCAPE '\\' OR l.description ILIKE $3 ESCAPE '\\') \
+               OR s.name ILIKE $3 ESCAPE '\\' OR s.description ILIKE $3 ESCAPE '\\') \
           AND ($4::text IS NULL OR l.language = $4) \
          ORDER BY member_count DESC, l.listed_at ASC, s.id \
          LIMIT $5 OFFSET $6"
@@ -322,6 +322,7 @@ async fn list_listings(
 pub struct VisibleListing {
     pub name: String,
     pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
     pub description: String,
     pub language: String,
     pub join_mode: String,
@@ -336,6 +337,19 @@ impl VisibleListing {
     }
 }
 
+/// Whether the owner has the server listed, also while an operator hides it.
+pub(crate) async fn is_listed(
+    conn: &mut sqlx::PgConnection,
+    server_id: Uuid,
+) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM server_listings WHERE server_id = $1 AND listed)",
+    )
+    .bind(server_id)
+    .fetch_one(conn)
+    .await?)
+}
+
 /// Server `server_id`'s listing if `user_id` can see it: listed, neither
 /// delisted nor blocked, and the caller not banned.
 pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -344,7 +358,8 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
     user_id: Uuid,
 ) -> Result<Option<VisibleListing>, ApiError> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.name, s.icon_url, l.description, l.language, l.join_mode, l.tag, l.tag_emoji \
+        "SELECT s.name, s.icon_url, s.banner_url, s.description, l.language, l.join_mode, \
+                l.tag, l.tag_emoji \
          FROM server_listings l JOIN servers s ON s.id = l.server_id \
          WHERE l.server_id = $2 AND ",
         visible_listing_where!()
@@ -356,8 +371,8 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
 }
 
 /// What a report of server `server_id` keeps of its listing, when
-/// `user_id` can see one: name, icon, description, language, join mode and
-/// tag as they are now, so later edits cannot hide what was
+/// `user_id` can see one: name, icon, banner, description, language, join
+/// mode and tag as they are now, so later edits cannot hide what was
 /// reported. `None` while the directory is off or the listing is not
 /// visible to the caller.
 pub async fn report_snapshot(
@@ -373,6 +388,7 @@ pub async fn report_snapshot(
         serde_json::json!({
             "name": listing.name,
             "icon_url": listing.icon_url,
+            "banner_url": listing.banner_url,
             "description": listing.description,
             "language": listing.language,
             "join_mode": listing.join_mode,

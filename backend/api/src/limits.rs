@@ -92,7 +92,7 @@ pub const DIRECTORY_SEARCH_PER_MIN: u32 = 60;
 /// minute (handler bucket `invite_preview`, GEL-123).
 pub const INVITE_PREVIEW_PER_MIN: u32 = 30;
 /// Server pictures those previews show, per client address and minute
-/// (handler bucket `invite_picture`).
+/// (handler buckets `invite_picture` and `invite_banner`).
 pub const INVITE_PICTURE_PER_MIN: u32 = 30;
 /// Pages of a conversation's shared files and links per account and minute
 /// (handler bucket `shared`, also on GET): far above scrolling through them.
@@ -648,7 +648,7 @@ fn is_upload(method: &Method, path: &str) -> bool {
         || (*method == Method::PUT
             && (matches!(path, "/api/me/avatar" | "/api/me/banner")
                 || (path.starts_with("/api/servers/")
-                    && ["/icon", "/members/me/avatar", "/members/me/banner"]
+                    && ["/icon", "/banner", "/members/me/avatar"]
                         .iter()
                         .any(|end| path.ends_with(end)))))
         || (*method == Method::POST && path == "/api/feedback/images")
@@ -1174,6 +1174,7 @@ mod tests {
             (Method::PUT, "/api/me/avatar"),
             (Method::PUT, "/api/me/banner"),
             (Method::PUT, "/api/servers/x/icon"),
+            (Method::PUT, "/api/servers/x/banner"),
             (Method::PUT, "/api/servers/x/members/me/avatar"),
             (Method::PUT, "/api/servers/x/members/me/banner"),
             (Method::POST, "/api/feedback/images"),
