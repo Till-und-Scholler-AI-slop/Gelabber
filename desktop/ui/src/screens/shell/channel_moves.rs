@@ -272,7 +272,9 @@ pub(super) fn carried_copy(ui: &mut Ui, theme: &Theme, drag: &Drag, size: Vec2, 
         return;
     };
     let painter = over.painter();
-    super::common::fill(painter, place, theme.radius.md, theme.c.selected);
+    for color in [theme.c.panel, theme.c.selected] {
+        super::common::fill(painter, place, theme.radius.md, color);
+    }
     let max = place.width() - 20.0;
     let label = super::common::line(&over, name, crate::text::BODY, theme.c.text, max);
     label.paint(
