@@ -44,7 +44,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::auth::user::ProfileSummary;
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::{EventKind, Recheck, publish_server};
+use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n;
 use crate::json::Body;
 use crate::notifications;
@@ -88,7 +88,7 @@ pub fn router() -> Router<AppState> {
 macro_rules! server_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
-         s.default_notify_level, s.afk_channel_id, s.afk_timeout_s"
+         s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id"
     };
 }
 pub(crate) use server_columns;
@@ -111,6 +111,9 @@ pub struct ServerRow {
     /// After how many seconds without input or speech: one of
     /// [`validate::AFK_TIMEOUTS`].
     pub afk_timeout_s: i32,
+    /// The text channel that gets a line when someone joins (GEL-138,
+    /// [`joins`]); `None`: no lines.
+    pub system_channel_id: Option<Uuid>,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -139,6 +142,8 @@ pub struct ServerView {
     /// seconds after which idle members are moved there.
     pub afk_channel_id: Option<Uuid>,
     pub afk_timeout_s: i32,
+    /// Where a line says who joined (GEL-138), likewise.
+    pub system_channel_id: Option<Uuid>,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -178,6 +183,7 @@ impl From<Membership> for ServerView {
             default_notify_level: m.server.default_notify_level,
             afk_channel_id: m.server.afk_channel_id,
             afk_timeout_s: m.server.afk_timeout_s,
+            system_channel_id: m.server.system_channel_id,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -257,6 +263,8 @@ pub struct UpdateServerBody {
     /// A voice channel of the server, or empty for none.
     pub afk_channel_id: Option<String>,
     pub afk_timeout_s: Option<i32>,
+    /// A text channel of the server, or empty for none.
+    pub system_channel_id: Option<String>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -300,7 +308,8 @@ async fn list_servers(
 /// Creates the server with its owner membership, a first text channel
 /// (`#allgemein` under "Textkanäle") and a voice room ("Wohnzimmer" under
 /// "Sprachkanäle"), named in the creator's language
-/// ([`i18n::default_channels`]), so it is usable the moment it exists.
+/// ([`i18n::default_channels`]), so it is usable the moment it exists. Who
+/// joins later gets a line in the text channel (GEL-138).
 /// Answers with the full detail so the client can render it without a
 /// second request.
 async fn create_server(
@@ -319,7 +328,7 @@ async fn create_server(
     if !account_alive(&mut tx, user.id).await? {
         return Err(ApiError::Unauthenticated);
     }
-    let server = sqlx::query_as::<_, ServerRow>(concat!(
+    let mut server = sqlx::query_as::<_, ServerRow>(concat!(
         "INSERT INTO servers AS s (name, owner_id, member_permissions) VALUES ($1, $2, $3) \
          RETURNING ",
         server_columns!()
@@ -332,7 +341,7 @@ async fn create_server(
     joins::insert_member(&mut tx, server.id, user.id, &JoinedVia::Created).await?;
     let names = i18n::default_channels(user.locale);
     let category = channel::insert_category(&mut *tx, server.id, names.text_category).await?;
-    channel::insert_channel(
+    let text = channel::insert_channel(
         &mut *tx,
         server.id,
         Some(category.id),
@@ -340,6 +349,12 @@ async fn create_server(
         ChannelKind::Text,
     )
     .await?;
+    sqlx::query("UPDATE servers SET system_channel_id = $2 WHERE id = $1")
+        .bind(server.id)
+        .bind(text.id)
+        .execute(&mut *tx)
+        .await?;
+    server.system_channel_id = Some(text.id);
     let voice = channel::insert_category(&mut *tx, server.id, names.voice_category).await?;
     channel::insert_channel(
         &mut *tx,
@@ -508,6 +523,8 @@ async fn list_members(
 /// publishes its own event, so it either waits for this event or has
 /// removed the member before the read here: "j" never follows that "l".
 pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: Uuid) {
+    // The line about it (`joins::insert_member`).
+    delivery::wake(state);
     let mut tx = match membership::lock_server(&state.db, server_id, false).await {
         Ok(tx) => tx,
         // Deleted meanwhile; its members are gone with it.
@@ -563,6 +580,22 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
     }
 }
 
+/// Whether `channel_id` is a channel of `kind` in the server that `member`
+/// sees, so that they can choose it in its settings.
+async fn sees_channel(
+    db: &mut sqlx::PgConnection,
+    member: &Membership,
+    channel_id: Uuid,
+    kind: ChannelKind,
+) -> Result<bool, ApiError> {
+    Ok(
+        voice_moderation::channels(db, member.server.id, &[channel_id])
+            .await?
+            .iter()
+            .any(|channel| channel.kind == kind && member.sees(channel)),
+    )
+}
+
 async fn update_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -595,11 +628,21 @@ async fn update_server(
         &mut errors,
     );
     if let Some(Some(id)) = afk_channel
-        && !afk::takes_idle(&mut tx, &member, id).await?
+        && !sees_channel(&mut tx, &member, id, ChannelKind::Voice).await?
     {
         errors.insert("afk_channel_id", "invalid");
     }
     let afk_timeout = validate::afk_timeout(body.afk_timeout_s, &mut errors);
+    let system_channel = validate::optional_id(
+        body.system_channel_id.as_deref(),
+        "system_channel_id",
+        &mut errors,
+    );
+    if let Some(Some(id)) = system_channel
+        && !sees_channel(&mut tx, &member, id, ChannelKind::Text).await?
+    {
+        errors.insert("system_channel_id", "invalid");
+    }
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
@@ -610,6 +653,7 @@ async fn update_server(
         && default_notify_level.is_none()
         && afk_channel.is_none()
         && afk_timeout.is_none()
+        && system_channel.is_none()
     {
         return Ok(Json(member.into()));
     }
@@ -626,6 +670,7 @@ async fn update_server(
              default_notify_level = COALESCE($4, s.default_notify_level), \
              afk_channel_id = CASE WHEN $5 THEN $6 ELSE s.afk_channel_id END, \
              afk_timeout_s = COALESCE($7, s.afk_timeout_s), \
+             system_channel_id = CASE WHEN $8 THEN $9 ELSE s.system_channel_id END, \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -638,6 +683,8 @@ async fn update_server(
     .bind(afk_channel.is_some())
     .bind(afk_channel.flatten())
     .bind(afk_timeout)
+    .bind(system_channel.is_some())
+    .bind(system_channel.flatten())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -676,6 +723,11 @@ async fn update_server(
             "afk_timeout_s",
             member.server.afk_timeout_s,
             server.afk_timeout_s,
+        )
+        .field(
+            "system_channel",
+            channel::channel_name(&mut tx, member.server.system_channel_id).await?,
+            channel::channel_name(&mut tx, server.system_channel_id).await?,
         );
     audit::record(
         &mut tx,

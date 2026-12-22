@@ -25,6 +25,14 @@ pub enum SystemMessage {
     GroupAdded { by: Named, users: Vec<Named> },
     /// `user` left the group.
     GroupLeft { user: Named },
+    /// The line's author joined the server (GEL-138,
+    /// [`crate::servers::joins`]). The parameters hold no name: clients name
+    /// them as the author of any message, so a new name shows at once.
+    MemberJoined {
+        /// Their name when they joined, for `content` only.
+        #[serde(skip)]
+        name: String,
+    },
 }
 
 /// A person in a line, by the name they had when it was written: a client
@@ -51,6 +59,7 @@ impl SystemMessage {
                 format!("{}\n{}", by.name, users.join(", "))
             }
             Self::GroupLeft { user } => user.name.clone(),
+            Self::MemberJoined { name } => name.clone(),
         }
     }
 }
@@ -128,5 +137,15 @@ mod tests {
             serde_json::json!({ "kind": "group_left", "params": { "user": { "id": ben.id, "name": "Ben" } } })
         );
         assert_eq!(left.plain(), "Ben");
+    }
+
+    /// GEL-138: `params` stays an object, which the clients ask for.
+    #[test]
+    fn a_member_joined_keeps_the_name_out_of_its_params() {
+        let line = SystemMessage::MemberJoined { name: "Ben".into() };
+        let json = serde_json::json!({ "kind": "member_joined", "params": {} });
+        assert_eq!(serde_json::to_value(&line).unwrap(), json);
+        assert_eq!(line.plain(), "Ben");
+        serde_json::from_value::<SystemMessage>(json).unwrap();
     }
 }

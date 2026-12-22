@@ -295,8 +295,24 @@ impl Client {
         Self::with_state(ws_state(pool))
     }
 
+    /// A server created with it starts without the lines about who joined
+    /// (GEL-138), as those from before v0.30: its channels hold only what a
+    /// test writes, and no event of a line comes in between. A test about
+    /// the lines creates its server with [`Self::send_raw`], which leaves
+    /// them on, or switches them on.
     pub async fn send(&mut self, method: Method, path: &str, body: Option<Value>) -> Response {
-        self.send_with(method, path, body, |_| {}).await
+        let creates = method == Method::POST && path == "/api/servers";
+        let mut response = self.send_with(method, path, body, |_| {}).await;
+        if creates && response.status == StatusCode::CREATED {
+            let id: uuid::Uuid = response.body["id"].as_str().unwrap().parse().unwrap();
+            sqlx::query("UPDATE servers SET system_channel_id = NULL WHERE id = $1")
+                .bind(id)
+                .execute(&self.db)
+                .await
+                .unwrap();
+            response.body["system_channel_id"] = Value::Null;
+        }
+        response
     }
 
     /// Like [`send`] but keeps the raw body (redirects, file bytes).

@@ -758,6 +758,56 @@ async fn a_declared_notification_leads_to_the_public_address(pool: PgPool) {
     );
 }
 
+/// GEL-138: who joins is no news for anyone's device.
+#[sqlx::test]
+async fn a_line_that_someone_joined_pushes_to_nobody(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    subscribe(&mut a, &Browser::new(&service, "ada")).await;
+    let lines = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({ "system_channel_id": channel })),
+        )
+        .await;
+    assert_eq!(lines.status, StatusCode::OK, "{}", lines.body);
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = cara
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let page = a
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel}/messages"),
+            None,
+        )
+        .await;
+    let last = page.body["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["system"]["kind"], "member_joined", "{last}");
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+    // The device does take what someone writes.
+    post(&mut b, &channel, "Hallo Cara").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["ada"]);
+}
+
 #[sqlx::test]
 async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     let World {

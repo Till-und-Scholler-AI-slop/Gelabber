@@ -969,6 +969,16 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .send(Method::POST, "/api/servers", Some(new_server.clone()))
         .await;
     let server_id = id_of(&res.body);
+    let channels = res.body["channels"].as_array().unwrap();
+    let starter = id_of(channels.iter().find(|c| c["kind"] == "text").unwrap());
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server_id}"),
+            Some(json!({ "system_channel_id": starter })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let res = ada
         .send(
             Method::POST,
@@ -1046,6 +1056,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(server["settings"]["default_notify_level"], "all");
     assert!(server["settings"]["afk_channel_id"].is_null());
     assert_eq!(server["settings"]["afk_timeout_s"], 900);
+    assert_eq!(server["settings"]["system_channel_id"], json!(starter));
     assert_eq!(server["settings"]["mention_limit"], 10);
     assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
     assert!(
