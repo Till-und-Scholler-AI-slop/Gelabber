@@ -119,6 +119,7 @@ import {
   PencilIcon,
   PhoneIcon,
   PlusIcon,
+  SearchIcon,
   SpeakerIcon,
   UserPlusIcon,
   UsersIcon,
@@ -144,6 +145,7 @@ import {
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
 import { ServerProfileDialog } from "./ServerProfileDialog.tsx";
+import { openSwitcher } from "./switcherOpen.ts";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -379,13 +381,7 @@ export function ChannelSidebar({
   const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
   const serverMuted = useServerMuted(server.id);
-  const drawer = useNavigationDrawer();
-  // On a phone these open from the drawer: it goes first, so the dialog is
-  // not stacked on top of it and gives focus back to the drawer's button.
-  const fromDrawer = (open: () => void) => {
-    if (drawer.open) void drawer.hide().then(open);
-    else open();
-  };
+  const { closeFirst: fromDrawer } = useNavigationDrawer();
   const invite = () => fromDrawer(() => setInviting(true));
   const leave = useLeaveFromMenu();
   // A new channel goes where the user is: the category of the channel open.
@@ -467,6 +463,12 @@ export function ChannelSidebar({
             />
           </nav>
         </details>
+        <IconButton
+          label={t("switcher.open")}
+          onClick={() => fromDrawer(openSwitcher)}
+        >
+          <SearchIcon />
+        </IconButton>
         {can(server, "create_invites") ? (
           <IconButton label={t("serverMenu.invite")} onClick={invite}>
             <LinkIcon />

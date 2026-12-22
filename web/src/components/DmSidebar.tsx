@@ -19,7 +19,13 @@ import type { Conversation, DirectMessage } from "../dms/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { formatTyping, presenceOf, usePresenceStore } from "../ws/live.ts";
-import { MoreIcon, PencilIcon, PinIcon, PlusIcon } from "./Icons.tsx";
+import {
+  MoreIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  SearchIcon,
+} from "./Icons.tsx";
 import { NewMessageDialog } from "./NewMessageDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { GroupAvatar } from "./GroupAvatar.tsx";
@@ -58,6 +64,7 @@ import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonEntries } from "../people/usePersonEntries.ts";
 import { StyledName } from "./StyledName.tsx";
+import { openSwitcher } from "./switcherOpen.ts";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 
 const ROW_PX = 48;
@@ -70,13 +77,10 @@ export function DmSidebar({
   activeChannelId: string | undefined;
 }) {
   const t = useT(dmsCatalog);
+  const ts = useT(shell);
   const [writing, setWriting] = useState(false);
-  const drawer = useNavigationDrawer();
-  // From the phone drawer the dialog takes the drawer's place.
-  const startNew = () => {
-    if (drawer.open) void drawer.hide().then(() => setWriting(true));
-    else setWriting(true);
-  };
+  const { closeFirst: fromDrawer } = useNavigationDrawer();
+  const startNew = () => fromDrawer(() => setWriting(true));
   return (
     <aside
       aria-label={t("sidebar.label")}
@@ -95,6 +99,12 @@ export function DmSidebar({
             {t("sidebar.title")}
           </Link>
         </h2>
+        <IconButton
+          label={ts("switcher.open")}
+          icon={<SearchIcon size={18} />}
+          size="sm"
+          onClick={() => fromDrawer(openSwitcher)}
+        />
         <IconButton
           label={t("newMessage")}
           icon={<PlusIcon size={18} />}

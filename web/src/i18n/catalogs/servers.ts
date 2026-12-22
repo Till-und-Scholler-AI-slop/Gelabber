@@ -177,7 +177,6 @@ export const servers = defineCatalog(
     "expiry.expired": "abgelaufen",
 
     "overview.label": "Übersicht",
-    "overview.search": "Springen zu …",
     "overview.greetingMorning": "Guten Morgen, {name}",
     "overview.greetingDay": "Guten Tag, {name}",
     "overview.greetingEvening": "Guten Abend, {name}",
@@ -479,7 +478,6 @@ export const servers = defineCatalog(
     "expiry.expired": "expired",
 
     "overview.label": "Overview",
-    "overview.search": "Jump to …",
     "overview.greetingMorning": "Good morning, {name}",
     "overview.greetingDay": "Good afternoon, {name}",
     "overview.greetingEvening": "Good evening, {name}",

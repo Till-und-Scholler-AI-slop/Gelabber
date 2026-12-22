@@ -727,6 +727,7 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Server(*s));
                     m.channels.insert(*s, *c);
+                    m.visit(*c);
                 });
             }
         }
@@ -737,6 +738,7 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
                 state::remember(ui.ctx(), user, |m| {
                     m.place = Some(Place::Dm(*c));
                     m.dm = Some(*c);
+                    m.visit(*c);
                 });
             }
         }

@@ -385,7 +385,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
     }
     let field = Rect::from_min_size(pos2(right - w, rect.top() + 25.5 - 16.0), vec2(w, 32.0));
     let response = common::click(ui, field, Id::unique("overview-search"));
-    let label = servers::overview_search();
+    let label = shell::switcher_open();
     crate::widgets::announce(&response, egui::Role::Button, label);
     painter.rect(
         field,

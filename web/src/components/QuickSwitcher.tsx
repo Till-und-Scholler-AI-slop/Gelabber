@@ -1,5 +1,6 @@
 // Strg/⌘+K: jump to any server, channel or direct message by typing part
-// of its name. With nothing typed it lists what is unread first.
+// of its name. With nothing typed it lists what is unread first, then the
+// places opened last.
 
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useMemo, useState, type CSSProperties } from "react";
@@ -14,6 +15,7 @@ import {
   useLastChannel,
 } from "../servers/lastChannel.ts";
 import { openForeignInvite } from "../servers/inviteCode.ts";
+import { NO_RECENT_PLACES, useRecentPlaces } from "../servers/recentPlaces.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { useMediaSettings } from "../voice/settings.ts";
@@ -55,7 +57,7 @@ export function QuickSwitcher({
 }: {
   open: boolean;
   onClose: () => void;
-  /** The conversation open now, left out of the list. */
+  /** The conversation or server overview open now, left out of the list. */
   current: string | undefined;
 }) {
   const t = useT(shell);
@@ -83,6 +85,7 @@ function SwitcherBody({
   const badges = useBadges();
   const everything = useMarkEverythingRead();
   const byUser = useLastChannel((s) => s.byUser);
+  const recent = useRecentPlaces((s) => s.byUser[userId] ?? NO_RECENT_PLACES);
   const nicknames = useNicknames();
   const entries = useMemo(
     () =>
@@ -107,16 +110,19 @@ function SwitcherBody({
       nicknames,
     ],
   );
-  const options = switcherResults(entries, query, window.location.origin).map(
-    (entry): PickerOption<SwitchTarget> => ({
-      id: entry.id,
-      value: entry.target,
-      label: entry.kind === "text" ? `#${entry.label}` : entry.label,
-      detail: entry.detail,
-      icon: <EntryIcon entry={entry} />,
-      trailing: <EntryBadge entry={entry} />,
-    }),
-  );
+  const options = switcherResults(
+    entries,
+    query,
+    recent,
+    window.location.origin,
+  ).map((entry): PickerOption<SwitchTarget> => ({
+    id: entry.id,
+    value: entry.target,
+    label: entry.kind === "text" ? `#${entry.label}` : entry.label,
+    detail: entry.detail,
+    icon: <EntryIcon entry={entry} />,
+    trailing: <EntryBadge entry={entry} />,
+  }));
 
   const go = (target: SwitchTarget) => {
     onClose();
@@ -170,6 +176,7 @@ function SwitcherBody({
       <Picker
         label={t("switcher.label")}
         placeholder={t("switcher.placeholder")}
+        hint={t("switcher.prefixes")}
         query={query}
         onQuery={setQuery}
         options={options}

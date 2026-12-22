@@ -54,9 +54,18 @@ pub struct PickerState {
     pub query: String,
     active: usize,
     list_max: Option<f32>,
+    hint: Option<&'static str>,
 }
 
 impl PickerState {
+    /// With a line under the field: what else it understands.
+    pub fn with_hint(hint: &'static str) -> Self {
+        Self {
+            hint: Some(hint),
+            ..Self::default()
+        }
+    }
+
     /// For a dialog with more under the list: it is `list_max` high at most.
     pub fn with_list_max(list_max: f32) -> Self {
         Self {
@@ -124,6 +133,7 @@ pub fn show(
     let before = state.query.clone();
     let field = TextField::new(id, &mut state.query)
         .placeholder(placeholder)
+        .hint(state.hint)
         .autofocus(true)
         .show(ui);
     field.response.widget_info(|| {

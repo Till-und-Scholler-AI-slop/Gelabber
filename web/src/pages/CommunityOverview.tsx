@@ -50,6 +50,7 @@ import { useOpenJoinRequests } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 import { voice as voiceTexts } from "../i18n/catalogs/voice.ts";
 import { compareNames } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
@@ -176,7 +177,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
 
 /** "Springen zu …": the quick switcher, as Strg/⌘+K opens it. */
 function JumpField() {
-  const t = useT(servers);
+  const t = useT(shell);
   const { mod } = keyNames(isMac());
   return (
     <button
@@ -186,7 +187,7 @@ function JumpField() {
       aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
     >
       <SearchIcon size={15} />
-      <span className="overview-jump__label">{t("overview.search")}</span>
+      <span className="overview-jump__label">{t("switcher.open")}</span>
       <kbd>
         {mod} K{/* i18n-ok */}
       </kbd>

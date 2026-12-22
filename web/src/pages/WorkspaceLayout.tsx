@@ -205,6 +205,9 @@ function WorkspaceFrame({
   const drawer = useNavigationDrawer();
   const navigationId = useId();
   const { channelId } = useParams({ strict: false });
+  const onOverview = useRouterState({
+    select: (s) => s.location.pathname === `/s/${serverId}`,
+  });
   const switching = useSwitcherOpen((s) => s.open);
   const showingKeys = useShortcutSheetOpen((s) => s.open);
   // Gone with the page it was opened on, not back on the next one.
@@ -314,7 +317,7 @@ function WorkspaceFrame({
       <QuickSwitcher
         open={switching}
         onClose={closeSwitcher}
-        current={channelId}
+        current={channelId ?? (onOverview ? serverId : undefined)}
       />
       <InboxPanel />
       <ShortcutSheet open={showingKeys} onClose={closeShortcutSheet} />

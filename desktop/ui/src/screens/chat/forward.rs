@@ -201,7 +201,7 @@ impl ForwardDialog {
         let (ids, rows): (Vec<Uuid>, Vec<Row>) = found
             .iter()
             .filter_map(|entry| {
-                let channel = channel_of(entry)?;
+                let channel = entry.target.conversation()?;
                 let checked = self.chosen.iter().any(|row| row.to.channel == channel);
                 let row = Row {
                     checked: Some(checked),
@@ -383,13 +383,6 @@ impl ForwardDialog {
     }
 }
 
-fn channel_of(entry: &Entry) -> Option<Uuid> {
-    match entry.target {
-        Target::Channel(_, id) | Target::Dm(id) => Some(id),
-        Target::Server(_) => None,
-    }
-}
-
 /// The conversations the user writes in, and sends files in if `files`, the
 /// one with the newest message first; also the servers whose details are
 /// missing.
@@ -401,7 +394,7 @@ fn conversations(
 ) -> (Vec<Entry>, Vec<Uuid>) {
     let me = s.me().map(|me| me.id).unwrap_or_default();
     let writes = |entry: &Entry| match entry.target {
-        Target::Server(_) => false,
+        Target::Server(_) | Target::MarkEverythingRead => false,
         Target::Dm(id) => {
             s.group(id).is_some()
                 || s.dm(id).is_some_and(|dm| {
@@ -432,6 +425,6 @@ fn conversations(
         entry.badge = Badge::default();
     }
     let latest = |id| s.read.get(&id).and_then(|read| read.latest_order);
-    entries.sort_by_key(|entry| Reverse(channel_of(entry).and_then(latest)));
+    entries.sort_by_key(|entry| Reverse(entry.target.conversation().and_then(latest)));
     (entries, missing)
 }

@@ -502,6 +502,19 @@
       ]
     },
     {
+      "name": "quick-switcher-prefix",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "key": "Control+k"
+        },
+        {
+          "type": "!"
+        }
+      ]
+    },
+    {
       "name": "quick-switcher-empty",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
@@ -1866,6 +1879,9 @@
           "key": "Tab"
         },
         {
+          "key": "Tab"
+        },
+        {
           "key": "ArrowDown"
         },
         {
@@ -1878,6 +1894,9 @@
       "path": "/d/{dm}",
       "user": "lena",
       "actions": [
+        {
+          "key": "Tab"
+        },
         {
           "key": "Tab"
         },

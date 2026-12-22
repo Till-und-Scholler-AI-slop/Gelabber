@@ -48,9 +48,8 @@ const NO_BADGE: Badge = { count: 0, dot: false };
 
 /**
  * Every server, the channels of the servers whose details are loaded and
- * every direct message. The conversation open right now is left out. With
- * something unread, "Alles als gelesen markieren" leads the entries read
- * already.
+ * every direct message. The conversation or server overview open right now is
+ * left out.
  */
 export function switchEntries({
   servers,
@@ -67,6 +66,7 @@ export function switchEntries({
   dms: readonly Conversation[];
   /** By channel id. */
   badges: ReadonlyMap<string, Badge>;
+  /** The channel, direct message or server whose page is open. */
   current: string | undefined;
   /** Something to mark read. */
   unread: boolean;
@@ -128,6 +128,7 @@ export function switchEntries({
         badge,
       });
     }
+    if (server.id === current) continue;
     entries.push({
       id: `server:${server.id}`,
       kind: "server",
@@ -219,17 +220,70 @@ export function rankEntries<Entry extends SwitchEntry>(
     .map(({ entry }) => entry);
 }
 
+/** What a query's first character narrows the switcher to. */
+const PREFIXES: ReadonlyMap<string, SwitchEntry["kind"]> = new Map([
+  ["#", "text"],
+  ["!", "voice"],
+  ["*", "server"],
+  ["@", "dm"],
+]);
+
+/** Recent places the empty query lists. */
+const RECENT_SHOWN = 8;
+
+/**
+ * The entries while nothing is typed: "Alles als gelesen markieren" and what
+ * is unread, then the places opened last, then the rest as it comes. Without
+ * an unread mark (what is unread is muted) the last place leads and the
+ * action follows the recent ones.
+ */
+function unsearched(
+  entries: readonly SwitchEntry[],
+  recent: readonly string[],
+  limit = 50,
+): SwitchEntry[] {
+  const action = entries.filter((entry) => entry.kind === "action");
+  const unread = rankEntries(
+    entries.filter((entry) => unreadRank(entry.badge) > 0),
+    "",
+    limit,
+  );
+  const visited = recent
+    .flatMap(
+      (id) =>
+        entries.find(
+          ({ target, badge }) =>
+            "channelId" in target &&
+            target.channelId === id &&
+            unreadRank(badge) === 0,
+        ) ?? [],
+    )
+    .slice(0, RECENT_SHOWN);
+  const lead =
+    unread.length > 0
+      ? [...action, ...unread, ...visited]
+      : [...visited, ...action];
+  return [...new Set([...lead, ...entries])].slice(0, limit);
+}
+
 /**
  * What the switcher lists for `query`: the entries that match and, for an
  * invite, the way to it. A link leads. A bare code comes last, as an
- * ordinary word of 12 letters can look like one. `origin` is this app's own.
+ * ordinary word of 12 letters can look like one. `recent` are the channels
+ * opened last, newest first; `origin` is this app's own.
  */
 export function switcherResults(
   entries: readonly SwitchEntry[],
   query: string,
+  recent: readonly string[],
   origin: string,
 ): SwitchEntry[] {
-  const ranked = rankEntries(entries, query);
+  const kind = PREFIXES.get(query.charAt(0));
+  const text = kind ? query.slice(1) : query;
+  const listed = kind ? entries.filter((e) => e.kind === kind) : entries;
+  const ranked = text.trim()
+    ? rankEntries(listed, text)
+    : unsearched(listed, recent);
   const parsed = parseInvite(query, origin);
   if ("code" in parsed) {
     const open: SwitchEntry = {
