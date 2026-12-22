@@ -560,7 +560,7 @@ Title **"Zu {server} einladen"**. Panel column gap 12:
 | new-link error | 12px danger "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter." |
 | disclosure | margin-top 4, border-top 1, padding-top 12; summary inline-flex gap 4, min-height 32, 500 13px muted (hover text): **"Link-Optionen ändern"** + `ChevronIcon 14` rotated −90° (closed) / 0° (open) |
 | chips | column gap 8, margin-top 8: caps label **"LÄUFT AB NACH"** (margin-top 8), ChipGroup "1 Stunde", "24 Stunden", "7 Tage" (default), "Nie"; caps **"WIE OFT NUTZBAR"**, ChipGroup "1", "5", "25", "Unbegrenzt" (default) |
-| roles (v0.30, GEL-127) | only with `manage_server` and at least one role to give, and not on a v0.29 server: caps label **"ROLLEN VERGEBEN"** (margin-top 8), a list of max-height 200 with one checkbox row each (min-height 36: box 20, role dot, name 13px), in role order: the roles below the own highest one whose flags one holds, never an administrator role. With one checked, 12px below the list "Wer diesen Link hat, bekommt diese Rollen."; where new members wait (GEL-157) also "Mitglieder mit einer Rolle haben keine Wartezeit." |
+| roles (v0.30, GEL-127) | only with `manage_server` and at least one role to give, and not on a v0.29 server: caps label **"ROLLEN VERGEBEN"** (margin-top 8), a list of max-height 200 with one checkbox row each (min-height 36: box 20, role dot, name 13px), in role order: the roles below the own highest one whose flags one holds, never an administrator role. With one checked, 12px below the list "Wer diesen Link hat, bekommt diese Rollen."; where new members wait (GEL-157) also "Mitglieder mit einer Rolle haben keine Wartezeit.", unless members can pick every checked role themselves (GEL-163) |
 | friends (v0.30, GEL-123) | border-top 1; caps label **"AN FREUNDE SENDEN"**; from nine friends on a search field; rows of min-height 48 in a list of max-height 250: avatar 32, name 600 13px over `@username` 12px muted, then sm **"Senden"**, or muted 13px **"Gesendet"** or **"Mitglied"** (already in the server). Deactivated friends are left out, the whole block without friends. "Senden" opens or creates the DM and posts the link as a message; the link then stays when the dialog closes, like a copied one. A failure puts its reason in place of the username, and "Senden" sends the same message (`nonce`) again |
 
 Status messages: copied "Link kopiert · {summary}" (success), "Link wird erstellt…", "Kopieren fehlgeschlagen. Kopiere den Link manuell." (error), after a terms change "Neuer Link · {summary}". Summary words: expiry "gültig 1 Stunde/24 Stunden/7 Tage" or "unbegrenzt gültig"; uses "{n}-mal nutzbar" or "unbegrenzt nutzbar"; roles "vergibt 1 Rolle" / "vergibt {n} Rollen", left out without any. Create failure: LoadError "Der Einladungslink konnte nicht erstellt werden. {errorMessage}". Request: `POST /servers/{id}/invites` with body from `inviteInput` (`inviteTerms.ts:37-44`, `servers/api.ts:82-83`): `expires_in_hours` 1 / 24 / 168 (omitted for "Nie") and `max_uses` 1 / 5 / 25 (omitted for "Unbegrenzt"), and `role_ids` when roles are checked — default terms send `{"expires_in_hours":168}`. The summary is replaced by the InlineStatus while one is shown (`InviteDialog.tsx:208-211`).
@@ -806,6 +806,17 @@ Modal **"Serverprofil bearbeiten"** from the server's menu, for every member. Un
 - The desktop app keeps "Speichern" and "Abbrechen" in the dialog's footer, as the fields scroll in a small window.
 
 ---
+
+### 8.5 "Rollen wählen" (v0.30, GEL-163; `servers/RoleChoice.tsx`, desktop `shell/role_choice.rs`)
+
+Modal **"Rollen wählen"** with one row per role that members pick for themselves, highest first: dot and name (13px), the description under them (12px, muted), a switch at the right. The whole row toggles and saves at once; the channels follow. Above the rows, muted: "Du kannst deine Auswahl jederzeit im Servermenü ändern."; during a timeout its sentence, with the switches off; without such roles "Dieser Server hat keine Rollen zum Auswählen.".
+
+- **From the server menu**, below "Serverprofil bearbeiten", for every member but the owner, while the server has such roles. Footer: primary "Fertig".
+- **After joining**, once per membership while `role_choice` is set (protocol-rest-auth §4.2a), on the server's pages, after the username question and never over another dialog. Footer: secondary "Überspringen", once a role is on primary "Fertig". Closing it any way ends the step. `joinStep` (`servers/joinSteps.ts`, native `join_step`) names the step to show first.
+
+In the role editor, below "Jeder darf diese Rolle erwähnen": the switch **"Mitglieder können diese Rolle selbst wählen"**, off limits with "Nur für Rollen ohne Rechte" while the role has permissions, and the field **"Beschreibung"** (at most 100 characters, saves like the name). While the option is on, the permission switches are off limits, and a line above them says why. In "Zugriff" of a channel or category (§5.5) such a role has the line "Jedes Mitglied kann diese Rolle selbst wählen." under its name.
+
+The desktop app shows none of it on a v0.29 server (remove in v0.31).
 
 ## 9. Context menus
 
