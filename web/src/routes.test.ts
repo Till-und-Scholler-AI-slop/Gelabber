@@ -594,11 +594,18 @@ describe("the directory route", () => {
       lang: "de",
       topic: "music",
     });
-    // An unknown topic shows all.
-    expect(validateDiscoverSearch({ topic: "sports" })).toEqual({});
     expect(validateDiscoverSearch({ q: 1984 })).toEqual({ q: "1984" });
     expect(validateDiscoverSearch({ q: "   ", lang: "english" })).toEqual({});
     expect(validateDiscoverSearch({ q: "x".repeat(150) }).q).toHaveLength(100);
+  });
+
+  // The router lays what a route keeps over the raw address, so a value that
+  // was only left out would still reach the page.
+  it("shows all for a topic or a language it does not know (GEL-168)", () => {
+    const match = router
+      .matchRoutes("/discover", { topic: "sports", lang: "english" })
+      .at(-1);
+    expect(match?.search).toEqual({});
   });
 });
 
