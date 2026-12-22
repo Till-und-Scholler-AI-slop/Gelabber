@@ -175,8 +175,8 @@ export function VoiceRoom({
   const t = useT(texts);
   const tr = useT(rolesCatalog);
   const ta = useT(authCatalog);
-  // A timeout (GEL-113) or a waiting period (GEL-157) says until when in
-  // place of "Beitreten".
+  // A timeout (GEL-113), rules not accepted yet (GEL-160) or a waiting
+  // period (GEL-157) says so in place of "Beitreten".
   const hold = useActiveHold(server);
   const preview = usePreview(server.id) !== null;
   /** In a role preview: whether the role itself may join. */

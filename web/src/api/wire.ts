@@ -25,6 +25,7 @@ import type {
   Member,
   MemberJoin,
   OwnTemplate,
+  Rules,
   Server,
   ServerDetail,
   ServerRole,
@@ -144,7 +145,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.afk_channel_id) &&
   count(value.afk_timeout_s) &&
   textOrNull(value.system_channel_id) &&
-  absentOr(value.role_choice, flag);
+  absentOr(value.role_choice, flag) &&
+  absentOr(value.needs_rules, flag);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -238,6 +240,14 @@ const isWelcomeOrNull = (value: unknown) =>
   value === null ||
   (record(value) && text(value.text) && text(value.updated_at));
 
+export const isRules: Check<Rules> = (value): value is Rules =>
+  record(value) &&
+  text(value.text) &&
+  flag(value.required) &&
+  count(value.version);
+
+const isRulesOrNull = (value: unknown) => value === null || isRules(value);
+
 export const isServerDetail: Check<ServerDetail> = (
   value,
 ): value is ServerDetail =>
@@ -251,7 +261,8 @@ export const isServerDetail: Check<ServerDetail> = (
   absentOr(
     (value as Fields).directory_join_mode,
     (mode) => mode === null || isJoinMode(mode),
-  );
+  ) &&
+  absentOr((value as Fields).rules, isRulesOrNull);
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 

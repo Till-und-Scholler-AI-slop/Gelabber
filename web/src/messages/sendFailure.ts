@@ -120,9 +120,13 @@ export function sendFailure(
   // Over the server's mention limit: "Bearbeiten" takes it back to trim.
   if (error.code === "too_many_mentions")
     return { text: apiErrorMessage(error), retry: false };
-  // A timeout (GEL-113) or a waiting period (GEL-157) names its end, after
-  // which the same send goes.
-  if (error.code === "timed_out" || error.code === "waiting_period")
+  // The same send goes once a timeout (GEL-113) or a waiting period
+  // (GEL-157) ended, or the rules (GEL-160) are accepted.
+  if (
+    error.code === "timed_out" ||
+    error.code === "rules_not_accepted" ||
+    error.code === "waiting_period"
+  )
     return { text: apiErrorMessage(error), retry: true };
   if (FINAL.includes(error.code))
     return { text: errorMessage(error.code), retry: false };

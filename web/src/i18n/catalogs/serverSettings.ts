@@ -32,8 +32,21 @@ export const serverSettings = defineCatalog(
     "welcomeText.label": "Willkommenstext",
     "welcomeText.hint":
       "Steht für alle Mitglieder oben in der Übersicht. Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten.",
-    "welcomeText.count": "{length} / {max} Zeichen",
-    "welcomeText.preview": "Vorschau",
+    "serverText.count": "{length} / {max} Zeichen",
+    "serverText.preview": "Vorschau",
+    "rules.label": "Regeln",
+    "rules.hint":
+      "Alle Mitglieder finden sie in der Übersicht und im Servermenü.",
+    "rules.textHint":
+      "Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten. Leer hat der Server keine Regeln.",
+    "rules.requiredLabel": "Mitglieder müssen die Regeln akzeptieren",
+    "rules.requiredHint":
+      "Neue Mitglieder können erst danach schreiben, reagieren und Sprachkanälen beitreten. Wer schon Mitglied ist, wird nicht gefragt.",
+    "rules.askAgain": "Alle erneut fragen",
+    "rules.askAgainTitle": "Alle erneut fragen?",
+    "rules.askAgainMessage":
+      "Jedes Mitglied außer dir muss die Regeln akzeptieren, bevor es wieder schreibt, reagiert oder einem Sprachkanal beitritt. Laufende Anrufe gehen weiter.",
+    "rules.askedAgain": "Alle werden gefragt.",
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
@@ -511,6 +524,8 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden",
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
+    "audit.action.server.rulesAskAgain":
+      "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen",
     "audit.action.server.templateCreate":
       "{actor} hat einen Vorlagenlink erstellt",
     "audit.action.server.templateSync":
@@ -721,8 +736,21 @@ export const serverSettings = defineCatalog(
     "welcomeText.label": "Welcome text",
     "welcomeText.hint":
       "Shown to every member at the top of the overview. Formatting, links, #channels and emoji work as in messages.",
-    "welcomeText.count": "{length} / {max} characters",
-    "welcomeText.preview": "Preview",
+    "serverText.count": "{length} / {max} characters",
+    "serverText.preview": "Preview",
+    "rules.label": "Rules",
+    "rules.hint":
+      "Every member finds them on the overview and in the server menu.",
+    "rules.textHint":
+      "Formatting, links, #channels and emoji work as in messages. Left empty, the server has no rules.",
+    "rules.requiredLabel": "Members must accept the rules",
+    "rules.requiredHint":
+      "Only then can new members write, react and join voice channels. Whoever is a member already is not asked.",
+    "rules.askAgain": "Ask everyone again",
+    "rules.askAgainTitle": "Ask everyone again?",
+    "rules.askAgainMessage":
+      "Every member but you has to accept the rules before they write, react or join a voice channel again. Running calls go on.",
+    "rules.askedAgain": "Everyone will be asked.",
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
@@ -1164,6 +1192,8 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} paused joins and new direct messages until they are resumed",
     "audit.action.server.joinsResume": "{actor} resumed joins",
+    "audit.action.server.rulesAskAgain":
+      "{actor} asked every member to accept the rules again",
     "audit.action.server.templateCreate": "{actor} created a template link",
     "audit.action.server.templateSync": "{actor} synced the template link",
     "audit.action.server.templateDelete": "{actor} deleted the template link",

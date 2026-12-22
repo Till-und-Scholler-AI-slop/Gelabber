@@ -147,6 +147,22 @@ describe("jq: a queue changed", () => {
   });
 });
 
+// GEL-160: accepted in the browser, the desktop app writes too.
+it("ra: the rules accepted on another device ask nothing here", async () => {
+  const queryClient = client();
+  const { userId, generation } = stamp;
+  const list = serverKeys.list(userId, generation);
+  const detail = serverKeys.detail(userId, generation, "home");
+  const asks = { ...server("home", "Wohnzimmer"), needs_rules: true };
+  queryClient.setQueryData(list, [asks, { ...asks, id: "keller" }]);
+  queryClient.setQueryData(detail, asks);
+  await applyDirectoryFrame(queryClient, stamp, { op: "ra", s: "home" });
+  expect(
+    queryClient.getQueryData<Server[]>(list)?.map((s) => s.needs_rules),
+  ).toEqual([false, true]);
+  expect(queryClient.getQueryData<Server>(detail)?.needs_rules).toBe(false);
+});
+
 describe("jq: new requests are announced", () => {
   const lena = { id: "lena", name: "Lena", username: "lena", avatar_url: null };
 

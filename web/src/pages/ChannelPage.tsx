@@ -279,8 +279,8 @@ function TextChat({
   const talk = voice ? null : talksIn(server, userId, channel);
   const held = can(server, "send_messages");
   const writes = held && (talk === null || talk.talks);
-  // A timeout (GEL-113) or a new member's waiting period (GEL-157) holds
-  // back writing and reacting until it ends.
+  // A timeout (GEL-113), rules not accepted yet (GEL-160) or a new member's
+  // waiting period (GEL-157) holds back writing and reacting.
   const hold = useActiveHold(server);
   const readOnlyNote = hold
     ? holdSentence(hold)

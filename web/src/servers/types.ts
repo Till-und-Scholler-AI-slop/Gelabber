@@ -94,6 +94,10 @@ export type Server = {
    * whether it needs a message. Absent likewise (remove in v0.31). */
   join_request_prompt?: string | null;
   join_message_required?: boolean;
+  /** The caller has to accept `ServerDetail.rules` before they write, react
+   * or join voice (GEL-160). Absent from a v0.29 server: nothing to accept
+   * (remove in v0.31). */
+  needs_rules?: boolean;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -279,6 +283,18 @@ export type ServerDetail = Server & {
    * (GEL-168), `null` while they do not. Absent from a v0.29 server: `null`
    * (remove in v0.31). */
   directory_join_mode?: JoinMode | null;
+  /** The rules (GEL-160); null for none. Absent from a v0.29 server, which
+   * knows no rules: nothing offers them (remove in v0.31). */
+  rules?: Rules | null;
+};
+
+export type Rules = {
+  /** A message's text, in wire form; it mentions nobody. */
+  text: string;
+  /** New members accept them before they take part. */
+  required: boolean;
+  /** What a member accepts; "Alle erneut fragen" raises it. */
+  version: number;
 };
 
 /** What someone who may manage the server wrote for its overview. */
@@ -426,6 +442,9 @@ export type UpdateServerInput = {
   /** Empty for none. */
   join_request_prompt?: string;
   join_message_required?: boolean;
+  /** The text of `rules`; empty for none. */
+  rules_text?: string;
+  rules_required?: boolean;
 };
 
 export type CreateInviteInput = {

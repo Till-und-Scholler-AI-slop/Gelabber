@@ -92,8 +92,9 @@ function offerJoin(input: CallInput, joined?: () => void): void {
   const server = self
     ? readServer(queryClient, self, input.serverId)
     : undefined;
-  // A timeout (GEL-113) or a waiting period (GEL-157) in the server keeps
-  // the user out of its calls: it says until when instead of joining.
+  // A timeout (GEL-113), rules not accepted yet (GEL-160) or a waiting
+  // period (GEL-157) in the server keeps the user out of its calls: it says
+  // so instead of joining.
   const hold = server ? activeHold(server) : null;
   if (hold) {
     notify(holdSentence(hold));

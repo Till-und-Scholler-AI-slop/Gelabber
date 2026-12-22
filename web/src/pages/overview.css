@@ -206,7 +206,7 @@
   outline: 2px solid var(--lr-focus);
   outline-offset: 2px;
 }
-.overview-welcome-add {
+.overview-aside {
   align-self: flex-start;
 }
 

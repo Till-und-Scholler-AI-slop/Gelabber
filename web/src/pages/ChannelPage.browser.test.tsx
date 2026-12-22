@@ -496,6 +496,30 @@ describe("a new member who waits", () => {
   });
 });
 
+// GEL-160: rules not accepted yet hold back writing and reacting.
+it("says to accept the rules in place of the field until the member did", async () => {
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+  const react = () => page.getByRole("button", { name: "Reagieren" });
+  served = {
+    ...server(["allgemein"]),
+    permissions: ["send_messages", "add_reactions"],
+    needs_rules: true,
+  };
+  const { client } = await mount("allgemein");
+  await expect
+    .element(page.getByText("Akzeptiere die Regeln, um mitzumachen."))
+    .toBeVisible();
+  expect(field().query()).toBeNull();
+  expect(react().query()).toBeNull();
+
+  client.setQueryData(serverKeys.detail("lena", scopeGeneration(), "s1"), {
+    ...served,
+    needs_rules: false,
+  });
+  await expect.element(field()).toBeVisible();
+  await expect.element(react()).toBeVisible();
+});
+
 // GEL-103: the start says whom a limited channel is for and offers the
 // next step.
 describe("the start of a channel", () => {

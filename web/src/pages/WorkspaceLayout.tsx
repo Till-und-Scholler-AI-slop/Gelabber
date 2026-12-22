@@ -59,7 +59,8 @@ import { forgetServer, useServer, useServers } from "../servers/queries.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
-import { JoinStepHost } from "../servers/RoleChoice.tsx";
+import { JoinStepHost } from "../servers/JoinStepHost.tsx";
+import { RulesBanner } from "../servers/Rules.tsx";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
@@ -395,6 +396,7 @@ function SelectedServer({
           server ? (
             <>
               <PreviewBanner server={server} />
+              <RulesBanner server={server} />
               <JoinsPauseBanner server={server} />
             </>
           ) : null

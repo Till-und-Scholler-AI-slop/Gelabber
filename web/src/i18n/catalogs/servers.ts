@@ -312,6 +312,15 @@ export const servers = defineCatalog(
       other: "{count} Mitglieder entfernt",
     },
     "error.roleNotCreated": "Rolle nicht erstellt.",
+    // The rules (GEL-160).
+    "rules.label": "Regeln",
+    "rules.title": "Regeln von {server}",
+    "rules.own": "Akzeptiere die Regeln, um mitzumachen.",
+    "rules.show": "Regeln ansehen",
+    "rules.accept": "Akzeptieren",
+    "rules.later": "Später",
+    "error.rulesNotAccepted": "Regeln nicht akzeptiert.",
+    "error.rulesNotAskedAgain": "Mitglieder nicht erneut gefragt.",
     // The roles members choose themselves (GEL-163).
     "roleChoice.title": "Rollen wählen",
     "roleChoice.text":
@@ -593,6 +602,14 @@ export const servers = defineCatalog(
       other: "{count} members removed",
     },
     "error.roleNotCreated": "Role not created.",
+    "rules.label": "Rules",
+    "rules.title": "Rules of {server}",
+    "rules.own": "Accept the rules to take part.",
+    "rules.show": "View rules",
+    "rules.accept": "Accept",
+    "rules.later": "Later",
+    "error.rulesNotAccepted": "Rules not accepted.",
+    "error.rulesNotAskedAgain": "Members not asked again.",
     "roleChoice.title": "Choose roles",
     "roleChoice.text":
       "You can change your choice in the server menu at any time.",

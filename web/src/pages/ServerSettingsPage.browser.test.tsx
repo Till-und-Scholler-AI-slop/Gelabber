@@ -10,13 +10,21 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
-import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
+import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { useKeptSteps } from "../servers/firstSteps.ts";
@@ -29,6 +37,7 @@ import type {
   Permission,
   ServerDetail,
   ServerRole,
+  UpdateServerInput,
 } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
 import type { ErrFrame } from "../ws/protocol.ts";
@@ -864,12 +873,12 @@ it("writes the welcome text with a preview, saves and removes it (GEL-156)", asy
       : null;
     return [200, server];
   });
-  await open(server);
+  await open({ ...server });
   const form = page.getByRole("region", { name: "Allgemein" });
   const field = form.getByRole("combobox", { name: "Willkommenstext" });
   const save = form.getByRole("button", { name: "Speichern" });
   await field.fill("**Hallo** @Tom, schau in #lounge");
-  const preview = () => document.querySelector(".welcome-text__preview");
+  const preview = () => document.querySelector(".server-text__preview");
   await expect
     .poll(() => preview()?.querySelector("strong")?.textContent)
     .toBe("Hallo");
@@ -909,6 +918,82 @@ it("does not send a welcome text over 2000 characters (GEL-156)", async () => {
 
   await page.getByRole("button", { name: "Zurücksetzen" }).click();
   await expect.element(field).toHaveValue("");
+});
+
+describe("the rules in the settings (GEL-160)", () => {
+  const rules = page.getByRole("region", { name: "Regeln" });
+  const field = rules.getByRole("combobox", { name: "Regeln" });
+  const required = rules.getByRole("switch", {
+    name: /^Mitglieder müssen die Regeln akzeptieren/,
+  });
+  const askAgain = rules.getByRole("button", { name: "Alle erneut fragen" });
+
+  it("are written, required at first, and no longer once switched off", async () => {
+    const server: ServerDetail = { ...SERVER, role: "owner", rules: null };
+    const sent: unknown[] = [];
+    stubApi(({ method, path, body }) => {
+      if (method !== "PATCH" || path !== "/api/servers/s1") return undefined;
+      sent.push(body);
+      const { rules_text, rules_required } = body as UpdateServerInput;
+      server.rules = {
+        text: rules_text ?? server.rules!.text,
+        required: rules_required ?? true,
+        version: 1,
+      };
+      return [200, server];
+    });
+    await open({ ...server });
+    await expect.element(required).not.toBeInTheDocument();
+    await field.fill("**Seid nett**");
+    await expect
+      .element(rules.getByText(/^\d+ \/ 4000 Zeichen$/))
+      .toBeVisible();
+    await rules.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(required).toBeChecked();
+    await expect.element(askAgain).toBeVisible();
+
+    await required.click();
+    await expect.element(required).not.toBeChecked();
+    await expect.element(askAgain).not.toBeInTheDocument();
+    await expect
+      .poll(() => sent)
+      .toEqual([{ rules_text: "**Seid nett**" }, { rules_required: false }]);
+  });
+
+  it("ask everyone again only for the owner, and only after a question", async () => {
+    const written = { text: "Seid nett", required: true, version: 1 };
+    const writes = stubApi(({ path }) =>
+      path === "/api/servers/s1/rules/ask-again"
+        ? [200, { ...written, version: 2 }]
+        : undefined,
+    );
+    await open({ ...SERVER, role: "owner", rules: written });
+    const question = page.getByRole("alertdialog", {
+      name: "Alle erneut fragen?",
+    });
+    await askAgain.click();
+    await question.getByRole("button", { name: "Abbrechen" }).click();
+    await expect.element(question).not.toBeInTheDocument();
+    expect(writes).toEqual([]);
+
+    await askAgain.click();
+    await question.getByRole("button", { name: "Alle erneut fragen" }).click();
+    await expect.element(rules.getByText("Alle werden gefragt.")).toBeVisible();
+    expect(writes.map(({ path }) => path)).toEqual([
+      "/api/servers/s1/rules/ask-again",
+    ]);
+  });
+
+  it("offer whoever manages the server no way to ask again", async () => {
+    stubApi(() => undefined);
+    await open({
+      ...SERVER,
+      permissions: ["manage_server"],
+      rules: { text: "Seid nett", required: true, version: 1 },
+    });
+    await expect.element(required).toBeChecked();
+    await expect.element(askAgain).not.toBeInTheDocument();
+  });
 });
 
 it("uploads a picked server image only once its crop is applied (GEL-328)", async () => {
