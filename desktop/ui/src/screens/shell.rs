@@ -809,6 +809,27 @@ fn step_of(m: Modifiers) -> Option<Step> {
     }
 }
 
+/// What the shell's own keys do ([`shortcuts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShellKey {
+    /// Fold the channel list, or bring it back.
+    Fold,
+    /// By one, forwards (1) or back (-1).
+    Step(Step, i32),
+}
+
+fn shell_key(key: Key, modifiers: Modifiers) -> Option<ShellKey> {
+    let by = match key {
+        Key::S if modifiers.command && modifiers.alt && !modifiers.shift => {
+            return Some(ShellKey::Fold);
+        }
+        Key::ArrowDown => 1,
+        Key::ArrowUp => -1,
+        _ => return None,
+    };
+    step_of(modifiers).map(|step| ShellKey::Step(step, by))
+}
+
 /// The arrow keys of [`step_of`]. Strg+Alt+S folds the channel list
 /// (GEL-89), except in Kino, which has none. Alt Gr does not count:
 /// egui-winit reports it without Strg and Alt (`composer`).
@@ -831,20 +852,11 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
             else {
                 return true;
             };
-            if *key == Key::S && modifiers.command && modifiers.alt && !modifiers.shift {
-                fold = true;
-                return false;
+            match shell_key(*key, *modifiers) {
+                None => return true,
+                Some(ShellKey::Fold) => fold = true,
+                Some(ShellKey::Step(which, by)) => (kind, step) = (which, by),
             }
-            let dir = match key {
-                Key::ArrowDown => 1,
-                Key::ArrowUp => -1,
-                _ => return true,
-            };
-            let Some(which) = step_of(*modifiers) else {
-                return true;
-            };
-            step = dir;
-            kind = which;
             false
         });
     });

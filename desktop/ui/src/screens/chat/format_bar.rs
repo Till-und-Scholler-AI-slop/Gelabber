@@ -4,7 +4,7 @@
 
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};
-use egui::{Context, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Context, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_i18n::{chat as texts, shell};
 
 use super::formatting::{Draft, Format};
@@ -71,6 +71,12 @@ pub fn takes_italic(ctx: &Context) -> bool {
     })
 }
 
+/// The format of a key press.
+pub fn format_key(key: Key, held: Modifiers) -> Option<Format> {
+    let (_, format) = KEYS.iter().find(|(k, _)| *k == key)?;
+    (held.command && !held.alt && !held.shift).then_some(*format)
+}
+
 /// The shortcuts of the focused field `id`, before it sees its keys: egui's
 /// own Strg+U deletes the line.
 pub fn keys(ctx: &Context, id: Id, text: &mut String) {
@@ -87,12 +93,9 @@ pub fn keys(ctx: &Context, id: Id, text: &mut String) {
             else {
                 return true;
             };
-            let format = KEYS.iter().find(|(k, _)| k == key);
-            let Some((_, format)) = format.filter(|_| m.command && !m.alt && !m.shift) else {
-                return true;
-            };
-            pressed.push(*format);
-            false
+            let format = format_key(*key, *m);
+            pressed.extend(format);
+            format.is_none()
         });
     });
     for format in pressed {

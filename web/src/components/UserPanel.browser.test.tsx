@@ -56,6 +56,11 @@ import { closeAccountMenu } from "./accountMenu.ts";
 import { useConfirm } from "./confirm.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
+import { ShortcutSheet } from "./QuickSwitcher.tsx";
+import {
+  closeShortcutSheet,
+  useShortcutSheetOpen,
+} from "./shortcutSheetOpen.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
 
@@ -146,6 +151,50 @@ describe("the account menu", () => {
     await screen.rerender(<Sidebar loaded={true} />);
     await expect.element(profile()).toHaveAttribute("aria-expanded", "false");
     await expect.element(signOut()).not.toBeInTheDocument();
+  });
+});
+
+// GEL-206: the sheet Strg/⌘+/ opens, without knowing the key.
+describe("the keyboard shortcuts", () => {
+  const entry = () => page.getByRole("menuitem", { name: "Tastenkürzel" });
+  const sheet = () => page.getByRole("dialog", { name: "Tastenkürzel" });
+  function Sheet() {
+    const open = useShortcutSheetOpen((state) => state.open);
+    return <ShortcutSheet open={open} onClose={closeShortcutSheet} />;
+  }
+  afterEach(() => {
+    closeShortcutSheet();
+    vi.restoreAllMocks();
+  });
+
+  it("open from the menu, and Esc leads back to the avatar", async () => {
+    await render(
+      <>
+        <Sidebar loaded />
+        <Sheet />
+      </>,
+    );
+    await profile().click();
+    await entry().click();
+    await expect.element(sheet()).toBeVisible();
+    await expect.element(entry()).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(sheet()).not.toBeInTheDocument();
+    await expect.element(profile()).toHaveFocus();
+  });
+
+  it("are not offered where there is only touch, unlike the help", async () => {
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      // "all" matches everywhere.
+      real(query === "(hover: none) and (pointer: coarse)" ? "all" : query),
+    );
+    await render(<Sidebar loaded />);
+    await profile().click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Hilfe" }))
+      .toBeVisible();
+    await expect.element(entry()).not.toBeInTheDocument();
   });
 });
 

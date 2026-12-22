@@ -5,6 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import { landing } from "../i18n/catalogs/landing.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
+import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { settings } from "../i18n/catalogs/settings.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
+import { voice } from "../i18n/catalogs/voice.ts";
+import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { LINUX_TARBALL_URL, WINDOWS_SETUP_URL } from "../pwa/desktopRelease.ts";
 import { KEY } from "./keys.ts";
 import { HOSTED, SOURCES } from "./landing/facts.ts";
@@ -41,6 +47,14 @@ const PUBLIC_URLS = [
   "/en/feedback/thanks",
   "/en/feedback/expired",
   "/en/feedback/error",
+  "/de/hilfe",
+  "/de/hilfe/mikrofon",
+  "/de/hilfe/live",
+  "/de/hilfe/einladungen",
+  "/en/help",
+  "/en/help/microphone",
+  "/en/help/go-live",
+  "/en/help/invites",
 ];
 
 /** Where the landing page leads outside the instance. */
@@ -62,6 +76,17 @@ const FEEDBACK_FILES = [
   "en/feedback/expired.html",
   "en/feedback/sent.html",
   "en/feedback/thanks.html",
+];
+
+const HELP_FILES = [
+  "de/hilfe.html",
+  "de/hilfe/mikrofon.html",
+  "de/hilfe/live.html",
+  "de/hilfe/einladungen.html",
+  "en/help.html",
+  "en/help/microphone.html",
+  "en/help/go-live.html",
+  "en/help/invites.html",
 ];
 
 const LEGAL_BLOCKS: Record<string, string> = {
@@ -103,7 +128,7 @@ function blockLines(html: string): { line: string; keys: string[] }[] {
 }
 
 describe("public page templates", () => {
-  it("are the landing page, the three legal pages and the feedback pages in both languages", () => {
+  it("are the landing page, the three legal pages, the feedback pages and the help pages in both languages", () => {
     expect(templates.map((t) => t.file).sort()).toEqual(
       [
         "de/datenschutz.html",
@@ -115,6 +140,7 @@ describe("public page templates", () => {
         "en/privacy.html",
         "en/terms.html",
         ...FEEDBACK_FILES,
+        ...HELP_FILES,
       ].sort(),
     );
   });
@@ -458,6 +484,52 @@ describe("feedback pages", () => {
     expect(page("en/feedback.html")).toContain(
       '<a href="/de/feedback" hrefLang="de" lang="de">',
     );
+  });
+});
+
+describe("help pages (GEL-206)", () => {
+  it("lead from the list to the microphone, Go Live and invites", () => {
+    const links = (file: string) => {
+      const html = page(file);
+      return anchors(html.slice(html.indexOf("<main")));
+    };
+    expect(links("de/hilfe.html")).toEqual([
+      "/de/hilfe/mikrofon",
+      "/de/hilfe/live",
+      "/de/hilfe/einladungen",
+    ]);
+    expect(links("en/help.html")).toEqual([
+      "/en/help/microphone",
+      "/en/help/go-live",
+      "/en/help/invites",
+    ]);
+  });
+
+  it.each([
+    ["de/hilfe.html", "/en/help"],
+    ["de/hilfe/mikrofon.html", "/en/help/microphone"],
+    ["de/hilfe/live.html", "/en/help/go-live"],
+    ["en/help/invites.html", "/de/hilfe/einladungen"],
+  ])("%s switches the language to the same page", (file, other) => {
+    expect(page(file)).toContain(`<a href="${other}" hrefLang=`);
+  });
+
+  // A label that is renamed in the app would leave the help behind.
+  it.each(HELP_FILES)("%s names labels as the app shows them", (file) => {
+    const locale = file.slice(0, 2) as "de" | "en";
+    const labels = new Set(
+      [settings, shell, voice, voiceSettings, servers, serverSettings].flatMap(
+        (catalog) => Object.values(catalog[locale]),
+      ),
+    );
+    const html = decode(page(file));
+    const named = [
+      ...html
+        .slice(html.indexOf("<main"))
+        .matchAll(locale === "de" ? /„([^“]+)“/g : /“([^”]+)”/g),
+    ].map(([, label]) => label);
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((label) => !labels.has(label))).toEqual([]);
   });
 });
 

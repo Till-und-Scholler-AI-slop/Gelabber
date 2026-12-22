@@ -48,6 +48,7 @@ import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
+import { typed } from "./shortcutSheet.testing.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's height comes from the stylesheet, with the app's box model
@@ -223,9 +224,9 @@ describe("composer sending", () => {
   it("sends on Enter, keeps Shift+Enter for a new line, and empties the field", async () => {
     const { field, onSent } = await renderComposer();
     await userEvent.click(field);
-    await userEvent.keyboard("Hallo{Shift>}{Enter}{/Shift}du");
+    await userEvent.keyboard(`Hallo${typed("newLine")}du`);
     expect(sent.mutate).not.toHaveBeenCalled();
-    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(typed("send"));
 
     expect(sent.mutate).toHaveBeenCalledOnce();
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
@@ -384,7 +385,7 @@ describe("composer sending", () => {
       keep();
       const { field } = await renderComposer();
       await userEvent.click(field);
-      await userEvent.keyboard("{Escape}");
+      await userEvent.keyboard(typed("cancelWriting"));
       await expect.element(bar()).not.toBeInTheDocument();
       await expect.element(field).toHaveValue("Ich");
       expect(JSON.parse(localStorage.getItem(stored())!)).toEqual({
@@ -608,7 +609,7 @@ describe("composer ↑ (GEL-188)", () => {
 
   it("asks for the last own message on ↑ in an empty field", async () => {
     const { onEditLast } = await renderEditing();
-    await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard(typed("editLast"));
     expect(onEditLast).toHaveBeenCalledOnce();
   });
 

@@ -4,6 +4,7 @@ import { cleanup, render } from "vitest-browser-react";
 
 import "./chat.css";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
+import { typed } from "./shortcutSheet.testing.ts";
 
 // A one-pixel picture, so nothing is fetched.
 const PIXEL =
@@ -61,15 +62,16 @@ describe("image lightbox gallery", () => {
   });
 
   it("steps with → and ←, round from the last picture to the first", async () => {
+    const [back, on] = [typed("picture", 0), typed("picture", 1)];
     await open(gallery[1]!, gallery);
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard(on);
     await expect.element(shown("Bild 3 von 3: drei.png")).toBeVisible();
     await expect
       .element(page.getByRole("img"))
       .toHaveAccessibleName("drei.png");
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard(on);
     await expect.element(shown("Bild 1 von 3: eins.png")).toBeVisible();
-    await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.keyboard(back);
     await expect.element(shown("Bild 3 von 3: drei.png")).toBeVisible();
   });
 
@@ -95,7 +97,7 @@ describe("image lightbox gallery", () => {
 
   it("closes on Esc", async () => {
     const { onClose } = await open(gallery[0]!, gallery);
-    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard(typed("pictureClose"));
     expect(onClose).toHaveBeenCalledOnce();
   });
 });
@@ -110,15 +112,16 @@ describe("image lightbox zoom keys", () => {
     );
 
   it("zooms in with +, out with − and back to fit with 0", async () => {
+    const [closer, away] = [typed("pictureZoom", 0), typed("pictureZoom", 1)];
     await open(gallery[0]!);
-    await userEvent.keyboard("+");
+    await userEvent.keyboard(closer);
     expect(scale()).toBe(1.25);
     // "=": the same key without Shift on many keyboards.
     await userEvent.keyboard("=");
     expect(scale()).toBe(1.5625);
-    await userEvent.keyboard("-");
+    await userEvent.keyboard(away);
     expect(scale()).toBe(1.25);
-    await userEvent.keyboard("+0");
+    await userEvent.keyboard(closer + typed("pictureWhole"));
     expect(scale()).toBe(1);
     // Never smaller than fitted.
     await userEvent.keyboard("-");

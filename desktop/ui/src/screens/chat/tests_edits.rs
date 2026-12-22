@@ -13,6 +13,7 @@ use crate::app::testkit::{
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
 use crate::setup::Launcher;
 
 type Harness = egui_kittest::Harness<'static, Launcher>;
@@ -105,7 +106,7 @@ impl Server {
         wait_until_idle(&mut harness);
         click(&mut harness, FIELD);
         harness.run_steps(2);
-        harness.key_press(Key::ArrowUp);
+        press(&mut harness, Row::EditLast, 0);
         wait_for_label(&mut harness, "Speichern");
         wait_until_idle(&mut harness);
         (api, harness)
@@ -173,6 +174,28 @@ fn an_emptied_message_asks_to_be_deleted() {
     wait_until_idle(&mut harness);
     assert_eq!(server.written(), ["DELETE"]);
     assert_eq!(editing(&harness), None);
+}
+
+/// The editor's keys, as the shortcut sheet names them (GEL-206).
+#[test]
+fn the_sheets_keys_save_and_cancel_an_edit() {
+    let _config = TempConfig::new("edit-keys");
+    let server = Server::new("Moin", &[]);
+    let (_api, mut harness) = server.edit();
+    harness.event(egui::Event::Text("!".into()));
+    harness.run_steps(2);
+    press(&mut harness, Row::CancelWriting, 0);
+    wait_for(&mut harness, "the editor to close", |h| {
+        editing(h).is_none()
+    });
+    assert!(server.written().is_empty());
+
+    let (_api, mut harness) = server.edit();
+    harness.event(egui::Event::Text("!".into()));
+    harness.run_steps(2);
+    press(&mut harness, Row::Send, 0);
+    wait_for(&mut harness, "the edit", |_| !server.written().is_empty());
+    assert!(server.written()[0].contains("Moin!"));
 }
 
 /// A file taken off stays in the editor until the edit is saved and can be

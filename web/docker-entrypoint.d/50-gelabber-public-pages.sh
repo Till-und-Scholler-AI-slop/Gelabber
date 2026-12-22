@@ -1,6 +1,6 @@
 #!/bin/sh
-# Publishes the public pages (#522) and the feedback form (#542): fills the
-# templates the build wrote
+# Publishes the public pages (#522), the feedback form (#542) and the help
+# pages (GEL-206): fills the templates the build wrote
 # (src/public/render.tsx) from the GELABBER_* values and the operator's texts
 # in /etc/gelabber/legal, and writes public-pages.json, robots.txt and
 # sitemap.xml. A page whose required values or texts are missing is left out,
@@ -20,6 +20,9 @@ LEGAL_PAGES="imprint privacy terms"
 # The feedback form and its four answer pages, per language.
 FEEDBACK_DE="feedback feedback/gesendet feedback/danke feedback/abgelaufen feedback/fehler"
 FEEDBACK_EN="feedback feedback/sent feedback/thanks feedback/expired feedback/error"
+# The help pages: the list first, then what it lists.
+HELP_DE="hilfe hilfe/mikrofon hilfe/live hilfe/einladungen"
+HELP_EN="help help/microphone help/go-live help/invites"
 
 log() {
     [ -n "${NGINX_ENTRYPOINT_QUIET_LOGS:-}" ] || echo "$ME: $*"
@@ -353,6 +356,21 @@ while :; do
     [ -n "$dropped" ] || break
 done
 
+# The help pages need no value of the operator, so every instance has them.
+help_pages() {
+    if [ "$1" = de ]; then echo "$HELP_DE"; else echo "$HELP_EN"; fi
+}
+help=true
+for lang in de en; do
+    for file in $(help_pages "$lang"); do
+        render "$lang" "$file" || help=false
+    done
+done
+if [ "$help" = false ]; then
+    rm -rf "$OUT/de/hilfe.html" "$OUT/de/hilfe" "$OUT/en/help.html" "$OUT/en/help"
+    log "warning: cannot write the help pages to $OUT; they are not published $SEE"
+fi
+
 if [ "$landing" = true ]; then
     case " $published " in
     *" imprint "*) ;;
@@ -371,6 +389,8 @@ fi
     done
     [ -z "$published" ] || printf '\n  '
     printf '}'
+    [ "$help" = false ] ||
+        printf ',\n  "help": { "de": "/de/%s", "en": "/en/%s" }' "${HELP_DE%% *}" "${HELP_EN%% *}"
     [ -z "$status_url" ] || printf ',\n  "status_url": "%s"' "$status_url"
     printf '\n}\n'
 } >"$OUT/public-pages.json" 2>/dev/null ||
@@ -410,6 +430,11 @@ if [ "$landing" = true ] && [ -n "$public_url" ]; then
         for page in $published; do
             echo "  <url><loc>$base/de/$(slug de "$page")</loc></url>"
             echo "  <url><loc>$base/en/$(slug en "$page")</loc></url>"
+        done
+        [ "$help" = false ] || for lang in de en; do
+            for file in $(help_pages "$lang"); do
+                echo "  <url><loc>$base/$lang/$file</loc></url>"
+            done
         done
         echo '</urlset>'
     } >"$OUT/sitemap.xml" 2>/dev/null || log "warning: cannot write $OUT/sitemap.xml $SEE"

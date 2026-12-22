@@ -3,11 +3,14 @@
 // above its entries and not one of them.
 import { useRef, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { RowMenu } from "./RowMenu.tsx";
+import type { MenuEntry } from "./rowMenuEntries.ts";
+import { typed } from "./shortcutSheet.testing.ts";
 
-function Menu({ intro }: { intro?: ReactNode }) {
+function Menu({ intro, more = [] }: { intro?: ReactNode; more?: MenuEntry[] }) {
   const anchor = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -23,6 +26,7 @@ function Menu({ intro }: { intro?: ReactNode }) {
         entries={[
           { kind: "item", label: "Als gelesen markieren", onSelect: () => {} },
           { kind: "item", label: "Stummschalten", onSelect: () => {} },
+          ...more,
         ]}
       />
     </>
@@ -54,5 +58,33 @@ describe("a row's menu", () => {
     const menu = screen.getByRole("menu").element();
     expect(menu.querySelector(".shell-row-menu-intro")).toBeNull();
     expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+  });
+
+  it("is moved through and its submenu opened with the keys of the sheet", async () => {
+    const screen = await render(
+      <Menu
+        more={[
+          {
+            kind: "submenu",
+            label: "Benachrichtigungen",
+            entries: [{ kind: "item", label: "Alle", onSelect: () => {} }],
+          },
+        ]}
+      />,
+    );
+    const entry = (name: string) => screen.getByRole("menuitem", { name });
+    await expect.element(entry("Als gelesen markieren")).toHaveFocus();
+    await userEvent.keyboard(typed("entry", 1));
+    await expect.element(entry("Stummschalten")).toHaveFocus();
+    await userEvent.keyboard(typed("entry", 0));
+    await expect.element(entry("Als gelesen markieren")).toHaveFocus();
+    await userEvent.keyboard(typed("entryEnds", 1));
+    await expect.element(entry("Benachrichtigungen")).toHaveFocus();
+    await userEvent.keyboard(typed("entrySide", 1));
+    await expect.element(entry("Alle")).toHaveFocus();
+    await userEvent.keyboard(typed("entrySide", 0));
+    await expect.element(entry("Benachrichtigungen")).toHaveFocus();
+    await userEvent.keyboard(typed("entryEnds", 0));
+    await expect.element(entry("Als gelesen markieren")).toHaveFocus();
   });
 });

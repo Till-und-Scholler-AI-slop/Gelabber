@@ -526,6 +526,18 @@
       "desktop": true
     },
     {
+      "name": "shortcuts-en",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "locale": "en",
+      "actions": [
+        {
+          "key": "Control+/"
+        }
+      ],
+      "desktop": true
+    },
+    {
       "name": "member-profile",
       "path": "/s/{home}",
       "user": "lena",

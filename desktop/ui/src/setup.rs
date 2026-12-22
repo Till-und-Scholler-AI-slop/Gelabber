@@ -24,6 +24,7 @@ use crate::app::GelabberApp;
 use crate::links::SchemeLink;
 use crate::platform::update::{self, SetupAsk, SetupView};
 use crate::screens::auth::{layout, submit};
+use crate::screens::shell::overlays::shortcut_sheet;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::field::layout_unit;
@@ -702,7 +703,7 @@ impl eframe::App for Launcher {
         let ctx = ui.ctx().clone();
         // Ctrl+Shift+S: the setup screen, from every page (Tauri's SHORTCUTS).
         let shortcut =
-            ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S));
+            ctx.input_mut(|i| shortcut_sheet::take(i, shortcut_sheet::Row::SwitchInstance));
         // The link's question on top takes Esc from every page under it.
         let link_escape = self.link_switch.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
@@ -1157,10 +1158,8 @@ mod tests {
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/settings/appearance");
         wait_for_label(&mut harness, "Einstellungen");
-        harness.key_press_modifiers(
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-            egui::Key::S,
-        );
+        use super::shortcut_sheet::{Row, press};
+        press(&mut harness, Row::SwitchInstance, 0);
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
         wait_for_label(&mut harness, &format!("Zurück zu {}", host(&api)));
         assert!(harness.query_by_label("Verbinden").is_some());
