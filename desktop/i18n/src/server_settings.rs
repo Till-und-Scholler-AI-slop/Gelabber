@@ -608,12 +608,15 @@ crate::strings! {
         | "{actor} renamed the category “{old}” to “{new}”";
     audit_category_sync = "{actor} hat den Zugriff der Kategorie „{target}“ auf ihre Kanäle übertragen"
         | "{actor} applied the access of the category “{target}” to its channels";
+    audit_category_move = "{actor} hat die Kategorie „{target}“ verschoben"
+        | "{actor} moved the category “{target}”";
     audit_category_delete = "{actor} hat die Kategorie „{target}“ gelöscht"
         | "{actor} deleted the category “{target}”";
     audit_channel_create = "{actor} hat #{target} erstellt" | "{actor} created #{target}";
     audit_channel_update = "{actor} hat #{target} geändert" | "{actor} changed #{target}";
     audit_channel_rename = "{actor} hat #{old} in #{new} umbenannt"
         | "{actor} renamed #{old} to #{new}";
+    audit_channel_move = "{actor} hat #{target} verschoben" | "{actor} moved #{target}";
     audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
     audit_invite_create = "{actor} hat die Einladung {target} erstellt"
         | "{actor} created the invite {target}";

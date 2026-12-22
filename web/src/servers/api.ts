@@ -17,6 +17,7 @@ import {
 } from "../api/wire.ts";
 import { withStarterName, withStarterNames } from "./starterNames.ts";
 import type { RequestState } from "../discover/types.ts";
+import type { ChannelPlace } from "./channelMoves.ts";
 import type { RailLayout } from "./railLayout.ts";
 import type {
   AccountAgeDays,
@@ -196,6 +197,18 @@ function accessFields(
     ).flatMap((key) => (input[key] !== undefined ? [[key, input[key]]] : [])),
   );
 }
+
+/** Puts the channel into the category, or none, after another one there or
+ * first (GEL-174). */
+export const moveChannel = (id: string, to: ChannelPlace) =>
+  api<null>(`/channels/${id}/position`, {
+    method: "PUT",
+    body: { category_id: to.category, after: to.after },
+  });
+
+/** Puts the category after another one, or first (GEL-174). */
+export const moveCategory = (id: string, after: string | null) =>
+  api<null>(`/categories/${id}/position`, { method: "PUT", body: { after } });
 
 export const createChannel = (serverId: string, input: CreateChannelInput) =>
   api<unknown>(`/servers/${serverId}/channels`, {

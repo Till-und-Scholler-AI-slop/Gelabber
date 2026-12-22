@@ -84,9 +84,13 @@ pub enum Action {
     CategoryDelete,
     /// A category's access copied onto its channels.
     CategorySync,
+    /// Put in another place of the list (GEL-174).
+    CategoryMove,
     ChannelCreate,
     ChannelUpdate,
     ChannelDelete,
+    /// Likewise; the changes name the `category` when it is another one.
+    ChannelMove,
     /// An invite made; the changes name the `roles` it gives (GEL-127).
     InviteCreate,
     InviteRevoke,
@@ -130,7 +134,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 47] = [
+    pub const ALL: [Action; 49] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -154,9 +158,11 @@ impl Action {
         Self::CategoryUpdate,
         Self::CategoryDelete,
         Self::CategorySync,
+        Self::CategoryMove,
         Self::ChannelCreate,
         Self::ChannelUpdate,
         Self::ChannelDelete,
+        Self::ChannelMove,
         Self::InviteCreate,
         Self::InviteRevoke,
         Self::ServerUpdate,
@@ -205,9 +211,11 @@ impl Action {
             Self::CategoryUpdate => "category.update",
             Self::CategoryDelete => "category.delete",
             Self::CategorySync => "category.sync",
+            Self::CategoryMove => "category.move",
             Self::ChannelCreate => "channel.create",
             Self::ChannelUpdate => "channel.update",
             Self::ChannelDelete => "channel.delete",
+            Self::ChannelMove => "channel.move",
             Self::InviteCreate => "invite.create",
             Self::InviteRevoke => "invite.revoke",
             Self::ServerUpdate => "server.update",

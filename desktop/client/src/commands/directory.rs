@@ -81,7 +81,7 @@ impl Client {
     /// a read sent later is older than that one and is dropped, so a read
     /// that left before a delete was saved does not bring the deleted row
     /// back (GEL-469).
-    pub(super) async fn reload_server(&self, id: Uuid) -> Result<(), ApiError> {
+    pub(crate) async fn reload_server(&self, id: Uuid) -> Result<(), ApiError> {
         let epoch = self.epoch();
         let sent = self.write(|s| {
             s.server_reads_sent += 1;
@@ -90,6 +90,10 @@ impl Client {
         match self.http().server(id).await {
             Ok(detail) => {
                 self.write_in(epoch, |s| {
+                    // The server is read again after the last move.
+                    if s.list_moves.contains_key(&id) {
+                        return;
+                    }
                     let written = s.server_read_written.entry(id).or_default();
                     if *written >= sent {
                         return;

@@ -217,6 +217,7 @@ crate::strings! {
     error_category_not_deleted = "Kategorie nicht gelöscht." | "Category not deleted.";
     error_channel_not_created = "Kanal nicht erstellt." | "Channel not created.";
     error_channel_not_saved = "Kanal nicht gespeichert." | "Channel not saved.";
+    error_not_moved = "Nicht verschoben." | "Not moved.";
     error_channel_not_deleted = "Kanal nicht gelöscht." | "Channel not deleted.";
     error_invite_not_revoked = "Einladung nicht widerrufen." | "Invite not revoked.";
     error_member_not_kicked = "Mitglied nicht entfernt." | "Member not removed.";

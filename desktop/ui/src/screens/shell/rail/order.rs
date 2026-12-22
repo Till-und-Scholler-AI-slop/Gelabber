@@ -2,7 +2,7 @@
 //! web's `components/railOrder.ts`): by dragging a tile, with
 //! Strg/⌘+Umschalt+↑/↓ on a focused one, and from its menu.
 
-use egui::{Context, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
+use egui::{Context, Id, Pos2, Rect, Response, Ui, Vec2, pos2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{Client, RailFolder, RailLayout, RailPlace};
 use gelabber_i18n::shell;
@@ -10,12 +10,11 @@ use uuid::Uuid;
 
 use super::folders::{self, Row};
 use super::{LIST_PAD, ROW, TILE, tile_at};
+use crate::screens::shell::arranging;
 use crate::theme::{Theme, corner};
 
-/// A tile held this close to the list's upper or lower edge scrolls it.
-const EDGE: f32 = 24.0;
-/// How fast, in points per second.
-const EDGE_SPEED: f32 = 360.0;
+/// The rail's name for [`arranging`].
+const LIST: &str = "rail";
 
 /// A tile the mouse carries.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +22,7 @@ pub(super) struct Drag {
     /// The server's or the folder's.
     pub id: Uuid,
     /// The tile's corner, seen from the pointer.
-    grab: Vec2,
+    pub grab: Vec2,
     /// Where it would go, over the list only.
     drop: Option<Drop>,
 }
@@ -52,25 +51,11 @@ fn drag_id() -> Id {
 /// does nothing else then.
 pub(super) fn carried(ui: &Ui) -> Option<Drag> {
     let drag: Drag = ui.data(|d| d.get_temp(drag_id()))?;
-    let over =
-        ui.input_mut(|i| !i.pointer.any_down() || i.consume_key(Modifiers::NONE, Key::Escape));
-    if over {
+    if arranging::carry_over(ui) {
         ui.data_mut(|d| d.remove::<Drag>(drag_id()));
         return None;
     }
     Some(drag)
-}
-
-/// Whether the pointer is a finger, which scrolls the list instead of
-/// moving a tile.
-pub(super) fn by_finger(ui: &Ui) -> bool {
-    let id = Id::unique("rail-finger");
-    let (touch, pressed) = ui.input(|i| (i.any_touches(), i.pointer.any_pressed()));
-    ui.data_mut(|d| {
-        let finger = d.get_temp_mut_or_default::<bool>(id);
-        *finger = touch || (*finger && !pressed);
-        *finger
-    })
 }
 
 /// Where the tile `id` goes when it is let go `y` rows under the top of the
@@ -246,70 +231,7 @@ pub(super) fn mark(ui: &Ui, theme: &Theme, layout: &RailLayout, list: Rect, area
             }
         }
     }
-    let Some(at) = ui.ctx().pointer_latest_pos() else {
-        return;
-    };
-    let way = if at.y < list.top() + EDGE {
-        1.0
-    } else if at.y > list.bottom() - EDGE {
-        -1.0
-    } else {
-        return;
-    };
-    let step = EDGE_SPEED * ui.input(|i| i.stable_dt).min(0.1);
-    ui.scroll_with_delta_animation(
-        Vec2::new(0.0, way * step),
-        egui::style::ScrollAnimation::none(),
-    );
-    ui.ctx().request_repaint();
-}
-
-/// Where the carried tile is drawn, and what draws it over everything.
-pub(super) fn carried_ui(ui: &mut Ui, drag: Drag) -> Option<(Ui, Rect)> {
-    let at = ui.ctx().pointer_latest_pos()?;
-    let tile = Rect::from_min_size(at + drag.grab, Vec2::splat(TILE));
-    let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("rail-carried"));
-    let mut over = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(tile));
-    over.set_clip_rect(ui.ctx().content_rect());
-    over.set_opacity(0.8);
-    Some((over, tile))
-}
-
-/// Strg/⌘+Umschalt+↑ or ↓ on the focused tile.
-pub(super) fn key(ui: &Ui, response: &Response) -> Option<Direction> {
-    if !response.has_focus() {
-        return None;
-    }
-    ui.input_mut(|i| {
-        // `consume_key` ignores Alt, with which the keys change channels.
-        if i.modifiers.alt {
-            return None;
-        }
-        let mut pressed = |key| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, key);
-        if pressed(Key::ArrowUp) {
-            Some(Direction::Up)
-        } else if pressed(Key::ArrowDown) {
-            Some(Direction::Down)
-        } else {
-            None
-        }
-    })
-}
-
-/// The last move: what a screen reader hears of it.
-#[derive(Clone, Debug, Default)]
-struct Moved {
-    /// Counted, so the same place is said again for another server.
-    moves: u64,
-    text: String,
-}
-
-fn moved_id() -> Id {
-    Id::unique("rail-moved")
-}
-
-fn follow_id() -> Id {
-    Id::unique("rail-follow")
+    arranging::scroll_at_edge(ui, list);
 }
 
 /// Arranges the rail as `change` has it, and says where the server or
@@ -331,13 +253,7 @@ fn arrange(
         }
         None => shell::rail_position(position, beside.len()),
     };
-    ctx.data_mut(|d| {
-        d.insert_temp(follow_id(), id);
-        let moved = d.get_temp_mut_or_default::<Moved>(moved_id());
-        moved.moves += 1;
-        moved.text = text;
-    });
-    ctx.request_repaint();
+    arranging::moved(ctx, LIST, id, text);
     Some(layout)
 }
 
@@ -434,23 +350,11 @@ pub(in crate::screens::shell) fn relabel(
 
 /// The server or folder moved in the last frame, to scroll to.
 pub(super) fn follow(ui: &Ui) -> Option<Uuid> {
-    ui.data_mut(|d| d.remove_temp(follow_id()))
+    arranging::follow(ui, LIST)
 }
 
-/// "Position 3 von 8", read out once per move.
 pub(super) fn announce(ui: &Ui, list: Rect) {
-    let Some(moved): Option<Moved> = ui.data(|d| d.get_temp(moved_id())) else {
-        return;
-    };
-    let said = ui.interact(
-        Rect::from_min_size(list.min, Vec2::ZERO),
-        moved_id().with(moved.moves),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&said, egui::Role::Status, &moved.text);
-    ui.ctx().accesskit_node_builder(said.id, |node| {
-        node.set_live(egui::accesskit::Live::Polite);
-    });
+    arranging::announce(ui, LIST, list);
 }
 
 #[cfg(test)]

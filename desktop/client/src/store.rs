@@ -153,6 +153,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "resume_joins" => servers::error_joins_not_resumed(),
         "choose_role" => servers::error_member_roles_not_saved(),
         crate::ARRANGE_RAIL => shell::rail_not_saved(),
+        crate::MOVE_IN_LIST => servers::error_not_moved(),
         "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
         "voice_move" => gelabber_i18n::voice::error_not_moved(),
         "voice_mute" => gelabber_i18n::voice::error_mute_not_changed(),
@@ -569,6 +570,9 @@ pub struct State {
     /// The layout the user just gave the rail, until the server answers
     /// (GEL-189, GEL-192): a list read meanwhile is shown in it.
     pub(crate) rail_pending: Option<crate::RailLayout>,
+    /// The moves in the channel lists that the server did not answer yet
+    /// (GEL-174), by server: no read of the server is shown meanwhile.
+    pub(crate) list_moves: HashMap<Uuid, crate::list_moves::PendingMoves>,
     /// How often each op failed: a view that waits for an answer compares
     /// counts, which an op failing between two frames still changes.
     pub failures: HashMap<String, u64>,
