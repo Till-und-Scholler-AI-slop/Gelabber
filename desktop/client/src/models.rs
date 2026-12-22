@@ -972,15 +972,35 @@ pub struct Server {
     /// Never from a v0.29 server (remove in v0.31).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_rules: bool,
-    /// The server's place in the account's own order (GEL-189), `Some(None)`
-    /// until the account orders its servers; the list comes in that order.
-    /// `None` from a v0.30 server, which keeps no order (remove in v0.32).
+    /// The folder the account keeps the server in on its rail (GEL-192),
+    /// `Some(None)` in none; the list comes in the rail's order. `None` from
+    /// a v0.30 server, which takes no arrangement from here (remove in
+    /// v0.32).
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub rail_position: Option<Option<i32>>,
+    pub rail_folder: Option<Option<RailFolder>>,
+}
+
+/// A folder of servers on the account's rail (GEL-192).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RailFolder {
+    pub id: Uuid,
+    /// `None`: called after its servers.
+    pub name: Option<String>,
+    /// A [`RoleColor`]'s name, or one a newer server knows, which goes back
+    /// to it as it came.
+    pub color: Option<String>,
+}
+
+impl RailFolder {
+    /// The colour it is drawn in; none for one this client does not know.
+    pub fn role_color(&self) -> Option<RoleColor> {
+        let name = self.color.as_deref()?;
+        RoleColor::PALETTE.into_iter().find(|c| c.name() == name)
+    }
 }
 
 /// The times after which a server may move idle members, in seconds
@@ -5789,10 +5809,10 @@ pub enum ServerFrame {
     /// `/privacy`.
     #[serde(rename = "pv")]
     Privacy,
-    /// The account put its servers in another order on some device
-    /// (GEL-189): fetch the list again.
+    /// The account arranged its servers anew on some device (GEL-189,
+    /// GEL-192): fetch the list again.
     #[serde(rename = "so")]
-    ServerOrder,
+    Rail,
     /// The account's scheduled messages changed (GEL-96): fetch them.
     #[serde(rename = "sc")]
     Scheduled,

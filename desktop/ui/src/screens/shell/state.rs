@@ -295,6 +295,8 @@ pub enum Dialog {
     RoleChoice(super::role_choice::Edit),
     /// The rules (GEL-160).
     Rules(super::rules::Reading),
+    /// A new folder on the rail, or another name for one (GEL-192).
+    RailFolder(super::rail::folder_dialog::Edit),
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),

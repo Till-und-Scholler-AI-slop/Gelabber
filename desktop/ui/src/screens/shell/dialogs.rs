@@ -273,6 +273,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::ServerProfile(edit) => super::server_profile::dialog(ui, app, edit),
         Dialog::RoleChoice(edit) => super::role_choice::dialog(ui, app, *edit),
         Dialog::Rules(reading) => super::rules::dialog(ui, app, reading),
+        Dialog::RailFolder(edit) => super::rail::folder_dialog::dialog(ui, app, edit),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage(form) => new_message(ui, app, form),
     };

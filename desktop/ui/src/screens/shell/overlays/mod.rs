@@ -118,7 +118,9 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
             Some(super::state::Dialog::NewMessage(_)) => dms,
             // A group's dialog stays on its page (GEL-311).
             Some(super::state::Dialog::Group(group)) => *route == Route::Dm(group.group),
-            Some(super::state::Dialog::Add { .. }) | None => true,
+            Some(super::state::Dialog::Add { .. } | super::state::Dialog::RailFolder(_)) | None => {
+                true
+            }
         };
         if !keep {
             if let Some(super::state::Dialog::Invite(invite)) = &s.dialog {
