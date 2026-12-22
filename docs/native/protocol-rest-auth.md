@@ -661,7 +661,7 @@ Operator replies are included without the operator's name. `image` is `null` wit
                   "send_limited", "send_role_ids" } ] }
 ```
 
-Nothing in it is about the other members: no names, no ids and no role assignments. `single_members` is how many single members a limited channel is opened to.
+Nothing in it is about the other members: no names, no ids and no role assignments. `single_members` is how many single members a limited channel is opened to. A channel's `topic` has "@…" for each member it mentions.
 
 ### 3.5 Feedback (v0.10, #542, `backend/api/src/feedback/person.rs`)
 
