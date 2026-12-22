@@ -556,7 +556,7 @@ describe("message list keys (GEL-438)", () => {
 
       const composer = document.createElement("textarea");
       document.body.append(composer);
-      const unregister = registerComposer(composer);
+      const unregister = registerComposer(composer, () => {});
       onTestFinished(() => {
         unregister();
         composer.remove();

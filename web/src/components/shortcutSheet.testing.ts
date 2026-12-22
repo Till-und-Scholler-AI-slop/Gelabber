@@ -18,7 +18,7 @@ export function press(id: ShortcutId, n = 0) {
   return {
     key: held.includes("shift") ? key : unshifted(key),
     altKey: held.includes("alt"),
-    ctrlKey: held.includes("mod"),
+    ctrlKey: held.includes("mod") || held.includes("ctrl"),
     metaKey: false,
     shiftKey: held.includes("shift"),
   };

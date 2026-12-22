@@ -363,7 +363,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
   it("lists the devices in the API's order, then Gerät anmelden and Alle anderen Geräte abmelden", () => {
     const html = devices(listed(SESSIONS));
     expect(html).toMatch(
-      /<h3 id="devices-heading" class="settings-group-title">Angemeldete Geräte<\/h3><p class="settings-hint">Du erkennst ein Gerät nicht\? Melde es ab und ändere dein Passwort\.<\/p>/,
+      /<h3 id="devices" tabindex="-1"[^>]*class="settings-group-title">Angemeldete Geräte<\/h3><p class="settings-hint">Du erkennst ein Gerät nicht\? Melde es ab und ändere dein Passwort\.<\/p>/,
     );
     expect(titles(html)).toEqual([
       "Gelabber 0.22 für Linux",

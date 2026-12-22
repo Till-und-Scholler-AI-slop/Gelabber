@@ -44,21 +44,12 @@
 .media-settings-reveal > p {
   flex: 1 1 220px;
 }
-/* The diagnostics after the audio form in Settings → Audio, where the
-   call bar's links scroll them to the top. */
+/* The diagnostics after the audio form in Settings → Audio. */
 .settings-diagnostics {
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin-top: 28px;
-  scroll-margin-top: var(--lr-space-4);
-}
-.settings-diagnostics .media-group-head h3:focus {
-  outline: none;
-}
-.settings-diagnostics .media-group-head h3:focus-visible {
-  outline: 2px solid var(--lr-focus);
-  outline-offset: 2px;
 }
 
 /* The Audio & Video forms (settingsLayout.tsx): groups under a small

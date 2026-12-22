@@ -18,8 +18,21 @@ export type ShellShortcut =
   | { kind: "switcher" }
   | { kind: "inbox" }
   | { kind: "help" }
-  | { kind: "channels" }
+  | { kind: "settings" }
+  | { [K in LetterAction]: { kind: K } }[LetterAction]
   | { kind: "channel" | "unread" | "mention" | "server"; step: 1 | -1 };
+
+/** What Strg+Alt and a letter do, ⌘+⌥ on a Mac. */
+const LETTERS = {
+  s: "channels",
+  o: "emoji",
+  g: "gif",
+  a: "attach",
+  y: "members",
+  v: "call",
+} as const;
+
+type LetterAction = (typeof LETTERS)[keyof typeof LETTERS];
 
 type Keys = {
   key: string;
@@ -33,8 +46,10 @@ type Keys = {
 
 /**
  * Strg/⌘+K: quick switcher. Strg/⌘+I: the inbox (GEL-221). Strg/⌘+/: this
- * list. Strg+Alt+S (⌘+⌥+S):
- * fold the channel list. Alt+↑/↓: previous or next channel, with
+ * list. Strg+Alt (⌘+⌥) and S: fold the channel list, O: emoji picker,
+ * G: GIF search, A: attach a file, Y: member list, V: the call's voice
+ * channel (GEL-210). Strg+, (also on a Mac, where ⌘+, opens the browser's
+ * own settings): settings. Alt+↑/↓: previous or next channel, with
  * Umschalt the previous or next unread one, with Strg/⌘ the previous or
  * next server, with Strg/⌘ and Umschalt the previous or next channel with
  * a mention (GEL-213).
@@ -44,12 +59,21 @@ type Keys = {
  * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M, +D and +L (the
  * defaults of mute, deafen and the own Live, voice/shortcuts.ts),
  * Strg/⌘+Umschalt+↑/↓ on a server's tile (railOrder.ts, GEL-189),
- * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
- * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
- * screen reader key is Super+Alt+S). Alt Gr is Strg+Alt on Windows, so
- * the key is matched by the letter it writes: an Alt Gr+S that writes ś
- * (Polish) is not the shortcut. On a Mac ⌥ turns S into ß, so ⌘
- * shortcuts match the key's place instead.
+ * Strg+Umschalt+S (the desktop app's instance switch).
+ *
+ * Which letters are free with Strg+Alt and ⌘+⌥, checked on 2026-12-22
+ * against the published lists of Chrome, Edge and Safari, the key tables in
+ * Chrome's and Firefox's source, and the defaults of Windows, macOS, GNOME
+ * and KDE. Taken by Chrome or Edge: B, C, F, I, J, L, M, N, P,
+ * R, U. By Firefox: K, R, U, X, Z. By the systems: D, H, L, R, T, W. Alt Gr
+ * writes a character with E, Q and M on a German keyboard. That leaves A,
+ * G, O, V and Y; macOS uses V and Y only in the Finder. S was chosen in
+ * GEL-89.
+ *
+ * Alt Gr is Strg+Alt on Windows, so the key is matched by the letter it
+ * writes: an Alt Gr+S that writes ś (Polish) is not the shortcut. On a Mac
+ * ⌥ turns S into ß, so ⌘ shortcuts match the key's place instead
+ * ([`macLetter`]).
  */
 export function shellShortcut(event: Keys): ShellShortcut | null {
   const mod = event.ctrlKey || event.metaKey;
@@ -70,19 +94,40 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
   // "/" needs Umschalt on German keyboards; it is the same key either way.
   if (mod && !event.altKey && event.key === "/") return { kind: "help" };
   if (
-    mod &&
-    event.altKey &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
     !event.shiftKey &&
-    (event.key.toLowerCase() === "s" ||
-      (event.metaKey && event.code === "KeyS"))
+    event.key === ","
   )
-    return { kind: "channels" };
+    return { kind: "settings" };
+  if (mod && event.altKey && !event.shiftKey) {
+    const letter = event.key.toLowerCase();
+    const kind =
+      letterAction(letter) ??
+      (event.metaKey ? letterAction(macLetter(letter, event.code)) : undefined);
+    if (kind) return { kind };
+  }
   if (!event.altKey) return null;
   const step =
     event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : null;
   if (step === null) return null;
   if (mod) return { kind: event.shiftKey ? "mention" : "server", step };
   return { kind: event.shiftKey ? "unread" : "channel", step };
+}
+
+function letterAction(letter: string): LetterAction | undefined {
+  return Object.hasOwn(LETTERS, letter)
+    ? LETTERS[letter as keyof typeof LETTERS]
+    : undefined;
+}
+
+/** The letter of a Mac's key pressed with ⌥. A German keyboard has Y and Z
+ * the other way round, which only what they write tells: ¥ and Ω, on both. */
+function macLetter(written: string, code: string | undefined): string {
+  if (written === "¥") return "y";
+  if (written === "ω" || written === "z") return "z";
+  return code?.startsWith("Key") ? code.slice(3).toLowerCase() : "";
 }
 
 /** Strg/⌘+F searches the open conversation, Strg/⌘+Umschalt+F the whole

@@ -8,6 +8,7 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useGonePlace } from "../components/gonePlace.ts";
 import { UserIcon } from "../components/Icons.tsx";
+import { useSidePanel } from "../components/sidePanel.ts";
 import {
   toggleDmProfile,
   useDmProfileOpen,
@@ -164,6 +165,8 @@ function DmChat({
   const wide = !useMediaQuery(`(max-width: ${MEMBERS_BREAKPOINT}px)`);
   const columnOpen = useDmProfileOpen();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const toggleProfile = () => (wide ? toggleDmProfile() : setDrawerOpen(true));
+  useSidePanel(gone ? null : toggleProfile);
   const column = wide && columnOpen && !gone;
   const profileShown = !gone && (wide ? columnOpen : drawerOpen);
   useEffect(() => (column ? memberListShown() : undefined), [column]);
@@ -274,9 +277,7 @@ function DmChat({
                                 ? t("profile.hide")
                                 : t("profile.show")
                             }
-                            onClick={() =>
-                              wide ? toggleDmProfile() : setDrawerOpen(true)
-                            }
+                            onClick={toggleProfile}
                           >
                             <UserIcon size={18} />
                           </button>

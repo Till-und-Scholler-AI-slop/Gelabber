@@ -37,6 +37,9 @@ vi.mock("../public/pages.ts", async (importOriginal) => {
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: fixture.feedback }),
 }));
+vi.mock("../components/ServerNotificationLevels.tsx", () => ({
+  ServerNotificationLevels: () => null,
+}));
 vi.mock("../messages/notificationPrivacy.ts", () => ({
   useNotificationPrivacy: () => ({ data: { hide_content: false } }),
   useChangeNotificationPrivacy: () => vi.fn(),

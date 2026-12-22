@@ -13,6 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
+import { useUserId } from "../auth/scope.ts";
 import { ChevronIcon } from "../components/Icons.tsx";
 import { ScopeTag } from "../components/SettingsGroup.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -31,8 +32,10 @@ import {
   settingsArea,
   visibleSettingsAreas,
 } from "./settingsAreas.ts";
+import { rememberSettingsArea } from "./lastSettingsArea.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
+import { WantedSection } from "./settingsSection.ts";
 import "./settings.css";
 
 /** The areas, grouped "Konto" and "App". `list` draws them as the phone's
@@ -158,6 +161,11 @@ export function UserSettingsPage() {
   const listFirst = useMediaQuery(SETTINGS_LIST_QUERY);
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const section = useLocation({ select: (l) => l.hash });
+  const userId = useUserId();
+  useEffect(() => {
+    if (userId) rememberSettingsArea(userId, current);
+  }, [userId, current]);
 
   // A new area is a new page: start at its top, and move focus to its
   // heading so screen readers say where they are now.
@@ -188,10 +196,12 @@ export function UserSettingsPage() {
             </div>
             <p>{t(`area.${current}.description`)}</p>
           </header>
-          <SettingsAreaPart.Component
-            area={current}
-            fallback={<SkeletonRows count={4} />}
-          />
+          <WantedSection.Provider value={section}>
+            <SettingsAreaPart.Component
+              area={current}
+              fallback={<SkeletonRows count={4} />}
+            />
+          </WantedSection.Provider>
         </section>
       </div>
     </div>

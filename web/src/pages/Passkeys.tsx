@@ -78,6 +78,7 @@ export function PasskeyRows({
   return (
     <>
       <ActionRow
+        section="passkeys"
         title={t("security.passkeys")}
         hint={t("security.passkeys.lead")}
         status={status}

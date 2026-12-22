@@ -12,8 +12,9 @@ import { keyNames } from "./shellShortcuts.ts";
 type Label = keyof typeof shell.de;
 
 type Keys = {
-  /** Held along with the key; `mod` is Strg, on a Mac ⌘. */
-  with?: readonly ("mod" | "alt" | "shift")[];
+  /** Held along with the key; `mod` is Strg, on a Mac ⌘, and `ctrl` the
+   * Control key on both. */
+  with?: readonly ("mod" | "ctrl" | "alt" | "shift")[];
   /** Each key that does it, as `KeyboardEvent.key` has it (letters in
    * upper case). */
   on: readonly string[];
@@ -52,6 +53,12 @@ const SHEET = [
         with: ["mod", "alt"],
         on: ["S"],
         label: "shortcuts.channelList",
+      },
+      {
+        id: "memberList",
+        with: ["mod", "alt"],
+        on: ["Y"],
+        label: "shortcuts.memberList",
       },
       {
         id: "channel",
@@ -93,6 +100,12 @@ const SHEET = [
         label: "shortcuts.serverRead",
       },
       {
+        id: "settings",
+        with: ["ctrl"],
+        on: [","],
+        label: "shortcuts.settings",
+      },
+      {
         id: "help",
         with: ["mod"],
         on: ["/"],
@@ -108,6 +121,12 @@ const SHEET = [
     id: "voice",
     title: "shortcuts.voice",
     rows: [
+      {
+        id: "callChannel",
+        with: ["mod", "alt"],
+        on: ["V"],
+        label: "shortcuts.callChannel",
+      },
       { id: "cinema", on: ["K"], label: "shortcuts.cinema" },
       { id: "voiceChat", on: ["C"], label: "shortcuts.voiceChat" },
       {
@@ -134,6 +153,19 @@ const SHEET = [
         label: "shortcuts.cancelWriting",
       },
       { id: "editLast", on: ["ArrowUp"], label: "shortcuts.editLast" },
+      {
+        id: "emoji",
+        with: ["mod", "alt"],
+        on: ["O"],
+        label: "shortcuts.emoji",
+      },
+      { id: "gif", with: ["mod", "alt"], on: ["G"], label: "shortcuts.gif" },
+      {
+        id: "attach",
+        with: ["mod", "alt"],
+        on: ["A"],
+        label: "shortcuts.attach",
+      },
       { id: "bold", with: ["mod"], on: ["B"], label: "shortcuts.bold" },
       { id: "italic", with: ["mod"], on: ["I"], label: "shortcuts.italic" },
       {

@@ -5,11 +5,13 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
 
+import type { SettingsSection } from "../pages/settingsAreas.ts";
+
 export type MediaSettingsTarget = "audio" | "video" | "diagnostics";
 
 /** The id of the diagnostics section in Settings → Audio, and the hash that
  * scrolls there. */
-export const DIAGNOSTICS_SECTION = "diagnostics";
+export const DIAGNOSTICS_SECTION = "diagnostics" satisfies SettingsSection;
 
 /** Where `target` lives: the area, and the section's hash for the
  * diagnostics. */

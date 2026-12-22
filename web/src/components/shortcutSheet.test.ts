@@ -134,6 +134,7 @@ describe("the shortcut sheet", () => {
       "Strg+Umschalt+M",
       "Strg+Umschalt+D",
       "Strg+Umschalt+L",
+      "Strg+Alt+V",
       "K",
       "C",
       "M / Leertaste",
@@ -174,6 +175,7 @@ describe("the shortcut sheet", () => {
       "Alt+C Kamera ein oder aus",
       "Strg+Umschalt+L Live gehen oder Live beenden",
       "F9 Anruf verlassen",
+      "Strg+Alt+V Zum Sprachkanal deines Anrufs",
       "K Kino ein oder aus",
       "C Chat öffnen oder schließen",
       "M / Leertaste Im Vollbild: Stummschaltung ein oder aus",
@@ -236,6 +238,28 @@ describe("the shortcut sheet", () => {
       "R",
     ]);
     expect(keysOf("Von der Nachricht zum Eingabefeld")).toEqual(["Esc"]);
+  });
+
+  it("lists the keys of GEL-210, the settings' with Control on a Mac too", () => {
+    const keysOf = (mac: boolean, label: string) =>
+      all(mac)
+        .find((entry) => entry.label === label)
+        ?.keys.join("+");
+    for (const [label, other, mac] of [
+      ["Emoji einfügen", "Strg+Alt+O", "⌘+⌥+O"],
+      ["GIF suchen", "Strg+Alt+G", "⌘+⌥+G"],
+      ["Datei anhängen", "Strg+Alt+A", "⌘+⌥+A"],
+      [
+        "Mitgliederliste oder Profil ein- oder ausblenden",
+        "Strg+Alt+Y",
+        "⌘+⌥+Y",
+      ],
+      ["Zum Sprachkanal deines Anrufs", "Strg+Alt+V", "⌘+⌥+V"],
+      ["Einstellungen öffnen", "Strg+,", "⌃+,"],
+    ] as const) {
+      expect(keysOf(false, label), label).toBe(other);
+      expect(keysOf(true, label), label).toBe(mac);
+    }
   });
 
   it("says what Esc does when nothing is open", () => {
@@ -309,7 +333,9 @@ function unlisted(
       !rows.some(
         ({ on, with: held = [] }) =>
           on.some((key) => key.toLowerCase() === event.key.toLowerCase()) &&
-          held.includes("mod") === (event.ctrlKey || event.metaKey) &&
+          (held.includes("ctrl")
+            ? event.ctrlKey && !event.metaKey
+            : held.includes("mod") === (event.ctrlKey || event.metaKey)) &&
           held.includes("alt") === event.altKey &&
           (held.includes("shift") === event.shiftKey ||
             EITHER_SHIFT.includes(event.key)),
@@ -322,7 +348,10 @@ describe("the table of fixed keys", () => {
 
   it("has a row for every key the workspace answers to", () => {
     expect(
-      unlisted(["general"], (event) => shellShortcut(event) !== null),
+      unlisted(
+        ["general", "voice", "writing"],
+        (event) => shellShortcut(event) !== null,
+      ),
     ).toEqual([]);
     expect(
       unlisted(["general"], (event) => searchKey(event, anywhere) !== null),
@@ -365,6 +394,12 @@ describe("the table of fixed keys", () => {
       mentionChannel: "mention",
       server: "server",
       help: "help",
+      settings: "settings",
+      memberList: "members",
+      callChannel: "call",
+      emoji: "emoji",
+      gif: "gif",
+      attach: "attach",
     };
     for (const [id, kind] of Object.entries(kinds))
       expect(shellShortcut(press(id as ShortcutId))?.kind, id).toBe(kind);

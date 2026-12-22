@@ -10,12 +10,21 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
     children,
     className,
     role,
+    params,
+    "aria-label": label,
   }: {
     children?: ReactNode;
     className?: string;
     role?: string;
+    params?: { area?: string };
+    "aria-label"?: string;
   }) => (
-    <a href="#" className={className} role={role}>
+    <a
+      href={`#${params?.area ?? ""}`}
+      className={className}
+      role={role}
+      aria-label={label}
+    >
       {children}
     </a>
   ),
@@ -51,6 +60,11 @@ vi.mock("../presence/mode.ts", async (importOriginal) => ({
 
 import { useSession } from "../auth/store.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
+import {
+  rememberSettingsArea,
+  useLastSettingsArea,
+} from "../pages/lastSettingsArea.ts";
+import { useVoice } from "../voice/voiceStore.ts";
 import { resetPresenceMode, usePresenceMode } from "../presence/mode.ts";
 import { closeAccountMenu } from "./accountMenu.ts";
 import { useConfirm } from "./confirm.ts";
@@ -118,6 +132,21 @@ afterEach(() => {
   account.logout.mockClear();
   account.patches = [];
   localStorage.clear();
+});
+
+// GEL-210.
+describe("the gear", () => {
+  it("leads to Audio in a call, else to the last area, first to Appearance", async () => {
+    await render(<Sidebar loaded />);
+    const gear = page.getByRole("link", { name: "Einstellungen" });
+    await expect.element(gear).toHaveAttribute("href", "#appearance");
+    rememberSettingsArea("lena", "security");
+    await expect.element(gear).toHaveAttribute("href", "#security");
+    useVoice.setState({ status: "joined" });
+    await expect.element(gear).toHaveAttribute("href", "#audio");
+    useVoice.setState({ status: "idle" });
+    useLastSettingsArea.setState({ byUser: {} });
+  });
 });
 
 // GEL-528: after a reload the placeholder's panel shows first; the

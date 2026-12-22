@@ -5,6 +5,7 @@
 // A server's also ignores `@everyone` and `@here` on request and lists its
 // categories and channels with a setting of their own (GEL-207). Every choice is saved at
 // once.
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
@@ -238,6 +239,18 @@ export function NotificationSettingsForm({
           saving={saving}
           save={save}
         />
+      ) : null}
+      {ownServer ? (
+        <p className="ui-hint">
+          <Link
+            to="/settings/$area"
+            params={{ area: "notifications" }}
+            className="settings-link"
+            onClick={onDone}
+          >
+            {t("dialog.allSettings")}
+          </Link>
+        </p>
       ) : null}
       {error ? (
         <p role="alert" className="ui-field-error">

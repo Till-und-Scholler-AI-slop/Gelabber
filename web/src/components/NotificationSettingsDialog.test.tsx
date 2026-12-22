@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -5,6 +6,23 @@ import { setLocale } from "../i18n/locale.ts";
 import type { NotificationSetting } from "../messages/notificationSettings.ts";
 import type { ServerDetail } from "../servers/types.ts";
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    params,
+    onClick,
+    children,
+  }: {
+    to: string;
+    params: { area: string };
+    onClick?: () => void;
+    children?: ReactNode;
+  }) => (
+    <a href={to.replace("$area", params.area)} onClick={onClick}>
+      {children}
+    </a>
+  ),
+}));
 const actions = vi.hoisted(() => ({
   voice: false,
   suppressEveryone: false,
@@ -66,6 +84,24 @@ afterEach(() => {
   cache.settings = [];
   cache.servers = {};
   setLocale("de", { persist: false });
+});
+
+describe("the way to all notification settings (GEL-210)", () => {
+  const link =
+    '<a href="/settings/notifications">Alle Benachrichtigungseinstellungen</a>';
+  it("is in a server's dialog, not in a channel's", () => {
+    expect(render({ scope: "server", id: "s1", name: "Wohnzimmer" })).toContain(
+      link,
+    );
+    expect(
+      render({
+        scope: "channel",
+        id: "c1",
+        name: "#allgemein",
+        serverId: "s1",
+      }),
+    ).not.toContain(link);
+  });
 });
 
 describe("the voice push in the notification dialog (#616)", () => {
