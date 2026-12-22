@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 41] = [
+const PHRASES: [(&str, Text, Option<Text>); 43] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -347,6 +347,12 @@ const PHRASES: [(&str, Text, Option<Text>); 41] = [
     ),
     ("server.icon", texts::audit_server_icon, None),
     ("server.icon_remove", texts::audit_server_icon_remove, None),
+    ("server.banner", texts::audit_server_banner, None),
+    (
+        "server.banner_remove",
+        texts::audit_server_banner_remove,
+        None,
+    ),
     ("server.emoji_add", texts::audit_server_emoji_add, None),
     (
         "server.emoji_rename",
@@ -1256,6 +1262,8 @@ mod tests {
             "server.update",
             "server.icon",
             "server.icon_remove",
+            "server.banner",
+            "server.banner_remove",
             "server.transfer",
             "server.listing",
             "server.safety",

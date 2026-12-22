@@ -862,6 +862,121 @@ it("uploads a picked server image only once its crop is applied (GEL-328)", asyn
   expect([image.width, image.height]).toEqual([256, 256]);
 });
 
+it("uploads a banner cropped to 3:1, shows it and removes it (GEL-130)", async () => {
+  const manager = { ...SERVER, permissions: ["manage_server" as const] };
+  const canvas = new OffscreenCanvas(400, 300);
+  canvas.getContext("2d")!.fillRect(0, 0, 400, 300);
+  const picture = await canvas.convertToBlob();
+  const stored = URL.createObjectURL(picture);
+  onTestFinished(() => URL.revokeObjectURL(stored));
+  const writes = stubApi(({ method, path }) =>
+    path === "/api/servers/s1/banner"
+      ? [200, { ...manager, banner_url: method === "PUT" ? stored : null }]
+      : undefined,
+  );
+  await open(manager);
+  const banner = page.getByRole("group", { name: "Banner" });
+  await expect
+    .element(banner.getByText("Wer einen Einladungslink hat", { exact: false }))
+    .toBeVisible();
+  const remove = banner.getByRole("button", { name: "Entfernen" });
+  await expect.element(remove).not.toBeInTheDocument();
+
+  await userEvent.upload(
+    page.getByLabelText("Banner auswählen"),
+    new File([picture], "bild.png", { type: "image/png" }),
+  );
+  await page
+    .getByRole("dialog", { name: "Bild zuschneiden" })
+    .getByRole("button", { name: "Anwenden" })
+    .click();
+  await expect.element(remove).toBeVisible();
+  const image = await createImageBitmap(writes[0]!.body as Blob);
+  expect([image.width, image.height]).toEqual([960, 320]);
+  expect(banner.element().querySelector("img")!.src).toBe(stored);
+
+  await remove.click();
+  await expect.poll(() => banner.element().querySelector("img")).toBeNull();
+  await expect.element(remove).not.toBeInTheDocument();
+  expect(writes.map(({ method }) => method)).toEqual(["PUT", "DELETE"]);
+});
+
+const descriptionField = () =>
+  page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("textbox", { name: "Beschreibung" });
+const saveGeneral = () =>
+  page
+    .getByRole("region", { name: "Allgemein" })
+    .getByRole("button", { name: "Speichern" })
+    .click();
+
+it("saves the description alone, in one line (GEL-130)", async () => {
+  const manager = {
+    ...SERVER,
+    description: "Filme.",
+    permissions: ["manage_server" as const],
+  };
+  const writes = stubApi(({ method, path, body }) =>
+    method === "PATCH" && path === "/api/servers/s1"
+      ? [200, { ...manager, ...(body as object) }]
+      : undefined,
+  );
+  await open(manager);
+  await expect.element(descriptionField()).toHaveValue("Filme.");
+  await descriptionField().fill("Jeden Freitag\nein Film.");
+  await expect
+    .element(descriptionField())
+    .toHaveValue("Jeden Freitag ein Film.");
+  await saveGeneral();
+  await expect
+    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .not.toBeInTheDocument();
+  expect(writes.map(({ body }) => body)).toEqual([
+    { description: "Jeden Freitag ein Film." },
+  ]);
+
+  await descriptionField().fill("a".repeat(301));
+  await saveGeneral();
+  await expect
+    .element(descriptionField())
+    .toHaveAccessibleDescription(/Die Beschreibung ist zu lang\./);
+  expect(writes).toHaveLength(1);
+  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect
+    .element(descriptionField())
+    .toHaveValue("Jeden Freitag ein Film.");
+});
+
+it("says why a listed server keeps its description (GEL-130)", async () => {
+  const manager = {
+    ...SERVER,
+    description: "Filme.",
+    permissions: ["manage_server" as const],
+  };
+  stubApi(({ method }) =>
+    method === "PATCH"
+      ? [
+          422,
+          {
+            error: "validation_failed",
+            message: "",
+            fields: { description: "required" },
+          },
+        ]
+      : undefined,
+  );
+  await open(manager);
+  await descriptionField().fill("");
+  await saveGeneral();
+  await expect
+    .element(descriptionField())
+    .toHaveAccessibleDescription(
+      /Im Verzeichnis braucht der Server eine Beschreibung\./,
+    );
+  await expect.element(descriptionField()).toHaveValue("");
+});
+
 it("ticks the owner's first step once the settings were open (GEL-115)", async () => {
   useKeptSteps.setState({ byUser: {} });
   await open({

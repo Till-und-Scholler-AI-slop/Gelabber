@@ -336,6 +336,9 @@ describe("everything a server sends, filled in", () => {
       emoji: [],
     };
     expect(isServerDetail(full)).toBe(true);
+    const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
+    expect(isServerDetail({ ...full, ...banner })).toBe(true);
+    expect(isServerDetail({ ...full, description: null })).toBe(false);
     const emoji = {
       id: "e1",
       name: "party",

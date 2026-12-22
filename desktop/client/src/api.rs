@@ -751,6 +751,27 @@ impl Http {
             .await
     }
 
+    /// The server's banner (GEL-130), a still of at most 960×320.
+    pub async fn upload_server_banner(
+        &self,
+        id: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<Server> {
+        self.send_bytes(
+            Method::PUT,
+            &format!("/servers/{id}/banner"),
+            content_type,
+            data,
+        )
+        .await
+    }
+
+    pub async fn remove_server_banner(&self, id: Uuid) -> Result<Server> {
+        self.send_empty(Method::DELETE, &format!("/servers/{id}/banner"))
+            .await
+    }
+
     /// Adds one of the server's own emoji (`manage_server`, GEL-349).
     pub async fn add_server_emoji(
         &self,

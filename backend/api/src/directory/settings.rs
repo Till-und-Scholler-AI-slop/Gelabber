@@ -1,6 +1,8 @@
 //! `/api/servers/{id}/listing`: the owner's listing form. Every member may
 //! read it; only the owner saves it. A row exists once the owner saved the
-//! form; until then the defaults come back with `language: null`.
+//! form; until then the defaults come back with `language: null`. The
+//! description is the server's own (GEL-130): saving the form changes it for
+//! the server, and the server's settings change it here.
 //!
 //! While the operator has the server delisted, a save still goes through
 //! and the listing stays hidden (`delisted: true`). The owner and members
@@ -22,6 +24,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::operator::measure::Measure;
 use crate::path::Id;
+use crate::servers::access;
 use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
@@ -71,7 +74,7 @@ async fn load(
 ) -> Result<ListingSettings, ApiError> {
     let row: Row = sqlx::query_as(
         "SELECT COALESCE(l.listed, false) AS listed, \
-                COALESCE(l.description, '') AS description, \
+                s.description, \
                 l.language, \
                 COALESCE(l.join_mode, $2) AS join_mode, \
                 l.tag, l.tag_emoji, \
@@ -143,7 +146,10 @@ async fn save(
     Body(body): Body<SaveBody>,
 ) -> Result<Json<ListingSettings>, ApiError> {
     require_enabled(&state)?;
-    let member = membership::load(&state.db, server_id, user.id).await?;
+    // Under the server's lock, so its description cannot be emptied while
+    // this lists it (`servers::update_server`).
+    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
+    let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require_owner()?;
 
     let mut errors = FieldErrors::new();
@@ -169,38 +175,37 @@ async fn save(
         join_mode.expect("validated"),
     );
 
-    let mut tx = state.db.begin().await?;
     // The form as this save finds it, the defaults before the first save.
     let old = load(&state, &mut tx, &member).await?;
+    if description != old.description {
+        sqlx::query("UPDATE servers SET description = $2, updated_at = now() WHERE id = $1")
+            .bind(server_id)
+            .bind(&description)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "INSERT INTO server_listings \
-             (server_id, listed, description, language, join_mode, listed_at, tag, tag_emoji) \
-         VALUES ($1, $2, $3, $4, $5, CASE WHEN $2 THEN now() END, $7, $8) \
+             (server_id, listed, language, join_mode, listed_at, tag, tag_emoji) \
+         VALUES ($1, $2, $3, $4, CASE WHEN $2 THEN now() END, $6, $7) \
          ON CONFLICT (server_id) DO UPDATE SET \
              listed = EXCLUDED.listed, \
-             description = EXCLUDED.description, \
              language = EXCLUDED.language, \
              join_mode = EXCLUDED.join_mode, \
-             tag = CASE WHEN $6 THEN EXCLUDED.tag ELSE server_listings.tag END, \
-             tag_emoji = CASE WHEN $6 THEN EXCLUDED.tag_emoji ELSE server_listings.tag_emoji END, \
+             tag = CASE WHEN $5 THEN EXCLUDED.tag ELSE server_listings.tag END, \
+             tag_emoji = CASE WHEN $5 THEN EXCLUDED.tag_emoji ELSE server_listings.tag_emoji END, \
              listed_at = COALESCE(server_listings.listed_at, EXCLUDED.listed_at), \
              updated_at = now()",
     )
     .bind(server_id)
     .bind(listed)
-    .bind(&description)
     .bind(language)
     .bind(join_mode.as_str())
     .bind(tag_sent)
     .bind(tag)
     .bind(tag_emoji.flatten())
     .execute(&mut *tx)
-    .await
-    .map_err(|err| match &err {
-        // The server was deleted after the membership check.
-        sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => ApiError::NotFound,
-        _ => err.into(),
-    })?;
+    .await?;
     let settings = load(&state, &mut tx, &member).await?;
     let changes = Changes::default()
         .field("listed", old.listed, settings.listed)
@@ -217,6 +222,9 @@ async fn save(
     )
     .await?;
     tx.commit().await?;
+    if settings.description != old.description {
+        access::publish_changed(&state, server_id).await;
+    }
     info!(
         server_id = %server_id,
         listed,

@@ -95,7 +95,12 @@ export const operator = defineCatalog(
     "reports.snapshot.hide": "Eintrag ausblenden",
     "reports.snapshot.title":
       "Verzeichniseintrag zur Zeit der Meldung ({when})",
+    "reports.serverSnapshot.show": "Angaben des Servers anzeigen",
+    "reports.serverSnapshot.hide": "Angaben ausblenden",
+    "reports.serverSnapshot.title":
+      "Angaben des Servers zur Zeit der Meldung ({when})",
     "reports.snapshot.name": "Name",
+    "reports.snapshot.banner": "Banner",
     "reports.snapshot.description": "Beschreibung",
     "reports.snapshot.language": "Sprache",
     "reports.snapshot.joinMode": "Beitritt",
@@ -560,7 +565,12 @@ export const operator = defineCatalog(
     "reports.snapshot.hide": "Hide the listing",
     "reports.snapshot.title":
       "Directory listing at the time of the report ({when})",
+    "reports.serverSnapshot.show": "Show the server’s details",
+    "reports.serverSnapshot.hide": "Hide the details",
+    "reports.serverSnapshot.title":
+      "Server details at the time of the report ({when})",
     "reports.snapshot.name": "Name",
+    "reports.snapshot.banner": "Banner",
     "reports.snapshot.description": "Description",
     "reports.snapshot.language": "Language",
     "reports.snapshot.joinMode": "Joining",

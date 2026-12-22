@@ -78,6 +78,15 @@ export const uploadServerIcon = (id: string, image: Blob) =>
 export const removeServerIcon = (id: string) =>
   api<unknown>(`/servers/${id}/icon`, { method: "DELETE" }).then(wholeServer);
 
+/** An image rendered at `BANNER_TARGET`; needs `manage_server`. */
+export const uploadServerBanner = (id: string, image: Blob) =>
+  api<unknown>(`/servers/${id}/banner`, { method: "PUT", body: image }).then(
+    wholeServer,
+  );
+
+export const removeServerBanner = (id: string) =>
+  api<unknown>(`/servers/${id}/banner`, { method: "DELETE" }).then(wholeServer);
+
 /** `image` as `prepareEmoji` made it; these three need `manage_server`. */
 export const addServerEmoji = (id: string, name: string, image: Blob) =>
   api<ServerEmoji>(`/servers/${id}/emoji?name=${encodeURIComponent(name)}`, {

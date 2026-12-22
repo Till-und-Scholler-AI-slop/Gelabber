@@ -4,6 +4,7 @@
 
 mod audit;
 mod bulk;
+mod description;
 mod directory;
 mod emoji;
 mod emoji_image;
@@ -13,6 +14,7 @@ mod hierarchy;
 pub(crate) use hierarchy::link_roles;
 mod join_requests;
 mod members;
+mod pictures;
 mod prune;
 pub(crate) mod roles;
 mod safety;
@@ -32,19 +34,17 @@ use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use self::pictures::{Part, Picture};
 use crate::app::{AppCtx, Nav, Then};
 use crate::icons::Icon;
-use crate::images::ImageState;
-use crate::initials::{tile_initials, tile_tone};
 use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
-use crate::screens::settings::controls::{self, Confirm, ImageEvent, ImageFlow, Status};
+use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::settings::ensure_workspace;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::crop::CropTarget;
 use crate::widgets::{Avatar, Button, ButtonVariant, Presence, TextField, eased};
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
@@ -240,7 +240,9 @@ type Load<T> = Option<Pending<Result<T, ApiError>>>;
 #[derive(Default)]
 struct State {
     server: Option<Uuid>,
+    /// Allgemein's form: the name and the description typed, until saved.
     name: Option<String>,
+    description: Option<String>,
     name_errors: FormErrors,
     name_status: Status,
     saving_name: bool,
@@ -250,11 +252,8 @@ struct State {
     afk_pick: Option<(Option<Uuid>, u32)>,
     /// The channel of the welcome messages picked, likewise.
     welcome_pick: Option<Option<Uuid>>,
-    icon_status: Status,
-    icon: Load<gelabber_client::Server>,
-    icon_removing: bool,
-    /// The picked icon on its way through the crop dialog.
-    image: Option<ImageFlow>,
+    icon: Picture,
+    banner: Picture,
     /// Emoji: adding, renaming and deleting the server's own.
     emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
@@ -326,9 +325,13 @@ impl State {
             .name
             .as_ref()
             .is_some_and(|name| name.trim() != detail.server.name);
-        (shows("allgemein") && name)
+        let described = self.description.as_ref().is_some_and(|text| {
+            let saved = detail.server.description.as_deref();
+            saved.is_some_and(|saved| text.trim() != saved)
+        });
+        (shows("allgemein") && (name || described))
             || (shows("sicherheit") && self.safety.unsaved())
-            || (shows("verzeichnis") && self.directory.unsaved())
+            || (shows("verzeichnis") && self.directory.unsaved(&detail.server))
     }
 }
 
@@ -751,7 +754,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 &mut col,
                 "allgemein",
                 texts::section_general(),
-                Some(texts::general_hint()),
+                Some(match &detail.server.description {
+                    Some(_) => texts::general_hint(),
+                    None => texts::general_hint_v029(),
+                }),
                 st,
             );
             general(&mut col, app, st, &detail);
@@ -1087,19 +1093,8 @@ fn poll_loads(
         }
         reload_bans(app, s, id);
     }
-    if let Some(r) = poll(&mut s.icon) {
-        match r {
-            Ok(_) => {
-                s.icon_status.success(ui, common::saved());
-                app.client.refresh_server(id);
-                app.client.refresh_servers();
-            }
-            Err(e) => s.icon_status.error(
-                ui,
-                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
-            ),
-        }
-    }
+    s.icon.poll(ui, app);
+    s.banner.poll(ui, app);
     let key = format!("server_update:{id}");
     let st = app.client.with_state(|st| st.op(&key).cloned());
     match st {
@@ -1108,6 +1103,7 @@ fn poll_loads(
             if s.saving_name {
                 s.saving_name = false;
                 s.name = None;
+                s.description = None;
                 s.name_status.success(ui, common::saved());
             }
         }
@@ -1115,8 +1111,11 @@ fn poll_loads(
             app.client.clear_op(key);
             if s.saving_name {
                 s.saving_name = false;
-                s.name_errors
-                    .from_failure(&Failure::from_api(&e), &["name"]);
+                description::refused(
+                    &mut s.name_errors,
+                    &Failure::from_api(&e),
+                    &["name", "description"],
+                );
             }
         }
         _ => {}
@@ -1189,134 +1188,18 @@ fn poll_loads(
     }
 }
 
-/// `.server-tile.server-settings-icon`: 64px, radius 22, tint or image.
-fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
-    let theme = Theme::of(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-    let id = Id::unique(("gelabber-settings-tile", detail.server.id));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id, response.hovered(), crate::theme::motion::FAST);
-    let radius = 22.0 + (10.0 - 22.0) * t;
-    let painter = ui.painter();
-    // The rail's hover pill, 10px left of the tile.
-    if t > 0.0 {
-        let pill = Rect::from_center_size(
-            pos2(rect.left() - 10.0 + 2.0, rect.center().y),
-            vec2(4.0, 16.0 * t),
-        );
-        painter.rect_filled(
-            pill,
-            egui::CornerRadius {
-                nw: 0,
-                sw: 0,
-                ne: 4,
-                se: 4,
-            },
-            theme.c.muted,
-        );
-    }
-    let texture =
-        detail
-            .server
-            .icon_url
-            .as_deref()
-            .and_then(|u| match app.images.get(ui.ctx(), u) {
-                ImageState::Ready(t) => Some(t),
-                _ => None,
-            });
-    match texture {
-        Some(tex) => {
-            let uv = crate::images::cover_uv(tex.resolution_vec2(), rect.size());
-            painter.add(
-                egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE)
-                    .with_texture(tex.id(), uv),
-            );
-        }
-        None => {
-            painter.rect_filled(
-                rect,
-                corner(radius),
-                theme.tile(tile_tone(&detail.server.id.to_string())),
-            );
-            let style = TextStyle::new(20.0, 600.0, 1.0).tracking(0.01);
-            let b = Block::single(ui, &tile_initials(&detail.server.name), style, theme.c.text);
-            b.paint(
-                painter,
-                pos2(
-                    rect.center().x - b.width() / 2.0,
-                    rect.center().y - b.height() / 2.0,
-                ),
-            );
-        }
-    }
-}
-
 fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let id = detail.server.id;
-    if let Some(flow) = s.image.take() {
-        let (next, event) = flow.step(ui.ctx());
-        s.image = next;
-        match event {
-            None => {}
-            Some(ImageEvent::Applied) => {
-                s.icon_removing = false;
-                s.icon_status.clear();
-            }
-            Some(ImageEvent::Ready(data, kind)) => {
-                let http = app.client.http().clone();
-                s.icon = Some(Pending::spawn(app.client, async move {
-                    http.upload_server_icon(id, kind, data).await
-                }));
-            }
-            Some(ImageEvent::Failed(m)) => s.icon_status.error(ui, m),
-        }
-    }
-    let busy = s.icon.is_some() || s.image.as_ref().is_some_and(ImageFlow::preparing);
     controls::row(ui, 16.0, 64.0, |ui| {
-        icon_tile(ui, app, detail);
+        pictures::icon_tile(ui, app, detail);
         ui.spacing_mut().item_spacing.x = 8.0;
-        if ui
-            .add(
-                Button::new(texts::icon_upload())
-                    .small()
-                    .disabled(busy && s.icon_removing)
-                    .pending((busy && !s.icon_removing).then_some(texts::icon_uploading())),
-            )
-            .clicked()
-            && !busy
-            && s.image.is_none()
-        {
-            s.image = Some(ImageFlow::pick(
-                ui.ctx(),
-                texts::icon_pick_label(),
-                CropTarget::SERVER_IMAGE,
-            ));
-        }
-        if detail.server.icon_url.is_some()
-            && ui
-                .add(
-                    Button::new(common::remove())
-                        .small()
-                        .ghost()
-                        .disabled(busy && !s.icon_removing)
-                        .pending((busy && s.icon_removing).then_some(texts::icon_removing())),
-                )
-                .clicked()
-            && !busy
-        {
-            s.icon_removing = true;
-            s.icon_status.clear();
-            let http = app.client.http().clone();
-            s.icon = Some(Pending::spawn(app.client, async move {
-                http.remove_server_icon(id).await
-            }));
-        }
-        if let Some((m, t)) = s.icon_status.current(ui) {
-            ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
-        }
+        s.icon.actions(ui, app, detail, Part::Icon);
     });
     ui.add_space(14.0);
+    let described = detail.server.description.as_deref();
+    if described.is_some() {
+        pictures::banner(ui, app, &mut s.banner, detail);
+    }
     controls::column(ui, 560.0, |ui| {
         let mut name = s.name.clone().unwrap_or_else(|| detail.server.name.clone());
         // Not the add-server dialog's "server-name", which can draw over it.
@@ -1329,12 +1212,32 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             s.name_errors.clear_field("name");
             s.name = Some(name.clone());
         }
-        let dirty = name.trim() != detail.server.name;
+        let mut patch = ServerPatch {
+            name: (name.trim() != detail.server.name).then(|| name.clone()),
+            ..Default::default()
+        };
         ui.add_space(20.0);
+        if let Some(saved) = described {
+            let mut text = s.description.clone().unwrap_or_else(|| saved.to_owned());
+            if description::field(
+                ui,
+                "server-description",
+                &mut text,
+                Some(texts::general_description_hint()),
+                s.name_errors.field("description"),
+            ) {
+                s.name_errors.clear_field("description");
+                s.description = Some(text.clone());
+            }
+            patch.description = (text.trim() != saved).then_some(text);
+            ui.add_space(20.0);
+        }
+        let dirty = patch != ServerPatch::default();
         form_error(ui, &s.name_errors);
         let pressed = form_actions::show(ui, dirty, s.saving_name, &mut s.name_status);
         if pressed.reset {
             s.name = None;
+            s.description = None;
             s.name_errors = FormErrors::default();
         }
         if (field.submitted || pressed.save) && dirty && !s.saving_name {
@@ -1346,21 +1249,21 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             } else {
                 None
             };
-            match code {
-                Some(code) => s
-                    .name_errors
-                    .set_fields(vec![("name", field_message("name", code))]),
-                None => {
-                    s.name_status.clear();
-                    s.saving_name = true;
-                    app.client.update_server(
-                        id,
-                        ServerPatch {
-                            name: Some(name.clone()),
-                            ..Default::default()
-                        },
-                    );
-                }
+            let mut fields: Vec<(&str, String)> = Vec::new();
+            if let Some(code) = code {
+                fields.push(("name", field_message("name", code)));
+            }
+            // Whether the directory needs one is the server's to say.
+            let described = patch.description.as_deref();
+            if let Some(code) = described.and_then(|text| description::validate(text, false)) {
+                fields.push(("description", description::message(code).into()));
+            }
+            if fields.is_empty() {
+                s.name_status.clear();
+                s.saving_name = true;
+                app.client.update_server(id, patch);
+            } else {
+                s.name_errors.set_fields(fields);
             }
         }
         // The web form has no form ref, so focus stays where it was.
@@ -3983,6 +3886,182 @@ mod tests {
         wait_for(&mut harness, "the upload", |_| !uploads.lock().is_empty());
         let picture = image::load_from_memory(&uploads.lock()[0]).expect("an image");
         assert_eq!((picture.width(), picture.height()), (256, 256));
+    }
+
+    /// What was written, and with which body (of a picture its size).
+    type Writes = Arc<Mutex<Vec<(String, String)>>>;
+
+    /// Wohnzimmer as a v0.30 server has it: "Filme." and no banner, until
+    /// written; or it is `refused` to go without a description.
+    fn described_api(refused: bool) -> (crate::app::testkit::FakeApi, Writes) {
+        use crate::app::testkit::{FakeApi, HOME, Reply, raw_body, workspace};
+        let log = Writes::default();
+        let kept = log.clone();
+        let own = Mutex::new((serde_json::Value::Null, serde_json::json!("Filme.")));
+        let api = FakeApi::start(true, move |method, path, body| {
+            let base = format!("/servers/{HOME}");
+            let banner = format!("{base}/banner");
+            let mut own = own.lock();
+            let fill = |server: &mut serde_json::Value,
+                        own: &(serde_json::Value, serde_json::Value)| {
+                server["banner_url"] = own.0.clone();
+                server["description"] = own.1.clone();
+            };
+            if method == "PUT" && path == banner {
+                let picture = image::load_from_memory(&raw_body()).expect("an image");
+                let size = format!("{}x{}", picture.width(), picture.height());
+                kept.lock().push(("PUT banner".into(), size));
+                own.0 = "/api/server-banners/neu".into();
+            } else if method == "DELETE" && path == banner {
+                kept.lock().push(("DELETE banner".into(), String::new()));
+                own.0 = serde_json::Value::Null;
+            } else if method == "PATCH" && path == base {
+                kept.lock().push(("PATCH".into(), body.to_owned()));
+                if refused {
+                    let mut reply = Reply::error(422, "validation_failed");
+                    reply.body["fields"] = serde_json::json!({"description": "required"});
+                    return Some(reply);
+                }
+                let sent: serde_json::Value = serde_json::from_str(body).ok()?;
+                own.1 = sent["description"].clone();
+            } else {
+                let mut reply = workspace(method, path)?;
+                match path {
+                    "/servers" => fill(&mut reply.body[0], &own),
+                    p if p == base => fill(&mut reply.body, &own),
+                    _ => {}
+                }
+                return Some(reply);
+            }
+            let mut server = workspace("GET", "/servers")?.body[0].clone();
+            fill(&mut server, &own);
+            Some(Reply::json(server))
+        });
+        (api, log)
+    }
+
+    fn described(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> (String, String) {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let field = harness
+            .get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Beschreibung");
+        let node = field.accesskit_node();
+        (
+            node.value().unwrap_or_default(),
+            node.description().unwrap_or_default(),
+        )
+    }
+
+    fn describe(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, text: &str) {
+        use egui_kittest::kittest::Queryable;
+        let role = egui::accesskit::Role::MultilineTextInput;
+        harness.get_by_role_and_label(role, "Beschreibung").focus();
+        harness.step();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.step();
+        if text.is_empty() {
+            harness.key_press(egui::Key::Backspace);
+        } else {
+            harness
+                .get_by_role_and_label(role, "Beschreibung")
+                .type_text(text);
+        }
+        harness.step();
+    }
+
+    /// GEL-130: a banner uploads at 960×320 once cropped, and goes again.
+    #[test]
+    fn a_banner_uploads_once_cropped_and_goes_again() {
+        use crate::app::testkit::{wait_for, wait_until_idle};
+        use egui_kittest::kittest::Queryable;
+        let config = crate::platform::paths::testing::TempConfig::new("server-banner");
+        let file = config.dir.join("wide.png");
+        image::RgbaImage::from_pixel(400, 300, image::Rgba([40, 160, 40, 255]))
+            .save(&file)
+            .expect("png");
+        let (api, log) = described_api(false);
+        let mut harness = unsaved_page(&api);
+        assert!(harness.query_by_label("Entfernen").is_none());
+        let ctx = harness.ctx.clone();
+        let file = controls::ImageFile::Path(file);
+        let flow = controls::ImageFlow::open(&ctx, file, crate::widgets::crop::CropTarget::BANNER);
+        state(&ctx).lock().banner.image = Some(flow);
+        wait_for(&mut harness, "the crop dialog", |h| {
+            h.query_by_label("Bild zuschneiden").is_some()
+        });
+        wait_until_idle(&mut harness);
+        assert!(log.lock().is_empty());
+        click(&mut harness, "Anwenden");
+        wait_for(&mut harness, "the banner", |h| {
+            h.query_by_label("Entfernen").is_some()
+        });
+        click(&mut harness, "Entfernen");
+        wait_for(&mut harness, "no banner", |h| {
+            h.query_by_label("Entfernen").is_none()
+        });
+        let expected = [("PUT banner", "960x320"), ("DELETE banner", "")];
+        assert_eq!(*log.lock(), expected.map(|(a, b)| (a.into(), b.into())));
+    }
+
+    /// GEL-130: the description saves without the name, and is unsaved
+    /// until then: "Zurücksetzen" brings it back.
+    #[test]
+    fn the_description_saves_alone_and_resets() {
+        use crate::app::testkit::{click_role, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("server-description");
+        let (api, log) = described_api(false);
+        let mut harness = unsaved_page(&api);
+        assert_eq!(described(&harness).0, "Filme.");
+        describe(&mut harness, "Spiele.");
+        wait_for_label(&mut harness, "Zurücksetzen");
+        click_role(&mut harness, A11y::Button, "Zurücksetzen");
+        wait_for(&mut harness, "the reset", |h| described(h).0 == "Filme.");
+
+        describe(&mut harness, "Spiele und Filme.");
+        click_role(&mut harness, A11y::Button, "Speichern");
+        wait_for(&mut harness, "the save", |h| {
+            h.query_by_label("Zurücksetzen").is_none()
+        });
+        assert_eq!(described(&harness).0, "Spiele und Filme.");
+        let sent = r#"{"description":"Spiele und Filme."}"#;
+        assert_eq!(*log.lock(), [("PATCH".to_owned(), sent.to_owned())]);
+    }
+
+    /// GEL-130: while the server is in the directory its description cannot
+    /// go, and the field says why.
+    #[test]
+    fn a_listed_server_keeps_its_description() {
+        use crate::app::testkit::{click_role, wait_for};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-listed-text");
+        let (api, _log) = described_api(true);
+        let mut harness = unsaved_page(&api);
+        describe(&mut harness, "");
+        click_role(&mut harness, egui::accesskit::Role::Button, "Speichern");
+        wait_for(&mut harness, "the reason", |h| {
+            described(h)
+                .1
+                .contains("Im Verzeichnis braucht der Server eine Beschreibung.")
+        });
+    }
+
+    /// A v0.29 server has neither banner nor description to set (remove in
+    /// v0.31).
+    #[test]
+    fn a_v029_server_offers_no_banner_or_description() {
+        use crate::app::testkit::{FakeApi, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("server-v029");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let harness = unsaved_page(&api);
+        assert!(harness.query_by_label("Banner hochladen").is_none());
+        // A role's description is a field of one line.
+        let field = egui::accesskit::Role::MultilineTextInput;
+        assert!(
+            harness
+                .query_by_role_and_label(field, "Beschreibung")
+                .is_none()
+        );
     }
 
     /// GEL-203: Allgemein holds the server's default notification level,

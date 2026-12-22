@@ -43,7 +43,7 @@ import {
 } from "../serverActions.tsx";
 import type {
   AccountReportSnapshot,
-  ListingReportSnapshot,
+  ServerReportSnapshot,
   MessageReportSnapshot,
   Report,
   ReportListStatus,
@@ -641,12 +641,13 @@ function Details({ text }: { text: string }) {
   );
 }
 
-/** "Eintrag im Verzeichnis anzeigen", and the listing below it when open. */
+/** "Eintrag im Verzeichnis anzeigen", or "Angaben des Servers anzeigen"
+ * where the reporter saw no listing, and the copy below it when open. */
 function SnapshotToggle({
   snapshot,
   reportedAt,
 }: {
-  snapshot: ListingReportSnapshot;
+  snapshot: ServerReportSnapshot;
   reportedAt: string;
 }) {
   const t = useT(operator);
@@ -661,33 +662,45 @@ function SnapshotToggle({
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((value) => !value)}
       >
-        {open ? t("reports.snapshot.hide") : t("reports.snapshot.show")}
+        {snapshot.language
+          ? t(open ? "reports.snapshot.hide" : "reports.snapshot.show")
+          : t(
+              open
+                ? "reports.serverSnapshot.hide"
+                : "reports.serverSnapshot.show",
+            )}
       </button>
       {open ? (
-        <ListingSnapshot id={id} snapshot={snapshot} reportedAt={reportedAt} />
+        <ServerSnapshot id={id} snapshot={snapshot} reportedAt={reportedAt} />
       ) : null}
     </>
   );
 }
 
 /**
- * The listing as the reporter saw it: name, description, language, join
- * mode and server tag, headed by when that was, so it does not read as the current one.
+ * The server as the reporter saw it: name, description and banner, and from
+ * its listing the language, join mode and server tag, headed by when that
+ * was, so it does not read as the current one.
  */
-export function ListingSnapshot({
+export function ServerSnapshot({
   id,
   snapshot,
   reportedAt,
 }: {
   id?: string;
-  snapshot: ListingReportSnapshot;
+  snapshot: ServerReportSnapshot;
   reportedAt: string;
 }) {
   const t = useT(operator);
   return (
     <div id={id} className="operator-snapshot">
       <p className="operator-snapshot-title">
-        {t("reports.snapshot.title", { when: atMinute(reportedAt) })}
+        {t(
+          snapshot.language
+            ? "reports.snapshot.title"
+            : "reports.serverSnapshot.title",
+          { when: atMinute(reportedAt) },
+        )}
       </p>
       <dl>
         <div>
@@ -700,14 +713,33 @@ export function ListingSnapshot({
             {snapshot.description.trim() ? snapshot.description : <None />}
           </dd>
         </div>
-        <div>
-          <dt>{t("reports.snapshot.language")}</dt>
-          <dd>{formatLanguage(snapshot.language)}</dd>
-        </div>
-        <div>
-          <dt>{t("reports.snapshot.joinMode")}</dt>
-          <dd>{t(`reports.snapshot.join.${snapshot.join_mode}`)}</dd>
-        </div>
+        {snapshot.banner_url ? (
+          <div>
+            <dt>{t("reports.snapshot.banner")}</dt>
+            <dd>
+              <a
+                className="operator-snapshot-text"
+                href={snapshot.banner_url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {snapshot.banner_url}
+              </a>
+            </dd>
+          </div>
+        ) : null}
+        {snapshot.language ? (
+          <div>
+            <dt>{t("reports.snapshot.language")}</dt>
+            <dd>{formatLanguage(snapshot.language)}</dd>
+          </div>
+        ) : null}
+        {snapshot.join_mode ? (
+          <div>
+            <dt>{t("reports.snapshot.joinMode")}</dt>
+            <dd>{t(`reports.snapshot.join.${snapshot.join_mode}`)}</dd>
+          </div>
+        ) : null}
         {snapshot.tag ? (
           <div>
             <dt>{t("reports.snapshot.tag")}</dt>

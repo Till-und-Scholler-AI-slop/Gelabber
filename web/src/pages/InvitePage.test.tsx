@@ -95,6 +95,8 @@ describe("invite page without a session (GEL-123)", () => {
         server: {
           name: "Spieleabend",
           icon_url: "/api/invites/k7xm2pqrstuv/public/picture",
+          banner_url: "/api/invites/k7xm2pqrstuv/public/banner",
+          description: "Jeden Freitag ein Spiel.",
           member_count: 3,
         },
         expires_at: null,
@@ -104,6 +106,13 @@ describe("invite page without a session (GEL-123)", () => {
     expect(html).toContain('<h1 id="invite-server-name">Spieleabend</h1>');
     expect(html).toContain("<p>3 Mitglieder</p>");
     expect(html).toContain('src="/api/invites/k7xm2pqrstuv/public/picture"');
+    // GEL-130: the banner over the picture, the description under the name.
+    expect(html).toMatch(
+      /<img src="\/api\/invites\/k7xm2pqrstuv\/public\/banner"[^>]*><span [^>]*class="invite-tile"/,
+    );
+    expect(html).toContain(
+      'Spieleabend</h1><p class="invite-description">Jeden Freitag ein Spiel.</p>',
+    );
     expect(html).toContain(
       `<a href="/register${BACK}">Konto anlegen und beitreten</a>`,
     );
@@ -154,6 +163,23 @@ describe("invite page", () => {
     expect(html).toContain("<p>3 Mitglieder</p>");
     expect(html).toMatch(/ui-button--primary[^>]*>Beitreten<\/button>/);
     expect(html).toContain('<a href="/">Abbrechen</a>');
+  });
+
+  it("shows the server's banner and description, when it has them (GEL-130)", () => {
+    const server = { id: "s1", name: "Spieleabend", member_count: 3 };
+    const show = (extra: Record<string, unknown>) => {
+      fixture.preview = loaded({ server: { ...server, ...extra } });
+      return renderToStaticMarkup(<InvitePage />);
+    };
+    const html = show({
+      banner_url: "/api/server-banners/s1/b",
+      description: "Jeden Freitag ein Spiel.",
+    });
+    expect(html).toContain('src="/api/server-banners/s1/b"');
+    expect(html).toContain("Jeden Freitag ein Spiel.");
+    const plain = show({ banner_url: null, description: "" });
+    expect(plain).not.toContain("invite-banner");
+    expect(plain).not.toContain("invite-description");
   });
 
   it("offers the desktop app only where it runs", () => {

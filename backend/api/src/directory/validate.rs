@@ -8,9 +8,8 @@ use serde::Serialize;
 
 use super::languages;
 use crate::error::FieldErrors;
+use crate::servers::{self, validate::line};
 
-/// Longest listing description (the column's check).
-pub const DESCRIPTION_MAX: usize = 300;
 /// Longest message of a join request (the column's check).
 pub const MESSAGE_MAX: usize = 300;
 /// Fewest and most characters of a server tag (the column's check).
@@ -50,31 +49,16 @@ impl JoinMode {
     }
 }
 
-/// One line of text a person typed: trimmed, no control characters (which
-/// includes line breaks; Postgres would also refuse NUL with a 500), at
-/// most `max` characters.
-fn line(field: &'static str, raw: &str, max: usize, errors: &mut FieldErrors) -> Option<String> {
-    let value = raw.trim();
-    if value.chars().any(char::is_control) {
-        errors.insert(field, "invalid");
-        return None;
-    }
-    if value.chars().count() > max {
-        errors.insert(field, "too_long");
-        return None;
-    }
-    Some(value.to_owned())
-}
-
-/// The listing description: one line of at most [`DESCRIPTION_MAX`]
-/// characters, required while the server is `listed`. A missing field is
-/// `required` either way, since the form always sends it.
+/// The server's description as the listing form sends it
+/// ([`crate::servers::validate::description`]), required while the server is
+/// `listed`. A missing field is `required` either way, since the form always
+/// sends it.
 pub fn description(raw: Option<&str>, listed: bool, errors: &mut FieldErrors) -> Option<String> {
     let Some(raw) = raw else {
         errors.insert("description", "required");
         return None;
     };
-    let value = line("description", raw, DESCRIPTION_MAX, errors)?;
+    let value = servers::validate::description(raw, errors)?;
     if listed && value.is_empty() {
         errors.insert("description", "required");
         return None;
@@ -202,6 +186,7 @@ pub fn like_pattern(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::servers::validate::DESCRIPTION_MAX;
 
     fn run<T>(f: impl FnOnce(&mut FieldErrors) -> Option<T>) -> (Option<T>, FieldErrors) {
         let mut errors = FieldErrors::new();

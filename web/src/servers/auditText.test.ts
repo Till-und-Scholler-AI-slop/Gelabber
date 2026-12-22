@@ -61,6 +61,18 @@ describe("an audit entry's text", () => {
     `);
   });
 
+  it("names a new banner, its removal and the description (GEL-130)", () => {
+    const of = (action: string, changes: AuditEntry["changes"] = null) =>
+      auditText(entry({ action, changes }));
+    expect(of("server.banner").sentence).toBe("Ada hat das Banner geändert");
+    expect(of("server.banner_remove").sentence).toBe(
+      "Ada hat das Banner entfernt",
+    );
+    expect(
+      of("server.update", { description: { old: "", new: "Filme." } }).changes,
+    ).toEqual(["Beschreibung: keine → Filme."]);
+  });
+
   it("names the emoji added, renamed and deleted (GEL-349)", () => {
     const of = (
       action: string,

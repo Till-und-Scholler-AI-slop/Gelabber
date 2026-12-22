@@ -221,9 +221,9 @@ export type ServerReport = ReportFields & {
   server: ReportedServer;
   /**
    * The directory listing as the reporter saw it when filing; `null` when
-   * the report did not come from a listing.
+   * the report is from before v0.30 and did not come from a listing.
    */
-  snapshot: ListingReportSnapshot | null;
+  snapshot: ServerReportSnapshot | null;
 };
 
 export type MessageReport = ReportFields & {
@@ -238,14 +238,18 @@ export type AccountReport = ReportFields & {
   snapshot: AccountReportSnapshot;
 };
 
-/** What a listing showed when it was reported (`reports.snapshot`). */
-export type ListingReportSnapshot = {
+/** What a server showed when it was reported (`reports.snapshot`). */
+export type ServerReportSnapshot = {
   name: string;
   icon_url: string | null;
+  /** The uploaded file's address, which a new banner ends (GEL-130);
+   * absent in reports from before v0.30. */
+  banner_url?: string | null;
   description: string;
-  /** An ISO 639-1 code from the directory's list. */
-  language: string;
-  join_mode: "open" | "request";
+  /** An ISO 639-1 code from the directory's list. This and the rest come
+   * from the directory: absent when the reporter saw no listing. */
+  language?: string;
+  join_mode?: "open" | "request";
   /** The server tag (GEL-98); reports from before it have none. */
   tag?: string | null;
   tag_emoji?: string | null;

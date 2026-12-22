@@ -19,6 +19,7 @@ use super::unread_edges::{self, UnreadRow};
 use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::images::ImageState;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
@@ -64,6 +65,35 @@ impl Row {
     }
 }
 
+/// The dark layer between the server's banner and its name (GEL-130): white
+/// text is readable on it over a white picture, whatever the theme.
+const BANNER_SCRIM: Color32 = Color32::from_black_alpha(153);
+
+/// The colours of the header, and of a button on it.
+#[derive(Clone, Copy)]
+struct Ink {
+    text: Color32,
+    muted: Color32,
+    hover: Color32,
+}
+
+impl Ink {
+    fn of(theme: &Theme) -> Self {
+        Self {
+            text: theme.c.text,
+            muted: theme.c.muted,
+            hover: theme.c.hover,
+        }
+    }
+
+    /// On the banner: what the pointer is on darkens further.
+    const ON_BANNER: Self = Self {
+        text: Color32::WHITE,
+        muted: Color32::WHITE,
+        hover: Color32::from_black_alpha(89),
+    };
+}
+
 /// The header (52), "Übersicht" and the list, into `rect` (the column
 /// above the user panel). `channel` is the open one, `overview` whether
 /// the overview page is shown.
@@ -106,6 +136,19 @@ pub fn show(
     };
     let painter = ui.painter().clone();
 
+    // The banner behind the header, once it is loaded.
+    let banner = detail.server.banner_url.as_deref();
+    let ink = match banner.map(|url| app.images.get(ui.ctx(), url)) {
+        Some(ImageState::Ready(texture)) => {
+            let max = pos2(rect.right() - 1.0, rect.top() + 51.0);
+            let header = Rect::from_min_max(rect.min, max);
+            crate::images::paint_cover(&painter, header, corner(0.0), &texture);
+            painter.rect_filled(header, corner(0.0), BANNER_SCRIM);
+            Ink::ON_BANNER
+        }
+        _ => Ink::of(&theme),
+    };
+
     // Header: menu button (name + chevron) and, for those who may, the
     // invite button; without it the menu button takes its place.
     let menu_open = state::with(ui.ctx(), |s| s.server_menu);
@@ -125,7 +168,7 @@ pub fn show(
         )
     });
     if response.hovered() || menu_open {
-        common::fill(&painter, button, theme.radius.sm, c.hover);
+        common::fill(&painter, button, theme.radius.sm, ink.hover);
     }
     common::focus_visible(ui, &response, button, theme.radius.sm);
     let muted = app.client.with_state(|s| {
@@ -142,7 +185,7 @@ pub fn show(
     if muted {
         name_max -= 15.0 + 6.0;
     }
-    let name = line(ui, &detail.server.name, name_style, c.text, name_max);
+    let name = line(ui, &detail.server.name, name_style, ink.text, name_max);
     paint_mid(&painter, &name, button.left() + 8.0, button.center().y);
     if muted {
         icons::paint(
@@ -153,7 +196,7 @@ pub fn show(
                 button.center().y - 7.5,
             ),
             15.0,
-            c.muted,
+            ink.muted,
         );
     }
     let chevron = pos2(button.right() - 8.0 - 16.0, button.center().y - 8.0);
@@ -163,9 +206,9 @@ pub fn show(
         crate::theme::motion::FAST,
     );
     if turn > 0.5 {
-        icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, c.muted);
+        icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
     } else {
-        icons::paint(&painter, Icon::Chevron, chevron, 16.0, c.muted);
+        icons::paint(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
     }
     if response.clicked() {
         state::with(ui.ctx(), |s| s.server_menu = !s.server_menu);
@@ -175,13 +218,15 @@ pub fn show(
         Vec2::new(30.0, 34.0),
     );
     if can_invite
-        && shell_icon_button(
+        && icon_button(
             ui,
             invite,
             Icon::Link,
             16.0,
             shell::server_menu_invite(),
             Id::unique("invite-button"),
+            true,
+            ink,
         )
         .clicked()
     {
@@ -1433,15 +1478,30 @@ pub fn shell_icon_button_stop(
     id: Id,
     stop: bool,
 ) -> egui::Response {
+    let ink = Ink::of(&Theme::of(ui.ctx()));
+    icon_button(ui, rect, icon, size, label, id, stop, ink)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_button(
+    ui: &mut Ui,
+    rect: Rect,
+    icon: Icon,
+    size: f32,
+    label: &str,
+    id: Id,
+    stop: bool,
+    ink: Ink,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let response = common::click_stop(ui, rect, id, stop).on_hover_text(label);
     common::focus_visible(ui, &response, rect, theme.radius.md);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, theme.c.hover);
-        theme.c.text
+        common::fill(ui.painter(), rect, theme.radius.md, ink.hover);
+        ink.text
     } else {
-        theme.c.muted
+        ink.muted
     };
     icons::paint_centered(ui.painter(), icon, rect, size, color);
     response
@@ -2393,6 +2453,68 @@ mod tests {
         // The lock is read out, at no size.
         let lock = h.get_by_label("Nur für bestimmte Rollen").rect();
         assert_eq!(lock.width(), 0.0, "{lock:?}");
+    }
+
+    /// GEL-130: over a white banner the name is white on a background that
+    /// it reads on at 4.5:1, in each theme.
+    #[test]
+    fn the_name_is_readable_on_a_white_banner_in_every_theme() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_until_idle, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use crate::theme::contrast;
+        use egui_kittest::kittest::Queryable;
+
+        let _config = TempConfig::new("sidebar-banner");
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(96, 32, image::Rgba([255; 4]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("png");
+        let png = png.into_inner();
+        for theme in crate::screens::settings::themes::presets() {
+            let (id, png) = (theme.id.clone(), png.clone());
+            let api = FakeApi::start(true, move |method, path, _| {
+                if path == "/server-banners/white" {
+                    return Some(Reply::file(png.clone()));
+                }
+                if (method, path) == ("GET", "/me/themes") {
+                    return Some(Reply::json(serde_json::json!({
+                        "version": 1, "revision": 0, "active": id, "customThemes": []
+                    })));
+                }
+                let mut reply = workspace(method, path)?;
+                if path == format!("/servers/{HOME}") {
+                    reply.body["banner_url"] = "/api/server-banners/white".into();
+                }
+                Some(reply)
+            });
+            let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+            wait_until_idle(&mut h);
+            let now = crate::theme::Theme::of(&h.ctx);
+            assert_eq!(now.c.panel, theme.colors.panel, "{}", theme.id);
+            let role = egui::accesskit::Role::DisclosureTriangle;
+            let name = h.get_by_role_and_label(role, "Wohnzimmer").rect();
+            let image = h.render().expect("render");
+            let at = |x: u32, y: u32| {
+                let [r, g, b, _] = image.get_pixel(x, y).0;
+                Color32::from_rgb(r, g, b)
+            };
+            let background = at(name.left() as u32 + 2, name.center().y as u32);
+            let letters = (name.left() as u32..name.center().x as u32)
+                .flat_map(|x| (name.top() as u32..name.bottom() as u32).map(move |y| (x, y)))
+                .map(|(x, y)| at(x, y))
+                .max_by(|a, b| {
+                    contrast(*a, Color32::BLACK).total_cmp(&contrast(*b, Color32::BLACK))
+                })
+                .expect("the name");
+            let reads = contrast(letters, background);
+            assert!(
+                reads >= 4.5,
+                "{}: {letters:?} on {background:?}: {reads}",
+                theme.id
+            );
+        }
     }
 
     /// GEL-213: the mention badge stays in sight while the pointer shows

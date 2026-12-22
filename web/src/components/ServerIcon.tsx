@@ -24,3 +24,25 @@ export function ServerIconFace({
     />
   );
 }
+
+/** A server's banner (GEL-130), or nothing without one or when it does not
+ * load. Decorative, like the icon. */
+export function ServerBannerImage({
+  url,
+  className,
+}: {
+  url: string | null | undefined;
+  className: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (!url || failedUrl === url) return null;
+  return (
+    <img
+      src={url}
+      alt=""
+      className={className}
+      draggable={false}
+      onError={() => setFailedUrl(url)}
+    />
+  );
+}

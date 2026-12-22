@@ -16,7 +16,7 @@ pub mod channel;
 pub mod emoji;
 pub mod export;
 pub mod flags;
-pub mod icon;
+pub mod image;
 pub mod invite;
 pub mod joins;
 pub mod live_preview;
@@ -43,6 +43,7 @@ use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::auth::user::ProfileSummary;
+use crate::directory;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n::Starter;
@@ -54,6 +55,7 @@ use crate::state::AppState;
 
 use self::audit::{Action, Changes, Entry};
 use self::channel::{Category, Channel, ChannelKind};
+use self::image::ServerImage;
 use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{Permission, Permissions};
@@ -71,7 +73,7 @@ pub fn router() -> Router<AppState> {
         .merge(channel::router())
         .merge(emoji::router())
         .merge(flags::router())
-        .merge(icon::router())
+        .merge(image::router())
         .merge(invite::router())
         .merge(joins::router())
         .merge(live_preview::router())
@@ -87,8 +89,8 @@ pub fn router() -> Router<AppState> {
 /// that returns one uses it (`INSERT … AS s` / `UPDATE … AS s` included).
 macro_rules! server_columns {
     () => {
-        "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
-         s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id"
+        "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
+         s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id"
     };
 }
 pub(crate) use server_columns;
@@ -101,8 +103,13 @@ pub struct ServerRow {
     pub owner_id: Uuid,
     #[sqlx(try_from = "i32")]
     pub member_permissions: Permissions,
-    /// Uploaded icon (`/api/server-icons/{server}/{file}`), see `icon`.
+    /// Uploaded icon (`/api/server-icons/{server}/{file}`), see `image`.
     pub icon_url: Option<String>,
+    /// Uploaded banner (`/api/server-banners/{server}/{file}`), likewise.
+    pub banner_url: Option<String>,
+    /// One line about the server (GEL-130), `""` without one. The directory
+    /// shows it too, so a listed server has one.
+    pub description: String,
     pub created_at: DateTime<Utc>,
     pub default_notify_level: DefaultLevel,
     /// The voice channel idle members are moved to, where nobody speaks
@@ -136,6 +143,8 @@ pub struct ServerView {
     pub name: String,
     pub owner_id: Uuid,
     pub icon_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub description: String,
     pub created_at: DateTime<Utc>,
     pub default_notify_level: DefaultLevel,
     /// The AFK channel (GEL-198), to members who cannot see it too, and the
@@ -182,6 +191,8 @@ impl From<Membership> for ServerView {
             name: m.server.name,
             owner_id: m.server.owner_id,
             icon_url: m.server.icon_url,
+            banner_url: m.server.banner_url,
+            description: m.server.description,
             created_at: m.server.created_at,
             default_notify_level: m.server.default_notify_level,
             afk_channel_id: m.server.afk_channel_id,
@@ -260,6 +271,8 @@ pub struct TransferBody {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateServerBody {
     pub name: Option<String>,
+    /// Empty for none, which a server in the directory cannot have.
+    pub description: Option<String>,
     /// Full replacement of the member flag set, as names.
     pub member_permissions: Option<Vec<String>>,
     /// `all` or `mentions`: see [`DefaultLevel`].
@@ -618,6 +631,15 @@ async fn update_server(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
+    let description = body
+        .description
+        .and_then(|raw| validate::description(&raw, &mut errors));
+    if state.directory
+        && description.as_deref() == Some("")
+        && directory::is_listed(&mut tx, server_id).await?
+    {
+        errors.insert("description", "required");
+    }
     let member_permissions = body
         .member_permissions
         .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
@@ -659,6 +681,7 @@ async fn update_server(
         member.require_held(flags.minus(member.server.member_permissions))?;
     }
     if name.is_none()
+        && description.is_none()
         && member_permissions.is_none()
         && default_notify_level.is_none()
         && afk_channel.is_none()
@@ -681,6 +704,7 @@ async fn update_server(
              afk_channel_id = CASE WHEN $5 THEN $6 ELSE s.afk_channel_id END, \
              afk_timeout_s = COALESCE($7, s.afk_timeout_s), \
              system_channel_id = CASE WHEN $8 THEN $9 ELSE s.system_channel_id END, \
+             description = COALESCE($10, s.description), \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -695,6 +719,7 @@ async fn update_server(
     .bind(afk_timeout)
     .bind(system_channel.is_some())
     .bind(system_channel.flatten())
+    .bind(description)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -714,6 +739,11 @@ async fn update_server(
     }
     let changes = Changes::default()
         .field("name", &member.server.name, &server.name)
+        .field(
+            "description",
+            &member.server.description,
+            &server.description,
+        )
         .field(
             "permissions",
             member.server.member_permissions,
@@ -770,7 +800,7 @@ async fn delete_server(
     let member = membership::load_even_blocked(&mut *tx, server_id, user.id).await?;
     member.require_owner()?;
 
-    let deleted = remove(&mut tx, server_id, member.server.icon_url.as_deref()).await?;
+    let deleted = remove(&mut tx, server_id).await?;
     deleted.revoke(&state).await?;
     tx.commit().await?;
     deleted.finish(&state).await;
@@ -783,15 +813,14 @@ pub(crate) struct ServerRemoval {
     server_id: Uuid,
     members: Vec<Uuid>,
     channel_ids: Vec<Uuid>,
-    icon: Option<String>,
+    images: Vec<String>,
 }
 
 /// Deletes the server in the caller's transaction, which holds its row
-/// exclusively, and queues its icon at `icon_url` for removal.
+/// exclusively, and queues its icon and banner for removal.
 pub(crate) async fn remove(
     tx: &mut sqlx::PgConnection,
     server_id: Uuid,
-    icon_url: Option<&str>,
 ) -> Result<ServerRemoval, ApiError> {
     let members: Vec<Uuid> =
         sqlx::query_scalar("SELECT user_id FROM server_members WHERE server_id = $1")
@@ -799,16 +828,20 @@ pub(crate) async fn remove(
             .fetch_all(&mut *tx)
             .await?;
     let channel_ids = moderation::channel_ids(tx, server_id).await?;
-    let icon = icon::schedule_removal(tx, server_id, icon_url).await?;
-    sqlx::query("DELETE FROM servers WHERE id = $1")
-        .bind(server_id)
-        .execute(&mut *tx)
-        .await?;
+    let (icon, banner): (Option<String>, Option<String>) =
+        sqlx::query_as("DELETE FROM servers WHERE id = $1 RETURNING icon_url, banner_url")
+            .bind(server_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let mut images = Vec::new();
+    for (image, url) in [(ServerImage::Icon, icon), (ServerImage::Banner, banner)] {
+        images.extend(image::schedule_removal(tx, image, server_id, url.as_deref()).await?);
+    }
     Ok(ServerRemoval {
         server_id,
         members,
         channel_ids,
-        icon,
+        images,
     })
 }
 
@@ -827,10 +860,10 @@ impl ServerRemoval {
         .await
     }
 
-    /// After the commit: the icon goes and every socket rechecks.
+    /// After the commit: the images go and every socket rechecks.
     pub(crate) async fn finish(self, state: &AppState) {
-        if let Some(key) = self.icon {
-            crate::avatars::discard(state, &key).await;
+        for key in &self.images {
+            crate::avatars::discard(state, key).await;
         }
         state
             .gateway

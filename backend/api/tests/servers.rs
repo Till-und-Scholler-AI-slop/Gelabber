@@ -369,19 +369,24 @@ async fn an_invite_shows_its_server_without_a_session(pool: PgPool) {
             res.body,
             json!({
                 "code": code,
-                "server": { "name": "Team", "icon_url": null, "member_count": 2 },
+                "server": {
+                    "name": "Team", "icon_url": null, "banner_url": null,
+                    "description": "", "member_count": 2,
+                },
                 "expires_at": invite["expires_at"],
             })
         );
     }
-    let res = visitor
-        .send(
-            Method::GET,
-            &format!("/api/invites/{code}/public/picture"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND, "it has no picture");
+    for image in ["picture", "banner"] {
+        let res = visitor
+            .send(
+                Method::GET,
+                &format!("/api/invites/{code}/public/{image}"),
+                None,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "it has no {image}");
+    }
 }
 
 /// GEL-123: whoever tries codes hears the same about one that never was,
@@ -409,13 +414,14 @@ async fn dead_invites_answer_alike_without_a_session(pool: PgPool) {
     let mut visitor = Client::new(pool.clone());
     let mut look = async |code: &str| {
         let mut answers = Vec::new();
-        for path in ["public", "public/picture"] {
+        for path in ["public", "public/picture", "public/banner"] {
             let res = visitor
                 .send(Method::GET, &format!("/api/invites/{code}/{path}"), None)
                 .await;
             answers.push((res.status, res.body));
         }
         assert_eq!(answers[0], answers[1], "the picture goes with the link");
+        assert_eq!(answers[0], answers[2], "so does the banner");
         answers.remove(0)
     };
 

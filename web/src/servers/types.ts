@@ -39,6 +39,12 @@ export type Server = {
   /** Uploaded icon (`/api/server-icons/…`); without one the initials show.
    * Optional: lists cached before the field existed lack it. */
   icon_url?: string | null;
+  /** Uploaded banner (`/api/server-banners/…`), 3:1, behind the name above
+   * the channels (GEL-130). Optional like `icon_url`. */
+  banner_url?: string | null;
+  /** One line about the server, empty without one; the directory shows the
+   * same. Optional likewise. */
+  description?: string;
   created_at: string;
   role: Role;
   /** The caller's effective flags (everything for the owner). */
@@ -281,6 +287,8 @@ export type InvitePreview = {
     id: string;
     name: string;
     icon_url?: string | null;
+    banner_url: string | null;
+    description: string;
     member_count: number;
   };
   expires_at: string | null;
@@ -294,6 +302,8 @@ export type PublicInvitePreview = {
   server: {
     name: string;
     icon_url: string | null;
+    banner_url: string | null;
+    description: string;
     member_count: number;
   };
   expires_at: string | null;
@@ -359,6 +369,8 @@ export type UpdateChannelInput = {
 
 export type UpdateServerInput = {
   name?: string;
+  /** Empty for none, which a server in the directory cannot have. */
+  description?: string;
   member_permissions?: Permission[];
   default_notify_level?: ServerNotifyLevel;
   /** Empty for none. */

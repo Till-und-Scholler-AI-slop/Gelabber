@@ -124,6 +124,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   text(value.name) &&
   text(value.owner_id) &&
   absentOr(value.icon_url, textOrNull) &&
+  absentOr(value.banner_url, textOrNull) &&
+  absentOr(value.description, text) &&
   text(value.created_at) &&
   text(value.role) &&
   texts(value.permissions) &&

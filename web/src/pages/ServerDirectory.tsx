@@ -14,14 +14,12 @@ import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
-import { Textarea } from "../components/ui/Textarea.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
   useListingSettings,
   useSaveListingSettings,
 } from "../discover/queries.ts";
 import {
-  DESCRIPTION_MAX,
   validateDescription,
   validateLanguage,
   validateTag,
@@ -37,7 +35,9 @@ import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { DiscoverRow } from "./DiscoverPage.tsx";
+import { descriptionMessage } from "./descriptionMessage.ts";
 import { FormActions } from "./FormActions.tsx";
+import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
 import "./serverDirectory.css";
 
 /** The listing form: the owner's alone. */
@@ -63,15 +63,7 @@ export function ListingSettingsPanel({
     ) : (
       <p className="settings-hint">{t("directory.loading")}</p>
     );
-  return (
-    <ListingForm
-      // A saved answer starts the form again from what the server holds.
-      key={JSON.stringify(data)}
-      server={server}
-      settings={data}
-      languages={languages}
-    />
-  );
+  return <ListingForm server={server} settings={data} languages={languages} />;
 }
 
 type Form = {
@@ -83,17 +75,15 @@ type Form = {
   tag_emoji: string;
 };
 
-const formOf = (settings: ListingSettings): Form => ({
+/** The description is the server's own, which "Allgemein" edits too. */
+const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
   listed: settings.listed,
-  description: settings.description,
+  description: server.description ?? settings.description,
   language: settings.language ?? "",
   join_mode: settings.join_mode,
   tag: settings.tag ?? "",
   tag_emoji: settings.tag_emoji ?? "",
 });
-
-/** The description is one line: pasted line breaks become spaces. */
-const oneLine = (value: string) => value.replace(/[\r\n]+/g, " ");
 
 function ListingForm({
   server,
@@ -108,10 +98,10 @@ function ListingForm({
   const tc = useT(common);
   const ids = useId();
   const formRef = useRef<HTMLFormElement>(null);
-  const saved = formOf(settings);
-  // What was edited; `null` follows what the server holds.
-  const [draft, setDraft] = useState<Form | null>(null);
-  const form = draft ?? saved;
+  const saved = formOf(settings, server);
+  // What was edited; a field left alone follows what the server holds.
+  const [draft, setDraft] = useState<Partial<Form>>({});
+  const form: Form = { ...saved, ...draft };
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(formRef);
   const save = useSaveListingSettings(server.id);
@@ -126,14 +116,11 @@ function ListingForm({
     form.join_mode !== saved.join_mode ||
     (offersTag &&
       (form.tag.trim() !== saved.tag || form.tag_emoji !== saved.tag_emoji));
-  const descriptionId = `${ids}-description`;
-  const countId = `${ids}-count`;
   const languageId = `${ids}-language`;
   const tagId = `${ids}-tag`;
-  const length = Array.from(form.description.trim()).length;
 
   const edit = <K extends keyof Form>(field: K, value: Form[K]) => {
-    setDraft((current) => ({ ...(current ?? saved), [field]: value }));
+    setDraft((current) => ({ ...current, [field]: value }));
     clearField(field);
     if (field === "listed") clearField("description");
   };
@@ -142,12 +129,7 @@ function ListingForm({
     event.preventDefault();
     const fields: Record<string, string> = {};
     const description = validateDescription(form.description, form.listed);
-    if (description === "required")
-      fields.description = t("directory.descriptionRequired");
-    else if (description === "invalid")
-      fields.description = t("directory.descriptionInvalid");
-    else if (description)
-      fields.description = t("directory.descriptionTooLong");
+    if (description) fields.description = descriptionMessage(description);
     if (validateLanguage(form.language, languages))
       fields.language = t("directory.languageRequired");
     const tag = offersTag ? validateTag(form.tag, form.tag_emoji) : null;
@@ -172,7 +154,7 @@ function ListingForm({
       },
       {
         onSuccess: () => {
-          setDraft((current) => (current === draft ? null : current));
+          setDraft((current) => (current === draft ? {} : current));
           status.show({ tone: "success", message: tc("saved") });
         },
         onError: fromError,
@@ -192,7 +174,6 @@ function ListingForm({
     request: null,
     retry_at: null,
   };
-  const descriptionError = errors.fields.description;
   const tagError = errors.fields.tag ?? errors.fields.tag_emoji;
 
   return (
@@ -218,34 +199,12 @@ function ListingForm({
         checked={form.listed}
         onChange={(event) => edit("listed", event.target.checked)}
       />
-      <FormField
-        id={descriptionId}
-        label={t("directory.description")}
-        error={descriptionError}
-      >
-        <Textarea
-          id={descriptionId}
-          rows={3}
-          value={form.description}
-          onChange={(event) => edit("description", oneLine(event.target.value))}
-          invalid={Boolean(descriptionError) || length > DESCRIPTION_MAX}
-          aria-describedby={fieldDescription(descriptionId, {
-            error: descriptionError,
-            extra: countId,
-          })}
-          className="resize-y"
-        />
-        <p
-          id={countId}
-          className={length > DESCRIPTION_MAX ? "ui-field-error" : "ui-hint"}
-        >
-          {t("directory.descriptionCount", {
-            // Strings: counts stay unformatted, as on the profile.
-            length: String(length),
-            max: String(DESCRIPTION_MAX),
-          })}
-        </p>
-      </FormField>
+      <ServerDescriptionField
+        value={form.description}
+        hint={t("directory.descriptionHint")}
+        error={errors.fields.description}
+        onChange={(value) => edit("description", value)}
+      />
       <FormField
         id={languageId}
         label={t("directory.language")}
@@ -340,7 +299,7 @@ function ListingForm({
         pending={save.isPending}
         status={status.status}
         onReset={() => {
-          setDraft(null);
+          setDraft({});
           clear();
         }}
       />

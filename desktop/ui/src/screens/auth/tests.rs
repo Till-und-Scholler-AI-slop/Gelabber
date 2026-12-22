@@ -2076,6 +2076,46 @@ fn a_signed_out_invite_shows_the_server_and_leads_back_to_it() {
     }
 }
 
+/// GEL-130: the banner, read through the invite's own address without a
+/// session, lies over the card's width; the description is under the name.
+#[test]
+fn an_invite_shows_the_banner_and_the_description() {
+    let _config = TempConfig::new("auth-invite-banner");
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {
+                "name": "Spieleabend", "icon_url": null, "member_count": 3,
+                "banner_url": "/api/invites/k7xm2pqrstuv/public/banner",
+                "description": "Jeden Freitag ein Spiel.",
+            },
+            "expires_at": null,
+        }))),
+        ("GET", "/invites/k7xm2pqrstuv/public/banner") => {
+            let green = image::RgbaImage::from_pixel(96, 32, image::Rgba([0, 200, 0, 255]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            green
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("png");
+            Some(Reply::file(png.into_inner()))
+        }
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    let join = "Konto anlegen und beitreten";
+    wait_for_label(&mut harness, join);
+    crate::app::testkit::wait_until_idle(&mut harness);
+    assert!(painted(&harness, "Jeden Freitag ein Spiel."));
+    let button = harness.get_by_label(join).rect();
+    let image = harness.render().expect("render");
+    // Left of the tile, over the button, which is as wide as the banner.
+    let x = button.left() as u32 + 20;
+    let green = (0..button.top() as u32)
+        .filter(|y| image.get_pixel(x, *y).0[..3] == [0, 200, 0])
+        .count() as f32;
+    assert!((green - button.width() / 3.0).abs() < 3.0, "{green}");
+}
+
 #[test]
 fn a_dead_invite_says_so_without_a_session() {
     let _config = TempConfig::new("auth-invite-signed-out-dead");

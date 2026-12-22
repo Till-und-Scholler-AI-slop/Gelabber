@@ -2134,8 +2134,9 @@ async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
     } = setup(pool.clone()).await;
     state.directory = true;
     sqlx::query(
-        "INSERT INTO server_listings (server_id, listed, description, language, listed_at) \
-         VALUES ($1, true, 'Kommt vorbei.', 'de', now())",
+        "WITH s AS (UPDATE servers SET description = 'Kommt vorbei.' WHERE id = $1 RETURNING id) \
+         INSERT INTO server_listings (server_id, listed, language, listed_at) \
+         SELECT id, true, 'de', now() FROM s",
     )
     .bind(server.parse::<Uuid>().unwrap())
     .execute(&pool)

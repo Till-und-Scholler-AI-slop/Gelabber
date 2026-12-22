@@ -959,6 +959,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
+    // The server took it over (GEL-130).
+    let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
+    assert_eq!(server["description"], "Holz und Metall", "{server}");
     assert_eq!(listing["tag"], "Holz", "{listing}");
     assert_eq!(listing["tag_emoji"], "🪵", "{listing}");
     // The operator took it out of the directory for a week.

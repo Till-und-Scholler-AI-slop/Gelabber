@@ -225,7 +225,9 @@ fn loaded(ui: &mut Ui, app: &mut AppCtx, s: &mut State, preview: &Value) {
     }
 }
 
-/// `InviteServer`: tile, "Einladung zu", the name, members and expiry.
+/// `InviteServer`: the banner and the tile on its lower edge, "Einladung
+/// zu", the name, the description, members and expiry. A v0.29 server sends
+/// neither banner nor description.
 fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
@@ -235,8 +237,24 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     let tone = server["id"].as_str().or(preview["code"].as_str());
     let member = preview["member"].as_bool().unwrap_or(false);
     let width = ui.available_width();
+    let banner = server["banner_url"].as_str();
+    let banner = banner.map(|url| app.images.get(ui.ctx(), url));
+    let on_banner = if let Some(ImageState::Ready(texture)) = &banner {
+        let size = Vec2::new(width, width / 3.0);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let round = corner(theme.radius.md);
+        crate::images::paint_cover(ui.painter(), rect, round, texture);
+        ui.add_space(-28.0);
+        true
+    } else {
+        false
+    };
     let (tile, _) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::hover());
     let tile = Rect::from_center_size(tile.center(), Vec2::splat(56.0));
+    if on_banner {
+        ui.painter()
+            .rect_filled(tile.expand(4.0), corner(theme.radius.lg + 4.0), c.panel);
+    }
     let icon = server["icon_url"]
         .as_str()
         .map(|url| app.images.get(ui.ctx(), url));
@@ -282,6 +300,10 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     ui.add_space(space::S2);
     centered(ui, name, layout::HEADING, c.text);
     ui.add_space(space::S2);
+    if let Some(description) = server["description"].as_str().filter(|d| !d.is_empty()) {
+        centered(ui, description, text::UI, c.text);
+        ui.add_space(space::S2);
+    }
     let count = server["member_count"].as_i64().unwrap_or(0);
     let people = auth::invite_members(count.max(0) as u64);
     let expiry = if member {

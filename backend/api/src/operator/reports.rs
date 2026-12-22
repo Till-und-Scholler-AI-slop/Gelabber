@@ -227,25 +227,42 @@ pub struct Filed {
 /// `POST /api/servers/{id}/reports`: `201` with a new report, `200` with the
 /// reporter's open one. Members may report, and so may whoever can see the
 /// server's directory listing; anyone else gets `404`, like every other
-/// server route. When the caller can see the listing, the report keeps a
-/// snapshot of it (`directory::report_snapshot`).
+/// server route. The report keeps a snapshot of the listing the caller can
+/// see (`directory::report_snapshot`), else of what members see of the
+/// server.
 async fn create(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
     Body(body): Body<CreateBody>,
 ) -> Result<(StatusCode, Json<Filed>), ApiError> {
-    let snapshot = match membership::load(&state.db, server_id, user.id).await {
-        Ok(_) => crate::directory::report_snapshot(&state, server_id, user.id).await?,
-        Err(ApiError::NotFound) => Some(
-            crate::directory::report_snapshot(&state, server_id, user.id)
-                .await?
-                .ok_or(ApiError::NotFound)?,
-        ),
+    let member = match membership::load(&state.db, server_id, user.id).await {
+        Ok(member) => Some(member.server),
+        Err(ApiError::NotFound) => None,
         Err(err) => return Err(err),
     };
+    let snapshot = crate::directory::report_snapshot(&state, server_id, user.id)
+        .await?
+        .or_else(|| {
+            member.map(|server| {
+                serde_json::json!({
+                    "name": server.name,
+                    "icon_url": server.icon_url,
+                    "banner_url": server.banner_url,
+                    "description": server.description,
+                })
+            })
+        })
+        .ok_or(ApiError::NotFound)?;
     rate_limit(&state, user.id)?;
-    submit(&state, Target::Server(server_id), user.id, body, snapshot).await
+    submit(
+        &state,
+        Target::Server(server_id),
+        user.id,
+        body,
+        Some(snapshot),
+    )
+    .await
 }
 
 /// A server and its name, in a message snapshot.
@@ -549,9 +566,10 @@ pub struct Report {
     pub resolved_at: Option<DateTime<Utc>>,
     pub resolved_by: Option<Person>,
     pub resolution_note: Option<String>,
-    /// What the reporter saw: for a server the directory listing (`name`,
-    /// `icon_url`, `description`, `language`, `join_mode`), `null` when the
-    /// report was not filed from a listing the reporter could see; for a
+    /// What the reporter saw: for a server its `name`, `icon_url`,
+    /// `banner_url` and `description`, and what its listing adds
+    /// (`language`, `join_mode`, `tag`, `tag_emoji`) when they could see
+    /// one; `null` in reports from before v0.30 without a listing; for a
     /// message a [`MessageSnapshot`], for an account an [`AccountSnapshot`].
     pub snapshot: Option<serde_json::Value>,
 }

@@ -325,6 +325,22 @@
   color: var(--lr-muted);
   font: var(--lr-type-ui);
 }
+.invite-server .invite-description {
+  color: var(--lr-text);
+  overflow-wrap: anywhere;
+}
+/* The server's picture sits on the banner's lower edge (GEL-130). */
+.invite-banner {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  border-radius: var(--lr-radius-md);
+  object-fit: cover;
+}
+.invite-banner + .invite-tile {
+  margin-top: -36px;
+  box-shadow: 0 0 0 4px var(--lr-panel);
+}
 
 /* Session check failed, or still running on a slow start. */
 .app-placeholder {

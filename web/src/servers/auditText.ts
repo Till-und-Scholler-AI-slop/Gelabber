@@ -228,6 +228,8 @@ const ACTIONS: Record<string, Action> = {
   },
   "server.icon": { sentence: "audit.action.server.icon" },
   "server.icon_remove": { sentence: "audit.action.server.iconRemove" },
+  "server.banner": { sentence: "audit.action.server.banner" },
+  "server.banner_remove": { sentence: "audit.action.server.bannerRemove" },
   "server.emoji_add": { sentence: "audit.action.server.emojiAdd" },
   "server.emoji_rename": {
     sentence: "audit.action.server.emojiRename",
@@ -272,7 +274,7 @@ export function personName(person: AuditEntry["actor"]): string {
 }
 
 function value(field: Field | undefined, raw: AuditValue): string {
-  if (raw === null) return t("audit.none");
+  if (raw === null || raw === "") return t("audit.none");
   if (typeof raw === "boolean") return t(raw ? "audit.on" : "audit.off");
   if (typeof raw === "number") return field?.amount?.(raw) ?? String(raw);
   const name = field?.name ?? ((text: string) => text);
