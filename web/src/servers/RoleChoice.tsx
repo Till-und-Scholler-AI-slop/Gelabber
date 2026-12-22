@@ -2,10 +2,9 @@
 // themselves, each with its description and a switch that saves at once. It
 // opens from the server menu, and once right after joining.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
-import { useSession } from "../auth/session.ts";
 import { Modal } from "../components/Modal.tsx";
 import { RoleDot } from "../components/RoleDot.tsx";
 import { Button } from "../components/ui/Button.tsx";
@@ -14,7 +13,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { joinStep } from "./joinSteps.ts";
-import { useChooseRole, useCloseRoleChoice, useRawServer } from "./queries.ts";
+import { useChooseRole, useCloseRoleChoice } from "./queries.ts";
 import { selfAssignableRoles } from "./roles.ts";
 import { holdSentence, useActiveTimeout } from "./timeout.ts";
 import type { ServerDetail } from "./types.ts";
@@ -95,25 +94,14 @@ export function RoleChoiceDialog({
   );
 }
 
-/**
- * The step after joining, once per membership. It waits until the username
- * question is answered and the server's page has rendered: a drawer that
- * page opens after the dialog would take Esc away from it (Chrome).
- */
-export function JoinStepHost({ serverId }: { serverId: string }) {
-  const named = useSession((state) => state.user?.username_chosen !== false);
-  const server = useRawServer(serverId).data;
-  const [landed, setLanded] = useState(false);
-  const loaded = server !== undefined;
-  useEffect(() => {
-    if (!loaded) return;
-    const frame = requestAnimationFrame(() => setLanded(true));
-    return () => cancelAnimationFrame(frame);
-  }, [loaded]);
-  return server ? <RolesStep server={server} open={landed && named} /> : null;
-}
-
-function RolesStep({ server, open }: { server: ServerDetail; open: boolean }) {
+/** The step after joining, once per membership. */
+export function RolesStep({
+  server,
+  open,
+}: {
+  server: ServerDetail;
+  open: boolean;
+}) {
   const t = useT(servers);
   const tc = useT(common);
   const userId = useUserId();

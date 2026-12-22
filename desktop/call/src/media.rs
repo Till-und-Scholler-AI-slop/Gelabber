@@ -18,8 +18,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use gelabber_client::{
-    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, LiveLimit, ServerFrame, SigFrame, SigKind,
-    VoiceRights,
+    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, LiveLimit, RULES_NOT_ACCEPTED, ServerFrame,
+    SigFrame, SigKind, VoiceRights,
 };
 use gelabber_media_core as core;
 use parking_lot::Mutex;
@@ -3159,7 +3159,8 @@ impl Session {
             (st.awaiting_join, st.awaiting_screen)
         };
         // `timed_out`: a timeout this client did not know of yet (GEL-113);
-        // `waiting_period`: a new member's wait, as well (GEL-157).
+        // `waiting_period`: a new member's wait, as well (GEL-157), or the
+        // rules, which the owner asked everyone to accept again (GEL-160).
         if awaiting_join
             && matches!(
                 code,
@@ -3169,6 +3170,7 @@ impl Session {
                     | "timed_out"
                     | "waiting_period"
                     | CHANNEL_FULL
+                    | RULES_NOT_ACCEPTED
             )
         {
             let current = inner.media.session.lock().take();
@@ -6079,6 +6081,26 @@ mod tests {
         }));
         assert!(call.inner.media.current().is_none());
         assert_eq!(call.take_notices(), ["Dieser Kanal ist voll."]);
+    }
+
+    /// GEL-160: likewise for rules the user has to accept first.
+    #[test]
+    fn a_join_refused_for_the_rules_ends_the_call() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let call = offline();
+        let session = session(&call);
+        session.st.lock().awaiting_join = true;
+        call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
+            e: "forbidden".into(),
+            r: Some("rules_not_accepted".into()),
+            s: Some(session.server),
+            c: Some(session.channel),
+        }));
+        assert!(call.inner.media.current().is_none());
+        assert_eq!(
+            call.take_notices(),
+            ["Akzeptiere die Regeln, um mitzumachen."]
+        );
     }
 
     /// GEL-157: the gateway refuses the join for a new member's waiting

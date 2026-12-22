@@ -36,7 +36,8 @@ pub struct Snapshot(HashMap<Uuid, Access>);
 /// One member's part of a [`Snapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Access {
-    /// Their effective flags.
+    /// Their effective flags in a running call, which rules to accept do not
+    /// cut (GEL-160).
     flags: Permissions,
     /// The voice rooms visible to them.
     sees: HashSet<Uuid>,
@@ -80,7 +81,7 @@ impl Snapshot {
 /// lock, before and after the write.
 pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot, ApiError> {
     let rows: Vec<(Uuid, i32, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
-        "SELECT m.user_id, server_member_bits(m.server_id, m.user_id), \
+        "SELECT m.user_id, server_member_call_bits(m.server_id, m.user_id), \
              ARRAY(SELECT c.id FROM channels c \
                     WHERE c.server_id = $1 AND c.kind = 'voice' \
                       AND channel_visible_to(c.id, m.user_id)), \
@@ -143,7 +144,7 @@ pub async fn former_owner_lost_voice(
     user_id: Uuid,
 ) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT (server_member_bits($1, $2) & $3) <> $3 \
+        "SELECT (server_member_call_bits($1, $2) & $3) <> $3 \
              OR EXISTS (SELECT 1 FROM channels c \
                          WHERE c.server_id = $1 AND c.kind = 'voice' \
                            AND NOT (channel_visible_to(c.id, $2) \

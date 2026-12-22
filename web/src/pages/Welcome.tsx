@@ -19,7 +19,7 @@ import { useFirstSteps } from "../servers/firstSteps.ts";
 import { can } from "../servers/permissions.ts";
 import type { ServerDetail, Welcome as WelcomeText } from "../servers/types.ts";
 import { useWelcomeCollapsed } from "../servers/welcome.ts";
-import { WelcomeContent } from "./WelcomeContent.tsx";
+import { ServerText } from "./ServerText.tsx";
 
 /** The server's text; without one, the way to write it for those who may,
  * unless "Erste Schritte" offers it already. */
@@ -38,7 +38,7 @@ function Prompt({ serverId }: { serverId: string }) {
     <Button
       size="sm"
       variant="ghost"
-      className="overview-welcome-add"
+      className="overview-aside"
       icon={<PencilIcon size={16} />}
       onClick={() =>
         void navigate({
@@ -147,7 +147,7 @@ function Text({
         }}
       >
         <div ref={content}>
-          <WelcomeContent server={server} text={text} />
+          <ServerText server={server} text={text} />
         </div>
       </div>
       {cut || whole ? (

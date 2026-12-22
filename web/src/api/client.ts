@@ -14,6 +14,8 @@ export type FieldCode =
   | "too_short"
   | "too_long"
   | "taken"
+  /** The rules a member accepts, since the owner asked again (GEL-160). */
+  | "outdated"
   | "wrong"
   /** A two-factor code that was used before (GEL-258). */
   | "used"
@@ -156,6 +158,7 @@ export type ApiErrorCode =
   /** The caller is a new member still waiting in the server; the body's
    * `until` says until when (GEL-157). */
   | "waiting_period"
+  | "rules_not_accepted"
   /** The server pauses joins right now (GEL-157). */
   | "joins_paused"
   /** A pause in a shared server holds back new direct messages (GEL-157). */
@@ -624,6 +627,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "name_blocked",
   "timed_out",
   "waiting_period",
+  "rules_not_accepted",
   "joins_paused",
   "dms_paused",
   "group_full",

@@ -619,6 +619,10 @@ struct ServerRow {
     nickname: Option<String>,
     bio: Option<String>,
     pronouns: Option<String>,
+    /// The version of the server's rules the person accepted, and when
+    /// (GEL-160); `null` for who never had to.
+    rules_accepted_version: Option<i32>,
+    rules_accepted_at: Option<DateTime<Utc>>,
     #[serde(skip)]
     avatar_url: Option<String>,
     #[serde(skip)]
@@ -913,7 +917,10 @@ impl Archive {
         let servers: Vec<ServerRow> = self.wait(
             sqlx::query_as(
                 "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname, \
-                        m.bio, m.pronouns, m.avatar_url, m.banner_url \
+                        m.bio, m.pronouns, m.avatar_url, m.banner_url, \
+                        CASE WHEN m.rules_accepted_at IS NOT NULL \
+                             THEN m.rules_accepted_version END AS rules_accepted_version, \
+                        m.rules_accepted_at \
                  FROM server_members m JOIN servers s ON s.id = m.server_id \
                  WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
             )

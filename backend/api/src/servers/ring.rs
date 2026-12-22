@@ -34,6 +34,7 @@ use crate::push;
 use crate::servers::channel::{self, ChannelKind};
 use crate::servers::moderation;
 use crate::servers::permissions::Permission;
+use crate::servers::rules;
 use crate::state::AppState;
 
 /// One ring per caller and person in this long. As long the clients show
@@ -83,12 +84,14 @@ struct Room {
 }
 
 /// The voice channel `caller` sits in. A timeout (GEL-113) or a waiting
-/// period (GEL-157) answers as it does to a join.
+/// period (GEL-157) answers as it does to a join, and so do rules to accept
+/// (GEL-160) to someone who does not sit there.
 async fn callers_room(state: &AppState, channel_id: Uuid, caller: Uuid) -> Result<Room, ApiError> {
     let (member, channel) = channel::channel_for(&state.db, channel_id, caller).await?;
     if channel.kind != ChannelKind::Voice {
         return Err(ApiError::NotFound);
     }
+    let member = rules::in_call(state, member, channel_id).await?;
     member.require(Permission::JoinVoice)?;
     let server = member.server.id;
     if !state

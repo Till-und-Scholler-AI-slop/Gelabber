@@ -28,13 +28,19 @@ pub enum Cursor {
 /// Trimmed message text. Empty is allowed — a message may be attachment-only
 /// or a GIF — so each handler decides when empty is `required`.
 pub fn content_optional(raw: &str, errors: &mut FieldErrors) -> Option<String> {
-    text("content", raw, errors)
+    text("content", raw, CONTENT_MAX, errors)
 }
 
-/// Text written like a message in another `field`, by the same rules.
-pub fn text(field: &'static str, raw: &str, errors: &mut FieldErrors) -> Option<String> {
+/// Text written like a message in another `field`, by the same rules but with
+/// up to `max` characters.
+pub fn text(
+    field: &'static str,
+    raw: &str,
+    max: usize,
+    errors: &mut FieldErrors,
+) -> Option<String> {
     let value = normalise(raw);
-    let code = if value.chars().count() > CONTENT_MAX {
+    let code = if value.chars().count() > max {
         "too_long"
     } else if value
         .chars()

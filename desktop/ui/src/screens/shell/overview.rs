@@ -273,6 +273,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
             }
             y = welcome::show(ui, app, &detail, steps.shown(), (left, y, left_w), GAP);
+            y = super::rules::link(ui, &detail, (left, y), GAP);
             y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
                 y = calls_block(ui, app, &theme, server, (left, y + GAP, left_w), &rooms);

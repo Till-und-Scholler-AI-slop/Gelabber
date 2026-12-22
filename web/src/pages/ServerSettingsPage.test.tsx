@@ -345,6 +345,18 @@ describe("server settings sections", () => {
       "mitglieder",
       "gefahrenzone",
     ]);
+    // The rules need manage_server and a server that knows them (GEL-160).
+    const rules = (permissions: Permission[]) =>
+      serverSettingsSections(
+        { role: "member", permissions, rules: null },
+        undefined,
+      );
+    expect(rules(["manage_server"]).slice(0, 3)).toEqual([
+      "allgemein",
+      "regeln",
+      "emojis",
+    ]);
+    expect(rules(["moderate_members"])).not.toContain("regeln");
     // The template link is the owner's alone (GEL-142).
     expect(sections([], true)).toEqual([
       "allgemein",

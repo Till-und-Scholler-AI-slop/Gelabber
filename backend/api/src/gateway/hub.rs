@@ -1045,10 +1045,11 @@ impl Gateway {
         for (cid, sid, speaking, was_afk) in rooms {
             let member = crate::servers::membership::load(&mut *db, sid, user_id).await;
             let (allowed, afk) = match member {
-                Ok(member) => (
-                    member.can(crate::servers::permissions::Permission::JoinVoice),
-                    member.is_afk_channel(cid),
-                ),
+                Ok(member) => {
+                    let afk = member.is_afk_channel(cid);
+                    let joins = crate::servers::permissions::Permission::JoinVoice;
+                    (member.in_call().can(joins), afk)
+                }
                 Err(ApiError::NotFound | ApiError::ServerBlocked) => (false, false),
                 Err(err) => return Err(err),
             };

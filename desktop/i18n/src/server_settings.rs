@@ -47,7 +47,22 @@ crate::strings! {
     welcome_text_label = "Willkommenstext" | "Welcome text";
     welcome_text_hint = "Steht für alle Mitglieder oben in der Übersicht. Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten."
         | "Shown to every member at the top of the overview. Formatting, links, #channels and emoji work as in messages.";
-    welcome_text_preview = "Vorschau" | "Preview";
+    /// Of the welcome text and the rules.
+    server_text_preview = "Vorschau" | "Preview";
+    /// "Regeln" (GEL-160): the text, whether members have to accept it, and
+    /// for the owner "Alle erneut fragen".
+    rules_hint = "Alle Mitglieder finden sie in der Übersicht und im Servermenü."
+        | "Every member finds them on the overview and in the server menu.";
+    rules_text_hint = "Formatierung, Links, #Kanäle und Emoji gehen wie in Nachrichten. Leer hat der Server keine Regeln."
+        | "Formatting, links, #channels and emoji work as in messages. Left empty, the server has no rules.";
+    rules_required_label = "Mitglieder müssen die Regeln akzeptieren" | "Members must accept the rules";
+    rules_required_hint = "Neue Mitglieder können erst danach schreiben, reagieren und Sprachkanälen beitreten. Wer schon Mitglied ist, wird nicht gefragt."
+        | "Only then can new members write, react and join voice channels. Whoever is a member already is not asked.";
+    rules_ask_again = "Alle erneut fragen" | "Ask everyone again";
+    rules_ask_again_title = "Alle erneut fragen?" | "Ask everyone again?";
+    rules_ask_again_message = "Jedes Mitglied außer dir muss die Regeln akzeptieren, bevor es wieder schreibt, reagiert oder einem Sprachkanal beitritt. Laufende Anrufe gehen weiter."
+        | "Every member but you has to accept the rules before they write, react or join a voice channel again. Running calls go on.";
+    rules_asked_again = "Alle werden gefragt." | "Everyone will be asked.";
     /// The lines that say who joined (GEL-138).
     welcome_label = "Willkommensnachrichten" | "Welcome messages";
     welcome_hint = "Tritt jemand bei, steht das als Zeile im gewählten Textkanal. Benachrichtigt wird niemand."
@@ -649,6 +664,9 @@ crate::strings! {
         | "{actor} paused joins until they are resumed";
     audit_server_joins_pause_open_dms = "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden"
         | "{actor} paused joins and new direct messages until they are resumed";
+    /// The owner asked everyone to accept the rules again (GEL-160).
+    audit_server_rules_ask_again = "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen"
+        | "{actor} asked every member to accept the rules again";
     audit_server_joins_resume = "{actor} hat Beitritte fortgesetzt" | "{actor} resumed joins";
     /// An action this app does not know yet (a newer server).
     audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
@@ -1186,8 +1204,9 @@ pub fn audit_changed(label: &str) -> String {
     }
 }
 
-/// The welcome text's length (GEL-156), unformatted, as on the profile.
-pub fn welcome_text_count(length: usize, max: usize) -> String {
+/// The length of the welcome text (GEL-156) or the rules (GEL-160),
+/// unformatted, as on the profile.
+pub fn server_text_count(length: usize, max: usize) -> String {
     directory_description_count(length, max)
 }
 

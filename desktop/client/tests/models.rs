@@ -148,6 +148,17 @@ fn servers_channels_members_invites() {
         "text": "Hallo", "updated_at": "2026-12-22T10:00:00Z"
     });
     assert_eq!(welcome(&detail).flatten().unwrap().text, "Hallo");
+    // Likewise its rules (GEL-160).
+    detail.as_object_mut().unwrap().remove("rules");
+    let rules = |detail: &serde_json::Value| -> Option<Option<Rules>> {
+        let read: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+        read.rules
+    };
+    assert_eq!(rules(&detail), None);
+    detail["rules"] = serde_json::Value::Null;
+    assert_eq!(rules(&detail), Some(None));
+    detail["rules"] = serde_json::json!({"text": "Kein Spam", "required": true, "version": 2});
+    assert_eq!(rules(&detail).flatten().unwrap().version, 2);
     let _: Invite = round_trip("invite");
     let _: Vec<Invite> = round_trip("invites");
     let preview: InvitePreview = round_trip("invite_preview");
@@ -426,10 +437,10 @@ fn a_server_names_its_banner_and_description() {
     );
 }
 
-/// GEL-157: what holds a member back ends at its end, and a timeout wins
-/// over the waiting period while both run.
+/// GEL-157: what holds a member back ends at its end; a timeout wins over
+/// rules to accept (GEL-160), and they over the waiting period.
 #[test]
-fn a_timeout_wins_over_the_wait() {
+fn a_timeout_wins_over_the_rules_and_they_over_the_wait() {
     let now = "2026-12-16T12:00:00Z".parse::<Timestamp>().unwrap();
     let hour = chrono::Duration::hours(1);
     let mut server: Server = serde_json::from_value(fixture("servers")[0].clone()).unwrap();
@@ -437,10 +448,13 @@ fn a_timeout_wins_over_the_wait() {
     server.waiting_until = Some(now + hour);
     assert_eq!(server.hold(now), Some(Hold::Waiting(now + hour)));
     assert_eq!(server.hold(now + hour), None);
+    server.needs_rules = true;
+    assert_eq!(server.hold(now), Some(Hold::Rules));
+    assert_eq!(server.hold(now + hour), Some(Hold::Rules));
     server.timeout_until = Some(now + hour * 2);
     assert_eq!(server.hold(now), Some(Hold::Timeout(now + hour * 2)));
     server.timeout_until = Some(now - hour);
-    assert_eq!(server.hold(now), Some(Hold::Waiting(now + hour)));
+    assert_eq!(server.hold(now), Some(Hold::Rules));
 }
 
 /// GEL-157: a timed pause runs until its end by the clock, an open one

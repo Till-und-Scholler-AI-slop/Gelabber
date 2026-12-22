@@ -264,6 +264,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
         Dialog::ServerProfile(edit) => super::server_profile::dialog(ui, app, edit),
         Dialog::RoleChoice(edit) => super::role_choice::dialog(ui, app, *edit),
+        Dialog::Rules(reading) => super::rules::dialog(ui, app, reading),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage(form) => new_message(ui, app, form),
     };

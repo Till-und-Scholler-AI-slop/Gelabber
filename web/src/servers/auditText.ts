@@ -19,6 +19,8 @@ type FieldKey = Extract<
   | "afk.timeLabel"
   | "welcome.label"
   | "welcomeText.label"
+  | "rules.label"
+  | "rules.requiredLabel"
 >;
 type SentenceKey = Extract<Key, `audit.action.${string}`>;
 
@@ -176,6 +178,8 @@ const FIELDS: Record<string, Field> = {
   afk_timeout_s: { label: "afk.timeLabel", amount: secondsAsMinutes },
   system_channel: { label: "welcome.label" },
   welcome_text: { label: "welcomeText.label", show: "changed" },
+  rules_text: { label: "rules.label", show: "changed" },
+  rules_required: { label: "rules.requiredLabel" },
 };
 
 /** Each action the API writes (`backend/api/src/servers/audit.rs`). */
@@ -273,6 +277,7 @@ const ACTIONS: Record<string, Action> = {
     },
   },
   "server.joins_resume": { sentence: "audit.action.server.joinsResume" },
+  "server.rules_ask_again": { sentence: "audit.action.server.rulesAskAgain" },
   "server.template_create": { sentence: "audit.action.server.templateCreate" },
   "server.template_sync": { sentence: "audit.action.server.templateSync" },
   "server.template_delete": { sentence: "audit.action.server.templateDelete" },

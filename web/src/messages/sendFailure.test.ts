@@ -71,6 +71,15 @@ describe("sendFailure (#581)", () => {
     );
   });
 
+  // GEL-160: the rules came while the message was written.
+  it("asks for the rules first, and sends again after", () => {
+    const refusal = new ApiError("rules_not_accepted", 403, "server text", {});
+    expect(sendFailure(refusal, "bind", false)).toEqual({
+      text: "Akzeptiere die Regeln, um mitzumachen.",
+      retry: true,
+    });
+  });
+
   it("names the wait on a 429, for GIFs and for other sends", () => {
     setLocale("en", { persist: false });
     expect(

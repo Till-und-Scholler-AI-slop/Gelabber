@@ -10,7 +10,8 @@ import "../index.css";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { serverKeys, useRawServer } from "./queries.ts";
-import { JoinStepHost, RoleChoiceDialog } from "./RoleChoice.tsx";
+import { JoinStepHost } from "./JoinStepHost.tsx";
+import { RoleChoiceDialog } from "./RoleChoice.tsx";
 import type { ServerDetail, ServerRole } from "./types.ts";
 
 const created_at = "2026-12-01T00:00:00Z";

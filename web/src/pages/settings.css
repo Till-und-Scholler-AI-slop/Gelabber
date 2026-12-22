@@ -289,7 +289,7 @@
 }
 /* Over the page, not in it: the list closes as the field loses the focus,
    and "Speichern" would move away under the click that took it. */
-.welcome-text :is(.lr-mention-list, .lr-mention-note) {
+.server-text :is(.lr-mention-list, .lr-mention-note) {
   position: absolute;
   z-index: 1;
   right: 0;
@@ -300,11 +300,11 @@
   background: var(--lr-surface);
   box-shadow: var(--lr-shadow-1);
 }
-.welcome-text__preview {
+.server-text__preview {
   display: grid;
   gap: 6px;
 }
-.welcome-text__preview > .lr-message-text {
+.server-text__preview > .lr-message-text {
   padding: 10px 12px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-md);

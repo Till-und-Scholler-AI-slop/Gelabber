@@ -313,6 +313,9 @@ impl Client {
                 let this = self.clone();
                 self.spawn(async move { this.joined(s).await });
             }
+            ServerFrame::RulesAccepted { s } => {
+                self.write(|st| super::servers::rules_accepted(st, s));
+            }
             ServerFrame::JoinDeclined { s, n, i, u } => self.write(|st| {
                 st.joins_declined.push(crate::JoinDecline {
                     server: s,

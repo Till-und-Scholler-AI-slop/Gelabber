@@ -1,12 +1,12 @@
-//! "Willkommenstext" of Allgemein (GEL-156, web pages/WelcomeText.tsx):
-//! written like a message, with the same suggestions and limit, but it
-//! mentions nobody.
+//! A text the server itself says (web pages/ServerTextForm.tsx): its welcome
+//! text (GEL-156) and its rules (GEL-160), written like a message with the
+//! same suggestions, but it mentions nobody.
 
 use std::collections::HashSet;
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{OpState, ServerDetail};
-use gelabber_i18n::{common, server_settings as texts};
+use gelabber_client::{Client, OpState, ServerDetail};
+use gelabber_i18n::{Text, common, server_settings as texts, servers};
 use uuid::Uuid;
 
 use super::form_actions;
@@ -28,6 +28,32 @@ use crate::widgets::field::layout_unit;
 /// Four lines.
 const MIN_HEIGHT: f32 = 102.0;
 
+/// One of the server's texts.
+pub(super) struct ServerText {
+    /// The API's field, and the key of the op that saves it.
+    field: &'static str,
+    label: Text,
+    hint: Text,
+    max: i64,
+    save: fn(&Client, Uuid, String),
+}
+
+pub(super) const WELCOME: ServerText = ServerText {
+    field: "welcome_text",
+    label: texts::welcome_text_label,
+    hint: texts::welcome_text_hint,
+    max: CONTENT_MAX,
+    save: Client::set_welcome_text,
+};
+
+pub(super) const RULES: ServerText = ServerText {
+    field: "rules_text",
+    label: servers::rules_label,
+    hint: texts::rules_text_hint,
+    max: 4000,
+    save: Client::set_rules_text,
+};
+
 #[derive(Default)]
 pub(super) struct Form {
     /// What was typed; `None` follows the server's text.
@@ -48,16 +74,18 @@ impl Form {
         self.unsaved
     }
 
-    /// The field, its preview and "Speichern". A v0.29 server has no such
-    /// text, so nothing shows (remove in v0.31).
-    pub(super) fn show(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
-        let Some(saved) = &detail.welcome else {
-            return;
-        };
-        let saved = saved.as_ref().map_or("", |w| w.text.as_str());
+    /// The field, its preview and "Speichern"; `saved` is "" without a text.
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        app: &mut AppCtx,
+        detail: &ServerDetail,
+        of: &ServerText,
+        saved: &str,
+    ) {
         let id = detail.server.id;
         let me = app.client.with_state(|s| s.me().map(|m| m.id));
-        self.answered(ui, app, id);
+        self.answered(ui, app, of, id);
 
         let mut members = mentions::server_channels(detail);
         members.extend(detail.emoji.iter().map(Member::emoji));
@@ -68,41 +96,35 @@ impl Form {
         let before = draft.clone();
         self.ask_time(ui.ctx(), &mut draft);
 
-        ui.add_space(space::S5);
         let c = Theme::of(ui.ctx()).c;
-        controls::paint(
-            ui,
-            ui.cursor().min,
-            texts::welcome_text_label(),
-            text::UI,
-            c.text,
-        );
+        controls::paint(ui, ui.cursor().min, (of.label)(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
-        let code = check(&wire(ui.ctx(), &draft, &members, &self.ui));
-        let invalid = code.is_some() || self.errors.field("welcome_text").is_some();
+        let code = check(&wire(ui.ctx(), &draft, &members, &self.ui), of.max);
+        let invalid = code.is_some() || self.errors.field(of.field).is_some();
         let field = self.field(
             ui,
             app,
+            of,
             &members,
             me.unwrap_or_default(),
             invalid,
             &mut draft,
         );
         if draft != before {
-            self.errors.clear_field("welcome_text");
+            self.errors.clear_field(of.field);
             self.draft = Some(draft.clone());
         }
 
         // The text with what was typed in this frame.
         let wire = wire(ui.ctx(), &draft, &members, &self.ui);
-        let code = check(&wire);
+        let code = check(&wire, of.max);
         let error = code
-            .map(|code| field_message("welcome_text", code))
-            .or_else(|| self.errors.field("welcome_text").map(str::to_owned));
-        let count = texts::welcome_text_count(wire.chars().count(), CONTENT_MAX as usize);
-        let note = error.as_deref().unwrap_or(texts::welcome_text_hint());
+            .map(|code| field_message(of.field, code))
+            .or_else(|| self.errors.field(of.field).map(str::to_owned));
+        let count = texts::server_text_count(wire.chars().count(), of.max as usize);
+        let note = error.as_deref().unwrap_or((of.hint)());
         ui.ctx().accesskit_node_builder(field, |node| {
-            node.set_label(texts::welcome_text_label());
+            node.set_label((of.label)());
             node.set_description(format!("{note} {count}"));
         });
         let width = ui.available_width();
@@ -115,7 +137,7 @@ impl Form {
             controls::paragraph(ui, line, text::META, color, width);
         }
         if !wire.is_empty() {
-            self.preview(ui, app, detail, &wire);
+            self.preview(ui, app, of, detail, &wire);
         }
 
         ui.add_space(space::S5);
@@ -133,14 +155,14 @@ impl Form {
             } else {
                 self.status.clear();
                 self.sent = Some(draft);
-                app.client.set_welcome_text(id, wire);
+                (of.save)(app.client, id, wire);
             }
         }
     }
 
     /// Takes the answer of a save.
-    fn answered(&mut self, ui: &Ui, app: &AppCtx, id: Uuid) {
-        let op = format!("welcome_text:{id}");
+    fn answered(&mut self, ui: &Ui, app: &AppCtx, of: &ServerText, id: Uuid) {
+        let op = format!("{}:{id}", of.field);
         match app.client.with_state(|s| s.op(&op).cloned()) {
             Some(OpState::Done) => {
                 app.client.clear_op(op);
@@ -155,7 +177,7 @@ impl Form {
                 app.client.clear_op(op);
                 if self.sent.take().is_some() {
                     self.errors
-                        .from_failure(&Failure::from_api(&error), &["welcome_text"]);
+                        .from_failure(&Failure::from_api(&error), &[of.field]);
                     self.errors.focus = None;
                 }
             }
@@ -178,10 +200,12 @@ impl Form {
 
     /// The field with its suggestions over the page above it: in the page,
     /// the list would move "Speichern" away under the click that closes it.
+    #[allow(clippy::too_many_arguments)]
     fn field(
         &mut self,
         ui: &mut Ui,
         app: &AppCtx,
+        of: &ServerText,
         members: &[Member],
         me: Uuid,
         invalid: bool,
@@ -219,7 +243,7 @@ impl Form {
                 StrokeKind::Inside,
             );
         }
-        let id = Id::unique(("server-settings", "welcome-text"));
+        let id = Id::unique(("server-settings", of.field));
         // Apart from the page, which it would widen by its padding.
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
         row::edit_field(
@@ -241,13 +265,20 @@ impl Form {
         id
     }
 
-    fn preview(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail, wire: &str) {
+    fn preview(
+        &mut self,
+        ui: &mut Ui,
+        app: &mut AppCtx,
+        of: &ServerText,
+        detail: &ServerDetail,
+        wire: &str,
+    ) {
         let theme = Theme::of(ui.ctx());
         ui.add_space(space::S5);
         controls::paint(
             ui,
             ui.cursor().min,
-            texts::welcome_text_preview(),
+            texts::server_text_preview(),
             text::UI,
             theme.c.text,
         );
@@ -266,7 +297,7 @@ impl Form {
         let painted = laid.paint(
             ui,
             rect.min + pad + vec2(0.0, laid.margin_top),
-            Id::unique("welcome-text-preview"),
+            Id::unique(("server-text-preview", of.field)),
             true,
             None,
         );
@@ -286,6 +317,6 @@ fn wire(ctx: &egui::Context, draft: &str, members: &[Member], ui: &EditUi) -> St
 }
 
 /// Why `wire` cannot be saved; an empty one removes the text.
-fn check(wire: &str) -> Option<&'static str> {
-    composer::validate_content(wire).filter(|_| !wire.is_empty())
+fn check(wire: &str, max: i64) -> Option<&'static str> {
+    composer::validate_text(wire, max).filter(|_| !wire.is_empty())
 }

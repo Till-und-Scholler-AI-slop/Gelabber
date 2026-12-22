@@ -188,6 +188,7 @@ export const auth = defineCatalog(
     "fieldLabel.reason": "Grund",
     "fieldLabel.description": "Beschreibung",
     "fieldLabel.welcomeText": "Willkommenstext",
+    "fieldLabel.rulesText": "Regeln",
     "fieldLabel.language": "Sprache",
     "fieldLabel.note": "Notiz",
     "fieldLabel.expiresInDays": "Gültig",
@@ -222,6 +223,8 @@ export const auth = defineCatalog(
       "Diesen Code gibt es nicht oder er ist abgelaufen. Sieh auf dem anderen Gerät nach.",
     "fieldError.codeUsed":
       "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
+    "fieldError.rulesOutdated":
+      "Die Regeln gelten neu. Lies und akzeptiere sie noch einmal.",
     "fieldError.stale":
       "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.",
     "fieldError.exclusive": "Ein GIF wird ohne Dateien gesendet.",
@@ -739,6 +742,7 @@ export const auth = defineCatalog(
     "fieldLabel.reason": "Reason",
     "fieldLabel.description": "Description",
     "fieldLabel.welcomeText": "Welcome text",
+    "fieldLabel.rulesText": "Rules",
     "fieldLabel.language": "Language",
     "fieldLabel.note": "Note",
     "fieldLabel.expiresInDays": "Valid for",
@@ -770,6 +774,8 @@ export const auth = defineCatalog(
       "This code does not exist or has expired. Check the other device.",
     "fieldError.codeUsed":
       "You have already used this code. Wait for the next one.",
+    "fieldError.rulesOutdated":
+      "The rules apply anew. Read and accept them once more.",
     "fieldError.stale":
       "Your image was changed somewhere else in the meantime. Reload the page.",
     "fieldError.exclusive": "A GIF is sent without files.",

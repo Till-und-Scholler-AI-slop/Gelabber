@@ -5,6 +5,7 @@ import {
   isChannel,
   isMemberJoin,
   isOwnTemplate,
+  isRules,
   isServer,
   isServerDetail,
   isStarterLayout,
@@ -630,6 +631,20 @@ export const closeRoleChoice = (serverId: string) =>
   api<null>(`/servers/${serverId}/members/me/role-choice`, {
     method: "DELETE",
   });
+
+/** The caller accepts the rules of `version`, the one they read
+ * (GEL-160). */
+export const acceptRules = (serverId: string, version: number) =>
+  api<null>(`/servers/${serverId}/rules/accept`, {
+    method: "POST",
+    body: { version },
+  });
+
+/** Every member but the owner has to accept the rules again (GEL-160). */
+export const askRulesAgain = (serverId: string) =>
+  api<unknown>(`/servers/${serverId}/rules/ask-again`, {
+    method: "POST",
+  }).then((value) => whole(value, isRules, "rules"));
 
 /** The owner hands the server to another member (#519); the answer is the
  * server as the caller now sees it, as a member. */

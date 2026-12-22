@@ -132,7 +132,8 @@ pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
 
 /// [`ask`] without the preview's refusal. During one's own timeout
 /// (GEL-113) or waiting period (GEL-157) in the server it says until when
-/// instead of joining, and of a full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
+/// instead of joining, with rules to accept first (GEL-160) that, and of a
+/// full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
 pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     let now = app.client.http().server_now();
     let hold = app.client.with_state(|s| {

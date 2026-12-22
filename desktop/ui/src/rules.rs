@@ -151,6 +151,7 @@ fn field_label(field: &str) -> Option<&'static str> {
         "reason" => auth::field_label_reason(),
         "description" => auth::field_label_description(),
         "welcome_text" => gelabber_i18n::server_settings::welcome_text_label(),
+        "rules_text" => servers::rules_label(),
         "language" => auth::field_label_language(),
         "note" => auth::field_label_note(),
         "expires_in_days" => auth::field_label_expires_in_days(),
@@ -236,6 +237,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         // When a reminder comes (GEL-120).
         ("remind_at", "too_soon") => return chat::schedule_too_soon().into(),
         ("remind_at", "too_late") => return chat::bookmarks_too_late().into(),
+        // Accepting rules (GEL-160).
+        ("version", "outdated") => return auth::field_error_rules_outdated().into(),
         _ => {}
     }
     match code {
@@ -336,6 +339,7 @@ pub fn error_message(code: &str) -> &'static str {
         "peer_deleted" => auth::error_peer_deleted(),
         "server_blocked" => auth::error_server_blocked(),
         "waiting_period" => auth::error_waiting_period(),
+        "rules_not_accepted" => servers::rules_own(),
         "joins_paused" => auth::error_joins_paused(),
         "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
@@ -440,11 +444,12 @@ const SEND_FINAL: [&str; 8] = [
 ];
 
 /// Passing problems whose reason the text names; a retry can work.
-const SEND_PASSING: [&str; 6] = [
+const SEND_PASSING: [&str; 7] = [
     // Only scheduling one answers this (GEL-96).
     "scheduled_full",
     // A new member's wait ends by itself (GEL-157).
     "waiting_period",
+    "rules_not_accepted",
     "upstream_unavailable",
     "upstream_quota",
     "unauthenticated",

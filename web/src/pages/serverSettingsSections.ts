@@ -8,6 +8,7 @@ import type { Member, Server, ServerDetail } from "../servers/types.ts";
 
 export type SectionId =
   | "allgemein"
+  | "regeln"
   | "emojis"
   | "rollen"
   | "einladungen"
@@ -22,7 +23,8 @@ export type SectionId =
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
- * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
+ * server, its rules (Regeln, GEL-160; not on a v0.29 server, remove in
+ * v0.31) and its spam limits (Sicherheit, GEL-154); `moderate_members`
  * kicks, bans and so sees the ban list; either reads the audit log
  * (Protokoll, GEL-140); everyone sees the server's own emoji (GEL-349) and
  * the members, and can leave. The template link (Vorlagen, GEL-142) is the
@@ -35,13 +37,14 @@ export type SectionId =
  * the flagged messages after it (GEL-136).
  */
 export function serverSettingsSections(
-  server: Pick<ServerDetail, "role" | "permissions">,
+  server: Pick<ServerDetail, "role" | "permissions" | "rules">,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
     ...(manage ? (["allgemein"] as const) : []),
+    ...(manage && server.rules !== undefined ? (["regeln"] as const) : []),
     "emojis",
     ...(manage ? (["rollen", "einladungen", "sicherheit"] as const) : []),
     ...(server.role === "owner" ? (["vorlagen"] as const) : []),
