@@ -11,6 +11,7 @@
 import {
   conversationSetting,
   settingOf,
+  type InServer,
   type NotificationSetting,
 } from "../messages/notificationSettings.ts";
 import {
@@ -164,12 +165,12 @@ export function liveWanted(
 
 /** The setting a Live in `channelId` follows: the server's own Live choice,
  * else `account` (the account's `live_notices`) at the level of the voice
- * channel, as for a message of its chat (GEL-512), else its server's, else
- * the server's default (GEL-203); muted while the channel's or the server's
- * mute holds at `now`. Settings not loaded yet: no choice, level or mute. */
+ * channel, as for a message of its chat (GEL-512), else its category's
+ * (GEL-171), else its server's, else the server's default (GEL-203); muted
+ * while a mute of one of them holds at `now` (`conversationSetting`). Settings not loaded yet: no choice, level or mute. */
 export function liveNoticeSetting(
   settings: readonly NotificationSetting[] | undefined,
-  server: { id: string; defaultLevel: NotifyLevel },
+  server: InServer,
   channelId: string,
   account: boolean,
   now: number,

@@ -614,6 +614,205 @@ async fn settings_are_validated_and_scoped_to_members(pool: PgPool) {
     }
 }
 
+/// A category of `server`; the channels are moved into it.
+async fn category(owner: &mut Client, server: &str, body: Value, channels: &[&str]) -> String {
+    let r = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/categories"),
+            Some(body),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    for channel in channels {
+        move_to(owner, channel, &id).await;
+    }
+    id
+}
+
+/// Moves a channel into a category; `""` out of it.
+async fn move_to(owner: &mut Client, channel: &str, category: &str) {
+    let r = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{channel}"),
+            Some(json!({ "category_id": category })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// GEL-171: a category's level goes before its server's and behind the
+/// channel's own, and ends for a channel moved out of it.
+#[sqlx::test]
+async fn a_category_level_lies_between_channel_and_server(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = setup(&pool).await;
+    let category = category(&mut a, &server, json!({"name": "Orga"}), &[&channel]).await;
+    let server_path = format!("/api/servers/{server}/notification-settings");
+    let category_path = format!("/api/categories/{category}/notification-settings");
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    set(&mut b, &server_path, json!({"level": "mentions"})).await;
+    let (status, body) = set(&mut b, &category_path, json!({"level": "none"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"scope":"category","id":category,"level":"none","muted":false,"muted_until":null,"voice":false,"live":null,"suppress_everyone":false})
+    );
+    assert_eq!(row(&mut b, &channel).await["level"], "none");
+    // Only for Bob.
+    assert_eq!(row(&mut a, &channel).await["level"], "all");
+    set(&mut b, &channel_path, json!({"level": "all"})).await;
+    assert_eq!(row(&mut b, &channel).await["level"], "all");
+    set(&mut b, &channel_path, json!({"level": null})).await;
+    assert_eq!(row(&mut b, &channel).await["level"], "none");
+
+    move_to(&mut a, &channel, "").await;
+    assert_eq!(row(&mut b, &channel).await["level"], "mentions");
+}
+
+/// GEL-171: a category's mute holds for its channels without a level of
+/// their own, and shows the later end when a channel is muted too.
+#[sqlx::test]
+async fn a_category_mute_spares_channels_with_their_own_level(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = setup(&pool).await;
+    let category = category(&mut a, &server, json!({"name": "Orga"}), &[&channel]).await;
+    let category_path = format!("/api/categories/{category}/notification-settings");
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    let (_, muted) = set(
+        &mut b,
+        &category_path,
+        json!({"muted": true, "mute_minutes": 60}),
+    )
+    .await;
+    let state = row(&mut b, &channel).await;
+    assert_eq!(state["muted"], true);
+    assert_eq!(state["muted_until"], muted["muted_until"]);
+    set(
+        &mut b,
+        &channel_path,
+        json!({"muted": true, "mute_minutes": 15}),
+    )
+    .await;
+    assert_eq!(
+        row(&mut b, &channel).await["muted_until"],
+        muted["muted_until"]
+    );
+
+    set(&mut b, &channel_path, json!({"level": "mentions"})).await;
+    let state = row(&mut b, &channel).await;
+    assert_eq!(state["muted"], false);
+    assert_eq!(state["muted_until"], Value::Null);
+    set(&mut b, &channel_path, json!({"level": null})).await;
+
+    sqlx::query("UPDATE notification_settings SET muted_until = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(row(&mut b, &channel).await["muted"], false);
+}
+
+/// GEL-171: a v0.30 desktop app drops the whole list over a scope it does
+/// not know, so categories are listed apart. The server's own switches are
+/// no category's, and one the member does not see is not found.
+#[sqlx::test]
+async fn category_settings_are_listed_apart_and_need_sight(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = setup(&pool).await;
+    let open = category(&mut a, &server, json!({"name": "Orga"}), &[&channel]).await;
+    let hidden = category(
+        &mut a,
+        &server,
+        json!({"name": "Leitung", "limited": true, "role_ids": []}),
+        &[],
+    )
+    .await;
+    let path = |id: &str| format!("/api/categories/{id}/notification-settings");
+    set(
+        &mut b,
+        &format!("/api/channels/{channel}/notification-settings"),
+        json!({"muted": true}),
+    )
+    .await;
+    set(&mut b, &path(&open), json!({"level": "mentions"})).await;
+    let listed = b
+        .send(Method::GET, "/api/notification-settings", None)
+        .await;
+    assert_eq!(listed.body.as_array().unwrap().len(), 1, "{}", listed.body);
+    assert_eq!(listed.body[0]["scope"], "channel");
+    let listed = b
+        .send(Method::GET, "/api/category-notification-settings", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1, "{}", listed.body);
+    assert_eq!(listed.body[0]["id"], open.as_str());
+
+    for body in [
+        json!({"voice": true}),
+        json!({"live": true}),
+        json!({"suppress_everyone": true}),
+    ] {
+        let (status, _) = set(&mut b, &path(&open), body.clone()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, _) = set(&mut b, &path(&hidden), json!({"level": "none"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut stranger = user(&pool, "c@test.example", "Cem").await;
+    let (status, _) = set(&mut stranger, &path(&open), json!({"level": "none"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// GEL-171: a deleted category takes its settings along, alone or with its
+/// server, and its channels follow the server again.
+#[sqlx::test]
+async fn deleting_a_category_forgets_its_settings(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = setup(&pool).await;
+    let first = category(&mut a, &server, json!({"name": "Orga"}), &[&channel]).await;
+    let second = category(&mut a, &server, json!({"name": "Spiele"}), &[]).await;
+    for id in [&first, &second] {
+        let (status, body) = set(
+            &mut b,
+            &format!("/api/categories/{id}/notification-settings"),
+            json!({"level": "none", "muted": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let gone = a
+        .send(Method::DELETE, &format!("/api/categories/{first}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(stored(&pool, &[&first]).await, 0);
+    let state = row(&mut b, &channel).await;
+    assert_eq!(state["level"], "all");
+    assert_eq!(state["muted"], false);
+    assert_eq!(stored(&pool, &[&second]).await, 1);
+    let gone = a
+        .send(Method::DELETE, &format!("/api/servers/{server}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(stored(&pool, &[&second]).await, 0);
+}
+
 /// How many settings name one of `ids`, for anybody.
 async fn stored(pool: &PgPool, ids: &[&str]) -> i64 {
     let ids: Vec<uuid::Uuid> = ids.iter().map(|id| id.parse().unwrap()).collect();

@@ -331,8 +331,8 @@ struct Heard {
 /// Tells the author of `message` that `reactor` just added `emoji` to it,
 /// on their sockets (`rx`) and by push. Not about their own reaction, not
 /// to an account deleted or disabled, not from someone they block, not
-/// where they no longer see the channel, muted it or its server, or set it
-/// to "nothing", and only where their `reaction_notices` asks for it: in
+/// where they no longer see the channel, muted it, its category or its
+/// server, or set it to "nothing", and only where their `reaction_notices` asks for it: in
 /// DMs and groups by default. The first reaction in [`NOTICE_WINDOW`]
 /// tells at once, the rest of the window stays quiet.
 async fn notify(
@@ -342,7 +342,7 @@ async fn notify(
     emoji: &str,
 ) -> Result<(), ApiError> {
     let author = message.author.id;
-    let heard: Option<Heard> = sqlx::query_as(
+    let heard: Option<Heard> = sqlx::query_as(concat!(
         "SELECT a.locale, c.server_id AS server, r.name, r.avatar_url,
                 (SELECT count(DISTINCT o.user_id) FROM message_reactions o
                  WHERE o.message_id=$1 AND NOT o.sender_only
@@ -356,6 +356,8 @@ async fn notify(
          JOIN users r ON r.id=$2
          LEFT JOIN notification_settings cs ON cs.user_id=a.id
            AND cs.scope_kind='channel' AND cs.scope_id=c.id
+         LEFT JOIN notification_settings gs ON gs.user_id=a.id
+           AND gs.scope_kind='category' AND gs.scope_id=c.category_id
          LEFT JOIN notification_settings ss ON ss.user_id=a.id
            AND ss.scope_kind='server' AND ss.scope_id=c.server_id
          WHERE m.id=$1 AND a.id<>r.id
@@ -375,10 +377,12 @@ async fn notify(
                     WHERE sm.server_id=c.server_id AND sm.user_id=a.id)
                     AND channel_visible_to(c.id, a.id)
                END
-           AND COALESCE(cs.level, ss.level, 'all')<>'none'
+           AND COALESCE(cs.level, gs.level, ss.level, 'all')<>'none'
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
-           AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))",
-    )
+           AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))
+           AND NOT ",
+        crate::category_mutes!()
+    ))
     .bind(message.id)
     .bind(reactor)
     .fetch_optional(&state.db)

@@ -1,7 +1,7 @@
-// Notification settings per server and per channel or DM (issue #242):
-// a level and a mute, and a server's choice of Live notices (GEL-235). The
-// unread rows carry the effective result, so badges
-// and notifications read those; this module only lists and changes the own
+// Notification settings per server, category (GEL-171) and channel or DM
+// (issue #242): a level and a mute, and a server's choice of Live notices
+// (GEL-235). The unread rows carry the effective result, so badges and
+// notifications read those; this module only lists and changes the own
 // settings, for the menu that shows them.
 import {
   useQuery,
@@ -9,8 +9,9 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { create } from "zustand";
 
-import { api, serverNow } from "../api/client.ts";
+import { api, ApiError, serverNow } from "../api/client.ts";
 import {
   scopeGeneration,
   stampHolds,
@@ -22,13 +23,13 @@ import { refreshNotificationPrivacy } from "./notificationPrivacy.ts";
 import { isMuted, type NotifyLevel } from "./notifyLevel.ts";
 import { refreshReadState, useReadState } from "./readState.ts";
 
-export type NotificationScope = "server" | "channel";
+export type NotificationScope = "server" | "category" | "channel";
 
 export type NotificationSetting = {
   scope: NotificationScope;
   id: string;
-  /** null: as the server (a channel) or the server's default (a server,
-   * GEL-203). */
+  /** null: as the category or server above it, or the server's default (a
+   * server, GEL-203). */
   level: NotifyLevel | null;
   muted: boolean;
   muted_until: string | null;
@@ -57,8 +58,45 @@ export type SettingChange = {
 export const settingsKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "notification-settings"] as const;
 
-export const listNotificationSettings = (signal?: AbortSignal) =>
-  api<NotificationSetting[]>("/notification-settings", { signal });
+/** Whether the server has notification settings and "mark as read" for
+ * categories. A v0.30 server has none (remove in v0.32). */
+export const useCategoriesSupported = create<{ supported: boolean }>(() => ({
+  supported: false,
+}));
+
+/** Categories come apart from servers and channels: a v0.30 desktop app
+ * reads no other scope. */
+async function listCategorySettings(
+  signal?: AbortSignal,
+): Promise<NotificationSetting[]> {
+  try {
+    const rows = await api<NotificationSetting[]>(
+      "/category-notification-settings",
+      { signal },
+    );
+    useCategoriesSupported.setState({ supported: true });
+    return rows;
+  } catch (error) {
+    // A v0.30 server (remove in v0.32).
+    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    useCategoriesSupported.setState({ supported: false });
+    return [];
+  }
+}
+
+export const listNotificationSettings = async (signal?: AbortSignal) =>
+  (
+    await Promise.all([
+      api<NotificationSetting[]>("/notification-settings", { signal }),
+      listCategorySettings(signal),
+    ])
+  ).flat();
+
+const SCOPE_PATH = {
+  server: "servers",
+  category: "categories",
+  channel: "channels",
+} satisfies Record<NotificationScope, string>;
 
 export const putNotificationSetting = (
   scope: NotificationScope,
@@ -66,8 +104,11 @@ export const putNotificationSetting = (
   change: SettingChange,
 ) =>
   api<NotificationSetting>(
-    `/${scope === "server" ? "servers" : "channels"}/${id}/notification-settings`,
-    { method: "PUT", body: change },
+    `/${SCOPE_PATH[scope]}/${id}/notification-settings`,
+    {
+      method: "PUT",
+      body: change,
+    },
   );
 
 export function useNotificationSettings() {
@@ -81,7 +122,7 @@ export function useNotificationSettings() {
   });
 }
 
-/** The own setting of one server or conversation; inheriting when absent. */
+/** The own setting of one server, category or conversation; inheriting when absent. */
 export function settingOf(
   settings: readonly NotificationSetting[] | undefined,
   scope: NotificationScope,
@@ -101,17 +142,24 @@ export function settingOf(
   );
 }
 
+/** Where a server channel is, as far as its notifications follow it. */
+export type InServer = {
+  id: string;
+  defaultLevel: NotifyLevel;
+  categoryId: string | null;
+};
+
 /** The effective level and mute of a conversation without an unread row
  * yet, in the shape of an unread row's, as the server works them out: the
- * conversation's own level, else its server's, else the server's default
- * (GEL-203), "all" for a DM; muted while its
- * own mute or its server's holds at `now`; `@everyone` and `@here`
- * ignored as its server says (GEL-207). A DM has no server. Unknown
- * settings: undefined. */
+ * conversation's own level, else its category's (GEL-171), else its
+ * server's, else the server's default (GEL-203), "all" for a DM; muted while
+ * its own mute, its server's or, without a level of its own, its category's
+ * holds at `now`; `@everyone` and `@here` ignored as its server says
+ * (GEL-207). A DM has no server. Unknown settings: undefined. */
 export function conversationSetting(
   settings: readonly NotificationSetting[] | undefined,
   channelId: string,
-  inServer: { id: string; defaultLevel: NotifyLevel } | null,
+  inServer: InServer | null,
   now: number,
 ):
   | {
@@ -124,13 +172,21 @@ export function conversationSetting(
   if (!settings) return undefined;
   const own = settingOf(settings, "channel", channelId);
   const server = inServer ? settingOf(settings, "server", inServer.id) : null;
-  const holding = [own, server].filter(
+  const category = inServer?.categoryId
+    ? settingOf(settings, "category", inServer.categoryId)
+    : null;
+  const holding = [own, own.level === null ? category : null, server].filter(
     (setting): setting is NotificationSetting =>
       !!setting && isMuted(setting, now),
   );
   const ends = holding.map((setting) => setting.muted_until);
   return {
-    level: own.level ?? server?.level ?? inServer?.defaultLevel ?? "all",
+    level:
+      own.level ??
+      category?.level ??
+      server?.level ??
+      inServer?.defaultLevel ??
+      "all",
     muted: holding.length > 0,
     muted_until:
       holding.length === 0 || ends.includes(null)
@@ -205,8 +261,8 @@ export function useMuteClock(): number {
   return serverNow();
 }
 
-/** The conversation's mute (its own or its server's) that holds right
- * now, with its end; null when none does. */
+/** The conversation's mute (its own, its category's or its server's) that
+ * holds right now, with its end; null when none does. */
 export function useChannelMute(
   channelId: string,
 ): { muted_until: string | null } | null {
@@ -222,6 +278,21 @@ export function useChannelMute(
 export function useOwnLevel(channelId: string): NotifyLevel | null {
   const { data } = useNotificationSettings();
   return settingOf(data, "channel", channelId).level;
+}
+
+/** A category's own mute that holds right now, with its end, and its own
+ * level. */
+export function useCategorySetting(categoryId: string): {
+  mute: { muted_until: string | null } | null;
+  level: NotifyLevel | null;
+} {
+  const now = useMuteClock();
+  const { data } = useNotificationSettings();
+  const own = settingOf(data, "category", categoryId);
+  return {
+    mute: isMuted(own, now) ? { muted_until: own.muted_until } : null,
+    level: own.level,
+  };
 }
 
 /** The server itself is muted right now. */

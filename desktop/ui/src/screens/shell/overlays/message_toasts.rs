@@ -13,13 +13,13 @@ use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
     Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent,
-    SettingScope,
 };
 use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::Icon;
+use crate::platform::notify::rules::{InServer, conversation_setting};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
@@ -925,27 +925,11 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
         let (level, muted, suppress_everyone) = match s.read.get(&channel) {
             Some(row) => (row.level, row.is_muted(at), row.suppress_everyone),
             None => {
-                // A conversation too new for a row: its setting and its server's.
-                let find = |scope, id| {
-                    s.notification_settings
-                        .iter()
-                        .find(move |r| r.scope == scope && r.id == id)
-                };
-                let own = find(SettingScope::Channel, channel);
-                let srv = dm
-                    .is_none()
-                    .then(|| find(SettingScope::Server, server))
-                    .flatten();
-                let holds = |r: Option<&gelabber_client::NotificationSetting>| {
-                    r.is_some_and(|r| r.muted && r.muted_until.is_none_or(|u| u > at))
-                };
-                (
-                    own.and_then(|r| r.level)
-                        .or(srv.and_then(|r| r.level))
-                        .unwrap_or_default(),
-                    holds(own) || holds(srv),
-                    srv.is_some_and(|r| r.suppress_everyone),
-                )
+                // A conversation too new for a row: as the server works it
+                // out.
+                let place = dm.is_none().then(|| InServer::of(s, server, channel));
+                let own = conversation_setting(&s.notification_settings, channel, place, at);
+                (own.level, own.muted, own.suppress_everyone)
             }
         };
         let roles = crate::platform::notify::rules::my_roles(s, server, me);

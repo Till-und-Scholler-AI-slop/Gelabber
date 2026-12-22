@@ -405,6 +405,7 @@ export function NotificationRowMenu({
   extra = [],
   onSettings,
   intro,
+  label = target.name,
 }: {
   target: NotificationTarget;
   anchor: RefObject<HTMLElement | null>;
@@ -415,6 +416,8 @@ export function NotificationRowMenu({
   intro?: ReactNode;
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
+  /** The menu's name, where the target's alone does not say enough. */
+  label?: string;
 }) {
   const actions = confirmedActions(target, useNotificationActions(target));
   const entries = notificationEntries(
@@ -427,7 +430,7 @@ export function NotificationRowMenu({
       open
       onClose={onClose}
       anchor={anchor}
-      label={target.name}
+      label={label}
       intro={intro}
       entries={[
         ...lead,

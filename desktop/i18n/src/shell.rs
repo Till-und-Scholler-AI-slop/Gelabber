@@ -107,6 +107,7 @@ crate::strings! {
     row_menu_mute = "Stummschalten" | "Mute";
     /// A channel muted through its server (GEL-199).
     row_menu_unmute_server = "Server-Stummschaltung aufheben" | "Unmute server";
+    row_menu_unmute_category = "Stummschaltung der Kategorie aufheben" | "Unmute category";
     /// The level submenu; its second line names the level that holds.
     row_menu_notify_about = "Benachrichtigen bei" | "Notify me about";
     row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
@@ -463,12 +464,12 @@ pub fn presence_mode_until(mode: &str, when: &str) -> String {
     }
 }
 
-/// "Stumm über Wohnzimmer": why a channel is silent while its server is
-/// muted (web `rowMenu.mutedThrough`, GEL-199).
-pub fn row_menu_muted_through(server: &str) -> String {
+/// "Stumm über Wohnzimmer": why a channel is silent while its server or
+/// category is muted (web `rowMenu.mutedThrough`, GEL-199).
+pub fn row_menu_muted_through(name: &str) -> String {
     match get() {
-        Locale::De => format!("Stumm über {server}"),
-        Locale::En => format!("Muted through {server}"),
+        Locale::De => format!("Stumm über {name}"),
+        Locale::En => format!("Muted through {name}"),
     }
 }
 

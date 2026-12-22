@@ -1,9 +1,11 @@
-//! `GET /api/notification-settings`, `PUT /api/servers/{id}/notification-settings`
-//! and `PUT /api/channels/{id}/notification-settings`.
+//! `GET /api/notification-settings`, `GET /api/category-notification-settings`
+//! and `PUT /api/{servers,categories,channels}/{id}/notification-settings`.
 //!
 //! A setting is stored as given: `level` NULL inherits (a channel its
-//! server's, a server its default level, GEL-203; a DM `all`). A mute is `muted` with an optional end
-//! the server computes from `mute_minutes`, so a client clock cannot shorten
+//! category's, a category its server's, a server its default level, GEL-203;
+//! a DM `all`). A category's mute holds for its channels without a level of
+//! their own (GEL-171, `category_mutes!`), a server's for all of them. A mute
+//! is `muted` with an optional end the server computes from `mute_minutes`, so a client clock cannot shorten
 //! or stretch it. A server's setting also holds `voice` (#616): a push when
 //! someone starts a call there, off unless asked for; `live` (GEL-235):
 //! whether a Live there is announced whatever the level, NULL leaving it to
@@ -33,9 +35,20 @@ use crate::{
     json::Body,
     messages::messaging_channel,
     path::Id,
-    servers::membership,
+    servers::{channel, membership},
     state::AppState,
 };
+
+/// SQL: the category's setting `gs` mutes a channel right now whose own
+/// setting is `cs`: a level of the channel's own goes before the category
+/// (GEL-171).
+#[macro_export]
+macro_rules! category_mutes {
+    () => {
+        "(cs.level IS NULL AND gs.muted IS TRUE \
+         AND (gs.muted_until IS NULL OR gs.muted_until > now()))"
+    };
+}
 
 /// A mute lasts at most a year when it has an end at all.
 pub const MAX_MUTE_MINUTES: i64 = 366 * 24 * 60;
@@ -43,7 +56,12 @@ pub const MAX_MUTE_MINUTES: i64 = 366 * 24 * 60;
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/notification-settings", get(list))
+        .route("/api/category-notification-settings", get(list_categories))
         .route("/api/servers/{id}/notification-settings", put(put_server))
+        .route(
+            "/api/categories/{id}/notification-settings",
+            put(put_category),
+        )
         .route("/api/channels/{id}/notification-settings", put(put_channel))
 }
 
@@ -58,7 +76,7 @@ pub enum Level {
 
 #[derive(Debug, Serialize, FromRow, PartialEq)]
 pub struct Setting {
-    /// `server` or `channel`.
+    /// `server`, `category` or `channel`.
     pub scope: String,
     pub id: Uuid,
     pub level: Option<Level>,
@@ -93,21 +111,34 @@ pub struct SettingBody {
     suppress_everyone: Option<bool>,
 }
 
+/// The settings of servers and channels. Categories have a route of their
+/// own: a v0.30 desktop app reads no other scope and would drop the whole
+/// list.
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Vec<Setting>>, ApiError> {
-    Ok(Json(
-        sqlx::query_as(
-            "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live, \
-                    suppress_everyone \
-             FROM notification_settings WHERE user_id=$1 \
-             ORDER BY scope_kind, scope_id",
-        )
-        .bind(user.id)
-        .fetch_all(&state.db)
-        .await?,
-    ))
+    Ok(Json(stored(&state, user.id, &["server", "channel"]).await?))
+}
+
+async fn list_categories(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Json<Vec<Setting>>, ApiError> {
+    Ok(Json(stored(&state, user.id, &["category"]).await?))
+}
+
+async fn stored(state: &AppState, user: Uuid, scopes: &[&str]) -> Result<Vec<Setting>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live, \
+                suppress_everyone \
+         FROM notification_settings WHERE user_id=$1 AND scope_kind=ANY($2) \
+         ORDER BY scope_kind, scope_id",
+    )
+    .bind(user)
+    .bind(scopes)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 async fn put_server(
@@ -118,6 +149,16 @@ async fn put_server(
 ) -> Result<Json<Setting>, ApiError> {
     membership::load(&state.db, server_id, user.id).await?;
     store(&state, user.id, "server", server_id, body).await
+}
+
+async fn put_category(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(category_id): Id,
+    Body(body): Body<SettingBody>,
+) -> Result<Json<Setting>, ApiError> {
+    channel::visible_category(&state.db, category_id, user.id).await?;
+    store(&state, user.id, "category", category_id, body).await
 }
 
 async fn put_channel(

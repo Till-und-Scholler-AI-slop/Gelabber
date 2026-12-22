@@ -23,7 +23,7 @@ use crate::{
     json::Body,
     path::{Id, Ids},
     push,
-    servers::membership,
+    servers::{channel, membership},
     state::AppState,
 };
 
@@ -32,6 +32,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/messages/unread", get(unread))
         .route("/api/channels/{id}/read", put(mark_read))
         .route("/api/servers/{id}/read", put(mark_server_read))
+        .route("/api/categories/{id}/read", put(mark_category_read))
         .route("/api/messages/read-all", put(mark_all_read))
         .route("/api/channels/{id}/unread", put(mark_unread))
         .route("/api/messages/read-restore", put(restore_read))
@@ -60,11 +61,12 @@ pub(crate) struct ReadState {
     /// holds only those, from the end and stops there. Under
     /// [`Self::suppress_everyone`] only those that name the user personally.
     pub(crate) mention_count: i64,
-    /// Effective notification level: the channel's, else its server's, else
-    /// the server's default level (GEL-203), else (a DM) `all`
+    /// Effective notification level: the channel's, else its category's
+    /// (GEL-171), else its server's, else the server's default level
+    /// (GEL-203), else (a DM) `all`
     /// (`notifications/settings.rs`).
     pub(crate) level: String,
-    /// A mute of the channel or its server holds now.
+    /// A mute of the channel, its category or its server holds now.
     pub(crate) muted: bool,
     /// When the mute ends; none while muted means until turned back on.
     pub(crate) muted_until: Option<DateTime<Utc>>,
@@ -76,14 +78,15 @@ pub(crate) struct ReadState {
 
 // One statement takes a consistent snapshot of membership, cursors and rows.
 // The chats of voice channels count like text channels (GEL-211).
-pub(crate) const UNREAD: &str = "WITH visible AS (
-    SELECT c.id AS channel_id, c.server_id, sm.joined_at
+pub(crate) const UNREAD: &str = concat!(
+    "WITH visible AS (
+    SELECT c.id AS channel_id, c.server_id, c.category_id, sm.joined_at
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     -- A blocked server's channels count as gone.
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
     WHERE c.kind IN ('text','voice') AND channel_visible_to(c.id, $1)
     UNION ALL
-    SELECT c.id, c.server_id, cm.joined_at
+    SELECT c.id, c.server_id, c.category_id, cm.joined_at
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
     -- A message request to the caller is counted in its own tab (#563),
     -- but its read position is kept like any other (GEL-318): asked for
@@ -92,15 +95,19 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
        OR c.kind='group'
 ), mutes AS (
     SELECT v.channel_id,
-      cs.level AS channel_level, ss.level AS server_level,
+      cs.level AS channel_level, gs.level AS category_level, ss.level AS server_level,
       (cs.muted AND (cs.muted_until IS NULL OR cs.muted_until>now())) IS TRUE AS channel_muted,
+      ",
+    crate::category_mutes!(),
+    " AS category_muted,
       (ss.muted AND (ss.muted_until IS NULL OR ss.muted_until>now())) IS TRUE AS server_muted,
-      cs.muted_until AS channel_until, ss.muted_until AS server_until,
+      cs.muted_until AS channel_until, gs.muted_until AS category_until, ss.muted_until AS server_until,
       sd.default_notify_level AS server_default,
       ss.suppress_everyone IS TRUE AS suppress_everyone
     FROM visible v
     LEFT JOIN servers sd ON sd.id=v.server_id
     LEFT JOIN notification_settings cs ON cs.user_id=$1 AND cs.scope_kind='channel' AND cs.scope_id=v.channel_id
+    LEFT JOIN notification_settings gs ON gs.user_id=$1 AND gs.scope_kind='category' AND gs.scope_id=v.category_id
     LEFT JOIN notification_settings ss ON ss.user_id=$1 AND ss.scope_kind='server' AND ss.scope_id=v.server_id
 ) SELECT v.channel_id, v.server_id, r.message_id AS read_message_id, r.message_at AS read_at,
     r.created_order AS read_order, v.joined_at AS membership_at,
@@ -141,18 +148,21 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
         WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
           OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     END AS mention_count,
-    COALESCE(n.channel_level, n.server_level, n.server_default, 'all') AS level,
-    (n.channel_muted OR n.server_muted) AS muted,
-    CASE WHEN (n.channel_muted AND n.channel_until IS NULL) OR (n.server_muted AND n.server_until IS NULL)
+    COALESCE(n.channel_level, n.category_level, n.server_level, n.server_default, 'all') AS level,
+    (n.channel_muted OR n.category_muted OR n.server_muted) AS muted,
+    CASE WHEN (n.channel_muted AND n.channel_until IS NULL) OR (n.category_muted AND n.category_until IS NULL)
+        OR (n.server_muted AND n.server_until IS NULL)
       THEN NULL
       ELSE GREATEST(CASE WHEN n.channel_muted THEN n.channel_until END,
+                    CASE WHEN n.category_muted THEN n.category_until END,
                     CASE WHEN n.server_muted THEN n.server_until END)
     END AS muted_until,
     n.suppress_everyone
   FROM visible v JOIN mutes n ON n.channel_id=v.channel_id
   LEFT JOIN channel_read_state r ON r.user_id=$1 AND r.channel_id=v.channel_id
     AND r.membership_at=v.joined_at
-  WHERE ($2::uuid IS NULL OR v.channel_id=$2) AND ($3::uuid[] IS NULL OR v.channel_id=ANY($3))";
+  WHERE ($2::uuid IS NULL OR v.channel_id=$2) AND ($3::uuid[] IS NULL OR v.channel_id=ANY($3))"
+);
 
 async fn unread(
     State(state): State<AppState>,
@@ -346,12 +356,14 @@ async fn announce_read(
 
 /// Every visible conversation of `scope` read up to its newest message, in
 /// one statement. Forward only, like `mark_read`: a cursor that is already
-/// further (a newer mark that won the race) stays. Returns the conversations
+/// further (a newer mark that won the race) stays. `category`, with its
+/// `server`, narrows it to the channels in it. Returns the conversations
 /// whose cursor moved.
 async fn read_up_to_latest(
     tx: &mut sqlx::PgConnection,
     user: Uuid,
     server: Option<Uuid>,
+    category: Option<Uuid>,
     dms: bool,
     servers: bool,
 ) -> sqlx::Result<Vec<Uuid>> {
@@ -362,7 +374,7 @@ async fn read_up_to_latest(
             FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
             JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
             WHERE c.kind IN ('text','voice') AND $4 AND ($2::uuid IS NULL OR c.server_id=$2)
-              AND channel_visible_to(c.id, $1)
+              AND ($5::uuid IS NULL OR c.category_id=$5) AND channel_visible_to(c.id, $1)
             UNION ALL
             SELECT c.id, cm.joined_at
             FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -391,6 +403,7 @@ async fn read_up_to_latest(
     .bind(server)
     .bind(dms)
     .bind(servers)
+    .bind(category)
     .fetch_all(&mut *tx)
     .await
 }
@@ -545,7 +558,32 @@ async fn mark_server_read(
     bulk_read_limit(&state, user.id)?;
     let mut tx = state.db.begin().await?;
     membership::lock_server_conn(&mut tx, server_id, false).await?;
-    let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), false, true).await?;
+    let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), None, false, true).await?;
+    finish_bulk_read(&state, tx, &session, moved, false).await
+}
+
+/// "Als gelesen markieren" on a category (GEL-171): its channels the member
+/// sees.
+async fn mark_category_read(
+    State(state): State<AppState>,
+    session: CurrentSession,
+    Id(category_id): Id,
+) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let user = &session.user;
+    let (member, _) = channel::visible_category(&state.db, category_id, user.id).await?;
+    bulk_read_limit(&state, user.id)?;
+    let server = member.server.id;
+    let mut tx = state.db.begin().await?;
+    membership::lock_server_conn(&mut tx, server, false).await?;
+    let moved = read_up_to_latest(
+        &mut tx,
+        user.id,
+        Some(server),
+        Some(category_id),
+        false,
+        true,
+    )
+    .await?;
     finish_bulk_read(&state, tx, &session, moved, false).await
 }
 
@@ -575,7 +613,7 @@ async fn mark_all_read(
     let mut attempt = 1;
     loop {
         let mut tx = state.db.begin().await?;
-        match read_up_to_latest(&mut tx, user.id, None, true, all).await {
+        match read_up_to_latest(&mut tx, user.id, None, None, true, all).await {
             Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, false).await,
             Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
                 tracing::debug!(attempt, error = %err, "read-all raced a delete, again");

@@ -124,7 +124,30 @@ export function sidebarRows(server: ServerDetail): (Row | SectionRow)[] {
   ];
 }
 
-/** The channels in the order the sidebar lists them. */
+/**
+ * The rows with the `collapsed` categories folded (GEL-171): of theirs only
+ * the channels in `stay` are left, below the category's own row.
+ */
+export function foldRows(
+  rows: (Row | SectionRow)[],
+  collapsed: readonly string[],
+  stay: ReadonlySet<string>,
+): (Row | SectionRow)[] {
+  if (collapsed.length === 0) return rows;
+  // By place, not `category_id`: a category named like the voice heading
+  // holds the uncategorised rooms too.
+  let folded = false;
+  return rows.filter((row) => {
+    if (row.kind === "category") {
+      folded = collapsed.includes(row.category.id);
+      return true;
+    }
+    if (row.kind === "channel") return !folded || stay.has(row.channel.id);
+    return !folded;
+  });
+}
+
+/** Every channel in the order the sidebar lists them, folded or not. */
 export function channelOrder(server: ServerDetail): Channel[] {
   return sidebarRows(server).flatMap((row) =>
     row.kind === "channel" ? [row.channel] : [],

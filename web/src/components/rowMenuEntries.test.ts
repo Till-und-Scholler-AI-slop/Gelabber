@@ -17,16 +17,16 @@ function actions(
     muted: false,
     unread: true,
     own: { level: null, muted: false, muted_until: null },
-    inherited: "mentions",
+    inherited: { level: "mentions", from: "server" },
     isLevel: (level: NotifyLevel | null) => level === null,
     markRead: vi.fn(() => Promise.resolve(() => Promise.resolve())),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),
     restore: vi.fn(() => Promise.resolve()),
-    mutedServer: null,
-    unmuteServer: vi.fn(() => Promise.resolve()),
-    restoreServer: vi.fn(() => Promise.resolve()),
+    mutedAbove: null,
+    unmuteAbove: vi.fn(() => Promise.resolve()),
+    restoreAbove: vi.fn(() => Promise.resolve()),
     openSettings: vi.fn(),
     ...over,
   };
@@ -78,7 +78,7 @@ describe("row menu entries", () => {
     );
     setLocale("en", { persist: false });
     try {
-      const inherits = actions({ inherited: "all" });
+      const inherits = actions({ inherited: { level: "all", from: "server" } });
       expect(
         outline(notificationEntries(channel, inherits, noReport))[2],
       ).toMatch(/^Notify me about \[Same as the server \(All messages\)\] ▸/);
@@ -173,10 +173,32 @@ describe("row menu entries", () => {
     expect(muted.unmute).toHaveBeenCalled();
   });
 
+  // GEL-171: the same for a category that is muted.
+  it("offers a channel muted through its category to unmute the category", () => {
+    const given = actions({
+      inherited: { level: "all", from: "category" },
+      mutedAbove: {
+        scope: "category",
+        id: "k1",
+        name: "Planung",
+        own: { level: "all", muted: true, muted_until: null },
+      },
+    });
+    const entries = notificationEntries(channel, given, noReport);
+    expect(outline(entries).slice(1, 3)).toEqual([
+      "Stummschaltung der Kategorie aufheben",
+      "Benachrichtigen bei [Wie die Kategorie (Alle Nachrichten)] ▸ (•) Wie die Kategorie (Alle Nachrichten) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+    ]);
+    const unmute = entries[1];
+    expect(unmute?.kind === "item" && unmute.hint).toBe("Stumm über Planung");
+  });
+
   // GEL-199: muting the channel too would change nothing you notice.
   it("offers a channel muted through its server to unmute the server", () => {
     const given = actions({
-      mutedServer: {
+      mutedAbove: {
+        scope: "server",
+        id: "s1",
         name: "Wohnzimmer",
         own: { level: "mentions", muted: true, muted_until: null },
       },
@@ -193,13 +215,13 @@ describe("row menu entries", () => {
     expect(unmute.hint).toBe("Stumm über Wohnzimmer");
     expect(unmute.icon).toBe("bell-off");
     unmute.onSelect();
-    expect(given.unmuteServer).toHaveBeenCalledOnce();
+    expect(given.unmuteAbove).toHaveBeenCalledOnce();
     expect(given.mute).not.toHaveBeenCalled();
     // A channel muted itself keeps its own entry.
     const own = actions({
       muted: true,
       own: { level: null, muted: true, muted_until: null },
-      mutedServer: given.mutedServer,
+      mutedAbove: given.mutedAbove,
     });
     expect(outline(notificationEntries(channel, own, noReport))[1]).toBe(
       "Stummschaltung aufheben",

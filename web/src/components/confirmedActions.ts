@@ -70,17 +70,17 @@ export function confirmedActions(
       await actions.unmute();
       done(translate(notifications, "done.unmuted", { name }));
     },
-    // "Rückgängig" mutes the server again as it was.
-    unmuteServer: async () => {
-      const server = actions.mutedServer;
-      await actions.unmuteServer();
-      if (!server) return;
-      notify(translate(notifications, "done.unmuted", { name: server.name }), {
+    // "Rückgängig" mutes the server or category again as it was.
+    unmuteAbove: async () => {
+      const above = actions.mutedAbove;
+      await actions.unmuteAbove();
+      if (!above) return;
+      notify(translate(notifications, "done.unmuted", { name: above.name }), {
         action: {
           label: translate(notifications, "undo"),
           onClick: () =>
             void actions
-              .restoreServer(server.own)
+              .restoreAbove(above)
               .catch((error) =>
                 notifyError(error, translate(shell, "rowMenu.notSaved")),
               ),

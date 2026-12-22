@@ -167,6 +167,7 @@ impl Client {
                 }
                 match target {
                     SettingTarget::Server(id) => http.set_server_notifications(id, &body).await,
+                    SettingTarget::Category(id) => http.set_category_notifications(id, &body).await,
                     SettingTarget::Channel(id) => http.set_channel_notifications(id, &body).await,
                 }
             };
@@ -184,15 +185,14 @@ impl Client {
         let epoch = self.epoch();
         // `ns` also says the account's privacy changed (GEL-235: its Live
         // notices).
-        let (settings, unread, privacy) = tokio::join!(
+        let (settings, categories, unread, privacy) = tokio::join!(
             http.notification_settings(),
+            http.category_notification_settings(),
             http.unread(),
             http.notification_privacy()
         );
         self.write_in(epoch, |s| {
-            if let Ok(list) = settings {
-                s.notification_settings = list;
-            }
+            s.take_notification_settings(settings, categories);
             if let Ok(privacy) = privacy {
                 s.notification_privacy = Some(privacy);
             }

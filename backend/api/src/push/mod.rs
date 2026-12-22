@@ -762,8 +762,8 @@ async fn deliver(
     }
     // Live sessions only, not from someone the recipient blocks (#565), and
     // not where the conversation is muted; the channel's own level wins
-    // over its server's, and the server's default level over both missing
-    // (GEL-203); a DM has no server and "all". Someone addressed is left
+    // over its category's (GEL-171), that over its server's, and the
+    // server's default level over all missing (GEL-203); a DM has no server and "all". Someone addressed is left
     // out only at "nothing", someone listening is in only at "all".
     // Do not disturb (#590): no push of any kind while it lasts. Only to
     // devices that take this kind (GEL-235).
@@ -776,17 +776,22 @@ async fn deliver(
          JOIN users u ON u.id=p.user_id
          LEFT JOIN notification_settings cs ON cs.user_id=p.user_id
            AND cs.scope_kind='channel' AND cs.scope_id=$2
+         LEFT JOIN channels ch ON ch.id=$2
+         LEFT JOIN notification_settings gs ON gs.user_id=p.user_id
+           AND gs.scope_kind='category' AND gs.scope_id=ch.category_id
          LEFT JOIN notification_settings ss ON ss.user_id=p.user_id
            AND ss.scope_kind='server' AND ss.scope_id=$3
          LEFT JOIN servers sv ON sv.id=$3
          WHERE p.user_id=ANY($1) AND p.enabled AND $6=ANY(p.kinds)
-           AND ((p.user_id=ANY($5) AND COALESCE(cs.level, ss.level, 'all')<>'none')
-                OR COALESCE(cs.level, ss.level, sv.default_notify_level, 'all')='all')
+           AND ((p.user_id=ANY($5) AND COALESCE(cs.level, gs.level, ss.level, 'all')<>'none')
+                OR COALESCE(cs.level, gs.level, ss.level, sv.default_notify_level, 'all')='all')
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
            AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))
            AND NOT EXISTS (SELECT 1 FROM user_blocks b
                            WHERE b.blocker_id=p.user_id AND b.blocked_id=$4)
            AND NOT ",
+        crate::category_mutes!(),
+        " AND NOT ",
         crate::dnd_active!()
     ))
     .bind(&recipients)
@@ -1640,8 +1645,8 @@ fn ordinary_may_push(state: &AppState, channel: Uuid) -> bool {
 }
 
 /// The members who may hear an ordinary message of this channel: those who
-/// see it and are at "all", by their setting for the channel, else for the
-/// server, else by the server's default level (GEL-203). The levels are
+/// see it and are at "all", by their setting for the channel, else for its
+/// category, else for the server, else by the server's default level (GEL-203). The levels are
 /// read again with the subscriptions, with the mutes.
 ///
 /// More than [`MAX_RECIPIENTS`] at "all" by the default are a crowd, as for
@@ -1666,10 +1671,13 @@ async fn listening(
             "SELECT m.user_id FROM server_members m
              LEFT JOIN notification_settings cs ON cs.user_id=m.user_id
                AND cs.scope_kind='channel' AND cs.scope_id=$3
+             LEFT JOIN channels ch ON ch.id=$3
+             LEFT JOIN notification_settings gs ON gs.user_id=m.user_id
+               AND gs.scope_kind='category' AND gs.scope_id=ch.category_id
              LEFT JOIN notification_settings ss ON ss.user_id=m.user_id
                AND ss.scope_kind='server' AND ss.scope_id=$1
              WHERE m.server_id=$1 AND m.user_id<>$2
-               AND COALESCE(cs.level, ss.level, 'all')='all'
+               AND COALESCE(cs.level, gs.level, ss.level, 'all')='all'
                AND channel_visible_to($3, m.user_id)
              LIMIT $4",
         )
@@ -1688,6 +1696,8 @@ async fn listening(
          JOIN server_members m ON m.server_id=$1 AND m.user_id=n.user_id
          WHERE n.level='all' AND n.user_id<>$2
            AND ((n.scope_kind='channel' AND n.scope_id=$3)
+                OR (n.scope_kind='category'
+                    AND n.scope_id=(SELECT category_id FROM channels WHERE id=$3))
                 OR (n.scope_kind='server' AND n.scope_id=$1))
            AND channel_visible_to($3, n.user_id)
          LIMIT $4",

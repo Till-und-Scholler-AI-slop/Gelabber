@@ -1356,6 +1356,33 @@ async fn category_for_conn(
     Ok((member, category))
 }
 
+/// As [`category_for`], and a 404 too for a category the caller does not see
+/// (`super::visible_to`): one that holds none of the channels they see but
+/// others, or is empty and closed to them.
+pub(crate) async fn visible_category(
+    db: &PgPool,
+    category_id: Uuid,
+    user_id: Uuid,
+) -> Result<(Membership, Category), ApiError> {
+    let (member, category) = category_for(db, category_id, user_id).await?;
+    let seen: Vec<bool> =
+        sqlx::query_scalar("SELECT channel_visible_to(id, $2) FROM channels WHERE category_id=$1")
+            .bind(category_id)
+            .bind(user_id)
+            .fetch_all(db)
+            .await?;
+    let visible = if seen.is_empty() {
+        member.sees_category(&category)
+    } else {
+        seen.contains(&true)
+    };
+    if visible {
+        Ok((member, category))
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
 /// Resolves a channel to the caller's membership. A channel in a server the
 /// caller is not part of, or one they cannot see, is a plain 404 — same as a
 /// missing id.

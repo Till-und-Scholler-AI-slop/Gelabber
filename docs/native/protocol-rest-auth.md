@@ -236,7 +236,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages`; a scheduled message as it goes out (§6.3a) |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10), `PUT /api/servers/{id}/members/me/avatar` and `…/banner` (v0.29), `PUT /api/servers/{id}/banner` (v0.30) |
 | upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10), a server profile's avatar and banner (v0.29), a server's banner (v0.30) |
-| `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
+| `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/categories/{id}/read` (v0.31), `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
 | `gif` | user | 30 / min, **also on GET** | `/api/gifs/trending`, `/api/gifs/search`, GIF sends, a new favourite |
 | `gif_media` | user | 240 / min, GET | `/api/gifs/media` |
 | account mail | address | 5 / hour (silently not sent) | register, login of unverified, password-reset; v0.13: `POST /api/auth/verify-email/resend`, and `POST /api/operator/accounts/{id}/resend-confirmation`, which answers `429` instead (§4.6). Confirmation links share one budget whoever asks; reset links have their own |
@@ -1402,8 +1402,8 @@ A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{po
 | `latest_order` | nullable int (newest message's created_order) |
 | `unread_count` | int, capped at 100 (`LIMIT 100`, `messages/workflows.rs:97-101`; count of others' messages after the read position, since joining) — the UI should render ≥ 100 as a capped badge |
 | `mention_count` | int; unread messages that mention the user (`<@id>`, `@here` if they were online then, `@everyone`), counted among the newest 1000 unread mentioning messages (`messages/workflows.rs:55-59, 107-113`); under `suppress_everyone` only those that name the user personally |
-| `level` | `"all"` \| `"mentions"` \| `"none"` — effective notification level (channel → server → `all`) |
-| `muted` | bool — channel or its server muted now |
+| `level` | `"all"` \| `"mentions"` \| `"none"` — effective notification level (channel → category (v0.31, GEL-171) → server → the server's default, `all` for a DM) |
+| `muted` | bool — channel or its server muted now, or its category (v0.31, GEL-171) while the channel has no level of its own |
 | `muted_until` | nullable ts — null while muted indefinitely or not muted |
 | `suppress_everyone` | bool — the server's setting ignores `@everyone` and `@here` (v0.21, GEL-207); false for a DM or without a server setting |
 
@@ -1412,6 +1412,7 @@ A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{po
 | `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | From v0.17 every client gets the voice channel rows |
 | `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel |
 | `PUT /api/servers/{id}/read` | `markServerRead` | no body | `200 ReadState[]` (only rows that moved) | `read_bulk` limit |
+| `PUT /api/categories/{id}/read` | `markCategoryRead` | no body | `200 ReadState[]` (only rows that moved), of the category's channels the user sees; one `rd` frame | v0.31, GEL-171; `404` a category the user does not see; `read_bulk` limit |
 | `PUT /api/messages/read-all` | `markAllRead` | `{scope: "all" \| "dms"}` (default `all`) | `200 ReadState[]` (moved rows) | `read_bulk` limit |
 
 Moves are pushed to the account's other sockets as a `read` user frame (gateway spec).
@@ -1422,17 +1423,21 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 
 ### 8.1 Settings (`notifications/settings.rs`; web `messages/notificationSettings.ts:25-56`)
 
-`Setting`: `{scope: "server" | "channel", id: uuid, level: "all"|"mentions"|"none"|null, muted: bool, muted_until: nullable ts, voice: bool, suppress_everyone: bool}`. Only explicit settings are listed (ordered by scope, id); an absent row means inherit (`level: null`, not muted, `voice: false`). The effective level is the channel's, else the server's, else the server's `default_notify_level` (v0.21, GEL-203; before, push used "mentions" in a server of more than 50 members), else (a DM) `"all"`; push, the unread rows' `level` and so badges and notices all follow it. A server's `"all"` is stored like any level: before v0.21 both clients sent it as `null`. `voice` (v0.12, #616, migration 0044) is a server's only: a Web Push when someone joins a voice channel nobody was in. It is missing from servers older than v0.12; read it as `false`.
+`Setting`: `{scope: "server" | "category" | "channel", id: uuid, level: "all"|"mentions"|"none"|null, muted: bool, muted_until: nullable ts, voice: bool, suppress_everyone: bool}`. Only explicit settings are listed (ordered by scope, id); an absent row means inherit (`level: null`, not muted, `voice: false`). The effective level is the channel's, else its category's (v0.31, GEL-171), else the server's, else the server's `default_notify_level` (v0.21, GEL-203; before, push used "mentions" in a server of more than 50 members), else (a DM) `"all"`; push, the unread rows' `level` and so badges and notices all follow it. A server's `"all"` is stored like any level: before v0.21 both clients sent it as `null`. `voice` (v0.12, #616, migration 0044) is a server's only: a Web Push when someone joins a voice channel nobody was in. It is missing from servers older than v0.12; read it as `false`.
 
 `suppress_everyone` (v0.21, GEL-207, migration 0084) is a server's only, `false` on a channel row. While set, a message of that server counts as a mention of the user (unread `mention_count`, push, the clients' notices) only when it names them personally: the user is among its `mentions` and its text holds `<@user-id>` (a plain case-insensitive substring check) or it mentions a role the user holds (`mention_roles`) or it answers a message of the user (`reply_to`, GEL-228). A message that reached them only through `@everyone` or `@here` is then an ordinary message: at `"all"` it notifies as one, at `"mentions"` not at all. A row that holds only this switch is kept.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/notification-settings` | — | `200 Setting[]` | 401 |
+| `GET /api/notification-settings` | — | `200 Setting[]`, servers and channels | 401 |
+| `GET /api/category-notification-settings` (v0.31, GEL-171) | — | `200 Setting[]`, categories | 401 |
+| `PUT /api/categories/{id}/notification-settings` (v0.31, GEL-171) | same as for a channel | `200 Setting` | `404` a category the user does not see; `422` as for a channel |
 | `PUT /api/servers/{id}/notification-settings` | `{level: Level\|null, muted: bool, mute_minutes?: 1..=527040, voice?: bool, suppress_everyone?: bool}`; an absent `voice` or `suppress_everyone` keeps the stored value | `200 Setting` | `404` non-member; `422 mute_minutes: invalid` (given while `muted` false, or out of range) |
 | `PUT /api/channels/{id}/notification-settings` | same without `voice` and `suppress_everyone`; `{id}` = text channel, DM, or a voice channel for its chat (v0.16, GEL-211) | `200 Setting` | `404` foreign (before v0.16 also a voice channel); `422 voice: invalid` for `voice: true`, `422 suppress_everyone: invalid` for `suppress_everyone: true` |
 
 `level: null` + `muted: false` deletes the row (inherit), unless `voice` is on. An absent `voice` leaves the stored value as it is, so a client that does not know it never turns it off. `muted_until` = server `now() + mute_minutes`; absent `mute_minutes` with `muted: true` = until turned back on. Other sockets receive an `ns` frame and refetch.
+
+A category (v0.31, GEL-171, migration 0143) has a level and a mute only. Its mute silences the channels in it that have no level of their own; a channel's own mute and its server's hold beside it. `GET /api/notification-settings` never lists a category, because a v0.30 desktop app reads no other scope: `GET /api/category-notification-settings` does, and a client takes `404` there as a server without category settings and category reads (remove in v0.32).
 
 ### 8.2 Privacy (`notifications/privacy.rs`; web `messages/notificationPrivacy.ts:21-33`)
 
@@ -1708,9 +1713,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/servers/{id}/messages/search, /api/dms/messages/search | yes | 6.4 (v0.24) |
 | GET | /api/channels/{id}/messages/{message_id}/context | yes | 6.4 |
 | GET | /api/messages/unread | yes | 7 |
-| PUT | /api/channels/{id}/read, /api/servers/{id}/read, /api/messages/read-all | yes | 7 |
-| GET | /api/notification-settings | yes | 8 |
-| PUT | /api/servers/{id}/notification-settings, /api/channels/{id}/notification-settings | yes | 8 |
+| PUT | /api/channels/{id}/read, /api/servers/{id}/read, /api/categories/{id}/read (v0.31), /api/messages/read-all | yes | 7 |
+| GET | /api/notification-settings, /api/category-notification-settings (v0.31) | yes | 8 |
+| PUT | /api/servers/{id}/notification-settings, /api/categories/{id}/notification-settings (v0.31), /api/channels/{id}/notification-settings | yes | 8 |
 | GET, PUT | /api/notification-privacy | yes | 8 |
 | POST | /api/channels/{id}/attachments | yes | 9 |
 | GET | /api/attachments/{id} | img/fetch | 9 |

@@ -156,6 +156,7 @@ async function renderList() {
         onOpenProfile={noop}
         onSetStatus={noop}
         onChannelNotifications={noop}
+        onCategoryNotifications={noop}
       />
     </>,
   );
@@ -175,9 +176,12 @@ describe("channel list keyboard", () => {
     expect(document.activeElement).toBe(link("allgemein"));
     await userEvent.keyboard("{ArrowUp}");
     expect(document.activeElement).toBe(link("allgemein"));
-    // One row per key, past "Planung"; the last row keeps focus.
+    // One row per key, "Planung" too (it folds, GEL-171); the last row
+    // keeps focus.
     await userEvent.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(link("wohnzimmer"));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toHaveAttribute("aria-expanded", "true");
     await userEvent.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(link("termine"));
     await userEvent.keyboard("{ArrowDown}");
@@ -190,7 +194,7 @@ describe("channel list keyboard", () => {
     expect(document.activeElement).toBe(link("allgemein"));
     await userEvent.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(link("wohnzimmer"));
-    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     expect(document.activeElement).toBe(link("termine"));
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     expect(document.activeElement).not.toBe(link("termine"));
@@ -242,6 +246,7 @@ describe("empty channel list", () => {
         onOpenProfile={noop}
         onSetStatus={noop}
         onChannelNotifications={noop}
+        onCategoryNotifications={noop}
       />,
     );
     return { screen, onCreateChannel };

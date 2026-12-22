@@ -1834,6 +1834,13 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// The channels of `category` the user sees (GEL-171), likewise.
+    pub async fn mark_category_read(&self, category: Uuid) -> Result<Vec<ReadState>> {
+        self.send_empty(Method::PUT, &format!("/categories/{category}/read"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
     pub async fn mark_all_read(&self, scope: ReadScope) -> Result<Vec<ReadState>> {
         self.send(Method::PUT, "/messages/read-all", &json!({"scope": scope}))
             .await
@@ -1864,8 +1871,20 @@ impl Http {
 
     // --------------------------------------------- notification settings
 
+    /// Those of servers and channels.
     pub async fn notification_settings(&self) -> Result<Vec<NotificationSetting>> {
         self.get("/notification-settings").await.map(|Lenient(v)| v)
+    }
+
+    /// Those of categories (GEL-171), apart because a v0.30 app reads no
+    /// other scope; `None` from a v0.30 server, which has none (remove in
+    /// v0.32).
+    pub async fn category_notification_settings(&self) -> Result<Option<Vec<NotificationSetting>>> {
+        match self.get("/category-notification-settings").await {
+            Ok(Lenient(v)) => Ok(Some(v)),
+            Err(e) if e.status() == Some(404) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     pub async fn set_server_notifications(
@@ -1876,6 +1895,19 @@ impl Http {
         self.send(
             Method::PUT,
             &format!("/servers/{server}/notification-settings"),
+            body,
+        )
+        .await
+    }
+
+    pub async fn set_category_notifications(
+        &self,
+        category: Uuid,
+        body: &NotificationSettingBody,
+    ) -> Result<NotificationSetting> {
+        self.send(
+            Method::PUT,
+            &format!("/categories/{category}/notification-settings"),
             body,
         )
         .await

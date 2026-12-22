@@ -510,7 +510,12 @@ pub struct State {
     pub friend_code: Option<String>,
     pub channels: HashMap<Uuid, ChannelMessages>,
     pub read: HashMap<Uuid, ReadState>,
+    /// Of servers, categories and channels.
     pub notification_settings: Vec<NotificationSetting>,
+    /// Whether the server has notification settings and "Als gelesen
+    /// markieren" for categories; a v0.30 server has neither (remove in
+    /// v0.32).
+    pub category_settings: bool,
     pub notification_privacy: Option<NotificationPrivacy>,
     /// How the account's typing looks to others; read when the settings
     /// show it.
@@ -815,6 +820,35 @@ impl State {
     /// The server's detail as the API sent it (see [`Self::raw_server`]).
     pub fn raw_detail(&self, id: Uuid) -> Option<&ServerDetail> {
         self.server_details.get(&id)
+    }
+
+    /// The category `channel` of `server` is in, as far as the server's
+    /// detail is loaded.
+    pub fn category_of(&self, server: Uuid, channel: Uuid) -> Option<Uuid> {
+        self.raw_detail(server)?
+            .channels
+            .iter()
+            .find(|c| c.id == channel)?
+            .category_id
+    }
+
+    /// Both lists of notification settings; what failed to load stays as
+    /// it was.
+    pub(crate) fn take_notification_settings(
+        &mut self,
+        settings: Result<Vec<NotificationSetting>, ApiError>,
+        categories: Result<Option<Vec<NotificationSetting>>, ApiError>,
+    ) {
+        let rows = &mut self.notification_settings;
+        if let Ok(list) = settings {
+            rows.retain(|r| r.scope == SettingScope::Category);
+            rows.extend(list);
+        }
+        if let Ok(list) = categories {
+            self.category_settings = list.is_some();
+            rows.retain(|r| r.scope != SettingScope::Category);
+            rows.extend(list.unwrap_or_default());
+        }
     }
 
     /// The running preview (GEL-110), whichever server it shows.
