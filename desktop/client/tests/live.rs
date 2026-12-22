@@ -228,7 +228,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         .id;
     let http = lena.http().clone();
     let invite = lena
-        .block_on(async move { http.create_invite(server, None, Some(1)).await })
+        .block_on(async move { http.create_invite(server, None, Some(1), &[]).await })
         .unwrap();
     jonas.join_invite(&invite.code);
     wait(&jonas, "joined", |s| s.server(server).is_some());

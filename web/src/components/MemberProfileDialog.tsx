@@ -26,7 +26,7 @@ import { useVoice } from "../voice/session.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { ChatIcon } from "./Icons.tsx";
 import { MemberActions } from "./MemberActions.tsx";
-import { MemberRoleChips, MemberRolePicker } from "./MemberRoles.tsx";
+import { MemberRolePicker, RoleChips } from "./MemberRoles.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
@@ -177,7 +177,7 @@ export function MemberProfileDialog({
               <div className="member-profile__roles">
                 <dt>{t("profile.roles")}</dt>
                 <dd>
-                  <MemberRoleChips server={server} member={member} />
+                  <RoleChips server={server} roleIds={member.role_ids} />
                 </dd>
               </div>
             ) : null}

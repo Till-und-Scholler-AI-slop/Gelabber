@@ -95,9 +95,16 @@ crate::strings! {
     invite_fresh = "Neuer Link" | "New link";
     invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
         | "The new link couldn’t be created. The previous one still works.";
-    invite_terms_editor = "Ablauf & Limit ändern" | "Change expiry & limit";
+    invite_terms_editor = "Link-Optionen ändern" | "Change link options";
     invite_expires_after = "Läuft ab nach" | "Expires after";
     invite_uses_label = "Wie oft nutzbar" | "How many uses";
+    /// The roles whoever joins through the link gets (GEL-127).
+    invite_roles = "Rollen vergeben" | "Give roles";
+    invite_roles_warning = "Wer diesen Link hat, bekommt diese Rollen."
+        | "Anyone with this link gets these roles.";
+    /// Only where new members wait (GEL-157).
+    invite_roles_no_wait = "Mitglieder mit einer Rolle haben keine Wartezeit."
+        | "Members with a role have no waiting period.";
     /// The friends in the invite dialog (GEL-123).
     invite_friends = "An Freunde senden" | "Send to friends";
     invite_send = "Senden" | "Send";
@@ -308,6 +315,22 @@ pub fn terms_uses_limited(count: u64) -> String {
     match get() {
         Locale::De => format!("{count}-mal nutzbar"),
         Locale::En => plural(count, format!("{count} use"), format!("{count} uses")),
+    }
+}
+
+/// "vergibt {count} Rollen": the roles a link gives (GEL-127).
+pub fn terms_roles(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("vergibt {count} Rolle"),
+            format!("vergibt {count} Rollen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("gives {count} role"),
+            format!("gives {count} roles"),
+        ),
     }
 }
 

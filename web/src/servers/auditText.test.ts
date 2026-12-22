@@ -140,6 +140,18 @@ describe("an audit entry's text", () => {
     });
   });
 
+  it("names the roles a new invite gives (GEL-127)", () => {
+    const made = entry({
+      action: "invite.create",
+      target: { id: null, name: "abcdefghjkmn" },
+      changes: { roles: { old: [], new: ["Stammgäste", "Gäste"] } },
+    });
+    expect(auditText(made)).toEqual({
+      sentence: "Ada hat die Einladung abcdefghjkmn erstellt",
+      changes: ["Rollen: +Stammgäste, +Gäste"],
+    });
+  });
+
   it("names the member acted on, with the reason left to the row", () => {
     const ban = entry({ action: "member.ban", user: bob, reason: "Spam" });
     expect(auditText(ban)).toEqual({

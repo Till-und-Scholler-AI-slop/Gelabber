@@ -215,6 +215,24 @@ pub(super) fn add_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> 
     })
 }
 
+/// The roles `actor` may put on an invite link (GEL-127), in list order:
+/// with `manage_server` those they may give someone, but never an
+/// administrator role.
+pub(crate) fn link_roles(actor: Uuid, server: &ServerDetail) -> Vec<ServerRole> {
+    if !rank::effective_permissions(actor, server).contains(&Permission::ManageServer) {
+        return Vec::new();
+    }
+    rank::role_order(server)
+        .into_iter()
+        .filter_map(|id| server.role(id))
+        .filter(|role| {
+            !role.permissions.contains(&Permission::Administrator)
+                && add_lock(actor, role, server).is_none()
+        })
+        .cloned()
+        .collect()
+}
+
 /// The lock of duplicating `role`: those of giving it, since the copy has its
 /// rank and flags; and a copy of an administrator role is a new one, which
 /// only the owner makes (GEL-319).
@@ -542,6 +560,25 @@ mod tests {
         let rows = picker_rows(id(LENA), MIA, &s);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| !r.locked));
+    }
+
+    #[test]
+    fn a_link_gives_only_what_its_maker_may_give_and_never_administrator() {
+        let names = |actor: Uuid, s: &ServerDetail| -> Vec<String> {
+            link_roles(actor, s).into_iter().map(|r| r.name).collect()
+        };
+        let mut s = server(&[MODERATION], &[STAMMGAESTE]);
+        assert_eq!(names(id(LENA), &s), ["Moderation", "Stammgäste"]);
+        assert_eq!(names(KAI, &s), ["Stammgäste"]);
+        assert!(names(MIA, &s).is_empty(), "without manage_server");
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(STAMMGAESTE))
+            .unwrap()
+            .permissions
+            .push(Permission::Administrator);
+        assert_eq!(names(id(LENA), &s), ["Moderation"]);
+        assert!(names(KAI, &s).is_empty());
     }
 
     /// GEL-103: switching "Kanäle sehen" off on "Alle Mitglieder" always

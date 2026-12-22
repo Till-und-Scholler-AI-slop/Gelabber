@@ -586,6 +586,18 @@ fn an_invite_names_its_creator() {
     assert_eq!(invite.creator_avatar_url.as_deref(), Some("/a.png"));
 }
 
+/// GEL-127; a v0.29 server names no roles (remove in v0.31).
+#[test]
+fn an_invite_names_the_roles_it_gives() {
+    let mut row = fixture("invite");
+    let invite: Invite = serde_json::from_value(row.clone()).unwrap();
+    assert!(invite.role_ids.is_empty());
+    let role = "00000000-0000-4000-8000-0000000000d2";
+    row["role_ids"] = serde_json::json!([role]);
+    let invite: Invite = serde_json::from_value(row).unwrap();
+    assert_eq!(invite.role_ids, [role.parse::<uuid::Uuid>().unwrap()]);
+}
+
 /// Previews say what their link answered with (GEL-159). A server before
 /// v0.16 sends no `kind`, and a kind this app does not know, from a newer
 /// server, draws as a page card.

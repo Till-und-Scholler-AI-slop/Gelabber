@@ -70,6 +70,20 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* About five rows; the rest scrolls inside the dialog. */
+.invite-panel__roles {
+  max-height: 200px;
+  overflow-y: auto;
+}
+.invite-panel__role {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.invite-panel__roles-note {
+  color: var(--lr-text);
+  font: var(--lr-type-meta);
+}
 .invite-friends {
   display: flex;
   flex-direction: column;

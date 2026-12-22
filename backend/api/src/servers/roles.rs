@@ -50,7 +50,7 @@ use crate::state::AppState;
 use super::access;
 use super::audit::{self, Action, Changes, Entry};
 use super::channel;
-use super::membership::{self, Role as MemberRole};
+use super::membership::{self, Membership, Role as MemberRole};
 use super::permissions::{Permission, Permissions};
 use super::validate;
 
@@ -565,6 +565,19 @@ async fn delete_role(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Whether `actor`, who holds `manage_server`, may give someone `roles`:
+/// `403 role_hierarchy` unless each ranks below them, then
+/// `403 permission_not_held` unless they hold every flag the roles carry.
+pub fn require_may_give(actor: &Membership, roles: &[&Role]) -> Result<(), ApiError> {
+    for role in roles {
+        actor.require_outranks_role(role.position)?;
+    }
+    for role in roles {
+        actor.require_held(role.permissions)?;
+    }
+    Ok(())
+}
+
 /// Full replacement of a member's custom roles. The owner holds every right
 /// already and gets none.
 async fn set_member_roles(
@@ -599,14 +612,14 @@ async fn set_member_roles(
     // added role may carry only flags the caller holds.
     let roles = list(&mut *tx, server_id).await?;
     let changed = |role: &&Role| role_ids.contains(&role.id) != target.role_ids.contains(&role.id);
-    for role in roles.iter().filter(changed) {
+    let (added, removed): (Vec<&Role>, Vec<&Role>) = roles
+        .iter()
+        .filter(changed)
+        .partition(|role| role_ids.contains(&role.id));
+    for role in removed {
         actor.require_outranks_role(role.position)?;
     }
-    for role in roles.iter().filter(changed) {
-        if role_ids.contains(&role.id) {
-            actor.require_held(role.permissions)?;
-        }
-    }
+    require_may_give(&actor, &added)?;
 
     let before = access::snapshot(&mut tx, server_id).await?;
     sqlx::query("DELETE FROM server_member_roles WHERE server_id = $1 AND user_id = $2")
@@ -722,7 +735,7 @@ async fn change_role_members(
     }
     actor.require_outranks_role(role.position)?;
     if !added.is_empty() {
-        actor.require_held(role.permissions)?;
+        require_may_give(&actor, &[&role])?;
     }
 
     let before = access::snapshot(&mut tx, server_id).await?;

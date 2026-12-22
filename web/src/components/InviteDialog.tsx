@@ -1,9 +1,10 @@
 // "Einladen": opens straight onto a working link, one click from the
 // clipboard, the share sheet or a friend's direct messages. Any member may
-// invite; expiry and use limits sit behind a disclosure.
+// invite; expiry, use limits and the roles a link gives (GEL-127) sit behind
+// a disclosure.
 
 import { useRouterState } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
@@ -20,13 +21,21 @@ import {
   DEFAULT_INVITE_TERMS,
   expiryOptions,
   inviteInput,
+  rolesNote,
+  sameTerms,
   termsSummary,
   usesOptions,
   type InviteTerms,
 } from "../servers/inviteTerms.ts";
 import { inviteLine } from "../servers/inviteText.ts";
-import { useCreateInvite, useRevokeInvite } from "../servers/queries.ts";
-import type { Invite } from "../servers/types.ts";
+import {
+  useCreateInvite,
+  useRawServer,
+  useRevokeInvite,
+  useServerSafety,
+} from "../servers/queries.ts";
+import { actorIn, linkRoles, toggleId } from "../servers/roles.ts";
+import type { Invite, ServerRole } from "../servers/types.ts";
 import { ChevronIcon, ShareIcon } from "./Icons.tsx";
 import { InviteFriends } from "./InviteFriends.tsx";
 import {
@@ -37,7 +46,9 @@ import {
 } from "./inviteSession.ts";
 import { LoadError } from "./LoadError.tsx";
 import { Modal } from "./Modal.tsx";
+import { RoleDot } from "./RoleDot.tsx";
 import { Button } from "./ui/Button.tsx";
+import { Checkbox } from "./ui/Checkbox.tsx";
 import { ChipGroup } from "./ui/ChipGroup.tsx";
 import { CopyButton } from "./ui/CopyButton.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
@@ -114,6 +125,9 @@ export function InvitePromptHost() {
  */
 export function InviteLinkPanel({ server }: { server: InviteServer }) {
   const t = useT(servers);
+  const userId = useUserId();
+  const detail = useRawServer(server.id).data;
+  const offered = detail ? linkRoles(actorIn(detail, userId), detail) : [];
   const create = useCreateInvite(server.id);
   const revoke = useRevokeInvite(server.id);
   // `terms` is what the chips ask for; `current` the link on screen, the
@@ -177,23 +191,25 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     return () => links.close();
   }, [show, server.id]);
 
-  const changeTerms = (next: InviteTerms) => {
+  const changeTerms = (change: Partial<InviteTerms>) => {
+    const next = { ...terms, ...change };
+    // Without a role that was deleted, or that the user may no longer give,
+    // since it was checked: the server would refuse the link.
+    next.roles = next.roles.filter((id) => offered.some((r) => r.id === id));
     setTerms(next);
     session.current?.request(next, true);
   };
   // A link for the chips' terms is still to come.
   const making =
-    current === null ||
-    create.isPending ||
-    (current !== null &&
-      (current.terms.expiry !== terms.expiry ||
-        current.terms.uses !== terms.uses));
+    current === null || create.isPending || !sameTerms(current.terms, terms);
 
   const link = invite ? inviteUrl(invite.code) : "";
   // A link from before may be nearly spent: it says what is left of it.
   const summary =
     current && !current.made
-      ? inviteLine(current.invite, now)
+      ? [inviteLine(current.invite, now), rolesNote(current.terms)]
+          .filter(Boolean)
+          .join(" · ")
       : termsSummary(current?.terms ?? terms);
 
   const copy = async (): Promise<boolean> => {
@@ -303,15 +319,23 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
             label={t("invite.expiresAfter")}
             options={expiryOptions()}
             value={terms.expiry}
-            onChange={(expiry) => changeTerms({ ...terms, expiry })}
+            onChange={(expiry) => changeTerms({ expiry })}
           />
           <span className="invite-panel__caps">{t("invite.usesLabel")}</span>
           <ChipGroup
             label={t("invite.usesLabel")}
             options={usesOptions()}
             value={terms.uses}
-            onChange={(uses) => changeTerms({ ...terms, uses })}
+            onChange={(uses) => changeTerms({ uses })}
           />
+          {offered.length > 0 ? (
+            <InviteRoles
+              serverId={server.id}
+              offered={offered}
+              value={terms.roles}
+              onChange={(roles) => changeTerms({ roles })}
+            />
+          ) : null}
         </div>
       </details>
       <InviteFriends
@@ -320,5 +344,57 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
         onSend={() => session.current?.handOut()}
       />
     </div>
+  );
+}
+
+/** "Rollen vergeben" (GEL-127): the roles whoever joins through the link
+ * gets, and what that means once one is checked. */
+function InviteRoles({
+  serverId,
+  offered,
+  value,
+  onChange,
+}: {
+  serverId: string;
+  offered: readonly ServerRole[];
+  value: readonly string[];
+  onChange: (roles: string[]) => void;
+}) {
+  const t = useT(servers);
+  const labelId = useId();
+  const given = value.length > 0;
+  const { data: safety } = useServerSafety(serverId, given);
+  const waits =
+    safety !== undefined &&
+    (safety.wait_minutes !== null || safety.min_account_age_days !== null);
+  return (
+    <>
+      <span id={labelId} className="invite-panel__caps">
+        {t("invite.roles")}
+      </span>
+      <div
+        role="group"
+        aria-labelledby={labelId}
+        className="invite-panel__roles"
+      >
+        {offered.map((role) => (
+          <Checkbox
+            key={role.id}
+            label={
+              <span className="invite-panel__role">
+                <RoleDot color={role.color} />
+                {role.name}
+              </span>
+            }
+            checked={value.includes(role.id)}
+            onChange={() => onChange(toggleId(value, role.id))}
+          />
+        ))}
+      </div>
+      <div role="status" className="invite-panel__roles-note">
+        {given ? <p>{t("invite.rolesWarning")}</p> : null}
+        {given && waits ? <p>{t("invite.rolesNoWait")}</p> : null}
+      </div>
+    </>
   );
 }

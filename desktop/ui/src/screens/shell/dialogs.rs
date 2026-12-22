@@ -9,12 +9,14 @@ use gelabber_client::{
     Invite, OpState,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use uuid::Uuid;
 
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
+use super::invite_roles;
 use super::overlays::picker::{PickerState, Row, RowIcon};
 pub use super::state::InviteState;
 use super::state::{self, AddStep, Created, Dialog, NewMessage, Terms};
@@ -529,8 +531,16 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, &'static str>
     }
 }
 
-/// `termsSummary`: "gültig 7 Tage · unbegrenzt nutzbar".
-fn summary(terms: Terms) -> String {
+/// `rolesNote`: " · vergibt 2 Rollen", or nothing for a link without roles.
+fn roles_note(terms: &Terms) -> String {
+    match terms.roles.len() {
+        0 => String::new(),
+        n => format!(" · {}", servers::terms_roles(n as u64)),
+    }
+}
+
+/// `termsSummary`: "gültig 7 Tage · unbegrenzt nutzbar · vergibt 2 Rollen".
+fn summary(terms: &Terms) -> String {
     let expiry = match EXPIRY[terms.expiry].1 {
         None => servers::terms_valid_forever().to_owned(),
         Some(_) => servers::terms_valid_for(EXPIRY[terms.expiry].0()),
@@ -539,7 +549,7 @@ fn summary(terms: Terms) -> String {
         None => servers::terms_uses_unlimited_note().to_owned(),
         Some(n) => servers::terms_uses_limited(u64::from(n)),
     };
-    format!("{expiry} · {uses}")
+    format!("{expiry} · {uses}{}", roles_note(terms))
 }
 
 /// A link with `terms`; one that newer terms superseded while it was made
@@ -547,10 +557,11 @@ fn summary(terms: Terms) -> String {
 fn create_invite(app: &AppCtx, s: &InviteState, terms: Terms) -> Pending<Created> {
     let http = app.client.http().clone();
     let (hours, uses) = (EXPIRY[terms.expiry].1, USES[terms.uses].1);
+    let roles: Vec<Uuid> = terms.roles.iter().copied().collect();
     let (server, latest) = (s.server, s.latest.clone());
     let request = latest.fetch_add(1, Ordering::SeqCst) + 1;
     Pending::spawn(app.client, async move {
-        let result = http.create_invite(server, uses, hours).await;
+        let result = http.create_invite(server, uses, hours, &roles).await;
         if let Ok(invite) = &result
             && latest.load(Ordering::SeqCst) != request
         {
@@ -569,13 +580,17 @@ fn lifetime_hours(invite: &Invite) -> Option<i64> {
         .map(|at| ((at - invite.created_at).num_milliseconds() as f64 / 3_600_000.0).round() as i64)
 }
 
-/// The first of `own` (newest first) made with `terms`: the same lifetime
-/// and use limit (inviteTerms.ts `ownLink`).
-fn own_link(own: &[Invite], terms: Terms) -> Option<&Invite> {
+/// The first of `own` (newest first) made with `terms`: the same lifetime,
+/// use limit and roles (inviteTerms.ts `ownLink`). A link with roles never
+/// passes for one without.
+fn own_link<'a>(own: &'a [Invite], terms: &Terms) -> Option<&'a Invite> {
     let hours = EXPIRY[terms.expiry].1.map(i64::from);
     let uses = USES[terms.uses].1.map(i64::from);
-    own.iter()
-        .find(|invite| lifetime_hours(invite) == hours && invite.max_uses.map(i64::from) == uses)
+    own.iter().find(|invite| {
+        lifetime_hours(invite) == hours
+            && invite.max_uses.map(i64::from) == uses
+            && invite.role_ids.iter().copied().collect::<BTreeSet<_>>() == terms.roles
+    })
 }
 
 /// Puts a link from `own` on screen; a link for other terms still on its
@@ -587,7 +602,7 @@ fn reuse(s: &mut InviteState, invite: Invite, terms: Terms) -> Option<String> {
         .invite
         .take()
         .and_then(|(old, _)| (s.made && !s.handed_out).then_some(old.code));
-    s.invite = Some((invite, terms));
+    s.invite = Some((invite, terms.clone()));
     s.terms = terms;
     s.made = false;
     s.handed_out = false;
@@ -602,7 +617,7 @@ fn want(app: &AppCtx, s: &mut InviteState, terms: Terms) -> Option<String> {
     let before = s
         .own
         .as_deref()
-        .and_then(|own| own_link(own, terms))
+        .and_then(|own| own_link(own, &terms))
         .cloned();
     match before {
         Some(invite) => reuse(s, invite, terms),
@@ -650,8 +665,9 @@ pub fn close_invite(client: &Client, s: &InviteState) {
 /// left of a link from before, the terms of one made here.
 fn link_line(s: &InviteState, now_ms: f64) -> String {
     match &s.invite {
-        Some((invite, _)) if !s.made => {
-            crate::screens::server_settings::invite_line(invite, now_ms)
+        Some((invite, terms)) if !s.made => {
+            let left = crate::screens::server_settings::invite_line(invite, now_ms);
+            format!("{left}{}", roles_note(terms))
         }
         _ => summary(shown_terms(s)),
     }
@@ -669,11 +685,11 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
                     revoke = Some(old.code);
                 }
                 s.status = Some((
-                    servers::invite_new_link(&summary(terms)),
+                    servers::invite_new_link(&summary(&terms)),
                     StatusTone::Neutral,
                 ));
             }
-            s.invite = Some((invite, terms));
+            s.invite = Some((invite, terms.clone()));
             s.terms = terms;
             s.made = true;
             s.handed_out = false;
@@ -682,7 +698,7 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
         }
         Err(e) => {
             if let Some((_, shown)) = &s.invite {
-                s.terms = *shown;
+                s.terms = shown.clone();
             }
             s.error = Some(rules::failure_message(
                 &rules::Failure::from_api(&e),
@@ -694,8 +710,8 @@ fn settle(s: &mut InviteState, terms: Terms, result: Result<Invite, ApiError>) -
 }
 
 /// The terms of the link shown (the chosen ones before there is one).
-fn shown_terms(s: &InviteState) -> Terms {
-    s.invite.as_ref().map_or(s.terms, |(_, terms)| *terms)
+fn shown_terms(s: &InviteState) -> &Terms {
+    s.invite.as_ref().map_or(&s.terms, |(_, terms)| terms)
 }
 
 /// Draws the invite dialog; `false` once it closes (then
@@ -721,7 +737,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
         && s.invite.is_none()
         && s.creating.is_none()
         && s.error.is_none()
-        && let Some(code) = want(app, s, s.terms)
+        && let Some(code) = want(app, s, s.terms.clone())
     {
         app.client.revoke_invite(&code);
     }
@@ -838,9 +854,9 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     )
                     .clicked()
             {
-                s.creating = Some(create_invite(app, s, s.terms));
+                s.creating = Some(create_invite(app, s, s.terms.clone()));
             }
-            // "Ablauf & Limit ändern".
+            // "Link-Optionen ändern".
             ui.add_space(4.0);
             let (r, _) =
                 ui.allocate_exact_size(Vec2::new(row_w, 1.0 + 12.0 + 32.0), egui::Sense::hover());
@@ -903,12 +919,31 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                         }
                     });
                 }
-                if let Some((which, i)) = changed {
-                    if which == 0 {
-                        s.terms.expiry = i;
-                    } else {
-                        s.terms.uses = i;
+                let offered = invite_roles::offered(app, s.server);
+                let toggled = if offered.is_empty() {
+                    None
+                } else {
+                    ui.add_space(8.0);
+                    let given = &s.terms.roles;
+                    s.roles.show(ui, app, s.server, &offered, given)
+                };
+                if changed.is_some() || toggled.is_some() {
+                    match changed {
+                        Some((0, i)) => s.terms.expiry = i,
+                        Some((_, i)) => s.terms.uses = i,
+                        None => {}
                     }
+                    if let Some(role) = toggled
+                        && !s.terms.roles.remove(&role)
+                    {
+                        s.terms.roles.insert(role);
+                    }
+                    // Without a role that was deleted, or that the user may
+                    // no longer give, since it was checked: the server would
+                    // refuse the link.
+                    s.terms
+                        .roles
+                        .retain(|id| offered.iter().any(|role| role.id == *id));
                     match retarget(s) {
                         // The lookup's answer takes the terms chosen by then.
                         Retarget::Wait => {}
@@ -918,7 +953,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                             s.creating = None;
                         }
                         Retarget::Want => {
-                            if let Some(code) = want(app, s, s.terms) {
+                            if let Some(code) = want(app, s, s.terms.clone()) {
                                 app.client.revoke_invite(&code);
                             }
                         }
@@ -1979,41 +2014,37 @@ mod tests {
         .expect("invite")
     }
 
+    /// Chips by index, no roles.
+    fn terms(expiry: usize, uses: usize) -> Terms {
+        Terms {
+            expiry,
+            uses,
+            ..Terms::default()
+        }
+    }
+
     /// InviteDialog: a failed change puts the chips back to the link shown,
     /// whose terms the summary and "Link kopieren" name.
     #[test]
     fn a_failed_terms_change_keeps_the_terms_of_the_link_shown() {
-        let mut s = InviteState {
-            server: Uuid::nil(),
-            name: "Wohnzimmer".into(),
-            terms: Terms::default(),
-            invite: Some((invite("aaaaaaaaaaaa"), Terms::default())),
-            creating: None,
-            latest: Default::default(),
-            error: None,
-            handed_out: false,
-            status: None,
-            terms_open: true,
-            own: Some(Vec::new()),
-            looking: None,
-            made: true,
-            opened_at: 0.0,
-            friends: Default::default(),
-        };
-        let hour = Terms { expiry: 0, uses: 0 };
-        s.terms = hour;
+        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
+        s.invite = Some((invite("aaaaaaaaaaaa"), Terms::default()));
+        s.own = Some(Vec::new());
+        s.made = true;
+        let hour = terms(0, 0);
+        s.terms = hour.clone();
         let failed = ApiError::network(gelabber_client::NetworkFault::Interrupted, "offline");
-        assert_eq!(settle(&mut s, hour, Err(failed)), None);
+        assert_eq!(settle(&mut s, hour.clone(), Err(failed)), None);
         assert_eq!(s.terms, Terms::default());
-        assert_eq!(shown_terms(&s), Terms::default());
+        assert_eq!(shown_terms(&s), &Terms::default());
         assert!(s.error.is_some());
         // The retry of the same chip works and replaces the unseen link.
-        s.terms = hour;
+        s.terms = hour.clone();
         assert_eq!(
-            settle(&mut s, hour, Ok(invite("bbbbbbbbbbbb"))),
+            settle(&mut s, hour.clone(), Ok(invite("bbbbbbbbbbbb"))),
             Some("aaaaaaaaaaaa".into())
         );
-        assert_eq!(shown_terms(&s), hour);
+        assert_eq!(shown_terms(&s), &hour);
         assert!(s.error.is_none());
         // A copied link stays valid.
         s.handed_out = true;
@@ -2027,9 +2058,9 @@ mod tests {
     /// and chips set back to the link on screen keep it.
     #[test]
     fn a_terms_change_waits_for_the_own_links_and_keeps_a_link_that_fits() {
-        let hour = Terms { expiry: 0, uses: 0 };
+        let hour = terms(0, 0);
         let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
-        s.terms = hour;
+        s.terms = hour.clone();
         assert_eq!(retarget(&s), Retarget::Wait);
         s.own = Some(Vec::new());
         assert_eq!(retarget(&s), Retarget::Want);
@@ -2092,7 +2123,7 @@ mod tests {
         let served_now = || served.load(Ordering::SeqCst);
         wait_for(&mut harness, "the first link", |_| served_now() == 1);
         harness.run_steps(3);
-        click(&mut harness, "Ablauf & Limit ändern");
+        click(&mut harness, "Link-Optionen ändern");
         crate::app::testkit::wait_for_label(&mut harness, "1 Stunde");
         click(&mut harness, "1 Stunde");
         wait_for(&mut harness, "the held request", |_| posts() == 2);
@@ -2155,12 +2186,25 @@ mod tests {
             None,
         );
         let own = [day, week_new.clone(), week];
-        assert_eq!(own_link(&own, Terms::default()), Some(&week_new));
+        assert_eq!(own_link(&own, &Terms::default()), Some(&week_new));
+        // GEL-127: a link with roles is not the ordinary one, nor one with
+        // other roles.
+        let [one, two] = [1, 2].map(Uuid::from_u128);
+        let giving = |roles: &[Uuid]| Terms {
+            roles: roles.iter().copied().collect(),
+            ..Terms::default()
+        };
+        let mut both = week_new.clone();
+        both.role_ids = vec![two, one];
+        let both = [both];
+        assert_eq!(own_link(&both, &giving(&[])), None);
+        assert_eq!(own_link(&both, &giving(&[one])), None);
+        assert_eq!(own_link(&both, &giving(&[one, two])), Some(&both[0]));
         let limited = own.map(|mut i| {
             i.max_uses = Some(5);
             i
         });
-        assert_eq!(own_link(&limited, Terms::default()), None);
+        assert_eq!(own_link(&limited, &Terms::default()), None);
     }
 
     #[test]
@@ -2326,8 +2370,8 @@ mod tests {
         s.own = Some(Vec::new());
         s.invite = Some((invite("vonvorher222"), Terms::default()));
         s.made = false;
-        let hour = Terms { expiry: 0, uses: 3 };
-        s.terms = hour;
+        let hour = terms(0, 3);
+        s.terms = hour.clone();
         assert_eq!(settle(&mut s, hour, Ok(invite("einestunde22"))), None);
         assert!(s.made);
     }
@@ -2349,6 +2393,12 @@ mod tests {
         s.invite = Some((reused, Terms::default()));
         s.made = false;
         assert_eq!(link_line(&s, now_ms), "3/∞ benutzt · läuft in 6 Tagen ab");
+        let given = &mut s.invite.as_mut().expect("the link").1.roles;
+        given.insert(Uuid::from_u128(1));
+        assert_eq!(
+            link_line(&s, now_ms),
+            "3/∞ benutzt · läuft in 6 Tagen ab · vergibt 1 Rolle"
+        );
         s.invite = Some((invite("siebentage22"), Terms::default()));
         s.made = true;
         assert_eq!(link_line(&s, now_ms), "gültig 7 Tage · unbegrenzt nutzbar");
@@ -2591,13 +2641,10 @@ mod tests {
     #[test]
     fn invite_summaries() {
         assert_eq!(
-            summary(Terms::default()),
+            summary(&Terms::default()),
             "gültig 7 Tage · unbegrenzt nutzbar"
         );
-        assert_eq!(
-            summary(Terms { expiry: 3, uses: 0 }),
-            "unbegrenzt gültig · 1-mal nutzbar"
-        );
+        assert_eq!(summary(&terms(3, 0)), "unbegrenzt gültig · 1-mal nutzbar");
     }
 
     /// "Zugriff" (ChannelAccessField, channelRequest): the field reads the

@@ -39,6 +39,7 @@ mod gifs;
 mod groups;
 mod http;
 mod inbox;
+mod invite_roles;
 mod limits;
 mod live_preview;
 mod locale;

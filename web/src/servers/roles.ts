@@ -246,7 +246,8 @@ export function noneLeft(selection: AccessSelection): boolean {
   );
 }
 
-const sameIds = (a: readonly string[], b: readonly string[]) => {
+/** Whether two lists hold the same ids, in any order. */
+export const sameIds = (a: readonly string[], b: readonly string[]) => {
   const held = new Set(a);
   return held.size === new Set(b).size && b.every((id) => held.has(id));
 };
@@ -889,6 +890,18 @@ export function addLock(
   if (!outranksRole(actor, role, server)) return "lockedRank";
   const mine = new Set(effectivePermissions(actor, server));
   return role.permissions.every((p) => mine.has(p)) ? null : "notHeld";
+}
+
+/** The roles the actor may put on an invite link (GEL-127), in order: with
+ * `manage_server` those they may give someone, but never an administrator
+ * role. */
+export function linkRoles(actor: Person, server: FlagServer): ServerRole[] {
+  if (!effectivePermissions(actor, server).includes("manage_server")) return [];
+  return rolesInOrder(server).filter(
+    (role) =>
+      !role.permissions.includes("administrator") &&
+      addLock(actor, role, server) === null,
+  );
 }
 
 /** Why the actor may not duplicate the role (GEL-323): those of giving it to

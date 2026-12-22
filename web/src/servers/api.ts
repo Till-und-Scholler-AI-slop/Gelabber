@@ -173,9 +173,10 @@ export const deleteChannel = (id: string) =>
 export const listInvites = (serverId: string, signal?: AbortSignal) =>
   api<Invite[]>(`/servers/${serverId}/invites`, { signal });
 
-/** The caller's own links that still work, newest first; any member. */
+/** The caller's own links that still work, newest first; any member. Those
+ * with roles (GEL-127) are among them only as this client asks for them. */
 export const listOwnInvites = (serverId: string, signal?: AbortSignal) =>
-  api<Invite[]>(`/servers/${serverId}/invites/mine`, { signal });
+  api<Invite[]>(`/servers/${serverId}/invites/mine?roles=true`, { signal });
 
 export const createInvite = (serverId: string, input: CreateInviteInput) =>
   api<Invite>(`/servers/${serverId}/invites`, { method: "POST", body: input });

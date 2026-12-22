@@ -651,6 +651,8 @@ struct InviteRow {
     expires_at: Option<DateTime<Utc>>,
     max_uses: Option<i32>,
     uses: i32,
+    /// The roles the link gives (GEL-127), as `{id, name}` by position.
+    roles: sqlx::types::Json<Value>,
 }
 
 #[derive(FromRow)]
@@ -918,8 +920,12 @@ impl Archive {
         )?;
         let invites: Vec<InviteRow> = self.wait(
             sqlx::query_as(
-                "SELECT code, server_id, created_at, expires_at, max_uses, uses \
-                 FROM invites WHERE created_by = $1 ORDER BY created_at, code",
+                "SELECT i.code, i.server_id, i.created_at, i.expires_at, i.max_uses, i.uses, \
+                        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name) \
+                                                   ORDER BY r.position, r.id), '[]') \
+                           FROM invite_roles ir JOIN server_roles r ON r.id = ir.role_id \
+                          WHERE ir.invite_code = i.code) AS roles \
+                 FROM invites i WHERE i.created_by = $1 ORDER BY i.created_at, i.code",
             )
             .bind(user_id)
             .fetch_all(&db),

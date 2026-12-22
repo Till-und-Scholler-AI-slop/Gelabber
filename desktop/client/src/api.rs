@@ -1212,10 +1212,10 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
-    /// The caller's own links that still work, newest first
-    /// (`GET /servers/{id}/invites/mine`).
+    /// The caller's own links that still work, newest first, those that
+    /// give roles included (`GET /servers/{id}/invites/mine`).
     pub async fn own_invites(&self, server: Uuid) -> Result<Vec<Invite>> {
-        self.get(&format!("/servers/{server}/invites/mine"))
+        self.get(&format!("/servers/{server}/invites/mine?roles=true"))
             .await
             .map(|Lenient(v)| v)
     }
@@ -1230,18 +1230,22 @@ impl Http {
     }
 
     /// `max_uses` 1..=10000, `expires_in_hours` 1..=8760; `None` = unlimited.
+    /// `role_ids`: whoever joins through the link gets them (GEL-127).
     pub async fn create_invite(
         &self,
         server: Uuid,
         max_uses: Option<u32>,
         expires_in_hours: Option<u32>,
+        role_ids: &[Uuid],
     ) -> Result<Invite> {
         #[derive(Serialize)]
-        struct Body {
+        struct Body<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
             max_uses: Option<u32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             expires_in_hours: Option<u32>,
+            #[serde(skip_serializing_if = "<[Uuid]>::is_empty")]
+            role_ids: &'a [Uuid],
         }
         self.send(
             Method::POST,
@@ -1249,6 +1253,7 @@ impl Http {
             &Body {
                 max_uses,
                 expires_in_hours,
+                role_ids,
             },
         )
         .await
