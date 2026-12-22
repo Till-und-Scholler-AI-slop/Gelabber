@@ -267,9 +267,9 @@ function voiceChatNotifications(
   };
 }
 
-/** The moves of a server or folder up and down the rail (GEL-189), `null`
- * at that end. */
-export type RailMoves = Record<"up" | "down", (() => void) | null>;
+/** The moves of an entry up and down its list (GEL-189, GEL-174), `null` at
+ * that end. */
+export type Moves = Record<"up" | "down", (() => void) | null>;
 
 /** What a server does with the rail's folders (GEL-192). */
 export type FolderChoices = {
@@ -285,7 +285,7 @@ export type FolderChoices = {
 /** What a server's own entries do on the rail; `null` where the server
  * keeps no arrangement. */
 export type ServerRailActions = {
-  moves: RailMoves;
+  moves: Moves;
   /** `null` with no other server to share a folder with. */
   folders: FolderChoices | null;
 };
@@ -296,7 +296,7 @@ export type ServerMenuActions = {
   rail: ServerRailActions | null;
 };
 
-function moveEntries({ up, down }: RailMoves): LeafEntry[] {
+export function moveEntries({ up, down }: Moves): LeafEntry[] {
   return [
     {
       kind: "item",
@@ -349,7 +349,7 @@ function folderChoices(choices: FolderChoices): MenuEntry[] {
 }
 
 export type FolderMenuActions = {
-  moves: RailMoves;
+  moves: Moves;
   color: string | null;
   setColor: (color: PaletteColor | null) => void;
   rename: () => void;

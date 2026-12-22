@@ -1416,6 +1416,21 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   position: absolute;
   inset-inline: 0;
 }
+.sidebar-virtual-row.is-dragged {
+  opacity: 0.4;
+}
+/* The line where a dragged channel or category goes (GEL-174), over the edge
+   between two rows. */
+.sidebar-drop-line {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 2px;
+  height: 3px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: var(--lr-accent);
+  pointer-events: none;
+}
 .sidebar-category-row {
   height: 34px;
   display: flex;

@@ -16,7 +16,7 @@ import {
 // are optimistic and not yet clickable.
 
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
@@ -64,7 +64,8 @@ import { rowBell } from "./notificationActions.ts";
 import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
 import { useShownPerson } from "../people/shownPerson.ts";
-import type { MenuEntry } from "./rowMenuEntries.ts";
+import { moveEntries, type MenuEntry, type Moves } from "./rowMenuEntries.ts";
+import { useChannelMoves } from "./useChannelMoves.ts";
 import {
   HOVER_ACTIONS,
   RowActionButton as IconButton,
@@ -666,6 +667,19 @@ export function ChannelList({
   const badges = useBadges();
   const reducedMotion = useReducedMotion();
   const touch = useMediaQuery(TOUCH_ROWS);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const order = useChannelMoves({
+    server,
+    userId: self,
+    rows,
+    measured: () =>
+      rows.flatMap((row, index) => {
+        const at = virtualizer.measurementsCache[index];
+        return at ? [{ row, start: at.start, end: at.end }] : [];
+      }),
+    scrollTo: (index) => virtualizer.scrollToIndex(index),
+  });
+  const { keptIndex } = order;
   // Not on the React Compiler; the warning is about memoising its return value.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -676,6 +690,12 @@ export function ChannelList({
     overscan: 10,
     // The first rows render before the list is measured.
     initialRect: { width: 0, height: 600 },
+    rangeExtractor: (range) => {
+      const shown = defaultRangeExtractor(range);
+      return keptIndex < 0 || shown.includes(keptIndex)
+        ? shown
+        : [...shown, keptIndex].sort((a, b) => a - b);
+    },
   });
   // Cached row positions still use the previous pitch.
   useEffect(() => virtualizer.measure(), [touch, virtualizer]);
@@ -839,6 +859,7 @@ export function ChannelList({
         ref={observe}
         className="sidebar-list-scroll"
         onScroll={(event) => measureView(event.currentTarget)}
+        {...order.list(() => rowsRef.current)}
       >
         <p id={rowHintId} className="sr-only">
           {t(
@@ -848,6 +869,7 @@ export function ChannelList({
           )}
         </p>
         <div
+          ref={rowsRef}
           role="list"
           aria-label={t("channels.label")}
           style={{ height: virtualizer.getTotalSize() }}
@@ -858,6 +880,7 @@ export function ChannelList({
             const row = rows[item.index];
             if (!row) return null;
             const hintId = row.key === hintKey ? rowHintId : undefined;
+            const moving = order.row(row);
             return (
               <div
                 key={item.key}
@@ -865,7 +888,9 @@ export function ChannelList({
                 role="listitem"
                 aria-setsize={rows.length}
                 aria-posinset={item.index + 1}
-                className="sidebar-virtual-row"
+                className={`sidebar-virtual-row${moving?.dragged ? " is-dragged" : ""}`}
+                {...moving?.drag}
+                onKeyDown={moving?.onKey}
                 onFocus={() => {
                   lastFocused.current = { key: row.key, index: item.index };
                   setFocusedKey(row.key);
@@ -972,6 +997,13 @@ export function ChannelList({
               </div>
             );
           })}
+          {order.dropTop === null ? null : (
+            <div
+              className="sidebar-drop-line"
+              style={{ top: order.dropTop }}
+              aria-hidden="true"
+            />
+          )}
         </div>
         {touch && holdHint ? (
           // Screen readers have each row's actions button instead.
@@ -984,6 +1016,10 @@ export function ChannelList({
             key={menu.kind === "channel" ? menu.channel.id : menu.category.id}
             menu={menu}
             manage={manageChannels}
+            moves={order.moves({
+              kind: menu.kind,
+              id: menu.kind === "channel" ? menu.channel.id : menu.category.id,
+            })}
             anchor={menuAnchor}
             onClose={() => setMenu(null)}
             onAdd={(category) => onCreateChannel(category.id)}
@@ -1029,6 +1065,12 @@ export function ChannelList({
       {edges.below ? (
         <EdgeBar edge="below" hint={edges.below} onClick={reveal} />
       ) : null}
+      {/* Where the row moved last went (GEL-174). */}
+      <div role="status" className="sr-only">
+        {order.placed.moves > 0 ? (
+          <span key={order.placed.moves}>{order.placed.text}</span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1068,12 +1110,14 @@ function EdgeBar({
  * A row's menu: from its "…" button, a right click, a long press or
  * Umschalt+F10. A voice channel's "Beitreten" and "Kanal öffnen" first, the
  * channel's notifications (a voice channel's are those of its chat), "Link
- * kopieren", then what managers may do; deleting comes last. The status of a
+ * kopieren", then what managers may do: editing, moving up and down
+ * (GEL-174) and last deleting. The status of a
  * voice channel's call (GEL-162) comes after opening it.
  */
 function SidebarRowMenu({
   menu,
   manage,
+  moves,
   anchor,
   onClose,
   onAdd,
@@ -1091,6 +1135,8 @@ function SidebarRowMenu({
 }: {
   menu: RowMenu;
   manage: boolean;
+  /** `null` where the server keeps no order. */
+  moves: Moves | null;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
   onAdd: (category: Category) => void;
@@ -1128,6 +1174,7 @@ function SidebarRowMenu({
             icon: "pencil",
             onSelect: () => onEditCategory(category),
           },
+          ...(moves ? moveEntries(moves) : []),
           { kind: "separator" },
           {
             kind: "item",
@@ -1176,6 +1223,7 @@ function SidebarRowMenu({
           icon: "copy",
           onSelect: () => onDuplicateChannel(channel),
         },
+        ...(moves ? moveEntries(moves) : []),
         { kind: "separator" },
         {
           kind: "item",

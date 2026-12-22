@@ -29,7 +29,7 @@ import {
   type RailRow,
 } from "../servers/railLayout.ts";
 import type { RailFolder, Server } from "../servers/types.ts";
-import type { RailMoves } from "./rowMenuEntries.ts";
+import type { Moves } from "./rowMenuEntries.ts";
 
 /** -1 for Strg/⌘+Umschalt+↑, 1 for ↓, `null` for any other key. */
 export function orderStep(
@@ -51,7 +51,7 @@ export const newFolder = (name: string | null = null): RailFolder => ({
 
 /** What makes a tile of the rail movable. */
 export type TileOrder = {
-  moves: RailMoves;
+  moves: Moves;
   /** Whether the tile is the one being dragged. */
   dragged: boolean;
   /** Whether the dragged tile would go onto this one. */
