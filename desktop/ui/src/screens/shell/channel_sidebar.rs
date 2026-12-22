@@ -16,6 +16,7 @@ use super::call_status;
 use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
+use super::new_channel;
 use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use super::state;
@@ -24,7 +25,6 @@ use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
-use crate::screens::layout;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
@@ -365,6 +365,7 @@ pub fn show(
         app.nav.navigate(&format!("/s/{server}"));
     }
 
+    show_new(ui.ctx(), app, &detail);
     // The list: rows from y 98, padding 0 8 12.
     let rows = build_rows(ui.ctx(), app, &detail, channel);
     let list = Rect::from_min_max(
@@ -1003,36 +1004,30 @@ fn reveal_id(server: Uuid) -> Id {
     Id::unique(("channel-edge-reveal", server))
 }
 
-/// Shows the new voice channel in the list (GEL-178): opens its category
-/// and a narrow window's list, scrolls to its row and focuses it, unless a
-/// dialog opened meanwhile has the focus.
-pub(super) fn show_channel(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) {
-    if super::dialog_open(ctx) || super::overlays::is_open(ctx) {
-        return;
-    }
-    let Some((account, detail)) = app
-        .client
-        .with_state(|s| Some((s.me()?.id, s.detail(server)?.clone())))
-    else {
+/// Shows the voice channel just created (GEL-178): opens its category,
+/// scrolls to its row and focuses it. Before the rows are drawn: egui takes
+/// the focus back from a widget it does not see.
+fn show_new(ctx: &egui::Context, app: &AppCtx, detail: &gelabber_client::ServerDetail) {
+    let Some(channel) = new_channel::take_new_in_list(ctx, detail) else {
         return;
     };
+    let server = detail.server.id;
     // By place, not `category_id`: see `listed`.
     let mut category = None;
-    for item in listed(&detail) {
+    for item in listed(detail) {
         match item {
             Listed::Category(c) => category = Some(c.id),
             Listed::Channel(c) if c.id == channel => break,
             _ => {}
         }
     }
+    let account = app.client.with_state(|s| s.me().map(|me| me.id));
+    let account = account.unwrap_or_default();
     if let Some(category) = category
         && collapsed::of(ctx, account, server).contains(&category)
     {
         let existing = detail.categories.iter().map(|c| c.id);
         collapsed::toggle(ctx, account, server, category, existing);
-    }
-    if layout::channels_narrow(ctx.content_rect().width()) {
-        layout::set_collapsed(ctx, false);
     }
     ctx.data_mut(|d| d.insert_temp(reveal_id(server), channel));
     ctx.memory_mut(|m| m.request_focus(row_link_id(channel)));
