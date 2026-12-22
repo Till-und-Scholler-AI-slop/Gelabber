@@ -72,8 +72,8 @@ impl JoinedVia {
 }
 
 /// Adds `user_id` to the server with how they came in, whether they are
-/// offered roles to pick (GEL-163), and the line that they joined, unless
-/// they created it. The caller holds the server's row
+/// offered roles to pick (GEL-163), whether they have rules to accept
+/// (GEL-160), and the line that they joined, unless they created it. The caller holds the server's row
 /// exclusively and wakes the delivery after the commit
 /// ([`super::publish_joined`]).
 pub async fn insert_member(
@@ -88,9 +88,12 @@ pub async fn insert_member(
     };
     sqlx::query(
         "INSERT INTO server_members \
-             (server_id, user_id, joined_via, invite_code, invited_by, role_choice) \
-         VALUES ($1, $2, $3, $4, $5, \
-                 EXISTS (SELECT 1 FROM server_roles WHERE server_id = $1 AND self_assignable))",
+             (server_id, user_id, joined_via, invite_code, invited_by, role_choice, \
+              rules_accepted_version) \
+         SELECT s.id, $2, $3, $4, $5, \
+                EXISTS (SELECT 1 FROM server_roles WHERE server_id = s.id AND self_assignable), \
+                CASE WHEN NOT s.rules_required THEN s.rules_version END \
+         FROM servers s WHERE s.id = $1",
     )
     .bind(server_id)
     .bind(user_id)

@@ -89,7 +89,8 @@ pub(super) fn router() -> Router<AppState> {
 pub enum Failure {
     /// The conversation is gone, or its author no longer sees it.
     NoAccess,
-    /// The author may not write (or send files) there, also for a timeout.
+    /// The author may not write (or send files) there, also for a timeout or
+    /// rules they have not accepted.
     NoPermission,
     /// The author blocks the other person of the direct message.
     Blocked,
@@ -122,9 +123,10 @@ fn verdict(err: &ApiError) -> Verdict {
         ApiError::RateLimited { retry_after } => return Verdict::RetryIn(*retry_after),
         ApiError::Internal(_) => return Verdict::RetryIn(RETRY_SECS),
         ApiError::NotFound => Failure::NoAccess,
-        ApiError::Forbidden(_) | ApiError::TimedOut { .. } | ApiError::WaitingPeriod { .. } => {
-            Failure::NoPermission
-        }
+        ApiError::Forbidden(_)
+        | ApiError::TimedOut { .. }
+        | ApiError::RulesNotAccepted
+        | ApiError::WaitingPeriod { .. } => Failure::NoPermission,
         ApiError::Blocked => Failure::Blocked,
         ApiError::PeerDeleted => Failure::PeerDeleted,
         ApiError::ServerBlocked => Failure::ServerBlocked,
@@ -750,6 +752,10 @@ mod tests {
             (ApiError::NotFound, Verdict::Fail(Failure::NoAccess)),
             (
                 ApiError::TimedOut { until: Utc::now() },
+                Verdict::Fail(Failure::NoPermission),
+            ),
+            (
+                ApiError::RulesNotAccepted,
                 Verdict::Fail(Failure::NoPermission),
             ),
             (

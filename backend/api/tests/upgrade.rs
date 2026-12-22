@@ -939,6 +939,17 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // Nobody chose a channel for the lines about who joined (GEL-138).
     assert_eq!(server["system_channel_id"], Value::Null, "{server}");
     assert_eq!(server["welcome"], Value::Null, "{server}");
+    // Nobody is asked to accept rules (GEL-160), nor once she requires them.
+    assert_eq!(server["rules"], Value::Null, "{server}");
+    assert_eq!(server["needs_rules"], false, "{server}");
+    sqlx::query("UPDATE servers SET rules_text = 'Seid nett.', rules_required = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for client in [&mut ada, &mut bob] {
+        let server = get(client, &format!("/api/servers/{SERVER}")).await;
+        assert_eq!(server["needs_rules"], false, "{server}");
+    }
     // The category is the role's, and new channels in it take that over.
     let category = find(&server["categories"], "id", CATEGORY);
     assert_eq!(category["limited"], true, "{category}");

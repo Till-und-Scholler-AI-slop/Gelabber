@@ -83,6 +83,7 @@ mod server_emoji;
 mod server_icons;
 mod server_nicknames;
 mod server_profiles;
+mod server_rules;
 mod server_tags;
 mod server_templates;
 mod servers;

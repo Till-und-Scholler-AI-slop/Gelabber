@@ -1207,7 +1207,7 @@ pub async fn time_out(
         .await
 }
 
-async fn lift(client: &mut Client, server_id: &str, target: &str) -> common::Response {
+pub async fn lift(client: &mut Client, server_id: &str, target: &str) -> common::Response {
     client
         .send(
             Method::DELETE,

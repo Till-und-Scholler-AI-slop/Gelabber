@@ -863,8 +863,8 @@ pub enum ServerFrame {
     #[serde(rename = "err")]
     Err {
         e: &'static str,
-        /// Why, where `e` alone does not say: `channel_full` (GEL-158) on a
-        /// refused join. `e` stays a code every client knows. On a refused
+        /// Why, where `e` alone does not say: `channel_full` (GEL-158) or
+        /// `rules_not_accepted` (GEL-160) on a refused join. `e` stays a code every client knows. On a refused
         /// `vst` it is `voice_status` (GEL-162), so that nobody takes the
         /// error for one about their seat, and on a refused change of the
         /// seat in the room view `voice_seat` (GEL-205).
@@ -925,6 +925,10 @@ pub enum ServerFrame {
     /// accepted (issue #520). Only to that account's own sockets.
     #[serde(rename = "jn")]
     Joined { s: Uuid },
+    /// The account accepted the rules of server `s` on some device
+    /// (GEL-160): it takes part there now. Only to its own sockets.
+    #[serde(rename = "ra")]
+    RulesAccepted { s: Uuid },
     /// Server `s` has `n` pending requests to join now (issue #520). Only to
     /// the accounts that answer them, on every change and, since v0.30, for
     /// each of their servers when a socket opens (0 included). With `w` new
@@ -1263,13 +1267,13 @@ impl ServerFrame {
         }
     }
 
-    /// The channel's user limit refused a join (GEL-158). `forbidden` with
-    /// the reason beside it: a client waits forever on a code it does not
-    /// know.
-    pub fn channel_full(server_id: Uuid, channel_id: Uuid) -> Self {
+    /// A refused join that clients explain: the channel's user limit
+    /// (GEL-158) or rules to accept (GEL-160). `forbidden` with the `reason`
+    /// beside it: a client waits forever on a code it does not know.
+    pub fn join_refused(reason: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
         Self::Err {
             e: "forbidden",
-            r: Some(crate::error::CHANNEL_FULL),
+            r: Some(reason),
             s: Some(server_id),
             c: Some(channel_id),
         }
@@ -1729,6 +1733,8 @@ pub enum UserFrame {
     },
     #[serde(rename = "jn")]
     Joined { s: Uuid },
+    #[serde(rename = "ra")]
+    RulesAccepted { s: Uuid },
     #[serde(rename = "jq")]
     JoinRequests {
         s: Uuid,
@@ -1833,6 +1839,7 @@ impl UserFrame {
             UserFrame::Locale { l } => ServerFrame::Locale { l },
             UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
             UserFrame::Joined { s } => ServerFrame::Joined { s },
+            UserFrame::RulesAccepted { s } => ServerFrame::RulesAccepted { s },
             UserFrame::JoinRequests { s, n, w } => ServerFrame::JoinRequests { s, n, w },
             UserFrame::JoinDeclined(notice) => ServerFrame::JoinDeclined(notice),
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
@@ -2625,6 +2632,10 @@ mod tests {
             (
                 super::UserFrame::Joined { s },
                 r#"{"op":"jn","s":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                super::UserFrame::RulesAccepted { s },
+                r#"{"op":"ra","s":"00000000-0000-0000-0000-000000000001"}"#,
             ),
             (
                 super::UserFrame::JoinDeclined(super::JoinDecline {

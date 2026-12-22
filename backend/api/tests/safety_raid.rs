@@ -13,13 +13,13 @@ use common::Client;
 const PASSWORD: &str = "test-pass-123";
 
 /// With the directory on, for the joins through it.
-fn state(pool: PgPool) -> AppState {
+pub(crate) fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
 }
 
-async fn user(state: &AppState, email: &str, name: &str) -> Client {
+pub(crate) async fn user(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
     let res = client.register(email, PASSWORD, name).await;
@@ -28,7 +28,7 @@ async fn user(state: &AppState, email: &str, name: &str) -> Client {
 }
 
 /// A new server's detail.
-async fn create_server(owner: &mut Client, name: &str) -> Value {
+pub(crate) async fn create_server(owner: &mut Client, name: &str) -> Value {
     let res = owner
         .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
         .await;
@@ -36,11 +36,11 @@ async fn create_server(owner: &mut Client, name: &str) -> Value {
     res.body
 }
 
-fn id(server: &Value) -> String {
+pub(crate) fn id(server: &Value) -> String {
     server["id"].as_str().unwrap().to_owned()
 }
 
-fn channel(server: &Value, kind: &str) -> String {
+pub(crate) fn channel(server: &Value, kind: &str) -> String {
     server["channels"]
         .as_array()
         .unwrap()
@@ -52,7 +52,7 @@ fn channel(server: &Value, kind: &str) -> String {
         .to_owned()
 }
 
-async fn invite(owner: &mut Client, server_id: &str) -> String {
+pub(crate) async fn invite(owner: &mut Client, server_id: &str) -> String {
     let res = owner
         .send(
             Method::POST,
@@ -64,25 +64,29 @@ async fn invite(owner: &mut Client, server_id: &str) -> String {
     res.body["code"].as_str().unwrap().to_owned()
 }
 
-async fn join(client: &mut Client, code: &str) -> common::Response {
+pub(crate) async fn join(client: &mut Client, code: &str) -> common::Response {
     client
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)
         .await
 }
 
-async fn preview(client: &mut Client, code: &str) -> common::Response {
+pub(crate) async fn preview(client: &mut Client, code: &str) -> common::Response {
     client
         .send(Method::GET, &format!("/api/invites/{code}"), None)
         .await
 }
 
-async fn member_of(owner: &mut Client, client: &mut Client, server_id: &str) {
+pub(crate) async fn member_of(owner: &mut Client, client: &mut Client, server_id: &str) {
     let code = invite(owner, server_id).await;
     let res = join(client, &code).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-async fn put_safety(client: &mut Client, server_id: &str, body: Value) -> common::Response {
+pub(crate) async fn put_safety(
+    client: &mut Client,
+    server_id: &str,
+    body: Value,
+) -> common::Response {
     client
         .send(
             Method::PUT,
@@ -112,7 +116,7 @@ async fn resume(client: &mut Client, server_id: &str) -> common::Response {
         .await
 }
 
-async fn view(client: &mut Client, server_id: &str) -> Value {
+pub(crate) async fn view(client: &mut Client, server_id: &str) -> Value {
     let res = client
         .send(Method::GET, &format!("/api/servers/{server_id}"), None)
         .await;
@@ -120,7 +124,7 @@ async fn view(client: &mut Client, server_id: &str) -> Value {
     res.body
 }
 
-async fn post(client: &mut Client, channel_id: &str, content: &str) -> common::Response {
+pub(crate) async fn post(client: &mut Client, channel_id: &str, content: &str) -> common::Response {
     client
         .send(
             Method::POST,
@@ -130,7 +134,7 @@ async fn post(client: &mut Client, channel_id: &str, content: &str) -> common::R
         .await
 }
 
-async fn react(client: &mut Client, message_id: &str) -> common::Response {
+pub(crate) async fn react(client: &mut Client, message_id: &str) -> common::Response {
     client
         .send(
             Method::PUT,
@@ -140,7 +144,7 @@ async fn react(client: &mut Client, message_id: &str) -> common::Response {
         .await
 }
 
-async fn media_ticket(client: &mut Client, channel_id: &str) -> common::Response {
+pub(crate) async fn media_ticket(client: &mut Client, channel_id: &str) -> common::Response {
     client
         .send(
             Method::POST,
@@ -152,7 +156,12 @@ async fn media_ticket(client: &mut Client, channel_id: &str) -> common::Response
 
 /// Gives the member one custom role with `permissions` (names), or takes
 /// every role away with `None`.
-async fn set_role(owner: &mut Client, server_id: &str, user_id: &str, permissions: Option<Value>) {
+pub(crate) async fn set_role(
+    owner: &mut Client,
+    server_id: &str,
+    user_id: &str,
+    permissions: Option<Value>,
+) {
     let role_ids = match permissions {
         Some(permissions) => {
             let res = owner
@@ -193,7 +202,7 @@ async fn joined_ago(pool: &PgPool, server_id: &str, user_id: &str, minutes: i32)
     .unwrap();
 }
 
-fn assert_refused(res: &common::Response, code: &str, what: &str) {
+pub(crate) fn assert_refused(res: &common::Response, code: &str, what: &str) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{what}: {}", res.body);
     assert_eq!(res.body["error"], code, "{what}: {}", res.body);
 }

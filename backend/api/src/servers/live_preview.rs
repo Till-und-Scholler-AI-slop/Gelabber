@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::channel::{self, ChannelKind};
 use super::membership::Membership;
 use super::permissions::Permission;
+use super::rules;
 use crate::auth::session::CurrentUser;
 use crate::avatars;
 use crate::error::ApiError;
@@ -40,13 +41,14 @@ pub fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_BYTES))
 }
 
-/// The membership of someone who sees the voice channel.
+/// The membership of someone who sees the voice channel, as their call there
+/// reads it.
 async fn in_room(state: &AppState, channel: Uuid, user: Uuid) -> Result<Membership, ApiError> {
     let (member, channel) = channel::channel_for(&state.db, channel, user).await?;
     if channel.kind != ChannelKind::Voice {
         return Err(ApiError::NotFound);
     }
-    Ok(member)
+    rules::in_call(state, member, channel.id).await
 }
 
 /// `PUT`: the newest picture of the caller's own Live, `204`.

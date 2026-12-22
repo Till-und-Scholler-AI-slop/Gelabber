@@ -979,6 +979,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
                 "system_channel_id": starter,
                 "description": "Unser Team",
                 "welcome_text": "**Hallo**",
+                "rules_text": "Seid nett.",
             })),
         )
         .await;
@@ -1111,6 +1112,10 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert_eq!(server["settings"]["system_channel_id"], json!(starter));
     assert_eq!(server["settings"]["welcome"]["text"], "**Hallo**");
     assert_eq!(server["settings"]["join_approval"], false);
+    assert_eq!(
+        server["settings"]["rules"],
+        json!({ "text": "Seid nett.", "required": true, "version": 0 })
+    );
     assert_eq!(server["settings"]["mention_limit"], 10);
     assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
     assert!(
@@ -1161,6 +1166,27 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     for private in ["bob@example.com", "Bobby", bob.user_id()] {
         assert!(!text.contains(private), "{private}");
     }
+
+    // Which rules Bob accepted, and when, is in his own export (GEL-160).
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/rules/accept"),
+            Some(json!({ "version": 0 })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    request_parts(&mut bob, json!({})).await;
+    assert_eq!(built(&state, uuid(bob.user_id())).await, "ready");
+    let account = json_entry(&download(&mut bob).await, "account.json");
+    let joined = |id: &str| {
+        let servers = account["servers"].as_array().unwrap();
+        servers.iter().find(|server| server["id"] == id).unwrap()
+    };
+    assert_eq!(joined(&server_id)["rules_accepted_version"], 0);
+    assert!(joined(&server_id)["rules_accepted_at"].is_string());
+    let own = joined(&foreign);
+    assert!(own["rules_accepted_version"].is_null(), "{own}");
 }
 
 /// The archive file itself refuses to grow past the limit, for messages

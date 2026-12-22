@@ -27,6 +27,7 @@ pub mod moderation;
 pub mod permissions;
 pub mod ring;
 pub mod roles;
+pub mod rules;
 pub mod safety;
 pub mod template;
 pub mod validate;
@@ -51,7 +52,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
-use crate::messages;
+use crate::messages::{self, validate::CONTENT_MAX};
 use crate::notifications;
 use crate::operator::measure::Measure;
 use crate::path::Id;
@@ -63,6 +64,7 @@ use self::image::ServerImage;
 use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{Permission, Permissions};
+use self::rules::Rules;
 use self::welcome::Welcome;
 
 pub fn router() -> Router<AppState> {
@@ -86,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .merge(moderation::router())
         .merge(ring::router())
         .merge(roles::router())
+        .merge(rules::router())
         .merge(safety::router())
         .merge(template::router())
         .merge(voice_moderation::router())
@@ -194,6 +197,9 @@ pub struct ServerView {
     /// The caller joined while the server had roles to pick and has not
     /// closed the step that offers them (GEL-163, [`roles`]).
     pub role_choice: bool,
+    /// The caller has to accept the server's rules before they write, react
+    /// or join voice (GEL-160, [`rules`]).
+    pub needs_rules: bool,
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
@@ -228,6 +234,7 @@ impl From<Membership> for ServerView {
             block: None,
             waiting_until: m.waiting_until,
             role_choice: m.role_choice,
+            needs_rules: m.needs_rules,
             joins_pause,
         }
     }
@@ -282,6 +289,8 @@ pub struct ServerDetail {
     /// that they can (GEL-168); `None` while the directory does not show the
     /// server.
     pub directory_join_mode: Option<directory::validate::JoinMode>,
+    /// The server's rules (GEL-160).
+    pub rules: Option<Rules>,
 }
 
 /// What `PATCH /api/servers/{id}` answers: the server with the settings that
@@ -291,6 +300,7 @@ struct UpdatedServer {
     #[serde(flatten)]
     server: ServerView,
     welcome: Option<Welcome>,
+    rules: Option<Rules>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -329,6 +339,11 @@ pub struct UpdateServerBody {
     /// Empty for none.
     pub join_request_prompt: Option<String>,
     pub join_message_required: Option<bool>,
+    /// The server's rules (GEL-160), or empty for none.
+    pub rules_text: Option<String>,
+    /// Whether members must accept the rules. Omitted, new rules are to be
+    /// accepted.
+    pub rules_required: Option<bool>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -440,7 +455,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji, welcome, directory_join_mode) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji, welcome, directory_join_mode, rules) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(state, server_id, member.user_id),
@@ -448,6 +463,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         emoji::list(db, server_id),
         welcome::load(db, server_id),
         directory::shown_join_mode(state, server_id),
+        rules::load(db, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
@@ -485,6 +501,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         emoji,
         welcome,
         directory_join_mode,
+        rules,
     })
 }
 
@@ -717,10 +734,17 @@ async fn update_server(
     }
     let welcome_text = body
         .welcome_text
-        .and_then(|raw| messages::validate::text("welcome_text", &raw, &mut errors));
+        .and_then(|raw| messages::validate::text("welcome_text", &raw, CONTENT_MAX, &mut errors));
     let join_prompt = body.join_request_prompt.as_deref().and_then(|raw| {
         directory::validate::request_prompt("join_request_prompt", raw, &mut errors)
     });
+    let rules_text = body
+        .rules_text
+        .and_then(|raw| messages::validate::text("rules_text", &raw, rules::TEXT_MAX, &mut errors));
+    let rules_before = rules::load(&mut *tx, server_id).await?;
+    if body.rules_required == Some(true) && rules_text.is_none() && rules_before.is_none() {
+        errors.insert("rules_required", "invalid");
+    }
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
@@ -737,10 +761,13 @@ async fn update_server(
         && body.join_approval.is_none()
         && join_prompt.is_none()
         && body.join_message_required.is_none()
+        && rules_text.is_none()
+        && body.rules_required.is_none()
     {
         return Ok(Json(UpdatedServer {
             server: member.into(),
             welcome: welcome::load(&mut *tx, server_id).await?,
+            rules: rules_before,
         }));
     }
 
@@ -801,6 +828,8 @@ async fn update_server(
         Some(text) => welcome::store(&mut tx, server_id, text).await?,
         None => false,
     };
+    let (text, required) = rules::edited(rules_before.as_ref(), rules_text, body.rules_required);
+    rules::store(&mut tx, server_id, text.as_deref(), required).await?;
     let changes = Changes::default()
         .field("name", &member.server.name, &server.name)
         .field(
@@ -848,7 +877,16 @@ async fn update_server(
             member.server.join_message_required,
             server.join_message_required,
         )
-        .unnamed("welcome_text", welcome_changed);
+        .unnamed("welcome_text", welcome_changed)
+        .unnamed(
+            "rules_text",
+            text != rules_before.as_ref().map(|rules| rules.text.clone()),
+        )
+        .field(
+            "rules_required",
+            rules_before.is_some_and(|rules| rules.required),
+            required,
+        );
     audit::record(
         &mut tx,
         server_id,
@@ -857,6 +895,8 @@ async fn update_server(
     )
     .await?;
     let welcome = welcome::load(&mut *tx, server_id).await?;
+    let rules = rules::load(&mut *tx, server_id).await?;
+    let updated = membership::load(&mut *tx, server_id, user.id).await?;
     tx.commit().await?;
     if before.is_some() || afk_moved {
         access::announce(&state, server_id).await;
@@ -867,8 +907,9 @@ async fn update_server(
         notifications::settings::announce_server_default(&state, server_id);
     }
     Ok(Json(UpdatedServer {
-        server: Membership { server, ..member }.into(),
+        server: updated.into(),
         welcome,
+        rules,
     }))
 }
 
@@ -1089,6 +1130,17 @@ pub(crate) async fn hand_over(
         .bind(target_id)
         .execute(&mut *tx)
         .await?;
+    // The rules were the former owner's: they are not asked to accept them.
+    sqlx::query(
+        "UPDATE server_members m \
+         SET rules_accepted_version = s.rules_version, rules_accepted_at = NULL \
+         FROM servers s \
+         WHERE s.id = $1 AND m.server_id = s.id AND m.user_id = s.owner_id \
+           AND m.rules_accepted_version IS DISTINCT FROM s.rules_version",
+    )
+    .bind(server_id)
+    .execute(&mut *tx)
+    .await?;
     Ok(Some(
         sqlx::query_as::<_, ServerRow>(concat!(
             "UPDATE servers AS s SET owner_id = $2, updated_at = now() WHERE s.id = $1 \

@@ -238,6 +238,9 @@ pub enum ApiError {
     /// 403: the caller is a new member who waits before writing, reacting
     /// and voice (GEL-157); the body carries `until`.
     WaitingPeriod { until: DateTime<Utc> },
+    /// 403: the caller has to accept the server's rules before they write,
+    /// react or join voice (GEL-160).
+    RulesNotAccepted,
     /// 403 `forbidden` with `reason: "channel_full"`: as many people are in
     /// the voice channel as its user limit allows (GEL-158). Clients
     /// know it by the reason and retry on a code they do not know.
@@ -252,6 +255,10 @@ pub enum ApiError {
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158), in the
 /// body of an answer (`reason`) and the gateway's `err` frame (`r`).
 pub const CHANNEL_FULL: &str = "channel_full";
+
+/// [`ApiError::RulesNotAccepted`] as an answer names it (`error`), and the
+/// gateway's `err` frame beside `forbidden` (`r`).
+pub const RULES_NOT_ACCEPTED: &str = "rules_not_accepted";
 
 /// A server that keeps an account from being deleted (`owns_servers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -373,6 +380,7 @@ impl ApiError {
             Self::NameBlocked => "name_blocked",
             Self::TimedOut { .. } => "timed_out",
             Self::WaitingPeriod { .. } => "waiting_period",
+            Self::RulesNotAccepted => RULES_NOT_ACCEPTED,
             Self::JoinsPaused => "joins_paused",
             Self::DmsPaused => "dms_paused",
         }
@@ -445,6 +453,7 @@ impl ApiError {
             Self::NameBlocked
             | Self::TimedOut { .. }
             | Self::WaitingPeriod { .. }
+            | Self::RulesNotAccepted
             | Self::ChannelFull
             | Self::JoinsPaused
             | Self::DmsPaused => StatusCode::FORBIDDEN,
@@ -570,6 +579,7 @@ impl ApiError {
             Self::NameBlocked => "Your name is not allowed on this server.",
             Self::TimedOut { .. } => "You have a timeout in this server.",
             Self::WaitingPeriod { .. } => "You can write in this server soon.",
+            Self::RulesNotAccepted => "Accept the rules of this server to take part.",
             Self::ChannelFull => "This channel is full.",
             Self::JoinsPaused => "This server is not accepting new members right now.",
             Self::DmsPaused => "New direct messages are paused right now.",
