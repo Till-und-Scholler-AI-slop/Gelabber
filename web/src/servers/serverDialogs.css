@@ -1,0 +1,31 @@
+/* Deleting a server and handing it on (GEL-134). */
+
+/* A name with several spaces in a row shows them all: it is typed as shown. */
+.server-name-field .ui-hint {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The new owner, once chosen. */
+.transfer-recipient {
+  display: flex;
+  align-items: center;
+  gap: var(--lr-space-3);
+  min-height: 56px;
+  padding: var(--lr-space-2) var(--lr-space-3);
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-md);
+}
+.transfer-recipient__name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--lr-type-ui);
+  font-weight: 600;
+}
+.transfer-recipient__name small {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}

@@ -4,6 +4,7 @@
 // the confirmations of the server settings.
 
 import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { useSession } from "../auth/session.ts";
 import { confirmAction } from "../components/confirm.ts";
@@ -12,6 +13,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { DeleteServerDialog } from "./DeleteServerDialog.tsx";
 import { useLastChannel } from "./lastChannel.ts";
 import { useDeleteServer, useLeaveServer } from "./queries.ts";
 import type { Server } from "./types.ts";
@@ -36,32 +38,24 @@ export function BlockedServerNotice({
   const leave = useLeaveServer();
   const owner = server?.role === "owner";
 
-  const act = async () => {
-    if (!server || !user) return;
-    const name = server.name;
-    if (owner) {
-      if (
-        !(await confirmAction({
-          title: t("danger.deleteTitle", { name }),
-          message: t("danger.deleteMessage"),
-          confirmLabel: t("danger.delete"),
-        }))
-      )
-        return;
-      remove.mutate(serverId);
-    } else {
-      if (
-        !(await confirmAction({
-          title: t("danger.leaveTitle", { name }),
-          confirmLabel: t("danger.leaveConfirm"),
-        }))
-      )
-        return;
-      leave.mutate(serverId);
-    }
-    // Optimistic, as in the settings: the server is already off the rail.
-    forget(user.id, serverId);
+  const [deleting, setDeleting] = useState(false);
+
+  // Optimistic, as in the settings: the server is already off the rail.
+  const go = () => {
+    if (user) forget(user.id, serverId);
     void navigate({ to: "/", replace: true });
+  };
+
+  const onLeave = async (name: string) => {
+    if (
+      !(await confirmAction({
+        title: t("danger.leaveTitle", { name }),
+        confirmLabel: t("danger.leaveConfirm"),
+      }))
+    )
+      return;
+    leave.mutate(serverId);
+    go();
   };
 
   return (
@@ -79,9 +73,25 @@ export function BlockedServerNotice({
       )}
       {server && user ? (
         <div className="auth-actions">
-          <Button variant="danger-outline" onClick={() => void act()}>
+          <Button
+            variant="danger-outline"
+            onClick={() =>
+              owner ? setDeleting(true) : void onLeave(server.name)
+            }
+          >
             {owner ? t("danger.delete") : t("danger.leave")}
           </Button>
+          {owner ? (
+            <DeleteServerDialog
+              name={server.name}
+              open={deleting}
+              onClose={() => setDeleting(false)}
+              onDelete={() => {
+                remove.mutate(serverId);
+                go();
+              }}
+            />
+          ) : null}
         </div>
       ) : null}
     </section>

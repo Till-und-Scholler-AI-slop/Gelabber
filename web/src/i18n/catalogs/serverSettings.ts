@@ -26,6 +26,7 @@ export const serverSettings = defineCatalog(
     "general.nameLabel": "Servername",
     "general.saving": "Speichert…",
     "general.unchanged": "Keine Änderungen.",
+    "general.reset": "Zurücksetzen",
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
@@ -497,6 +498,8 @@ export const serverSettings = defineCatalog(
     "danger.deleteMessage":
       "Kanäle, Nachrichten, Einladungen und Mitgliedschaften werden gelöscht.",
     "danger.delete": "Server löschen",
+    "confirmName.label": "Name des Servers zur Bestätigung",
+    "confirmName.hint": "Gib „{name}“ ein, um zu bestätigen.",
     "danger.leaveTitle": "Server „{name}“ verlassen?",
     "danger.leaveConfirm": "Verlassen",
     "danger.leave": "Server verlassen",
@@ -537,8 +540,6 @@ export const serverSettings = defineCatalog(
     "directory.tagInvalid":
       "Bitte 2 bis 4 Buchstaben oder Ziffern verwenden, ohne Leerzeichen und Sonderzeichen.",
     "directory.preview": "Vorschau",
-    "directory.saving": "Speichert…",
-    "directory.unchanged": "Keine Änderungen.",
     "joinRequests.title": "Beitrittsanfragen",
     "joinRequests.loading": "Lade Anfragen…",
     "joinRequests.loadFailed": "Die Anfragen konnten nicht geladen werden.",
@@ -559,8 +560,10 @@ export const serverSettings = defineCatalog(
     "transfer.member": "Neuer Inhaber",
     "transfer.submit": "Übergeben",
     "transfer.pending": "Wird übergeben…",
-    "transfer.confirmTitle": "„{server}“ an {name} übergeben?",
-    "transfer.confirmMessage": "Du kannst das nicht selbst rückgängig machen.",
+    "transfer.message":
+      "Du bleibst Mitglied und behältst deine Rollen. Löschen und übergeben kann den Server dann nur noch der neue Inhaber. Du kannst das nicht selbst rückgängig machen.",
+    "transfer.search": "Neuen Inhaber suchen",
+    "transfer.change": "Ändern",
 
     "prune.open": "Inaktive Mitglieder entfernen…",
     "prune.title": "Inaktive Mitglieder entfernen",
@@ -604,6 +607,7 @@ export const serverSettings = defineCatalog(
     "general.nameLabel": "Server name",
     "general.saving": "Saving…",
     "general.unchanged": "No changes.",
+    "general.reset": "Reset",
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
@@ -1040,6 +1044,8 @@ export const serverSettings = defineCatalog(
     "danger.deleteMessage":
       "Channels, messages, invites and memberships will be deleted.",
     "danger.delete": "Delete server",
+    "confirmName.label": "Server name to confirm",
+    "confirmName.hint": "Type “{name}” to confirm.",
     "danger.leaveTitle": "Leave server “{name}”?",
     "danger.leaveConfirm": "Leave",
     "danger.leave": "Leave server",
@@ -1078,8 +1084,6 @@ export const serverSettings = defineCatalog(
     "directory.tagInvalid":
       "Please use 2 to 4 letters or digits, without spaces or special characters.",
     "directory.preview": "Preview",
-    "directory.saving": "Saving…",
-    "directory.unchanged": "No changes.",
     "joinRequests.title": "Join requests",
     "joinRequests.loading": "Loading requests…",
     "joinRequests.loadFailed": "The requests couldn’t be loaded.",
@@ -1099,8 +1103,10 @@ export const serverSettings = defineCatalog(
     "transfer.member": "New owner",
     "transfer.submit": "Transfer",
     "transfer.pending": "Transferring…",
-    "transfer.confirmTitle": "Transfer “{server}” to {name}?",
-    "transfer.confirmMessage": "You can’t undo this yourself.",
+    "transfer.message":
+      "You stay a member and keep your roles. Only the new owner can then delete the server or transfer it. You can’t undo this yourself.",
+    "transfer.search": "Search for the new owner",
+    "transfer.change": "Change",
 
     "prune.open": "Remove inactive members…",
     "prune.title": "Remove inactive members",

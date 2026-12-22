@@ -111,9 +111,6 @@ export const account = defineCatalog(
       one: "{count} Mitglied",
       other: "{count} Mitglieder",
     },
-    "delete.owned.typeName": "Name des Servers zur Bestätigung",
-    "delete.owned.nameWrong":
-      "Der Name stimmt nicht mit dem des Servers überein.",
     "delete.confirm.title": "Konto endgültig löschen?",
     "delete.confirm.lead":
       "Wenn dein Konto gelöscht ist, verlässt du alle Server, und deine Freundschaften, Dateien und Reaktionen werden entfernt. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, je nachdem, was du unten wählst. Wer mit dir Direktnachrichten geschrieben hat, behält seine eigenen Nachrichten.",
@@ -240,8 +237,6 @@ export const account = defineCatalog(
       one: "{count} member",
       other: "{count} members",
     },
-    "delete.owned.typeName": "Server name to confirm",
-    "delete.owned.nameWrong": "That is not the server’s name.",
     "delete.confirm.title": "Delete your account for good?",
     "delete.confirm.lead":
       "Once your account is deleted, you leave every server, and your friends, files and reactions are removed. Your messages stay without your name or are deleted, as you choose below. People you wrote direct messages with keep their own messages.",

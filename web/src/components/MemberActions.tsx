@@ -5,7 +5,8 @@
 // keeps (GEL-140). A ban can also delete the member's recent messages in
 // the server (GEL-118). Lifting a running timeout (GEL-113) and resetting
 // the member's nickname in the server (GEL-91) take nobody's rights away,
-// so they do not ask. The same ban question bans several members at once,
+// so they do not ask. The owner can also hand the server to the member
+// (GEL-134). The same ban question bans several members at once,
 // or an account that is no member (GEL-121).
 
 import {
@@ -40,7 +41,9 @@ import {
 import { mayModerate } from "../servers/roles.ts";
 import { REASON_MAX, validateReason } from "../servers/rules.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
+import { TransferDialog } from "../servers/TransferDialog.tsx";
 import type { Member, ServerDetail } from "../servers/types.ts";
+import { canReceive } from "../pages/serverSettingsSections.ts";
 import {
   closeModeration,
   useModerationRequest,
@@ -61,14 +64,14 @@ import "./memberActions.css";
 type ModerationProps = {
   server: Pick<
     ServerDetail,
-    "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+    "id" | "name" | "role" | "permissions" | "owner_id" | "members" | "roles"
   >;
   member: Member;
 };
 
 export type Removal = "kick" | "ban";
 
-type Asking = Removal | "timeout" | null;
+type Asking = Removal | "timeout" | "transfer" | null;
 
 function useModeration(
   { server, member }: ModerationProps,
@@ -87,6 +90,10 @@ function useModeration(
   const timedOut = useActiveTimeout(member.timeout_until) !== null;
   const allowed = mayModerate(server, me, member);
   const memberId = member.user_id;
+  const removal = asking === "kick" || asking === "ban" ? asking : null;
+  const transferable = server.role === "owner" && canReceive(server, member);
+  // Handed over, or the account was deactivated: the question is settled.
+  if (asking === "transfer" && !transferable) setAsking(null);
   const remove = ({ reason, deleteMessagesSeconds }: Answer) => {
     if (asking === "kick") kickMember.mutate({ memberId, reason });
     else if (asking === "ban")
@@ -110,14 +117,13 @@ function useModeration(
     resetNickname: member.nickname
       ? () => resetNickname.mutate(memberId)
       : null,
+    transfer: transferable ? () => setAsking("transfer") : null,
     dialog: (
       <>
         <RemovalDialog
-          removal={asking === "timeout" ? null : asking}
+          removal={removal}
           title={
-            asking && asking !== "timeout"
-              ? t(REMOVAL_TEXT[asking].title, { name: member.name })
-              : ""
+            removal ? t(REMOVAL_TEXT[removal].title, { name: member.name }) : ""
           }
           onClose={() => setAsking(null)}
           onConfirm={remove}
@@ -131,6 +137,14 @@ function useModeration(
             setAsking(null);
           }}
         />
+        {transferable ? (
+          <TransferDialog
+            server={server}
+            to={memberId}
+            open={asking === "transfer"}
+            onClose={() => setAsking(null)}
+          />
+        ) : null}
       </>
     ),
   };
@@ -446,8 +460,17 @@ function ReasonForm({
 /** In a member's profile: a collapsed "Moderation" section below a divider. */
 export function MemberActions(props: ModerationProps) {
   const t = useT(members);
-  const { allowed, busy, kick, ban, timeout, lift, resetNickname, dialog } =
-    useModeration(props);
+  const {
+    allowed,
+    busy,
+    kick,
+    ban,
+    timeout,
+    lift,
+    resetNickname,
+    transfer,
+    dialog,
+  } = useModeration(props);
   if (!allowed) return null;
   return (
     <>
@@ -465,6 +488,11 @@ export function MemberActions(props: ModerationProps) {
           {resetNickname ? (
             <Button size="sm" onClick={resetNickname} disabled={busy}>
               {t("moderation.nicknameReset")}
+            </Button>
+          ) : null}
+          {transfer ? (
+            <Button size="sm" onClick={transfer} disabled={busy}>
+              {t("moderation.transfer")}
             </Button>
           ) : null}
           <Button
@@ -505,8 +533,17 @@ export function MemberActionsMenu({
   fallback?: ReactNode;
 }) {
   const t = useT(members);
-  const { allowed, busy, kick, ban, timeout, lift, resetNickname, dialog } =
-    useModeration({ server, member });
+  const {
+    allowed,
+    busy,
+    kick,
+    ban,
+    timeout,
+    lift,
+    resetNickname,
+    transfer,
+    dialog,
+  } = useModeration({ server, member });
   const showMessages = useMemberMessages(server);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -563,6 +600,15 @@ export function MemberActionsMenu({
                   onClick={choose(resetNickname)}
                 >
                   {t("moderation.nicknameReset")}
+                </button>
+              ) : null}
+              {transfer ? (
+                <button
+                  type="button"
+                  className="member-menu__item"
+                  onClick={choose(transfer)}
+                >
+                  {t("moderation.transfer")}
                 </button>
               ) : null}
               <button

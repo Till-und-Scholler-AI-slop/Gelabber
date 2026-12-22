@@ -127,3 +127,17 @@ it("hides the tag on a v0.28 server, which has none", async () => {
   await expect.element(listed()).toBeVisible();
   await expect.element(tag()).not.toBeInTheDocument();
 });
+
+it("resets the listing to what is saved, without a question (GEL-134)", async () => {
+  await show();
+  const about = page.getByRole("textbox", { name: "Beschreibung" });
+  const reset = page.getByRole("button", { name: "Zurücksetzen" });
+  await expect.element(about).toHaveValue("Jeden Freitag ein Film.");
+  await expect.element(reset).not.toBeInTheDocument();
+  await userEvent.fill(about, "Jeden Samstag ein Film.");
+  await userEvent.click(reset);
+  await expect.element(about).toHaveValue("Jeden Freitag ein Film.");
+  await expect.element(reset).not.toBeInTheDocument();
+  await expect.element(save()).toBeDisabled();
+  expect(sent()).toEqual([]);
+});

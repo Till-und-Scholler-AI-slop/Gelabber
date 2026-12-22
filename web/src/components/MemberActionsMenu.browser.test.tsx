@@ -51,6 +51,7 @@ const menu = (permissions: Permission[], channels: Channel[]) => {
   const server: Parameters<typeof MemberActionsMenu>[0]["server"] &
     Pick<ServerDetail, "id"> = {
     id: "s1",
+    name: "Wohnzimmer",
     role: "member",
     permissions,
     owner_id: "lena",

@@ -4,7 +4,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/session.ts";
-import type { Member, ServerDetail } from "../servers/types.ts";
+import type { Member, Server, ServerDetail } from "../servers/types.ts";
 import { MemberActions } from "./MemberActions.tsx";
 
 const member = (user_id: string, name: string): Member => ({
@@ -19,9 +19,10 @@ const member = (user_id: string, name: string): Member => ({
 });
 const SERVER: Pick<
   ServerDetail,
-  "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+  "id" | "name" | "role" | "permissions" | "owner_id" | "members" | "roles"
 > = {
   id: "s1",
+  name: "Wohnzimmer",
   role: "owner",
   permissions: [],
   owner_id: "lena",
@@ -29,15 +30,36 @@ const SERVER: Pick<
   members: [member("lena", "Lena"), member("jonas", "Jonas")],
 };
 
+/** The server as Lena sees it once it is Jonas's (GEL-134). */
+const HANDED_OVER: Server = {
+  id: "s1",
+  name: "Wohnzimmer",
+  owner_id: "jonas",
+  created_at: "2026-01-01T00:00:00Z",
+  role: "member",
+  permissions: [],
+  member_permissions: [],
+  default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
+  blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
+};
+
 /** The JSON body of each kick or ban the page sent. */
 let removals: { path: string; body: unknown }[] = [];
 /** Each timeout given or lifted (GEL-113), and each nickname reset
  * (GEL-91). */
 let timeouts: { method: string; path: string; body?: unknown }[] = [];
+/** Whom the server was handed to (GEL-134). */
+let transfers: unknown[] = [];
 
 beforeEach(() => {
   removals = [];
   timeouts = [];
+  transfers = [];
   useSession.setState({
     status: "authenticated",
     user: { id: "lena", name: "Lena", email: "lena@example.test" } as never,
@@ -48,6 +70,14 @@ beforeEach(() => {
       if (/\/(kick|ban)$/.test(url)) {
         removals.push({ path: url, body: JSON.parse(String(init?.body)) });
         return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.endsWith("/transfer")) {
+        transfers.push(JSON.parse(String(init?.body)));
+        return Promise.resolve(
+          new Response(JSON.stringify(HANDED_OVER), {
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
       }
       if (url.endsWith("/nickname")) {
         timeouts.push({ method: init?.method ?? "GET", path: url });
@@ -85,7 +115,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(action: "Vom Server entfernen" | "Sperren" | "Auszeit …") {
+async function open(
+  action:
+    "Vom Server entfernen" | "Sperren" | "Auszeit …" | "Besitz übertragen",
+) {
   await render(
     <QueryClientProvider client={new QueryClient()}>
       <MemberActions server={SERVER} member={SERVER.members[1]!} />
@@ -270,4 +303,23 @@ it("resets the member's nickname in the server at once (GEL-91)", async () => {
     .toEqual([
       { method: "DELETE", path: "/api/servers/s1/members/jonas/nickname" },
     ]);
+});
+
+it("transfers the ownership to the member once the server's name is typed (GEL-134)", async () => {
+  await open("Besitz übertragen");
+  const dialog = page.getByRole("dialog", { name: "Server übergeben" });
+  // Whom it goes to is said, and is not up for choice.
+  await expect.element(dialog.getByText("Jonas")).toBeVisible();
+  await expect.element(dialog.getByText("@jonas")).toBeVisible();
+  await expect.element(dialog.getByRole("combobox")).not.toBeInTheDocument();
+  const submit = dialog.getByRole("button", { name: "Übergeben" });
+  await expect.element(submit).toBeDisabled();
+
+  await dialog
+    .getByRole("textbox", { name: "Name des Servers zur Bestätigung" })
+    .fill("Wohnzimmer");
+  await submit.click();
+
+  await expect.poll(() => transfers).toEqual([{ user_id: "jonas" }]);
+  await expect.element(dialog).not.toBeInTheDocument();
 });

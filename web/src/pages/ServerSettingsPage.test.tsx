@@ -59,6 +59,7 @@ vi.mock("../servers/preview.ts", async (importOriginal) => ({
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
+  useBlocker: () => {},
   useNavigate: () => vi.fn(),
   useParams: () => ({ serverId: "s1" }),
   useRouterState: () => undefined,
@@ -1573,18 +1574,20 @@ describe("Gefahrenzone: Server übergeben", () => {
     expect(transferButton(html)![1]).toContain('disabled=""');
   });
 
-  it("offers every member but the owner", () => {
+  it("offers every member but the owner and deactivated accounts", () => {
+    const left = { ...MEMBERS[1], user_id: "left", deactivated: true };
     expect(
-      transferCandidates({ owner_id: "lena", members: MEMBERS }).map(
-        (member) => member.user_id,
-      ),
+      transferCandidates({
+        owner_id: "lena",
+        members: [...MEMBERS, left],
+      }).map((member) => member.user_id),
     ).toEqual(["jonas", "mira", "tom", "ada"]);
     expect(
       transferCandidates({ owner_id: "lena", members: [MEMBERS[0]] }),
     ).toEqual([]);
   });
 
-  it("picks the new owner in a dialog with Übergeben and Abbrechen", () => {
+  it("asks for the new owner with nobody chosen yet", () => {
     const html = render(
       <TransferDialog
         server={detail([], { role: "owner", members: MEMBERS })}
@@ -1593,17 +1596,9 @@ describe("Gefahrenzone: Server übergeben", () => {
       />,
     );
     expect(html).toContain(">Server übergeben</h2>");
-    expect(html).toMatch(/<label for="transfer-member"[^>]*>Neuer Inhaber/);
-    const options = [
-      ...html.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)</g),
-    ].map((match) => [match[1], match[2]]);
-    expect(options).toEqual([
-      ["jonas", "Jonas"],
-      ["mira", "Mira"],
-      ["tom", "Tom"],
-      ["ada", "Ada"],
-    ]);
-    expect(html).toMatch(/<button type="submit"[^>]*danger[^>]*>Übergeben</);
+    expect(html).toContain("Neuer Inhaber");
+    expect(html).not.toContain("Ändern");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Übergeben</);
     expect(html).toMatch(/<button[^>]*>Abbrechen</);
   });
 

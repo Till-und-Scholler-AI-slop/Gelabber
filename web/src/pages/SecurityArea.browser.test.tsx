@@ -355,7 +355,11 @@ describe("Konto löschen with a grace period", () => {
 });
 
 describe("the servers in the way of Konto löschen", () => {
-  const member = (user_id: string, name: string) => ({ user_id, name });
+  const member = (user_id: string, name: string) => ({
+    user_id,
+    name,
+    username: user_id,
+  });
   const OWNED = [
     { id: "s1", name: "Wohnzimmer", member_count: 2 },
     { id: "s2", name: "Werkstatt", member_count: 1 },
@@ -405,16 +409,10 @@ describe("the servers in the way of Konto löschen", () => {
       name: "Server „Werkstatt“ endgültig löschen?",
     });
     const field = confirm.getByLabelText("Name des Servers zur Bestätigung");
-    await userEvent.fill(field, "Werk");
-    await userEvent.click(
-      confirm.getByRole("button", { name: "Server löschen" }),
-    );
+    await userEvent.fill(field, "werkstatt");
     await expect
-      .element(
-        confirm.getByText("Der Name stimmt nicht mit dem des Servers überein."),
-      )
-      .toBeVisible();
-    expect(owned.deleted).not.toHaveBeenCalled();
+      .element(confirm.getByRole("button", { name: "Server löschen" }))
+      .toBeDisabled();
 
     await userEvent.fill(field, "Werkstatt");
     await userEvent.click(
@@ -452,9 +450,11 @@ describe("the servers in the way of Konto löschen", () => {
       row("Wohnzimmer").getByRole("button", { name: "Übergeben…" }),
     );
     const transfer = page.getByRole("dialog", { name: "Server übergeben" });
-    await expect
-      .element(transfer.getByLabelText("Neuer Inhaber"))
-      .toHaveValue("jonas");
+    await userEvent.click(transfer.getByRole("option", { name: /Jonas/ }));
+    await userEvent.fill(
+      transfer.getByLabelText("Name des Servers zur Bestätigung"),
+      "Wohnzimmer",
+    );
     await userEvent.click(transfer.getByRole("button", { name: "Übergeben" }));
 
     expect(owned.transferred).toHaveBeenCalledWith("s1", "jonas");
