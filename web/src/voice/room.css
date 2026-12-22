@@ -2225,16 +2225,6 @@ a.voice-session-link:hover > span {
   outline: 2px solid var(--lr-focus);
   outline-offset: 3px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .voice-control,
-  .voice-menu-switch-track,
-  .voice-menu-switch-track::before {
-    transition: none;
-  }
-  .voice-session-head[data-connection="connecting"] .voice-session-signal {
-    animation: none;
-  }
-}
 html[data-reduced-motion="true"]
   .voice-session-head[data-connection="connecting"]
   .voice-session-signal {
@@ -2339,11 +2329,6 @@ html[data-reduced-motion="true"]
 .voice-video-tile.is-speaking::before {
   opacity: 0.45;
   animation: lr-speaking-glow 1.2s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .voice-video-tile.is-speaking::before {
-    animation: none;
-  }
 }
 html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
   animation: none;

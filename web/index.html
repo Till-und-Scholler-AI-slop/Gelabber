@@ -52,6 +52,24 @@
         }
       }
       document.documentElement.lang = locale;
+      // Less motion before the first paint: the choice this device stored
+      // (savedMotion in src/interface/preferences.ts), else the system's.
+      // The stylesheets ask this attribute alone.
+      let motion = "system";
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem("gelabber.interface") ?? "null",
+        );
+        motion =
+          saved?.motion ?? (saved?.reducedMotion === true ? "reduce" : motion);
+      } catch {
+        // Blocked storage: the system decides.
+      }
+      document.documentElement.dataset.reducedMotion = String(
+        motion === "reduce" ||
+          (motion !== "full" &&
+            matchMedia("(prefers-reduced-motion: reduce)").matches),
+      );
       // The entry bundle failed to load or run before the first render: say
       // so instead of "Verbinde…" for ever. Load errors do not bubble.
       window.addEventListener(
@@ -179,11 +197,9 @@
           opacity: 1;
         }
       }
-      @media (prefers-reduced-motion: reduce) {
-        .boot-splash-status {
-          opacity: 1;
-          animation: none;
-        }
+      html[data-reduced-motion="true"] .boot-splash-status {
+        opacity: 1;
+        animation: none;
       }
     </style>
     <title>Gelabber</title>

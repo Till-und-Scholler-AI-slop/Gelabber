@@ -17,7 +17,13 @@ const offline = readFileSync(
 const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 /** Runs the shell's inline script and returns its error listener and the splash. */
-function boot({ stored = null, languages = ["de-DE"], storage } = {}) {
+function boot({
+  stored = null,
+  preferences = null,
+  systemReduces = false,
+  languages = ["de-DE"],
+  storage,
+} = {}) {
   const listeners = [];
   const splash = { attributes: {} };
   splash.setAttribute = (name, value) => (splash.attributes[name] = value);
@@ -29,10 +35,16 @@ function boot({ stored = null, languages = ["de-DE"], storage } = {}) {
     addEventListener: (type, listener, capture) =>
       listeners.push({ type, listener, capture }),
     localStorage: storage ?? {
-      getItem: (key) => (key === "gelabber.locale" ? stored : null),
+      getItem: (key) =>
+        ({
+          "gelabber.locale": stored,
+          "gelabber.interface": preferences && JSON.stringify(preferences),
+        })[key] ?? null,
     },
     navigator: { languages, language: languages[0] },
-    matchMedia: () => ({ matches: true }),
+    matchMedia: (query) => ({
+      matches: query.includes("reduced-motion") ? systemReduces : true,
+    }),
     document: {
       documentElement: {
         lang: "de",
@@ -53,6 +65,7 @@ function boot({ stored = null, languages = ["de-DE"], storage } = {}) {
     HTMLScriptElement,
     ErrorEvent,
     lang: context.document.documentElement.lang,
+    reducedMotion: context.document.documentElement.dataset.reducedMotion,
   };
 }
 
@@ -106,6 +119,34 @@ describe("boot splash", () => {
       },
     };
     expect(boot({ storage, languages: ["de-CH"] }).lang).toBe("de");
+  });
+
+  // GEL-252: before the first paint, as useReducedMotion decides later.
+  it.each([
+    [null, "false", "true"],
+    [{ uiScale: "large" }, "false", "true"],
+    [{ motion: "system" }, "false", "true"],
+    [{ motion: "reduce" }, "true", "true"],
+    [{ motion: "full" }, "false", "false"],
+    // The switch of v0.30 and before.
+    [{ reducedMotion: true }, "true", "true"],
+    [{ reducedMotion: false }, "false", "true"],
+    [{ motion: "full", reducedMotion: true }, "false", "false"],
+  ])("with %j stored, reduces motion", (preferences, plays, reduces) => {
+    expect(boot({ preferences }).reducedMotion).toBe(plays);
+    expect(boot({ preferences, systemReduces: true }).reducedMotion).toBe(
+      reduces,
+    );
+  });
+
+  it("follows the system's motion when the storage is blocked", () => {
+    const storage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(boot({ storage }).reducedMotion).toBe("false");
+    expect(boot({ storage, systemReduces: true }).reducedMotion).toBe("true");
   });
 
   it("shows it when the entry script fails to load", () => {

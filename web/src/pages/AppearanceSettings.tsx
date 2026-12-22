@@ -16,7 +16,9 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import { LOCALES, useCurrentLocale } from "../i18n/locale.ts";
 import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
+  isMotionChoice,
   isUiScale,
+  MOTION_CHOICES,
   UI_SCALES,
   useInterfacePreferences,
   type UiScale,
@@ -262,15 +264,26 @@ export function AppearanceSettings() {
             preferences.patch({ dmPreview: event.target.checked })
           }
         />
-        <Switch
-          className="settings-row"
-          label={t("appearance.reducedMotion")}
-          description={t("appearance.reducedMotionHint")}
-          checked={preferences.reducedMotion}
-          onChange={(event) =>
-            preferences.patch({ reducedMotion: event.target.checked })
-          }
-        />
+        <div className="settings-row settings-row--stacked">
+          <label htmlFor="reduced-motion" className="ui-choice-text">
+            {t("appearance.reducedMotion")}
+            <small>{t(`appearance.motion.${preferences.motion}Hint`)}</small>
+          </label>
+          <Select
+            id="reduced-motion"
+            value={preferences.motion}
+            onChange={(event) => {
+              const motion = event.target.value;
+              if (isMotionChoice(motion)) preferences.patch({ motion });
+            }}
+          >
+            {MOTION_CHOICES.map((choice) => (
+              <option key={choice} value={choice}>
+                {t(`appearance.motion.${choice}`)}
+              </option>
+            ))}
+          </Select>
+        </div>
       </SettingsGroup>
     </>
   );

@@ -19,9 +19,9 @@ function systemPrefers(): boolean {
   );
 }
 
-/** The system setting or Gelabber's own "Weniger Bewegung" switch. */
+/** Whether animations stand still: the person's choice, else the system's. */
 export function useReducedMotion(): boolean {
-  const own = useInterfacePreferences((s) => s.reducedMotion);
+  const motion = useInterfacePreferences((s) => s.motion);
   const system = useSyncExternalStore(subscribe, systemPrefers, () => false);
-  return own || system;
+  return motion === "reduce" || (motion === "system" && system);
 }

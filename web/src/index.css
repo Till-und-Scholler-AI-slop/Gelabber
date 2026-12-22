@@ -207,20 +207,11 @@
     --lr-dock-height: 61px;
   }
 }
-/* Less motion, from the system or Gelabber's own switch: no durations and
-   no press scale. The kill switches further down also drop every running
-   transition and animation, and usePresence() unmounts at once. */
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --lr-dur-micro: 0ms;
-    --lr-dur-fast: 0ms;
-    --lr-dur: 0ms;
-    --lr-dur-large: 0ms;
-    --lr-dur-exit: 0ms;
-    --lr-dur-large-exit: 0ms;
-    --lr-press-scale: 1;
-  }
-}
+/* Less motion: no durations and no press scale. The kill switch further
+   down also drops every running transition and animation, and
+   usePresence() unmounts at once. `data-reduced-motion` is the choice in
+   the settings, else the system's (index.html, InterfacePreferences); a
+   media query would stop animations for someone who chose to keep them. */
 html[data-reduced-motion="true"] {
   --lr-dur-micro: 0ms;
   --lr-dur-fast: 0ms;
@@ -2133,11 +2124,6 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
     opacity: 1;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .gel-avatar.is-speaking::after {
-    animation: none;
-  }
-}
 html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   animation: none;
 }
@@ -2861,20 +2847,11 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   animation-duration: var(--lr-dur);
   animation-timing-function: var(--lr-ease-standard);
 }
-/* The kill switches: with less motion asked for, from the system or in the
-   app, nothing moves. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* The kill switch: with less motion asked for, nothing moves. */
 html[data-reduced-motion="true"] *,
 html[data-reduced-motion="true"] *::before,
-html[data-reduced-motion="true"] *::after {
+html[data-reduced-motion="true"] *::after,
+html[data-reduced-motion="true"] *::backdrop {
   animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
@@ -3142,7 +3119,7 @@ dialog:not(.gel-modal, .ui-sheet),
   flex-shrink: 0;
 }
 /* Three level bars beside a speaking name. With less motion (the kill
-   switches below stop the animation) they rest at three heights. */
+   switch above stops the animation) they rest at three heights. */
 .speaking-bars {
   display: inline-flex;
   align-items: center;
@@ -3166,17 +3143,6 @@ dialog:not(.gel-modal, .ui-sheet),
 @keyframes lr-speaking-bars {
   to {
     scale: 1 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .speaking-bars > span {
-    scale: 1 0.5;
-  }
-  .speaking-bars > span:nth-child(2) {
-    scale: 1 1;
-  }
-  .speaking-bars > span:nth-child(3) {
-    scale: 1 0.7;
   }
 }
 html[data-reduced-motion="true"] .speaking-bars > span {

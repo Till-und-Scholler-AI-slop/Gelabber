@@ -1,10 +1,11 @@
 import { useLayoutEffect } from "react";
 import { useDrawnScale } from "./drawnScale.ts";
 import { scaleFactor, useInterfacePreferences } from "./preferences.ts";
+import { useReducedMotion } from "./useReducedMotion.ts";
 
 export function InterfacePreferences() {
   const compactRooms = useInterfacePreferences((s) => s.compactRooms);
-  const reducedMotion = useInterfacePreferences((s) => s.reducedMotion);
+  const reducedMotion = useReducedMotion();
   const drawn = useDrawnScale();
   // Before the first paint, so a larger text size never jumps in.
   useLayoutEffect(() => {

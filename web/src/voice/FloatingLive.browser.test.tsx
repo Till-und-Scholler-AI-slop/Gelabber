@@ -336,7 +336,7 @@ const BACK = "Zurück zu Sofa";
 /** Less motion, from Gelabber's own switch: the view is where it goes at
  * once, so a test can measure it. */
 function lessMotion(on: boolean): void {
-  useInterfacePreferences.setState({ reducedMotion: on });
+  useInterfacePreferences.setState({ motion: on ? "reduce" : "system" });
   document.documentElement.dataset.reducedMotion = String(on);
 }
 const box = (testId: string) =>
@@ -815,9 +815,7 @@ describe("the floating view's place", () => {
       .toBe("bottom-right");
     expect(navigate).not.toHaveBeenCalled();
     // A screen reader hears where the drop took it.
-    await expect
-      .element(said())
-      .toHaveTextContent("Verschoben: Unten rechts");
+    await expect.element(said()).toHaveTextContent("Verschoben: Unten rechts");
     // The next time the view shows, it is there again.
     expect(localStorage.getItem("gelabber.liveFloat.corner")).toBe(
       "bottom-right",
