@@ -10,6 +10,9 @@ import { useUserId } from "../auth/scope.ts";
 import type { ServerDetail } from "./types.ts";
 
 const SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
+/** The API makes a server's first channels within a moment of the server;
+ * nobody creates one of their own that fast. */
+const FIRST_CHANNELS_MS = 1000;
 
 type Kept = { hidden?: true; openedSettings?: true };
 
@@ -68,8 +71,11 @@ export function firstSteps(
     { step: "picture", done: Boolean(server.icon_url) },
     {
       step: "channel",
-      // The channels a server starts with are as old as the server.
-      done: server.channels.some((ch) => ch.created_at !== server.created_at),
+      done: server.channels.some(
+        (ch) =>
+          Date.parse(ch.created_at) - Date.parse(server.created_at) >
+          FIRST_CHANNELS_MS,
+      ),
     },
     { step: "settings", done: kept?.openedSettings === true },
   ] satisfies { step: FirstStep; done: boolean }[];

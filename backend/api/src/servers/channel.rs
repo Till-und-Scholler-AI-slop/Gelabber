@@ -671,9 +671,14 @@ pub async fn insert_channel<'e>(
     starter: Option<Starter>,
 ) -> Result<Channel, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
-        // See `insert_category` for `clock_timestamp()`.
+        // See `insert_category` for `clock_timestamp()`. The first channels
+        // take the time of their server (`now()` in its transaction), in
+        // order: the clients tell by it that nobody added them (GEL-115).
         "INSERT INTO channels AS c (server_id, category_id, name, kind, starter_key, created_at) \
-         VALUES ($1, $2, $3, $4, $5, clock_timestamp()) \
+         VALUES ($1, $2, $3, $4, $5::text, CASE $5::text \
+             WHEN 'general' THEN now() \
+             WHEN 'living_room' THEN now() + interval '1 microsecond' \
+             ELSE clock_timestamp() END) \
          RETURNING ",
         channel_columns!()
     ))

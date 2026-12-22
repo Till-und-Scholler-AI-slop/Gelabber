@@ -15,6 +15,9 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 const DAY = 24 * 60 * 60 * 1000;
 const created_at = new Date(Date.now() - DAY).toISOString();
+/** The API makes the first channels a moment after their server. */
+const moment = (ms: number) =>
+  new Date(Date.parse(created_at) + ms).toISOString();
 const channel = (id: string, created: string): Channel => ({
   id,
   server_id: "s1",
@@ -45,7 +48,7 @@ const NEW: ServerDetail = {
   waiting_until: null,
   joins_pause: null,
   categories: [],
-  channels: [channel("allgemein", created_at)],
+  channels: [channel("allgemein", moment(3)), channel("Wohnzimmer", moment(5))],
   members: [{ user_id: "u1" } as Member],
   roles: [],
   emoji: [],
@@ -53,7 +56,7 @@ const NEW: ServerDetail = {
 const DONE: ServerDetail = {
   ...NEW,
   icon_url: "/api/server-icons/1",
-  channels: [...NEW.channels, channel("spiele", new Date().toISOString())],
+  channels: [...NEW.channels, channel("spiele", moment(5000))],
   members: [...NEW.members, { user_id: "u2" } as Member],
 };
 
@@ -67,7 +70,7 @@ beforeEach(() => {
 });
 
 const list = page.getByRole("region", { name: "Erste Schritte" });
-const step = (name: string) => list.getByRole("button", { name });
+const step = (name: string | RegExp) => list.getByRole("button", { name });
 
 async function open(server: ServerDetail) {
   const wrap = (shown: ServerDetail) => (
@@ -106,7 +109,7 @@ it("leads from each step to where it is done", async () => {
 it("ticks what is done, and goes once everything is", async () => {
   const show = await open(NEW);
   await expect.element(step("Leute einladen")).toBeVisible();
-  await expect.element(step("Erledigt")).not.toBeInTheDocument();
+  await expect.element(step(/Erledigt/)).not.toBeInTheDocument();
   await show(DONE);
   for (const name of [
     "Leute einladen Erledigt",

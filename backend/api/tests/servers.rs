@@ -1359,6 +1359,11 @@ async fn a_new_servers_first_channels_say_which_they_are(pool: PgPool) {
                 ("Living room", Some("living_room"))
             ]
         );
+        // The clients tell by the times that nobody added these.
+        let made = |row: &Value| row["created_at"].as_str().unwrap().parse().unwrap();
+        let created: chrono::DateTime<chrono::Utc> = made(seen);
+        let after = |n: usize| (made(&seen["channels"][n]) - created).num_microseconds();
+        assert_eq!((after(0), after(1)), (Some(0), Some(1)));
     }
     assert!(server["members"][0].get("locale").is_none());
 

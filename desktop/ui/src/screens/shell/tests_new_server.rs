@@ -28,7 +28,7 @@ const NEW: &str = "00000000-0000-4000-8000-0000000000a9";
 /// `workspace`'s Wohnzimmer as `id`, created just now with the channels a
 /// new server starts with, as the API sends it to a German creator.
 fn new_server(id: &str) -> Value {
-    let created = chrono::Utc::now().to_rfc3339();
+    let created = chrono::Utc::now();
     let mut detail = workspace("GET", &format!("/servers/{HOME}")).unwrap().body;
     for (list, keys) in [
         ("categories", ["text_channels", "voice_channels"]),
@@ -39,7 +39,8 @@ fn new_server(id: &str) -> Value {
         for (row, key) in rows.iter_mut().zip(keys) {
             row["starter_key"] = json!(key);
             row["server_id"] = json!(id);
-            row["created_at"] = json!(created);
+            // The API makes them a moment after their server.
+            row["created_at"] = json!(created + chrono::TimeDelta::milliseconds(3));
         }
     }
     detail["id"] = json!(id);

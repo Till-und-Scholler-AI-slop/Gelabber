@@ -17,6 +17,9 @@ use crate::theme::{Theme, corner, mix};
 use crate::widgets::Button;
 
 const SHOWN_DAYS: i64 = 30;
+/// The API makes a server's first channels within a moment of the server;
+/// nobody creates one of their own that fast.
+const FIRST_CHANNELS: TimeDelta = TimeDelta::seconds(1);
 /// `.overview-step`.
 const ROW_H: f32 = 44.0;
 
@@ -76,11 +79,10 @@ fn steps(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<[(Step
         return None;
     }
     let server = &detail.server;
-    // The channels a server starts with are as old as the server.
     let created = detail
         .channels
         .iter()
-        .any(|c| c.created_at != server.created_at);
+        .any(|c| c.created_at - server.created_at > FIRST_CHANNELS);
     let steps = [
         (Step::Invite, detail.members.len() > 1),
         (Step::Picture, server.icon_url.is_some()),
@@ -259,7 +261,12 @@ mod tests {
 
     fn detail() -> ServerDetail {
         let body = workspace("GET", &format!("/servers/{HOME}")).unwrap().body;
-        serde_json::from_value(body).unwrap()
+        let mut detail: ServerDetail = serde_json::from_value(body).unwrap();
+        // The API makes the first channels a moment after their server.
+        for channel in &mut detail.channels {
+            channel.created_at = detail.server.created_at + TimeDelta::milliseconds(3);
+        }
+        detail
     }
 
     fn done(detail: &ServerDetail, kept: Kept, now: DateTime<Utc>) -> Option<Vec<Step>> {
@@ -279,7 +286,7 @@ mod tests {
         let now = d.server.created_at + TimeDelta::days(1);
         let kept = Kept::default();
         assert_eq!(done(&d, kept, now), Some(Vec::new()));
-        d.channels[0].created_at = now;
+        d.channels[0].created_at = d.server.created_at + TimeDelta::seconds(5);
         assert_eq!(done(&d, kept, now), Some(vec![Step::Channel]));
         d.server.icon_url = Some("/api/server-icons/1".into());
         d.members.push(d.members[0].clone());
