@@ -165,6 +165,8 @@ export function useChannelMoves({
     );
 
   return {
+    /** Whether the user can move rows here. */
+    offered,
     placed,
     /** The row that has to stay in the page: the browser reports the end of
      * a drag on it, and a moved one has the focus. */

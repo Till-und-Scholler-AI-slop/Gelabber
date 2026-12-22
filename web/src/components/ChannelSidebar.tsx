@@ -1066,11 +1066,11 @@ export function ChannelList({
         <EdgeBar edge="below" hint={edges.below} onClick={reveal} />
       ) : null}
       {/* Where the row moved last went (GEL-174). */}
-      <div role="status" className="sr-only">
-        {order.placed.moves > 0 ? (
+      {order.offered ? (
+        <div role="status" className="sr-only">
           <span key={order.placed.moves}>{order.placed.text}</span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
