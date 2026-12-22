@@ -428,6 +428,10 @@ impl FakeApi {
         );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Closed with a reset: no side stays in TIME_WAIT and holds a
+                // port (GEL-731). The client closes first, so it has read
+                // its answers by then.
+                let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
                 let (log, targets, flag, route, count, ws) = (
                     log.clone(),
                     targets.clone(),
@@ -1301,8 +1305,7 @@ fn a_204_leaves_the_connection_clean_for_the_next_answer() {
     assert!(text.contains("content-length: 0\r\n"), "{text:?}");
 }
 
-/// A client that closes its connection gets its port back at once. Kept in
-/// TIME_WAIT, the ports of two test runs side by side use up a Mac's
+/// Kept in TIME_WAIT, the ports of two test runs side by side use up a Mac's
 /// 16,384 (GEL-731).
 #[test]
 fn a_closed_connection_leaves_its_port_free() {
@@ -1311,7 +1314,7 @@ fn a_closed_connection_leaves_its_port_free() {
     let mut stream = TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
     let port = stream.local_addr().expect("addr");
     stream.shutdown(Shutdown::Write).expect("close");
-    // Returns once the stand-in has closed its side too, however it does.
+    // Waits for the stand-in to close too; a reset fails this read.
     let _ = stream.read(&mut [0]);
     drop(stream);
     // Not `TcpListener::bind`: it takes a port in TIME_WAIT as well.
