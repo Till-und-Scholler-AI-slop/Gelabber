@@ -69,6 +69,13 @@ pub fn own_join_requests(version: Option<&str>) -> bool {
     version.is_none_or(|v| at_least(v, 0, 30))
 }
 
+/// Whether the server that named `version` has starter layouts and template
+/// links (GEL-142): v0.30 on, or one that named none yet. An older one makes
+/// an ordinary server without an error. Remove in v0.31.
+pub fn server_templates(version: Option<&str>) -> bool {
+    version.is_none_or(|v| at_least(v, 0, 30))
+}
+
 /// Whether `app` and `server` are more than one minor version apart, and
 /// which is behind. `None` when either version cannot be read.
 pub fn gap(app: &str, server: &str) -> Option<VersionGap> {
@@ -133,6 +140,13 @@ mod tests {
         assert!(!own_join_requests(Some("0.29.2")));
         assert!(own_join_requests(Some("0.30.0")));
         assert!(own_join_requests(None));
+    }
+
+    #[test]
+    fn server_templates_from_v030_on() {
+        assert!(!server_templates(Some("0.29.4")));
+        assert!(server_templates(Some("0.30.0")));
+        assert!(server_templates(None));
     }
 
     #[test]

@@ -12,8 +12,15 @@ impl Client {
     /// Op key `create_server`; the new server joins the list. Its picture,
     /// with its content type, goes up once the server exists, under
     /// `server_picture:<id>` (GEL-115): the server stays when that fails.
-    pub fn create_server(&self, name: &str, picture: Option<(Vec<u8>, &'static str)>) {
+    /// `template` as for [`crate::Http::create_server`].
+    pub fn create_server(
+        &self,
+        name: &str,
+        template: Option<&str>,
+        picture: Option<(Vec<u8>, &'static str)>,
+    ) {
         let name = name.to_owned();
+        let template = template.map(str::to_owned);
         let this = self.clone();
         self.spawn(async move {
             let epoch = this.epoch();
@@ -21,7 +28,7 @@ impl Client {
             // In the list before the operation is done: the dialog then opens
             // the newest server there.
             let work = async {
-                let detail = http.create_server(&name).await?;
+                let detail = http.create_server(&name, template.as_deref()).await?;
                 let id = detail.server.id;
                 this.write_in(epoch, |s| {
                     if s.server(id).is_none() {

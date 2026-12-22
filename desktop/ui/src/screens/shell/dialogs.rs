@@ -6,7 +6,7 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, OpState,
+    Invite, OpState, StarterLayout, version,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
@@ -19,10 +19,13 @@ use super::common::{self, line, paint_mid};
 use super::invite_roles;
 use super::overlays::picker::{PickerState, Row, RowIcon};
 pub use super::state::InviteState;
-use super::state::{self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Terms};
+use super::state::{
+    self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
+};
 use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::route::Route;
 use crate::rules;
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
@@ -45,11 +48,22 @@ const USES: [(Text, Option<u32>); 4] = [
 ];
 
 pub fn open_add(ctx: &egui::Context, step: AddStep) {
+    open_new_server(ctx, step, Structure::default());
+}
+
+/// "Server erstellen" with what the template link `code` holds (GEL-142).
+pub fn open_from_template(ctx: &egui::Context, code: &str) {
+    let structure = Structure::Link(code.to_owned());
+    open_new_server(ctx, AddStep::Create, structure);
+}
+
+fn open_new_server(ctx: &egui::Context, step: AddStep, structure: Structure) {
     super::overlays::opened(ctx);
     state::with(ctx, |s| {
         s.dialog = Some(Dialog::Add {
             step,
             name: String::new(),
+            structure,
             picture: NewPicture::default(),
             code: String::new(),
             error: None,
@@ -182,11 +196,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::Add {
             step,
             name,
+            structure,
             picture,
             code,
             error,
             sent,
-        } => add_server(ui, app, step, name, picture, code, error, sent),
+        } => add_server(ui, app, step, name, structure, picture, code, error, sent),
         Dialog::Invite(invite) => {
             let keep = invite_dialog(ui, app, invite);
             if !keep {
@@ -286,6 +301,7 @@ fn add_server(
     app: &mut AppCtx,
     step: &mut AddStep,
     name: &mut String,
+    structure: &mut Structure,
     picture: &mut NewPicture,
     code: &mut String,
     error: &mut Option<String>,
@@ -334,9 +350,16 @@ fn add_server(
             _ => {}
         }
     }
+    // Without an answer the form makes the usual server, as it says.
+    if *step == AddStep::Create {
+        structure.load(app);
+    }
+    let templates = version::server_templates(app.client.http().server_version().as_deref());
     let mut close = false;
     let output = Modal::new("add-server", title)
-        .dirty(!name.is_empty() || !code.is_empty() || picture.picked.is_some())
+        .dirty(
+            !name.is_empty() || !code.is_empty() || picture.picked.is_some() || structure.changed(),
+        )
         .covered(picture.flow.as_ref().is_some_and(ImageFlow::shows_dialog))
         .show(
             &ctx,
@@ -359,9 +382,12 @@ fn add_server(
                         if create.clicked() {
                             *step = AddStep::Create;
                         }
-                        if choice(ui, Icon::Link, servers::join_title(), servers::join_hint())
-                            .clicked()
-                        {
+                        let hint = if templates {
+                            servers::join_hint()
+                        } else {
+                            servers::join_hint_invites()
+                        };
+                        if choice(ui, Icon::Link, servers::join_title(), hint).clicked() {
                             *step = AddStep::Join;
                         }
                         // The way to them while the directory is off
@@ -380,13 +406,20 @@ fn add_server(
                             .label(servers::form_name_label())
                             .autofocus(true)
                             .char_limit(100)
-                            .hint(Some(servers::create_hint()))
+                            .hint(structure.usual().then(servers::create_hint))
                             .error(error.as_deref())
                             .show(ui);
                         if field.response.changed() {
                             *error = None;
                         }
                         let mut submit = field.submitted;
+                        if let Structure::Starter {
+                            layouts, chosen, ..
+                        } = &mut *structure
+                            && !layouts.is_empty()
+                        {
+                            layout_field(ui, layouts, chosen, pending);
+                        }
                         picture_field(ui, picture, name, pending);
                         buttons(ui, |ui| {
                             submit |= ui
@@ -396,10 +429,14 @@ fn add_server(
                                         .pending(pending.then_some(servers::form_creating())),
                                 )
                                 .clicked();
-                            if ui
-                                .add(Button::new(gelabber_i18n::common::back()).ghost())
-                                .clicked()
-                            {
+                            let from_link = matches!(structure, Structure::Link(_));
+                            let back = if from_link {
+                                gelabber_i18n::common::cancel()
+                            } else {
+                                gelabber_i18n::common::back()
+                            };
+                            if ui.add(Button::new(back).ghost()).clicked() {
+                                close = from_link;
                                 *step = AddStep::Choose;
                             }
                         });
@@ -410,6 +447,7 @@ fn add_server(
                                     let picture = picture.picked.as_ref();
                                     app.client.create_server(
                                         name.trim(),
+                                        structure.template(),
                                         picture.map(|p| (p.data.clone(), p.kind)),
                                     );
                                     *sent = true;
@@ -433,7 +471,7 @@ fn add_server(
                             *error = None;
                         }
                         let mut submit = field.submitted;
-                        let parsed = parse_invite(code, &app.client.http().invite_link("x"));
+                        let parsed = read_link(app.client.http(), code);
                         if let (Some(_), Err(InviteError::Foreign(Some(invite)))) =
                             (&error, &parsed)
                         {
@@ -461,8 +499,8 @@ fn add_server(
                         });
                         if submit {
                             match parsed {
-                                Ok(code) => {
-                                    app.nav.navigate(&format!("/invite/{code}"));
+                                Ok(linked) => {
+                                    app.nav.navigate(&linked.path());
                                     close = true;
                                 }
                                 Err(e) => *error = Some(e.message().to_owned()),
@@ -489,6 +527,22 @@ fn add_server(
         }
     }
     !(close || output.close_requested)
+}
+
+/// "Vorlage": the starter layouts, each with its channels and roles.
+fn layout_field(ui: &mut Ui, layouts: &[StarterLayout], chosen: &mut String, busy: bool) {
+    let color = Theme::of(ui.ctx()).c.text;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        text::label(ui, servers::create_layout(), text::UI, color);
+        for StarterLayout { id, name, layout } in layouts {
+            let holds = crate::screens::layout_preview::summary(layout);
+            let checked = chosen == id;
+            if super::overlays::notify::radio_card(ui, name, Some(&holds), checked, busy) {
+                chosen.clone_from(id);
+            }
+        }
+    });
 }
 
 /// "Serverbild (optional)": the tile as the rail will show it, the way to
@@ -601,7 +655,7 @@ pub fn discover_link(ui: &mut Ui, app: &mut AppCtx) -> bool {
     clicked
 }
 
-/// An invite to another instance, to open in the browser.
+/// An invite or a template link of another instance, to open in the browser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForeignInvite {
     /// To show, as the browser resolves it: punycode for letters outside
@@ -612,6 +666,24 @@ pub struct ForeignInvite {
     pub url: String,
 }
 
+/// An invite or a template link (GEL-142) of this instance, by its code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Linked {
+    Invite(String),
+    Template(String),
+}
+
+impl Linked {
+    /// The page it opens.
+    pub fn path(&self) -> String {
+        match self {
+            Self::Invite(code) => Route::Invite(code.clone()),
+            Self::Template(code) => Route::Template(code.clone()),
+        }
+        .path()
+    }
+}
+
 const HOST_SHOWN: usize = 32;
 
 /// Why an input is no invite of this instance (`InviteInputError`).
@@ -620,7 +692,7 @@ pub enum InviteError {
     Empty,
     Invalid,
     /// Another instance's; the invite only for
-    /// `http(s)://<host>/invite/<code>`.
+    /// `http(s)://<host>/invite/<code>` and `…/template/<code>`.
     Foreign(Option<ForeignInvite>),
 }
 
@@ -635,9 +707,21 @@ impl InviteError {
     }
 }
 
+/// [`parse_invite`] on the instance the app is signed in to. A v0.29 server
+/// has no template links (remove in v0.31).
+pub fn read_link(http: &gelabber_client::Http, input: &str) -> Result<Linked, InviteError> {
+    let linked = parse_invite(input, &http.invite_link("x"))?;
+    let templates = version::server_templates(http.server_version().as_deref());
+    match linked {
+        Linked::Template(_) if !templates => Err(InviteError::Invalid),
+        linked => Ok(linked),
+    }
+}
+
 /// `parseInvite`: a full link, a link without scheme, `/invite/<code>` or
-/// the bare 12-character code.
-pub fn parse_invite(input: &str, own_link: &str) -> Result<String, InviteError> {
+/// the bare 12-character code; also a template's link, but not its bare
+/// code, which looks like an invite's.
+pub(super) fn parse_invite(input: &str, own_link: &str) -> Result<Linked, InviteError> {
     let value = input.trim();
     if value.is_empty() {
         return Err(InviteError::Empty);
@@ -655,12 +739,14 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, InviteError> 
         }
     };
     let from_path = |path: &str| {
-        let rest = path.strip_prefix("/invite/").ok_or(InviteError::Invalid)?;
-        let rest = rest.strip_suffix('/').unwrap_or(rest);
-        if rest.is_empty() || rest.contains(['/', '?', '#']) {
-            return Err(InviteError::Invalid);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        if let Some(code) = path.strip_prefix("/invite/") {
+            bare(code).map(Linked::Invite)
+        } else if let Some(code) = path.strip_prefix("/template/") {
+            bare(code).map(Linked::Template)
+        } else {
+            Err(InviteError::Invalid)
         }
-        bare(rest)
     };
     if value.starts_with('/') {
         return from_path(value);
@@ -670,7 +756,7 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, InviteError> 
     let with_scheme = lower.starts_with("http://") || lower.starts_with("https://");
     let url = if with_scheme {
         Some(url::Url::parse(value).map_err(|_| InviteError::Invalid)?)
-    } else if value.contains("/invite/")
+    } else if (value.contains("/invite/") || value.contains("/template/"))
         && !value.contains(char::is_whitespace)
         && value.split('/').next().is_some_and(|h| h.contains('.'))
     {
@@ -688,15 +774,15 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, InviteError> 
                     u.port().map(|p| format!(":{p}")).unwrap_or_default()
                 )
             };
-            let invite = from_path(url.path());
+            let linked = from_path(url.path());
             if own.as_ref().is_none_or(|o| host(o) == host(&url)) {
-                return invite;
+                return linked;
             }
             Err(InviteError::Foreign(
-                invite.ok().filter(|_| with_scheme).map(|code| {
+                linked.ok().filter(|_| with_scheme).map(|linked| {
                     let host = host(&url);
                     ForeignInvite {
-                        url: format!("{}://{host}/invite/{code}", url.scheme()),
+                        url: format!("{}://{host}{}", url.scheme(), linked.path()),
                         // ASCII, as `url` keeps every host.
                         host: match host.len().checked_sub(HOST_SHOWN) {
                             None | Some(0) => host,
@@ -706,7 +792,7 @@ pub fn parse_invite(input: &str, own_link: &str) -> Result<String, InviteError> 
                 }),
             ))
         }
-        None => bare(value),
+        None => bare(value).map(Linked::Invite),
     }
 }
 
@@ -959,32 +1045,12 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 + 34.0;
             let (row, _) = ui.allocate_exact_size(Vec2::new(row_w, 36.0), egui::Sense::hover());
             let field = Rect::from_min_size(row.min, Vec2::new(row_w - copy_w - 8.0, 36.0));
-            ui.painter().rect(
-                field,
-                corner(theme.radius.sm),
-                // `.ui-field[readonly]`.
-                c.surface,
-                Stroke::new(1.0, c.border_strong),
-                StrokeKind::Inside,
-            );
             let shown = if creating {
                 servers::invite_making()
             } else {
                 link.as_str()
             };
-            // `ui-monospace` 13px, cut with an ellipsis.
-            let mono = TextStyle::new(13.0, 400.0, 1.5);
-            let mut format = mono.format(c.text);
-            format.font_id = egui::FontId::new(13.0, crate::fonts::mono_family());
-            let mut job = egui::text::LayoutJob::single_section(shown.to_owned(), format);
-            job.wrap = egui::text::TextWrapping {
-                max_width: field.width() - 22.0,
-                max_rows: 1,
-                break_anywhere: true,
-                overflow_character: Some('…'),
-            };
-            let block = Block::new(ui, job, mono);
-            paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
+            link_box(ui, field, shown);
             let copy_rect = Rect::from_min_size(
                 pos2(field.right() + 8.0, row.top()),
                 Vec2::new(copy_w, 36.0),
@@ -1145,6 +1211,33 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
         None,
     );
     !output.close_requested
+}
+
+/// A link in a read-only field (`.ui-field[readonly]`), cut with an
+/// ellipsis.
+pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    ui.painter().rect(
+        field,
+        corner(theme.radius.sm),
+        c.surface,
+        Stroke::new(1.0, c.border_strong),
+        StrokeKind::Inside,
+    );
+    // `ui-monospace` 13px.
+    let mono = TextStyle::new(13.0, 400.0, 1.5);
+    let mut format = mono.format(c.text);
+    format.font_id = egui::FontId::new(13.0, crate::fonts::mono_family());
+    let mut job = egui::text::LayoutJob::single_section(link.to_owned(), format);
+    job.wrap = egui::text::TextWrapping {
+        max_width: field.width() - 22.0,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let block = Block::new(ui, job, mono);
+    paint_mid(ui.painter(), &block, field.left() + 11.0, field.center().y);
 }
 
 /// `.ui-chip`: 32 tall, pill, accent border and selected fill when chosen.
@@ -2168,15 +2261,16 @@ mod tests {
     #[test]
     fn invites_parse_like_the_web() {
         let own = "http://127.0.0.1:5180/invite/x";
-        assert_eq!(parse_invite("abcdefghjkmn", own), Ok("abcdefghjkmn".into()));
-        assert_eq!(parse_invite("ABCDEFGHJKMN", own), Ok("abcdefghjkmn".into()));
+        let invite = Linked::Invite("abcdefghjkmn".into());
+        assert_eq!(parse_invite("abcdefghjkmn", own), Ok(invite.clone()));
+        assert_eq!(parse_invite("ABCDEFGHJKMN", own), Ok(invite.clone()));
         assert_eq!(
             parse_invite("/invite/abcdefghjkmn", own),
-            Ok("abcdefghjkmn".into())
+            Ok(invite.clone())
         );
         assert_eq!(
             parse_invite("http://127.0.0.1:5180/invite/abcdefghjkmn", own),
-            Ok("abcdefghjkmn".into())
+            Ok(invite.clone())
         );
         assert_eq!(
             parse_invite("https://example.org/invite/abcdefghjkmn", own),
@@ -2185,6 +2279,13 @@ mod tests {
                 url: "https://example.org/invite/abcdefghjkmn".into(),
             })))
         );
+        for input in [
+            "/template/ABCDEFGHJKMN",
+            "http://127.0.0.1:5180/template/abcdefghjkmn/",
+        ] {
+            let template = Linked::Template("abcdefghjkmn".into());
+            assert_eq!(parse_invite(input, own), Ok(template), "{input}");
+        }
         assert_eq!(parse_invite("  ", own), Err(InviteError::Empty));
         for input in ["hallo", "/invite/%", "http://127.0.0.1:5180/s/abcdefghjkmn"] {
             assert_eq!(parse_invite(input, own), Err(InviteError::Invalid));
@@ -2192,7 +2293,8 @@ mod tests {
     }
 
     /// Only scheme, host and code of a link to another instance are kept,
-    /// and only for `http(s)://<host>/invite/<code>`.
+    /// and only for `http(s)://<host>/invite/<code>` and
+    /// `…/template/<code>`.
     #[test]
     fn a_foreign_invite_says_where_it_leads() {
         let own = "https://gelabber.example/invite/x";
@@ -2207,6 +2309,8 @@ mod tests {
                 url: "http://other.example:8080/invite/abcdefghjkmn".into(),
             })
         );
+        let template = "https://other.example/template/abcdefghjkmn";
+        assert_eq!(foreign(template).unwrap().url, template);
         // A Cyrillic "е": the name that looks alike shows as what it is.
         let alike = foreign("https://gelabb\u{435}r.example/invite/abcdefghjkmn");
         assert_eq!(alike.unwrap().host, "xn--gelabbr-dhg.example");

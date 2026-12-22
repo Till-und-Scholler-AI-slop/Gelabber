@@ -267,6 +267,9 @@ const ACTIONS: Record<string, Action> = {
     },
   },
   "server.joins_resume": { sentence: "audit.action.server.joinsResume" },
+  "server.template_create": { sentence: "audit.action.server.templateCreate" },
+  "server.template_sync": { sentence: "audit.action.server.templateSync" },
+  "server.template_delete": { sentence: "audit.action.server.templateDelete" },
 };
 
 /** A table's row; a name such as `constructor` is no row. */

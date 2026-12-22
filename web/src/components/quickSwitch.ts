@@ -22,6 +22,8 @@ export type SwitchTarget =
   | { kind: "markEverythingRead" }
   /** The invite page of this instance, which shows the server first. */
   | { kind: "invite"; code: string }
+  /** The page of a template link (GEL-142). */
+  | { kind: "template"; code: string }
   | { kind: "foreignInvite"; invite: ForeignInvite };
 
 export type SwitchEntry = {
@@ -240,6 +242,18 @@ export function switcherResults(
     };
     return query.includes("/") ? [open, ...ranked] : [...ranked, open];
   }
+  if ("template" in parsed)
+    return [
+      {
+        id: "template",
+        kind: "invite",
+        label: translate(shell, "switcher.openTemplate"),
+        detail: parsed.template,
+        target: { kind: "template", code: parsed.template },
+        badge: NO_BADGE,
+      },
+      ...ranked,
+    ];
   if (parsed.error !== "foreign" || !parsed.invite) return ranked;
   const { invite } = parsed;
   return [

@@ -220,6 +220,9 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("self_assignable", "permissions") => {
             return server_settings::roles_self_assignable_refused().into();
         }
+        // A server saved as a template link (GEL-142).
+        ("template", "too_many") => return auth::field_error_template_too_many().into(),
+        ("template", _) => return auth::field_error_template_invalid().into(),
         // The nickname in a server (GEL-91).
         ("nickname", "too_long") => return servers::server_profile_too_long().into(),
         ("nickname", "reserved") => return servers::server_profile_reserved().into(),
@@ -303,6 +306,7 @@ pub fn error_message(code: &str) -> &'static str {
         "forbidden" => auth::error_forbidden(),
         "not_found" => auth::error_not_found(),
         "invite_invalid" => auth::error_invite_invalid(),
+        "template_invalid" => auth::error_template_invalid(),
         "banned" => auth::error_banned(),
         "rate_limited" => auth::error_rate_limited(),
         "quota_exceeded" => auth::error_quota_exceeded(),

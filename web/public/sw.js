@@ -9,7 +9,7 @@ const OFFLINE_URL = "/offline.html";
 // Pages of the app itself. API, gateway/media traffic, attachment downloads
 // and static files never match.
 const APP_PAGE =
-  /^(?:\/(?:login|register|forgot-password|reset-password|verify-email|confirm-email|profile|sign-in\/(?:name|code)|passkey-sign-in|discover|join-requests)\/?|\/(?:s|d|invite|friend|settings|operator|betrieb)(?:\/.*)?|\/)$/;
+  /^(?:\/(?:login|register|forgot-password|reset-password|verify-email|confirm-email|profile|sign-in\/(?:name|code)|passkey-sign-in|discover|join-requests)\/?|\/(?:s|d|invite|template|friend|settings|operator|betrieb)(?:\/.*)?|\/)$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

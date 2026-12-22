@@ -256,9 +256,10 @@ describe("production nginx config", () => {
     expect(ownDirectives("/")).toEqual(["try_files $uri $uri/ /index.html"]);
   });
 
-  it("keeps invite links, and nothing else, out of search engines", () => {
+  it("keeps invite and template links, and nothing else, out of search engines", () => {
     const robots = (uri) => lookup("map $request_uri $gelabber_robots", uri);
     expect(robots("/invite/k7xm2pqrstuv")).toBe("noindex");
+    expect(robots("/template/k7xm2pqrstuv")).toBe("noindex");
     // nginx leaves a header with an empty value out.
     for (const uri of ["/", "/login?redirect=/invite/x", "/s/1"])
       expect(robots(uri), uri).toBe("");

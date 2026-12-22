@@ -94,6 +94,9 @@ pub const INVITE_PREVIEW_PER_MIN: u32 = 30;
 /// Server pictures those previews show, per client address and minute
 /// (handler buckets `invite_picture` and `invite_banner`).
 pub const INVITE_PICTURE_PER_MIN: u32 = 30;
+/// Template links an account looks up a minute, by opening one or making a
+/// server from it (handler bucket `template`, GEL-142).
+pub const TEMPLATE_PER_MIN: u32 = 30;
 /// Pages of a conversation's shared files and links per account and minute
 /// (handler bucket `shared`, also on GET): far above scrolling through them.
 pub const SHARED_PER_MIN: u32 = 120;

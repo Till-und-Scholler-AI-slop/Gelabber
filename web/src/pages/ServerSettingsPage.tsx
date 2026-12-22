@@ -1,6 +1,6 @@
 // `/s/$serverId/settings`: name, emoji, roles, invites, spam limits, the
-// directory, flagged messages, members, bans, the audit log, leave,
-// transfer and delete.
+// template link, the directory, flagged messages, members, bans, the audit
+// log, leave, transfer and delete.
 // Open to every member; `serverSettingsSections` says who sees which
 // section and row; transfer and deletion need the owner.
 
@@ -150,6 +150,7 @@ import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
+import { TemplatePanel } from "./ServerTemplate.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
 import {
@@ -187,6 +188,7 @@ const SECTION_LABEL = {
   rollen: "section.roles",
   einladungen: "section.invites",
   sicherheit: "section.safety",
+  vorlagen: "section.template",
   mitglieder: "section.members",
   sperren: "section.bans",
   protokoll: "section.audit",
@@ -443,6 +445,11 @@ function Settings({ server }: { server: ServerDetail }) {
             {shows("rollen") ? <RolesSection server={server} /> : null}
             {shows("einladungen") ? <InvitesSection server={server} /> : null}
             {shows("sicherheit") ? <SafetySection server={server} /> : null}
+            {shows("vorlagen") ? (
+              <Section id="vorlagen" hint={t("template.hint")}>
+                <TemplatePanel serverId={server.id} />
+              </Section>
+            ) : null}
             {shows("verzeichnis") && directory ? (
               directory.enabled ? (
                 <DirectorySection

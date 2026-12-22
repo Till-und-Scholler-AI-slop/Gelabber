@@ -25,6 +25,9 @@ crate::strings! {
     error_not_found = "Das gibt es nicht (mehr)." | "That doesn’t exist (any more).";
     error_invite_invalid = "Diese Einladung ist abgelaufen oder aufgebraucht."
         | "This invite has expired or been used up.";
+    /// Whatever the reason: the server tells none (GEL-142).
+    error_template_invalid = "Dieser Vorlagenlink funktioniert nicht."
+        | "This template link does not work.";
     error_banned = "Du bist auf diesem Server gesperrt." | "You are banned from this server.";
     error_rate_limited = "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen."
         | "Too many requests. Please wait a moment and try again.";
@@ -143,6 +146,11 @@ crate::strings! {
         | "Names ending in “(Operator)” are reserved for the operators.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
+    /// A server saved as a template link (GEL-142).
+    field_error_template_too_many = "Der Server hat zu viele Kanäle und Kategorien für eine Vorlage, höchstens 500 gehen."
+        | "The server has too many channels and categories for a template, 500 is the most.";
+    field_error_template_invalid = "Dieser Server lässt sich nicht als Vorlage speichern."
+        | "This server can’t be saved as a template.";
     field_error_reaction_limit = "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben."
         | "A message can have at most 20 different reactions.";
     field_error_role_ids_invalid = "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."

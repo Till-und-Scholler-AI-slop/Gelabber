@@ -15,10 +15,11 @@ pub const SCHEME: &str = "gelabber";
 
 /// The first path segments of the pages the app opens itself; `/api/…`,
 /// uploads and `/operator` stay the browser's.
-const IN_APP: [&str; 8] = [
+const IN_APP: [&str; 9] = [
     "s",
     "d",
     "invite",
+    "template",
     "friend",
     "settings",
     "discover",

@@ -529,3 +529,50 @@ export type AuditPage = { entries: AuditEntry[]; next: number | null };
 
 /** The audit log's filter: one person, one kind, or both. */
 export type AuditFilter = { actor?: string; kind?: AuditKind };
+
+/** Who sees a category or channel of a layout and who writes or speaks
+ * there: places in `Layout.roles`, or `null` for everyone. */
+type LayoutAccess = { seen_by: number[] | null; talk_by: number[] | null };
+
+/** A server's structure on its own (GEL-142): what a starter layout or a
+ * template link holds. It carries no ids; roles and categories go by their
+ * place. Only what the clients show is named here. */
+export type Layout = {
+  /** Highest first. */
+  roles: {
+    name: string;
+    color: RoleColor;
+    icon: string | null;
+    permissions: Permission[];
+  }[];
+  categories: (LayoutAccess & { name: string; starter_key?: string })[];
+  channels: (LayoutAccess & {
+    name: string;
+    starter_key?: string;
+    kind: ChannelKind;
+    /** Its place in `categories`. */
+    category: number | null;
+  })[];
+};
+
+/** One of the server's starter layouts, in the account's language. */
+export type StarterLayout = { id: string; name: string; layout: Layout };
+
+/** A server's template link; `updated_at` is its last sync. */
+export type TemplateLink = {
+  code: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OwnTemplate = {
+  template: TemplateLink | null;
+  /** The server as it stands: what a link made or synced now holds. */
+  layout: Layout;
+};
+
+export type TemplatePreview = {
+  code: string;
+  updated_at: string;
+  layout: Layout;
+};

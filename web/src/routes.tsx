@@ -38,6 +38,7 @@ import { validateFriendsSearch } from "./friends/search.ts";
 import { AppPlaceholder, AuthLayout } from "./pages/AuthLayout.tsx";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
+import { TemplatePage } from "./pages/TemplatePage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundCard, NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { PasskeySignInPage } from "./pages/PasskeySignInPage.tsx";
@@ -311,6 +312,14 @@ const inviteRoute = createRoute({
   // the server first (GEL-123).
   beforeLoad: () => ensureSession(),
   component: InvitePage,
+});
+
+// Unlike an invite, a template is for people with an account (GEL-142).
+const templateRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/template/$code",
+  beforeLoad: requireUser(),
+  component: TemplatePage,
 });
 
 // A first sign-in through a provider names its new account here; the
@@ -609,6 +618,7 @@ const routeTree = rootRoute.addChildren([
     verifyEmailRoute,
     confirmEmailRoute,
     inviteRoute,
+    templateRoute,
     signInNameRoute,
     signInCodeRoute,
     passkeySignInRoute,

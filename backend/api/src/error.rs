@@ -68,6 +68,9 @@ pub enum ApiError {
     ThemeConflict,
     /// 410: the invite link exists but is expired or used up.
     InviteInvalid,
+    /// 410: no template link works under this code, whatever the reason
+    /// (GEL-142).
+    TemplateInvalid,
     /// 403: the caller is banned from this server (invite rejoin included).
     /// `reason` is the ban's, for the banned account alone (GEL-118).
     Banned { reason: Option<String> },
@@ -311,6 +314,7 @@ impl ApiError {
             Self::TokenInvalid => "token_invalid",
             Self::ThemeConflict => "theme_conflict",
             Self::InviteInvalid => "invite_invalid",
+            Self::TemplateInvalid => "template_invalid",
             Self::Banned { .. } => "banned",
             Self::RateLimited { .. } | Self::UploadRateLimited { .. } => "rate_limited",
             Self::QuotaExceeded => "quota_exceeded",
@@ -386,7 +390,7 @@ impl ApiError {
             | Self::EmailUnverified => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::ThemeConflict => StatusCode::CONFLICT,
-            Self::InviteInvalid | Self::TokenInvalid => StatusCode::GONE,
+            Self::InviteInvalid | Self::TemplateInvalid | Self::TokenInvalid => StatusCode::GONE,
             Self::RateLimited { .. } | Self::UploadRateLimited { .. } | Self::QuotaExceeded => {
                 StatusCode::TOO_MANY_REQUESTS
             }
@@ -464,6 +468,7 @@ impl ApiError {
             Self::TokenInvalid => "This link has expired or has already been used.",
             Self::ThemeConflict => "Themes changed on another device. Reload and try again.",
             Self::InviteInvalid => "This invite link has expired or been used up.",
+            Self::TemplateInvalid => "This template link does not work.",
             Self::Banned { .. } => "You are banned from this server.",
             Self::RateLimited { .. } => "Too many requests. Try again in a moment.",
             Self::UploadRateLimited { .. } => "Upload limit reached. Try again later.",

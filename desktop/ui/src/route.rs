@@ -11,6 +11,8 @@ pub enum Route {
     ResetPassword,
     VerifyEmail,
     Invite(String),
+    /// `/template/<code>` (GEL-142): what a template link holds.
+    Template(String),
     /// `/`: the last place, or the first server.
     Home,
     Server(Uuid),
@@ -148,6 +150,7 @@ impl Route {
             ["reset-password"] => Self::ResetPassword,
             ["verify-email"] => Self::VerifyEmail,
             ["invite", code] => Self::Invite((*code).to_owned()),
+            ["template", code] => Self::Template((*code).to_owned()),
             ["profile"] => Self::Profile,
             ["settings"] => Self::Settings(None),
             ["settings", area] => Self::Settings(Some((*area).to_owned())),
@@ -190,6 +193,7 @@ impl Route {
             Self::ResetPassword => "/reset-password".into(),
             Self::VerifyEmail => "/verify-email".into(),
             Self::Invite(code) => format!("/invite/{code}"),
+            Self::Template(code) => format!("/template/{code}"),
             Self::Home => "/".into(),
             Self::Server(s) => format!("/s/{s}"),
             Self::Channel(s, c) => format!("/s/{s}/c/{c}"),
@@ -256,6 +260,7 @@ mod tests {
             Route::OperatorMessages,
             Route::Dm(c),
             Route::Invite("abc".into()),
+            Route::Template("abc".into()),
             Route::Friend("K7QX-M2PD".into()),
         ] {
             assert_eq!(Route::parse(&route.path()), route);

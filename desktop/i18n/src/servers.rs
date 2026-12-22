@@ -21,7 +21,10 @@ crate::strings! {
     create_title = "Server erstellen" | "Create a server";
     create_hint = "Mit #allgemein und einem Sprachkanal." | "With #general and a voice channel.";
     join_title = "Server beitreten" | "Join a server";
-    join_hint = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
+    join_hint = "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch."
+        | "With an invite link or code. Template links work too.";
+    /// [`join_hint`] on a server without template links. Remove in v0.31.
+    join_hint_invites = "Mit einem Einladungslink oder Code." | "With an invite link or code.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
     join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
     add_own_requests = "Deine Beitrittsanfragen" | "Your requests to join";
@@ -32,6 +35,20 @@ crate::strings! {
         | "This link belongs to another Gelabber server.";
     join_error_invalid = "Das sieht nicht wie ein Einladungslink aus."
         | "That doesn’t look like an invite link.";
+
+    /// The starter layouts, and what one or a template link holds
+    /// (GEL-142).
+    create_layout = "Vorlage" | "Template";
+    layout_channels = "Kanäle" | "Channels";
+    layout_roles = "Rollen" | "Roles";
+    template_title = "Servervorlage" | "Server template";
+    template_lead = "Ein Server aus dieser Vorlage bekommt diese Kanäle und Rollen."
+        | "A server from this template gets these channels and roles.";
+    template_create = "Server aus dieser Vorlage erstellen" | "Create server from this template";
+    template_loading = "Lade die Vorlage…" | "Loading the template…";
+    template_load_failed = "Vorlage konnte nicht geladen werden"
+        | "The template couldn’t be loaded";
+    template_dead_title = "Vorlage nicht nutzbar" | "Template can’t be used";
 
     create_picture = "Serverbild (optional)" | "Server picture (optional)";
     create_pick_picture = "Bild auswählen" | "Choose picture";
@@ -303,6 +320,22 @@ pub fn voice_headings() -> [String; 2] {
         .copied()
         .unwrap_or(("", "", ""));
     [de.to_lowercase(), en.to_lowercase()]
+}
+
+/// The roles of a starter layout: "Rollen: Moderation, Stammgäste".
+pub fn layout_role_names(names: &str) -> String {
+    match get() {
+        Locale::De => format!("Rollen: {names}"),
+        Locale::En => format!("Roles: {names}"),
+    }
+}
+
+/// When a template link was last saved: "Stand vom 22.12.2026".
+pub fn template_updated(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Stand vom {date}"),
+        Locale::En => format!("As of {date}"),
+    }
 }
 
 /// "Wird gespeichert als #{name}".

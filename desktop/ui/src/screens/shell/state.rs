@@ -7,7 +7,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gelabber_client::{ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile};
+use gelabber_client::{
+    ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile, StarterLayout,
+    version,
+};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -142,10 +145,87 @@ pub struct PickedPicture {
     pub shown: egui::TextureHandle,
 }
 
+/// What a new server starts with (GEL-142).
+pub enum Structure {
+    /// One of the layouts the server offers. While `layouts` is empty
+    /// (loading, failed, a v0.29 server) it gets the usual channels.
+    Starter {
+        layouts: Vec<StarterLayout>,
+        load: Option<Pending<Vec<StarterLayout>>>,
+        asked: bool,
+        /// The chosen one's id.
+        chosen: String,
+    },
+    /// What the template link with this code holds.
+    Link(String),
+}
+
+/// The layout every server had before there were others; it is chosen at
+/// first.
+const EMPTY_LAYOUT: &str = "empty";
+
+impl Default for Structure {
+    fn default() -> Self {
+        Self::Starter {
+            layouts: Vec::new(),
+            load: None,
+            asked: false,
+            chosen: EMPTY_LAYOUT.to_owned(),
+        }
+    }
+}
+
+impl Structure {
+    /// Asks once for the layouts and takes them. A v0.29 server has none
+    /// (remove in v0.31).
+    pub fn load(&mut self, app: &crate::app::AppCtx) {
+        let Self::Starter {
+            layouts,
+            load,
+            asked,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let http = app.client.http();
+        if !*asked && version::server_templates(http.server_version().as_deref()) {
+            *asked = true;
+            let http = http.clone();
+            *load = Some(Pending::spawn(app.client, async move {
+                http.starter_layouts().await.unwrap_or_default()
+            }));
+        }
+        if let Some(found) = crate::task::poll(load) {
+            *layouts = found;
+        }
+    }
+
+    /// Whether the server gets the usual channels without the user having
+    /// seen a choice.
+    pub fn usual(&self) -> bool {
+        matches!(self, Self::Starter { layouts, .. } if layouts.is_empty())
+    }
+
+    /// The user chose another layout.
+    pub fn changed(&self) -> bool {
+        matches!(self, Self::Starter { chosen, .. } if chosen != EMPTY_LAYOUT)
+    }
+
+    /// The new server's `template`.
+    pub fn template(&self) -> Option<&str> {
+        match self {
+            Self::Link(code) => Some(code),
+            Self::Starter { chosen, .. } => (!self.usual()).then_some(chosen),
+        }
+    }
+}
+
 pub enum Dialog {
     Add {
         step: AddStep,
         name: String,
+        structure: Structure,
         picture: NewPicture,
         code: String,
         error: Option<String>,

@@ -225,6 +225,14 @@ describe("an invite in the quick switcher", () => {
     expect(second.label).toBe(link);
   });
 
+  it("leads with a template link's page (GEL-142)", () => {
+    const [first] = results(`${origin}/template/${code}`, "allgemein");
+    expect(first).toMatchObject({
+      label: "Vorlage öffnen",
+      target: { kind: "template", code },
+    });
+  });
+
   it("puts a bare code after what is named like it", () => {
     expect(results(code, code, "allgemein").map((item) => item.kind)).toEqual([
       "text",

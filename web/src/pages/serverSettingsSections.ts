@@ -12,6 +12,7 @@ export type SectionId =
   | "rollen"
   | "einladungen"
   | "sicherheit"
+  | "vorlagen"
   | "mitglieder"
   | "sperren"
   | "protokoll"
@@ -24,10 +25,11 @@ export type SectionId =
  * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
  * kicks, bans and so sees the ban list; either reads the audit log
  * (Protokoll, GEL-140); everyone sees the server's own emoji (GEL-349) and
- * the members, and can leave.
+ * the members, and can leave. The template link (Vorlagen, GEL-142) is the
+ * owner's alone.
  * The owner (the listing) and `moderate_members` (the join requests) see
- * Verzeichnis, after Einladungen, once the instance answered whether it runs
- * a directory: switched off, the section says so (GEL-219) and keeps the
+ * Verzeichnis, after Vorlagen, once the instance answered whether it runs a
+ * directory: switched off, the section says so (GEL-219) and keeps the
  * requests. `directory` is that answer, `undefined` while unknown or after a
  * failed check. Flag moderators (`moderate_members` or `manage_messages`) see
  * the flagged messages after it (GEL-136).
@@ -42,6 +44,7 @@ export function serverSettingsSections(
     ...(manage ? (["allgemein"] as const) : []),
     "emojis",
     ...(manage ? (["rollen", "einladungen", "sicherheit"] as const) : []),
+    ...(server.role === "owner" ? (["vorlagen"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
     "mitglieder",

@@ -1059,6 +1059,16 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/template"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let template = res.body;
+
     request_parts(&mut ada, json!({})).await;
     assert_eq!(built(&state, ada_id).await, "ready");
     let entries = download(&mut ada).await;
@@ -1096,6 +1106,8 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             .contains(&json!("send_messages"))
     );
     assert!(server["settings"]["directory"].is_null());
+    // The template link (GEL-142).
+    assert_eq!(server["template"], template);
     assert_eq!(server["roles"][0]["id"], role.as_str());
     assert_eq!(server["roles"][0]["name"], "Moderation");
     assert_eq!(

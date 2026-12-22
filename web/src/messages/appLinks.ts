@@ -53,6 +53,7 @@ const IN_APP = new Set([
   "s",
   "d",
   "invite",
+  "template",
   "settings",
   "discover",
   "join-requests",

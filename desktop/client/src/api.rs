@@ -710,9 +710,54 @@ impl Http {
         self.get(&format!("/servers/{id}")).await
     }
 
-    pub async fn create_server(&self, name: &str) -> Result<ServerDetail> {
-        self.send(Method::POST, "/servers", &json!({"name": name}))
+    /// `template` is a [`StarterLayout`]'s id or a template link's code
+    /// (GEL-142); without one the server starts with the usual channels.
+    pub async fn create_server(&self, name: &str, template: Option<&str>) -> Result<ServerDetail> {
+        let mut body = json!({"name": name});
+        if let Some(template) = template {
+            body["template"] = json!(template);
+        }
+        self.send(Method::POST, "/servers", &body).await
+    }
+
+    /// The layouts "Server erstellen" offers (GEL-142).
+    pub async fn starter_layouts(&self) -> Result<Vec<StarterLayout>> {
+        self.get("/templates").await.map(|Lenient(v)| v)
+    }
+
+    /// What a template link holds. `410 template_invalid` for every code
+    /// without a usable template.
+    pub async fn template_preview(&self, code: &str) -> Result<TemplatePreview> {
+        self.get(&format!("/templates/{}", encode_component(code)))
             .await
+    }
+
+    /// The server's template link and its structure now, for the owner.
+    pub async fn own_template(&self, server: Uuid) -> Result<OwnTemplate> {
+        self.get(&format!("/servers/{server}/template")).await
+    }
+
+    /// Saves the server's structure as a link; the link it already has
+    /// stays as it is.
+    pub async fn create_template(&self, server: Uuid) -> Result<ServerTemplate> {
+        self.send_empty(Method::POST, &format!("/servers/{server}/template"))
+            .await
+    }
+
+    /// Saves the structure of now under the link the server has.
+    pub async fn sync_template(&self, server: Uuid) -> Result<ServerTemplate> {
+        self.send_empty(Method::PUT, &format!("/servers/{server}/template"))
+            .await
+    }
+
+    pub async fn delete_template(&self, server: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/template"))
+            .await
+    }
+
+    /// `<origin>/template/<code>`, as the web shares it.
+    pub fn template_link(&self, code: &str) -> String {
+        self.url(&format!("/template/{code}"))
     }
 
     pub async fn update_server(&self, id: Uuid, patch: &ServerPatch) -> Result<Server> {

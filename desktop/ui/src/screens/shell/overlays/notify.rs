@@ -1039,6 +1039,10 @@ pub(crate) fn radio_card(
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, checked, label)
     });
+    if let Some(desc) = desc {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(desc));
+    }
     let hover = eased(
         ui.ctx(),
         response.id.with("hover"),

@@ -268,7 +268,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 69] = [
+const KNOWN_CODES: [&str; 70] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -282,6 +282,7 @@ const KNOWN_CODES: [&str; 69] = [
     "token_invalid",
     "theme_conflict",
     "invite_invalid",
+    "template_invalid",
     "banned",
     "rate_limited",
     "quota_exceeded",
@@ -356,6 +357,7 @@ pub fn error_message(code: &str) -> &'static str {
         "token_invalid" => auth::error_token_invalid(),
         "theme_conflict" => auth::error_theme_conflict(),
         "invite_invalid" => auth::error_invite_invalid(),
+        "template_invalid" => auth::error_template_invalid(),
         "banned" => auth::error_banned(),
         "rate_limited" => auth::error_rate_limited(),
         "quota_exceeded" => auth::error_quota_exceeded(),

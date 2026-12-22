@@ -12,6 +12,7 @@
 pub mod account;
 pub mod email;
 pub mod feedback;
+pub mod layouts;
 pub mod mail;
 pub mod measure;
 pub mod push;

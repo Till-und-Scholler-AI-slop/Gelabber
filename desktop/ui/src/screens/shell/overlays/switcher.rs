@@ -13,7 +13,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::route::Route;
-use crate::screens::shell::dialogs::{ForeignInvite, InviteError, parse_invite};
+use crate::screens::shell::dialogs::{ForeignInvite, InviteError, Linked, read_link};
 use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -166,19 +166,20 @@ pub(crate) fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
 /// What the switcher lists for a query.
 enum Found {
     Place(Entry),
-    /// The invite page of this instance, which shows the server first.
-    Invite(String),
+    /// The page of an invite or a template link, which shows first what it
+    /// is about.
+    Linked(Linked),
     ForeignInvite(ForeignInvite),
 }
 
-/// `switcherResults`: the entries that match and, for an invite, the way to
-/// it. A link leads. A bare code comes last, as an ordinary word of 12
-/// letters can look like one. `own_link` is an invite link of this instance.
-fn results(entries: Vec<Entry>, query: &str, own_link: &str) -> Vec<Found> {
+/// `switcherResults`: the entries that match and, for an invite or a
+/// template link, the way to it (`linked`). A link leads. A bare code comes
+/// last, as an ordinary word of 12 letters can look like one.
+fn results(entries: Vec<Entry>, query: &str, linked: Result<Linked, InviteError>) -> Vec<Found> {
     let mut found: Vec<Found> = rank(entries, query).into_iter().map(Found::Place).collect();
-    match parse_invite(query, own_link) {
-        Ok(code) if query.contains('/') => found.insert(0, Found::Invite(code)),
-        Ok(code) => found.push(Found::Invite(code)),
+    match linked {
+        Ok(linked) if query.contains('/') => found.insert(0, Found::Linked(linked)),
+        Ok(linked) => found.push(Found::Linked(linked)),
         Err(InviteError::Foreign(Some(invite))) => found.insert(0, Found::ForeignInvite(invite)),
         Err(_) => {}
     }
@@ -188,11 +189,13 @@ fn results(entries: Vec<Entry>, query: &str, own_link: &str) -> Vec<Found> {
 fn found_row(found: &Found, theme: &Theme) -> Row {
     let (label, detail, icon) = match found {
         Found::Place(entry) => return row_of(entry, theme),
-        Found::Invite(code) => (
-            shell::switcher_open_invite().to_owned(),
-            code.clone(),
-            Icon::Link,
-        ),
+        Found::Linked(linked) => {
+            let (label, code) = match linked {
+                Linked::Invite(code) => (shell::switcher_open_invite(), code),
+                Linked::Template(code) => (shell::switcher_open_template(), code),
+            };
+            (label.to_owned(), code.clone(), Icon::Link)
+        }
         Found::ForeignInvite(invite) => (
             servers::join_open_foreign(&invite.host),
             servers::join_error_foreign().to_owned(),
@@ -259,7 +262,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             app.client.refresh_server(id);
         }
     }
-    let found = results(all, &s.picker.query, &app.client.http().invite_link("x"));
+    let linked = read_link(app.client.http(), &s.picker.query);
+    let found = results(all, &s.picker.query, linked);
     let theme = Theme::of(&ctx);
     let rows: Vec<Row> = found.iter().map(|f| found_row(f, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
@@ -312,7 +316,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     if let Some(i) = picked {
         match &found[i] {
             Found::Place(entry) => go(ui, app, entry.target),
-            Found::Invite(code) => app.nav.navigate(&format!("/invite/{code}")),
+            Found::Linked(linked) => app.nav.navigate(&linked.path()),
             Found::ForeignInvite(invite) => crate::platform::open_link(&ctx, &invite.url),
         }
         return false;
@@ -565,6 +569,7 @@ pub fn shortcut_sheet(ui: &mut Ui) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::shell::dialogs::parse_invite;
 
     fn entry(label: &str, count: i64, dot: bool) -> Entry {
         Entry {
@@ -831,7 +836,8 @@ mod tests {
         const CODE: &str = "wartungsraum";
         let labels = |query: &str, names: &[&str]| -> Vec<String> {
             let entries = names.iter().map(|name| entry(name, 0, false)).collect();
-            results(entries, query, "https://gelabber.example/invite/x")
+            let linked = parse_invite(query, "https://gelabber.example/invite/x");
+            results(entries, query, linked)
                 .iter()
                 .map(|f| found_row(f, &Theme::dark()).label)
                 .collect()

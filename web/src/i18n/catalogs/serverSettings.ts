@@ -263,6 +263,34 @@ export const serverSettings = defineCatalog(
     "invites.revoked": "Link widerrufen.",
     "invites.createdBy": "{name} · erstellt am {date}",
 
+    // Vorlagen: the server's structure as a link (GEL-142).
+    "section.template": "Vorlagen",
+    "template.hint":
+      "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen.",
+    "template.loading": "Lade die Vorlage…",
+    "template.loadFailed": "Die Vorlage konnte nicht geladen werden.",
+    "template.create": "Vorlagenlink erstellen",
+    "template.linkLabel": "Vorlagenlink",
+    "template.copy": "Link kopieren",
+    "template.updated":
+      "Stand vom {date}. Spätere Änderungen am Server kommen erst mit „Abgleichen“ in den Link.",
+    "template.sync": "Abgleichen",
+    "template.syncTitle": "Vorlagenlink abgleichen",
+    "template.contents":
+      "Im Link stehen Kategorien, Kanäle und Rollen mit ihren Rechten. Nachrichten, Mitglieder, Einladungen, Emoji und Bilder bleiben hier.",
+    "template.limited":
+      "Wer den Link hat, sieht auch die Namen dieser eingeschränkten Kanäle und Kategorien:",
+    "template.saving": "Speichern…",
+    "template.created": "Vorlagenlink erstellt.",
+    "template.synced": "Vorlagenlink abgeglichen.",
+    "template.delete": "Löschen",
+    "template.deleteTitle": "Vorlagenlink löschen?",
+    "template.deleteMessage":
+      "Der Link funktioniert dann nicht mehr. Server, die daraus erstellt wurden, bleiben.",
+    "template.deleted": "Vorlagenlink gelöscht.",
+    "template.deleteFailed": "Vorlagenlink nicht gelöscht.",
+    "template.copyFailed": "Kopieren fehlgeschlagen. Kopiere den Link manuell.",
+
     // Sicherheit: the spam limits (GEL-154).
     "section.safety": "Sicherheit",
     "safety.loading": "Lade die Sicherheitseinstellungen…",
@@ -471,6 +499,12 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden",
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
+    "audit.action.server.templateCreate":
+      "{actor} hat einen Vorlagenlink erstellt",
+    "audit.action.server.templateSync":
+      "{actor} hat den Vorlagenlink abgeglichen",
+    "audit.action.server.templateDelete":
+      "{actor} hat den Vorlagenlink gelöscht",
     "audit.renamed.emoji": "{actor} hat das Emoji {old} in {new} umbenannt",
     "audit.renamed.role": "{actor} hat die Rolle {old} in {new} umbenannt",
     "audit.renamed.category":
@@ -892,6 +926,33 @@ export const serverSettings = defineCatalog(
     "invites.revoked": "Link revoked.",
     "invites.createdBy": "{name} · created on {date}",
 
+    "section.template": "Templates",
+    "template.hint":
+      "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.",
+    "template.loading": "Loading the template…",
+    "template.loadFailed": "The template couldn’t be loaded.",
+    "template.create": "Create template link",
+    "template.linkLabel": "Template link",
+    "template.copy": "Copy link",
+    "template.updated":
+      "As of {date}. Later changes to the server reach the link only with “Sync”.",
+    "template.sync": "Sync",
+    "template.syncTitle": "Sync template link",
+    "template.contents":
+      "The link holds categories, channels and roles with their permissions. Messages, members, invites, emoji and pictures stay here.",
+    "template.limited":
+      "Whoever has the link also sees the names of these limited channels and categories:",
+    "template.saving": "Saving…",
+    "template.created": "Template link created.",
+    "template.synced": "Template link synced.",
+    "template.delete": "Delete",
+    "template.deleteTitle": "Delete template link?",
+    "template.deleteMessage":
+      "The link stops working. Servers created from it stay.",
+    "template.deleted": "Template link deleted.",
+    "template.deleteFailed": "Template link not deleted.",
+    "template.copyFailed": "Copying failed. Copy the link manually.",
+
     "section.safety": "Safety",
     "safety.loading": "Loading the safety settings…",
     "safety.loadFailed": "The safety settings couldn’t be loaded.",
@@ -1072,6 +1133,9 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} paused joins and new direct messages until they are resumed",
     "audit.action.server.joinsResume": "{actor} resumed joins",
+    "audit.action.server.templateCreate": "{actor} created a template link",
+    "audit.action.server.templateSync": "{actor} synced the template link",
+    "audit.action.server.templateDelete": "{actor} deleted the template link",
     "audit.renamed.emoji": "{actor} renamed the emoji {old} to {new}",
     "audit.renamed.role": "{actor} renamed the role {old} to {new}",
     "audit.renamed.category": "{actor} renamed the category {old} to {new}",

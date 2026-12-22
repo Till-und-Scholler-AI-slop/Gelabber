@@ -120,10 +120,15 @@ pub enum Action {
     ServerJoinsPause,
     /// An active pause of joins resumed.
     ServerJoinsResume,
+    /// The template link (GEL-142) made, synced or deleted. The entry has no
+    /// code: it opens the names of limited channels.
+    ServerTemplateCreate,
+    ServerTemplateSync,
+    ServerTemplateDelete,
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 46] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -167,6 +172,9 @@ impl Action {
         Self::MessageReactionClear,
         Self::ServerJoinsPause,
         Self::ServerJoinsResume,
+        Self::ServerTemplateCreate,
+        Self::ServerTemplateSync,
+        Self::ServerTemplateDelete,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -214,6 +222,9 @@ impl Action {
             Self::MessageReactionClear => "message.reaction_clear",
             Self::ServerJoinsPause => "server.joins_pause",
             Self::ServerJoinsResume => "server.joins_resume",
+            Self::ServerTemplateCreate => "server.template_create",
+            Self::ServerTemplateSync => "server.template_sync",
+            Self::ServerTemplateDelete => "server.template_delete",
         }
     }
 }

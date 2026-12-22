@@ -341,8 +341,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_until_idle,
-        workspace,
+        FakeApi, HOME, Reply, click_role, click_section, launcher, wait_for, wait_for_label,
+        wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -402,7 +402,7 @@ mod tests {
         wait_for_label(harness, "Übergeben…");
         // Down the page first, as the scene does: a row out of view takes
         // no click.
-        click_role(harness, Role::Link, "Gefahrenzone");
+        click_section(harness, "Gefahrenzone");
         click_role(harness, Role::Button, "Übergeben…");
         wait_for_label(harness, "Neuer Inhaber");
     }

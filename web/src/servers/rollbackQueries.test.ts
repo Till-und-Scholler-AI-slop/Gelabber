@@ -582,7 +582,9 @@ describe("a create whose answer is rejected", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     respond = incomplete;
     const create = new MutationObserver(client, createServerOptions(client));
-    await expect(create.mutate({ name: "Neu" })).rejects.toMatchObject({
+    await expect(
+      create.mutate({ name: "Neu", template: "empty" }),
+    ).rejects.toMatchObject({
       code: "malformed_answer",
     });
     expect(client.getQueryState(keys().list)?.isInvalidated).toBe(true);

@@ -4,8 +4,12 @@ import { api } from "../api/client.ts";
 import {
   isChannel,
   isMemberJoin,
+  isOwnTemplate,
   isServer,
   isServerDetail,
+  isStarterLayout,
+  isTemplateLink,
+  isTemplatePreview,
   whole,
   wholeAuditPage,
   wholeRows,
@@ -28,6 +32,7 @@ import type {
   PublicInvitePreview,
   JoinsPause,
   MemberRoles,
+  OwnTemplate,
   RoleMembers,
   RoleMembersChange,
   Server,
@@ -36,6 +41,7 @@ import type {
   ServerEmoji,
   ServerSafety,
   ServerSafetyInput,
+  TemplateLink,
   UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
@@ -59,10 +65,48 @@ export const listServers = (signal?: AbortSignal) =>
 export const getServer = (id: string, signal?: AbortSignal) =>
   api<unknown>(`/servers/${id}`, { signal }).then(wholeDetail);
 
-export const createServer = (name: string) =>
-  api<unknown>("/servers", { method: "POST", body: { name } }).then(
+/** `template` is a starter layout's id or a template link's code. */
+export const createServer = (name: string, template: string) =>
+  api<unknown>("/servers", { method: "POST", body: { name, template } }).then(
     wholeDetail,
   );
+
+/** The layouts a new server can start with, the empty one first. */
+export const listStarterLayouts = (signal?: AbortSignal) =>
+  api<unknown>("/templates", { signal }).then((rows) =>
+    wholeRows(rows, isStarterLayout, "starter layout"),
+  );
+
+/** What a template link holds (GEL-142). */
+export const previewTemplate = (code: string, signal?: AbortSignal) =>
+  api<unknown>(`/templates/${encodeURIComponent(code)}`, { signal }).then(
+    (value) => whole(value, isTemplatePreview, "template"),
+  );
+
+const wholeTemplateLink = (value: unknown): TemplateLink =>
+  whole(value, isTemplateLink, "template link");
+
+/** The owner's view of the server's template link; these four are theirs. */
+export const getTemplate = (
+  serverId: string,
+  signal?: AbortSignal,
+): Promise<OwnTemplate> =>
+  api<unknown>(`/servers/${serverId}/template`, { signal }).then((value) =>
+    whole(value, isOwnTemplate, "server template"),
+  );
+
+export const createTemplate = (serverId: string) =>
+  api<unknown>(`/servers/${serverId}/template`, { method: "POST" }).then(
+    wholeTemplateLink,
+  );
+
+export const syncTemplate = (serverId: string) =>
+  api<unknown>(`/servers/${serverId}/template`, { method: "PUT" }).then(
+    wholeTemplateLink,
+  );
+
+export const deleteTemplate = (serverId: string) =>
+  api<null>(`/servers/${serverId}/template`, { method: "DELETE" });
 
 export const updateServer = (id: string, patch: UpdateServerInput) =>
   api<unknown>(`/servers/${id}`, { method: "PATCH", body: patch }).then(
@@ -590,4 +634,8 @@ export const transferServer = (serverId: string, userId: string) =>
 /** The link people paste: same origin, web route `/invite/{code}`. */
 export function inviteUrl(code: string): string {
   return `${window.location.origin}/invite/${code}`;
+}
+
+export function templateUrl(code: string): string {
+  return `${window.location.origin}/template/${code}`;
 }

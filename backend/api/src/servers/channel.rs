@@ -605,7 +605,10 @@ impl RoleLists {
     }
 }
 
-pub async fn list_categories(db: &PgPool, server_id: Uuid) -> Result<Vec<Category>, ApiError> {
+pub async fn list_categories(
+    db: impl PgExecutor<'_>,
+    server_id: Uuid,
+) -> Result<Vec<Category>, ApiError> {
     Ok(sqlx::query_as::<_, Category>(concat!(
         "SELECT ",
         category_columns!(),
@@ -630,7 +633,10 @@ async fn get_category<'e>(
     .await?)
 }
 
-pub async fn list_channels(db: &PgPool, server_id: Uuid) -> Result<Vec<Channel>, ApiError> {
+pub async fn list_channels(
+    db: impl PgExecutor<'_>,
+    server_id: Uuid,
+) -> Result<Vec<Channel>, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
         "SELECT ",
         channel_columns!(),
@@ -645,19 +651,18 @@ pub async fn insert_category<'e>(
     db: impl PgExecutor<'e>,
     server_id: Uuid,
     name: &str,
-    starter: Option<Starter>,
 ) -> Result<Category, ApiError> {
-    // `clock_timestamp()`, not `now()`: rows created in one transaction keep
-    // their order, which `ORDER BY created_at` relies on.
+    // `clock_timestamp()`, not `now()`: a transaction that waited for the
+    // server's row gets its place in `ORDER BY created_at` after the one it
+    // waited for.
     Ok(sqlx::query_as::<_, Category>(concat!(
-        "INSERT INTO categories AS ca (server_id, name, starter_key, created_at) \
-         VALUES ($1, $2, $3, clock_timestamp()) \
+        "INSERT INTO categories AS ca (server_id, name, created_at) \
+         VALUES ($1, $2, clock_timestamp()) \
          RETURNING ",
         category_columns!()
     ))
     .bind(server_id)
     .bind(name)
-    .bind(starter)
     .fetch_one(db)
     .await?)
 }
@@ -668,17 +673,11 @@ pub async fn insert_channel<'e>(
     category_id: Option<Uuid>,
     name: &str,
     kind: ChannelKind,
-    starter: Option<Starter>,
 ) -> Result<Channel, ApiError> {
     Ok(sqlx::query_as::<_, Channel>(concat!(
-        // See `insert_category` for `clock_timestamp()`. The first channels
-        // take the time of their server (`now()` in its transaction), in
-        // order: the clients tell by it that nobody added them (GEL-115).
-        "INSERT INTO channels AS c (server_id, category_id, name, kind, starter_key, created_at) \
-         VALUES ($1, $2, $3, $4, $5::text, CASE $5::text \
-             WHEN 'general' THEN now() \
-             WHEN 'living_room' THEN now() + interval '1 microsecond' \
-             ELSE clock_timestamp() END) \
+        // See `insert_category` for `clock_timestamp()`.
+        "INSERT INTO channels AS c (server_id, category_id, name, kind, created_at) \
+         VALUES ($1, $2, $3, $4, clock_timestamp()) \
          RETURNING ",
         channel_columns!()
     ))
@@ -686,7 +685,6 @@ pub async fn insert_channel<'e>(
     .bind(category_id)
     .bind(name)
     .bind(kind.name())
-    .bind(starter)
     .fetch_one(db)
     .await?)
 }
@@ -803,7 +801,7 @@ async fn create_category(
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
     lists.check(&mut tx, server_id).await?;
-    let created = insert_category(&mut *tx, server_id, &name.expect("validated"), None).await?;
+    let created = insert_category(&mut *tx, server_id, &name.expect("validated")).await?;
     lists
         .write(&mut tx, &CATEGORY, server_id, created.id)
         .await?;
@@ -1024,7 +1022,7 @@ async fn create_channel(
 
     if !any && category_id.is_none() {
         let mut tx = state.db.begin().await?;
-        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind, None).await?;
+        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
         audit::record(
             &mut tx,
             server_id,
@@ -1053,7 +1051,7 @@ async fn create_channel(
     };
     lists.check(&mut tx, server_id).await?;
     let before = access::snapshot(&mut tx, server_id).await?;
-    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind, None).await?;
+    let created = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
     lists
         .write(&mut tx, &CHANNEL, server_id, created.id)
         .await?;

@@ -1,4 +1,5 @@
-// "Server erstellen": a name and, if the user likes, a picture (GEL-115).
+// "Server erstellen": a name, a starter layout (GEL-142) and, if the user
+// likes, a picture (GEL-115).
 // What was entered belongs to the dialog around the form (`useNewServer`),
 // so "Zurück" to its choices and forward again keeps it.
 
@@ -30,27 +31,34 @@ import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import type { NewServer } from "../servers/newServer.ts";
-import { useCreateServer } from "../servers/queries.ts";
+import { useCreateServer, useStarterLayouts } from "../servers/queries.ts";
 import { validateName } from "../servers/rules.ts";
+import type { StarterLayout } from "../servers/types.ts";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
 import { ImageCropDialog } from "./ImageCropDialog.tsx";
 import { tileInitials } from "./initials.ts";
+import { LayoutSummary } from "./LayoutPreview.tsx";
 import { GhostButton } from "./Modal.tsx";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { notifyError } from "./toasts.ts";
 import { Button } from "./ui/Button.tsx";
+import { RadioCard } from "./ui/RadioCard.tsx";
 
 /**
  * Creates the server, opens its overview and offers an invite link right
  * away: a server is only useful once people are in it.
  */
 export function CreateServerForm({
+  template,
   draft,
   onClose,
   onBack,
 }: {
+  /** The code of a template link; without one the form offers the starter
+   * layouts. */
+  template?: string;
   draft: NewServer;
   onClose: () => void;
   onBack?: () => void;
@@ -61,6 +69,8 @@ export function CreateServerForm({
   const userId = useUserId();
   const remember = useLastChannel((s) => s.remember);
   const { name, picture } = draft;
+  // Without an answer the form creates the empty layout, as it says.
+  const { data: layouts } = useStarterLayouts(template === undefined);
   const { errors, clearField, setFields, fromError } = useFormErrors();
   const mutation = useCreateServer();
 
@@ -72,7 +82,11 @@ export function CreateServerForm({
       return;
     }
     mutation.mutate(
-      { name, picture: picture?.image ?? null },
+      {
+        name,
+        template: template ?? draft.layout,
+        picture: picture?.image ?? null,
+      },
       {
         onSuccess: (detail) => {
           if (!userId || currentUserId() !== userId) return;
@@ -109,8 +123,16 @@ export function CreateServerForm({
           clearField("name");
         }}
         error={errors.fields.name}
-        hint={t("create.hint")}
+        hint={template || layouts ? undefined : t("create.hint")}
       />
+      {template === undefined && layouts ? (
+        <LayoutField
+          layouts={layouts}
+          value={draft.layout}
+          onChange={draft.setLayout}
+          disabled={mutation.isPending}
+        />
+      ) : null}
       <PictureField draft={draft} disabled={mutation.isPending} />
       <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">
@@ -125,6 +147,37 @@ export function CreateServerForm({
         </SubmitButton>
       </div>
     </form>
+  );
+}
+
+function LayoutField({
+  layouts,
+  value,
+  onChange,
+  disabled,
+}: {
+  layouts: readonly StarterLayout[];
+  value: string;
+  onChange: (id: string) => void;
+  disabled: boolean;
+}) {
+  const t = useT(servers);
+  const group = useId();
+  return (
+    <fieldset className="flex flex-col gap-2" disabled={disabled}>
+      <legend className="ui-label mb-2">{t("create.layout")}</legend>
+      {layouts.map(({ id, name, layout }) => (
+        <RadioCard
+          key={id}
+          name={group}
+          value={id}
+          checked={value === id}
+          onChange={() => onChange(id)}
+          label={name}
+          description={<LayoutSummary layout={layout} />}
+        />
+      ))}
+    </fieldset>
   );
 }
 

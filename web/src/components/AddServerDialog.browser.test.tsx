@@ -1,5 +1,6 @@
 // "Server erstellen" from the rail's "+" (GEL-115): what was entered stays
-// over "Zurück", and the picture goes up once the server exists.
+// over "Zurück", the starter layouts (GEL-142), and the picture goes up once
+// the server exists.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -11,10 +12,16 @@ import { ApiError } from "../api/client.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Server, ServerDetail } from "../servers/types.ts";
+import type {
+  Layout,
+  Server,
+  ServerDetail,
+  StarterLayout,
+} from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({
   createServer: vi.fn(),
+  listStarterLayouts: vi.fn(),
   uploadServerIcon: vi.fn(),
   navigate: vi.fn(),
   listOwnRequests: vi.fn(),
@@ -28,6 +35,7 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("../servers/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/api.ts")>()),
   createServer: fixture.createServer,
+  listStarterLayouts: fixture.listStarterLayouts,
   uploadServerIcon: fixture.uploadServerIcon,
 }));
 
@@ -64,6 +72,42 @@ const CREATED: ServerDetail = {
   emoji: [],
 };
 
+const channel = (name: string, kind: "text" | "voice" = "text") => ({
+  name,
+  kind,
+  category: 0,
+  seen_by: null,
+  talk_by: null,
+});
+const layout = (
+  channels: Layout["channels"],
+  roles: string[] = [],
+): Layout => ({
+  channels,
+  categories: [{ name: "Kanäle", seen_by: null, talk_by: null }],
+  roles: roles.map((name) => ({
+    name,
+    color: "none",
+    icon: null,
+    permissions: [],
+  })),
+});
+const LAYOUTS: StarterLayout[] = [
+  {
+    id: "empty",
+    name: "Leer",
+    layout: layout([
+      { ...channel("general"), starter_key: "general" },
+      { ...channel("lounge", "voice"), starter_key: "living_room" },
+    ]),
+  },
+  {
+    id: "gaming",
+    name: "Spielegruppe",
+    layout: layout([channel("mitspieler-gesucht")], ["Stammspieler", "Gast"]),
+  },
+];
+
 let client: QueryClient;
 const onClose = vi.fn();
 beforeEach(() => {
@@ -76,6 +120,7 @@ beforeEach(() => {
   });
   fixture.createServer.mockResolvedValue(CREATED);
   fixture.listOwnRequests.mockResolvedValue([]);
+  fixture.listStarterLayouts.mockResolvedValue(LAYOUTS);
 });
 
 const crop = page.getByRole("dialog", { name: "Bild zuschneiden" });
@@ -143,6 +188,51 @@ it.each(["", "Werkstatt"])(
 
 const create = () =>
   page.getByRole("button", { name: "Erstellen", exact: true }).click();
+const layoutCard = (name: RegExp) => page.getByRole("radio", { name });
+
+it("shows what each starter layout has and creates the chosen one", async () => {
+  await show();
+  const empty = layoutCard(/^Leer/);
+  await expect.element(empty).toBeChecked();
+  // The starter channels are named in the interface's language.
+  await expect.element(empty).toHaveAccessibleName(/allgemein.*Wohnzimmer/);
+  const gaming = layoutCard(/^Spielegruppe/);
+  await expect
+    .element(gaming)
+    .toHaveAccessibleName(/mitspieler-gesucht.*Rollen: Stammspieler, Gast/);
+  await gaming.click();
+  await page.getByRole("button", { name: "Zurück" }).click();
+  await page.getByRole("button", { name: /^Server erstellen/ }).click();
+  await expect.element(gaming).toBeChecked();
+
+  await page.getByLabelText("Name").fill("Raid");
+  await create();
+  await expect.poll(() => onClose).toHaveBeenCalledOnce();
+  expect(fixture.createServer).toHaveBeenCalledExactlyOnceWith(
+    "Raid",
+    "gaming",
+  );
+});
+
+it("creates an empty server when the layouts did not load", async () => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  fixture.listStarterLayouts.mockRejectedValue(
+    new ApiError("not_found", 404, "no such route"),
+  );
+  await show();
+  await expect
+    .element(page.getByLabelText("Name"))
+    .toHaveAccessibleDescription("Mit #allgemein und einem Sprachkanal.");
+  expect(page.getByRole("radio").elements()).toEqual([]);
+  await page.getByLabelText("Name").fill("Werkstatt");
+  await create();
+  await expect.poll(() => onClose).toHaveBeenCalledOnce();
+  expect(fixture.createServer).toHaveBeenCalledExactlyOnceWith(
+    "Werkstatt",
+    "empty",
+  );
+});
+
 const icon = () =>
   client.getQueryData<Server[]>(serverKeys.list("u1", scopeGeneration()))?.[0]
     ?.icon_url;
@@ -165,7 +255,10 @@ it("uploads the picture to the server it created", async () => {
   await create();
 
   await expect.poll(icon).toBe("/api/server-icons/neu");
-  expect(fixture.createServer).toHaveBeenCalledExactlyOnceWith("Werkstatt");
+  expect(fixture.createServer).toHaveBeenCalledExactlyOnceWith(
+    "Werkstatt",
+    "empty",
+  );
   const [id, image] = fixture.uploadServerIcon.mock.lastCall!;
   expect(id).toBe("s1");
   const { width, height } = await createImageBitmap(image as Blob);
