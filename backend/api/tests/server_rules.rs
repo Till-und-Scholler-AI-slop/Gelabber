@@ -2,6 +2,7 @@
 //! who has not cannot do, and who is never asked.
 
 use crate::common;
+use crate::directory::answer;
 use crate::moderation::{lift, time_out};
 use crate::safety_raid::{
     assert_refused, channel, create_server, id, invite, join, media_ticket, member_of, post,
@@ -253,6 +254,42 @@ async fn a_newcomer_takes_part_only_after_accepting(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     let joined = join(&mut cara, &code).await;
     assert_eq!(joined.body["needs_rules"], true, "{}", joined.body);
+}
+
+/// Being let in after a request to join (GEL-153) does not stand in for
+/// accepting the rules.
+#[sqlx::test]
+async fn an_accepted_request_still_leads_to_the_rules(pool: PgPool) {
+    let state = state(pool);
+    let mut owner = user(&state, "ada@example.com", "Ada").await;
+    let mut bob = user(&state, "bob@example.com", "Bob").await;
+    let mut cara = user(&state, "cara@example.com", "Cara").await;
+    let server = create_server(&mut owner, "Team").await;
+    let (server_id, text) = (id(&server), channel(&server, "text"));
+    member_of(&mut owner, &mut bob, &server_id).await;
+    write_rules(&mut owner, &server_id).await;
+    let res = patch(&mut owner, &server_id, json!({ "join_approval": true })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Bob may not let people in, so their link leads to a request.
+    let code = invite(&mut bob, &server_id).await;
+    let res = cara
+        .send(
+            Method::POST,
+            &format!("/api/invites/{code}/request"),
+            Some(json!({ "message": "" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let cara_id = cara.user_id().parse().unwrap();
+    let res = answer(&mut owner, server_id.parse().unwrap(), cara_id, "accept").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    assert_eq!(needs_rules(&mut cara, &server_id).await, true);
+    assert_refused(&post(&mut cara, &text, "Hallo").await, REFUSED, "send");
+    let res = accept(&mut cara, &server_id, 0).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_writes(&mut cara, &text, "after accepting").await;
 }
 
 /// "Ask everyone again" is the owner's alone and reaches everybody else. An
