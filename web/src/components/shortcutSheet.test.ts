@@ -5,6 +5,7 @@ import { callSheetKeys, callShortcut, keyPress } from "../voice/shortcuts.ts";
 import { accountStep } from "./accountKeys.ts";
 import { enterSends } from "./composerEnter.ts";
 import { messageKey } from "./messageKeys.ts";
+import { orderStep } from "./railOrder.ts";
 import { listStep, rowStep } from "./rowKeys.ts";
 import { isMenuKey } from "./rowMenuTrigger.ts";
 import {
@@ -367,6 +368,8 @@ describe("the table of fixed keys", () => {
     };
     for (const [id, kind] of Object.entries(kinds))
       expect(shellShortcut(press(id as ShortcutId))?.kind, id).toBe(kind);
+    expect(orderStep(press("moveServer", 0))).toBe(-1);
+    expect(orderStep(press("moveServer", 1))).toBe(1);
     expect(searchKey(press("search"), anywhere)).toBe("conversation");
     expect(searchKey(press("searchWide"), anywhere)).toBe("wide");
     expect(paneJump(press("firstUnread"), { inText: false })).toBe(

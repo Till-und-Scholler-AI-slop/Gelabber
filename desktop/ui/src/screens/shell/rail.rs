@@ -3,7 +3,9 @@
 //! with its edge pill, unread count, call marker and tooltip, the bands at
 //! the list's edges for a mention or a Live out of view (GEL-173), and
 //! under the list a line and the "Server hinzufügen" and "Entdecken" tiles
-//! (GEL-74).
+//! (GEL-74). The servers can be ordered (`order`, GEL-189).
+
+pub(super) mod order;
 
 use egui::{Color32, CornerRadius, Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::store::RailCallLine;
@@ -530,6 +532,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let shift_id = Id::unique("rail-band-shift");
     let shift: Option<f32> = ui.ctx().data_mut(|d| d.remove_temp(shift_id));
     let mut clicked: Option<(Uuid, Option<Uuid>)> = None;
+    let can_order = app.client.with_state(|s| s.orders_servers());
+    let by_mouse = can_order && !order::by_finger(ui);
+    let carried = order::carried(ui);
+    let follow = order::follow(ui);
+    let mut moved: Option<(Uuid, usize)> = None;
     // The server list is one Tab stop; ↑ and ↓ move between servers.
     let nav: Vec<common::NavRow> = servers
         .iter()
@@ -628,7 +635,26 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 }
                 let is_active = active == Some(*id);
                 let stop = roved.is_stop(i, 0) || ui.memory(|m| m.has_focus(item));
-                let response = common::click_stop(ui, tile, item, stop);
+                let mut response = common::click_stop(ui, tile, item, stop);
+                if by_mouse {
+                    response = response.interact(egui::Sense::DRAG);
+                    if let Some(to) =
+                        order::drag(ui, &response, *id, i, servers.len(), list, area.top())
+                    {
+                        moved = Some((*id, to));
+                    }
+                }
+                if can_order && let Some(direction) = order::key(ui, &response) {
+                    moved = order::step(i, servers.len(), direction).map(|to| (*id, to));
+                }
+                if follow == Some(*id) {
+                    ui.scroll_to_rect(tile, None);
+                }
+                let is_carried = carried.is_some_and(|drag| drag.server == *id);
+                let opacity = ui.opacity();
+                if is_carried {
+                    ui.set_opacity(opacity * 0.4);
+                }
                 if roved.has_focus_within(i)
                     && ui.input(|i| {
                         i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
@@ -684,7 +710,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     row_menu::open(ui.ctx(), Owner::Server(*id, name.clone()), tile, Some(item));
                 }
                 // The open menu takes the tooltip's place.
-                if !row_menu::is_open_for(ui.ctx(), *id) {
+                if !is_carried && !row_menu::is_open_for(ui.ctx(), *id) {
                     // Who is in voice in the text colour, the unread line
                     // muted, where a click leads the quietest.
                     Tooltip::new(name)
@@ -772,8 +798,30 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     };
                     clicked = Some((*id, target));
                 }
+                ui.set_opacity(opacity);
+                if let Some(drag) = carried.filter(|_| is_carried) {
+                    order::mark(ui, &theme, i, list, area);
+                    if let Some((over, tile)) = order::carried_ui(ui, drag) {
+                        server_tile(
+                            &over,
+                            app,
+                            &theme,
+                            tile,
+                            *id,
+                            name,
+                            server.icon.as_deref(),
+                            is_active,
+                            response.hovered(),
+                            *muted,
+                        );
+                    }
+                }
             }
         });
+    if let Some((server, to)) = moved {
+        order::move_to(ui.ctx(), app.client, server, to);
+    }
+    order::announce(ui, list, servers.len());
     // The lower band, after the list in Tab order.
     let jumped_below = loaded
         .then(|| {
@@ -1491,6 +1539,7 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
 
     const JONAS_DM: &str = "00000000-0000-4000-8000-0000000000e1";
 
@@ -2591,6 +2640,264 @@ mod tests {
         crate::screens::settings::prefs::update(&h.ctx, |p| p.reduced_motion = true);
         let jump = places_after_click(&mut h, ABOVE, BELOW);
         assert_eq!(jump, [end, top], "there in one step");
+    }
+
+    /// "Server 00" and on, `count` of them, which keep the order they are
+    /// given (GEL-189); the second value is that order.
+    fn ordered_servers(count: usize) -> (FakeApi, Arc<Mutex<Vec<String>>>) {
+        let order = Arc::new(Mutex::new((0..count).map(sixteen_id).collect::<Vec<_>>()));
+        let kept = order.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/servers") => {
+                let list: Vec<serde_json::Value> = kept
+                    .lock()
+                    .expect("order")
+                    .iter()
+                    .map(|id| {
+                        let mut entry = server(id, &format!("Server {}", &id[id.len() - 2..]));
+                        entry["rail_position"] = json!(null);
+                        entry
+                    })
+                    .collect();
+                Some(Reply::json(json!(list)))
+            }
+            ("PUT", "/users/me/server-order") => {
+                let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+                *kept.lock().expect("order") =
+                    serde_json::from_value(sent["server_ids"].clone()).expect("ids");
+                Some(Reply::status(204, json!(null)))
+            }
+            _ => {
+                let mut reply = sixteen_routes(method, path, body)?;
+                if method == "GET" && path.starts_with("/servers/") {
+                    reply.body["rail_position"] = json!(null);
+                }
+                Some(reply)
+            }
+        });
+        (api, order)
+    }
+
+    /// The servers' numbers as the rail shows them, top to bottom.
+    fn numbers(h: &Harness<'_>) -> Vec<usize> {
+        let mut tiles: Vec<(f32, usize)> = (0..16)
+            .filter_map(|n| {
+                let tile = tile_rect(h, &format!("Server {n:02}"))?;
+                Some((tile.top(), n))
+            })
+            .collect();
+        tiles.sort_by(|a, b| a.0.total_cmp(&b.0));
+        tiles.into_iter().map(|(_, n)| n).collect()
+    }
+
+    fn hold(h: &mut Harness<'_>, pos: egui::Pos2, pressed: bool) {
+        hold_by(h, egui::PointerButton::Primary, pos, pressed);
+    }
+
+    fn hold_by(h: &mut Harness<'_>, button: egui::PointerButton, pos: egui::Pos2, pressed: bool) {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+
+    /// Presses on `name`'s tile and carries it to the height `y`.
+    fn carry(h: &mut Harness<'_>, name: &str, y: f32) -> egui::Pos2 {
+        carry_by(h, egui::PointerButton::Primary, name, y)
+    }
+
+    fn carry_by(
+        h: &mut Harness<'_>,
+        button: egui::PointerButton,
+        name: &str,
+        y: f32,
+    ) -> egui::Pos2 {
+        let from = tile_rect(h, name).expect("tile").center();
+        h.hover_at(from);
+        h.step();
+        hold_by(h, button, from, true);
+        let to = egui::pos2(from.x, y);
+        for at in [from.lerp(to, 0.5), to, to] {
+            h.hover_at(at);
+            h.step();
+        }
+        to
+    }
+
+    /// GEL-189: a tile dropped between two others goes there, is written,
+    /// and stays once the list is read again; the page does not change.
+    #[test]
+    fn a_dragged_tile_goes_where_it_is_dropped() {
+        use crate::app::testkit::wait_until_idle;
+        let _config = TempConfig::new("rail-drag");
+        let (api, order) = ordered_servers(4);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
+        wait_until_idle(&mut h);
+        // Into the gap over the last one.
+        let gap = tile_rect(&h, "Server 03").expect("tile").top() - 8.0;
+        let at = carry(&mut h, "Server 00", gap + 6.0);
+        let image = h.render().expect("render");
+        let line = image.get_pixel(at.x as u32 - 26, gap as u32).0;
+        let accent = crate::theme::Theme::dark().c.accent;
+        assert_eq!(line[..3], accent.to_array()[..3], "the line in the gap");
+        hold(&mut h, at, false);
+        wait_for(&mut h, "the new order", |h| numbers(h) == [1, 2, 0, 3]);
+        assert!(
+            h.query_by_role_and_label(Role::Status, "Position 3 von 4")
+                .is_some()
+        );
+        wait_until_idle(&mut h);
+        assert_eq!(numbers(&h), [1, 2, 0, 3]);
+        assert_eq!(*order.lock().expect("order"), [1, 2, 0, 3].map(sixteen_id));
+        assert_eq!(h.state_mut().app().expect("app").nav().route().path(), "/d");
+    }
+
+    /// Esc puts a carried tile back, and so does the gap beside its place.
+    #[test]
+    fn a_tile_stays_after_esc_or_beside_its_place() {
+        use crate::app::testkit::wait_until_idle;
+        let _config = TempConfig::new("rail-drag-esc");
+        let (api, _) = ordered_servers(4);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
+        wait_until_idle(&mut h);
+        let last = tile_rect(&h, "Server 03").expect("tile").bottom();
+        let at = carry(&mut h, "Server 00", last);
+        h.key_press(egui::Key::Escape);
+        h.step();
+        hold(&mut h, at, false);
+        let second = tile_rect(&h, "Server 01").expect("tile").top();
+        let at = carry(&mut h, "Server 00", second);
+        hold(&mut h, at, false);
+        wait_until_idle(&mut h);
+        assert_eq!(numbers(&h), [0, 1, 2, 3]);
+        assert!(!api.saw("PUT /users/me/server-order"));
+    }
+
+    /// Only the left button moves a tile: the right one opens its menu.
+    #[test]
+    fn the_other_buttons_move_no_tile() {
+        use crate::app::testkit::wait_until_idle;
+        let _config = TempConfig::new("rail-drag-buttons");
+        let (api, _) = ordered_servers(4);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
+        wait_until_idle(&mut h);
+        let last = tile_rect(&h, "Server 03").expect("tile").bottom();
+        for button in [egui::PointerButton::Secondary, egui::PointerButton::Middle] {
+            let at = carry_by(&mut h, button, "Server 00", last);
+            hold_by(&mut h, button, at, false);
+            wait_until_idle(&mut h);
+            assert_eq!(numbers(&h), [0, 1, 2, 3], "{button:?}");
+        }
+        assert!(!api.saw("PUT /users/me/server-order"));
+    }
+
+    /// Strg/⌘+Umschalt+↑/↓ moves the focused tile, which keeps the focus and
+    /// stays in view; at the end nothing happens.
+    #[test]
+    fn the_keys_move_the_focused_tile() {
+        use crate::app::testkit::{focused_label, wait_until_idle};
+        use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
+        let _config = TempConfig::new("rail-order-keys");
+        let (api, order) = ordered_servers(3);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2]);
+        wait_until_idle(&mut h);
+        h.get_by_role_and_label(Role::Link, "Server 00").focus();
+        h.step();
+        let (up, down) = (0, 1);
+        for (key, shown) in [
+            (down, [1, 0, 2]),
+            (down, [1, 2, 0]),
+            (down, [1, 2, 0]),
+            (up, [1, 0, 2]),
+        ] {
+            press(&mut h, Row::MoveServer, key);
+            h.run_steps(3);
+            assert_eq!(numbers(&h), shown);
+            assert_eq!(focused_label(&h).as_deref(), Some("Server 00"));
+        }
+        assert!(
+            h.query_by_role_and_label(Role::Status, "Position 2 von 3")
+                .is_some()
+        );
+        wait_until_idle(&mut h);
+        assert_eq!(*order.lock().expect("order"), [1, 0, 2].map(sixteen_id));
+    }
+
+    /// The tile's menu moves it, greyed out at the end.
+    #[test]
+    fn the_menu_moves_a_tile() {
+        use crate::app::testkit::{click_role, focused_label, wait_until_idle};
+        let _config = TempConfig::new("rail-order-menu");
+        let (api, order) = ordered_servers(3);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2]);
+        wait_until_idle(&mut h);
+        // The list's one Tab stop, then down.
+        h.get_by_role_and_label(Role::Link, "Server 00").focus();
+        h.run_steps(2);
+        for _ in 0..2 {
+            h.key_press(egui::Key::ArrowDown);
+            h.run_steps(2);
+        }
+        wait_for(&mut h, "the focus on the tile", |h| {
+            focused_label(h).as_deref() == Some("Server 02")
+        });
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        wait_for(&mut h, "the menu", |h| {
+            h.query_by_role_and_label(Role::MenuItem, "Nach unten")
+                .is_some()
+        });
+        assert!(
+            h.get_by_role_and_label(Role::MenuItem, "Nach unten")
+                .accesskit_node()
+                .is_disabled()
+        );
+        click_role(&mut h, Role::MenuItem, "Nach oben");
+        wait_for(&mut h, "the new order", |h| numbers(h) == [0, 2, 1]);
+        wait_until_idle(&mut h);
+        assert_eq!(*order.lock().expect("order"), [0, 2, 1].map(sixteen_id));
+    }
+
+    /// A v0.30 server keeps no order: no entries, no keys and no drag
+    /// (remove in v0.32).
+    #[test]
+    fn a_server_without_an_order_offers_no_moves() {
+        use crate::app::testkit::wait_until_idle;
+        let _config = TempConfig::new("rail-order-none");
+        let api = sixteen_servers();
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| {
+            tile_rect(h, "Server 02").is_some()
+        });
+        wait_until_idle(&mut h);
+        let before = numbers(&h);
+        let third = tile_rect(&h, "Server 02").expect("tile").bottom();
+        let at = carry(&mut h, "Server 00", third);
+        hold(&mut h, at, false);
+        h.get_by_role_and_label(Role::Link, "Server 00").focus();
+        h.step();
+        let keys = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        h.key_press_modifiers(keys, egui::Key::ArrowDown);
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        h.run_steps(3);
+        assert!(
+            h.query_by_role_and_label(Role::MenuItem, "Server verlassen")
+                .is_some()
+        );
+        assert!(
+            h.query_by_role_and_label(Role::MenuItem, "Nach unten")
+                .is_none()
+        );
+        wait_until_idle(&mut h);
+        assert_eq!(numbers(&h), before);
+        assert!(!api.saw("PUT /users/me/server-order"));
     }
 
     /// Tabs to Wohnzimmer's tile on the rail and opens its menu with

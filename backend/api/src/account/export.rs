@@ -609,7 +609,8 @@ struct SessionRow {
 
 /// One of `servers` in `account.json`: a membership, with the nickname
 /// (GEL-91), the about text and the pronouns (GEL-94) the person chose
-/// there. Its pictures are files of their own.
+/// there. Its pictures are files of their own. The list is in the order the
+/// person gave their servers (GEL-189).
 #[derive(Serialize, FromRow)]
 struct ServerRow {
     id: Uuid,
@@ -915,15 +916,16 @@ impl Archive {
             .fetch_all(&db),
         )?;
         let servers: Vec<ServerRow> = self.wait(
-            sqlx::query_as(
+            sqlx::query_as(concat!(
                 "SELECT s.id, s.name, s.owner_id = $1 AS owner, m.joined_at, m.nickname, \
                         m.bio, m.pronouns, m.avatar_url, m.banner_url, \
                         CASE WHEN m.rules_accepted_at IS NOT NULL \
                              THEN m.rules_accepted_version END AS rules_accepted_version, \
                         m.rules_accepted_at \
                  FROM server_members m JOIN servers s ON s.id = m.server_id \
-                 WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
-            )
+                 WHERE m.user_id = $1 ORDER BY ",
+                crate::servers::order::rail_order!()
+            ))
             .bind(user_id)
             .fetch_all(&db),
         )?;

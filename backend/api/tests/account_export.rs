@@ -1176,9 +1176,25 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    // So is the order he gave his servers (GEL-189).
+    let ids = |servers: &Value| -> Vec<Value> {
+        let servers = servers.as_array().unwrap();
+        servers.iter().map(|server| server["id"].clone()).collect()
+    };
+    let mut order = ids(&bob.send(Method::GET, "/api/servers", None).await.body);
+    order.reverse();
+    let res = bob
+        .send(
+            Method::PUT,
+            "/api/users/me/server-order",
+            Some(json!({ "server_ids": order })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     request_parts(&mut bob, json!({})).await;
     assert_eq!(built(&state, uuid(bob.user_id())).await, "ready");
     let account = json_entry(&download(&mut bob).await, "account.json");
+    assert_eq!(ids(&account["servers"]), order);
     let joined = |id: &str| {
         let servers = account["servers"].as_array().unwrap();
         servers.iter().find(|server| server["id"] == id).unwrap()

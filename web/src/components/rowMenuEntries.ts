@@ -32,6 +32,8 @@ export type MenuIcon =
   | "eye"
   | "users"
   | "arrow-right"
+  | "arrow-up"
+  | "arrow-down"
   | "pin"
   | "close";
 
@@ -254,13 +256,22 @@ function voiceChatNotifications(
   };
 }
 
-/** What a server's own entries do. */
-export type ServerMenuActions = { invite: () => void; leave: () => void };
+/** A server's moves up and down the rail (GEL-189), `null` at that end. */
+export type ServerMoves = Record<"up" | "down", (() => void) | null>;
+
+/** What a server's own entries do; `moves` is `null` where the rail cannot
+ * be ordered. */
+export type ServerMenuActions = {
+  invite: () => void;
+  leave: () => void;
+  moves: ServerMoves | null;
+};
 
 /**
  * A server's own entries, after its notification entries: invite for those
- * who may, and for everyone but the owner, leave, last and red. The owner
- * cannot leave; they delete or hand over the server in its settings.
+ * who may, up and down the rail, and for everyone but the owner, leave,
+ * last and red. The owner cannot leave; they delete or hand over the server
+ * in its settings.
  */
 export function serverEntries(
   server: Pick<Server, "role" | "permissions">,
@@ -274,6 +285,25 @@ export function serverEntries(
       icon: "link",
       onSelect: actions.invite,
     });
+  if (actions.moves) {
+    const { up, down } = actions.moves;
+    entries.push(
+      {
+        kind: "item",
+        label: translate(shell, "serverMenu.moveUp"),
+        icon: "arrow-up",
+        disabled: up === null,
+        onSelect: () => up?.(),
+      },
+      {
+        kind: "item",
+        label: translate(shell, "serverMenu.moveDown"),
+        icon: "arrow-down",
+        disabled: down === null,
+        onSelect: () => down?.(),
+      },
+    );
+  }
   if (server.role !== "owner") {
     if (entries.length > 0) entries.push({ kind: "separator" });
     entries.push({

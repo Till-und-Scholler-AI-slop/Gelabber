@@ -152,6 +152,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
         "choose_role" => servers::error_member_roles_not_saved(),
+        crate::ORDER_SERVERS => shell::rail_order_not_saved(),
         "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
         "voice_move" => gelabber_i18n::voice::error_not_moved(),
         "voice_mute" => gelabber_i18n::voice::error_mute_not_changed(),
@@ -565,6 +566,9 @@ pub struct State {
     /// Roles the user just picked (`true`) or handed back, by role, until
     /// the server answers (GEL-163).
     pub role_choices: HashMap<Uuid, bool>,
+    /// The order the user just gave the servers, until the server answers
+    /// (GEL-189): a list read meanwhile is shown in it.
+    pub(crate) server_order: Option<Vec<Uuid>>,
     /// How often each op failed: a view that waits for an answer compares
     /// counts, which an op failing between two frames still changes.
     pub failures: HashMap<String, u64>,
@@ -1437,6 +1441,9 @@ impl State {
             self.forget_server(id);
         }
         self.servers = list;
+        if let Some(order) = self.server_order.clone() {
+            self.sort_servers(&order);
+        }
         self.servers_loaded = true;
         self.servers_fetched = Some(Instant::now());
     }

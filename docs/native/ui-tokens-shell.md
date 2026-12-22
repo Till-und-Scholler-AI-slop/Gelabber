@@ -347,6 +347,15 @@ pinned to the bottom).
 - Loading state: 3 placeholder tiles (`ServerRail.tsx:171-182`, `index.css:516-519,
   556-567`): rows 60px, tile bg `--lr-surface`, opacity pulse 1 → 0.45, 1.4s
   ease-in-out infinite alternate.
+- Order (v0.31, GEL-189; `railOrder.ts`, native `shell/rail/order.rs`): the account's own,
+  the same on all its devices. A tile is dragged with the mouse: it stays in its row at
+  opacity 0.4, a copy follows the pointer, and a 60×3 line in `--lr-accent` marks the gap
+  it would go to, none in the gaps beside its own row. Esc puts it back; held at the edge,
+  the list scrolls. A finger never drags. On a focused tile Strg/⌘+Umschalt+↑/↓ moves it
+  one row and keeps the focus on it. The tile's menu has "Nach oben" and "Nach unten",
+  greyed out at the ends. After each move a live region says "Position 3 von 8". A failed
+  write puts the order back with the toast "Reihenfolge nicht gespeichert." DMs, inbox,
+  "Server hinzufügen" and "Entdecken" keep their places.
 
 ### 4.4 Server tile (`ServerRail.tsx:358-450`, `index.css:523-555`, `chat.css:2110-2112`)
 

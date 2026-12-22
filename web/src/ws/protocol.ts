@@ -292,6 +292,11 @@ export type AccountFrame =
       op: "pv";
     }
   | {
+      /** The account put its servers in another order on some device
+       * (GEL-189): fetch the list again. */
+      op: "so";
+    }
+  | {
       /** The account's scheduled messages changed (GEL-96): fetch them
        * again. */
       op: "sc";
@@ -463,6 +468,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "bl" ||
     op === "nn" ||
     op === "pv" ||
+    op === "so" ||
     op === "sc" ||
     op === "bm" ||
     op === "nf" ||

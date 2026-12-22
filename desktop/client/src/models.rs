@@ -972,6 +972,15 @@ pub struct Server {
     /// Never from a v0.29 server (remove in v0.31).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_rules: bool,
+    /// The server's place in the account's own order (GEL-189), `Some(None)`
+    /// until the account orders its servers; the list comes in that order.
+    /// `None` from a v0.30 server, which keeps no order (remove in v0.32).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rail_position: Option<Option<i32>>,
 }
 
 /// The times after which a server may move idle members, in seconds
@@ -5762,6 +5771,10 @@ pub enum ServerFrame {
     /// `/privacy`.
     #[serde(rename = "pv")]
     Privacy,
+    /// The account put its servers in another order on some device
+    /// (GEL-189): fetch the list again.
+    #[serde(rename = "so")]
+    ServerOrder,
     /// The account's scheduled messages changed (GEL-96): fetch them.
     #[serde(rename = "sc")]
     Scheduled,

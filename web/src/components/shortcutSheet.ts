@@ -77,6 +77,13 @@ const SHEET = [
         on: ["ArrowUp", "ArrowDown"],
         label: "shortcuts.server",
       },
+      // On a focused tile of the rail (railOrder.ts, GEL-189).
+      {
+        id: "moveServer",
+        with: ["mod", "shift"],
+        on: ["ArrowUp", "ArrowDown"],
+        label: "shortcuts.moveServer",
+      },
       // Whatever is open takes Esc first (MessagePane).
       { id: "escape", on: ["Escape"], label: "shortcuts.escape" },
       {

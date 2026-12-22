@@ -24,6 +24,7 @@ pub enum Row {
     UnreadChannel,
     MentionChannel,
     Server,
+    MoveServer,
     Escape,
     ServerRead,
     SwitchInstance,
@@ -138,6 +139,13 @@ const GENERAL: &[Line] = &[
         CTRL.plus(ALT),
         UP_DOWN,
         shell::shortcuts_server,
+    ),
+    // On a focused tile of the rail (rail/order.rs, GEL-189).
+    line(
+        Row::MoveServer,
+        CTRL.plus(SHIFT),
+        UP_DOWN,
+        shell::shortcuts_move_server,
     ),
     // Whatever is open takes Esc first (chat `overlay_open`).
     line(Row::Escape, PLAIN, &[Key::Escape], shell::shortcuts_escape),
