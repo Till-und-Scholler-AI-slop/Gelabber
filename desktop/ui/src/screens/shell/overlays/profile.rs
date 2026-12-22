@@ -25,6 +25,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
+use crate::screens::server_settings::transfer;
 use crate::screens::settings::badges;
 use crate::screens::settings::card::{CardPerson, lay_card};
 use crate::screens::settings::profile::is_stored_avatar;
@@ -50,6 +51,9 @@ pub struct MemberDialog {
     roles: Box<Roles>,
     /// The spoilers of the card's "About me" clicked open.
     revealed: HashSet<usize>,
+    /// "Server übergeben" to the member (GEL-134), in place of the profile
+    /// until it closes.
+    transfer: Option<transfer::Dialog>,
 }
 
 impl MemberDialog {
@@ -62,6 +66,7 @@ impl MemberDialog {
             requested: false,
             roles: Box::default(),
             revealed: HashSet::new(),
+            transfer: None,
         }
     }
 
@@ -651,6 +656,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         return false;
     };
     roles::poll(ui, app, &mut d.roles, &detail);
+    if let Some(dialog) = &mut d.transfer {
+        if dialog.show(&ctx, app, &detail) {
+            return true;
+        }
+        d.transfer = None;
+    }
     struct Data {
         server_name: String,
         role: Role,
@@ -676,6 +687,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         /// The member has a nickname in the server (GEL-91): "Spitznamen
         /// zurücksetzen".
         nickname: bool,
+        /// The owner may hand the server to the member (GEL-134).
+        transfer: bool,
         busy: bool,
         dm: Option<Uuid>,
         /// "Nachricht senden": not where the server would refuse the DM
@@ -763,6 +776,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }),
             timed_out: crate::timeout::active(&ctx, m.timeout_until, now).is_some(),
             nickname: m.nickname.is_some(),
+            transfer: detail.server.role == Role::Owner && transfer::can_receive(&detail, m),
             busy: ["kick", "ban", "timeout", "lift_timeout", "nickname_reset"]
                 .iter()
                 .any(|kind| {
@@ -933,6 +947,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     busy: data.busy,
                     timed_out: data.timed_out,
                     nickname: data.nickname,
+                    transfer: data.transfer,
                 };
                 direct = moderation(ui, d, &data.name, offers, &mut ask);
             }
@@ -945,6 +960,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     match direct {
         Some(Direct::LiftTimeout) => app.client.lift_timeout(d.server, d.member),
         Some(Direct::ResetNickname) => app.client.reset_server_nickname(d.server, d.member),
+        Some(Direct::Transfer) => d.transfer = Some(transfer::Dialog::to(d.member)),
         None => {}
     }
     if let Some((channel, member)) = search_in.zip(member)
@@ -977,19 +993,24 @@ struct Offers {
     /// They have a nickname in the server (GEL-91): "Spitznamen
     /// zurücksetzen".
     nickname: bool,
+    /// The server can go to them (GEL-134): "Besitz übertragen".
+    transfer: bool,
 }
 
-/// A moderation done at once, without a question.
+/// What the moderation leaves to [`member_dialog`]: done at once, or with
+/// a dialog of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Direct {
     LiftTimeout,
     ResetNickname,
+    Transfer,
 }
 
 /// `.member-moderation`: a hairline, the caps summary with its chevron,
 /// then the small buttons when open: "Auszeit …" (GEL-113), while one runs
 /// "Auszeit aufheben", "Spitznamen zurücksetzen" for a nickname (GEL-91),
-/// kick and ban. What was done at once.
+/// "Besitz übertragen" for the owner (GEL-134), kick and ban. The one
+/// clicked that asks nothing here.
 fn moderation(
     ui: &mut Ui,
     d: &mut MemberDialog,
@@ -1001,6 +1022,7 @@ fn moderation(
         busy,
         timed_out,
         nickname,
+        transfer,
     } = offers;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1050,6 +1072,7 @@ fn moderation(
         let give = ui.add(small(members::moderation_timeout()));
         let lift = timed_out.then(|| ui.add(small(members::moderation_timeout_lift())));
         let reset = nickname.then(|| ui.add(small(members::moderation_nickname_reset())));
+        let hand_on = transfer.then(|| ui.add(small(members::moderation_transfer())));
         let kick = ui.add(
             Button::new(members::moderation_kick())
                 .variant(ButtonVariant::DangerOutline)
@@ -1075,6 +1098,8 @@ fn moderation(
             Some(Direct::LiftTimeout)
         } else if reset.is_some_and(|b| b.clicked()) {
             Some(Direct::ResetNickname)
+        } else if hand_on.is_some_and(|b| b.clicked()) {
+            Some(Direct::Transfer)
         } else {
             None
         }
@@ -1542,6 +1567,43 @@ mod tests {
                 .query_by_role_and_label(Role::Label, "Rollen")
                 .is_none()
         );
+    }
+
+    /// GEL-134: the owner hands the server on from the member's profile:
+    /// the dialog names them, and closed it gives way to the profile again.
+    #[test]
+    fn the_owner_starts_a_transfer_from_a_members_profile() {
+        use crate::app::testkit::{click_role, wait_for_label};
+        let _config = TempConfig::new("member-profile-transfer");
+        let base = jonas_route(false, Log::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            let mut reply = base(method, path, body)?;
+            if path == format!("/servers/{HOME}") {
+                reply.body["role"] = json!("owner");
+                reply.body["permissions"]
+                    .as_array_mut()?
+                    .push(json!("moderate_members"));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        // The moderation lies at the end of the card: all of it in the window.
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        click_role(&mut harness, Role::Button, "Moderation");
+        click_role(&mut harness, Role::Button, "Besitz übertragen");
+        wait_for_label(&mut harness, "Jonas @jonas");
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Button, "Übergeben")
+                .accesskit_node()
+                .is_disabled()
+        );
+        click_role(&mut harness, Role::Button, "Abbrechen");
+        wait_for_label(&mut harness, "Besitz übertragen");
+        assert!(!api.saw(&format!("POST /servers/{HOME}/transfer")));
     }
 
     thread_local! {

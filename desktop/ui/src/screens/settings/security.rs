@@ -31,6 +31,7 @@ use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message, field_message, format_day};
 use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::screens::server_settings::transfer;
+use crate::screens::server_settings::typed_name::{DeleteAnswer, DeleteDialog};
 use crate::screens::shell::overlays::confirm::check_row;
 use crate::screens::shell::overlays::notify;
 use crate::task::Pending;
@@ -1071,8 +1072,7 @@ enum ServerStep {
     /// "Server löschen" once its name is typed.
     Delete {
         server: OwnedServer,
-        name: String,
-        errors: FormErrors,
+        dialog: DeleteDialog,
     },
 }
 
@@ -1256,13 +1256,12 @@ fn owned_dialog(
                     .inner;
                 match clicked {
                     Some(0) => {
-                        step = Some(ServerStep::Transfer(server.id, transfer::Dialog::default()));
+                        step = Some(ServerStep::Transfer(server.id, transfer::Dialog::search()));
                     }
                     Some(_) => {
                         step = Some(ServerStep::Delete {
                             server: server.clone(),
-                            name: String::new(),
-                            errors: FormErrors::default(),
+                            dialog: DeleteDialog::default(),
                         });
                     }
                     None => {}
@@ -1310,8 +1309,7 @@ fn server_step(ui: &mut Ui, app: &mut AppCtx, dialog: &mut CloseDialog) {
         }
         Some(ServerStep::Delete {
             server,
-            name,
-            errors,
+            dialog: ask,
         }) => {
             let key = format!("delete_server:{}", server.id);
             let pending = op_pending(app, &key);
@@ -1324,91 +1322,27 @@ fn server_step(ui: &mut Ui, app: &mut AppCtx, dialog: &mut CloseDialog) {
                     dialog.step = None;
                     return;
                 }
-                _ => delete_server_dialog(&ctx, app, server, name, errors, pending),
+                _ => {
+                    if pending {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                    }
+                    let label = pending.then_some(texts::delete_deleting());
+                    match ask.show(&ctx, server.id, &server.name, label) {
+                        DeleteAnswer::Asking => true,
+                        DeleteAnswer::Cancelled => false,
+                        DeleteAnswer::Confirmed => {
+                            crate::screens::shell::leave_server(&ctx, app.client, server.id);
+                            app.client.delete_server(server.id);
+                            true
+                        }
+                    }
+                }
             }
         }
     };
     if !open {
         dialog.step = None;
     }
-}
-
-/// "Server „…“ endgültig löschen?" with its name typed to confirm, as it
-/// is the last step before a server and everything in it goes. False once
-/// it closes without deleting.
-fn delete_server_dialog(
-    ctx: &egui::Context,
-    app: &mut AppCtx,
-    server: &OwnedServer,
-    name: &mut String,
-    errors: &mut FormErrors,
-    pending: bool,
-) -> bool {
-    let title = server_texts::danger_delete_title(&server.name);
-    let hint = texts::delete_owned_name_hint(&server.name);
-    let output = Modal::new(("account-owned-delete", server.id), &title)
-        .dirty(!name.is_empty())
-        .show(
-            ctx,
-            |ui| {
-                let theme = Theme::of(ui.ctx());
-                let width = ui.available_width();
-                controls::paragraph(
-                    ui,
-                    server_texts::danger_delete_message(),
-                    controls::HINT,
-                    theme.c.muted,
-                    width,
-                );
-                ui.add_space(20.0);
-                let input = TextField::new("delete_server_name", name)
-                    .label(texts::delete_owned_name())
-                    .hint(Some(&hint))
-                    .autofocus(true)
-                    .error(errors.field("name"))
-                    .show(ui);
-                if input.response.changed() {
-                    errors.clear_field("name");
-                }
-                ui.add_space(20.0);
-                let mut out = (false, false);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        out.1 = ui
-                            .add(
-                                Button::new(server_texts::danger_delete())
-                                    .danger()
-                                    .pending(pending.then_some(texts::delete_deleting())),
-                            )
-                            .clicked();
-                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
-                (out.0, out.1 || input.submitted)
-            },
-            None,
-        );
-    let (cancel, submit) = output.inner;
-    if (cancel || output.close_requested) && !pending {
-        return false;
-    }
-    if submit && !pending {
-        if name.trim() == server.name.trim() {
-            *errors = FormErrors::default();
-            crate::screens::shell::leave_server(ctx, app.client, server.id);
-            app.client.delete_server(server.id);
-        } else {
-            errors.set_fields(vec![("name", texts::delete_owned_name_wrong().to_owned())]);
-        }
-    }
-    errors.focus = None;
-    if pending {
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    }
-    true
 }
 
 /// "Konto deaktivieren?" or "Konto endgültig löschen?": the password, or
@@ -2488,8 +2422,8 @@ mod drawn {
         });
         press(&mut h, "Übergeben…", 0);
         wait_for_label(&mut h, "Neuer Inhaber");
-        press_last(&mut h, "Übergeben");
-        wait_for_label(&mut h, "„Wohnzimmer“ an Jonas übergeben?");
+        crate::app::testkit::click_role(&mut h, A11y::ListBoxOption, "Jonas");
+        type_into(&mut h, NAME, "Wohnzimmer");
         press_last(&mut h, "Übergeben");
         wait_for_label(&mut h, "Konto endgültig löschen?");
         let body: Value = serde_json::from_str(&sent.lock()[0]).expect("json body");
@@ -2497,9 +2431,12 @@ mod drawn {
         assert!(!api.saw("DELETE /me"));
     }
 
-    /// GEL-291: "Server löschen" in the deletion dialog wants the server's
-    /// name typed; another name sends nothing, the right one deletes the
-    /// server, and the dialog goes on to the confirmation.
+    /// The field that confirms with the server's name (GEL-134).
+    const NAME: &str = "Name des Servers zur Bestätigung";
+
+    /// GEL-291: "Server löschen" in the deletion dialog waits for the
+    /// server's name; then it deletes the server, and the dialog goes on to
+    /// the confirmation.
     #[test]
     fn deleting_while_owning_a_server_deletes_it_by_its_name() {
         let _config = crate::platform::paths::testing::TempConfig::new("security-delete-server");
@@ -2520,15 +2457,13 @@ mod drawn {
         assert!(button(&h, "Übergeben…")[0].accesskit_node().is_disabled());
         press(&mut h, "Server löschen", 0);
         wait_for_label(&mut h, "Server „Wohnzimmer“ endgültig löschen?");
-        type_into(&mut h, "Name des Servers", "Wohn");
-        press_last(&mut h, "Server löschen");
-        wait_for(&mut h, "the wrong name", |h| {
-            input(h, "Name des Servers").is_some_and(|n| {
-                n.accesskit_node().description().as_deref() == Some("Der Name stimmt nicht.")
-            })
-        });
-        assert!(!api.saw(&format!("DELETE /servers/{HOME}")));
-        type_into(&mut h, "Name des Servers", "zimmer");
+        type_into(&mut h, NAME, "Wohn");
+        h.step();
+        let waits = button(&h, "Server löschen")
+            .last()
+            .is_some_and(|b| b.accesskit_node().is_disabled());
+        assert!(waits, "part of the name does not do");
+        type_into(&mut h, NAME, "zimmer");
         press_last(&mut h, "Server löschen");
         wait_for_label(&mut h, "Konto endgültig löschen?");
         assert!(api.saw(&format!("DELETE /servers/{HOME}")));

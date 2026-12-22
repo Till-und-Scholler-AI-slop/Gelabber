@@ -1051,6 +1051,7 @@ fn losses(ctx: &egui::Context, app: &AppCtx, unsent: bool) -> Vec<&'static str> 
             crate::screens::chat::editing(ctx),
             shell::logout_loses_edit(),
         ),
+        (app.nav.unsaved(), shell::logout_loses_settings()),
     ]
     .into_iter()
     .filter_map(|(lost, text)| lost.then_some(text))

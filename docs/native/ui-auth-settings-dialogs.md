@@ -232,18 +232,23 @@ All confirm texts in this area:
 |---|---|---|---|---|
 | Dirty modal (`modalClose.ts:25`) | Änderungen verwerfen? | Deine Eingaben gehen verloren. | Verwerfen | danger |
 | Profil leave (`pages/ProfileForm.tsx`, `useBlocker`) | Ungespeicherte Änderungen verwerfen? | Deine Änderungen am Profil gehen verloren. | Verwerfen | danger |
+| Server settings leave (`pages/unsavedForms.ts`, `useBlocker`, §7) | Änderungen verwerfen? | Deine Eingaben gehen verloren. | Verwerfen | danger |
 | Theme draft (`theme/discardDraft.ts:5-7`) | Ungespeicherten Theme-Entwurf verwerfen? | Deine Änderungen an diesem Theme gehen verloren. | Verwerfen | danger |
 | Theme pending (`theme/ThemesPanel.tsx:287-292`) | Lokale Änderung verwerfen? | Gelabber lädt dann wieder den Theme-Stand deines Kontos. | Gespeicherten Stand laden | danger |
 | Theme delete (`ThemesPanel.tsx:548-551`) | Theme „{name}“ löschen? | — | Löschen | danger |
 | Logout all (`pages/ProfilePage.tsx:331-336`) | Auf allen Geräten abmelden? | Auch dieses Gerät. Danach musst du dich überall neu anmelden. | Überall abmelden | danger |
 | Revoke invite (`pages/ServerSettingsPage.tsx:443-450`) | Link widerrufen? | Der Link funktioniert danach nicht mehr. Bestehende Mitglieder bleiben. | Widerrufen | danger |
 | Unban (`ServerSettingsPage.tsx:556-565`) | {name} wieder zulassen? | Ein Beitritt per Einladungslink ist dann wieder möglich. | Entsperren | **neutral** |
-| Delete server (`ServerSettingsPage.tsx:610-616`) | Server „{name}“ endgültig löschen? | Kanäle, Nachrichten, Einladungen und Mitgliedschaften werden gelöscht. | Server löschen | danger |
 | Leave server (`ServerSettingsPage.tsx:620-624`) | Server „{name}“ verlassen? | — | Verlassen | danger |
 | Kick (`components/MemberActions.tsx:38-43`) | {name} vom Server entfernen? | Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich. | Entfernen | danger |
 | Ban (`MemberActions.tsx:49-54`) | {name} sperren? | Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink. | Sperren | danger |
 
 German quotes are „…“ (U+201E/U+201C).
+
+**Typed server name** (GEL-134; `servers/ServerNameField.tsx`, native `screens/server_settings/typed_name.rs`). Deleting a server and handing it on are no confirm dialogs: each is a Modal whose danger button stays disabled until the server's name is typed. Field "Name des Servers zur Bestätigung", hint "Gib „{name}“ ein, um zu bestätigen." The name counts without spaces at both ends, otherwise exactly, capitals included. Only the clients check it.
+
+- **Delete server** (`servers/DeleteServerDialog.tsx`; the danger zone, a blocked server's notice, the account's deletion): title "Server „{name}“ endgültig löschen?", hint text "Kanäle, Nachrichten, Einladungen und Mitgliedschaften werden gelöscht.", the field (focused), ghost "Abbrechen", danger "Server löschen".
+- **Transfer server** (`servers/TransferDialog.tsx`, native `screens/server_settings/transfer.rs`): title "Server übergeben", hint text "Du bleibst Mitglied und behältst deine Rollen. Löschen und übergeben kann den Server dann nur noch der neue Inhaber. Du kannst das nicht selbst rückgängig machen."; "Neuer Inhaber" with nobody chosen: a picker "Neuen Inhaber suchen" over every member but the owner and deactivated accounts, found by display name, nickname or username, each row with picture, name and @username. Once picked, a bordered row (56px) names them, with sm "Ändern"; then the field; ghost "Abbrechen", danger "Übergeben" (pending "Wird übergeben…"). From a member's actions the row is fixed, without "Ändern".
 
 ### 2.3 Toasts (`components/Toasts.tsx`, `components/toasts.ts`, `ui.css:872-961, 1050-1080`)
 
@@ -732,9 +737,13 @@ Sidebar = the server's channel sidebar (shell spec). Header h1 **"Servereinstell
 | Einladungen | hint "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat."; secondary **"Neuen Link erstellen"** (opens §5.6), only with `create_invites`; "Lade Einladungen…" / "Keine aktiven Einladungen."; row: code (monospace 13px) over hint "{uses}/{max or ∞} benutzt · läuft in 6 Tagen ab / läuft nie ab / abgelaufen" (`servers/inviteText.ts`), under it the roles the link gives as chips (GEL-127; dot and name, 24 high, as in the member rows but from the left); actions sm CopyButton **"Kopieren"** + sm danger-outline **"Widerrufen"**; copy failure "Kopieren ging nicht. Der Code ist {code}." |
 | Mitglieder ({n}) | rows: PresenceAvatar 32 + name + badge **"INHABER"** (accent) / **"MITGLIED"** (neutral) + member "…" menu (§9.2) |
 | Gesperrte Konten | hint "Gesperrte User können auch mit einem Einladungslink nicht wieder beitreten."; "Lade Sperren…" / "Niemand ist gesperrt."; rows: avatar (offline dot) + name + sm secondary **"Entsperren"** |
-| Gefahrenzone | hint owner "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig." / member "Wieder beitreten kannst du nur mit einem neuen Einladungslink."; danger-outline **"Server löschen"** / **"Server verlassen"** |
+| Gefahrenzone | hint owner "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig." / member "Wieder beitreten kannst du nur mit einem neuen Einladungslink."; the owner's rows "Server übergeben" with **"Übergeben…"** and "Server löschen" with danger-outline **"Server löschen"** (both §2.2), a member's danger-outline **"Server verlassen"** |
 
 Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
+
+**Unsaved forms** (GEL-134). Every form here with its own "Speichern" (Servername, Sicherheit, Verzeichnis) has the same row under it (`pages/FormActions.tsx`, native `form_actions.rs`): "Speichern", ghost **"Zurücksetzen"** only while something is changed (back to the saved values, no question), then "Keine Änderungen." or the status. While a form is changed, leaving the page asks once for all of them (§2.2), as does closing the tab (the browser's own question) or the native window, "Beenden" in the tray included. A new form joins with `FormActions` on the web, and in the native app with `form_actions::show` and a line in `State::unsaved`. What saves on pick asks nothing.
+
+The owner's member "…" menu and the profile's Moderation section also offer **"Besitz übertragen"**, not for deactivated accounts.
 
 **Verzeichnis** (v0.10 discovery, `pages/ServerDirectory.tsx`, `serverDirectory.css`; native `screens/server_settings/directory.rs`). While `GET /api/directory` says `enabled`, the owner and holders of `moderate_members` get the anchor **"Verzeichnis"** after Einladungen (`serverSettingsSections`, native `sections`). The anchor carries the open requests as the accent count pill (`.ui-badge--count`, 18px, 6px after the label; screen readers hear "1 offene Anfrage"); the queue read and every `jq` frame set it, and a `jq` reads the queue again.
 

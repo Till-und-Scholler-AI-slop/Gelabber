@@ -104,6 +104,61 @@ fn navigation() {
     assert!(!nav.forward());
 }
 
+/// GEL-134: unsaved forms hold every way off their page until the user
+/// agrees; a move within the page and the app's own moves they do not.
+#[test]
+fn unsaved_forms_hold_the_way_off_their_page() {
+    let settings = format!("/s/{PLACE}/settings");
+    let mut nav = Nav::new("/d");
+    nav.navigate(&settings);
+    let at = |nav: &Nav| nav.location().path.clone();
+    let keep = |nav: &mut Nav| {
+        nav.set_unsaved(true);
+        nav.settle_unsaved();
+    };
+    keep(&mut nav);
+    nav.navigate(&format!("{settings}#server-settings-rollen"));
+    assert!(!nav.leaving());
+    nav.navigate("/discover");
+    assert!(nav.leaving());
+    assert_eq!(at(&nav), settings);
+    nav.stay();
+    assert!(!nav.leaving());
+    // Back over the section's own entry stays on the page.
+    assert!(nav.back());
+    assert_eq!((nav.leaving(), at(&nav)), (false, settings.clone()));
+    assert!(nav.back());
+    assert_eq!((nav.leaving(), at(&nav)), (true, settings.clone()));
+    nav.leave();
+    assert_eq!(at(&nav), "/d");
+    assert!(!nav.unsaved());
+
+    // A role's preview starts only once the user agrees, too.
+    nav.navigate(&settings);
+    keep(&mut nav);
+    let server = Uuid::parse_str(PLACE).expect("id");
+    assert!(nav.holds_preview(server, None));
+    assert_eq!(nav.leave(), Then::Preview { server, role: None });
+    assert!(!nav.holds_preview(server, None));
+
+    // The server was deleted, or the user signed out.
+    nav.navigate(&settings);
+    keep(&mut nav);
+    nav.replace("/");
+    assert_eq!((at(&nav).as_str(), nav.unsaved()), ("/", false));
+    nav.navigate(&settings);
+    keep(&mut nav);
+    nav.navigate("/login");
+    assert_eq!(nav.route(), &Route::Login);
+
+    // The page went without a word: nothing is held any more.
+    nav.navigate(&settings);
+    keep(&mut nav);
+    nav.settle_unsaved();
+    nav.navigate("/d");
+    assert_eq!(at(&nav), "/d");
+}
+
 const PLACE: &str = "00000000-0000-0000-0000-0000000000a1";
 const ROOM: &str = "00000000-0000-0000-0000-0000000000b1";
 

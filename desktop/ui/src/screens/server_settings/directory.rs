@@ -176,6 +176,14 @@ pub(super) struct Directory {
 }
 
 impl Directory {
+    /// Whether the listing form holds something unsaved.
+    pub(super) fn unsaved(&self) -> bool {
+        match (&self.form, &self.settings) {
+            (Some(form), Some(Ok(settings))) => form.differs(&Form::of(settings)),
+            _ => false,
+        }
+    }
+
     /// The open requests for the anchor's badge, when there are any.
     pub(super) fn pending(&self) -> Option<u64> {
         self.count.filter(|n| *n > 0).map(|n| n as u64)
@@ -550,34 +558,16 @@ fn listing(
 
     form_error(ui, &d.errors);
     let dirty = form.differs(&saved);
-    let mut submit = false;
-    controls::row(ui, 12.0, 36.0, |ui| {
-        submit = ui
-            .add(
-                Button::new(common::save())
-                    .primary()
-                    .disabled(!dirty)
-                    .pending(saving.then_some(texts::directory_saving())),
-            )
-            .clicked();
-        let status = d.status.current(ui);
-        if !dirty && !saving && status.is_none() {
-            controls::paint(
-                ui,
-                pos2(ui.cursor().min.x, ui.max_rect().center().y - 9.0),
-                texts::directory_unchanged(),
-                controls::HINT,
-                c.muted,
-            );
-        }
-        if let Some((m, t)) = status {
-            ui.add(InlineStatus::new(Some(&m), t));
-        }
-    });
+    let pressed = super::form_actions::show(ui, dirty, saving, &mut d.status);
     if edited {
         d.status.clear();
     }
-    if submit && dirty && !saving {
+    if pressed.reset {
+        d.errors = FormErrors::default();
+        d.form = None;
+        return;
+    }
+    if pressed.save && dirty && !saving {
         let mut fields: Vec<(&str, String)> = Vec::new();
         match validate_description(&form.description, form.listed) {
             Some("required") => fields.push((
@@ -1131,6 +1121,41 @@ mod tests {
         wait_for(&mut harness, "the saved form", |h| {
             save_button(h).accesskit_node().is_disabled()
         });
+    }
+
+    /// GEL-134: "Zurücksetzen" shows once something is changed and brings
+    /// the listing back; until then leaving the settings asks.
+    #[test]
+    fn the_listing_goes_back_to_what_is_saved() {
+        let _config = TempConfig::new("directory-reset");
+        let sent = Sent::default();
+        let listed = settings(true, "Gemütlich.", json!("de"), false);
+        let api = api(owner(listed), Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        let shown = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.get_by_role_and_label(Role::Switch, "Im Verzeichnis zeigen")
+                .accesskit_node()
+                .toggled()
+        };
+        let unsaved = |h: &mut egui_kittest::Harness<'_, crate::Launcher>| {
+            h.state_mut().app().expect("the app").nav().unsaved()
+        };
+        let saved = shown(&harness);
+        assert!(harness.query_by_label("Zurücksetzen").is_none());
+        assert!(!unsaved(&mut harness));
+        click_role(&mut harness, Role::Switch, "Im Verzeichnis zeigen");
+        crate::app::testkit::wait_for_label(&mut harness, "Zurücksetzen");
+        assert_ne!(shown(&harness), saved);
+        assert!(unsaved(&mut harness));
+        click_role(&mut harness, Role::Button, "Zurücksetzen");
+        wait_for(&mut harness, "the saved listing", |h| {
+            h.query_by_label("Zurücksetzen").is_none()
+        });
+        assert_eq!(shown(&harness), saved);
+        assert!(!unsaved(&mut harness));
+        assert!(!api.saw(&format!("PUT /servers/{HOME}/listing")));
     }
 
     /// GEL-98: a listed server's owner sets its tag; unlisted there is

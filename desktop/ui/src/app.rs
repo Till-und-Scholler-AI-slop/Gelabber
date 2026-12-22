@@ -9,7 +9,7 @@ mod session;
 
 pub use accounts::{AccountChange, change_account, origin};
 
-pub use navigation::{Location, Nav, is_invite_redirect, safe_redirect, with_query};
+pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
 pub use session::{Session, SessionStatus, account_locale};
 
@@ -162,6 +162,10 @@ impl GelabberApp {
 
     pub fn nav(&self) -> &Nav {
         &self.nav
+    }
+
+    pub(crate) fn nav_mut(&mut self) -> &mut Nav {
+        &mut self.nav
     }
 
     /// For the desktop platform (notifications, sign-in, tray).
@@ -444,6 +448,7 @@ impl GelabberApp {
         screens::show(ui, &mut app, &mut self.screen);
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
+        self.nav.settle_unsaved();
         hand_over_jump(&ctx, &mut self.nav);
         screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);

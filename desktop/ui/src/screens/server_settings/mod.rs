@@ -8,6 +8,7 @@ mod directory;
 mod emoji;
 mod emoji_image;
 mod flags;
+mod form_actions;
 mod hierarchy;
 pub(crate) use hierarchy::link_roles;
 mod members;
@@ -15,6 +16,7 @@ mod prune;
 pub(crate) mod roles;
 mod safety;
 pub(crate) mod transfer;
+pub(crate) mod typed_name;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,7 +31,7 @@ use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::app::AppCtx;
+use crate::app::{AppCtx, Then};
 use crate::icons::Icon;
 use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
@@ -268,6 +270,8 @@ struct State {
     from_address: Option<&'static str>,
     /// "Server übergeben", while its dialog is open.
     transfer: Option<transfer::Dialog>,
+    /// "Server löschen", while its dialog is open.
+    deleting: Option<typed_name::DeleteDialog>,
     /// "Inaktive Mitglieder entfernen" (GEL-126).
     prune: Option<prune::Dialog>,
     /// Verzeichnis: the listing form and the join requests.
@@ -280,6 +284,48 @@ struct State {
     audit: audit::Audit,
     /// Gemeldete Nachrichten (GEL-136).
     flags: flags::Flags,
+}
+
+impl State {
+    /// Whether a form with its own "Speichern", of the sections the page
+    /// `shows`, holds something unsaved: each such form has its line here.
+    /// Leaving the settings then asks first (GEL-134).
+    fn unsaved(&self, shows: impl Fn(&str) -> bool, detail: &ServerDetail) -> bool {
+        let name = self
+            .name
+            .as_ref()
+            .is_some_and(|name| name.trim() != detail.server.name);
+        (shows("allgemein") && name)
+            || (shows("sicherheit") && self.safety.unsaved())
+            || (shows("verzeichnis") && self.directory.unsaved())
+    }
+}
+
+/// The key of the question before unsaved forms are left.
+const LEAVE: &str = "server-settings-leave";
+
+/// Asks "Änderungen verwerfen?" once the user wants to leave with something
+/// unsaved, and goes there when they agree.
+fn leave_question(ctx: &egui::Context, app: &mut AppCtx) {
+    use gelabber_i18n::chat;
+    let answer = controls::answer(ctx, LEAVE);
+    if answer == Some(false) {
+        app.nav.stay();
+    } else if answer == Some(true) || (app.nav.leaving() && !app.nav.unsaved()) {
+        if let Then::Preview { server, role } = app.nav.leave() {
+            crate::screens::shell::preview::start(ctx, app, server, role);
+        }
+    } else if app.nav.leaving() && !controls::asking(ctx) {
+        controls::ask(
+            ctx,
+            Confirm::danger(
+                LEAVE,
+                chat::discard_title(),
+                Some(chat::discard_message()),
+                chat::discard_confirm(),
+            ),
+        );
+    }
 }
 
 /// How far below the anchor row a heading may sit and still count as
@@ -816,6 +862,19 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     {
         st.transfer = None;
     }
+    if let Some(dialog) = &mut st.deleting {
+        match dialog.show(&ctx, server, &detail.server.name, None) {
+            typed_name::DeleteAnswer::Asking => {}
+            typed_name::DeleteAnswer::Cancelled => st.deleting = None,
+            typed_name::DeleteAnswer::Confirmed => {
+                st.deleting = None;
+                crate::screens::shell::leave_server(&ctx, app.client, server);
+                app.client.delete_server(server);
+                app.nav.replace("/");
+                return;
+            }
+        }
+    }
     if let Some(dialog) = &mut st.prune
         && !dialog.show(&ctx, app, server)
     {
@@ -823,10 +882,12 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     }
     st.emoji.dialog(&ctx, app, server);
     st.members.bulk.dialog(&ctx, app, &detail);
+    app.nav.set_unsaved(st.unsaved(shows, &detail));
     drop(s);
     if closing || close::escape(&ctx) {
         close::server_settings(&ctx, app, server);
     }
+    leave_question(&ctx, app);
     controls::show_confirm(&ctx);
 }
 
@@ -1052,13 +1113,9 @@ fn poll_loads(
             }));
         }
     }
-    if let Some(true) = controls::answer(ui.ctx(), &format!("drop-server:{id}")) {
+    if let Some(true) = controls::answer(ui.ctx(), &format!("leave-server:{id}")) {
         crate::screens::shell::leave_server(ui.ctx(), app.client, id);
-        if detail.server.role == Role::Owner {
-            app.client.delete_server(id);
-        } else {
-            app.client.leave_server(id);
-        }
+        app.client.leave_server(id);
         app.nav.replace("/");
     }
 }
@@ -1206,32 +1263,12 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         let dirty = name.trim() != detail.server.name;
         ui.add_space(20.0);
         form_error(ui, &s.name_errors);
-        let mut submit = field.submitted;
-        controls::row(ui, 12.0, 36.0, |ui| {
-            submit |= ui
-                .add(
-                    Button::new(common::save())
-                        .primary()
-                        .disabled(!dirty)
-                        .pending(s.saving_name.then_some(texts::general_saving())),
-                )
-                .clicked();
-            let status = s.name_status.current(ui);
-            // As on Profil: why Speichern waits, next to it.
-            if !dirty && !s.saving_name && status.is_none() {
-                controls::paint(
-                    ui,
-                    pos2(ui.cursor().min.x, ui.max_rect().center().y - 9.0),
-                    texts::general_unchanged(),
-                    controls::HINT,
-                    Theme::of(ui.ctx()).c.muted,
-                );
-            }
-            if let Some((m, t)) = status {
-                ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
-            }
-        });
-        if submit && dirty && !s.saving_name {
+        let pressed = form_actions::show(ui, dirty, s.saving_name, &mut s.name_status);
+        if pressed.reset {
+            s.name = None;
+            s.name_errors = FormErrors::default();
+        }
+        if (field.submitted || pressed.save) && dirty && !s.saving_name {
             let v = name.trim();
             let code = if v.is_empty() {
                 Some("required")
@@ -1806,7 +1843,6 @@ fn ban_line(ban: &gelabber_client::Ban) -> String {
 /// "Server verlassen" button under the section's sentence.
 fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let name = &detail.server.name;
-    let key = format!("drop-server:{}", detail.server.id);
     if detail.server.role == Role::Owner {
         let theme = Theme::of(ui.ctx());
         // `.settings-action-list`: a hairline over the first row.
@@ -1832,7 +1868,7 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             Some(controls::RowButton::new(texts::transfer_open()).disabled(none)),
         ) && !none
         {
-            s.transfer = Some(transfer::Dialog::default());
+            s.transfer = Some(transfer::Dialog::search());
         }
         if controls::action_row(
             ui,
@@ -1844,15 +1880,7 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                     .variant(ButtonVariant::DangerOutline),
             ),
         ) {
-            controls::ask(
-                ui.ctx(),
-                Confirm::danger(
-                    &key,
-                    texts::danger_delete_title(name),
-                    Some(texts::danger_delete_message()),
-                    texts::danger_delete(),
-                ),
-            );
+            s.deleting = Some(typed_name::DeleteDialog::default());
         }
         return;
     }
@@ -1863,7 +1891,7 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         controls::ask(
             ui.ctx(),
             Confirm::danger(
-                &key,
+                &format!("leave-server:{}", detail.server.id),
                 texts::danger_leave_title(name),
                 None,
                 texts::danger_leave_confirm(),
@@ -4301,5 +4329,148 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(title(&member(&[])), "Members");
         assert_eq!(title(&member(&["manage_server"])), "Server settings");
+    }
+
+    /// The page, wide enough for its forms, once the limits are read.
+    fn unsaved_page(
+        api: &crate::app::testkit::FakeApi,
+    ) -> egui_kittest::Harness<'static, crate::Launcher> {
+        use crate::app::testkit::{HOME, launcher, wait_for_label, wait_until_idle};
+        let mut harness = launcher(api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        wait_until_idle(&mut harness);
+        harness
+    }
+
+    fn name_value(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<String> {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Servername")
+            .accesskit_node()
+            .value()
+    }
+
+    /// GEL-134: Esc, a link in the sidebar and the window's close button
+    /// ask before an unsaved name is lost; "Abbrechen" stays with it,
+    /// "Verwerfen" goes where the user wanted to.
+    #[test]
+    fn an_unsaved_name_asks_before_it_is_lost() {
+        use crate::app::testkit::{
+            FakeApi, HOME, SPIELE, click_role, wait_for, wait_for_label, wait_for_path, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        const QUESTION: &str = "Änderungen verwerfen?";
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-unsaved");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        wait_for_label(&mut harness, "Zurücksetzen");
+        let typed = name_value(&harness);
+
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, QUESTION);
+        click_role(&mut harness, A11y::Button, "Abbrechen");
+        wait_for(&mut harness, "the question to go", |h| {
+            h.query_by_label(QUESTION).is_none()
+        });
+        assert_eq!(name_value(&harness), typed);
+        wait_for_path(&mut harness, &format!("/s/{HOME}/settings"));
+
+        let app = harness.state_mut().app().expect("the app");
+        assert!(app.nav_mut().holds_window());
+        wait_for_label(&mut harness, QUESTION);
+        click_role(&mut harness, A11y::Button, "Abbrechen");
+        wait_for(&mut harness, "the question to go", |h| {
+            h.query_by_label(QUESTION).is_none()
+        });
+
+        let channel = format!("/s/{HOME}/c/{SPIELE}");
+        harness
+            .state_mut()
+            .app()
+            .expect("the app")
+            .navigate(&channel);
+        wait_for_label(&mut harness, QUESTION);
+        click_role(&mut harness, A11y::Button, "Verwerfen");
+        wait_for_path(&mut harness, &channel);
+    }
+
+    /// GEL-134: "Zurücksetzen" brings the saved name back without a
+    /// question, and leaving asks nothing then.
+    #[test]
+    fn a_reset_name_is_nothing_unsaved() {
+        use crate::app::testkit::{
+            FakeApi, HOME, click_role, wait_for, wait_for_label, wait_until, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-reset");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = unsaved_page(&api);
+        assert!(harness.query_by_label("Zurücksetzen").is_none());
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        click_role(&mut harness, A11y::Button, "Zurücksetzen");
+        wait_for(&mut harness, "the reset", |h| {
+            h.query_by_label("Zurücksetzen").is_none()
+        });
+        assert_eq!(name_value(&harness).as_deref(), Some("Wohnzimmer"));
+        harness.key_press(egui::Key::Escape);
+        wait_until(&mut harness, "the settings to close", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.nav().location().path != format!("/s/{HOME}/settings")
+        });
+        wait_for_label(&mut harness, "Einstellungen");
+    }
+
+    /// GEL-134: "Server löschen" waits for the exact name; the unsaved
+    /// form goes with the server, without a second question.
+    #[test]
+    fn the_owner_deletes_the_server_by_its_name() {
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, click_last, click_role, wait_for, wait_for_label, workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-delete");
+        let api = FakeApi::start(true, |method, path, _| {
+            if (method, path) == ("DELETE", format!("/servers/{HOME}").as_str()) {
+                return Some(Reply::status(204, serde_json::Value::Null));
+            }
+            let mut reply = workspace(method, path)?;
+            match path {
+                "/servers" => reply.body[0]["role"] = "owner".into(),
+                p if p == format!("/servers/{HOME}") => reply.body["role"] = "owner".into(),
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        click_role(&mut harness, A11y::Link, "Gefahrenzone");
+        click_last(&mut harness, A11y::Button, "Server löschen");
+        wait_for_label(&mut harness, "Server „Wohnzimmer“ endgültig löschen?");
+        let field = "Name des Servers zur Bestätigung";
+        let waits = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_all_by_role_and_label(A11y::Button, "Server löschen")
+                .last()
+                .expect("the button")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(waits(&harness));
+        crate::screens::auth::tests::type_into(&mut harness, field, "Wohn");
+        harness.step();
+        assert!(waits(&harness));
+        crate::screens::auth::tests::type_into(&mut harness, field, "zimmer");
+        harness.step();
+        assert!(!waits(&harness));
+        click_last(&mut harness, A11y::Button, "Server löschen");
+        let delete = format!("DELETE /servers/{HOME}");
+        wait_for(&mut harness, "the delete", |_| api.saw(&delete));
+        wait_for(&mut harness, "the way off the page", |h| {
+            h.query_by_label("Servername").is_none()
+        });
+        assert!(harness.query_by_label("Änderungen verwerfen?").is_none());
     }
 }
