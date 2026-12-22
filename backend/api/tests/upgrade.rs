@@ -928,6 +928,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(server["afk_timeout_s"], 1800, "{server}");
     // Nobody chose a channel for the lines about who joined (GEL-138).
     assert_eq!(server["system_channel_id"], Value::Null, "{server}");
+    assert_eq!(server["welcome"], Value::Null, "{server}");
     // The category is the role's, and new channels in it take that over.
     let category = find(&server["categories"], "id", CATEGORY);
     assert_eq!(category["limited"], true, "{category}");

@@ -975,7 +975,11 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "system_channel_id": starter, "description": "Unser Team" })),
+            Some(json!({
+                "system_channel_id": starter,
+                "description": "Unser Team",
+                "welcome_text": "**Hallo**",
+            })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1097,6 +1101,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     assert!(server["settings"]["afk_channel_id"].is_null());
     assert_eq!(server["settings"]["afk_timeout_s"], 900);
     assert_eq!(server["settings"]["system_channel_id"], json!(starter));
+    assert_eq!(server["settings"]["welcome"]["text"], "**Hallo**");
     assert_eq!(server["settings"]["mention_limit"], 10);
     assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
     assert!(

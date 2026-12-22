@@ -13,6 +13,7 @@ use super::permissions::Permissions;
 use super::roles::{self, Role};
 use super::safety::Safety;
 use super::template::{self, Template};
+use super::welcome::{self, Welcome};
 use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
 
@@ -39,6 +40,7 @@ struct Settings {
     afk_channel_id: Option<Uuid>,
     afk_timeout_s: i32,
     system_channel_id: Option<Uuid>,
+    welcome: Option<Welcome>,
     /// What every member may do ("Alle Mitglieder").
     member_permissions: Permissions,
     mention_limit: Option<u8>,
@@ -153,6 +155,7 @@ pub async fn load(
             afk_channel_id: server.afk_channel_id,
             afk_timeout_s: server.afk_timeout_s,
             system_channel_id: server.system_channel_id,
+            welcome: welcome::load(db, server_id).await?,
             member_permissions: server.member_permissions,
             mention_limit: safety.mention_limit,
             blocked_name_words: safety.blocked_name_words,
