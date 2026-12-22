@@ -164,6 +164,15 @@ export const serverSettings = defineCatalog(
     "roles.mentionableHint":
       "Sonst erreicht @{role} nur, wer „@everyone und @here“ verwenden darf.",
     "roles.permissionsLabel": "Rechte",
+    "roles.selfAssignableLabel": "Mitglieder können diese Rolle selbst wählen",
+    "roles.selfAssignableHint":
+      "Sie steht für alle unter „Rollen wählen“ und zählt nicht für den Rang. Wer sie hat, behält sie, wenn du das ausschaltest.",
+    "roles.selfAssignableFlags": "Nur für Rollen ohne Rechte",
+    "roles.selfAssignableLock":
+      "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
+    "roles.descriptionLabel": "Beschreibung",
+    "roles.descriptionHint":
+      "Steht unter „Rollen wählen“ bei der Rolle. Höchstens 100 Zeichen.",
     "roles.inherited": "über „{role}“",
     "roles.ownerText":
       "Der Inhaber hat immer alle Rechte und sieht jeden Kanal.",
@@ -468,6 +477,7 @@ export const serverSettings = defineCatalog(
     "audit.field.basePermissions": "Berechtigungen von „Alle Mitglieder“",
     "audit.field.hoist": "Getrennt angezeigt",
     "audit.field.mentionable": "Erwähnbar",
+    "audit.field.selfAssignable": "Selbst wählbar",
     "audit.field.limited": "Zugriff eingeschränkt",
     "audit.field.sendLimited": "Schreiben eingeschränkt",
     "audit.field.roles": "Rollen mit Zugriff",
@@ -741,6 +751,15 @@ export const serverSettings = defineCatalog(
     "roles.mentionableHint":
       "Otherwise only members who may use “@everyone and @here” reach @{role}.",
     "roles.permissionsLabel": "Permissions",
+    "roles.selfAssignableLabel": "Members can pick this role",
+    "roles.selfAssignableHint":
+      "Everyone finds it under “Choose roles”, and it does not count for rank. Whoever has it keeps it when you switch this off.",
+    "roles.selfAssignableFlags": "Only for roles without permissions",
+    "roles.selfAssignableLock":
+      "Members can pick this role. Switch that off first to give it permissions.",
+    "roles.descriptionLabel": "Description",
+    "roles.descriptionHint":
+      "Shown with the role under “Choose roles”. Up to 100 characters.",
     "roles.inherited": "via “{role}”",
     "roles.ownerText":
       "The owner always has every permission and sees every channel.",
@@ -1015,6 +1034,7 @@ export const serverSettings = defineCatalog(
     "audit.field.basePermissions": "Permissions of “All members”",
     "audit.field.hoist": "Shown separately",
     "audit.field.mentionable": "Mentionable",
+    "audit.field.selfAssignable": "Members can pick it",
     "audit.field.limited": "Access limited",
     "audit.field.sendLimited": "Writing limited",
     "audit.field.roles": "Roles with access",

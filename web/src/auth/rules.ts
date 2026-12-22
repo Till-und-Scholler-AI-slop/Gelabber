@@ -674,6 +674,10 @@ export function fieldMessage(
       return translate(chat, "forward.refused");
     case "unchanged":
       return translate(auth, "fieldError.emailUnchanged");
+    case "self_assignable":
+      return translate(auth, "fieldError.roleSelfAssignable");
+    case "permissions":
+      return translate(auth, "fieldError.roleHasPermissions");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"

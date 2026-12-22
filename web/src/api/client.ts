@@ -52,7 +52,11 @@ export type FieldCode =
   | "ended"
   /** A poll, a line of the server's own, a message only its author reads, or
    * one of a direct message that is closed to the user (GEL-151). */
-  | "not_forwardable";
+  | "not_forwardable"
+  /** A role members choose themselves takes no permissions, and one with
+   * permissions cannot be chosen (GEL-163). */
+  | "self_assignable"
+  | "permissions";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

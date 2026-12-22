@@ -463,6 +463,7 @@ describe("server menu", () => {
           onInvite={noop}
           onNotifications={noop}
           onEditProfile={noop}
+          onChooseRoles={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
           onPauseJoins={noop}
@@ -515,6 +516,30 @@ describe("server menu", () => {
       "Server melden",
       "Server verlassen",
     ]);
+  });
+
+  it("offers Rollen wählen to members of a server that has such roles (GEL-163)", () => {
+    const games: ServerDetail["roles"][number] = {
+      id: "r-games",
+      server_id: "s1",
+      name: "Spiele",
+      color: "blue",
+      permissions: [],
+      position: 0,
+      hoist: false,
+      mentionable: false,
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    const texts = (role: ServerDetail["role"], self_assignable: boolean) =>
+      items({
+        ...server,
+        role,
+        permissions: [],
+        roles: [{ ...games, self_assignable }],
+      }).map((entry) => entry.text);
+    expect(texts("member", true)).toContain("Rollen wählen");
+    expect(texts("member", false)).not.toContain("Rollen wählen");
+    expect(texts("owner", true)).not.toContain("Rollen wählen");
   });
 
   it("offers Server melden to a member, not to the owner (GEL-136)", () => {

@@ -36,6 +36,7 @@ import {
   roleCandidates,
   matchesQuery,
   rankOf,
+  selfAssignableRoles,
   switchLock,
   effectivePermissions,
   inheritedFromBase,
@@ -53,6 +54,7 @@ import {
   syncRoleName,
   roleListSummary,
   rolesInOrder,
+  roleDescriptionEdit,
   rolesOf,
   sameAccess,
   seesChannel,
@@ -986,6 +988,46 @@ describe("rank (GEL-317)", () => {
     expect(
       switchLock(who("lena"), ranked, "r-reg", "moderate_members"),
     ).toBeNull();
+  });
+
+  it("gives no rank for a role members choose themselves (GEL-163)", () => {
+    const open: ServerDetail = {
+      ...ranked,
+      roles: ranked.roles.map((r) =>
+        r.id === "r-reg" ? { ...r, self_assignable: true } : r,
+      ),
+    };
+    const as = (id: string) => actorIn(open, id);
+    expect(rankOf(as("mira"), open)).toEqual({ kind: "base" });
+    expect(rankOf(as("kai"), open)).toEqual({ kind: "role", position: 4 });
+    expect(outranksMember(as("mira"), as("ada"), open)).toBe(false);
+  });
+
+  it("locks every flag of a role members choose themselves, for the owner too (GEL-163)", () => {
+    const open: ServerDetail = {
+      ...ranked,
+      roles: ranked.roles.map((r) =>
+        r.id === "r-reg" ? { ...r, self_assignable: true } : r,
+      ),
+    };
+    for (const flag of ["send_files", "administrator"] as const)
+      expect(switchLock(actorIn(open, "lena"), open, "r-reg", flag)).toBe(
+        "selfAssignableLock",
+      );
+    expect(selfAssignableRoles(open).map((r) => r.id)).toEqual(["r-reg"]);
+  });
+
+  it("saves a changed description of at most 100 characters (GEL-163)", () => {
+    const games = { description: "Für Spieleabende" };
+    expect(roleDescriptionEdit(games, " Für Spieleabende ")).toBeNull();
+    expect(roleDescriptionEdit({}, "")).toBeNull();
+    expect(roleDescriptionEdit(games, " ")).toEqual({ description: "" });
+    expect(roleDescriptionEdit(games, "ä".repeat(100))).toEqual({
+      description: "ä".repeat(100),
+    });
+    expect(roleDescriptionEdit(games, "ä".repeat(101))).toEqual({
+      code: "too_long",
+    });
   });
 
   it("lets only the owner switch administrator, on or off (GEL-319)", () => {

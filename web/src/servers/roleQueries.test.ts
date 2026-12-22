@@ -5,6 +5,8 @@ import { takeStamp } from "../auth/scope.ts";
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import {
+  chooseRoleOptions,
+  closeRoleChoiceOptions,
   createChannelOptions,
   createRoleOptions,
   deleteRoleOptions,
@@ -254,6 +256,58 @@ describe("useDuplicateRole (GEL-323)", () => {
       .catch(() => null);
     expect(cachedDetail()).toEqual(detail);
     expect(useToasts.getState().toasts).toHaveLength(1);
+  });
+});
+
+describe("choosing roles (GEL-163)", () => {
+  const mine = () =>
+    cachedDetail().members.find((m) => m.user_id === "jonas")!.role_ids;
+  const choose = () =>
+    new MutationObserver(client, chooseRoleOptions(client, "jonas", "s1"));
+
+  it("takes and drops one's own role at once, nobody else's", async () => {
+    const reply = held();
+    respond = () => reply.promise;
+    const done = choose().mutate({ roleId: "r-reg", chosen: true });
+    await vi.waitFor(() => expect(mine()).toEqual(["r-mod", "r-reg"]));
+    expect(cachedDetail().members[2]!.role_ids).toEqual([]);
+    reply.resolve(json({ user_id: "jonas", role_ids: ["r-mod", "r-reg"] }));
+    await done;
+    expect(mine()).toEqual(["r-mod", "r-reg"]);
+
+    respond = () => json({ user_id: "jonas", role_ids: ["r-mod"] });
+    await choose().mutate({ roleId: "r-reg", chosen: false });
+    expect(mine()).toEqual(["r-mod"]);
+    expect(requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      "PUT /api/servers/s1/members/me/roles/r-reg",
+      "DELETE /api/servers/s1/members/me/roles/r-reg",
+    ]);
+  });
+
+  it("puts the role back, says so and reads the server again when it cannot be chosen any more", async () => {
+    clearToasts();
+    respond = failure;
+    await choose()
+      .mutate({ roleId: "r-reg", chosen: true })
+      .catch(() => null);
+    expect(mine()).toEqual(["r-mod"]);
+    expect(useToasts.getState().toasts).toHaveLength(1);
+    expect(client.getQueryState(keys().detail)?.isInvalidated).toBe(true);
+  });
+
+  it("closes the step after joining in the detail and the list", async () => {
+    client.setQueryData(keys().detail, { ...detail, role_choice: true });
+    client.setQueryData(keys().list, [{ ...listItem, role_choice: true }]);
+    await new MutationObserver(
+      client,
+      closeRoleChoiceOptions(client, "s1"),
+    ).mutate();
+    expect(requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/servers/s1/members/me/role-choice",
+    });
+    expect(cachedDetail().role_choice).toBe(false);
+    expect(cachedList()[0]!.role_choice).toBe(false);
   });
 });
 

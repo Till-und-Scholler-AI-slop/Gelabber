@@ -96,6 +96,8 @@ describe("an audit entry's text", () => {
             new: ["send_messages", "manage_channels"],
           },
           hoist: { old: false, new: true },
+          self_assignable: { old: false, new: true },
+          description: { old: "", new: "Für Spieleabende" },
         },
       }),
     );
@@ -106,6 +108,8 @@ describe("an audit entry's text", () => {
         "Farbe: Blau → Rot",
         "Berechtigungen: +Kanäle verwalten, −Mitglieder moderieren",
         "Getrennt angezeigt: aus → an",
+        "Selbst wählbar: aus → an",
+        "Beschreibung: keine → Für Spieleabende",
       ],
     });
   });

@@ -1,0 +1,25 @@
+/* "Rollen wählen" (GEL-163). */
+.role-choice {
+  margin-top: 12px;
+  border-top: 1px solid var(--lr-border);
+}
+.role-choice__row {
+  min-height: 44px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.role-choice__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Under the name, past its dot. */
+.role-choice__row .ui-choice-text small {
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.role-choice__note {
+  font: var(--lr-type-body);
+  color: var(--lr-muted);
+}

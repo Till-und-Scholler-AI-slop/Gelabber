@@ -263,6 +263,10 @@ export const auth = defineCatalog(
     "fieldError.usernameUnknown":
       "Niemand hat diesen Benutzernamen oder Freundescode.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.roleSelfAssignable":
+      "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
+    "fieldError.roleHasPermissions":
+      "Nur Rollen ohne Rechte können Mitglieder selbst wählen.",
     "fieldError.pollAnswers": "Eine Umfrage braucht 2 bis 10 Antworten.",
     "fieldError.pollEnded": "Diese Umfrage ist beendet.",
     "fieldError.reactionLimit":
@@ -793,6 +797,10 @@ export const auth = defineCatalog(
     "fieldError.usernameTaken": "This username is taken.",
     "fieldError.usernameUnknown": "Nobody has this username or friend code.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.roleSelfAssignable":
+      "Members can pick this role. Switch that off first to give it permissions.",
+    "fieldError.roleHasPermissions":
+      "Members can only pick roles without permissions.",
     "fieldError.pollAnswers": "A poll needs 2 to 10 answers.",
     "fieldError.pollEnded": "This poll has ended.",
     "fieldError.reactionLimit":
