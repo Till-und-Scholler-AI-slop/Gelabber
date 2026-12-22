@@ -50,8 +50,9 @@
   font-weight: 600;
 }
 .server-directory-requests__when {
-  color: var(--lr-muted);
+  font: var(--lr-type-ui);
   font-weight: 400;
+  color: var(--lr-muted);
 }
 .server-directory-requests__message {
   font: var(--lr-type-body);
