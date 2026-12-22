@@ -28,6 +28,7 @@ import { useSession } from "../auth/session.ts";
 import { ApiError } from "../api/client.ts";
 import {
   AvatarImageError,
+  BANNER_TARGET,
   SERVER_ICON_TARGET,
   avatarImageMessage,
   loadImage,
@@ -46,7 +47,10 @@ import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
 import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
-import { ServerIconFace } from "../components/ServerIcon.tsx";
+import {
+  ServerBannerImage,
+  ServerIconFace,
+} from "../components/ServerIcon.tsx";
 import { tileInitials, tileTint } from "../components/initials.ts";
 import { confirmAction } from "../components/confirm.ts";
 import { LoadError } from "../components/LoadError.tsx";
@@ -74,6 +78,7 @@ import {
   useDirectoryStatus,
   useOpenJoinRequests,
 } from "../discover/queries.ts";
+import { validateDescription } from "../discover/rules.ts";
 import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
@@ -107,10 +112,11 @@ import {
   useRevokeInvite,
   useSaveServerSafety,
   useServer,
-  useServerIcon,
+  useServerPicture,
   useServerSafety,
   useUnbanMember,
   useUpdateServer,
+  type ServerPicturePart,
 } from "../servers/queries.ts";
 import { SELECTION_MAX, maySelect } from "../servers/roles.ts";
 import {
@@ -133,7 +139,9 @@ import type {
   WaitMinutes,
 } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
+import { descriptionMessage } from "./descriptionMessage.ts";
 import { FormActions } from "./FormActions.tsx";
+import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
 import { JoinRequestQueue } from "./JoinRequests.tsx";
@@ -419,7 +427,7 @@ function Settings({ server }: { server: ServerDetail }) {
         </nav>
         <UnsavedFormsContext value={unsaved}>
           <div className="settings-area server-settings">
-            {shows("allgemein") ? <NameSection server={server} /> : null}
+            {shows("allgemein") ? <GeneralSection server={server} /> : null}
             {shows("emojis") ? (
               <Section
                 id="emojis"
@@ -504,44 +512,63 @@ function Section({
   );
 }
 
-function NameSection({ server }: { server: ServerDetail }) {
+/** What the form under "Allgemein" holds. */
+type Profile = { name: string; description: string };
+
+function GeneralSection({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const tc = useT(common);
-  // What was typed; `null` follows the server's name.
-  const [draft, setDraft] = useState<string | null>(null);
-  const name = draft ?? server.name;
+  const saved: Profile = {
+    name: server.name,
+    description: server.description ?? "",
+  };
+  // What was typed; a field left alone follows the server's.
+  const [draft, setDraft] = useState<Partial<Profile>>({});
+  const { name, description } = { ...saved, ...draft };
   const { errors, clear, clearField, setFields, fromError } = useFormErrors();
   const update = useUpdateServer(server.id);
   const status = useInlineStatus();
-  const reset = () => {
-    setDraft(null);
-    clear();
+  const changed: Partial<Profile> = {
+    ...(name.trim() !== saved.name ? { name } : {}),
+    ...(description.trim() !== saved.description ? { description } : {}),
+  };
+  const edit = (field: keyof Profile, value: string) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+    clearField(field);
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const code = validateName(name);
-    if (code) {
-      setFields({ name: fieldMessage("name", code) });
+    const fields: Record<string, string> = {};
+    const nameCode = validateName(name);
+    if (nameCode) fields.name = fieldMessage("name", nameCode);
+    // Whether the directory needs one is the server's to say.
+    const code = validateDescription(description, false);
+    if (code) fields.description = descriptionMessage(code);
+    if (Object.keys(fields).length > 0) {
+      setFields(fields);
       return;
     }
     status.clear();
-    update.mutate(
-      { name },
-      {
-        onSuccess: () => {
-          // What was typed since stays, unsaved.
-          setDraft((current) => (current === name ? null : current));
-          status.show({ tone: "success", message: tc("saved") });
-        },
-        onError: fromError,
+    update.mutate(changed, {
+      onSuccess: () => {
+        // What was typed since stays, unsaved.
+        setDraft((current) => (current === draft ? {} : current));
+        status.show({ tone: "success", message: tc("saved") });
       },
-    );
+      onError: (error) => {
+        fromError(error);
+        const code =
+          error instanceof ApiError ? error.fields?.description : undefined;
+        if (code) setFields({ description: descriptionMessage(code) });
+      },
+    });
   };
 
   return (
     <Section id="allgemein" hint={t("general.hint")}>
       <IconRow server={server} />
+      <BannerRow server={server} />
       <form onSubmit={onSubmit} noValidate className="settings-form">
         <Field
           id="server-name"
@@ -549,18 +576,24 @@ function NameSection({ server }: { server: ServerDetail }) {
           type="text"
           maxLength={100}
           value={name}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            clearField("name");
-          }}
+          onChange={(event) => edit("name", event.target.value)}
           error={errors.fields.name}
+        />
+        <ServerDescriptionField
+          value={description}
+          hint={t("general.descriptionHint")}
+          error={errors.fields.description}
+          onChange={(value) => edit("description", value)}
         />
         <FormError message={errors.form} reference={errors.reference} />
         <FormActions
-          dirty={name.trim() !== server.name}
+          dirty={Object.keys(changed).length > 0}
           pending={update.isPending}
           status={status.status}
-          onReset={reset}
+          onReset={() => {
+            setDraft({});
+            clear();
+          }}
         />
       </form>
       <NotifyDefault server={server} />
@@ -702,12 +735,32 @@ function WelcomeSettings({ server }: { server: ServerDetail }) {
   );
 }
 
-/** Upload and removal apply at once, like the profile avatar. */
-function IconRow({ server }: { server: ServerDetail }) {
+const PICTURE = {
+  icon: {
+    target: SERVER_ICON_TARGET,
+    upload: "icon.upload",
+    pickLabel: "icon.pickLabel",
+  },
+  banner: {
+    target: BANNER_TARGET,
+    upload: "banner.upload",
+    pickLabel: "banner.pickLabel",
+  },
+} as const;
+
+/** Upload and removal of a picture apply at once, like the profile avatar. */
+function PictureActions({
+  server,
+  part,
+}: {
+  server: ServerDetail;
+  part: ServerPicturePart;
+}) {
   const t = useT(serverSettings);
   const tc = useT(common);
+  const { target, upload, pickLabel } = PICTURE[part];
   const picker = useRef<HTMLInputElement>(null);
-  const icon = useServerIcon(server.id);
+  const picture = useServerPicture(server.id, part);
   const status = useInlineStatus();
   const [removing, setRemoving] = useState(false);
   // A picked picture waits in the crop dialog; only "Anwenden" uploads it.
@@ -715,7 +768,7 @@ function IconRow({ server }: { server: ServerDetail }) {
   const save = (image: Blob | null) => {
     status.clear();
     setRemoving(image === null);
-    icon.mutate(image, {
+    picture.mutate(image, {
       onSuccess: () => status.show({ tone: "success", message: tc("saved") }),
       onError: (error) =>
         status.show({
@@ -736,7 +789,7 @@ function IconRow({ server }: { server: ServerDetail }) {
   const onPick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || icon.isPending) return;
+    if (!file || picture.isPending) return;
     try {
       setPicked(await loadImage(file));
     } catch (error) {
@@ -744,10 +797,10 @@ function IconRow({ server }: { server: ServerDetail }) {
     }
   };
   const onApply = async (crop: CropRect) => {
-    if (!picked || icon.isPending) return;
+    if (!picked || picture.isPending) return;
     setPicked(null);
     try {
-      save(await renderCrop(picked, crop, SERVER_ICON_TARGET));
+      save(await renderCrop(picked, crop, target));
     } catch (error) {
       failed(error);
     } finally {
@@ -758,6 +811,51 @@ function IconRow({ server }: { server: ServerDetail }) {
     picked?.close();
     setPicked(null);
   };
+  return (
+    <>
+      <div className="settings-actions">
+        <Button
+          size="sm"
+          onClick={() => picker.current?.click()}
+          disabled={picture.isPending}
+          pending={picture.isPending && !removing}
+          pendingLabel={t("icon.uploading")}
+        >
+          {t(upload)}
+        </Button>
+        {server[`${part}_url`] ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => save(null)}
+            disabled={picture.isPending}
+            pending={picture.isPending && removing}
+            pendingLabel={t("icon.removing")}
+          >
+            {tc("remove")}
+          </Button>
+        ) : null}
+        <InlineStatus status={status.status} />
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        hidden
+        aria-label={t(pickLabel)}
+        onChange={(event) => void onPick(event)}
+      />
+      <ImageCropDialog
+        image={picked}
+        target={target}
+        onApply={(crop) => void onApply(crop)}
+        onCancel={onCancel}
+      />
+    </>
+  );
+}
+
+function IconRow({ server }: { server: ServerDetail }) {
   return (
     <div className="settings-avatar-row">
       <span
@@ -771,45 +869,26 @@ function IconRow({ server }: { server: ServerDetail }) {
         />
       </span>
       <div className="settings-avatar-actions">
-        <div className="settings-actions">
-          <Button
-            size="sm"
-            onClick={() => picker.current?.click()}
-            disabled={icon.isPending}
-            pending={icon.isPending && !removing}
-            pendingLabel={t("icon.uploading")}
-          >
-            {t("icon.upload")}
-          </Button>
-          {server.icon_url ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => save(null)}
-              disabled={icon.isPending}
-              pending={icon.isPending && removing}
-              pendingLabel={t("icon.removing")}
-            >
-              {tc("remove")}
-            </Button>
-          ) : null}
-          <InlineStatus status={status.status} />
-        </div>
-        <input
-          ref={picker}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          hidden
-          aria-label={t("icon.pickLabel")}
-          onChange={(event) => void onPick(event)}
-        />
+        <PictureActions server={server} part="icon" />
       </div>
-      <ImageCropDialog
-        image={picked}
-        target={SERVER_ICON_TARGET}
-        onApply={(crop) => void onApply(crop)}
-        onCancel={onCancel}
+    </div>
+  );
+}
+
+function BannerRow({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const labelId = useId();
+  return (
+    <div className="ui-form-field" role="group" aria-labelledby={labelId}>
+      <span id={labelId} className="ui-label">
+        {t("banner.label")}
+      </span>
+      <ServerBannerImage
+        url={server.banner_url}
+        className="server-settings-banner"
       />
+      <PictureActions server={server} part="banner" />
+      <p className="ui-hint">{t("banner.hint")}</p>
     </div>
   );
 }

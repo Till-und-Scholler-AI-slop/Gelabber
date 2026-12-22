@@ -22,8 +22,10 @@ export const serverSettings = defineCatalog(
     "section.danger": "Gefahrenzone",
 
     "general.hint":
-      "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern.",
+      "Bild und Banner gelten sofort, Namen und Beschreibung übernimmst du mit Speichern.",
     "general.nameLabel": "Servername",
+    "general.descriptionHint":
+      "Wer einen Einladungslink hat, sieht die Beschreibung auch ohne Konto.",
     "general.saving": "Speichert…",
     "general.unchanged": "Keine Änderungen.",
     "general.reset": "Zurücksetzen",
@@ -73,6 +75,11 @@ export const serverSettings = defineCatalog(
     "emoji.animated":
       "Animierte Bilder gehen nicht. Nimm ein Bild ohne Animation.",
     "icon.pickLabel": "Serverbild auswählen",
+    "banner.label": "Banner",
+    "banner.upload": "Banner hochladen",
+    "banner.pickLabel": "Banner auswählen",
+    "banner.hint":
+      "Wird auf 3 : 1 zugeschnitten. Wer einen Einladungslink hat, sieht das Banner auch ohne Konto.",
 
     "permission.administrator.label": "Administrator",
     "permission.administrator.hint":
@@ -82,7 +89,7 @@ export const serverSettings = defineCatalog(
       "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals.",
     "permission.manageServer.label": "Server verwalten",
     "permission.manageServer.hint":
-      "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
+      "Server umbenennen, sein Bild, sein Banner und seine Beschreibung ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
     "permission.manageChannels.label": "Kanäle verwalten",
     "permission.manageChannels.hint":
       "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken.",
@@ -437,6 +444,8 @@ export const serverSettings = defineCatalog(
     "audit.action.server.update": "{actor} hat den Server geändert",
     "audit.action.server.icon": "{actor} hat das Serverbild geändert",
     "audit.action.server.iconRemove": "{actor} hat das Serverbild entfernt",
+    "audit.action.server.banner": "{actor} hat das Banner geändert",
+    "audit.action.server.bannerRemove": "{actor} hat das Banner entfernt",
     "audit.action.server.emojiAdd":
       "{actor} hat das Emoji {target} hinzugefügt",
     "audit.action.server.emojiRename":
@@ -525,6 +534,7 @@ export const serverSettings = defineCatalog(
       "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
     "directory.listed": "Im Verzeichnis zeigen",
     "directory.description": "Beschreibung",
+    "directory.descriptionHint": "Dieselbe wie unter Allgemein.",
     "directory.descriptionCount": "{length} / {max} Zeichen",
     "directory.descriptionRequired":
       "Im Verzeichnis braucht der Server eine Beschreibung.",
@@ -638,8 +648,10 @@ export const serverSettings = defineCatalog(
     "section.danger": "Danger zone",
 
     "general.hint":
-      "A new picture applies at once; the name applies when you save.",
+      "The picture and banner apply at once; the name and description apply when you save.",
     "general.nameLabel": "Server name",
+    "general.descriptionHint":
+      "Anyone with an invite link sees the description, even without an account.",
     "general.saving": "Saving…",
     "general.unchanged": "No changes.",
     "general.reset": "Reset",
@@ -687,6 +699,11 @@ export const serverSettings = defineCatalog(
     "emoji.animated":
       "Animated pictures don’t work. Choose one without animation.",
     "icon.pickLabel": "Choose server picture",
+    "banner.label": "Banner",
+    "banner.upload": "Upload banner",
+    "banner.pickLabel": "Choose banner",
+    "banner.hint":
+      "Cropped to 3 : 1. Anyone with an invite link sees the banner, even without an account.",
 
     "permission.administrator.label": "Administrator",
     "permission.administrator.hint":
@@ -696,7 +713,7 @@ export const serverSettings = defineCatalog(
       "Without it, a member sees no channel. With it, each channel's access applies.",
     "permission.manageServer.label": "Manage server",
     "permission.manageServer.hint":
-      "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
+      "Rename the server, change its picture, banner and description, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
     "permission.manageChannels.label": "Manage channels",
     "permission.manageChannels.hint":
       "Create, rename, move and delete categories and channels, and limit channels to roles.",
@@ -1027,6 +1044,8 @@ export const serverSettings = defineCatalog(
     "audit.action.server.update": "{actor} changed the server",
     "audit.action.server.icon": "{actor} changed the server picture",
     "audit.action.server.iconRemove": "{actor} removed the server picture",
+    "audit.action.server.banner": "{actor} changed the banner",
+    "audit.action.server.bannerRemove": "{actor} removed the banner",
     "audit.action.server.emojiAdd": "{actor} added the emoji {target}",
     "audit.action.server.emojiRename": "{actor} renamed the emoji {target}",
     "audit.action.server.emojiDelete": "{actor} deleted the emoji {target}",
@@ -1105,6 +1124,7 @@ export const serverSettings = defineCatalog(
       "The operator has removed this server from the directory.",
     "directory.listed": "Show in the directory",
     "directory.description": "Description",
+    "directory.descriptionHint": "The same as under General.",
     "directory.descriptionCount": "{length} / {max} characters",
     "directory.descriptionRequired":
       "A server in the directory needs a description.",

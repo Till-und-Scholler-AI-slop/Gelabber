@@ -15,7 +15,10 @@ import {
 import { useSession, useSessionProblems } from "../auth/session.ts";
 import { FormError } from "../components/FormError.tsx";
 import { initials, tileTint } from "../components/initials.ts";
-import { ServerIconFace } from "../components/ServerIcon.tsx";
+import {
+  ServerBannerImage,
+  ServerIconFace,
+} from "../components/ServerIcon.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import {
@@ -34,6 +37,7 @@ import {
   useJoinInvite,
   usePublicInvitePreview,
 } from "../servers/queries.ts";
+import type { InvitePreview } from "../servers/types.ts";
 import { AppPlaceholder } from "./AuthLayout.tsx";
 
 /** Answers that say the link itself is no good, not that loading failed. */
@@ -255,7 +259,10 @@ function InviteServer({
   lead,
   expiry,
 }: {
-  server: { name: string; icon_url?: string | null; member_count: number };
+  server: Pick<
+    InvitePreview["server"],
+    "name" | "icon_url" | "banner_url" | "description" | "member_count"
+  >;
   /** What picks the tile's tint: the server's id, where it is known. */
   tone: string;
   lead: string;
@@ -265,6 +272,7 @@ function InviteServer({
   const people = t("invite.members", { count: server.member_count });
   return (
     <div className="invite-server">
+      <ServerBannerImage url={server.banner_url} className="invite-banner" />
       <span
         aria-hidden="true"
         className="invite-tile"
@@ -277,6 +285,9 @@ function InviteServer({
       </span>
       <p>{lead}</p>
       <h1 id="invite-server-name">{server.name}</h1>
+      {server.description ? (
+        <p className="invite-description">{server.description}</p>
+      ) : null}
       <p>{expiry ? `${people} · ${expiry}` : people}</p>
     </div>
   );

@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import type { ListingSettings } from "../discover/types.ts";
+import { serverKeys } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 
@@ -119,6 +121,46 @@ it("offers the tag only while the server is listed, and keeps it", async () => {
   await expect.poll(() => sent().length).toBe(1);
   expect(sent()[0]).not.toHaveProperty("tag");
   expect(sent()[0]).not.toHaveProperty("tag_emoji");
+});
+
+it("edits the server's description, which General shows too (GEL-130)", async () => {
+  const client = new QueryClient();
+  const key = serverKeys.detail("u-ada", scopeGeneration(), "s-film");
+  const server = {
+    id: "s-film",
+    name: "Filmclub",
+    icon_url: null,
+    description: "Filme aus aller Welt.",
+    role: "owner",
+    members: [],
+  } as unknown as ServerDetail;
+  client.setQueryData(key, server);
+  const panel = (shown: ServerDetail) => (
+    <QueryClientProvider client={client}>
+      <ListingSettingsPanel
+        server={shown}
+        languages={[{ code: "de", name: "Deutsch", listings: 1 }]}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = await render(panel(server));
+  const description = page.getByRole("textbox", { name: "Beschreibung" });
+  await expect.element(description).toHaveValue("Filme aus aller Welt.");
+
+  // Saved under General meanwhile: the unsaved switch stays, the text follows.
+  await userEvent.click(listed());
+  await rerender(panel({ ...server, description: "Jeden Freitag." }));
+  await expect.element(description).toHaveValue("Jeden Freitag.");
+  await expect.element(listed()).not.toBeChecked();
+
+  await userEvent.fill(description, "Jeden Samstag.");
+  await userEvent.click(save());
+  await expect
+    .poll(() => client.getQueryData<ServerDetail>(key)?.description)
+    .toBe("Jeden Samstag.");
+  expect(sent()).toEqual([
+    expect.objectContaining({ listed: false, description: "Jeden Samstag." }),
+  ]);
 });
 
 it("hides the tag on a v0.28 server, which has none", async () => {

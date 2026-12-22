@@ -28,7 +28,11 @@ import { translate } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { listServers } from "../servers/api.ts";
 import { can } from "../servers/permissions.ts";
-import { rememberJoinedServer, serverKeys } from "../servers/queries.ts";
+import {
+  mergeServer,
+  rememberJoinedServer,
+  serverKeys,
+} from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
@@ -290,6 +294,11 @@ export function useSaveListingSettings(serverId: string) {
         directoryKeys.settings(stamp.userId, stamp.generation, serverId),
         settings,
       );
+      // The form writes the server's own description (GEL-130).
+      mergeServer(client, stamp.userId, stamp.generation, {
+        id: serverId,
+        description: settings.description,
+      });
       refreshDirectory(client, stamp);
     },
   });

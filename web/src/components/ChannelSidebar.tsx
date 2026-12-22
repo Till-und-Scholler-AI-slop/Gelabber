@@ -377,7 +377,18 @@ export function ChannelSidebar({
 
   return (
     <aside aria-label={t("channels.label")} className="channel-sidebar">
-      <header className="server-sidebar-heading">
+      <header
+        className="server-sidebar-heading"
+        // Behind the name, under a dark layer (index.css).
+        data-banner={server.banner_url ? "" : undefined}
+        style={
+          server.banner_url
+            ? ({
+                "--server-banner": `url("${server.banner_url}")`,
+              } as CSSProperties)
+            : undefined
+        }
+      >
         <details ref={serverMenu} className="server-sidebar-menu">
           <summary className="server-sidebar-menu-button" title={server.name}>
             <h2 className="server-sidebar-name">{server.name}</h2>

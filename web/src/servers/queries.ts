@@ -402,6 +402,8 @@ function toListItem(detail: ServerDetail): Server {
     name,
     owner_id,
     icon_url,
+    banner_url,
+    description,
     created_at,
     role,
     permissions,
@@ -421,6 +423,8 @@ function toListItem(detail: ServerDetail): Server {
     name,
     owner_id,
     icon_url,
+    banner_url,
+    description,
     created_at,
     role,
     permissions,
@@ -462,12 +466,13 @@ function patchDetail(
   );
 }
 
-/** Applies a `Server` (list shape) onto both the list row and the detail. */
-function mergeServer(
+/** Applies a `Server` (list shape), or what changed of one, onto both the
+ * list row and the detail. */
+export function mergeServer(
   client: QueryClient,
   userId: string,
   generation: number,
-  server: Server,
+  server: Partial<Server> & Pick<Server, "id">,
 ): void {
   patchList(client, userId, generation, (servers) =>
     servers.map((s) => (s.id === server.id ? { ...s, ...server } : s)),
@@ -778,6 +783,8 @@ export function useUpdateServer(serverId: string) {
       const apply = <T extends Server>(server: T): T => {
         const next = { ...server };
         if (patch.name !== undefined) next.name = patch.name.trim();
+        if (patch.description !== undefined)
+          next.description = patch.description.trim();
         if (patch.default_notify_level !== undefined)
           next.default_notify_level = patch.default_notify_level;
         if (patch.afk_channel_id !== undefined)
@@ -820,19 +827,26 @@ export function useUpdateServer(serverId: string) {
   });
 }
 
+export type ServerPicturePart = "icon" | "banner";
+
+const PICTURE_CALLS = {
+  icon: { set: remote.uploadServerIcon, clear: remote.removeServerIcon },
+  banner: { set: remote.uploadServerBanner, clear: remote.removeServerBanner },
+};
+
 /**
- * Sets (`Blob`, rendered at `SERVER_ICON_TARGET`) or removes (`null`) the
- * server icon. Not optimistic: the new URL only exists once the server
- * stored the file.
+ * Sets (`Blob`, rendered at `SERVER_ICON_TARGET` or `BANNER_TARGET`) or
+ * removes (`null`) the server's icon or banner. Not optimistic: the new URL
+ * only exists once the server stored the file.
  */
-export function useServerIcon(serverId: string) {
+export function useServerPicture(serverId: string, part: ServerPicturePart) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (image: Blob | null) => {
       const stamp = takeStamp();
       const server = image
-        ? await remote.uploadServerIcon(serverId, image)
-        : await remote.removeServerIcon(serverId);
+        ? await PICTURE_CALLS[part].set(serverId, image)
+        : await PICTURE_CALLS[part].clear(serverId);
       return { server, stamp };
     },
     onSuccess: ({ server, stamp }) => {

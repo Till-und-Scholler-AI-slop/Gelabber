@@ -109,7 +109,7 @@ vi.mock("../servers/queries.ts", () => {
     useReorderRoles: mutation,
     useLeaveServer: mutation,
     useRevokeInvite: mutation,
-    useServerIcon: mutation,
+    useServerPicture: mutation,
     useSetMemberRoles: mutation,
     useTransferServer: mutation,
     useUnbanMember: mutation,
@@ -409,7 +409,7 @@ describe("server settings page", () => {
   it("says what applies at once and what waits for Speichern", () => {
     const html = page(["manage_server"]);
     expect(html).toContain(
-      "Ein neues Bild gilt sofort, den Namen übernimmst du mit Speichern.",
+      "Bild und Banner gelten sofort, Namen und Beschreibung übernimmst du mit Speichern.",
     );
     expect(html).toContain(
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",

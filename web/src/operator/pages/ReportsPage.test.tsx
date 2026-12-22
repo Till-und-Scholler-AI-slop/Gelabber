@@ -8,7 +8,7 @@ import { setLocale } from "../../i18n/locale.ts";
 import type { MenuEntry } from "../../components/rowMenuEntries.ts";
 import type {
   AccountReport,
-  ListingReportSnapshot,
+  ServerReportSnapshot,
   MessageReport,
   OperatorOverview,
   Report,
@@ -73,7 +73,7 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
 }));
 
 import { conversationPath } from "../format.ts";
-import { ListingSnapshot, ReportsPage } from "./ReportsPage.tsx";
+import { ServerSnapshot, ReportsPage } from "./ReportsPage.tsx";
 
 const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
   id: "r1",
@@ -296,11 +296,11 @@ describe("Meldungen page", () => {
     const at = "2026-11-03T18:05:00Z";
     const listing = (
       join_mode: "open" | "request",
-      tag: Partial<ListingReportSnapshot> = {},
+      tag: Partial<ServerReportSnapshot> = {},
     ) =>
       text(
         renderToStaticMarkup(
-          <ListingSnapshot
+          <ServerSnapshot
             snapshot={{
               name: "Filmclub",
               icon_url: null,
@@ -328,6 +328,24 @@ describe("Meldungen page", () => {
     expect(listing("request")).toMatch(
       /^Directory listing at the time of the report \(3 Nov 2026, \d\d:05\) Name Filmclub Description .* Language German Joining On request$/,
     );
+  });
+
+  it("shows what a server without a listing showed (GEL-130)", async () => {
+    const snapshot: ServerReportSnapshot = {
+      name: "Filmclub",
+      icon_url: null,
+      banner_url: "/api/server-banners/s1/b",
+      description: "Jeden Freitag ein Film.",
+    };
+    const html = renderToStaticMarkup(
+      <ServerSnapshot snapshot={snapshot} reportedAt="2026-12-20T10:00:00Z" />,
+    );
+    expect(text(html)).toMatch(
+      /^Angaben des Servers zur Zeit der Meldung \(.+\) Name Filmclub Beschreibung Jeden Freitag ein Film\. Banner \/api\/server-banners\/s1\/b$/,
+    );
+    expect(html).toContain('href="/api/server-banners/s1/b"');
+    fixture.result = { data: page([report({ snapshot })]) };
+    expect(render()).toContain("Angaben des Servers anzeigen");
   });
 
   it("shows a reported message as it was, where it was, and the way there", () => {
