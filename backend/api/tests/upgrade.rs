@@ -31,7 +31,7 @@ use sqlx::migrate::Migrator;
 use common::{Client, SESSION, authenticator};
 use gelabber_api::attachments::cleanup;
 use gelabber_api::auth::two_factor::{key::TotpKey, totp};
-use gelabber_api::directory::tags;
+use gelabber_api::directory::{requests, tags};
 use gelabber_api::state::AppState;
 
 const PASSWORD: &str = "correct horse";
@@ -39,14 +39,17 @@ const PASSWORD: &str = "correct horse";
 // Ada owns the server, is an operator, signs in with an authenticator app or
 // a passkey, is moving to another address, takes friend requests only from
 // people she shares a server with, shows her card only to friends and wears
-// the server's tag; Bob is a member with a role and a nickname; Cara signed
-// up through a provider, has no password, came in through the directory and
-// is timed out; Dora asked to join through the directory and
-// is disabled; Eve is banned and blocked; Finn's account is being deleted;
-// Gus asked to delete his and has two weeks to change his mind.
+// the server's tag; Bob is a member with a role and a nickname who still has
+// to choose from the roles members pick themselves; Cara signed up through a
+// provider, has no password, came in through the directory, picked such a
+// role and is timed out; Dora asked to join through a link of Bob's that is
+// gone, and is disabled; Eve was declined once, is banned and blocked; Finn's
+// account is being deleted; Gus asked to delete his and has two weeks to
+// change his mind.
 const ADA: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CARA: &str = "00000000-0000-4000-8000-00000000000c";
+const DORA: &str = "00000000-0000-4000-8000-00000000000d";
 const EVE: &str = "00000000-0000-4000-8000-00000000000e";
 const GUS: &str = "00000000-0000-4000-8000-000000000010";
 const SERVER: &str = "00000000-0000-4000-8000-000000000101";
@@ -55,6 +58,8 @@ const TEXT: &str = "00000000-0000-4000-8000-000000000103";
 const VOICE: &str = "00000000-0000-4000-8000-000000000104";
 const LIMITED: &str = "00000000-0000-4000-8000-000000000105";
 const ROLE: &str = "00000000-0000-4000-8000-000000000106";
+const PICKED_ROLE: &str = "00000000-0000-4000-8000-00000000010b";
+const VOICE_CATEGORY: &str = "00000000-0000-4000-8000-00000000010c";
 const DM: &str = "00000000-0000-4000-8000-000000000107";
 const REQUEST_DM: &str = "00000000-0000-4000-8000-000000000108";
 const AFK: &str = "00000000-0000-4000-8000-000000000109";
@@ -75,6 +80,7 @@ const GROUP_RENAMED: &str = "00000000-0000-4000-8000-00000000020e";
 const GROUP_QUESTION: &str = "00000000-0000-4000-8000-00000000020f";
 const GROUP_ADDED: &str = "00000000-0000-4000-8000-000000000210";
 const GROUP_LEFT: &str = "00000000-0000-4000-8000-000000000211";
+const CARA_JOINED: &str = "00000000-0000-4000-8000-000000000212";
 // Deleted before the upgrade.
 const GONE_MESSAGE: &str = "00000000-0000-4000-8000-0000000002ff";
 const FILE: &str = "00000000-0000-4000-8000-000000000301";
@@ -204,23 +210,29 @@ INSERT INTO user_blocks (blocker_id, blocked_id)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000e');
 
 INSERT INTO servers (id, name, owner_id, member_permissions, created_at, delisted_at,
-                     delisted_reason, delisted_until, default_notify_level)
+                     delisted_reason, delisted_until, default_notify_level, banner_url,
+                     description, join_approval, join_request_prompt, join_message_required,
+                     welcome_text, welcome_updated_at, rules_text, rules_required, rules_version)
 VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180,
         now() - interval '60 days', now(), 'Werbung', now() + interval '7 days',
-        'mentions');
+        'mentions',
+        '/api/server-banners/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-000000000d05',
+        'Holz und Metall', true, 'Was baust du?', true, E'**Willkommen!**\nBitte aufräumen.',
+        '2026-12-20T08:00:00Z', 'Seid **nett**.', true, 2);
 INSERT INTO server_members (server_id, user_id, joined_at, joined_via, invite_code, invited_by,
-                            last_active_at, nickname) VALUES
+                            last_active_at, nickname, rules_accepted_version,
+                            rules_accepted_at) VALUES
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a',
-   now() - interval '60 days', 'created', NULL, NULL, now(), NULL),
+   now() - interval '60 days', 'created', NULL, NULL, now(), NULL, 0, NULL),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
    now() - interval '50 days', 'invite', 'werkstatt', '00000000-0000-4000-8000-00000000000a',
-   now() - interval '40 days', 'Hobelbob'),
+   now() - interval '40 days', 'Hobelbob', 2, '2026-12-21T08:00:00Z'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
-   now() - interval '1 hour', 'directory', NULL, NULL, now(), NULL);
+   now() - interval '1 hour', 'directory', NULL, NULL, now(), NULL, NULL, NULL);
 UPDATE server_members
 SET avatar_url = '/api/server-avatars/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-00000000000b/00000000-0000-4000-8000-000000000d03',
     banner_url = '/api/server-banners/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-00000000000b/00000000-0000-4000-8000-000000000d04',
-    bio = 'Hobelt hier', pronouns = 'er/ihm'
+    bio = 'Hobelt hier', pronouns = 'er/ihm', role_choice = true
 WHERE user_id = '00000000-0000-4000-8000-00000000000b';
 INSERT INTO server_emoji (id, server_id, name, uploader_id)
 VALUES ('00000000-0000-4000-8000-000000000b01', '00000000-0000-4000-8000-000000000101', 'Hobel',
@@ -242,9 +254,11 @@ INSERT INTO server_audit (server_id, actor_id, action, target_user, target_id, t
    '{"color":{"old":"green","new":"teal"}}', NULL, now() - interval '2 hours'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 'member.ban',
    '00000000-0000-4000-8000-00000000000e', NULL, NULL, NULL, 'Werbung', now() - interval '1 hour');
-INSERT INTO categories (id, server_id, name, limited, send_limited)
-VALUES ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen',
-        true, true);
+INSERT INTO categories (id, server_id, name, limited, send_limited, starter_key) VALUES
+  ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen',
+   true, true, NULL),
+  ('00000000-0000-4000-8000-00000000010c', '00000000-0000-4000-8000-000000000101', 'Sprachkanäle',
+   false, false, 'voice_channels');
 INSERT INTO channels (id, server_id, category_id, name, kind, limited) VALUES
   ('00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101',
    '00000000-0000-4000-8000-000000000102', 'allgemein', 'text', false),
@@ -254,17 +268,25 @@ INSERT INTO channels (id, server_id, category_id, name, kind, limited) VALUES
    NULL, 'Stammtisch', 'text', true),
   ('00000000-0000-4000-8000-000000000109', '00000000-0000-4000-8000-000000000101',
    NULL, 'Pause', 'voice', false);
-UPDATE channels SET send_limited = true, user_limit = 8, audio_quality = 'music'
+UPDATE channels SET send_limited = true, user_limit = 8, audio_quality = 'music',
+                    starter_key = 'living_room'
 WHERE id = '00000000-0000-4000-8000-000000000104';
-UPDATE servers SET afk_channel_id = '00000000-0000-4000-8000-000000000109', afk_timeout_s = 1800
+UPDATE servers SET afk_channel_id = '00000000-0000-4000-8000-000000000109', afk_timeout_s = 1800,
+                   system_channel_id = '00000000-0000-4000-8000-000000000103'
 WHERE id = '00000000-0000-4000-8000-000000000101';
 INSERT INTO server_roles (id, server_id, name, color, permissions, position, hoist, mentionable,
                           color2, icon)
 VALUES ('00000000-0000-4000-8000-000000000106', '00000000-0000-4000-8000-000000000101',
         'Stammgäste', 'teal', 145413, 1, true, true, 'indigo', '🪚');
-INSERT INTO server_member_roles (server_id, user_id, role_id)
-VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
-        '00000000-0000-4000-8000-000000000106');
+INSERT INTO server_roles (id, server_id, name, color, permissions, position, self_assignable,
+                          description)
+VALUES ('00000000-0000-4000-8000-00000000010b', '00000000-0000-4000-8000-000000000101',
+        'Drechsler', 'green', 0, 2, true, 'Hört von neuen Drechselkursen');
+INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
+   '00000000-0000-4000-8000-000000000106'),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
+   '00000000-0000-4000-8000-00000000010b');
 INSERT INTO channel_roles (server_id, channel_id, role_id)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000105',
         '00000000-0000-4000-8000-000000000106');
@@ -282,17 +304,31 @@ VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-0000000
         '00000000-0000-4000-8000-000000000106');
 INSERT INTO invites (code, server_id, created_by, max_uses, uses)
 VALUES ('werkstatt', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 5, 1);
+INSERT INTO invite_roles (invite_code, role_id) VALUES
+  ('werkstatt', '00000000-0000-4000-8000-000000000106'),
+  ('werkstatt', '00000000-0000-4000-8000-00000000010b');
+INSERT INTO server_templates (code, server_id, snapshot, created_at, updated_at)
+VALUES ('werkbankwerk', '00000000-0000-4000-8000-000000000101',
+        '{"version":1,"member_permissions":["view_channels","send_messages"],"roles":[{"name":"Drechsler","color":"green","color2":null,"icon":null,"description":"Hört von neuen Drechselkursen","permissions":[],"hoist":false,"mentionable":false,"self_assignable":true}],"categories":[{"name":"Sprachkanäle","starter_key":"voice_channels","seen_by":null,"talk_by":null}],"channels":[{"name":"Wohnzimmer","starter_key":"living_room","kind":"voice","category":0,"user_limit":8,"audio_quality":"music","seen_by":null,"talk_by":[0]}]}',
+        '2026-12-18T08:00:00Z', '2026-12-19T08:00:00Z');
 INSERT INTO server_bans (server_id, user_id, banned_by, reason)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
         '00000000-0000-4000-8000-00000000000a', 'Werbung');
-INSERT INTO server_listings (server_id, listed, description, language, join_mode, tag, tag_emoji)
-VALUES ('00000000-0000-4000-8000-000000000101', true, 'Holz und Metall', 'de', 'request', 'Holz',
-        '🪵');
+INSERT INTO server_listings (server_id, listed, language, join_mode, tag, tag_emoji, topic)
+VALUES ('00000000-0000-4000-8000-000000000101', true, 'de', 'request', 'Holz', '🪵', 'art');
 -- Its trigger queues Ada in server_tag_changes.
 UPDATE users SET shown_tag_server_id = '00000000-0000-4000-8000-000000000101'
 WHERE id = '00000000-0000-4000-8000-00000000000a';
-INSERT INTO server_join_requests (server_id, user_id, message)
-VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000d', 'Darf ich?');
+INSERT INTO server_join_requests (server_id, user_id, message, announced, invite_code, invited_by)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000d', 'Darf ich?',
+        true, 'spanhandwerk', '00000000-0000-4000-8000-00000000000b');
+INSERT INTO server_join_notices (server_id, sent_at)
+VALUES ('00000000-0000-4000-8000-000000000101', '2026-12-20T08:00:00Z');
+INSERT INTO server_join_decisions (server_id, user_id, decision, decided_by, decided_at) VALUES
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e', 'declined',
+   '00000000-0000-4000-8000-00000000000a', now() - interval '20 days'),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000010', 'accepted',
+   NULL, now() - interval '3 days');
 INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason, details)
 VALUES ('server', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000101',
         '00000000-0000-4000-8000-00000000000e', 'spam', 'Werbung');
@@ -306,6 +342,10 @@ INSERT INTO notification_settings (user_id, scope_kind, scope_id, level, live, s
 VALUES ('00000000-0000-4000-8000-00000000000a', 'server', '00000000-0000-4000-8000-000000000101',
         'mentions', true, true);
 
+INSERT INTO messages (id, channel_id, author_id, content, created_at, system)
+VALUES ('00000000-0000-4000-8000-000000000212', '00000000-0000-4000-8000-000000000103',
+        '00000000-0000-4000-8000-00000000000c', 'Cara', now() - interval '1 hour',
+        '{"kind":"member_joined","params":{}}');
 INSERT INTO messages (id, channel_id, author_id, content, created_at, edited_at, mentions,
                       mention_roles, announced_mentions)
 VALUES ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000103',
@@ -896,6 +936,13 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         ]),
         "{role}"
     );
+    let picked = find(&server["roles"], "id", PICKED_ROLE);
+    assert_eq!(picked["self_assignable"], true, "{picked}");
+    assert_eq!(
+        picked["description"], "Hört von neuen Drechselkursen",
+        "{picked}"
+    );
+    assert_eq!(role["self_assignable"], false, "{role}");
     let member = find(&server["members"], "user_id", BOB);
     assert_eq!(member["role_ids"], json!([ROLE]), "{member}");
     assert_eq!(member["name"], "Bob", "{member}");
@@ -919,6 +966,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     );
     let cara = find(&server["members"], "user_id", CARA);
     assert!(cara["nickname"].is_null(), "{cara}");
+    assert_eq!(cara["role_ids"], json!([PICKED_ROLE]), "{cara}");
     assert!(cara["timeout_until"].is_string(), "{cara}");
     assert_eq!(find(channels, "id", LIMITED)["role_ids"], json!([ROLE]));
     assert_eq!(find(channels, "id", LIMITED)["limited"], true);
@@ -931,25 +979,36 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // has what a voice channel starts with.
     assert_eq!(voice["user_limit"], 8, "{voice}");
     assert_eq!(voice["audio_quality"], "music", "{voice}");
+    // Nobody renamed it: each reader sees its name in their own language.
+    assert_eq!(voice["starter_key"], "living_room", "{voice}");
     let afk = find(channels, "id", AFK);
     assert!(afk["user_limit"].is_null(), "{afk}");
     assert_eq!(afk["audio_quality"], "standard", "{afk}");
     assert_eq!(server["afk_channel_id"], AFK, "{server}");
     assert_eq!(server["afk_timeout_s"], 1800, "{server}");
-    // Nobody chose a channel for the lines about who joined (GEL-138).
-    assert_eq!(server["system_channel_id"], Value::Null, "{server}");
-    assert_eq!(server["welcome"], Value::Null, "{server}");
-    // Nobody is asked to accept rules (GEL-160), nor once she requires them.
-    assert_eq!(server["rules"], Value::Null, "{server}");
+    assert_eq!(server["system_channel_id"], TEXT, "{server}");
+    assert_eq!(
+        server["banner_url"],
+        format!("/api/server-banners/{SERVER}/00000000-0000-4000-8000-000000000d05"),
+        "{server}"
+    );
+    assert_eq!(server["description"], "Holz und Metall", "{server}");
+    assert_eq!(server["join_approval"], true, "{server}");
+    assert_eq!(
+        server["welcome"],
+        json!({"text": "**Willkommen!**\nBitte aufräumen.",
+               "updated_at": "2026-12-20T08:00:00Z"}),
+        "{server}"
+    );
+    assert_eq!(
+        server["rules"],
+        json!({"text": "Seid **nett**.", "required": true, "version": 2}),
+        "{server}"
+    );
     assert_eq!(server["needs_rules"], false, "{server}");
-    sqlx::query("UPDATE servers SET rules_text = 'Seid nett.', rules_required = true")
-        .execute(&pool)
-        .await
-        .unwrap();
-    for client in [&mut ada, &mut bob] {
-        let server = get(client, &format!("/api/servers/{SERVER}")).await;
-        assert_eq!(server["needs_rules"], false, "{server}");
-    }
+    let starter = find(&server["categories"], "id", VOICE_CATEGORY);
+    assert_eq!(starter["name"], "Sprachkanäle", "{starter}");
+    assert_eq!(starter["starter_key"], "voice_channels", "{starter}");
     // The category is the role's, and new channels in it take that over.
     let category = find(&server["categories"], "id", CATEGORY);
     assert_eq!(category["limited"], true, "{category}");
@@ -981,11 +1040,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
-    // Its owner was never asked for a topic (GEL-168).
-    assert_eq!(listing["topic"], "other", "{listing}");
-    // The server took it over (GEL-130).
-    let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
-    assert_eq!(server["description"], "Holz und Metall", "{server}");
+    assert_eq!(listing["topic"], "art", "{listing}");
+    assert_eq!(listing["request_prompt"], "Was baust du?", "{listing}");
+    assert_eq!(listing["message_required"], true, "{listing}");
     assert_eq!(listing["tag"], "Holz", "{listing}");
     assert_eq!(listing["tag_emoji"], "🪵", "{listing}");
     // The operator took it out of the directory for a week.
@@ -1015,6 +1072,44 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     // The limited channel is the role's: Bob, holding it, sees it.
     let bobs_view = get(&mut bob, &format!("/api/servers/{SERVER}")).await;
     find(&bobs_view["channels"], "id", LIMITED);
+    // He has not closed the step that offers him roles.
+    assert_eq!(bobs_view["role_choice"], true, "{bobs_view}");
+    // He accepted the rules; Cara has not yet.
+    assert_eq!(bobs_view["needs_rules"], false, "{bobs_view}");
+    let waiting: Vec<bool> = sqlx::query_scalar(
+        "SELECT server_member_needs_rules(server_id, user_id) FROM server_members \
+         WHERE server_id = $1::uuid ORDER BY user_id",
+    )
+    .bind(SERVER)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(waiting, [false, false, true]);
+    // The link that shares the server's structure still shows it.
+    let own = get(&mut ada, &format!("/api/servers/{SERVER}/template")).await;
+    assert_eq!(
+        own["template"],
+        json!({"code": "werkbankwerk", "created_at": "2026-12-18T08:00:00Z",
+               "updated_at": "2026-12-19T08:00:00Z"}),
+        "{own}"
+    );
+    let shared = get(&mut bob, "/api/templates/werkbankwerk").await;
+    assert_eq!(
+        shared["layout"],
+        json!({
+            "version": 1,
+            "member_permissions": ["view_channels", "send_messages"],
+            "roles": [{"name": "Drechsler", "color": "green", "color2": null, "icon": null,
+                       "description": "Hört von neuen Drechselkursen", "permissions": [],
+                       "hoist": false, "mentionable": false, "self_assignable": true}],
+            "categories": [{"name": "Sprachkanäle", "starter_key": "voice_channels",
+                            "seen_by": null, "talk_by": null}],
+            "channels": [{"name": "Wohnzimmer", "starter_key": "living_room", "kind": "voice",
+                          "category": 0, "user_limit": 8, "audio_quality": "music",
+                          "seen_by": null, "talk_by": [0]}]
+        }),
+        "{shared}"
+    );
 
     let page = get(&mut ada, &format!("/api/channels/{TEXT}/messages")).await;
     let ids: Vec<&str> = page["messages"]
@@ -1024,8 +1119,19 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         .map(|m| m["id"].as_str().unwrap())
         .collect();
     // In order; Bob's message only for him stays his.
-    assert_eq!(ids, [GREETING, PLAN, GIF, ORPHAN_REPLY], "{page}");
+    assert_eq!(
+        ids,
+        [CARA_JOINED, GREETING, PLAN, GIF, ORPHAN_REPLY],
+        "{page}"
+    );
     let messages = &page["messages"];
+    let line = find(messages, "id", CARA_JOINED);
+    assert_eq!(
+        line["system"],
+        json!({"kind": "member_joined", "params": {}}),
+        "{line}"
+    );
+    assert_eq!(line["author"]["id"], CARA, "{line}");
     let greeting = find(messages, "id", GREETING);
     assert!(greeting["edited_at"].is_string(), "{greeting}");
     assert_eq!(greeting["mentions"], json!([BOB]), "{greeting}");
@@ -1357,10 +1463,44 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         (json!(1), json!(5)),
         "{invite}"
     );
+    // Whoever joins through it gets these.
+    assert_eq!(invite["role_ids"], json!([ROLE, PICKED_ROLE]), "{invite}");
     let bans = get(&mut ada, &format!("/api/servers/{SERVER}/bans")).await;
     assert_eq!(find(&bans, "user_id", EVE)["reason"], "Werbung", "{bans}");
     let joining = get(&mut ada, &format!("/api/servers/{SERVER}/join-requests")).await;
-    assert!(joining.to_string().contains("Darf ich?"), "{joining}");
+    let request = find(&joining, "user_id", DORA);
+    assert_eq!(request["message"], "Darf ich?", "{request}");
+    assert_eq!(
+        request["invite"],
+        json!({"code": "spanhandwerk", "by": {"id": BOB, "name": "Bob"}}),
+        "{request}"
+    );
+    // The moderators heard of Dora's request before the upgrade: the worker
+    // sends no second notice and keeps what was decided this month.
+    requests::sweep(&common::state(pool.clone())).await.unwrap();
+    let told: Option<String> = sqlx::query_scalar(
+        "SELECT to_char(sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM server_join_notices \
+         WHERE server_id = $1::uuid",
+    )
+    .bind(SERVER)
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    assert_eq!(told.as_deref(), Some("2026-12-20"));
+    // Newest first; the account that accepted Gus is gone.
+    let decided = get(
+        &mut ada,
+        &format!("/api/servers/{SERVER}/join-requests/history"),
+    )
+    .await;
+    let entries = &decided["entries"];
+    assert_eq!(entries.as_array().map(Vec::len), Some(2), "{decided}");
+    assert_eq!(entries[0]["user"]["id"], GUS, "{decided}");
+    assert_eq!(entries[0]["decision"], "accepted", "{decided}");
+    assert!(entries[0]["by"].is_null(), "{decided}");
+    assert_eq!(entries[1]["user"]["id"], EVE, "{decided}");
+    assert_eq!(entries[1]["decision"], "declined", "{decided}");
+    assert_eq!(entries[1]["by"]["id"], ADA, "{decided}");
     let joins = get(&mut ada, &format!("/api/servers/{SERVER}/members/joins")).await;
     assert_eq!(
         joins,
