@@ -9,17 +9,31 @@ import { formatRelative } from "../i18n/format.ts";
 /** Same shape as the API's codes: 12 characters, nothing confusable. */
 const CODE = /^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/;
 
-export type InviteInputError = "empty" | "foreign" | "invalid";
+/** An invite to another instance, to open in the browser. */
+export type ForeignInvite = {
+  /** To show, as the browser resolves it: punycode for letters outside
+   * ASCII, so a look-alike name shows. A long one loses its start, as its
+   * end says whose it is. */
+  host: string;
+  /** Only scheme, host and code of what was entered. */
+  url: string;
+};
 
-export type ParsedInvite = { code: string } | { error: InviteInputError };
+export type InviteInputError =
+  | { error: "empty" | "invalid" }
+  /** `invite` only for `http(s)://<host>/invite/<code>`. */
+  | { error: "foreign"; invite: ForeignInvite | null };
 
-function codeFromPath(path: string): ParsedInvite {
+export type ParsedInvite = { code: string } | InviteInputError;
+
+const HOST_SHOWN = 32;
+
+function codeFromPath(path: string): { code: string } | { error: "invalid" } {
   const match = /^\/invite\/([^/?#]+)\/?$/.exec(path);
-  if (!match) return { error: "invalid" };
-  return bareCode(decodeURIComponent(match[1]));
+  return match ? bareCode(match[1]) : { error: "invalid" };
 }
 
-function bareCode(value: string): ParsedInvite {
+function bareCode(value: string): { code: string } | { error: "invalid" } {
   const code = value.toLowerCase();
   return CODE.test(code) ? { code } : { error: "invalid" };
 }
@@ -30,22 +44,41 @@ export function parseInvite(input: string, origin: string): ParsedInvite {
   if (!value) return { error: "empty" };
   const own = new URL(origin);
   if (value.startsWith("/")) return codeFromPath(value);
+  const withScheme = /^https?:\/\//i.test(value);
   let url: URL | null = null;
   try {
-    if (/^https?:\/\//i.test(value)) url = new URL(value);
+    if (withScheme) url = new URL(value);
     else if (/^[^\s/]+\.[^\s/]+\/invite\//i.test(value))
       url = new URL(`${own.protocol}//${value}`);
   } catch {
     return { error: "invalid" };
   }
   if (url) {
-    if (url.host !== own.host) return { error: "foreign" };
-    return codeFromPath(url.pathname);
+    const invite = codeFromPath(url.pathname);
+    if (url.host === own.host) return invite;
+    return {
+      error: "foreign",
+      invite:
+        withScheme && "code" in invite
+          ? {
+              host:
+                url.host.length > HOST_SHOWN
+                  ? `…${url.host.slice(1 - HOST_SHOWN)}`
+                  : url.host,
+              url: `${url.protocol}//${url.host}/invite/${invite.code}`,
+            }
+          : null,
+    };
   }
   return bareCode(value);
 }
 
-export function inviteInputMessage(error: InviteInputError): string {
+/** Opens an invite of another instance in a new tab. */
+export function openForeignInvite(invite: ForeignInvite) {
+  window.open(invite.url, "_blank", "noopener,noreferrer");
+}
+
+export function inviteInputMessage({ error }: InviteInputError): string {
   switch (error) {
     case "empty":
       return translate(servers, "join.error.empty");

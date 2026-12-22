@@ -4,8 +4,10 @@
 import type { Conversation } from "../dms/types.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
+import { parseInvite, type ForeignInvite } from "../servers/inviteCode.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { translate } from "../i18n/catalog.ts";
+import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { presenceOf, type PresenceMap } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
@@ -17,11 +19,14 @@ export type SwitchTarget =
   | { kind: "channel"; serverId: string; channelId: string }
   | { kind: "dm"; channelId: string }
   /** "Alles als gelesen markieren" (GEL-225). */
-  | { kind: "markEverythingRead" };
+  | { kind: "markEverythingRead" }
+  /** The invite page of this instance, which shows the server first. */
+  | { kind: "invite"; code: string }
+  | { kind: "foreignInvite"; invite: ForeignInvite };
 
 export type SwitchEntry = {
   id: string;
-  kind: "server" | "text" | "voice" | "dm" | "action";
+  kind: "server" | "text" | "voice" | "dm" | "action" | "invite" | "external";
   label: string;
   /** Where it is: the server of a channel. */
   detail: string | null;
@@ -210,4 +215,42 @@ export function rankEntries<Entry extends SwitchEntry>(
     )
     .slice(0, limit)
     .map(({ entry }) => entry);
+}
+
+/**
+ * What the switcher lists for `query`: the entries that match and, for an
+ * invite, the way to it. A link leads. A bare code comes last, as an
+ * ordinary word of 12 letters can look like one. `origin` is this app's own.
+ */
+export function switcherResults(
+  entries: readonly SwitchEntry[],
+  query: string,
+  origin: string,
+): SwitchEntry[] {
+  const ranked = rankEntries(entries, query);
+  const parsed = parseInvite(query, origin);
+  if ("code" in parsed) {
+    const open: SwitchEntry = {
+      id: "invite",
+      kind: "invite",
+      label: translate(shell, "switcher.openInvite"),
+      detail: parsed.code,
+      target: { kind: "invite", code: parsed.code },
+      badge: NO_BADGE,
+    };
+    return query.includes("/") ? [open, ...ranked] : [...ranked, open];
+  }
+  if (parsed.error !== "foreign" || !parsed.invite) return ranked;
+  const { invite } = parsed;
+  return [
+    {
+      id: "invite",
+      kind: "external",
+      label: translate(serverTexts, "join.openForeign", { host: invite.host }),
+      detail: translate(serverTexts, "join.error.foreign"),
+      target: { kind: "foreignInvite", invite },
+      badge: NO_BADGE,
+    },
+    ...ranked,
+  ];
 }

@@ -201,17 +201,45 @@
   gap: 8px 12px;
 }
 
-/* JoinServerForm, inline: the button sits beside the field. */
-.join-server-inline {
+/* JoinServerForm */
+.join-server {
   display: flex;
-  align-items: flex-start;
-  gap: var(--lr-space-2);
+  flex-direction: column;
+  gap: var(--lr-space-5);
 }
-.join-server-inline > .ui-form-field {
-  flex: 1;
-  min-width: 0;
+/* The example's link breaks rather than overflows. */
+.join-server .ui-hint {
+  overflow-wrap: anywhere;
 }
-.join-server-inline > .ui-button {
-  /* Level with the input under its label. */
-  margin-top: calc(13px * 1.35 + var(--lr-space-1_5));
+.join-server__foreign {
+  align-self: flex-start;
+}
+.join-server__discover {
+  align-self: flex-start;
+  color: var(--lr-accent-text);
+  font: var(--lr-type-ui);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .join-server__discover {
+    padding-block: 12px;
+    margin-block: -12px;
+  }
+}
+/* Inline, the button sits beside the input; the label and the line under
+   the input take the whole width. */
+.join-server__inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--lr-space-1_5) var(--lr-space-2);
+}
+.join-server__inline > .ui-form-field {
+  display: contents;
+}
+.join-server__inline :is(.ui-label, .ui-hint, .ui-field-error) {
+  grid-column: 1 / -1;
+}
+.join-server__inline > .ui-button {
+  grid-area: 2 / 2;
 }

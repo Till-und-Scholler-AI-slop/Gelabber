@@ -8,6 +8,7 @@ import {
   matchScore,
   rankEntries,
   switchEntries,
+  switcherResults,
   type SwitchEntry,
 } from "./quickSwitch.ts";
 
@@ -200,5 +201,55 @@ describe("quick switcher matching", () => {
       "ruhig",
     ]);
     expect(rankEntries(entries, "", 2)).toHaveLength(2);
+  });
+});
+
+describe("an invite in the quick switcher", () => {
+  const origin = "https://gelabber.example";
+  const code = "wartungsraum";
+  const results = (query: string, ...labels: string[]) =>
+    switcherResults(
+      labels.map((label) => entry(label)),
+      query,
+      origin,
+    );
+
+  it("leads with the way to it for a link of this instance", () => {
+    const link = `${origin}/invite/${code}`;
+    // A channel can be named anything, the link included.
+    const [first, second] = results(link, link);
+    expect(first).toMatchObject({
+      label: "Einladung öffnen",
+      target: { kind: "invite", code },
+    });
+    expect(second.label).toBe(link);
+  });
+
+  it("puts a bare code after what is named like it", () => {
+    expect(results(code, code, "allgemein").map((item) => item.kind)).toEqual([
+      "text",
+      "invite",
+    ]);
+    expect(results(code, "allgemein").map((item) => item.target)).toEqual([
+      { kind: "invite", code },
+    ]);
+  });
+
+  it("offers the browser for an invite of another instance", () => {
+    const url = `https://other.example/invite/${code}`;
+    expect(results(url, "allgemein")).toMatchObject([
+      {
+        label: "other.example im Browser öffnen",
+        target: { kind: "foreignInvite", invite: { url } },
+      },
+    ]);
+    expect(results("https://other.example/", "allgemein")).toEqual([]);
+  });
+
+  it("offers nothing for other words", () => {
+    expect(results("allg", "allgemein").map((item) => item.label)).toEqual([
+      "allgemein",
+    ]);
+    expect(results("", "allgemein")).toHaveLength(1);
   });
 });

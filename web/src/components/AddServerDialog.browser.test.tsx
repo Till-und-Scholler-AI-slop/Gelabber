@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
+  Link: () => null,
   useNavigate: () => fixture.navigate,
 }));
 vi.mock("../servers/api.ts", async (importOriginal) => ({

@@ -23,6 +23,10 @@ export const servers = defineCatalog(
     "join.hint": "Mit einem Einladungslink oder Code.",
     "join.inputLabel": "Einladungslink oder Code",
     "join.inputPlaceholder": "Link oder Code einfügen",
+    "join.example": "Zum Beispiel: {link} oder {code}",
+    "join.discover": "Keine Einladung? Server entdecken",
+    // The button for an invite of another instance.
+    "join.openForeign": "{host} im Browser öffnen",
     "join.submit": "Beitreten",
     "join.error.empty": "Bitte einen Einladungslink oder Code eingeben.",
     "join.error.foreign":
@@ -295,6 +299,9 @@ export const servers = defineCatalog(
     "join.hint": "With an invite link or code.",
     "join.inputLabel": "Invite link or code",
     "join.inputPlaceholder": "Paste a link or code",
+    "join.example": "For example: {link} or {code}",
+    "join.discover": "No invite? Browse Discover",
+    "join.openForeign": "Open {host} in browser",
     "join.submit": "Join",
     "join.error.empty": "Enter an invite link or code.",
     "join.error.foreign": "This link belongs to another Gelabber server.",
