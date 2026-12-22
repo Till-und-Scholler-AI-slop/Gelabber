@@ -1,4 +1,5 @@
-// Moving channels and categories in the channel list (GEL-174): by dragging a
+// Moving channels and categories in the channel list, for everyone (GEL-174)
+// or, among the pinned channels, for the user alone (GEL-182): by dragging a
 // row with the mouse, with Strg/⌘+Umschalt+↑/↓ on a focused one, and from its
 // menu, which is all a phone has.
 
@@ -25,10 +26,23 @@ import {
   toggleCategory,
   useCollapsedCategories,
 } from "../servers/collapsedCategories.ts";
+import {
+  changeListOptions,
+  steppedPin,
+  togglePin,
+  withPinMoved,
+  type PinMove,
+} from "../servers/listOptions.ts";
 import { can } from "../servers/permissions.ts";
 import { isPendingId, useMoveInList } from "../servers/queries.ts";
+import { pinnedEnd } from "../servers/rows.ts";
 import type { ServerDetail } from "../servers/types.ts";
-import { dropAt, type ListDrop, type PlacedRow } from "./channelDrop.ts";
+import {
+  dropAt,
+  type ListDrop,
+  type Movable,
+  type PlacedRow,
+} from "./channelDrop.ts";
 import { orderStep } from "./railOrder.ts";
 import type { Moves } from "./rowMenuEntries.ts";
 import type { SidebarRow } from "./voiceRows.ts";
@@ -36,10 +50,8 @@ import type { SidebarRow } from "./voiceRows.ts";
 /** How long a channel is held over a folded category until it opens. */
 const OPEN_AFTER_MS = 500;
 
-type Row = { kind: ListMove["kind"]; id: string };
-
-/** The channel or category a row stands for, if it can be moved. */
-function movable(row: SidebarRow): Row | null {
+/** The channel or category a row stands for, if the server has it. */
+function shared(row: SidebarRow): Movable | null {
   if (row.kind === "channel" && !isPendingId(row.channel.id))
     return { kind: "channel", id: row.channel.id };
   if (row.kind === "category" && !isPendingId(row.category.id))
@@ -57,26 +69,38 @@ export function useChannelMoves({
   server,
   userId,
   rows,
+  unseen,
   measured,
   scrollTo,
 }: {
   server: ServerDetail;
   userId: string;
   rows: readonly SidebarRow[];
+  /** The channels that do not stand in the place they have for everyone. */
+  unseen: ReadonlySet<string>;
   measured: () => PlacedRow[];
   scrollTo: (index: number) => void;
 }) {
   const t = useT(shell);
   const moveInList = useMoveInList(server.id);
-  const offered = can(server, "manage_channels") && keepsOrder(server);
-  const [dragged, setDragged] = useState<Row | null>(null);
+  const ordersServer = can(server, "manage_channels") && keepsOrder(server);
+  const pins = rows
+    .slice(0, pinnedEnd(rows))
+    .flatMap((row) => (row.kind === "channel" ? [row.channel.id] : []));
+  /** The row as one the user can move. */
+  const movable = (row: SidebarRow): Movable | null => {
+    const own = shared(row);
+    if (own && pins.includes(own.id)) return { kind: "pin", id: own.id };
+    return ordersServer ? own : null;
+  };
+  const [dragged, setDragged] = useState<Movable | null>(null);
   const [drop, setDrop] = useState<ListDrop | null>(null);
   const pointer = useRef("");
   // Counted, so a screen reader hears the same place again for another row.
   const [placed, setPlaced] = useState({ moves: 0, text: "", id: "" });
 
   const indexOf = (id: string | undefined) =>
-    rows.findIndex((row) => id !== undefined && movable(row)?.id === id);
+    rows.findIndex((row) => id !== undefined && shared(row)?.id === id);
   // The moved row stays in sight. The list shows the move after a moment.
   const follow = useRef<string | null>(null);
   useEffect(() => {
@@ -112,11 +136,36 @@ export function useChannelMoves({
   };
   useEffect(() => () => window.clearTimeout(held.current?.timer), []);
 
+  const say = (id: string, text: string) =>
+    setPlaced((was) => ({ moves: was.moves + 1, text, id }));
+  const sayPin = (id: string, now: readonly string[]) =>
+    say(
+      id,
+      t("channels.positionIn", {
+        position: now.indexOf(id) + 1,
+        count: now.length,
+        category: t("channels.pinned"),
+      }),
+    );
+  const movePin = (made: PinMove | null) => {
+    if (!made) return;
+    changeListOptions(userId, server.id, ({ pinned }) => ({
+      pinned: withPinMoved(pinned, made),
+    }));
+    follow.current = made.id;
+    sayPin(made.id, withPinMoved(pins, made));
+  };
+  const pin = (id: string) => {
+    togglePin(userId, server.id, id);
+    if (pins.includes(id)) say(id, "");
+    else sayPin(id, [...pins, id]);
+  };
+
   const move = (next: (server: ServerDetail) => ListMove | null) => {
     const made = moveInList(next);
     if (!made) return null;
     const { move, server: after } = made;
-    const at = standing(after, move.kind, move.id);
+    const at = standing(after, move.kind, move.id, unseen);
     const said: string[] = [];
     let into: string | null = null;
     if (move.kind === "category") {
@@ -137,17 +186,15 @@ export function useChannelMoves({
         said.push(t("channels.accessStays"));
     }
     follow.current = move.id;
-    setPlaced((was) => ({
-      moves: was.moves + 1,
-      text: said.join(". "),
-      id: move.id,
-    }));
+    say(move.id, said.join(". "));
     return into;
   };
   const step =
-    ({ kind, id }: Row, by: 1 | -1) =>
+    ({ kind, id }: Movable, by: 1 | -1) =>
     () =>
-      void move((now) => stepped(now, kind, id, by));
+      kind === "pin"
+        ? movePin(steppedPin(pins, id, by))
+        : void move((now) => stepped(now, kind, id, by, unseen));
   const end = (into: string | null = null) => {
     holdOver(null);
     for (const id of opened.current) if (id !== into) fold(id, true);
@@ -162,12 +209,16 @@ export function useChannelMoves({
       measured(),
       dragged,
       event.clientY - element.getBoundingClientRect().top,
+      unseen,
     );
 
   return {
     /** Whether the user can move rows here. */
-    offered,
+    offered: ordersServer || pins.length > 0,
     placed,
+    /** Pins the channel, or unpins it. */
+    pin,
+    isPinned: (id: string) => pins.includes(id),
     /** The row that has to stay in the page: the browser reports the end of
      * a drag on it, and a moved one has the focus. */
     keptIndex: indexOf(dragged?.id ?? placed.id),
@@ -207,21 +258,27 @@ export function useChannelMoves({
         const element = rows();
         if (!dragged || !element) return;
         event.preventDefault();
-        const to = dropOf(event, element);
-        end(to && move(() => to.move));
+        const made = dropOf(event, element)?.move;
+        if (made?.kind === "pin") {
+          movePin(made);
+          end();
+        } else end(made ? move(() => made) : null);
       },
     }),
     /** The menu's moves; `null` where the list has none. */
-    moves: ({ kind, id }: Row): Moves | null =>
-      offered
-        ? {
-            up: stepped(server, kind, id, -1) && step({ kind, id }, -1),
-            down: stepped(server, kind, id, 1) && step({ kind, id }, 1),
-          }
-        : null,
+    moves: (kind: ListMove["kind"], id: string): Moves | null => {
+      const pinned = pins.includes(id);
+      if (!pinned && !ordersServer) return null;
+      const way = (by: 1 | -1) =>
+        (pinned
+          ? steppedPin(pins, id, by)
+          : stepped(server, kind, id, by, unseen)) &&
+        step({ kind: pinned ? "pin" : kind, id }, by);
+      return { up: way(-1), down: way(1) };
+    },
     /** What moves a row; `null` for one that cannot be moved. */
     row: (row: SidebarRow) => {
-      const own = offered ? movable(row) : null;
+      const own = movable(row);
       if (!own) return null;
       const { id } = own;
       return {

@@ -21,6 +21,11 @@ vi.mock("../dms/queries.ts", async (original) => ({
   useDms: () => ({ data: [] }),
 }));
 vi.mock("../messages/useBadge.ts", () => ({ useBadges: () => new Map() }));
+vi.mock("../messages/notificationSettings.ts", async (original) => ({
+  ...(await original<typeof import("../messages/notificationSettings.ts")>()),
+  useNotificationSettings: () => ({ data: undefined }),
+  useMutedChannels: () => [],
+}));
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: undefined }),
 }));

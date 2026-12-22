@@ -11,14 +11,19 @@ import {
 import { listed, serverOf } from "./channelMoves.testing.ts";
 
 /** Steps `id` until it stands still and lists the order after each. */
-function walk(start: ReturnType<typeof serverOf>, id: string, by: 1 | -1) {
+function walk(
+  start: ReturnType<typeof serverOf>,
+  id: string,
+  by: 1 | -1,
+  unseen?: ReadonlySet<string>,
+) {
   const seen: string[] = [];
   let server = start;
   for (;;) {
     const kind = server.categories.some((c) => c.id === id)
       ? "category"
       : "channel";
-    const move = stepped(server, kind, id, by);
+    const move = stepped(server, kind, id, by, unseen);
     if (!move) return seen;
     server = withMove(server, move);
     seen.push(listed(server));
@@ -61,6 +66,29 @@ describe("a step up or down", () => {
       "t v1* v2* | X: a w1* | Sprachkanäle: w2*",
       "t v1* v2* | X: w1* a | Sprachkanäle: w2*",
     ]);
+  });
+
+  // GEL-182: the user pinned or hid p and q. Every step shows, and passes
+  // no more of them than it has to.
+  it("goes past the channels the user does not see there", () => {
+    const unseen = new Set(["p", "q"]);
+    const server = serverOf("t | X: p a q b | Y: c");
+    expect(walk(server, "c", -1, unseen)).toEqual([
+      "t | X: p a q b c | Y:",
+      "t | X: p a q c b | Y:",
+      "t | X: p c a q b | Y:",
+      "t c | X: p a q b | Y:",
+      "c t | X: p a q b | Y:",
+    ]);
+    expect(walk(server, "t", 1, unseen)).toEqual(
+      [
+        "| X: t p a q b | Y: c",
+        "| X: p a t q b | Y: c",
+        "| X: p a q b t | Y: c",
+        "| X: p a q b | Y: t c",
+        "| X: p a q b | Y: c t",
+      ].map((line) => ` ${line}`),
+    );
   });
 
   it("moves a category with its channels", () => {
@@ -132,6 +160,12 @@ describe("where a row stands", () => {
       position: 2,
       count: 2,
       heading: "Sprachkanäle",
+    });
+    // Without the one the user does not see there.
+    expect(standing(server, "channel", "c", new Set(["b"]))).toEqual({
+      position: 2,
+      count: 2,
+      heading: "X",
     });
     expect(standing(server, "category", "Sprachkanäle")).toEqual({
       position: 2,
