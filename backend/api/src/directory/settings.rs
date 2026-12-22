@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use tracing::info;
 
-use super::require_enabled;
 use super::validate::{self, JoinMode};
+use super::{require_enabled, topics};
 use crate::auth::session::CurrentUser;
 use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
@@ -42,6 +42,8 @@ pub struct ListingSettings {
     pub description: String,
     /// `null` until the owner first saved the form.
     pub language: Option<String>,
+    /// One of [`topics::TOPICS`] (GEL-168), `null` until one was picked.
+    pub topic: Option<String>,
     pub join_mode: String,
     /// The server's tag (GEL-98). It stays stored while the server is not
     /// listed or delisted; only the owner reads it then.
@@ -59,6 +61,15 @@ pub struct ListingSettings {
     /// the owner and `manage_server`; `null` for everyone else.
     #[sqlx(skip)]
     pub delisting: Option<Measure>,
+}
+
+impl ListingSettings {
+    /// How strangers get in through the directory, `None` while the listing
+    /// does not show; [`super::shown_join_mode`] of a server that is not
+    /// blocked.
+    fn shown_join_mode(&self) -> Option<&str> {
+        (self.listed && !self.delisted).then_some(self.join_mode.as_str())
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -79,7 +90,7 @@ async fn load(
     let row: Row = sqlx::query_as(
         "SELECT COALESCE(l.listed, false) AS listed, \
                 s.description, \
-                l.language, \
+                l.language, l.topic, \
                 COALESCE(l.join_mode, $2) AS join_mode, \
                 l.tag, l.tag_emoji, \
                 s.join_request_prompt AS request_prompt, \
@@ -95,8 +106,7 @@ async fn load(
     .await?
     .ok_or(ApiError::NotFound)?;
     let mut settings = row.settings;
-    let shown = settings.listed && !settings.delisted;
-    if !shown && member.require_owner().is_err() {
+    if settings.shown_join_mode().is_none() && member.require_owner().is_err() {
         settings.tag = None;
         settings.tag_emoji = None;
     }
@@ -122,12 +132,15 @@ async fn read(
     Ok(Json(load(&state, &mut conn, &member).await?))
 }
 
-/// The first four fields are required. Options, so that a missing one is a
+/// `listed`, `description`, `language` and `join_mode` are required, and
+/// `topic` while `listed`. Options, so that a missing one is a
 /// field error instead of a `400`. Without `tag` and `tag_emoji`, as from a
 /// v0.28 client, the tag stays as it is; with either, both are replaced
 /// ([`validate::tag`]). Without `request_prompt` or `message_required`, as
 /// from a v0.29 client, that one stays, too; an empty `request_prompt` takes
-/// the question away.
+/// the question away. A v0.29 client sends no `topic` either: the stored one
+/// stays, and a server listed without one gets [`topics::OTHER`] (remove in
+/// v0.31).
 #[derive(Debug, Deserialize)]
 pub struct SaveBody {
     #[serde(default)]
@@ -136,6 +149,8 @@ pub struct SaveBody {
     description: Option<String>,
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    topic: Option<String>,
     #[serde(default)]
     join_mode: Option<String>,
     #[serde(default)]
@@ -171,6 +186,10 @@ async fn save(
     let listed = body.listed.unwrap_or(false);
     let description = validate::description(body.description.as_deref(), listed, &mut errors);
     let language = validate::language(body.language.as_deref(), &mut errors);
+    let topic = body
+        .topic
+        .as_deref()
+        .map(|raw| validate::topic(raw, listed, &mut errors));
     let join_mode = validate::join_mode(body.join_mode.as_deref(), &mut errors);
     let tag_sent = body.tag.is_some() || body.tag_emoji.is_some();
     let tag = validate::tag(
@@ -193,6 +212,14 @@ async fn save(
 
     // The form as this save finds it, the defaults before the first save.
     let old = load(&state, &mut tx, &member).await?;
+    let topic = match topic {
+        Some(sent) => sent.flatten(),
+        // A v0.29 client (remove in v0.31).
+        None => old
+            .topic
+            .as_deref()
+            .or_else(|| listed.then_some(topics::OTHER)),
+    };
     if description != old.description {
         sqlx::query("UPDATE servers SET description = $2, updated_at = now() WHERE id = $1")
             .bind(server_id)
@@ -216,11 +243,12 @@ async fn save(
     }
     sqlx::query(
         "INSERT INTO server_listings \
-             (server_id, listed, language, join_mode, listed_at, tag, tag_emoji) \
-         VALUES ($1, $2, $3, $4, CASE WHEN $2 THEN now() END, $6, $7) \
+             (server_id, listed, language, join_mode, listed_at, tag, tag_emoji, topic) \
+         VALUES ($1, $2, $3, $4, CASE WHEN $2 THEN now() END, $6, $7, $8) \
          ON CONFLICT (server_id) DO UPDATE SET \
              listed = EXCLUDED.listed, \
              language = EXCLUDED.language, \
+             topic = EXCLUDED.topic, \
              join_mode = EXCLUDED.join_mode, \
              tag = CASE WHEN $5 THEN EXCLUDED.tag ELSE server_listings.tag END, \
              tag_emoji = CASE WHEN $5 THEN EXCLUDED.tag_emoji ELSE server_listings.tag_emoji END, \
@@ -234,6 +262,7 @@ async fn save(
     .bind(tag_sent)
     .bind(tag)
     .bind(tag_emoji.flatten())
+    .bind(topic)
     .execute(&mut *tx)
     .await?;
     let settings = load(&state, &mut tx, &member).await?;
@@ -241,6 +270,7 @@ async fn save(
         .field("listed", old.listed, settings.listed)
         .field("description", &old.description, &settings.description)
         .field("language", &old.language, &settings.language)
+        .field("topic", &old.topic, &settings.topic)
         .field("join_mode", &old.join_mode, &settings.join_mode)
         .field("tag", &old.tag, &settings.tag)
         .field("tag_emoji", &old.tag_emoji, &settings.tag_emoji)
@@ -262,7 +292,10 @@ async fn save(
     )
     .await?;
     tx.commit().await?;
-    if settings.description != old.description {
+    // What of it the server detail carries.
+    if settings.description != old.description
+        || settings.shown_join_mode() != old.shown_join_mode()
+    {
         access::publish_changed(&state, server_id).await;
     }
     info!(

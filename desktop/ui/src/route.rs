@@ -61,14 +61,16 @@ pub struct DiscoverSearch {
     pub q: Option<String>,
     /// Two lowercase letters, a language code of the directory.
     pub lang: Option<String>,
+    /// One of the topics this app knows (GEL-168).
+    pub topic: Option<String>,
 }
 
 impl DiscoverSearch {
     /// `QUERY_MAX` of web/src/discover/rules.ts.
     pub const QUERY_MAX: usize = 100;
 
-    /// What is left of `q` and `lang` once checked like the web.
-    pub fn new(q: Option<&str>, lang: Option<&str>) -> Self {
+    /// What is left of `q`, `lang` and `topic` once checked like the web.
+    pub fn new(q: Option<&str>, lang: Option<&str>, topic: Option<&str>) -> Self {
         let q = q
             .map(str::trim)
             .filter(|q| !q.is_empty())
@@ -76,24 +78,30 @@ impl DiscoverSearch {
         let lang = lang
             .filter(|l| l.len() == 2 && l.bytes().all(|b| b.is_ascii_lowercase()))
             .map(str::to_owned);
-        Self { q, lang }
+        let topic = topic
+            .filter(|key| gelabber_i18n::discovery::topic(key).is_some())
+            .map(str::to_owned);
+        Self { q, lang, topic }
     }
 
-    /// From a query string such as `q=rust&lang=en`, without the `?`.
+    /// From a query string such as `q=rust&lang=en&topic=music`,
+    /// without the `?`.
     fn parse(query: &str) -> Self {
         let mut q = None;
         let mut lang = None;
+        let mut topic = None;
         for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
             match key.as_ref() {
                 "q" if q.is_none() => q = Some(value.into_owned()),
                 "lang" if lang.is_none() => lang = Some(value.into_owned()),
+                "topic" if topic.is_none() => topic = Some(value.into_owned()),
                 _ => {}
             }
         }
-        Self::new(q.as_deref(), lang.as_deref())
+        Self::new(q.as_deref(), lang.as_deref(), topic.as_deref())
     }
 
-    /// `?q=…&lang=…`, or nothing when neither is set.
+    /// `?q=…&lang=…&topic=…`, or nothing when none is set.
     fn query(&self) -> String {
         let mut out = url::form_urlencoded::Serializer::new(String::new());
         if let Some(q) = &self.q {
@@ -101,6 +109,9 @@ impl DiscoverSearch {
         }
         if let Some(lang) = &self.lang {
             out.append_pair("lang", lang);
+        }
+        if let Some(topic) = &self.topic {
+            out.append_pair("topic", topic);
         }
         let query = out.finish();
         if query.is_empty() {
@@ -271,6 +282,7 @@ mod tests {
         Route::Discover(DiscoverSearch {
             q: q.map(str::to_owned),
             lang: lang.map(str::to_owned),
+            topic: None,
         })
     }
 
@@ -300,6 +312,13 @@ mod tests {
             ("/discover?other=1", discover(None, None)),
         ] {
             assert_eq!(Route::parse(href), route, "{href}");
+        }
+        // A topic this app does not know shows all.
+        for (query, topic) in [("music", Some("music")), ("sports", None), ("", None)] {
+            let Route::Discover(search) = Route::parse(&format!("/discover?topic={query}")) else {
+                panic!("not discover");
+            };
+            assert_eq!(search.topic.as_deref(), topic);
         }
         let long = "ä".repeat(150);
         let Route::Discover(search) = Route::parse(&format!("/discover?q={long}")) else {

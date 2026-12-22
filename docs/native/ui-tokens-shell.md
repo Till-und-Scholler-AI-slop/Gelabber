@@ -489,9 +489,13 @@ Only while `GET /api/directory` answers `enabled: true` (a failed read hides it,
 | Icon | `CompassIcon` size 22, colour `--lr-muted` |
 | Hover | bg `--lr-hover`, icon `--lr-text` |
 | Active (`/discover`) | bg `--lr-selected`, icon `--lr-accent-text`; `aria-current="page"` |
-| Tooltip and name | the rail's tooltip (§4.7, GEL-508) and `aria-label` "Entdecken" ("Discover"); a link to `/discover` without search or language |
+| Tooltip and name | the rail's tooltip (§4.7, GEL-508) and `aria-label` "Entdecken" ("Discover"); a link to `/discover` without search, language or topic |
 | Example | 2 servers at 1280×800: add button y 193..237, tile y 249..293 |
 | Native | `screens/shell/rail.rs` `discover_tile`; the status lives in `screens/discover` (`enabled`) |
+
+The page's sidebar filters by language and, from v0.30 on (GEL-168), by topic: under "SPRACHE" and, 8px lower, "THEMA", each "Alle" and what has listings, one at a time; both and the search live in the address (`?q=&lang=&topic=`), and a topic the client does not know shows all. The column scrolls. A row's meta line reads "Deutsch · Musik · 48 Mitglieder". Against a v0.29 server the native app leaves the topics out (remove in v0.31).
+
+While strangers can find a server there, each of its members reads one quiet line, "In Entdecken gelistet · Beitritt offen" or "… · Beitritt auf Anfrage" (`ServerDetail.directory_join_mode`), in `--lr-type-meta`, `--lr-muted`: on the overview 10px under the greeting (`.overview-listed`) and above the entries of the server menu with a rule under it (`.shell-row-menu-intro`). It cannot be dismissed and goes with the listing.
 
 #### Own requests (`/join-requests`, v0.30, GEL-150; `pages/OwnRequestsPage.tsx`, native `screens/discover/own.rs`)
 

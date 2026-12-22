@@ -22,6 +22,7 @@ export function listingsPath(query: ListingQuery, offset: number): string {
   const search = new URLSearchParams();
   if (query.q) search.set("q", query.q);
   if (query.language) search.set("language", query.language);
+  if (query.topic) search.set("topic", query.topic);
   if (offset > 0) search.set("offset", String(offset));
   const text = search.toString();
   return `/directory/listings${text ? `?${text}` : ""}`;

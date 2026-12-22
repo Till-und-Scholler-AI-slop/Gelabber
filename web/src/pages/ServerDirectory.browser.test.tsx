@@ -30,6 +30,7 @@ beforeEach(() => {
     listed: true,
     description: "Jeden Freitag ein Film.",
     language: "de",
+    topic: "gaming",
     join_mode: "open",
     request_prompt: null,
     message_required: false,
@@ -164,6 +165,27 @@ it("edits the server's description, which General shows too (GEL-130)", async ()
   expect(sent()).toEqual([
     expect.objectContaining({ listed: false, description: "Jeden Samstag." }),
   ]);
+});
+
+it("needs a topic once the server is listed (GEL-168)", async () => {
+  stored = { ...stored, listed: false, topic: null, listed_at: null };
+  await show();
+  const topic = page.getByRole("combobox", { name: "Thema" });
+  await userEvent.click(listed());
+  await userEvent.click(save());
+  await expect
+    .element(topic)
+    .toHaveAccessibleDescription("Bitte ein Thema wählen.");
+  expect(sent()).toEqual([]);
+
+  await userEvent.selectOptions(topic, "Musik");
+  await expect
+    .element(page.getByText("Deutsch · Musik · 0 Mitglieder"))
+    .toBeVisible();
+  await userEvent.click(save());
+  await expect
+    .poll(sent)
+    .toEqual([expect.objectContaining({ listed: true, topic: "music" })]);
 });
 
 it("hides the tag on a v0.28 server, which has none", async () => {

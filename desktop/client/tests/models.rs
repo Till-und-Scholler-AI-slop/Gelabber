@@ -1977,6 +1977,16 @@ fn directory_listings_settings_requests_and_reports() {
     assert!(read.enabled);
     assert_eq!(read.languages[1].name, "Українська");
     assert_eq!(serde_json::to_value(&read).unwrap(), status);
+    // Topics (GEL-168): a v0.29 server names none (remove in v0.31).
+    assert!(read.topics.is_empty());
+    let mut topical = status.clone();
+    topical["topics"] = json!([{"key": "music", "listings": 2}]);
+    let read: DirectoryStatus = serde_json::from_value(topical.clone()).unwrap();
+    assert_eq!(
+        (read.topics[0].key.as_str(), read.topics[0].listings),
+        ("music", 2)
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), topical);
     let off: DirectoryStatus =
         serde_json::from_value(json!({"enabled": false, "languages": []})).unwrap();
     assert!(!off.enabled && off.languages.is_empty());
@@ -2014,6 +2024,11 @@ fn directory_listings_settings_requests_and_reports() {
     assert_eq!(read.listings[1].request, Some(RequestState::Declined));
     assert!(read.listings[1].retry_at.is_some());
     assert_eq!(serde_json::to_value(&read).unwrap(), page);
+    assert_eq!(read.listings[0].topic, None);
+    let mut topical = filmclub.clone();
+    topical["topic"] = json!("music");
+    let listing: Listing = serde_json::from_value(topical).unwrap();
+    assert_eq!(listing.topic.as_deref(), Some("music"));
     // A row this client cannot read costs only that row; the last page
     // has no next offset.
     let mut odd = filmclub.clone();
@@ -2062,6 +2077,15 @@ fn directory_listings_settings_requests_and_reports() {
     asking["request_prompt"] = json!("Was baust du?");
     let read: ListingSettings = serde_json::from_value(asking).unwrap();
     assert_eq!(read.request_prompt.as_deref(), Some("Was baust du?"));
+    // Nor of a topic (GEL-168); a newer one that none is picked.
+    assert_eq!(read.topic, None);
+    for (value, expected) in [(Value::Null, None), (json!("art"), Some("art"))] {
+        let mut topical = saved.clone();
+        topical["topic"] = value;
+        let read: ListingSettings = serde_json::from_value(topical.clone()).unwrap();
+        assert_eq!(read.topic.as_ref().map(Option::as_deref), Some(expected));
+        assert_eq!(serde_json::to_value(&read).unwrap(), topical);
+    }
     let mut tagged = saved.clone();
     tagged["tag"] = Value::Null;
     tagged["tag_emoji"] = Value::Null;
@@ -2090,6 +2114,7 @@ fn directory_listings_settings_requests_and_reports() {
         listed: true,
         description: "Gemütliche Abende mit Freunden.".into(),
         language: "de".into(),
+        topic: None,
         join_mode: JoinMode::Request,
         tag: None,
         tag_emoji: None,

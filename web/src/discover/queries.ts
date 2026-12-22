@@ -63,6 +63,7 @@ export const directoryKeys = {
       "listings",
       query.q ?? "",
       query.language ?? "",
+      query.topic ?? "",
     ] as const,
   listing: (userId: string, generation: number, serverId: string) =>
     ["user", userId, generation, "directory", "listing", serverId] as const,
@@ -106,7 +107,8 @@ const statusQuery = (userId: string, generation: number) => ({
   staleTime: STALE_MS,
 });
 
-/** `GET /api/directory`: on or off, and the languages with listings. */
+/** `GET /api/directory`: on or off, and the languages and topics with
+ * listings. */
 export function useDirectoryStatus() {
   const userId = useUserId();
   const generation = scopeGeneration();
@@ -126,15 +128,16 @@ export function ensureDirectoryStatus(
   return client.ensureQueryData(statusQuery(stamp.userId, stamp.generation));
 }
 
-/** The directory, 30 rows a page, for one search and language. */
+/** The directory, 30 rows a page, for one search, language and topic. */
 export function useListings(
   q: string,
   language: string | undefined,
+  topic: string | undefined,
   enabled = true,
 ) {
   const userId = useUserId();
   const generation = scopeGeneration();
-  const query: ListingQuery = { q: q || undefined, language };
+  const query: ListingQuery = { q: q || undefined, language, topic };
   return useInfiniteQuery({
     queryKey: directoryKeys.search(userId, generation, query),
     queryFn: ({ pageParam, signal }) =>

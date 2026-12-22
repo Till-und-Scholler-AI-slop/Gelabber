@@ -970,6 +970,8 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
+    // Its owner was never asked for a topic (GEL-168).
+    assert_eq!(listing["topic"], "other", "{listing}");
     // The server took it over (GEL-130).
     let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
     assert_eq!(server["description"], "Holz und Metall", "{server}");

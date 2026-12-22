@@ -594,8 +594,8 @@ const discoverRoute = createRoute({
   validateSearch: validateDiscoverSearch,
   beforeLoad: requireDirectory,
   component: function DiscoverRoute() {
-    const { q, lang } = discoverRoute.useSearch();
-    return <DiscoverPage q={q} lang={lang} />;
+    const { q, lang, topic } = discoverRoute.useSearch();
+    return <DiscoverPage q={q} lang={lang} topic={topic} />;
   },
 });
 

@@ -9,6 +9,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
 use gelabber_api::directory::requests;
+use gelabber_api::operator::measure;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -86,6 +87,7 @@ async fn list(client: &mut Client, server: Uuid, language: &str, description: &s
             "listed": true,
             "description": description,
             "language": language,
+            "topic": "other",
             "join_mode": "open",
         }),
     )
@@ -128,7 +130,10 @@ async fn while_off_the_status_says_so_and_the_form_is_not_found(pool: PgPool) {
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
     let res = ada.send(Method::GET, "/api/directory", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "enabled": false, "languages": [] }));
+    assert_eq!(
+        res.body,
+        json!({ "enabled": false, "languages": [], "topics": [] })
+    );
 
     let server = create_server(&mut ada, "Filmclub").await;
     let res = get_listing(&mut ada, server).await;
@@ -183,6 +188,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "listed": false,
             "description": "",
             "language": null,
+            "topic": null,
             "join_mode": "request",
             "tag": null,
             "tag_emoji": null,
@@ -246,7 +252,8 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "message_required",
             "request_prompt",
             "tag",
-            "tag_emoji"
+            "tag_emoji",
+            "topic"
         ]
     );
 
@@ -530,6 +537,7 @@ async fn list_with(client: &mut Client, server: Uuid, language: &str, join_mode:
             "listed": true,
             "description": "Kommt vorbei.",
             "language": language,
+            "topic": "other",
             "join_mode": join_mode,
         }),
     )
@@ -634,8 +642,8 @@ async fn while_off_the_listing_routes_are_not_found(pool: PgPool) {
     let server = create_server(&mut ada, "Filmclub").await;
     // Listed while the directory was on, then switched off.
     sqlx::query(
-        "INSERT INTO server_listings (server_id, listed, language, join_mode, listed_at) \
-         VALUES ($1, true, 'de', 'open', now())",
+        "INSERT INTO server_listings (server_id, listed, language, topic, join_mode, listed_at) \
+         VALUES ($1, true, 'de', 'other', 'open', now())",
     )
     .bind(server)
     .execute(&pool)
@@ -690,6 +698,7 @@ async fn the_search_shows_only_visible_listings_and_nothing_more(pool: PgPool) {
             "icon_url": null,
             "description": "Jeden Freitag ein Film.",
             "language": "de",
+            "topic": "other",
             "member_count": 2,
             "join_mode": "open",
             "request_prompt": null,
@@ -812,6 +821,194 @@ async fn the_search_matches_name_and_description_literally(pool: PgPool) {
     assert_eq!(res.body["fields"]["q"], "too_long");
 }
 
+/// GEL-168: a listing on `topic` that `language` speakers read.
+async fn list_about(client: &mut Client, server: Uuid, language: &str, topic: &str) {
+    let form = json!({
+        "listed": true, "description": "Kommt vorbei.", "language": language,
+        "topic": topic, "join_mode": "open",
+    });
+    let res = put_listing(client, server, form).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["topic"], topic, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn the_search_filters_by_topic(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena").await;
+    for (name, language, topic) in [
+        ("Chor", "de", "music"),
+        ("Jazzkeller", "en", "music"),
+        ("Rust Study Hall", "en", "tech"),
+    ] {
+        let server = create_server(&mut ada, name).await;
+        list_about(&mut ada, server, language, topic).await;
+    }
+
+    for (query, found) in [
+        ("?topic=", &["Chor", "Jazzkeller", "Rust Study Hall"][..]),
+        ("?topic=music", &["Chor", "Jazzkeller"]),
+        ("?topic=music&language=en", &["Jazzkeller"]),
+        ("?topic=music&q=chor", &["Chor"]),
+        ("?topic=gaming", &[]),
+    ] {
+        assert_eq!(names(&mut lena, query).await, found, "{query}");
+    }
+    let res = search(&mut lena, "?topic=Musik").await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "topic": "invalid" }));
+    let res = search(&mut lena, "?topic=tech").await;
+    assert_eq!(res.body["listings"][0]["topic"], "tech", "{}", res.body);
+
+    // Every topic, with the listings the caller can see on it.
+    let res = lena.send(Method::GET, "/api/directory", None).await;
+    let topics = [
+        ("gaming", 0),
+        ("music", 2),
+        ("art", 0),
+        ("tech", 1),
+        ("study", 0),
+        ("community", 0),
+        ("other", 0),
+    ]
+    .map(|(key, listings)| json!({ "key": key, "listings": listings }));
+    assert_eq!(res.body["topics"], json!(topics));
+    assert_eq!(counts(&mut lena).await, pairs(&[("de", 1), ("en", 2)]));
+}
+
+/// GEL-168: a listed server needs a topic. A v0.29 client sends none: the
+/// stored one stays, and a first listing gets `other` (remove in v0.31).
+#[sqlx::test]
+async fn a_listed_server_has_a_topic(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let form = |listed: bool, topic: Option<&str>| {
+        let mut form = json!({
+            "listed": listed, "description": "Kommt vorbei.", "language": "de",
+            "join_mode": "open",
+        });
+        if let Some(topic) = topic {
+            form["topic"] = json!(topic);
+        }
+        form
+    };
+
+    let filmclub = create_server(&mut ada, "Filmclub").await;
+    for (topic, code) in [("", "required"), ("film", "invalid")] {
+        let res = put_listing(&mut ada, filmclub, form(true, Some(topic))).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "topic": code }));
+    }
+    for (listed, sent, stored) in [
+        (false, Some(""), Value::Null),
+        (true, Some("art"), json!("art")),
+        (true, None, json!("art")),
+        (false, None, json!("art")),
+        (false, Some(""), Value::Null),
+    ] {
+        let res = put_listing(&mut ada, filmclub, form(listed, sent)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["topic"], stored, "{listed} {sent:?}");
+    }
+
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    for (listed, stored) in [(false, Value::Null), (true, json!("other"))] {
+        let res = put_listing(&mut ada, keller, form(listed, None)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["topic"], stored);
+    }
+}
+
+/// GEL-168: every member reads in the server detail how strangers get in
+/// through the directory, and hears when that changes, whoever changed it.
+#[sqlx::test]
+async fn members_see_that_strangers_find_their_server(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.directory = true;
+    state.operators = std::sync::Arc::new(std::collections::HashSet::from([
+        "op@example.test".to_owned()
+    ]));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut op = registered(&state, "op@example.test", "Betrieb").await;
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut bob, server).await;
+    let mut bob_ws = ws::connect(addr, &bob).await;
+    ws::send(&mut bob_ws, json!({ "op": "s", "s": server })).await;
+    until(&mut bob_ws, |f| f["op"] == "ok").await;
+
+    async fn shown(client: &mut Client, server: Uuid) -> Value {
+        let path = format!("/api/servers/{server}");
+        let res = client.send(Method::GET, &path, None).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let detail = res.body.as_object().unwrap();
+        detail["directory_join_mode"].clone()
+    }
+    let form = |listed: bool, join_mode: &str| {
+        json!({
+            "listed": listed, "description": "Jeden Freitag ein Film.", "language": "de",
+            "topic": "art", "join_mode": join_mode,
+        })
+    };
+    let changed = vec![json!({ "k": "a" })];
+    let measure = |name: &str| format!("/api/operator/servers/{server}/{name}");
+
+    assert_eq!(shown(&mut bob, server).await, Value::Null);
+    let path = format!("/api/servers/{server}/listing");
+    for (listed, join_mode, seen) in [
+        (true, "request", json!("request")),
+        (true, "open", json!("open")),
+        (false, "open", Value::Null),
+        (true, "open", json!("open")),
+    ] {
+        sent(&mut ada, Method::PUT, path.clone(), form(listed, join_mode)).await;
+        assert_eq!(
+            ws::server_deltas(&state, &mut bob_ws, server).await,
+            changed
+        );
+        assert_eq!(shown(&mut bob, server).await, seen);
+    }
+
+    let reason = json!({ "reason": "Werbung" });
+    sent(&mut op, Method::POST, measure("delist"), reason.clone()).await;
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    assert_eq!(shown(&mut bob, server).await, Value::Null);
+    sent(&mut op, Method::POST, measure("relist"), json!({})).await;
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    assert_eq!(shown(&mut bob, server).await, "open");
+    // A delisting whose end date passed.
+    sent(&mut op, Method::POST, measure("delist"), reason).await;
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    sqlx::query("UPDATE servers SET delisted_until = now() WHERE id = $1")
+        .bind(server)
+        .execute(&pool)
+        .await
+        .unwrap();
+    measure::sweep(&state).await.unwrap();
+    assert_eq!(
+        ws::server_deltas(&state, &mut bob_ws, server).await,
+        changed
+    );
+    assert_eq!(shown(&mut bob, server).await, "open");
+
+    // The operator switched the directory off.
+    state.directory = false;
+    let mut off = Client::from_state(state);
+    off.jar = bob.jar.clone();
+    assert_eq!(shown(&mut off, server).await, Value::Null);
+}
+
 #[sqlx::test]
 async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
     let state = directory_state(pool.clone());
@@ -826,8 +1023,8 @@ async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
         "WITH s AS (INSERT INTO servers (name, owner_id, description) \
                     SELECT 'Bulk ' || lpad(g::text, 2, '0'), $1, 'Viele' FROM generate_series(1, 31) g \
                     RETURNING id, name) \
-         INSERT INTO server_listings (server_id, listed, language, join_mode, listed_at) \
-         SELECT id, true, 'en', 'open', \
+         INSERT INTO server_listings (server_id, listed, language, topic, join_mode, listed_at) \
+         SELECT id, true, 'en', 'other', 'open', \
                 now() + make_interval(secs => substr(name, 6)::int) FROM s",
     )
     .bind(id_of(&ada))
@@ -2493,7 +2690,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     invite_and_join(&mut ada, &mut bob, filmclub).await;
     let tagged = json!({
         "listed": true, "description": "Jeden Freitag ein Film.", "language": "de",
-        "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
+        "topic": "art", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
         "request_prompt": "Welcher Film?",
     });
     let res = put_listing(&mut ada, filmclub, tagged).await;
@@ -2501,8 +2698,8 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     let snapshot = json!({
         "name": "Filmclub", "icon_url": null, "banner_url": null,
         "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open", "tag": "Film", "tag_emoji": "🎬",
-        "request_prompt": "Welcher Film?",
+        "language": "de", "topic": "art", "join_mode": "open",
+        "tag": "Film", "tag_emoji": "🎬", "request_prompt": "Welcher Film?",
     });
 
     // A signed-in non-member who sees the listing reports it.
@@ -2524,7 +2721,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     // is the same report.
     let edited = json!({
         "listed": true, "description": "Etwas ganz anderes.", "language": "de",
-        "join_mode": "open", "tag": "", "request_prompt": "",
+        "topic": "other", "join_mode": "open", "tag": "", "request_prompt": "",
     });
     let res = put_listing(&mut ada, filmclub, edited).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -2542,8 +2739,8 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
         Some(json!({
             "name": "Filmclub", "icon_url": null, "banner_url": null,
             "description": "Etwas ganz anderes.",
-            "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
-            "request_prompt": null,
+            "language": "de", "topic": "other", "join_mode": "open",
+            "tag": null, "tag_emoji": null, "request_prompt": null,
         }))
     );
     // A member's report of an unlisted server keeps what members see of it.
@@ -2637,8 +2834,8 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     let snapshot = json!({
         "name": "Filmclub", "icon_url": null, "banner_url": null,
         "description": "Jeden Freitag ein Film.",
-        "language": "de", "join_mode": "open", "tag": null, "tag_emoji": null,
-        "request_prompt": null,
+        "language": "de", "topic": "other", "join_mode": "open",
+        "tag": null, "tag_emoji": null, "request_prompt": null,
     });
     let res = op.send(Method::GET, "/api/operator/reports", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -2865,6 +3062,7 @@ async fn saving_the_form_is_logged(pool: PgPool) {
             "listed": true,
             "description": "Kino",
             "language": "en",
+            "topic": "art",
             "join_mode": "open",
         }),
     )
@@ -2879,6 +3077,7 @@ async fn saving_the_form_is_logged(pool: PgPool) {
             &json!({
                 "listed": { "old": false, "new": true },
                 "description": { "old": "", "new": "Kino" },
+                "topic": { "old": null, "new": "art" },
                 "join_mode": { "old": "request", "new": "open" },
             }),
             &json!({ "language": { "old": null, "new": "en" } }),

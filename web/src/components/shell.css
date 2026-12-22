@@ -64,8 +64,9 @@
   border: 0;
   border-top: 1px solid var(--lr-border);
 }
-/* What a tooltip would say, above the entries (a server's calls on a
-   touch screen, GEL-508): the tooltip's lines, a rule under them. */
+/* Text above the entries, a rule under it: what a tooltip would say (a
+   server's calls on a touch screen, GEL-508), or that the server is listed
+   in Entdecken (GEL-168). */
 .shell-row-menu-intro {
   display: flex;
   flex-direction: column;

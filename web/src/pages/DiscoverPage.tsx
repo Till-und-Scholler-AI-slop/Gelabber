@@ -1,5 +1,5 @@
 // "Entdecken": the servers their owners put in the directory, with a search
-// and a language filter (reference docs/design/v0.10/directory.png).
+// and filters by language and topic (reference docs/design/v0.10/directory.png).
 
 import {
   Link,
@@ -39,6 +39,7 @@ import {
   validateQuery,
 } from "../discover/rules.ts";
 import type { DiscoverSearch } from "../discover/search.ts";
+import { TOPICS, topicName } from "../discover/topics.ts";
 import type { DirectoryLanguage, Listing } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
@@ -49,26 +50,29 @@ import { NotFoundCard } from "./NotFoundPage.tsx";
 import "./settings.css";
 import "./discover.css";
 
-/** The workspace sidebar on `/discover`: the language filter. */
+/** The workspace sidebar on `/discover`: the language and topic filters. */
 export function DiscoverSidebar() {
   const t = useT(discovery);
-  const headingId = useId();
   const navigate = useNavigate();
-  const { lang } = useSearch({ strict: false }) as DiscoverSearch;
+  const { lang, topic } = useSearch({ strict: false }) as DiscoverSearch;
   // Beside one's own requests none is chosen; each leads to the list.
   const listing = useRouterState({
     select: (state) => state.location.pathname === "/discover",
   });
   const { data: status } = useDirectoryStatus();
-  const languages = (status?.languages ?? []).filter(
-    (language) => language.listings > 0,
-  );
-  const pick = (code: string | undefined) =>
+  const pick = (filter: Pick<DiscoverSearch, "lang" | "topic">) =>
     void navigate({
       to: "/discover",
-      search: (previous: DiscoverSearch) => ({ ...previous, lang: code }),
+      search: (previous: DiscoverSearch) => ({ ...previous, ...filter }),
       replace: true,
     });
+  const languages = (status?.languages ?? [])
+    .filter((language) => language.listings > 0)
+    .map(({ code, name }) => ({ value: code, label: name, lang: code }));
+  // A topic only leads somewhere with listings on it, like a language.
+  const topics = TOPICS.filter((key) =>
+    status?.topics.some((entry) => entry.key === key && entry.listings > 0),
+  ).map((key) => ({ value: key, label: topicName(key) }));
   return (
     <aside
       className="channel-sidebar settings-sidebar"
@@ -77,30 +81,18 @@ export function DiscoverSidebar() {
       <div className="sidebar-brand">{t("page.title")}</div>
       <div className="settings-sidebar-scroll">
         <div className="settings-nav">
-          <div className="settings-nav-group">
-            <h2 className="settings-nav-heading" id={headingId}>
-              {t("sidebar.language")}
-            </h2>
-            <ul aria-labelledby={headingId}>
-              <li>
-                <LanguageButton
-                  label={t("sidebar.all")}
-                  pressed={listing && lang === undefined}
-                  onClick={() => pick(undefined)}
-                />
-              </li>
-              {languages.map((language) => (
-                <li key={language.code}>
-                  <LanguageButton
-                    label={language.name}
-                    lang={language.code}
-                    pressed={listing && lang === language.code}
-                    onClick={() => pick(language.code)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </div>
+          <FilterGroup
+            heading={t("sidebar.language")}
+            options={languages}
+            chosen={listing ? lang : null}
+            onPick={(code) => pick({ lang: code })}
+          />
+          <FilterGroup
+            heading={t("sidebar.topic")}
+            options={topics}
+            chosen={listing ? topic : null}
+            onPick={(key) => pick({ topic: key })}
+          />
         </div>
       </div>
       <UserPanel />
@@ -108,14 +100,57 @@ export function DiscoverSidebar() {
   );
 }
 
-function LanguageButton({
+/** One filter of the sidebar: "Alle", then its options, one at a time. */
+function FilterGroup<Value extends string>({
+  heading,
+  options,
+  chosen,
+  onPick,
+}: {
+  heading: string;
+  /** `lang`: the label's own language, for its pronunciation. */
+  options: readonly { value: Value; label: string; lang?: string }[];
+  /** `undefined` for "Alle", `null` for none, not even that. */
+  chosen: Value | undefined | null;
+  onPick: (value: Value | undefined) => void;
+}) {
+  const t = useT(discovery);
+  const headingId = useId();
+  return (
+    <div className="settings-nav-group">
+      <h2 className="settings-nav-heading" id={headingId}>
+        {heading}
+      </h2>
+      <ul aria-labelledby={headingId}>
+        <li>
+          <FilterButton
+            label={t("sidebar.all")}
+            pressed={chosen === undefined}
+            onClick={() => onPick(undefined)}
+          />
+        </li>
+        {options.map(({ value, label, lang }) => (
+          <li key={value}>
+            <FilterButton
+              label={label}
+              lang={lang}
+              pressed={chosen === value}
+              onClick={() => onPick(value)}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function FilterButton({
   label,
   lang,
   pressed,
   onClick,
 }: {
   label: string;
-  /** The endonym's own language, for its pronunciation. */
   lang?: string;
   pressed: boolean;
   onClick: () => void;
@@ -123,7 +158,7 @@ function LanguageButton({
   return (
     <button
       type="button"
-      className="settings-nav-link discover-language"
+      className="settings-nav-link discover-filter"
       aria-pressed={pressed}
       lang={lang}
       onClick={onClick}
@@ -133,7 +168,7 @@ function LanguageButton({
   );
 }
 
-export function DiscoverPage({ q, lang }: DiscoverSearch) {
+export function DiscoverPage({ q, lang, topic }: DiscoverSearch) {
   const t = useT(discovery);
   const navigate = useNavigate();
   const [input, setInput] = useState(q ?? "");
@@ -161,7 +196,7 @@ export function DiscoverPage({ q, lang }: DiscoverSearch) {
   const { data: status } = useDirectoryStatus();
   // Switched off while open: the page is gone, as on a fresh visit.
   const off = status?.enabled === false;
-  const listings = useListings(q ?? "", lang, !off);
+  const listings = useListings(q ?? "", lang, topic, !off);
   const [requesting, setRequesting] = useState<Listing | null>(null);
   const rows = listings.data?.pages.flatMap((page) => page.listings);
 
@@ -303,8 +338,10 @@ export function DiscoverRow({
         <h2 id={nameId}>{listing.name}</h2>
         <p className="discover-row-description">{listing.description}</p>
         <p className="discover-row-meta">
-          {/* The settings preview has no language until one is chosen. */}
-          {language ? t("row.meta", { language, members }) : members}
+          {/* The settings preview lacks both until they are chosen. */}
+          {[language, topicName(listing.topic), members]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       </div>
       <ListingButton

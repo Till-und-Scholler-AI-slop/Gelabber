@@ -21,6 +21,7 @@ import { Badge } from "../../components/ui/Badge.tsx";
 import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
+import { topicName } from "../../discover/topics.ts";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate, formatFromNow } from "../../i18n/format.ts";
@@ -679,7 +680,7 @@ function SnapshotToggle({
 
 /**
  * The server as the reporter saw it: name, description and banner, and from
- * its listing the language, join mode and server tag, headed by when that
+ * its listing the language, topic, join mode and server tag, headed by when that
  * was, so it does not read as the current one.
  */
 export function ServerSnapshot({
@@ -732,6 +733,12 @@ export function ServerSnapshot({
           <div>
             <dt>{t("reports.snapshot.language")}</dt>
             <dd>{formatLanguage(snapshot.language)}</dd>
+          </div>
+        ) : null}
+        {snapshot.topic ? (
+          <div>
+            <dt>{t("reports.snapshot.topic")}</dt>
+            <dd>{topicName(snapshot.topic)}</dd>
           </div>
         ) : null}
         {snapshot.join_mode ? (

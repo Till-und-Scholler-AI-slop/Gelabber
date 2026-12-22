@@ -99,6 +99,7 @@ const listing: Listing = {
   icon_url: null,
   description: "Beete.",
   language: "de",
+  topic: "gaming",
   member_count: 3,
   join_mode: "request",
   request_prompt: "Was baust du an?",

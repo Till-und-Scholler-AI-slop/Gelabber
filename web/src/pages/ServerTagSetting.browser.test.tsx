@@ -50,7 +50,8 @@ beforeEach(() => {
       path: string,
       options?: { method?: string; body?: { server_id: string | null } },
     ) => {
-      if (path === "/directory") return { enabled: directory, languages: [] };
+      if (path === "/directory")
+        return { enabled: directory, languages: [], topics: [] };
       if (options?.method === "PUT") {
         if (refuse)
           throw new ApiError("validation_failed", 422, "Refused", {

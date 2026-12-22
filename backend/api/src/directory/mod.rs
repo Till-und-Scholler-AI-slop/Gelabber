@@ -18,12 +18,16 @@
 //! `servers.join_message_required`, GEL-150).
 //!
 //! A listed server may have a tag its members wear ([`tags`]).
+//!
+//! Its members see that strangers find it: the server detail carries
+//! [`shown_join_mode`] (GEL-168).
 
 pub mod languages;
 pub mod own;
 pub mod requests;
 pub mod settings;
 pub mod tags;
+pub mod topics;
 pub mod validate;
 
 use std::collections::HashMap;
@@ -51,6 +55,7 @@ use crate::servers::{self, membership};
 use crate::state::AppState;
 
 use self::languages::LANGUAGES;
+use self::topics::TOPICS;
 use self::validate::{JoinMode, OFFSET_MAX, PAGE};
 
 /// Days a declined person waits before asking the same server again.
@@ -130,14 +135,23 @@ pub struct Language {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Topic {
+    pub key: &'static str,
+    /// Listings on this topic the caller can see.
+    pub listings: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Status {
     pub enabled: bool,
     /// Every language a listing can declare; empty while off.
     pub languages: Vec<Language>,
+    /// Every topic a listing can have (GEL-168); empty while off.
+    pub topics: Vec<Topic>,
 }
 
-/// `GET /api/directory`: whether the directory is on, and the languages
-/// with the number of listings the caller can see in each.
+/// `GET /api/directory`: whether the directory is on, and the languages and
+/// topics with the number of listings the caller can see in each.
 async fn status(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -146,30 +160,43 @@ async fn status(
         return Ok(Json(Status {
             enabled: false,
             languages: Vec::new(),
+            topics: Vec::new(),
         }));
     }
-    let counts: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>(concat!(
-        "SELECT l.language, COUNT(*) FROM server_listings l \
+    let counts: Vec<(String, String, i64)> = sqlx::query_as(concat!(
+        "SELECT l.language, l.topic, COUNT(*) FROM server_listings l \
          JOIN servers s ON s.id = l.server_id WHERE ",
         visible_listing_where!(),
-        " GROUP BY l.language"
+        " GROUP BY l.language, l.topic"
     ))
     .bind(user.id)
     .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .collect();
+    .await?;
+    let mut by_language: HashMap<&str, i64> = HashMap::new();
+    let mut by_topic: HashMap<&str, i64> = HashMap::new();
+    for (language, topic, listings) in &counts {
+        *by_language.entry(language).or_default() += listings;
+        *by_topic.entry(topic).or_default() += listings;
+    }
     let languages = LANGUAGES
         .iter()
         .map(|(code, name)| Language {
             code,
             name,
-            listings: counts.get(*code).copied().unwrap_or(0),
+            listings: by_language.get(code).copied().unwrap_or(0),
+        })
+        .collect();
+    let topics = TOPICS
+        .iter()
+        .map(|key| Topic {
+            key,
+            listings: by_topic.get(key).copied().unwrap_or(0),
         })
         .collect();
     Ok(Json(Status {
         enabled: true,
         languages,
+        topics,
     }))
 }
 
@@ -191,6 +218,8 @@ pub struct Listing {
     pub icon_url: Option<String>,
     pub description: String,
     pub language: String,
+    /// One of [`TOPICS`].
+    pub topic: String,
     pub member_count: i64,
     pub join_mode: String,
     /// What the server asks who wants to join, above the message.
@@ -218,6 +247,7 @@ pub struct ListParams {
     // Strings, so that a bad value is a field error, not axum's plain 400.
     q: Option<String>,
     language: Option<String>,
+    topic: Option<String>,
     offset: Option<String>,
 }
 
@@ -226,7 +256,7 @@ pub struct ListParams {
 macro_rules! visible_listings {
     () => {
         concat!(
-            "SELECT s.id AS server_id, s.name, s.icon_url, s.description, l.language, \
+            "SELECT s.id AS server_id, s.name, s.icon_url, s.description, l.language, l.topic, \
                 (SELECT count(*) FROM server_members m WHERE m.server_id = s.id) AS member_count, \
                 l.join_mode, s.join_request_prompt AS request_prompt, \
                 s.join_message_required AS message_required, \
@@ -284,7 +314,7 @@ async fn listing(
     Ok(Json(listing))
 }
 
-/// `GET /api/directory/listings?q=&language=&offset=`: the listings the
+/// `GET /api/directory/listings?q=&language=&topic=&offset=`: the listings the
 /// caller can see, biggest first, [`PAGE`] at a time. `q` matches the name
 /// or the description, case-insensitively and with `%` and `_` literal.
 async fn list_listings(
@@ -296,6 +326,7 @@ async fn list_listings(
     let mut errors = FieldErrors::new();
     let query = validate::query(params.q.as_deref(), &mut errors);
     let language = validate::language_filter(params.language.as_deref(), &mut errors);
+    let topic = validate::topic_filter(params.topic.as_deref(), &mut errors);
     let offset = validate::offset(params.offset.as_deref(), &mut errors);
     finish(errors)?;
     hit_search_limit(&state, user.id)?;
@@ -307,13 +338,15 @@ async fn list_listings(
         " AND ($3::text IS NULL \
                OR s.name ILIKE $3 ESCAPE '\\' OR s.description ILIKE $3 ESCAPE '\\') \
           AND ($4::text IS NULL OR l.language = $4) \
+          AND ($5::text IS NULL OR l.topic = $5) \
          ORDER BY member_count DESC, l.listed_at ASC, s.id \
-         LIMIT $5 OFFSET $6"
+         LIMIT $6 OFFSET $7"
     ))
     .bind(user.id)
     .bind(DECLINE_COOLDOWN_DAYS)
     .bind(pattern)
     .bind(language)
+    .bind(topic)
     .bind(PAGE + 1)
     .bind(offset)
     .fetch_all(&state.db)
@@ -335,6 +368,7 @@ pub struct VisibleListing {
     pub banner_url: Option<String>,
     pub description: String,
     pub language: String,
+    pub topic: String,
     pub join_mode: String,
     pub tag: Option<String>,
     pub tag_emoji: Option<String>,
@@ -362,6 +396,27 @@ pub(crate) async fn is_listed(
     .await?)
 }
 
+/// How strangers get into server `server_id` through the directory, or `None`
+/// while they do not find it there: the directory is off, or the listing is
+/// not shown ([`listing_shown!`](crate::listing_shown)).
+pub(crate) async fn shown_join_mode(
+    state: &AppState,
+    server_id: Uuid,
+) -> Result<Option<JoinMode>, ApiError> {
+    if !state.directory {
+        return Ok(None);
+    }
+    let mode: Option<String> = sqlx::query_scalar(concat!(
+        "SELECT l.join_mode FROM server_listings l JOIN servers s ON s.id = l.server_id \
+         WHERE l.server_id = $1 AND ",
+        crate::listing_shown!()
+    ))
+    .bind(server_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(mode.as_deref().and_then(JoinMode::parse))
+}
+
 /// Server `server_id`'s listing if `user_id` can see it: listed, neither
 /// delisted nor blocked, and the caller not banned.
 pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -370,8 +425,8 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
     user_id: Uuid,
 ) -> Result<Option<VisibleListing>, ApiError> {
     Ok(sqlx::query_as(concat!(
-        "SELECT s.name, s.icon_url, s.banner_url, s.description, l.language, l.join_mode, \
-                l.tag, l.tag_emoji, s.join_request_prompt AS request_prompt, \
+        "SELECT s.name, s.icon_url, s.banner_url, s.description, l.language, l.topic, \
+                l.join_mode, l.tag, l.tag_emoji, s.join_request_prompt AS request_prompt, \
                 s.join_message_required AS message_required \
          FROM server_listings l JOIN servers s ON s.id = l.server_id \
          WHERE l.server_id = $2 AND ",
@@ -384,9 +439,9 @@ pub async fn visible_listing<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres
 }
 
 /// What a report of server `server_id` keeps of its listing, when
-/// `user_id` can see one: name, icon, banner, description, language, join
-/// mode, tag and question as they are now, so later edits cannot hide what was
-/// reported. `None` while the directory is off or the listing is not
+/// `user_id` can see one: name, icon, banner, description, language, topic,
+/// join mode, tag and question as they are now, so later edits cannot hide what
+/// was reported. `None` while the directory is off or the listing is not
 /// visible to the caller.
 pub async fn report_snapshot(
     state: &AppState,
@@ -404,6 +459,7 @@ pub async fn report_snapshot(
             "banner_url": listing.banner_url,
             "description": listing.description,
             "language": listing.language,
+            "topic": listing.topic,
             "join_mode": listing.join_mode,
             "tag": listing.tag,
             "tag_emoji": listing.tag_emoji,

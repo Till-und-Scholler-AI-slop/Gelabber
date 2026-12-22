@@ -345,6 +345,12 @@ describe("everything a server sends, filled in", () => {
     const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
     expect(isServerDetail({ ...full, ...banner })).toBe(true);
     expect(isServerDetail({ ...full, description: null })).toBe(false);
+    // The directory (GEL-168): none from a v0.29 server.
+    for (const mode of [null, "open", "request"])
+      expect(isServerDetail({ ...full, directory_join_mode: mode })).toBe(true);
+    expect(isServerDetail({ ...full, directory_join_mode: "closed" })).toBe(
+      false,
+    );
     const emoji = {
       id: "e1",
       name: "party",

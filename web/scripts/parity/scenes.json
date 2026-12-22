@@ -3223,7 +3223,7 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Nach Name oder Thema suchen"
+          "placeholder": "Nach Name oder Beschreibung suchen"
         },
         {
           "type": "rust"

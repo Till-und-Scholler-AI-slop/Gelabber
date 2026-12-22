@@ -71,12 +71,12 @@ describe.each([{ inline: false }, { inline: true }])(
       const screen = await show();
       await expect.element(field).toBeVisible();
       await expect.element(discover).not.toBeInTheDocument();
-      fixture.directory = { enabled: false, languages: [] };
+      fixture.directory = { enabled: false, languages: [], topics: [] };
       await screen.rerender(
         <JoinServerForm inline={inline} onLeave={onLeave} />,
       );
       await expect.element(discover).not.toBeInTheDocument();
-      fixture.directory = { enabled: true, languages: [] };
+      fixture.directory = { enabled: true, languages: [], topics: [] };
       await screen.rerender(
         <JoinServerForm inline={inline} onLeave={onLeave} />,
       );

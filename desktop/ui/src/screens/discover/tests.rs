@@ -237,20 +237,20 @@ fn the_filter_and_the_search_live_in_the_address() {
     wait_until_idle(&mut harness);
     assert_eq!(
         route(&mut harness),
-        Route::Discover(DiscoverSearch::new(None, Some("en")))
+        Route::Discover(DiscoverSearch::new(None, Some("en"), None))
     );
     let field = harness
-        .query_all_by_label("Nach Name oder Thema suchen")
+        .query_all_by_label("Nach Name oder Beschreibung suchen")
         .find(|n| n.accesskit_node().role() == Role::TextInput)
         .expect("the search");
     field.focus();
     harness.step();
     harness
-        .query_all_by_label("Nach Name oder Thema suchen")
+        .query_all_by_label("Nach Name oder Beschreibung suchen")
         .find(|n| n.accesskit_node().role() == Role::TextInput)
         .expect("the search")
         .type_text("rust");
-    let expected = Route::Discover(DiscoverSearch::new(Some("rust"), Some("en")));
+    let expected = Route::Discover(DiscoverSearch::new(Some("rust"), Some("en"), None));
     wait_until(&mut harness, "the route", |h| route(h) == expected);
     click_role(&mut harness, Role::Link, "Entdecken");
     wait_until_idle(&mut harness);
@@ -376,4 +376,58 @@ fn a_report_needs_a_reason_and_for_other_details() {
         Some(r#"{"reason":"other","details":"Werbung"}"#)
     );
     wait_for_label(&mut harness, "Danke, die Meldung ist beim Betreiber.");
+}
+
+/// GEL-168: a topic filters next to the language and is part of the
+/// address; the rows name theirs. Only topics with listings are offered.
+#[test]
+fn a_topic_filters_next_to_the_language() {
+    let _config = TempConfig::new("discover-topic");
+    let api = FakeApi::start(true, move |method, path, body| match path {
+        "/directory" => {
+            let mut reply = answer(true, &Sent::default(), method, path, body)?;
+            reply.body["topics"] = json!([
+                {"key": "gaming", "listings": 0},
+                {"key": "music", "listings": 1},
+                {"key": "other", "listings": 5}
+            ]);
+            Some(reply)
+        }
+        "/directory/listings" => {
+            let mut chor = listing(CHOR, "Chor", "de", "open", false, Value::Null);
+            chor["topic"] = json!("music");
+            Some(Reply::json(
+                json!({"listings": [chor], "next_offset": null}),
+            ))
+        }
+        _ => answer(true, &Sent::default(), method, path, body),
+    });
+    let mut harness = launcher(&api, "/discover?lang=de");
+    wait_for_label(&mut harness, "Musik");
+    assert!(harness.query_by_label("Gaming").is_none());
+    wait_until(&mut harness, "the row's meta line", |h| {
+        h.output().shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text() == "Deutsch · Musik · 3 Mitglieder",
+            _ => false,
+        })
+    });
+    click_role(&mut harness, Role::Button, "Musik");
+    wait_until_idle(&mut harness);
+    assert_eq!(
+        route(&mut harness),
+        Route::Discover(DiscoverSearch::new(None, Some("de"), Some("music")))
+    );
+    assert!(api.asked("GET /api/directory/listings?language=de&topic=music"));
+}
+
+/// A v0.29 server has no topics: there is no filter for them (remove in
+/// v0.31).
+#[test]
+fn a_server_without_topics_gets_no_topic_filter() {
+    let _config = TempConfig::new("discover-no-topics");
+    let api = api(true, Arc::default());
+    let mut harness = launcher(&api, "/discover");
+    wait_for_label(&mut harness, "English");
+    harness.get_by_role_and_label(Role::Heading, "Sprache");
+    assert!(harness.query_by_label("Thema").is_none());
 }

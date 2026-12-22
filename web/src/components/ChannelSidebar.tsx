@@ -115,6 +115,7 @@ import {
   UserPlusIcon,
   UsersIcon,
 } from "./Icons.tsx";
+import { ListedNotice } from "./ListedNotice.tsx";
 import { UserPanel } from "./UserPanel.tsx";
 import { Badge } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -407,6 +408,7 @@ export function ChannelSidebar({
             aria-label={t("serverMenu.label", { name: server.name })}
             className="shell-menu"
           >
+            <ListedNotice server={server} className="shell-row-menu-intro" />
             <ServerMenuItems
               server={server}
               muted={serverMuted}

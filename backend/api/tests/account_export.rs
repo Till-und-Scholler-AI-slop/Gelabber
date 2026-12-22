@@ -1062,6 +1062,14 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    sqlx::query(
+        "INSERT INTO server_listings (server_id, listed, language, topic) \
+         VALUES ($1, true, 'de', 'tech')",
+    )
+    .bind(uuid(&server_id))
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let res = ada
         .send(
@@ -1110,7 +1118,13 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
             .unwrap()
             .contains(&json!("send_messages"))
     );
-    assert!(server["settings"]["directory"].is_null());
+    assert_eq!(
+        server["settings"]["directory"],
+        json!({
+            "listed": true, "language": "de", "topic": "tech", "join_mode": "request",
+            "tag": null, "tag_emoji": null,
+        })
+    );
     // The template link (GEL-142).
     assert_eq!(server["template"], template);
     assert_eq!(server["roles"][0]["id"], role.as_str());

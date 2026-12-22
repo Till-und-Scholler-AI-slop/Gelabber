@@ -2,6 +2,7 @@
 // table below, and a line per changed field. An action or field this client
 // does not know, from a newer server, still reads as a sentence.
 
+import { topicName } from "../discover/topics.ts";
 import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
@@ -147,6 +148,7 @@ const FIELDS: Record<string, Field> = {
     name: orNone((text) => text),
   },
   language: { label: "audit.field.language" },
+  topic: { label: "audit.field.topic", name: topicName },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
   request_prompt: {
     label: "audit.field.requestPrompt",

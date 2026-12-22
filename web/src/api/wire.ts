@@ -32,6 +32,7 @@ import type {
   TemplateLink,
   TemplatePreview,
 } from "../servers/types.ts";
+import { isJoinMode } from "../discover/rules.ts";
 import { ApiError } from "./client.ts";
 import {
   absentOr,
@@ -246,7 +247,11 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
   listOf((value as Fields).emoji, isServerEmoji) &&
-  absentOr((value as Fields).welcome, isWelcomeOrNull);
+  absentOr((value as Fields).welcome, isWelcomeOrNull) &&
+  absentOr(
+    (value as Fields).directory_join_mode,
+    (mode) => mode === null || isJoinMode(mode),
+  );
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 

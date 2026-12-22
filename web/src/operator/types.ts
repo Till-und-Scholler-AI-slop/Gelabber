@@ -249,6 +249,8 @@ export type ServerReportSnapshot = {
   /** An ISO 639-1 code from the directory's list. This and the rest come
    * from the directory: absent when the reporter saw no listing. */
   language?: string;
+  /** GEL-168; as the tag. */
+  topic?: string;
   join_mode?: "open" | "request";
   /** The server tag (GEL-98); reports from before it have none. */
   tag?: string | null;
