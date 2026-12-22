@@ -121,6 +121,10 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   and stays when they leave the server. It is deleted with their account,
   also when the account's other messages stay. The person's data export
   contains it.
+- **Server rules:** a server can ask its members to accept its rules. The
+  server stores with the membership which version of the rules the member
+  accepted and when. Both are deleted when the membership ends, and the
+  person's data export contains them.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came
