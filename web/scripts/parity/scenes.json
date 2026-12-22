@@ -1543,6 +1543,23 @@
       ]
     },
     {
+      "name": "rail-folder",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "folder lena home,evening teal Zuhause",
+      "actions": [
+        {
+          "click": "Zuhause"
+        }
+      ]
+    },
+    {
+      "name": "rail-folder-open",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "folder lena home,evening teal Zuhause"
+    },
+    {
       "name": "theme-terminal",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
