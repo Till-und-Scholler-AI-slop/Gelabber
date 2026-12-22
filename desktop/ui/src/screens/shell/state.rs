@@ -430,6 +430,8 @@ pub struct ShellState {
     pub text_view: Option<crate::screens::chat::text_file::TextView>,
     /// The channel asked for last (GEL-178), until the server has it.
     pub creating_channel: Option<super::new_channel::Creating>,
+    /// The new voice channel whose row is still to be shown.
+    pub new_in_list: Option<super::new_channel::NewInList>,
     /// The location the route effects ran for last.
     pub effects_for: Option<String>,
     /// A server just created: its overview opens the invite dialog.
