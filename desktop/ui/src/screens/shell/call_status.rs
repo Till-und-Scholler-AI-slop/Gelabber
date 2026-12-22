@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::VOICE_STATUS_MAX;
 use gelabber_i18n::{common as common_texts, voice as texts};
 use uuid::Uuid;
@@ -47,9 +47,23 @@ pub fn duration(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) 
     Some(format_duration(running.num_seconds()))
 }
 
+/// The width of `time` in its widest digits, so what follows it keeps its
+/// place while it counts. The web uses `tabular-nums`; egui cannot turn on
+/// font features.
+fn steady_width(ui: &Ui, time: &str) -> f32 {
+    ('0'..='9')
+        .map(|digit| {
+            let same = time.replace(|c: char| c.is_ascii_digit(), &digit.to_string());
+            Block::single(ui, &same, text::UI, Color32::PLACEHOLDER).width()
+        })
+        .fold(0.0, f32::max)
+}
+
 /// The call header's duration and the pencil for the status.
 pub struct HeaderLine {
     time: Option<Block>,
+    /// The room `time` keeps ([`steady_width`]).
+    time_width: f32,
     label: String,
     /// The status and that it can be set.
     status: Option<String>,
@@ -71,6 +85,7 @@ impl HeaderLine {
                 .as_deref()
                 .map(texts::call_duration_label)
                 .unwrap_or_default(),
+            time_width: time.as_deref().map_or(0.0, |time| steady_width(ui, time)),
             time: time.map(|time| Block::single(ui, &time, text::UI, c.muted)),
             status,
             may_set: rights.set,
@@ -79,7 +94,7 @@ impl HeaderLine {
 
     /// The room it takes, a gap after each piece included.
     pub fn width(&self) -> f32 {
-        let time = self.time.as_ref().map_or(0.0, |time| time.width() + GAP);
+        let time = self.time.as_ref().map_or(0.0, |_| self.time_width + GAP);
         time + if self.may_set { PENCIL + GAP } else { 0.0 }
     }
 
@@ -87,10 +102,11 @@ impl HeaderLine {
         let id = Id::unique(("voice-call-line", channel));
         if let Some(time) = &self.time {
             paint_mid(ui.painter(), time, x, mid);
-            let rect = Rect::from_min_size(pos2(x, mid - time.height() / 2.0), time.size());
+            let size = vec2(self.time_width, time.height());
+            let rect = Rect::from_min_size(pos2(x, mid - size.y / 2.0), size);
             let said = ui.interact(rect, id.with("time"), Sense::hover());
             crate::widgets::announce(&said, egui::Role::Label, &self.label);
-            x += time.width() + GAP;
+            x += self.time_width + GAP;
         }
         if self.may_set {
             let rect = Rect::from_min_size(pos2(x, mid - PENCIL / 2.0), Vec2::splat(PENCIL));
@@ -245,6 +261,26 @@ mod tests {
         h.run_steps(2);
         h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
         wait_for_label(h, "Kanal öffnen");
+    }
+
+    /// GEL-725: the pencil after the duration keeps its place while the
+    /// seconds count, whatever the digits' widths.
+    #[test]
+    fn the_pencil_stays_put_while_the_duration_counts() {
+        let _config = TempConfig::new("call-duration-width");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut h = in_call(&api);
+        // Narrow digits, then wide ones.
+        let pencils = [11, 44].map(|minutes| {
+            let since = Utc::now().timestamp_millis() - (60 + minutes) * 60_000;
+            seated(&api, json!([{"c": LOUNGE, "since": since}]));
+            wait_for(&mut h, "the duration", |h| {
+                h.query_by_label_contains(&format!("Anrufdauer 1:{minutes}:"))
+                    .is_some()
+            });
+            h.get_by_role_and_label(Role::Button, SET).rect()
+        });
+        assert_eq!(pencils[0], pencils[1]);
     }
 
     /// GEL-162: the header counts from the start the server names and sets
