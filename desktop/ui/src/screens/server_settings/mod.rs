@@ -265,6 +265,10 @@ struct State {
     /// not fit beside each other (a narrow window, GEL-259).
     nav_x: f32,
     opened_at: f64,
+    /// The last frame that showed the page: a visit ends once one did not.
+    shown_in: u64,
+    /// The address's fragment, as last read.
+    fragment: String,
     /// The section the address names (`#server-settings-gefahrenzone`),
     /// jumped to once its heading has a place.
     from_address: Option<&'static str>,
@@ -500,24 +504,29 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let shared = state(&ctx);
     let mut s = shared.lock();
     // Each visit starts afresh, as the web's page mounts: lists, drafts and
-    // the clock the expiry texts count from.
-    let entered =
-        crate::widgets::field::mounted(&ctx, Id::unique("gelabber-server-settings-mount"));
-    if s.server != Some(server) || entered {
+    // the clock the expiry texts count from. Another section's address on
+    // the open page is no new visit: what is typed stays (GEL-134).
+    let frame = ctx.cumulative_frame_nr();
+    let fragment = &app.nav.location().fragment;
+    let entered = s.server != Some(server) || s.shown_in + 1 < frame;
+    if entered {
         // A dialog left open on the last visit goes with it.
         if let Some(open) = &s.inviting {
             crate::screens::shell::dialogs::close_invite(app.client, open);
         }
-        let fragment = app.nav.location().fragment.clone();
         *s = State {
             server: Some(server),
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
-            from_address: SECTIONS
-                .iter()
-                .map(|(id, _)| *id)
-                .find(|id| fragment.strip_prefix("server-settings-") == Some(*id)),
             ..State::default()
         };
+    }
+    s.shown_in = frame;
+    if s.fragment != *fragment {
+        s.fragment.clone_from(fragment);
+        s.from_address = SECTIONS
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| fragment.strip_prefix("server-settings-") == Some(*id));
     }
     // "Beenden" of a preview chose a role to come back to (GEL-110).
     if let Some(role) = ctx.data_mut(|d| d.remove_temp::<(Uuid, Option<Uuid>)>(role_asked()))
@@ -4471,6 +4480,43 @@ mod tests {
         wait_for_path(&mut harness, "/settings/appearance");
         harness.run_steps(3);
         assert!(harness.query_by_label(QUESTION).is_none());
+    }
+
+    /// GEL-134: a link to another section of the open page goes there and
+    /// keeps what was typed, without a question.
+    #[test]
+    fn an_unsaved_name_survives_the_way_to_another_section() {
+        use crate::app::testkit::{FakeApi, HOME, wait_for, wait_for_label, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("settings-section");
+        let api = FakeApi::start(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                reply.body["role"] = "owner".into();
+            }
+            Some(reply)
+        });
+        let mut harness = unsaved_page(&api);
+        crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
+        wait_for_label(&mut harness, "Zurücksetzen");
+        let typed = name_value(&harness);
+        let top = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Servername")
+                .rect()
+                .top()
+        };
+        let before = top(&harness);
+
+        let section = format!("/s/{HOME}/settings#server-settings-rollen");
+        let app = harness.state_mut().app().expect("the app");
+        app.navigate(&section);
+        wait_for(&mut harness, "the jump to the section", |h| {
+            top(h) < before - 100.0
+        });
+        assert_eq!(name_value(&harness), typed);
+        assert!(harness.query_by_label("Änderungen verwerfen?").is_none());
+        let app = harness.state_mut().app().expect("the app");
+        assert!(app.nav().unsaved());
     }
 
     /// GEL-134: "Zurücksetzen" brings the saved name back without a
