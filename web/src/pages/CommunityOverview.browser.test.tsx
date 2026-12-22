@@ -225,7 +225,7 @@ describe("the join requests card", () => {
       .toBeVisible();
     await expect
       .element(card.getByRole("link", { name: "Ansehen" }))
-      .toHaveAttribute("href", "/s/s1/settings#server-settings-verzeichnis");
+      .toHaveAttribute("href", "/s/s1/settings#server-settings-beitrittsanfragen");
     client.setQueryData(count, 0);
     await expect.element(card).not.toBeInTheDocument();
   });

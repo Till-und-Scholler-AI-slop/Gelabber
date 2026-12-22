@@ -71,7 +71,7 @@ const SERVER_CHANNEL = /^\/s\/[^/]+\/c\/[^/]+$/;
 const FRAGMENTS = ["#chat", "#ring"];
 // New join requests lead to their queue in the server's settings (GEL-146;
 // `JOIN_REQUESTS_FRAGMENT` in src/messages/notify.ts).
-const JOIN_REQUESTS = /^\/s\/[^/]+\/settings#server-settings-verzeichnis$/;
+const JOIN_REQUESTS = /^\/s\/[^/]+\/settings#server-settings-beitrittsanfragen$/;
 // The one parameter it keeps: the message a reminder leads to (GEL-120).
 const CONVERSATION = /^\/(?:d\/[^/]+|s\/[^/]+\/c\/[^/]+)$/;
 const MESSAGE = /^[\w-]+$/;

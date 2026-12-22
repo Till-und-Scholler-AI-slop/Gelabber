@@ -22,7 +22,7 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix, space};
 use crate::widgets::field::layout_unit;
-use crate::widgets::{Button, InlineStatus, Switch, TextField, snap};
+use crate::widgets::{Switch, TextField, snap};
 
 /// `DESCRIPTION_MAX` of web/src/discover/rules.ts.
 pub(super) const DESCRIPTION_MAX: usize = 300;
@@ -210,7 +210,8 @@ pub(super) fn poll_loads(
     d.requests.poll(ui, app, server)
 }
 
-/// The section's body under its heading: the owner's form, then the queue.
+/// The section's body under its heading: the owner's form, then the queue,
+/// whose top it returns.
 pub(super) fn section(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -218,7 +219,7 @@ pub(super) fn section(
     detail: &ServerDetail,
     languages: &[DirectoryLanguage],
     owner: bool,
-) {
+) -> f32 {
     if owner {
         let width = ui.available_width().min(FORM_WIDTH);
         controls::column(ui, width, |ui| listing(ui, app, d, detail, languages));
@@ -226,7 +227,9 @@ pub(super) fn section(
         // 14px gap.
         ui.add_space(14.0 + 12.0);
     }
+    let requests = ui.cursor().min.y;
     d.requests.section(ui, app, detail.server.id);
+    requests
 }
 
 /// `ListingSettingsPanel`.

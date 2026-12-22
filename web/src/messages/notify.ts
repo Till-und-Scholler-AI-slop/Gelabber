@@ -188,10 +188,10 @@ export const RING_FRAGMENT = "ring";
 
 /**
  * The fragment of a server's settings that opens its join requests
- * (GEL-146), as the server's push spells it (`deliver` in
- * backend/api/src/push/join_requests.rs).
+ * (GEL-146), a part of the section Verzeichnis, as the server's push spells
+ * it (`deliver` in backend/api/src/push/join_requests.rs).
  */
-export const JOIN_REQUESTS_FRAGMENT = "server-settings-verzeichnis";
+export const JOIN_REQUESTS_FRAGMENT = "server-settings-beitrittsanfragen";
 
 /** The queue of a server's join requests. */
 export const joinRequestsPath = (serverId: string) =>
@@ -223,7 +223,7 @@ export function conversationPath(
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-verzeichnis)$/.test(
+    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
       value,
     )
   );

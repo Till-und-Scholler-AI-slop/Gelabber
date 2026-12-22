@@ -161,10 +161,28 @@ const SECTIONS: [(&str, Text); 11] = [
     ("gefahrenzone", texts::section_danger),
 ];
 
-/// The section an address names with `fragment`.
-fn section_named(fragment: &str) -> Option<&'static str> {
+/// The requests to join, which an address can name as well (GEL-146): a
+/// heading of their own in Verzeichnis, under the owner's form.
+const JOIN_REQUESTS: &str = "beitrittsanfragen";
+
+/// The anchor an address names with `fragment`: a section, or
+/// [`JOIN_REQUESTS`].
+fn anchor_named(fragment: &str) -> Option<&'static str> {
     let name = fragment.strip_prefix("server-settings-")?;
-    SECTIONS.iter().map(|(id, _)| *id).find(|id| *id == name)
+    SECTIONS
+        .iter()
+        .map(|(id, _)| *id)
+        .chain([JOIN_REQUESTS])
+        .find(|id| *id == name)
+}
+
+/// The section `anchor` is in, for the anchor row.
+fn section_of(anchor: &'static str) -> &'static str {
+    if anchor == JOIN_REQUESTS {
+        "verzeichnis"
+    } else {
+        anchor
+    }
 }
 
 /// The sections the caller sees, in page order: the one place that decides
@@ -262,7 +280,8 @@ struct State {
     /// "Neuen Link erstellen": the shell's invite dialog (one dialog in
     /// both places, as the web's `InviteDialog`).
     inviting: Option<Box<crate::screens::shell::dialogs::InviteState>>,
-    /// Section heading positions in the scroll content, for the nav.
+    /// Where the headings a jump can go to are in the scroll content: the
+    /// sections' and [`JOIN_REQUESTS`].
     anchors: HashMap<&'static str, f32>,
     scroll_to: Option<&'static str>,
     /// The section last jumped to, and the offset the jump left.
@@ -276,8 +295,9 @@ struct State {
     shown_in: u64,
     /// The address's fragment, as last read.
     fragment: String,
-    /// The section the address names (`#server-settings-gefahrenzone`),
-    /// jumped to once its heading has a place.
+    /// The anchor the address names (`#server-settings-gefahrenzone`): kept
+    /// in view from when its heading has a place, while what loads above
+    /// moves it, until the reader does something ([`acted`]).
     from_address: Option<&'static str>,
     /// "Server übergeben", while its dialog is open.
     transfer: Option<transfer::Dialog>,
@@ -437,6 +457,23 @@ fn nav_scroll(
     }
 }
 
+/// Whether the reader scrolled, clicked or typed in this frame, or a screen
+/// reader did for them.
+fn acted(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::MouseWheel { .. }
+                    | egui::Event::PointerButton { .. }
+                    | egui::Event::Touch { .. }
+                    | egui::Event::Key { .. }
+                    | egui::Event::AccessKitActionRequest(_)
+            )
+        })
+    })
+}
+
 /// The offset a jump to the heading at `y` (in the scroller's content)
 /// leaves: 64px over it (`scroll-margin-top`), and no further than the page
 /// scrolls, as `scrollBy` stops there; past the end egui would spring back.
@@ -510,6 +547,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let closing = close::button(ui, rect);
     let shared = state(&ctx);
     let mut s = shared.lock();
+    if acted(&ctx) {
+        s.from_address = None;
+    }
     // Each visit starts afresh, as the web's page mounts: lists, drafts and
     // the clock the expiry texts count from. Another section's address on
     // the open page is no new visit: what is typed stays (GEL-134).
@@ -530,11 +570,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     s.shown_in = frame;
     if s.fragment != *fragment {
         s.fragment.clone_from(fragment);
-        s.from_address = section_named(fragment);
+        s.from_address = anchor_named(fragment);
     }
     // A link followed again, such as the popup's to the requests to join
     // (GEL-146): the address already names the section.
-    if let Some(id) = app.nav.take_part().as_deref().and_then(section_named) {
+    if let Some(id) = app.nav.take_part().as_deref().and_then(anchor_named) {
         s.from_address = Some(id);
     }
     // "Beenden" of a preview chose a role to come back to (GEL-110).
@@ -624,7 +664,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if let Some(id) = s.from_address
         && s.anchors.contains_key(id)
     {
-        s.scroll_to = s.from_address.take();
+        s.scroll_to = Some(id);
     }
     let jump = s.scroll_to.take();
     let offset = jump
@@ -760,7 +800,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             let title = texts::section_directory();
             section(&mut col, "verzeichnis", title, hint, st);
             let listing = owner && directory_on;
-            directory::section(
+            let requests = directory::section(
                 &mut col,
                 app,
                 &mut st.directory,
@@ -768,6 +808,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 &languages,
                 listing,
             );
+            st.anchors.insert(JOIN_REQUESTS, requests - content_top);
         }
         if shows("gemeldet") {
             section(&mut col, "gemeldet", texts::section_flags(), None, st);
@@ -812,7 +853,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
 
     // The section in view (web `useCurrentSection`).
     if let Some(id) = jump {
-        st.jumped = Some((id, scrolled));
+        st.jumped = Some((section_of(id), scrolled));
     }
     let tops: Vec<(&'static str, f32)> = ids
         .iter()

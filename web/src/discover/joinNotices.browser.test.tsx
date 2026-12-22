@@ -109,7 +109,7 @@ it("pops up with its cue and leads to the queue", async () => {
   await page.getByRole("button", { name: "Ansehen" }).click();
   await expect
     .poll(() => router.state.location.href)
-    .toBe("/s/keller/settings#server-settings-verzeichnis");
+    .toBe("/s/keller/settings#server-settings-beitrittsanfragen");
   expect(useMessageToasts.getState().toasts).toEqual([]);
 });
 
@@ -128,12 +128,12 @@ it("is a system notification while the window is in the background", async () =>
     {
       title: "Lena möchte beitreten",
       body: "Modellbau-Keller",
-      path: "/s/keller/settings#server-settings-verzeichnis",
+      path: "/s/keller/settings#server-settings-beitrittsanfragen",
     },
     {
       title: "3 neue Beitrittsanfragen",
       body: "",
-      path: "/s/keller/settings#server-settings-verzeichnis",
+      path: "/s/keller/settings#server-settings-beitrittsanfragen",
     },
   ]);
 });

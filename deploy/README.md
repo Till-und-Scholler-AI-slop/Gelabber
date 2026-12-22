@@ -657,7 +657,7 @@ API_DIRECTORY=true
 docker compose up -d --no-deps --force-recreate api
 ```
 
-While it is off, `GET /api/directory` answers `enabled: false`, the apps show no compass tile and no "Verzeichnis" section, and the listing routes (`/api/directory/listings*`, `/api/servers/{id}/listing`) answer `404`. Listings, requests and reports already stored stay in the database. The queue routes (`/api/servers/{id}/join-requests…`) keep answering, and the apps show the queue to whoever answers it, so pending requests can still be accepted or declined; operators can still delist servers. Turning it on again shows the listings as they were.
+While it is off, `GET /api/directory` answers `enabled: false`, the apps show no compass tile, "Verzeichnis" in the server settings says that it is off, and the listing routes (`/api/directory/listings*`, `/api/servers/{id}/listing`) answer `404`. Listings, requests and reports already stored stay in the database. The queue routes (`/api/servers/{id}/join-requests…`) keep answering, and the apps show the queue to whoever answers it, so pending requests can still be accepted or declined; operators can still delist servers. Turning it on again shows the listings as they were.
 
 **Listing** is opt-in per server. Only the owner lists a server, under server settings → "Verzeichnis", with a description (at most 300 characters), a language from a fixed list (`de`, `en`, `es`, `fr`, `it`, `nl`, `pl`, `pt`, `tr`, `uk`) and a join mode: "Offen" (anyone joins at once) or "Auf Anfrage" (a request queue). A server that nobody listed never appears anywhere. Invite links work as before, whatever the join mode.
 

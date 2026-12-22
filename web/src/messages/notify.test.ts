@@ -226,7 +226,7 @@ describe("message toast rules", () => {
     expect(voiceChatTarget(ring)).toBe(null);
     // New join requests lead to their queue (GEL-146).
     const queue = joinRequestsPath("srv-1");
-    expect(queue).toBe("/s/srv-1/settings#server-settings-verzeichnis");
+    expect(queue).toBe("/s/srv-1/settings#server-settings-beitrittsanfragen");
     expect(isConversationPath(queue)).toBe(true);
     // The running app goes to the page and asks for the chat itself.
     expect(voiceChatTarget(voiceChat)).toEqual({

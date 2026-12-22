@@ -48,6 +48,11 @@
 .server-directory-requests__head h3 {
   font: var(--lr-type-ui);
   font-weight: 600;
+  /* Under the anchor row, as the sections' headings (settings.css). */
+  scroll-margin-top: 64px;
+}
+.server-directory-requests__head h3:focus {
+  outline: none;
 }
 .server-directory-requests__when {
   font: var(--lr-type-ui);

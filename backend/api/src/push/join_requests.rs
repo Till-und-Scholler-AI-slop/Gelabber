@@ -81,7 +81,7 @@ async fn deliver(
         return Ok(());
     };
     // `JOIN_REQUESTS_FRAGMENT` in web/src/messages/notify.ts.
-    let path = format!("/s/{server}/settings#server-settings-verzeichnis");
+    let path = format!("/s/{server}/settings#server-settings-beitrittsanfragen");
     let link = navigate(state, &path);
     let (link, path) = (link.as_str(), path.as_str());
     let message = Uuid::new_v4();

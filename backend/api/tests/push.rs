@@ -2155,7 +2155,7 @@ async fn a_join_request_pushes_to_those_who_answer_it(pool: PgPool) {
     assert_eq!(first["body"], "Chat");
     assert_eq!(
         first["path"],
-        format!("/s/{server}/settings#server-settings-verzeichnis")
+        format!("/s/{server}/settings#server-settings-beitrittsanfragen")
     );
     assert!(!first.to_string().contains("Geheimnis"), "{first}");
     asks_to_join(&mut dora, &server, "").await;

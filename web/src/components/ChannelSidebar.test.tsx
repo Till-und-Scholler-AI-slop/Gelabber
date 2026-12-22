@@ -560,7 +560,7 @@ describe("server menu", () => {
       permissions: ["moderate_members"],
     };
     expect(menu(moderator, client)).toMatch(
-      /hash="server-settings-verzeichnis"[^>]*>.*?Beitrittsanfragen \(2\)/,
+      /hash="server-settings-beitrittsanfragen"[^>]*>.*?Beitrittsanfragen \(2\)/,
     );
     expect(menu({ ...moderator, permissions: [] }, client)).not.toContain(
       "Beitrittsanfragen",

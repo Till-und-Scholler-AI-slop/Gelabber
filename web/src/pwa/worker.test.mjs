@@ -402,11 +402,11 @@ describe("PWA notification taps", () => {
     const w = worker();
     for (const [path, target] of [
       [
-        "/s/srv/settings#server-settings-verzeichnis",
-        "/s/srv/settings#server-settings-verzeichnis",
+        "/s/srv/settings#server-settings-beitrittsanfragen",
+        "/s/srv/settings#server-settings-beitrittsanfragen",
       ],
       ["/s/srv/settings#other", "/s/srv/settings"],
-      ["/settings#server-settings-verzeichnis", "/settings"],
+      ["/settings#server-settings-beitrittsanfragen", "/settings"],
     ]) {
       await w.tap({ path, user: "user-1" });
       expect(w.openWindow, path).toHaveBeenLastCalledWith(target);

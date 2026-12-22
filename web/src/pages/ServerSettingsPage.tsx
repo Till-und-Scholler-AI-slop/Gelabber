@@ -74,6 +74,7 @@ import {
   useDirectoryStatus,
   useOpenJoinRequests,
 } from "../discover/queries.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
 import {
@@ -188,23 +189,34 @@ const SECTION_LABEL = {
 
 const sectionId = (id: SectionId) => `server-settings-${id}`;
 
-/** The section the address names (`#server-settings-…`), if any. */
-function openedSection(sections: readonly SectionId[]): SectionId | null {
-  if (typeof window === "undefined") return null;
-  const hash = window.location.hash.slice(1);
-  return sections.find((id) => sectionId(id) === hash) ?? null;
+/** A heading an address can name, and the section it is in. */
+type Target = { heading: string; section: SectionId };
+
+const sectionTarget = (section: SectionId): Target => ({
+  heading: sectionId(section),
+  section,
+});
+
+/** What `#server-settings-…` names, whether or not the page shows it. */
+function linkedTarget(hash: string): Target | null {
+  if (hash === JOIN_REQUESTS_FRAGMENT)
+    return { heading: hash, section: "verzeichnis" };
+  const section = (Object.keys(SECTION_LABEL) as SectionId[]).find(
+    (id) => sectionId(id) === hash,
+  );
+  return section ? sectionTarget(section) : null;
 }
 
 /**
- * Brings a section's heading up under the anchor row. Only this scroller
+ * Brings a target's heading up under the anchor row. Only this scroller
  * moves: scrollIntoView would also shift the shell around it (it scrolls
  * clipped ancestors too).
  */
 function scrollToSection(
   element: HTMLElement,
-  id: SectionId,
+  target: Target,
 ): HTMLElement | null {
-  const heading = document.getElementById(sectionId(id));
+  const heading = document.getElementById(target.heading);
   if (!heading) return null;
   const margin = parseFloat(getComputedStyle(heading).scrollMarginTop) || 0;
   element.scrollBy({
@@ -230,8 +242,13 @@ function useCurrentSection(
   const jumped = useRef<SectionJump<SectionId> | null>(null);
   // Opened at a section (`#server-settings-gefahrenzone` from Konto
   // löschen): go there and mark it, again while content loading above moves
-  // it, until the reader scrolls or clicks by themselves.
-  const opened = useRef(openedSection(sections));
+  // it, until the reader scrolls or clicks by themselves. The section may
+  // still be missing, as Verzeichnis is until the instance answered.
+  const opened = useRef(
+    typeof window === "undefined"
+      ? null
+      : linkedTarget(window.location.hash.slice(1)),
+  );
   const key = sections.join(" ");
 
   useEffect(() => {
@@ -239,10 +256,11 @@ function useCurrentSection(
     if (!element) return;
     const ids = key.split(" ") as SectionId[];
     const follow = () => {
-      const id = opened.current;
-      if (!id || !ids.includes(id) || !scrollToSection(element, id)) return;
-      jumped.current = { id, scrollTop: element.scrollTop };
-      setCurrent(id);
+      const target = opened.current;
+      if (!target || !ids.includes(target.section)) return;
+      if (!scrollToSection(element, target)) return;
+      jumped.current = { id: target.section, scrollTop: element.scrollTop };
+      setCurrent(target.section);
     };
     const release = () => {
       opened.current = null;
@@ -301,22 +319,25 @@ function useCurrentSection(
       row.scrollBy({ left: box.right - bounds.right + 32 });
   }, [current, nav]);
 
-  const jump = (id: SectionId) => {
+  const jumpTo = (target: Target) => {
     const element = scroller.current;
-    const heading = element && scrollToSection(element, id);
+    const heading = element && scrollToSection(element, target);
     if (!element || !heading) return;
     heading.focus({ preventScroll: true });
-    jumped.current = { id, scrollTop: element.scrollTop };
-    setCurrent(id);
+    jumped.current = { id: target.section, scrollTop: element.scrollTop };
+    setCurrent(target.section);
   };
+  const jump = (id: SectionId) => jumpTo(sectionTarget(id));
 
   // A link to a section while the page is open already, as the server
   // menu's "Beitrittsanfragen" (GEL-146): the page stays, so go there.
   const router = useRouter();
   useEffect(() =>
     router.subscribe("onResolved", ({ toLocation, pathChanged }) => {
-      const id = sections.find((entry) => sectionId(entry) === toLocation.hash);
-      if (id && !pathChanged) jump(id);
+      const target = linkedTarget(toLocation.hash);
+      if (!target || pathChanged) return;
+      opened.current = target;
+      jumpTo(target);
     }),
   );
   return [current, jump] as const;

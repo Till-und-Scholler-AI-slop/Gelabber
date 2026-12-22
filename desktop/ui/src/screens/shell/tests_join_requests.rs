@@ -25,7 +25,7 @@ const NOAH: &str = "00000000-0000-4000-8000-000000000046";
 const DM: &str = "00000000-0000-4000-8000-0000000000d1";
 
 fn settings() -> String {
-    format!("/s/{HOME}/settings#server-settings-verzeichnis")
+    format!("/s/{HOME}/settings#server-settings-beitrittsanfragen")
 }
 
 fn count(n: u32) -> Value {
@@ -176,6 +176,102 @@ fn a_link_to_the_queue_scrolls_there_on_the_open_page() {
         wait_for(&mut h, "the queue", |h| top(h).unwrap() < before - 100.0);
         wait_until_idle(&mut h);
     }
+}
+
+/// Lena's listed server: her settings show the listing form above the
+/// queue. The form's answer waits for `listing`.
+fn owners_api(listing: Arc<Mutex<()>>) -> FakeApi {
+    FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+        ("GET", "/directory") => Some(Reply::json(json!({
+            "enabled": true, "languages": [{"code": "de", "name": "Deutsch", "listings": 1}]
+        }))),
+        ("GET", p) if p == format!("/servers/{HOME}/listing") => {
+            drop(listing.lock());
+            Some(Reply::json(json!({
+                "listed": true, "description": "Wir bauen Modelle.", "language": "de",
+                "join_mode": "request", "delisted": false,
+                "listed_at": "2026-11-11T10:00:00Z", "tag": null, "tag_emoji": null
+            })))
+        }
+        ("GET", p) if p == format!("/servers/{HOME}/join-requests") => {
+            Some(Reply::json(json!([request(KAI, "Kai", "")])))
+        }
+        _ => workspace(method, path),
+    })
+}
+
+/// Whether Kai's request can be answered without scrolling.
+fn answerable(h: &Harness<'_>) -> bool {
+    h.query_by_role_and_label(Role::Button, "Annehmen")
+        .is_some_and(|n| n.rect().top() > 101.0 && n.rect().bottom() < 800.0)
+}
+
+const FORM: &str = "Im Verzeichnis zeigen";
+
+/// The owner of a listed server sees the requests, not the form above them.
+#[test]
+fn a_link_to_the_queue_goes_past_the_owners_form() {
+    let _config = TempConfig::new("join-requests-owner");
+    let api = owners_api(Arc::default());
+    api.gateway.push(count(1));
+    let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+    wait_for(&mut h, "the form", |h| h.query_by_label(FORM).is_some());
+    wait_until_idle(&mut h);
+    for _ in 0..2 {
+        assert!(!answerable(&h));
+        click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
+        click_role(&mut h, Role::Button, "Beitrittsanfragen (1)");
+        wait_for(&mut h, "the queue", answerable);
+        wait_until_idle(&mut h);
+        assert!(answerable(&h));
+        // The reader goes on by themselves.
+        click_role(&mut h, Role::Link, "Allgemein");
+        wait_for(&mut h, "the page's top", |h| !answerable(h));
+        wait_until_idle(&mut h);
+    }
+}
+
+/// A link to the queue keeps the page that is open and what is typed there.
+#[test]
+fn a_link_to_the_queue_keeps_what_is_typed_on_the_page() {
+    let _config = TempConfig::new("join-requests-draft");
+    let api = owners_api(Arc::default());
+    api.gateway.push(count(1));
+    let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+    let name = |h: &Harness<'_>| {
+        h.query_by_role_and_label(Role::TextInput, "Servername")
+            .and_then(|n| n.accesskit_node().value())
+    };
+    click_role(&mut h, Role::TextInput, "Servername");
+    h.event(egui::Event::Text(" am See".into()));
+    wait_for(&mut h, "the text", |h| {
+        name(h).is_some_and(|name| name.contains(" am See"))
+    });
+    let typed = name(&h);
+    click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
+    click_role(&mut h, Role::Button, "Beitrittsanfragen (1)");
+    wait_for(&mut h, "the queue", answerable);
+    assert!(h.query_by_label("Änderungen verwerfen?").is_none());
+    click_role(&mut h, Role::Link, "Allgemein");
+    wait_until_idle(&mut h);
+    assert_eq!(name(&h), typed);
+}
+
+/// Opened from a notification, the page stays with the requests while the
+/// form above them comes in.
+#[test]
+fn the_queue_stays_in_view_while_the_form_loads() {
+    let _config = TempConfig::new("join-requests-late");
+    let listing = Arc::new(Mutex::new(()));
+    let held = listing.lock();
+    let api = owners_api(listing.clone());
+    let mut h = launcher(&api, &settings());
+    wait_for(&mut h, "the queue", answerable);
+    assert!(h.query_by_label(FORM).is_none());
+    drop(held);
+    wait_for(&mut h, "the form", |h| h.query_by_label(FORM).is_some());
+    wait_until_idle(&mut h);
+    assert!(answerable(&h));
 }
 
 /// A request opens the person's profile and the conversation with them.

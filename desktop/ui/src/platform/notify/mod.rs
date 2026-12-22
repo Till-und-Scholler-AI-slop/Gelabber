@@ -1930,7 +1930,9 @@ mod tests {
         let tag = format!("gelabber:{me}:{server}");
         assert_eq!(
             notifier.targets.get(&tag).map(|(_, p)| p.clone()),
-            Some(format!("/s/{server}/settings#server-settings-verzeichnis"))
+            Some(format!(
+                "/s/{server}/settings#server-settings-beitrittsanfragen"
+            ))
         );
         st.notification_privacy = Some(NotificationPrivacy {
             hide_content: true,

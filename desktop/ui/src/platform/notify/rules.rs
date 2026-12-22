@@ -775,7 +775,7 @@ pub fn join_notice_text(notice: &JoinRequestNotice) -> String {
 
 /// `joinRequestsPath`: where the requests to join `server` are answered.
 pub fn join_requests_path(server: Uuid) -> String {
-    format!("/s/{server}/settings#server-settings-verzeichnis")
+    format!("/s/{server}/settings#server-settings-beitrittsanfragen")
 }
 
 /// `liveText`: "Ada ist live in Lounge.".

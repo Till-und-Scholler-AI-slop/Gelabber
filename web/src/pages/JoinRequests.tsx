@@ -2,7 +2,7 @@
 // the owner and `moderate_members` answer, ask back about (GEL-146) or ban
 // (GEL-121), and the history of the last 30 days.
 
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { apiErrorMessage } from "../auth/rules.ts";
@@ -29,6 +29,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatFromNow } from "../i18n/format.ts";
+import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import "./serverDirectory.css";
 
@@ -36,12 +37,14 @@ type View = "open" | "history";
 
 export function JoinRequestQueue({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
-  const headingId = useId();
   const [view, setView] = useState<View>("open");
   return (
     <div className="server-directory-requests">
       <div className="server-directory-requests__head">
-        <h3 id={headingId}>{t("joinRequests.title")}</h3>
+        {/* Links to the requests lead here, past the owner's form. */}
+        <h3 id={JOIN_REQUESTS_FRAGMENT} tabIndex={-1}>
+          {t("joinRequests.title")}
+        </h3>
         <ChipGroup<View>
           label={t("joinRequests.view")}
           options={[
@@ -53,9 +56,9 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
         />
       </div>
       {view === "open" ? (
-        <OpenRequests server={server} headingId={headingId} />
+        <OpenRequests server={server} />
       ) : (
-        <History server={server} headingId={headingId} />
+        <History server={server} />
       )}
     </div>
   );
@@ -71,13 +74,7 @@ function Ago({ at, now }: { at: string; now: number }) {
   );
 }
 
-function OpenRequests({
-  server,
-  headingId,
-}: {
-  server: ServerDetail;
-  headingId: string;
-}) {
+function OpenRequests({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const tc = useT(common);
   const {
@@ -143,9 +140,12 @@ function OpenRequests({
   else
     body = (
       <>
-        <ul className="server-settings-list" aria-labelledby={headingId}>
+        <ul
+          className="server-settings-list"
+          aria-labelledby={JOIN_REQUESTS_FRAGMENT}
+        >
           {requests.map((request) => {
-            const nameId = `${headingId}-${request.user_id}`;
+            const nameId = `${JOIN_REQUESTS_FRAGMENT}-${request.user_id}`;
             return (
               <li key={request.user_id} className="server-settings-row">
                 <button
@@ -259,13 +259,7 @@ function OpenRequests({
 }
 
 /** Who was let in or turned away in the last 30 days, and by whom. */
-function History({
-  server,
-  headingId,
-}: {
-  server: ServerDetail;
-  headingId: string;
-}) {
+function History({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const history = useJoinHistory(server.id);
   const [now] = useState(Date.now);
@@ -285,7 +279,10 @@ function History({
   return (
     <>
       <p className="settings-hint">{t("joinRequests.historyHint")}</p>
-      <ul className="server-settings-list" aria-labelledby={headingId}>
+      <ul
+        className="server-settings-list"
+        aria-labelledby={JOIN_REQUESTS_FRAGMENT}
+      >
         {entries.map((entry) => (
           <li key={entry.id} className="server-settings-row">
             <Avatar
