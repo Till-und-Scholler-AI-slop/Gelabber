@@ -17,6 +17,7 @@ type FieldKey = Extract<
   | "afk.channelLabel"
   | "afk.timeLabel"
   | "welcome.label"
+  | "welcomeText.label"
 >;
 type SentenceKey = Extract<Key, `audit.action.${string}`>;
 
@@ -33,10 +34,11 @@ export const AUDIT_KINDS = [
 
 /** How a field's change reads. `value`: "old → new"; `set`: what was added
  * and removed; `permissions`: the same with the permissions' labels;
- * `order`: the new order. */
+ * `order`: the new order; `changed`: only that it changed, for a field whose
+ * content the log leaves out. */
 type Field = {
   label: FieldKey;
-  show?: "set" | "permissions" | "order";
+  show?: "set" | "permissions" | "order" | "changed";
   /** The words for a string value, such as a colour's name. */
   name?: (value: string) => string;
   /** The words for a number, such as "1 Stunde" for 60 minutes. */
@@ -170,6 +172,7 @@ const FIELDS: Record<string, Field> = {
   afk_channel: { label: "afk.channelLabel" },
   afk_timeout_s: { label: "afk.timeLabel", amount: secondsAsMinutes },
   system_channel: { label: "welcome.label" },
+  welcome_text: { label: "welcomeText.label", show: "changed" },
 };
 
 /** Each action the API writes (`backend/api/src/servers/audit.rs`). */
@@ -295,6 +298,7 @@ function changeLine(
   change: { old: AuditValue; new: AuditValue },
 ): string {
   const label = field ? t(field.label) : name;
+  if (field?.show === "changed") return t("audit.changed", { label });
   const { old: before, new: after } = change;
   if (field?.show === "order" && Array.isArray(after))
     return t("audit.diff", { label, items: after.join(", ") });

@@ -263,6 +263,17 @@ export type ServerDetail = Server & {
   roles: ServerRole[];
   /** By name. */
   emoji: ServerEmoji[];
+  /** The text at the top of the overview (GEL-156); null for none. Absent
+   * from a v0.29 server: none (remove in v0.31). */
+  welcome?: Welcome | null;
+};
+
+/** What someone who may manage the server wrote for its overview. */
+export type Welcome = {
+  /** A message's text, in wire form; it mentions nobody. */
+  text: string;
+  /** When the text last changed. */
+  updated_at: string;
 };
 
 export type Invite = {
@@ -378,6 +389,8 @@ export type UpdateServerInput = {
   afk_timeout_s?: number;
   /** Empty for none. */
   system_channel_id?: string;
+  /** The text of `welcome`; empty for none. */
+  welcome_text?: string;
 };
 
 export type CreateInviteInput = {

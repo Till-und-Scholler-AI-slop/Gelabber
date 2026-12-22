@@ -13,6 +13,7 @@ import type { ServerDetail } from "../servers/types.ts";
 const LABEL = {
   invite: "firstSteps.invite",
   picture: "firstSteps.picture",
+  welcome: "welcomeText.add",
   channel: "firstSteps.channel",
   settings: "firstSteps.settings",
 } as const satisfies Record<FirstStep, string>;
@@ -34,6 +35,7 @@ export function FirstSteps({ server }: { server: ServerDetail }) {
   const start: Record<FirstStep, () => void> = {
     invite: () => setOpen("invite"),
     picture: () => settings("server-settings-allgemein"),
+    welcome: () => settings("server-settings-allgemein"),
     channel: () => setOpen("channel"),
     settings: () => settings(),
   };

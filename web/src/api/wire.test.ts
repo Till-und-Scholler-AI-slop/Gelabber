@@ -114,6 +114,12 @@ describe("what the server hands over", () => {
       emoji: [],
     };
     expect(whole(detail, isServerDetail, "server detail")).toBe(detail);
+    for (const [welcome, ok] of [
+      [null, true],
+      [{ text: "Hallo", updated_at: "2026-12-22T10:00:00Z" }, true],
+      [{ text: "Hallo" }, false],
+    ] as const)
+      expect(isServerDetail({ ...detail, welcome })).toBe(ok);
     expect(() =>
       whole(without(detail, "roles"), isServerDetail, "server detail"),
     ).toThrow(ApiError);

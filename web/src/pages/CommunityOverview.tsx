@@ -117,14 +117,16 @@ import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { useFirstSteps } from "../servers/firstSteps.ts";
 import { FirstSteps } from "./FirstSteps.tsx";
+import { Welcome } from "./Welcome.tsx";
 import "./overview.css";
 import { memberPicture } from "../people/displayName.ts";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
  * the member list who is online, the call bar the call; here are the
- * account's handled reports (GEL-136), who is in which call with the way
- * in, the Lives, what was missed and what was shared.
+ * account's handled reports (GEL-136), the server's welcome text (GEL-156),
+ * who is in which call with the way in, the Lives, what was missed and what
+ * was shared.
  */
 export function CommunityOverview({ server }: { server: ServerDetail }) {
   const t = useT(servers);
@@ -150,6 +152,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               <ReportNotices />
               <JoinRequestsCard server={server} />
               <Greeting server={server} missed={missed} />
+              <Welcome server={server} />
               <FirstSteps server={server} />
               <Calls server={server} />
               <Streams server={server} />

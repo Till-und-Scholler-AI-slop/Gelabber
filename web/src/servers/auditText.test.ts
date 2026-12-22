@@ -38,6 +38,16 @@ describe("an audit entry's text", () => {
     expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
   });
 
+  it("says that the welcome text changed, not to what (GEL-156)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: { welcome_text: { old: null, new: null } },
+    });
+    expect(auditText(changed).changes).toEqual(["Willkommenstext geändert"]);
+    setLocale("en", { persist: false });
+    expect(auditText(changed).changes).toEqual(["Welcome text changed"]);
+  });
+
   it("says a voice channel's user limit and audio quality in words (GEL-158)", () => {
     const changed = entry({
       target: { id: "c1", name: "Sofa" },

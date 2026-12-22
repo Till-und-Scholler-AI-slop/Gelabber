@@ -422,7 +422,7 @@ describe("server settings page", () => {
   it("says what applies at once and what waits for Speichern", () => {
     const html = page(["manage_server"]);
     expect(html).toContain(
-      "Bild und Banner gelten sofort, Namen und Beschreibung übernimmst du mit Speichern.",
+      "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern.",
     );
     expect(html).toContain(
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
