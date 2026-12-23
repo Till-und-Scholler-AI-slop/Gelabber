@@ -33,10 +33,12 @@ import {
   asDms,
   asMessages,
   asServers,
+  mayKeepMessages,
   savedDetail,
   savedDms,
   savedMessages,
   visibleTo,
+  withoutWarning,
 } from "./rows.ts";
 import {
   clearSaved,
@@ -187,10 +189,14 @@ function keepAccount(client: QueryClient, stamp: ScopeStamp): () => void {
     const blocks = confirmed<BlockedUser[]>(keys.blocks);
     // Not known yet what the account may keep: their answers come back here.
     if (!servers || !dms || !readState || !blocks) return;
-    const visible = visibleTo(servers, readState, [
-      ...dms,
-      ...unlistedDms(client, stamp, dms),
-    ]);
+    // The page's, which live changes reach, before the stored one.
+    const detailOf = (id: string) =>
+      client.getQueryData<ServerDetail>(detailKey(id)) ?? details.get(id);
+    const visible = visibleTo(
+      servers,
+      readState.filter((row) => mayKeepMessages(row, servers, detailOf)),
+      [...dms, ...unlistedDms(client, stamp, dms)],
+    );
 
     for (const id of [...messages.keys()])
       if (!visible.channels.has(id)) forget(id);
@@ -209,10 +215,12 @@ function keepAccount(client: QueryClient, stamp: ScopeStamp): () => void {
       opened: new Map<string, number>(),
     };
     for (const id of changed.messages) {
+      // Stays noted: its server's channels may still be on their way.
+      if (!visible.channels.has(id)) continue;
+      changed.messages.delete(id);
       const state = client.getQueryState<Pages>(historyKey(id));
       const at = opened.get(id);
-      if (!visible.channels.has(id) || !state?.data || at === undefined)
-        continue;
+      if (!state?.data || at === undefined) continue;
       const saved = savedMessages(
         state.data.pages,
         !isSavedCopy(state) && !state.isInvalidated,
@@ -254,7 +262,6 @@ function keepAccount(client: QueryClient, stamp: ScopeStamp): () => void {
     changed.servers = false;
     changed.dms = false;
     changed.details.clear();
-    changed.messages.clear();
     // One after the other: a write from before must not bring back what the
     // next deletes.
     writes = writes.then(async () => {
@@ -301,16 +308,18 @@ function keepAccount(client: QueryClient, stamp: ScopeStamp): () => void {
   let unsubscribe = () => {};
   void openAccount(userId).then((account) => {
     if (!account || !alive()) return;
-    for (const [id, value] of account.messages) {
-      const saved = asMessages(value);
-      if (!saved) continue;
-      messages.set(id, saved);
-      opened.set(id, account.opened.get(id) ?? 0);
-      showHistory(id);
-    }
     for (const [id, value] of account.details) {
       const detail = asDetail(value);
       if (detail) details.set(id, detail);
+    }
+    const warned = (id: string) =>
+      [...details.values()].some((row) => withoutWarning(row, id) === false);
+    for (const [id, value] of account.messages) {
+      const saved = asMessages(value);
+      if (!saved || warned(id)) continue;
+      messages.set(id, saved);
+      opened.set(id, account.opened.get(id) ?? 0);
+      showHistory(id);
     }
     showList(keys.servers, asServers(account.servers));
     showList(keys.dms, asDms(account.dms));

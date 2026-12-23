@@ -36,6 +36,37 @@ export function visibleTo(
   };
 }
 
+/**
+ * Whether nothing warns before this channel's content (GEL-738): neither a
+ * warning of its own nor an 18+ server, whether the person confirmed them or
+ * not. `undefined`: the server's channels do not have it.
+ */
+export function withoutWarning(
+  detail: ServerDetail,
+  channelId: string,
+): boolean | undefined {
+  const channel = detail.channels.find(({ id }) => id === channelId);
+  return channel && !detail.adult && !channel.content_warning;
+}
+
+/** Whether the device may keep the messages of a conversation: not behind a
+ * content warning, nor while it is unknown whether one stands before them. A
+ * post has its forum's. */
+export function mayKeepMessages(
+  row: ReadState,
+  servers: readonly Server[],
+  detailOf: (serverId: string) => ServerDetail | undefined,
+): boolean {
+  if (row.server_id === null) return true;
+  const detail = detailOf(row.server_id);
+  return (
+    !row.content_hidden &&
+    !servers.some((server) => server.id === row.server_id && server.adult) &&
+    detail !== undefined &&
+    withoutWarning(detail, row.forum_id ?? row.channel_id) === true
+  );
+}
+
 const isOpen = (dm: Conversation) =>
   dm.kind === "group" || (!dm.request && !dm.blocked);
 

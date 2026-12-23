@@ -15,7 +15,8 @@ import type { Server, ServerDetail } from "../servers/types.ts";
 
 export const SAVED_CONVERSATIONS_MAX = 20;
 export const SAVED_MESSAGES_MAX = 50;
-/** An account not used on this device for this long is deleted from it. */
+/** An account not used on this device for this long is deleted from it, and
+ * so are the messages of a conversation not opened for as long. */
 export const SAVED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 
 const inStore = deviceDatabase("gelabber-saved", 1, {
@@ -46,7 +47,8 @@ export type SavedChange = {
   opened: ReadonlyMap<string, number>;
 };
 
-/** What the account can still see. */
+/** What the account can still see, and of its channels only those whose
+ * messages may be kept. */
 export type Visible = {
   servers: ReadonlySet<string>;
   channels: ReadonlySet<string>;
@@ -69,7 +71,8 @@ export function openedLast(opened: ReadonlyMap<string, number>): Set<string> {
   );
 }
 
-/** Deletes every account but `ids`, and any not used for `SAVED_FOR_MS`. */
+/** Deletes every account but `ids`, and any not used for `SAVED_FOR_MS`; of
+ * the others the messages of conversations not opened for as long. */
 export async function keepAccounts(
   ids: readonly string[],
   now = Date.now(),
@@ -77,11 +80,39 @@ export async function keepAccounts(
   await inStore(async ({ accounts, records }) => {
     const rows = (await answer(accounts.getAll())) as AccountRow[];
     for (const row of rows) {
-      if (ids.includes(row.id) && now - row.usedAt < SAVED_FOR_MS) continue;
+      if (ids.includes(row.id) && now - row.usedAt < SAVED_FOR_MS) {
+        await dropUnopened(row, now, accounts, records);
+        continue;
+      }
       accounts.delete(row.id);
       records.delete(ofAccount(row.id));
     }
   });
+}
+
+async function dropUnopened(
+  row: AccountRow,
+  now: number,
+  accounts: IDBObjectStore,
+  records: IDBObjectStore,
+): Promise<void> {
+  const opened = new Map(
+    [...row.opened].filter(([, at]) => now - at < SAVED_FOR_MS),
+  );
+  if (opened.size === row.opened.size) return;
+  accounts.put({ ...row, opened } satisfies AccountRow);
+  for (const id of row.opened.keys())
+    if (!opened.has(id)) records.delete([row.id, "messages", id]);
+  // The conversation list repeats the newest message.
+  const list = [row.id, "dms", ""];
+  const dms = (await answer(records.get(list))) as Conversation[] | undefined;
+  if (dms)
+    records.put(
+      dms.map(({ last_message, ...dm }) =>
+        last_message && opened.has(dm.id) ? { ...dm, last_message } : dm,
+      ),
+      list,
+    );
 }
 
 /** Deletes everything this device keeps, of every account. */

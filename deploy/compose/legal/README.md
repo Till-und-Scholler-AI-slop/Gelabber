@@ -76,11 +76,17 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   once and stay readable without a connection. With them it keeps the names
   of their servers, channels and direct messages and of the people in those
   messages. It keeps no files or pictures, no message requests and no
-  messages of people they block. The app deletes them when the person signs
-  out, their session or account ends or they lose access to the
-  conversation, and when it next opens after 30 days without use. In a
-  browser tab this is off until the person turns it on; the switch is under
-  Settings › Privacy, and turning it off deletes everything at once. The
+  messages of people they block. It also keeps no messages of a channel
+  marked as Spoiler or 18+, nor of any channel on an 18+ server; when the
+  mark comes later, the app deletes them once the server has told it. The
+  app deletes them when the person signs out, their session or account ends
+  or they lose access to the conversation, and when it next opens after 30
+  days without use. When it opens, it also deletes the messages of every
+  conversation last opened more than 30 days ago. A message that was deleted
+  or edited while the app was closed therefore leaves the device when the
+  person opens the conversation again, or after 30 days. In a browser tab
+  this is off until the person turns it on; the switch is under Settings ›
+  Privacy, and turning it off deletes everything at once. The
   server stores nothing for this, and the data export does not change.
 - **What is shared to the installed web app:** when a person shares a text,
   a link or files from another app to Gelabber, these wait in the browser's
