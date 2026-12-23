@@ -43,7 +43,7 @@ blood/  workspace.blood   package.lock   blood-lint.json   tools/   docs/
   srv/NAME                    one subject on the server
   view  kit                   the vocabulary of screens and the building blocks of the look
   app/NAME                    one subject in the client; app/base is shared
-  sfu  call  dsp  opus        calls
+  sfu  call  dsp  veil  opus  calls
   sim                         server, clients and calls in one test
   host/NAME                   programs: gelabber (server), web, desk. Only here `main` opens anything
   third/NAME                  copies of Blood packages with our patches

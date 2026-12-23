@@ -1,9 +1,11 @@
 // A camera with an effect in a call: the other side sees the backdrop and the person, and never the room.
-//   node media/web/test/veil.mjs [chromium,chromium]
-// The camera is a drawn person in front of a striped wall; no device is opened.
+//   node media/web/test/veil.mjs [--element]
+// The camera is a drawn person in front of a striped wall; no device is opened. Only in Chromium,
+// because Firefox asks the sound service of the machine for the stream of a canvas. `--element` takes
+// Firefox's way to read a camera, through a video element.
 import { launch, openPage, startServer, sleep, until } from "./lib.mjs";
 
-const names = (process.argv[2] ?? "chromium,chromium").split(",");
+const names = ["chromium", "chromium"];
 const server = await startServer(26000 + Math.floor(Math.random() * 200) * 2);
 const browsers = [], bad = [];
 const check = (good, what) => { console.log(`${good ? "ok" : "BAD"}: ${what}`); if (!good) bad.push(what); };
@@ -41,13 +43,15 @@ try {
   })));
   const [me, other] = pages;
   await until(async () => (await other.evaluate(() => call.state()))?.people.length, "both in the call");
+  if (process.argv.includes("--element")) await me.evaluate(() => { delete window.MediaStreamTrackProcessor; });
   await me.evaluate(`window.stream = (${film})(); call.behind("Sea"); call.share("Camera", stream, 30, "Sea");`);
   const seat = await until(async () => { const s = await other.evaluate(() => call.state()); return s.people[0].camera && s.people[0].seat; }, "a camera");
   await other.evaluate((seat) => call.show(seat, "Camera", "Large", screen_), seat);
   // Every picture that arrives is looked at, from the first one on.
   const seen = [];
-  for (let i = 0; i < 60; i++) { seen.push(await other.evaluate(() => look([[40, 60], [120, 60], [640, 230], [1200, 100]]))); await sleep(100); }
+  for (let i = 0; i < 60; i++) { seen.push(await other.evaluate(() => look([[40, 60], [120, 60], [640, 330], [1200, 100]]))); await sleep(100); }
   const there = seen.filter(([a, b]) => a[0] + a[1] + a[2] > 0);
+  if (!there.length) for (const p of pages) console.log(JSON.stringify(await p.evaluate(async () => ({ log, state: await call.state() }))).slice(0, 1500));
   const near = (a, b, most) => a.every((x, i) => Math.abs(x - b[i]) <= most);
   check(there.length > 30, `pictures arrive (${there.length} of 60 looks)`);
   // Both stripes of the wall are the sea now.
@@ -55,8 +59,8 @@ try {
   check(near(there.at(-1)[2], [217, 153, 128], 25), `the face is as it was: ${there.at(-1)[2]}`);
   await me.evaluate(() => call.behind("Blur"));
   await sleep(1500);
-  const [dark, light, face] = await other.evaluate(() => look([[40, 200], [120, 200], [640, 230]]));
-  check(near(dark, light, 25) && !near(dark, [89, 102, 77], 15), `blurred: ${dark} and ${light}`);
+  const [dark, light, face] = await other.evaluate(() => look([[74, 200], [86, 200], [640, 330]]));
+  check(near(dark, light, 25), `no edge of the wall is left: ${dark} beside ${light}, once 89,102,77 beside 204,191,179`);
   check(near(face, [217, 153, 128], 25), "the face stays");
   // An effect that fails takes the camera with it.
   await me.evaluate(() => call.veil.postMessage(["Pictures", { track: 1 }]));

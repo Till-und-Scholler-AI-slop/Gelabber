@@ -138,7 +138,7 @@ priv fn answer(target: str, mut desk: Desk, mut calls: media.edge.Calls, args: A
 priv fn json(text: str) -> (str, Vec<u8>) { ("application/json", std.bytes.of_str(text)) }
 
 priv fn file(dir: str, path: str) -> (str, Vec<u8>) needs { std.sys.Fs } {
-    let kind = if path.ends_with(".html") { "text/html" } else if path.ends_with(".js") { "text/javascript" } else if path.ends_with(".wasm") { "application/wasm" } else { "" }
+    let kind = if path.ends_with(".html") { "text/html" } else if path.ends_with(".js") { "text/javascript" } else if path.ends_with(".wasm") { "application/wasm" } else if path.ends_with(".weights") { "application/octet-stream" } else { "" }
     if kind.is_empty() || path.contains("..") { return ("", []) }
     match move (try std.sys.Fs.read("$dir$path")) {
         .Ok(bytes) => (kind, move bytes)

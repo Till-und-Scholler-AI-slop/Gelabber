@@ -34,7 +34,7 @@ pub fn Watch.open(now_us: i64) -> Watch { Watch { opened: now_us } }
 /// Whether the picture that is here now should be worked on. `done` or `fails` has to follow.
 pub fn Watch.takes(mut w: Watch, now_us: i64) -> bool {
     if w.over.is_some() || w.began.is_some() { return false }
-    if w.last is .Some(at) && now_us < at + APART { return false }
+    if now_us < (w.last ?? w.opened - APART) + APART { return false }
     w.began = .Some(now_us)
     w.last = .Some(now_us)
     true
