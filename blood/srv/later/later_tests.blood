@@ -143,7 +143,7 @@ test "what cannot go out stays with its reason, a full minute is tried again, an
         let _ = ask(mut s, rafi, .Schedule { key: "a", room, text: "a", at_ms: now + 60_000 })?
         let _ = ask(mut s, till, .Schedule { key: "b", room, text: "b", at_ms: now + 60_000 })?
         s.world.set(.MessagesPerMinute, "1")?
-        for who in [rafi, till] { srv.post.count(mut s.world, who.user)? }
+        for id in [rafi.user, till.user] { srv.post.count(mut s.world, id)? }
         srv.later.send_out(mut s.world, now + 60_000)?
         assert start(rafi)?.scheduled[0].failed is .None && texts(s)?.is_empty()
         s.world.set(.MessagesPerMinute, "60")?
