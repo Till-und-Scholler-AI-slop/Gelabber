@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useUserId } from "../auth/scope.ts";
 import { LargeAttachment } from "../components/Attachments.tsx";
 import { useCovers } from "../components/fileFace.ts";
-import { ArrowRightIcon, BackIcon } from "../components/Icons.tsx";
+import { ArrowRightIcon } from "../components/Icons.tsx";
 import { OpenViewer, type Viewed } from "../components/openViewer.ts";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Viewer } from "../components/Viewer.tsx";
@@ -48,7 +48,7 @@ export function PostMedia({ post }: { post: PostCard }) {
           <IconButton
             size="sm"
             label={t("post.previousFile")}
-            icon={<BackIcon size={18} />}
+            icon={<ArrowRightIcon size={18} className="rotate-180" />}
             onClick={() => go(-1)}
           />
           <span role="status">

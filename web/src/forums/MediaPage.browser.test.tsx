@@ -189,6 +189,35 @@ it("opens a post with its files above the replies", async () => {
     .toBeVisible();
 });
 
+it("keeps a blocked person's files out of the grid and the post", async () => {
+  world.instead = ({ path }) =>
+    path.startsWith("/api/users/me/blocks")
+      ? {
+          status: 200,
+          body: [{ id: "tom", name: "Tom", avatar_url: null, created_at: "" }],
+        }
+      : undefined;
+  world.posts = [
+    shot("Ausflug", 1, [picture("a")], {
+      author: { id: "tom", name: "Tom", avatar_url: null },
+    }),
+  ];
+  await world.open("galerie");
+  await expect
+    .element(
+      tile("Ausflug").getByText("Beitrag einer blockierten Person").last(),
+    )
+    .toBeVisible();
+  expect(blurred("Ausflug")).toBeUndefined();
+  await tile("Ausflug").click();
+  await expect
+    .element(page.getByRole("heading", { level: 1, name: "Ausflug" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Dateien des Beitrags" }))
+    .not.toBeInTheDocument();
+});
+
 it("publishes a file without title and text, and nothing without a file", async () => {
   const { at } = await world.open("galerie");
   await page.getByRole("button", { name: "Neuer Beitrag" }).click();

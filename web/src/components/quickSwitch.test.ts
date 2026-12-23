@@ -134,13 +134,19 @@ describe("quick switcher entries", () => {
       current: "offen",
       unread: false,
       viewer: "me",
-      reads: [row("alt", 1), row("neu", 9), row("offen", 5)],
+      reads: [
+        { ...row("ohne", 0), title: "" },
+        row("alt", 1),
+        row("neu", 9),
+        row("offen", 5),
+      ],
     });
     expect(
       entries.map(({ kind, label, detail }) => [kind, label, detail]),
     ).toEqual([
       ["post", "Frage neu", "hilfe"],
       ["post", "Frage alt", "hilfe"],
+      ["post", "hilfe", "hilfe"],
       ["forum", "hilfe", "Spieleabend"],
       ["server", "Spieleabend", "Server"],
     ]);

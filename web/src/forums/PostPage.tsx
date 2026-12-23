@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef } from "react";
 
+import { useBlockedIds } from "../blocks/queries.ts";
 import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { BackIcon, LockIcon } from "../components/Icons.tsx";
 import { MemberPanelToggle } from "../components/MemberPanel.tsx";
@@ -78,6 +79,9 @@ export function PostPage({
   const preview = usePreview(server.id) !== null;
   const tags = forum.tags ?? NO_TAGS;
   const name = usePostTitle()(post);
+  // A blocked person's files stay folded with their message.
+  const blocked = useBlockedIds().has(post.author.id);
+  const staged = !blocked && Boolean(post.media?.length);
   const title = (
     <>
       <div className="lr-channel-title post-title">
@@ -114,7 +118,7 @@ export function PostPage({
       notice={
         <>
           <LiveHint server={server} />
-          <PostMedia post={post} />
+          {staged ? <PostMedia post={post} /> : null}
         </>
       }
       actions={
@@ -144,7 +148,7 @@ export function PostPage({
       post={{
         id: post.id,
         title: name,
-        filesAbove: post.media?.length ? post.first_message_id : null,
+        filesAbove: staged ? post.first_message_id : null,
         following: post.following,
         searchLabel: t("post.here"),
         begin: (

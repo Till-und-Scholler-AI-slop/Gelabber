@@ -162,7 +162,8 @@ export function switchEntries({
     entries.push({
       id: `channel:${row.channel_id}`,
       kind: "post",
-      label: row.title,
+      // A media channel's post may have no title (GEL-276).
+      label: row.title || forum.name,
       detail: forum.name,
       target: {
         kind: "channel",
