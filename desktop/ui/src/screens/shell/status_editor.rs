@@ -287,8 +287,8 @@ impl<'a> StatusEditor<'a> {
         let mut changed = field.response.changed();
         let row = Rect::from_min_size(row_top, vec2(width, 37.0));
         let button = Rect::from_min_size(row_top, vec2(37.0, 37.0));
-        let title = shell::status_emoji_pick();
-        changed |= emoji_field(ui, self.field, title, button, me, images, &mut draft.emoji);
+        let looks = EmojiButton::status(self.field, shell::status_emoji_pick());
+        changed |= emoji_field(ui, &looks, button, me, images, &mut draft.emoji);
         let field_h = field_ui.min_rect().height().max(37.0);
         ui.advance_cursor_after_rect(Rect::from_min_size(row_top, vec2(width, field_h)));
 
@@ -318,34 +318,56 @@ impl<'a> StatusEditor<'a> {
     }
 }
 
+/// The emoji button of `field`: the picker's title, and the button's name
+/// without an emoji and with one.
+pub(crate) struct EmojiButton<'a> {
+    pub field: &'a str,
+    pub title: &'a str,
+    pub choose: &'a str,
+    pub change: &'a str,
+}
+
+impl<'a> EmojiButton<'a> {
+    pub(crate) fn status(field: &'a str, title: &'a str) -> Self {
+        Self {
+            field,
+            title,
+            choose: shell::status_emoji_choose(),
+            change: shell::status_emoji_change(),
+        }
+    }
+}
+
 /// The button in `rect` before a text field that picks one emoji of the
-/// standard set, or none (""), and its picker, titled `title`: for a
-/// status and a server tag (GEL-98), which are both seen outside any
-/// server. True when the emoji changed.
+/// standard set, or none (""), and its picker: for a status, a server tag
+/// (GEL-98) and a tag of a forum. True when the emoji changed.
 pub(crate) fn emoji_field(
     ui: &mut Ui,
-    field: &str,
-    title: &str,
+    button: &EmojiButton,
     rect: Rect,
     me: Uuid,
     images: &Images,
     emoji: &mut String,
 ) -> bool {
-    if emoji_button(ui, field, rect, emoji) {
-        picking(ui.ctx(), field, true);
+    if emoji_button(ui, button, rect, emoji) {
+        picking(ui.ctx(), button.field, true);
     }
-    pick(ui.ctx(), field, title, me, images, emoji)
+    pick(ui.ctx(), button.field, button.title, me, images, emoji)
 }
 
 /// The button with the chosen emoji, or a smiley without one; true when
 /// pressed.
-fn emoji_button(ui: &mut Ui, field: &str, rect: Rect, emoji: &str) -> bool {
+fn emoji_button(ui: &mut Ui, button: &EmojiButton, rect: Rect, emoji: &str) -> bool {
     let theme = Theme::of(ui.ctx());
-    let response = ui.interact(rect, Id::unique(("status-emoji", field)), Sense::click());
+    let response = ui.interact(
+        rect,
+        Id::unique(("status-emoji", button.field)),
+        Sense::click(),
+    );
     let name = if emoji.is_empty() {
-        shell::status_emoji_choose()
+        button.choose
     } else {
-        shell::status_emoji_change()
+        button.change
     };
     response.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, name);

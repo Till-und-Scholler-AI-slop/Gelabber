@@ -31,10 +31,12 @@ const isPerson = (value: unknown): value is LinePerson =>
   text(value.name);
 
 /** A line of the server in the reader's language. A kind this client does
- *  not know, or cannot read, shows `content`. */
+ *  not know, or cannot read, shows `content`. `viewer`: the reader, whom a
+ *  line may call "Du". */
 export function systemText(
   { system, content, author }: SystemLineMessage,
   nameOf: LineNames = storedName,
+  viewer?: string,
 ): string {
   switch (system.kind) {
     case "member_joined":
@@ -47,6 +49,8 @@ export function systemText(
     case "group_added":
     case "group_left":
       return groupLine(system, nameOf) ?? content;
+    case "call":
+      return callLine(system.params, nameOf, viewer) ?? content;
     default:
       return content;
   }
@@ -94,6 +98,43 @@ function groupLine(system: SystemMessage, nameOf: LineNames): string | null {
     default:
       return null;
   }
+}
+
+/** A call that ended (GEL-322): who called and how long it lasted, or that
+ * nobody took it. */
+function callLine(
+  { by, seconds }: SystemMessage["params"],
+  nameOf: LineNames,
+  viewer: string | undefined,
+): string | null {
+  if (!isPerson(by)) return null;
+  const own = by.id === viewer;
+  if (seconds === null)
+    return own
+      ? translate(chat, "system.callOwnMissed")
+      : translate(chat, "system.callMissed", { name: nameOf(by) });
+  if (typeof seconds !== "number") return null;
+  const length = callLength(seconds);
+  return own
+    ? translate(chat, "system.callOwn", { length })
+    : translate(chat, "system.call", { name: nameOf(by), length });
+}
+
+/** Hours and minutes; seconds only for a call shorter than a minute, as
+ * the server says it (`length` in backend/api/src/i18n/calls.rs). */
+function callLength(seconds: number): string {
+  if (seconds < 60)
+    return translate(chat, "system.callSeconds", { count: seconds });
+  const minutes = Math.floor(seconds / 60) % 60;
+  const hours = Math.floor(seconds / 3600);
+  return [
+    ...(hours > 0
+      ? [translate(chat, "system.callHours", { count: hours })]
+      : []),
+    ...(minutes > 0
+      ? [translate(chat, "system.callMinutes", { count: minutes })]
+      : []),
+  ].join(" ");
 }
 
 /** "Umfrage: {question}", where a poll stands on one line. */

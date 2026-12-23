@@ -18,10 +18,8 @@ import { Field } from "../components/Field.tsx";
 import {
   ChevronIcon,
   CloseIcon,
-  HashIcon,
   LockIcon,
   PlusIcon,
-  SpeakerIcon,
 } from "../components/Icons.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { PaletteSwatches } from "../components/PaletteSwatches.tsx";
@@ -116,6 +114,7 @@ import type {
 import { useVoiceRoster } from "../voice/roster.ts";
 import "./serverRoles.css";
 import { memberPicture } from "../people/displayName.ts";
+import { ChannelIcon } from "../components/ChannelIcon.tsx";
 
 type Status = ReturnType<typeof useInlineStatus>;
 
@@ -1188,11 +1187,7 @@ function RoleReachLists({
             <ul aria-label={t(`roles.${key}`)}>
               {channels.map((channel) => (
                 <li key={channel.id}>
-                  {channel.kind === "voice" ? (
-                    <SpeakerIcon size={14} />
-                  ) : (
-                    <HashIcon size={14} />
-                  )}
+                  <ChannelIcon kind={channel.kind} size={14} />
                   {channel.name}
                 </li>
               ))}

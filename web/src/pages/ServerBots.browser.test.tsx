@@ -1,0 +1,214 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+const sent = vi.hoisted(() => ({ api: vi.fn(), copy: vi.fn() }));
+vi.mock("../api/client.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client.ts")>()),
+  api: sent.api,
+}));
+vi.mock("../servers/clipboard.ts", () => ({ copyText: sent.copy }));
+
+import { ApiError } from "../api/client.ts";
+import { useSession } from "../auth/store.ts";
+import { ConfirmHost } from "../components/ConfirmHost.tsx";
+import { Toasts } from "../components/Toasts.tsx";
+import type { Bot, Member, ServerDetail } from "../servers/types.ts";
+import { BotList } from "./ServerBots.tsx";
+
+const TOKEN = "gB7kq0Yp3vR9sT1uW5xZ2aC4dE6fG8hJ0kL2mN4pQ6r";
+
+const bot = (user_id: string, name: string): Bot => ({
+  user_id,
+  name,
+  avatar_url: null,
+  created_by: { id: "u1", name: "Ada" },
+  created_at: "2026-12-19T10:00:00Z",
+  last_used_at: null,
+});
+
+const member = (user_id: string, name: string, extra: Partial<Member> = {}) =>
+  ({
+    user_id,
+    name,
+    username: user_id,
+    avatar_url: null,
+    role: "member",
+    role_ids: [],
+    joined_at: "2026-01-01T00:00:00Z",
+    deactivated: false,
+    bot: false,
+    ...extra,
+  }) as Member;
+
+const role = (id: string, position: number) =>
+  ({
+    id,
+    name: id,
+    color: "blue",
+    permissions: [],
+    position,
+  }) as unknown as ServerDetail["roles"][number];
+
+const server = (members: Member[]) =>
+  ({
+    id: "s1",
+    name: "Filmclub",
+    owner_id: "lena",
+    role: "member",
+    permissions: ["manage_server"],
+    member_permissions: [],
+    members,
+    roles: [role("Leitung", 0), role("Team", 1)],
+  }) as unknown as ServerDetail;
+
+/** The server's answers, over the bots it holds. */
+let bots: Bot[];
+beforeEach(() => {
+  bots = [];
+  sent.copy.mockReset().mockResolvedValue(true);
+  sent.api.mockReset().mockImplementation(async (path, options = {}) => {
+    const { method = "GET", body } = options;
+    if (path === "/servers/s1/bots" && method === "GET") return [...bots];
+    if (path === "/servers/s1/bots" && method === "POST") {
+      const made = bot("b1", body.name);
+      bots = [...bots, made];
+      return { ...made, token: TOKEN };
+    }
+    if (method === "PATCH") {
+      bots = bots.map((one) => ({ ...one, name: body.name }));
+      return bots[0];
+    }
+    if (path.endsWith("/token")) return { token: TOKEN };
+    if (method === "DELETE") bots = [];
+    return null;
+  });
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "u1",
+      email: "ada@example.com",
+      name: "Ada",
+      username: "ada",
+      username_chosen: true,
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    },
+  });
+});
+
+const ada = member("u1", "Ada", { role_ids: ["Team"] });
+
+const show = (members: Member[] = [ada]) =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BotList server={server(members)} onManageRoles={() => {}} />
+      <ConfirmHost />
+      <Toasts />
+    </QueryClientProvider>,
+  );
+
+const button = (name: string) =>
+  page.getByRole("button", { name, exact: true });
+
+describe("the bots of a server (GEL-292)", () => {
+  it("creates a bot and shows its token this once", async () => {
+    await show();
+    await expect
+      .element(page.getByText("Dieser Server hat noch keine Bots."))
+      .toBeVisible();
+    await button("Bot erstellen").click();
+    const dialog = page.getByRole("dialog", { name: "Bot erstellen" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill(" Wetter ");
+    await dialog.getByRole("button", { name: "Bot erstellen" }).click();
+
+    const token = page.getByRole("dialog", { name: "Token von Wetter" });
+    await expect
+      .element(token.getByRole("textbox", { name: "Token" }))
+      .toHaveValue(TOKEN);
+    await token.getByRole("button", { name: "Token kopieren" }).click();
+    expect(sent.copy).toHaveBeenCalledWith(TOKEN);
+    await token.getByRole("button", { name: "Fertig" }).click();
+    await expect.element(token).not.toBeInTheDocument();
+
+    await expect
+      .element(page.getByText(/Erstellt von Ada .*Token noch nicht benutzt/))
+      .toBeVisible();
+    expect(document.body.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("shows the token also when the dialog is closed before the answer", async () => {
+    const answer = sent.api.getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    sent.api.mockImplementation(async (path, options) => {
+      if (options?.method === "POST") await held;
+      return answer(path, options);
+    });
+    await show();
+    await button("Bot erstellen").click();
+    const dialog = page.getByRole("dialog", { name: "Bot erstellen" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Wetter");
+    await dialog.getByRole("button", { name: "Bot erstellen" }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    release();
+    await expect
+      .element(page.getByRole("textbox", { name: "Token" }))
+      .toHaveValue(TOKEN);
+  });
+
+  it("renames a bot, gives it a new token and deletes it", async () => {
+    bots = [bot("b1", "Wetter")];
+    await show([ada, member("b1", "Wetter", { bot: true })]);
+    await button("Wetter bearbeiten").click();
+    await page.getByRole("textbox", { name: "Name" }).fill("Frosch");
+    await button("Speichern").click();
+    await expect.element(button("Frosch bearbeiten")).toBeVisible();
+
+    await button("Neues Token für Frosch").click();
+    await button("Neues Token").click();
+    const token = page.getByRole("dialog", { name: "Token von Frosch" });
+    await token.getByRole("button", { name: "Token kopieren" }).click();
+    await token.getByRole("button", { name: "Fertig" }).click();
+
+    await button("Frosch löschen").click();
+    await button("Löschen").click();
+    await expect
+      .element(page.getByText("Dieser Server hat noch keine Bots."))
+      .toBeVisible();
+  });
+
+  it("offers no changes to a bot ranked above the reader, and no eleventh", async () => {
+    bots = Array.from({ length: 10 }, (_, n) => bot(`b${n}`, `Bot ${n}`));
+    await show([
+      ada,
+      ...bots.map(({ user_id, name }, n) =>
+        member(user_id, name, {
+          bot: true,
+          role_ids: n === 0 ? ["Leitung"] : [],
+        }),
+      ),
+    ]);
+    await expect.element(button("Bot 1 löschen")).toBeVisible();
+    await expect.element(button("Bot 0 löschen")).not.toBeInTheDocument();
+    await expect.element(button("Bot erstellen")).toBeDisabled();
+    await expect
+      .element(page.getByText(/Dieser Server hat schon 10 Bots/))
+      .toBeVisible();
+  });
+
+  it("says why a token is refused", async () => {
+    bots = [bot("b1", "Wetter")];
+    await show([ada, member("b1", "Wetter", { bot: true })]);
+    await expect.element(button("Neues Token für Wetter")).toBeVisible();
+    sent.api.mockRejectedValue(new ApiError("permission_not_held", 403, ""));
+    await button("Neues Token für Wetter").click();
+    await button("Neues Token").click();
+    await expect
+      .element(page.getByText(/Dieser Bot darf mehr als du/))
+      .toBeVisible();
+  });
+});

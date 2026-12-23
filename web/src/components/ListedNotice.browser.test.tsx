@@ -33,6 +33,7 @@ const SERVER: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "jonas",
@@ -60,6 +61,7 @@ const NOTHING_MISSED = {
   messages: new Map(),
   shownMessages: new Set<string>(),
   loaded: true,
+  forums: false,
 };
 
 beforeEach(() => {

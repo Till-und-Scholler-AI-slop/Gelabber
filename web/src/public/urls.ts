@@ -33,6 +33,17 @@ export function legalUrl(locale: Locale, page: LegalPageId): string {
   return `/${locale}/${legalSlug(locale, page)}`;
 }
 
+const ACCESSIBILITY_SLUGS: Record<Locale, string> = {
+  de: "barrierefreiheit",
+  en: "accessibility",
+};
+
+/** The page on keyboard use and accessibility (GEL-255), which every
+ * instance publishes. */
+export function accessibilityUrl(locale: Locale): string {
+  return `/${locale}/${ACCESSIBILITY_SLUGS[locale]}`;
+}
+
 /** The public feedback form (#542) and the four pages the API's answer
  * leads to. */
 export type FeedbackState = "form" | "sent" | "thanks" | "expired" | "error";

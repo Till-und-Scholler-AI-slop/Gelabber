@@ -16,7 +16,7 @@ import { account } from "../i18n/catalogs/account.ts";
 import {
   formatDate,
   formatRelative,
-  formatTime,
+  formatOClock,
   formatWholeBytes,
 } from "../i18n/format.ts";
 import { formatSize } from "../messages/rules.ts";
@@ -164,7 +164,7 @@ export function exportRow(status: ExportStatus, now: number): ExportRowState {
         return { hint: ready, ask: "new", download: true };
       const wait = translate(account, "export.hint.next", {
         date: formatDate(next),
-        time: formatTime(next),
+        time: formatOClock(next),
       });
       return { hint: `${ready} ${wait}`, ask: null, download: true };
     }

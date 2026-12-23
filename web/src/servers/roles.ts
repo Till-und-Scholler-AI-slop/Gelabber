@@ -672,6 +672,23 @@ export function mayModerate(
   );
 }
 
+/** How many people the server has: its members without its bots. */
+export const peopleCount = (server: Pick<ServerDetail, "members">) =>
+  server.members.filter((member) => !member.bot).length;
+
+/** Whether the actor may change a bot (GEL-292): one without roles, or one
+ * they outrank. The section is there for `manage_server` alone. */
+export function mayChangeBot(
+  server: RankServer & Pick<ServerDetail, "members" | "role">,
+  userId: string,
+  bot: Person,
+): boolean {
+  return (
+    bot.role_ids.length === 0 ||
+    outranksMember(actorIn(server, userId), bot, server)
+  );
+}
+
 /** Members one bulk ban, removal or role change takes at most (GEL-121). */
 export const SELECTION_MAX = 50;
 
@@ -679,7 +696,7 @@ export const SELECTION_MAX = 50;
  * Whom the members list lets the actor select (GEL-121): with a bulk action
  * to offer (`moderate_members` or `manage_server`), the members ranked
  * below them, the rule a kick, a ban and a role change all follow. Never
- * themselves or the owner.
+ * themselves, the owner or a bot (GEL-292), which nobody kicks or bans.
  */
 export function maySelect(
   server: Pick<
@@ -687,9 +704,10 @@ export function maySelect(
     "role" | "permissions" | "owner_id" | "members" | "roles"
   >,
   userId: string,
-  member: Person,
+  member: Person & Pick<Member, "bot">,
 ): boolean {
   return (
+    !member.bot &&
     (can(server, "moderate_members") || can(server, "manage_server")) &&
     outranksMember(actorIn(server, userId), member, server)
   );

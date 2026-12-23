@@ -19,6 +19,7 @@ const server = (id: string, name: string, members: Member[]): ServerDetail => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id,
   name,
   owner_id: "me",
@@ -63,6 +64,16 @@ describe("new message candidates", () => {
       "Spieleabend",
       "Kochclub",
     ]);
+  });
+
+  it("leaves out a bot, which takes no direct message (GEL-292)", () => {
+    const bot = { ...member("u-bot", "Wetterfee"), bot: true };
+    const people = dmCandidates(
+      [server("s1", "Spieleabend", [bot, member("u-mia", "Mia")])],
+      [],
+      "me",
+    );
+    expect(people.map((person) => person.name)).toEqual(["Mia"]);
   });
 
   it("puts people already written to first, with their conversation", () => {

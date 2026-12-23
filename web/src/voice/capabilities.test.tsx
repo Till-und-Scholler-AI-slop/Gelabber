@@ -18,6 +18,10 @@ vi.mock("./session.ts", () => ({
   joinVoice: vi.fn(),
   dismissLostCall: vi.fn(),
 }));
+vi.mock("../dms/queries.ts", () => ({
+  useDms: () => ({ data: [] }),
+  useDm: () => ({ data: undefined }),
+}));
 vi.mock("../servers/queries.ts", () => ({
   useServer: () => ({ data: { permissions: ["go_live"] } }),
   useRawServer: () => ({ data: { permissions: ["go_live"], members: [] } }),
@@ -144,7 +148,7 @@ describe("capabilities", () => {
 });
 
 describe("capture controls", () => {
-  it("phone browser: no Live control at all", async () => {
+  it("no display capture and no phone: no Live control at all", async () => {
     await cases.phoneBrowser();
     const html = controls();
     expect(control(html, "Kamera")).toContain('aria-pressed="false"');

@@ -40,7 +40,7 @@ const PRE_STYLE: TextStyle = TextStyle::new(12.5, 400.0, 18.0 / 12.5);
 /// The card's text: padding 10 12.
 const PAD: Vec2 = vec2(12.0, 10.0);
 /// A row of words under it and the gap between two.
-const WORDS_H: f32 = 18.0;
+pub(super) const WORDS_H: f32 = 18.0;
 const WORDS_GAP: f32 = 14.0;
 
 /// Whether `att` gets a card, not the plain row of a file.
@@ -147,7 +147,12 @@ fn line_height(ui: &Ui) -> f32 {
     (PRE_STYLE.line_px() * ppp).round() / ppp
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// How high a card is while its file loads.
+pub(super) fn loading_height(ui: &Ui) -> f32 {
+    FILE_H + 1.0 + 2.0 * PAD.y + LINES as f32 * line_height(ui) + WORDS_H + 8.0
+}
+
+#[derive(Clone, Copy)]
 enum Act {
     Expand(bool),
     Open,
@@ -155,11 +160,11 @@ enum Act {
 }
 
 /// A word under the lines, from the first one's top left corner on.
-struct Word {
-    at: Vec2,
-    block: Block,
+pub(super) struct Word<A> {
+    pub(super) at: Vec2,
+    pub(super) block: Block,
     /// `None` for "12 weitere Zeilen".
-    act: Option<Act>,
+    pub(super) act: Option<A>,
 }
 
 enum Body {
@@ -169,7 +174,7 @@ enum Body {
     Lines {
         lines: Option<Block>,
         size: Vec2,
-        words: Vec<Word>,
+        words: Vec<Word<Act>>,
     },
 }
 
@@ -356,7 +361,6 @@ impl TextCard {
         offset.min(max)
     }
 
-    /// A word that can be pressed.
     fn control(
         &self,
         ui: &Ui,
@@ -365,45 +369,61 @@ impl TextCard {
         act: Act,
         id: egui::Id,
     ) -> Option<MediaAction> {
-        let rect = Rect::from_min_size(at, block.size());
-        // One control, whichever of its two names it has.
-        let key = match act {
-            Act::Expand(_) => "expand",
-            Act::Open => "open",
-            Act::Download => "download",
-        };
-        let response = ui.interact(rect, id.with(key), Sense::click());
-        let label = block.galley.text();
-        response.widget_info(|| match act {
-            Act::Download => egui::WidgetInfo::labeled(egui::Role::Link, true, label),
-            _ => egui::WidgetInfo::labeled(
-                egui::Role::Button,
-                true,
-                format!("{label}: {}", self.att.filename),
-            ),
-        });
-        block.paint(ui.painter(), rect.min);
-        if response.has_focus() && keyboard_focus(ui.ctx()) {
-            focus_ring(ui.painter(), rect, 2.0, &Theme::of(ui.ctx()));
-        }
-        let resting = act == Act::Download && download_started(ui.ctx(), self.att.id);
-        if response.hovered() && !resting {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if !response.clicked() {
-            return None;
-        }
+        let said = format!("{}: {}", block.galley.text(), self.att.filename);
         match act {
-            Act::Expand(on) => Some(MediaAction::ExpandText(self.att.id, on)),
-            Act::Open => Some(MediaAction::OpenText(Box::new(self.att.clone()))),
-            Act::Download => {
-                start_download(ui.ctx(), self.att.id).then(|| MediaAction::download(&self.att))
-            }
+            // One control, whichever of its two names it has.
+            Act::Expand(on) => word_button(ui, at, block, id.with("expand"), &said)
+                .then_some(MediaAction::ExpandText(self.att.id, on)),
+            Act::Open => word_button(ui, at, block, id.with("open"), &said)
+                .then(|| MediaAction::OpenText(Box::new(self.att.clone()))),
+            Act::Download => download_button(ui, at, block, id.with("download"), &self.att),
         }
     }
 }
 
-fn download_word(ui: &Ui, id: Uuid) -> &'static str {
+/// A word under a card that can be pressed, told as `said`; true on a click.
+pub(super) fn word_button(ui: &Ui, at: Pos2, block: &Block, id: egui::Id, said: &str) -> bool {
+    let response = pressable(ui, at, block, id, egui::Role::Button, said);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+/// The word that downloads `att`.
+pub(super) fn download_button(
+    ui: &Ui,
+    at: Pos2,
+    block: &Block,
+    id: egui::Id,
+    att: &Attachment,
+) -> Option<MediaAction> {
+    let response = pressable(ui, at, block, id, egui::Role::Link, block.galley.text());
+    if response.hovered() && !download_started(ui.ctx(), att.id) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    (response.clicked() && start_download(ui.ctx(), att.id)).then(|| MediaAction::download(att))
+}
+
+fn pressable(
+    ui: &Ui,
+    at: Pos2,
+    block: &Block,
+    id: egui::Id,
+    role: egui::Role,
+    said: &str,
+) -> egui::Response {
+    let rect = Rect::from_min_size(at, block.size());
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(role, true, said));
+    block.paint(ui.painter(), rect.min);
+    if response.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring(ui.painter(), rect, 2.0, &Theme::of(ui.ctx()));
+    }
+    response
+}
+
+pub(super) fn download_word(ui: &Ui, id: Uuid) -> &'static str {
     if download_started(ui.ctx(), id) {
         texts::attachment_download_started()
     } else {
@@ -413,7 +433,11 @@ fn download_word(ui: &Ui, id: Uuid) -> &'static str {
 
 /// Places `labels` on as many rows as `width` needs, what is no control at
 /// the right end, and tells how high that is.
-fn words(ui: &Ui, labels: Vec<(String, Option<Act>)>, width: f32) -> (Vec<Word>, f32) {
+pub(super) fn words<A>(
+    ui: &Ui,
+    labels: Vec<(String, Option<A>)>,
+    width: f32,
+) -> (Vec<Word<A>>, f32) {
     let muted = Theme::of(ui.ctx()).c.muted;
     let mut at = Vec2::ZERO;
     let mut words = Vec::new();

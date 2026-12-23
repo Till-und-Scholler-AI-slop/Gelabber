@@ -49,6 +49,7 @@ const server: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -73,6 +74,7 @@ const server: ServerDetail = {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
     },
   ],
   members: NAMES.map(
@@ -157,7 +159,7 @@ beforeEach(() => {
   useSpeakingStore.setState({ call: null, users: {} });
   useInterfacePreferences
     .getState()
-    .patch({ participantNames: false, reducedMotion: false });
+    .patch({ participantNames: false, motion: "system" });
 });
 
 describe("a person's camera in the channel list", () => {
@@ -238,7 +240,7 @@ describe("a busy voice channel in the channel list", () => {
         .element()
         .getAnimations({ subtree: true }).length;
     await expect.poll(moving).toBeGreaterThan(0);
-    useInterfacePreferences.getState().patch({ reducedMotion: true });
+    useInterfacePreferences.getState().patch({ motion: "reduce" });
     await expect.poll(moving).toBe(0);
   });
 

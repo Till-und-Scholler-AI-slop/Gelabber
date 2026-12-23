@@ -40,6 +40,8 @@ beforeEach(() => {
       onErr: () => () => {},
       onReady: () => () => {},
       onAccount: () => () => {},
+      silent: () => false,
+      reconnect: () => {},
     },
     getDisplayMedia: async () => {
       const stream = canvasStream();

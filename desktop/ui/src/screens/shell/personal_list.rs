@@ -167,6 +167,8 @@ fn hidden(ctx: &Context, app: &AppCtx, detail: &ServerDetail) -> Vec<Uuid> {
         Route::Channel(_, channel) => Some(*channel),
         _ => None,
     };
+    // An open post is its forum's.
+    let open = open.map(|channel| app.client.with_state(|s| s.listed_channel(channel)));
     let own_voice = session::own_seat(app, server).map(|(channel, _, _)| channel);
     let call = app.call.state();
     let (hidden, ends) = app.client.with_state(|s| {

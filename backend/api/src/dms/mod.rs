@@ -36,7 +36,8 @@
 //! the `dm` frame, which makes them read the list again.
 //!
 //! The protocol `s` field for a DM is the channel id itself, so subscribe
-//! / typing / events stay on the existing frames.
+//! / typing / events stay on the existing frames, and so do voice signals
+//! for a call there ([`calls`], GEL-322).
 
 use std::collections::HashMap;
 
@@ -63,6 +64,7 @@ use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::state::AppState;
 
+pub mod calls;
 pub mod request;
 
 pub fn router() -> Router<AppState> {
@@ -75,6 +77,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/dms/{id}/decline", post(decline_request))
         .route("/api/dms/{id}/pin", put(pin_dm).delete(unpin_dm))
         .route("/api/dms/{id}/close", post(close_dm))
+        .route("/api/dms/{id}/call/answer", post(calls::answer))
         .route("/api/dms/{id}/members", post(group::add))
         .route("/api/dms/{id}/members/me", delete(group::leave))
 }
@@ -128,6 +131,10 @@ pub struct DirectMessage {
     /// The caller blocks the peer (#565): unblock to write.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
+    /// The caller may call here (GEL-322): no request, no deleted peer and
+    /// nobody they block. That the peer blocks them is not said. A v0.31
+    /// server sends none (remove in v0.33).
+    pub callable: bool,
     /// The newest message the caller can read here (GEL-279), as they read
     /// it: the list orders by it. Absent before the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -344,6 +351,7 @@ impl From<DmRow> for DirectMessage {
                 tag: row.peer_tag.filter(|_| !row.blocked && row.card_whole),
             },
             blocked: row.blocked,
+            callable: row.request_by.is_none() && !row.peer_deleted && !row.blocked,
             last_message: row.last.into_message(),
             pinned_at: row.pinned_at,
             closed_at: row.closed_at,
@@ -1041,7 +1049,7 @@ pub enum Opening {
     Paused,
     /// `403 dm_not_allowed`: strangers, a peer who blocks the caller (who
     /// hears what a stranger would), or a shared server while the peer
-    /// takes no message requests (GEL-320).
+    /// takes no message requests (GEL-320), or a bot (GEL-292).
     NotAllowed,
 }
 
@@ -1071,6 +1079,9 @@ impl Opening {
 /// How a new DM from `me` to `peer` would open, checked in this order:
 /// block, deactivation, relation, the peer's `message_requests`.
 async fn opening(conn: &mut PgConnection, me: Uuid, peer: Uuid) -> Result<Opening, ApiError> {
+    if crate::bots::is_bot(&mut *conn, peer).await? {
+        return Ok(Opening::NotAllowed);
+    }
     match crate::blocks::between(&mut *conn, me, peer).await? {
         Block::Mine => return Ok(Opening::Blocked),
         Block::Theirs => return Ok(Opening::NotAllowed),

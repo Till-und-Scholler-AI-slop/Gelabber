@@ -1,19 +1,37 @@
 import { describe, it, expect } from "vitest";
-import { BUILTIN_IDS, BUILTIN_THEMES } from "./presets.ts";
+import { BUILTIN_THEMES, builtinTheme } from "./presets.ts";
 import {
+  canSave,
   COLOR_KEYS,
   contrast,
   contrastIssues,
   derivedColors,
+  fadeTheme,
   fixContrast,
   importTheme,
-  isThemeDocument,
+  isHighContrast,
+  isTheme,
+  parseThemeDocument,
+  randomColors,
+  sidebarPalette,
+  chatPalette,
+  SATURATIONS,
   themeVariables,
   toHsl,
+  withAccent,
+  withGradient,
+  withSidebarColors,
+  type Gradient,
+  type GradientKey,
+  type Saturation,
+  type ThemeDefinition,
 } from "./model.ts";
+const parse = (v: unknown) => parseThemeDocument(v, BUILTIN_THEMES);
+const sidebars = builtinTheme("light-dark-sidebars");
+
 describe("theme catalogue and files", () => {
-  it("ships twelve adapted Omarchy palettes plus both original modes", () => {
-    expect(BUILTIN_THEMES).toHaveLength(14);
+  it("ships twelve adapted Omarchy palettes plus five of its own", () => {
+    expect(BUILTIN_THEMES).toHaveLength(17);
     for (const theme of BUILTIN_THEMES) {
       expect(contrastIssues(theme), theme.name).toEqual([]);
       const variables = themeVariables(theme);
@@ -27,16 +45,19 @@ describe("theme catalogue and files", () => {
     }
   });
   it("imports an independent copy and rejects executable/unknown/versioned data", () => {
-    const exported = JSON.stringify(BUILTIN_THEMES[2]);
+    const exported = JSON.stringify(builtinTheme("nord"));
     expect(importTheme(exported).id).not.toBe(importTheme(exported).id);
     for (const invalid of [
       "[]",
       "{",
-      JSON.stringify({ ...BUILTIN_THEMES[2], version: 2 }),
-      JSON.stringify({ ...BUILTIN_THEMES[2], css: "body{}" }),
+      JSON.stringify({ ...builtinTheme("nord"), version: 3 }),
+      JSON.stringify({ ...builtinTheme("nord"), css: "body{}" }),
       JSON.stringify({
-        ...BUILTIN_THEMES[2],
-        colors: { ...BUILTIN_THEMES[2].colors, background: "url(https://x)" },
+        ...builtinTheme("nord"),
+        colors: {
+          ...builtinTheme("nord").colors,
+          background: "url(https://x)",
+        },
       }),
       " ".repeat(65537),
     ])
@@ -45,42 +66,36 @@ describe("theme catalogue and files", () => {
   it.each(["clear", "soft", "terminal"])(
     "rejects a %s style array in imports and cached documents",
     (style) => {
-      const theme = importTheme(JSON.stringify(BUILTIN_THEMES[2]));
+      const theme = importTheme(JSON.stringify(builtinTheme("nord")));
       const invalid = { ...theme, style: [style] };
       expect(() => importTheme(JSON.stringify(invalid))).toThrow();
       expect(
-        isThemeDocument(
-          {
-            version: 1,
-            revision: 1,
-            active: theme.id,
-            customThemes: [invalid],
-          },
-          BUILTIN_IDS,
-        ),
-      ).toBe(false);
+        parse({
+          version: 1,
+          revision: 1,
+          active: theme.id,
+          customThemes: [invalid],
+        }),
+      ).toBeNull();
     },
   );
   it.each(COLOR_KEYS)(
     "rejects a %s colour array in imports and cached documents",
     (key) => {
-      const theme = importTheme(JSON.stringify(BUILTIN_THEMES[2]));
+      const theme = importTheme(JSON.stringify(builtinTheme("nord")));
       const invalid = {
         ...theme,
         colors: { ...theme.colors, [key]: [theme.colors[key]] },
       };
       expect(() => importTheme(JSON.stringify(invalid))).toThrow();
       expect(
-        isThemeDocument(
-          {
-            version: 1,
-            revision: 1,
-            active: theme.id,
-            customThemes: [invalid],
-          },
-          BUILTIN_IDS,
-        ),
-      ).toBe(false);
+        parse({
+          version: 1,
+          revision: 1,
+          active: theme.id,
+          customThemes: [invalid],
+        }),
+      ).toBeNull();
     },
   );
   it("validates references, unique custom IDs, names and limits", () => {
@@ -91,7 +106,7 @@ describe("theme catalogue and files", () => {
       active: theme.id,
       customThemes: [theme],
     };
-    expect(isThemeDocument(doc, BUILTIN_IDS)).toBe(true);
+    expect(parse(doc)).toMatchObject({ active: theme.id });
     for (const invalid of [
       { ...doc, active: "missing" },
       { ...doc, revision: -1 },
@@ -99,7 +114,78 @@ describe("theme catalogue and files", () => {
       { ...doc, customThemes: [{ ...theme, id: "dark" }] },
       { ...doc, customThemes: [{ ...theme, name: "x".repeat(61) }] },
     ])
-      expect(isThemeDocument(invalid, BUILTIN_IDS)).toBe(false);
+      expect(parse(invalid)).toBeNull();
+  });
+  it("reads a version 1 document with the default pair", () => {
+    const old = {
+      version: 1,
+      revision: 3,
+      active: "system",
+      customThemes: [],
+    };
+    expect(parse(old)).toEqual({
+      ...old,
+      version: 2,
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+    });
+    expect(parse({ ...old, system: { light: "light", dark: "dark" } })).toBe(
+      null,
+    );
+  });
+  it("takes any theme of the matching mode for System, and no other", () => {
+    const custom = importTheme(JSON.stringify(sidebars));
+    const doc = {
+      version: 2,
+      revision: 1,
+      active: "system",
+      system: { light: custom.id, dark: "nord" },
+      useServerAccents: true,
+      customThemes: [custom],
+    };
+    expect(parse(doc)?.system).toEqual({ light: custom.id, dark: "nord" });
+    for (const system of [
+      undefined,
+      { light: "nord", dark: "dark" },
+      { light: "light", dark: "rose-pine" },
+      { light: "light", dark: "missing" },
+      { light: "system", dark: "dark" },
+      { light: "light" },
+    ])
+      expect(parse({ ...doc, system }), JSON.stringify(system)).toBeNull();
+  });
+  it("makes a server's accent readable in every preset", () => {
+    for (const theme of BUILTIN_THEMES)
+      for (let red = 0; red < 256; red += 15) {
+        const hex = red.toString(16).padStart(2, "0");
+        const shown = withAccent(theme, `#${hex}7777`);
+        const variables = themeVariables(shown);
+        const { accent } = shown.colors;
+        expect(
+          contrast(variables["--lr-accent-ink"], accent),
+          `${theme.id} ${hex}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(variables["--lr-accent-text"], theme.colors.background),
+          `${theme.id} ${hex}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        // What "Improve contrast" makes of the same accent.
+        const edited = { ...theme.colors, accent: `#${hex}7777` };
+        expect(fixContrast({ ...theme, colors: edited }).colors.accent).toBe(
+          accent,
+        );
+      }
+  });
+  it("takes sidebar colours in version 2 only, and only as a pair", () => {
+    const half = { ...sidebars.colors, sidebarMuted: undefined };
+    expect(importTheme(JSON.stringify(sidebars)).colors).toEqual(
+      sidebars.colors,
+    );
+    for (const invalid of [
+      { ...sidebars, version: 1 },
+      { ...sidebars, colors: half },
+    ])
+      expect(() => importTheme(JSON.stringify(invalid))).toThrow();
   });
   it("repairs low contrast while keeping editable colours scoped", () => {
     const original = BUILTIN_THEMES[0];
@@ -119,53 +205,227 @@ describe("theme catalogue and files", () => {
   });
 });
 
+describe("own text colours for the sidebars", () => {
+  const paint = (colors: Partial<Record<string, string>>) =>
+    ({
+      ...sidebars,
+      colors: { ...sidebars.colors, ...colors },
+    }) as typeof sidebars;
+
+  it("checks sidebar text on the sidebars only", () => {
+    // White reads on the dark sidebars; on the light page it would not.
+    expect(contrastIssues(paint({ sidebarText: "#ffffff" }))).toEqual([]);
+    const issues = contrastIssues(
+      paint({
+        sidebarText: sidebars.colors.panel,
+        sidebarMuted: sidebars.colors.panel,
+      }),
+    );
+    expect(issues).toHaveLength(2);
+  });
+
+  it("checks page text on the page only", () => {
+    expect(contrast(sidebars.colors.text, sidebars.colors.panel)).toBeLessThan(
+      4.5,
+    );
+    expect(contrastIssues(sidebars)).toEqual([]);
+    expect(
+      contrastIssues(paint({ text: sidebars.colors.background })),
+    ).toHaveLength(1);
+  });
+
+  it("repairs either side without touching the other", () => {
+    const fixed = fixContrast(paint({ sidebarText: sidebars.colors.panel }));
+    expect(contrastIssues(fixed)).toEqual([]);
+    expect(fixed.colors.text).toBe(sidebars.colors.text);
+  });
+
+  it("draws nothing outside the sidebars in their colours", () => {
+    const { background, surface } = sidebars.colors;
+    const page = chatPalette(sidebars).colors;
+    for (const color of [page.panel, page.rail]) {
+      expect(contrast(color, background)).toBeLessThan(1.3);
+      expect(contrast(color, surface)).toBeLessThan(1.3);
+    }
+    expect(sidebarPalette(sidebars)).toMatchObject({
+      mode: "dark",
+      colors: {
+        panel: sidebars.colors.panel,
+        rail: sidebars.colors.rail,
+        text: sidebars.colors.sidebarText,
+      },
+    });
+    expect(sidebarPalette(builtinTheme("light"))).toBeNull();
+  });
+
+  it("switches on with readable colours and off without a trace", () => {
+    const light = builtinTheme("light");
+    const on = withSidebarColors(light, true);
+    expect(on.colors.sidebarText).toBeDefined();
+    expect(contrastIssues(on)).toEqual([]);
+    // A theme without them is one that older clients read.
+    expect(withSidebarColors(on, false)).toEqual(light);
+  });
+});
+
+describe("random colours", () => {
+  // A seeded generator (mulberry32): a failure names the seed to repeat.
+  const seeded = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  it("always pass the contrast check, in either mode", () => {
+    for (const id of ["dark", "light", "light-dark-sidebars"])
+      for (let seed = 0; seed < 500; seed++) {
+        const theme = randomColors(builtinTheme(id), seeded(seed));
+        expect(isTheme(theme), `${id}, seed ${seed}`).toBe(true);
+        expect(contrastIssues(theme), `${id}, seed ${seed}`).toEqual([]);
+      }
+  });
+
+  it("change all eight colours and nothing else", () => {
+    const theme = { ...builtinTheme("nord"), name: "Mein Abend" };
+    const { colors, ...rest } = randomColors(theme, seeded(1));
+    const { colors: before, ...kept } = theme;
+    expect(rest).toEqual(kept);
+    expect(Object.keys(colors)).toEqual([...COLOR_KEYS]);
+    for (const key of COLOR_KEYS) expect(colors[key]).not.toBe(before[key]);
+  });
+});
+
 describe("derived interface colours", () => {
-  const surfaces = (theme: (typeof BUILTIN_THEMES)[number]) => {
-    const d = derivedColors(theme);
-    return { c: theme.colors, d };
+  /** Holds `theme`, as drawn at `saturation`, to what every role needs:
+   * 4.5:1 for text and 3:1 for borders and fills, unless told otherwise. */
+  const meets = (
+    theme: ThemeDefinition,
+    saturation: Saturation = "100",
+    { text, edge } = { text: 4.5, edge: 3 },
+  ) => {
+    const c = chatPalette(theme).colors,
+      d = derivedColors(theme, saturation);
+    const atLeast = (fg: string, bgs: string[], ratio: number) => {
+      for (const bg of bgs)
+        expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(
+          ratio,
+        );
+    };
+    const page = [c.background, c.panel, c.surface];
+    atLeast(c.text, page, text);
+    atLeast(d.accentInk, [c.accent], text);
+    atLeast(d.accentText, [...page, d.selected], text);
+    atLeast(d.borderStrong, [...page, d.elevated], edge);
+    atLeast(d.onlineText, [c.panel, c.surface], text);
+    atLeast(d.muted, [c.panel, c.surface, d.hover], text);
+    atLeast(d.subtle, [...page, d.elevated, d.hover], text);
+    atLeast(d.danger, page, text);
+    atLeast("#ffffff", [d.dangerBg], text);
+    atLeast(d.onLive, [d.live], text);
+    atLeast(d.live, page, edge);
+    atLeast(d.liveText, page, text);
+    atLeast(d.online, page, edge);
+    atLeast(d.warning, page, edge);
+    for (const tile of d.tiles) atLeast(c.text, [tile], text);
+    for (const [, hex] of d.code) atLeast(hex, [c.panel], text);
+    for (const hex of Object.values(d.roleNames))
+      if (hex) atLeast(hex, [...page, d.hover], text);
   };
 
   it.each(BUILTIN_THEMES.map((theme) => [theme.name, theme] as const))(
-    "%s meets the contrast targets of every role",
+    "%s meets the contrast targets of every role at every saturation",
     (_, theme) => {
-      const { c, d } = surfaces(theme);
-      const atLeast = (fg: string, bgs: string[], ratio: number) => {
-        for (const bg of bgs)
-          expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(
-            ratio,
-          );
-      };
-      atLeast(d.accentInk, [c.accent], 4.5);
-      atLeast(
-        d.accentText,
-        [c.background, c.panel, c.surface, d.selected],
-        4.5,
-      );
-      atLeast(
-        d.borderStrong,
-        [c.background, c.panel, c.surface, d.elevated],
-        3,
-      );
-      atLeast(d.onlineText, [c.panel, c.surface], 4.5);
-      atLeast(d.muted, [c.panel, c.surface, d.hover], 4.5);
-      atLeast(
-        d.subtle,
-        [c.background, c.panel, c.surface, d.elevated, d.hover],
-        4.5,
-      );
-      atLeast(d.danger, [c.background, c.panel, c.surface], 4.5);
-      atLeast("#ffffff", [d.dangerBg], 4.5);
-      atLeast(d.onLive, [d.live], 4.5);
-      atLeast(d.live, [c.background, c.panel, c.surface], 3);
-      atLeast(d.liveText, [c.background, c.panel, c.surface], 4.5);
-      for (const tile of d.tiles) atLeast(c.text, [tile], 4.5);
-      for (const [, hex] of d.code) atLeast(hex, [c.panel], 4.5);
+      for (const { key } of SATURATIONS) {
+        const faded = fadeTheme(theme, key);
+        meets(faded, key);
+        const beside = sidebarPalette(faded);
+        if (beside) meets(beside, key);
+      }
     },
   );
 
+  it.each(["high-contrast-light", "high-contrast-dark"])(
+    "%s has text at 7:1 and borders at 4.5:1 on every surface",
+    (id) => {
+      for (const { key } of SATURATIONS) {
+        const theme = fadeTheme(builtinTheme(id), key);
+        meets(theme, key, { text: 7, edge: 4.5 });
+        const c = theme.colors,
+          d = derivedColors(theme, key);
+        for (const area of [
+          c.background,
+          c.panel,
+          c.surface,
+          c.rail,
+          d.elevated,
+          d.hover,
+          d.selected,
+        ]) {
+          expect(contrast(c.text, area)).toBeGreaterThanOrEqual(7);
+          expect(contrast(d.muted, area)).toBeGreaterThanOrEqual(7);
+          expect(contrast(c.border, area)).toBeGreaterThanOrEqual(4.5);
+        }
+        // Short warnings are text.
+        for (const area of [c.background, c.panel, c.surface])
+          expect(contrast(d.warning, area)).toBeGreaterThanOrEqual(7);
+      }
+    },
+  );
+
+  it("tells a high-contrast theme by its colours, a copy included", () => {
+    expect(BUILTIN_THEMES.filter(isHighContrast).map((t) => t.id)).toEqual([
+      "high-contrast-light",
+      "high-contrast-dark",
+    ]);
+    const copy = importTheme(
+      JSON.stringify(builtinTheme("high-contrast-dark")),
+    );
+    expect(isHighContrast(copy)).toBe(true);
+    // A saturated border would lose its contrast with the colour.
+    const blue = { ...copy, colors: { ...copy.colors, border: "#7f7fff" } };
+    expect(isHighContrast(blue)).toBe(true);
+    for (const { key } of SATURATIONS)
+      expect(isHighContrast(fadeTheme(blue, key)), key).toBe(true);
+  });
+
+  it("fades every colour, down to greys", () => {
+    const colors = (id: string, saturation: Saturation) =>
+      Object.entries(
+        themeVariables(fadeTheme(builtinTheme(id), saturation), saturation),
+      ).flatMap(([name, value]) => {
+        const hex = value.match(/^#[\da-f]{6}$/i)?.[0];
+        const rgb = value
+          .match(/rgb\((\d+) (\d+) (\d+)/)
+          ?.slice(1)
+          .map(Number);
+        const channels =
+          rgb ??
+          (hex && [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+        return channels
+          ? [[name, Math.max(...channels) - Math.min(...channels)] as const]
+          : [];
+      });
+    for (const id of ["dark", "light", "catppuccin", "rose-pine"]) {
+      const full = new Map(colors(id, "100"));
+      expect(full.get("--lr-role-violet")).toBeGreaterThan(0);
+      expect(full.get("--lr-live")).toBeGreaterThan(0);
+      for (const [name, chroma] of colors(id, "0"))
+        expect(chroma, `${id} ${name}`).toBe(0);
+      const half = new Map(colors(id, "50"));
+      for (const name of ["--lr-accent", "--lr-live", "--lr-role-violet"])
+        expect(half.get(name), `${id} ${name}`).toBeLessThan(full.get(name)!);
+    }
+    // A saturation of 100 % changes nothing.
+    expect(fadeTheme(sidebars, "100")).toEqual(sidebars);
+  });
+
   it("keeps the colours of code the same in every built-in theme of a mode", () => {
     for (const mode of ["dark", "light"] as const) {
-      const all = BUILTIN_THEMES.filter((theme) => theme.mode === mode);
+      // The high-contrast themes keep it at 7:1 instead.
+      const all = BUILTIN_THEMES.filter(
+        (theme) => theme.mode === mode && !isHighContrast(theme),
+      );
       expect(
         new Set(all.map((theme) => JSON.stringify(derivedColors(theme).code)))
           .size,
@@ -193,7 +453,10 @@ describe("derived interface colours", () => {
       const d = derivedColors(theme);
       expect(d.live, theme.id).not.toBe(d.dangerBg);
       // Dark ink on the coral, white on the danger red: never the same pair.
-      expect(d.onLive, theme.id).toBe("#111111");
+      // Dark ink on the dark coral of the light high-contrast theme would
+      // not reach 7:1.
+      if (theme.id !== "high-contrast-light")
+        expect(d.onLive, theme.id).toBe("#111111");
       if (toHsl(theme.colors.accent).s >= 0.3)
         expect(apart(d.live, theme.colors.accent), theme.id).toBeGreaterThan(
           15,
@@ -264,5 +527,156 @@ describe("derived interface colours", () => {
       expect(light[`--lr-tile-${i}`]).toMatch(/^#[\da-f]{6}$/);
     }
     expect(dark["--lr-backdrop"]).not.toBe(light["--lr-backdrop"]);
+  });
+});
+
+describe("gradients", () => {
+  const flat = importTheme(JSON.stringify(builtinTheme("nord")));
+  const paint = (
+    key: GradientKey,
+    to: string,
+    theme: ThemeDefinition = flat,
+    angle: Gradient["angle"] = 90,
+  ) => withGradient(theme, key, { to, angle });
+
+  it("travels in a theme file of version 2, with a colour and a fixed angle", () => {
+    const theme = paint("background", "#3b4252");
+    const text = JSON.stringify(theme);
+    expect(theme.version).toBe(2);
+    expect(importTheme(text)).toEqual({ ...theme, id: expect.any(String) });
+    for (const invalid of [
+      { ...theme, version: 1 },
+      { ...theme, gradients: {} },
+      { ...theme, gradients: { rail: { to: "#3b4252", angle: 90 } } },
+      { ...theme, gradients: { accent: { to: "red", angle: 90 } } },
+      { ...theme, gradients: { accent: { to: "#3b4252", angle: 60 } } },
+      { ...theme, gradients: { accent: { to: "#3b4252" } } },
+      { ...theme, gradients: { accent: { to: "#3b4252", angle: 0, x: 1 } } },
+    ])
+      expect(() => importTheme(JSON.stringify(invalid))).toThrow();
+    // Taken off again, it is the theme it was.
+    expect(withGradient(theme, "background", null)).toEqual(flat);
+  });
+
+  it("checks text on both ends and in the middle", () => {
+    const issues = (theme: ThemeDefinition) => contrastIssues(theme).length;
+    expect(issues(flat)).toBe(0);
+    expect(issues(paint("background", "#3b4252"))).toBe(0);
+    for (const key of ["background", "sidebar", "accent"] as const)
+      expect(
+        issues(paint(key, key === "accent" ? "#1a1a1a" : "#eceff4")),
+        key,
+      ).toBeGreaterThan(0);
+    // Dark grey reads on both ends; between them the page is darker.
+    const light = builtinTheme("light");
+    const between = paint("background", "#00c8c8", {
+      ...light,
+      colors: {
+        ...light.colors,
+        background: "#ff8080",
+        text: "#383838",
+        muted: "#111111",
+      },
+    });
+    for (const end of ["#ff8080", "#00c8c8"])
+      expect(contrast("#383838", end)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastIssues(between)).toEqual([
+      "Text ist auf mindestens einer Fläche schwer lesbar.",
+    ]);
+  });
+
+  it("checks a sidebar's gradient against the sidebar's own text", () => {
+    const to = (color: string) =>
+      contrastIssues(paint("sidebar", color, sidebars));
+    expect(to("#2c3032")).toEqual([]);
+    expect(to("#ffffff")).toContain(
+      "Text in den Seitenleisten ist schwer lesbar.",
+    );
+  });
+
+  it("saves only what can be read, and Improve contrast makes it so", () => {
+    for (const theme of [
+      paint("background", "#ffffff"),
+      paint("sidebar", "#ffffff"),
+      paint("accent", "#101010"),
+      paint("sidebar", "#ffffff", paint("background", "#ffffff")),
+      paint("sidebar", "#ffffff", sidebars),
+      // No ink reads on this accent, so it moves too.
+      paint("accent", "#303030", {
+        ...flat,
+        colors: { ...flat.colors, accent: "#7a7a7a" },
+      }),
+    ]) {
+      expect(canSave(theme)).toBe(false);
+      const fixed = fixContrast(theme);
+      expect(contrastIssues(fixed)).toEqual([]);
+      expect(canSave(fixed)).toBe(true);
+      expect(fixed.gradients).not.toEqual(theme.gradients);
+      for (const [key, { to }] of Object.entries(fixed.gradients!))
+        expect(to, key).not.toBe(
+          theme.colors[key === "sidebar" ? "panel" : (key as "accent")],
+        );
+    }
+    // A flat theme is only warned about.
+    const pale = { ...flat, colors: { ...flat.colors, text: "#444444" } };
+    expect(contrastIssues(pale)).not.toEqual([]);
+    expect(canSave(pale)).toBe(true);
+  });
+
+  it("leaves a readable gradient alone", () => {
+    const theme = paint("background", "#3b4252");
+    expect(fixContrast(theme)).toEqual(theme);
+  });
+
+  it("becomes CSS where it is drawn, and none anywhere else", () => {
+    const variables = themeVariables(paint("sidebar", "#3b4252", flat, 135));
+    expect(variables).toMatchObject({
+      "--lr-panel-image": `linear-gradient(135deg, ${flat.colors.panel}, #3b4252) border-box`,
+      "--lr-bg-image": "initial",
+      "--lr-page": "initial",
+      "--lr-accent-image": "initial",
+    });
+    expect(themeVariables(paint("background", "#3b4252"))["--lr-page"]).toBe(
+      "transparent",
+    );
+  });
+
+  it("stays flat in a high-contrast theme", () => {
+    const theme = paint("background", "#ffffff", {
+      ...builtinTheme("high-contrast-dark"),
+      id: flat.id,
+    });
+    expect(themeVariables(theme)["--lr-bg-image"]).toBe("initial");
+    expect(contrastIssues(theme)).toEqual([]);
+  });
+
+  it("belongs to the page or to the sidebars of a theme with two texts", () => {
+    const both = paint(
+      "sidebar",
+      "#2c3032",
+      paint("background", "#ffffff", sidebars),
+    );
+    expect(chatPalette(both).gradients).toEqual({
+      background: { to: "#ffffff", angle: 90 },
+    });
+    expect(sidebarPalette(both)?.gradients).toEqual({
+      sidebar: { to: "#2c3032", angle: 90 },
+    });
+  });
+
+  it("gives way to a server's accent, fades, and is rolled with the rest", () => {
+    const theme = paint("accent", "#b48ead", paint("background", "#3b4252"));
+    expect(withAccent(theme, "#ff8a5c").gradients).toEqual({
+      background: theme.gradients!.background,
+    });
+    const grey = fadeTheme(theme, "0").gradients!.accent!.to;
+    expect(toHsl(grey).s).toBe(0);
+    for (let i = 0; i < 50; i++) {
+      const rolled = randomColors(theme);
+      expect(isTheme(rolled)).toBe(true);
+      expect(contrastIssues(rolled)).toEqual([]);
+      expect(rolled.gradients!.background!.angle).toBe(90);
+      expect(rolled.gradients!.background!.to).not.toBe("#3b4252");
+    }
   });
 });

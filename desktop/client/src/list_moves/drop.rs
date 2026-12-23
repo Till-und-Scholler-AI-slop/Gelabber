@@ -136,7 +136,7 @@ impl ServerDetail {
             let at = slot_of(slots, ListRow::Channel(after))?;
             return Some(block_end(slots, at));
         }
-        let text = moved.kind == ChannelKind::Text;
+        let text = moved.kind != ChannelKind::Voice;
         let Some(category) = self.category_showing(moved.kind, place) else {
             if text {
                 return Some(slots.first().map_or(0.0, |slot| slot.start));

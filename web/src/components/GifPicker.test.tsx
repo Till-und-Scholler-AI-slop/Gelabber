@@ -1,5 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Whether animations start on their own: the switch and reduced motion
+// (usePlayback.browser.test.tsx has the real ones).
+const starts = vi.hoisted(() => ({ autoplay: true }));
+vi.mock("../messages/displaySettings.ts", async (original) => ({
+  ...(await original<typeof import("../messages/displaySettings.ts")>()),
+  useAutoplay: () => starts.autoplay,
+}));
 
 import { ApiError } from "../api/client.ts";
 import type { Gif } from "../messages/types.ts";
@@ -43,15 +51,18 @@ describe("gif image", () => {
 });
 
 describe("gif message", () => {
-  it("plays unless reduced motion is on, then shows the still", () => {
-    const playing = renderToStaticMarkup(
-      <GifMessageButton gif={gif} reduced={false} />,
-    );
+  afterEach(() => {
+    starts.autoplay = true;
+  });
+
+  it("plays unless autoplay is off, then shows the still", () => {
+    const playing = renderToStaticMarkup(<GifMessageButton gif={gif} />);
     expect(playing).toContain('aria-pressed="true"');
     expect(playing).toContain(encodeURIComponent(gif.url));
     expect(playing).not.toContain("lr-message-gif-badge");
 
-    const still = renderToStaticMarkup(<GifMessageButton gif={gif} reduced />);
+    starts.autoplay = false;
+    const still = renderToStaticMarkup(<GifMessageButton gif={gif} />);
     expect(still).toContain('aria-pressed="false"');
     expect(still).toContain(encodeURIComponent(gif.still!));
     expect(still).not.toContain(encodeURIComponent(gif.url));
@@ -59,9 +70,7 @@ describe("gif message", () => {
   });
 
   it("has a neutral toggle name, the pressed state tells playback", () => {
-    const html = renderToStaticMarkup(
-      <GifMessageButton gif={gif} reduced={false} />,
-    );
+    const html = renderToStaticMarkup(<GifMessageButton gif={gif} />);
     expect(html).toContain('aria-label="GIF: Hello, Animation"');
     expect(html).not.toContain("abspielen");
   });

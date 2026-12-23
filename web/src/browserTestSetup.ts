@@ -18,4 +18,9 @@ declare module "vitest/browser" {
   }
 }
 
+// Before the test file and the stores it imports load: a page runs one file
+// after another, and what one stored on the device is not the next one's.
+localStorage.clear();
+sessionStorage.clear();
+
 beforeAll(() => commands.testFrameKnown(location.href));

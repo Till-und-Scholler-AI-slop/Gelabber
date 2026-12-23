@@ -8,7 +8,7 @@ use gelabber_client::{
     ScheduledFailure, ScheduledTarget, State, Timestamp,
 };
 use gelabber_i18n::servers::starter_name;
-use gelabber_i18n::{auth, blocks, chat as texts, common as words};
+use gelabber_i18n::{auth, blocks, chat as texts, common as words, forums};
 use uuid::Uuid;
 
 use super::{ConfirmAction, Question, ask};
@@ -148,10 +148,12 @@ fn place(s: &State, m: &Scheduled) -> Place {
             server_name,
             channel_name,
             channel_starter_key,
+            forum_name,
+            forum_id,
         } => {
             let detail = server_id.and_then(|id| s.detail(id));
-            let channel =
-                detail.and_then(|d| d.channels.iter().find(|c| Some(c.id) == m.channel_id));
+            let listed = m.channel_id.map(|id| s.listed_channel(id));
+            let channel = detail.and_then(|d| d.channels.iter().find(|c| Some(c.id) == listed));
             let voice = channel.is_some_and(|c| c.kind == ChannelKind::Voice);
             let path = server_id.zip(m.channel_id).map(|(server, channel)| {
                 if voice {
@@ -160,11 +162,20 @@ fn place(s: &State, m: &Scheduled) -> Place {
                     format!("/s/{server}/c/{channel}")
                 }
             });
+            let name = match forum_name {
+                Some(forum) => {
+                    let hidden = server_id
+                        .zip(*forum_id)
+                        .is_some_and(|(server, forum)| s.content_hidden(server, forum));
+                    forums::place(forum, if hidden { "" } else { channel_name })
+                }
+                None => {
+                    let name = starter_name(channel_name, channel_starter_key.as_deref());
+                    format!("#{name}")
+                }
+            };
             Place {
-                name: format!(
-                    "#{} · {server_name}",
-                    starter_name(channel_name, channel_starter_key.as_deref())
-                ),
+                name: format!("{name} · {server_name}"),
                 path,
                 names: Names {
                     members: detail.map(mentions::server_members).unwrap_or_default(),
@@ -184,6 +195,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
                     username: None,
                     nickname: None,
                     account: None,
+                    bot: false,
                 })
             });
             let me = me.map(|me| Member::person(me.id, &me.name));

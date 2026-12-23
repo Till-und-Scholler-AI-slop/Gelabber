@@ -1,3 +1,4 @@
+use super::conversation_call;
 use super::{
     Occupancy, RAIL_CALL_NAMES_MAX, RAIL_CALLS_MAX, RailCall, RailCallLine, State, StatusRights,
     VoiceCall, VoiceOccupant, collation_key,
@@ -235,7 +236,8 @@ impl State {
     /// who manages channels or moderates members clears it from outside.
     /// Nothing in a role preview (GEL-110).
     pub fn status_rights(&self, server: Uuid, channel: Uuid) -> StatusRights {
-        if self.previewing(server) {
+        // A conversation's call (GEL-322) has no status.
+        if self.previewing(server) || conversation_call(server, channel) {
             return StatusRights::default();
         }
         let inside = self.me().is_some_and(|me| {
@@ -279,8 +281,25 @@ impl State {
         (watching, not_watching)
     }
 
-    /// Who sits in a voice channel, sorted by name like the sidebar: as
-    /// each is shown in the server ([`State::shown_member`]).
+    /// What people are sorted by in a call on `server`: as each is shown
+    /// there ([`State::shown_member`]), in a conversation's call (GEL-322)
+    /// as the user calls them.
+    pub fn voice_sort_key(&self, server: Uuid, user: Uuid) -> String {
+        let name = match self.server_details.get(&server) {
+            Some(detail) => detail
+                .members
+                .iter()
+                .find(|m| m.user_id == user)
+                .map(|m| self.shown_member(m).name.to_owned()),
+            None => self
+                .conversation_person(server, user)
+                .map(|p| self.display_name(p.id, p.shown_name()).to_owned()),
+        };
+        name.as_deref().map(collation_key).unwrap_or_default()
+    }
+
+    /// Who sits in a voice channel, sorted by name like the sidebar
+    /// ([`State::voice_sort_key`]).
     pub fn voice_occupants(&self, server: Uuid, channel: Uuid) -> Vec<(Uuid, VoiceOccupant)> {
         let mut out: Vec<(Uuid, VoiceOccupant)> = self
             .voice
@@ -292,15 +311,7 @@ impl State {
                     .collect()
             })
             .unwrap_or_default();
-        out.sort_by_cached_key(|(u, _)| {
-            let name = self
-                .server_details
-                .get(&server)
-                .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
-                .map(|m| collation_key(self.shown_member(m).name))
-                .unwrap_or_default();
-            (name, *u)
-        });
+        out.sort_by_cached_key(|(u, _)| (self.voice_sort_key(server, *u), *u));
         out
     }
 

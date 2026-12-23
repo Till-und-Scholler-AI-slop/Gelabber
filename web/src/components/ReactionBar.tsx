@@ -6,6 +6,7 @@ import {
   type PointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useDisplaySettings } from "../messages/displaySettings.ts";
 import { reactorNames } from "../messages/reactions.ts";
 import { useMentions } from "./mentionContext.ts";
 import type { Reacting, ShownReaction } from "./useReaction.ts";
@@ -76,6 +77,9 @@ export function ReactionBar({
   } = reaction;
   const t = useT(chat);
   const { members } = useMentions();
+  // Switched off, only the chips go: the picker and the list of who reacted
+  // still open from the message's menu and toolbar.
+  const chips = useDisplaySettings((state) => state.reactions) ? reactions : [];
   const bar = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   // The moderation menu of one chip, opened by a right click, a held
@@ -152,10 +156,10 @@ export function ReactionBar({
   return (
     <div
       ref={bar}
-      className={`lr-reactions${reactions.length === 0 ? " is-empty" : ""}`}
+      className={`lr-reactions${chips.length === 0 ? " is-empty" : ""}`}
       aria-label={t("reactions.label")}
     >
-      {reactions.map(({ emoji, name, picture, user_ids, mine }) => {
+      {chips.map(({ emoji, name, picture, user_ids, mine }) => {
         // As the tooltip, also the chip's description for screen readers.
         const who = reactorNames(user_ids, nameOf, userId);
         return (

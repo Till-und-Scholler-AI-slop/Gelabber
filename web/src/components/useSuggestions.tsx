@@ -42,7 +42,9 @@ import {
 import { replaceTyped, type Typed } from "../messages/typed.ts";
 import { useMissingEmoji } from "./emojiSupport.ts";
 import { Avatar } from "./Avatar.tsx";
-import { ClockIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
+import { BotLabel } from "./BotLabel.tsx";
+import { ChannelIcon } from "./ChannelIcon.tsx";
+import { ClockIcon } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import type { ServerEmoji } from "../servers/types.ts";
@@ -178,7 +180,12 @@ function useMentionTrigger(
                   decorative
                 />
               )}
-              <span>@{name}</span>
+              <span>
+                @{name}
+                {suggestion.kind === "user" ? (
+                  <BotLabel of={suggestion} />
+                ) : null}
+              </span>
               {suggestion.kind === "user" && suggestion.nickname ? (
                 <small>{suggestion.nickname}</small>
               ) : null}
@@ -237,21 +244,18 @@ function useChannelTrigger(
   return {
     typed,
     label: t("channel.listLabel"),
-    options: channelSuggestions(typed.query, channels).map((channel) => {
-      const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
-      return {
-        key: channel.id,
-        inserts: `#${channel.name}`,
-        row: (
-          <>
-            <Icon size={14} />
-            <span>{channel.name}</span>
-            {channel.category ? <small>{channel.category}</small> : null}
-          </>
-        ),
-        onPick: () => onPick(`#${channel.name}`, channel.id),
-      };
-    }),
+    options: channelSuggestions(typed.query, channels).map((channel) => ({
+      key: channel.id,
+      inserts: `#${channel.name}`,
+      row: (
+        <>
+          <ChannelIcon kind={channel.kind} size={14} />
+          <span>{channel.name}</span>
+          {channel.category ? <small>{channel.category}</small> : null}
+        </>
+      ),
+      onPick: () => onPick(`#${channel.name}`, channel.id),
+    })),
   };
 }
 

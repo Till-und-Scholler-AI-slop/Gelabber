@@ -38,8 +38,9 @@ to fix a failure.
   cores, as CI does.
 - Desktop: `desktop/README.md`.
 - Git hooks (`git config core.hooksPath .githooks`): the fast checks on
-  commit, and on push the checks `.agents/toolkit.json` lists for each
-  package the pushed commits change.
+  commit, and on push the lint and type checks `.agents/toolkit.json` lists
+  for each package the pushed commits change. Before a push, run the tests of
+  what you changed; CI runs the full suites and builds (`ciOnly`).
 
 ## Judgment
 

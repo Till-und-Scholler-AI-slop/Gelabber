@@ -22,6 +22,7 @@ use crate::messages::{self, system::SystemMessage};
 use crate::path::Id;
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
+use crate::servers::stats::{self, Tally};
 use crate::state::AppState;
 
 /// Most lines a server gets within a minute: a raid does not fill the
@@ -105,6 +106,7 @@ pub async fn insert_member(
     if *joined == JoinedVia::Created {
         return Ok(());
     }
+    stats::count(conn, server_id, Tally::Join, 1).await?;
     write_line(conn, server_id, user_id).await
 }
 

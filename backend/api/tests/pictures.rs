@@ -455,6 +455,33 @@ async fn a_picture_that_keeps_killing_the_worker_is_given_up(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_avif_is_a_plain_file_without_its_metadata(pool: PgPool) {
+    let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
+    // 64x48 pixels written by libavif, with Exif (camera and position) and
+    // XMP.
+    let avif = include_bytes!("common/photo.avif");
+    assert!(contains(avif, b"GelabberCam") && contains(avif, b"GPSLatitude"));
+    let id = upload(&mut owner, &channel, "strand.avif", "image/avif", avif).await;
+    let message = post(&mut owner, &channel, &[&id]).await;
+    let attachment = &message["attachments"][0];
+    assert_eq!(attachment["content_type"], "image/avif");
+    assert_eq!(attachment["size"], avif.len());
+    assert!(attachment.get("width").is_none(), "{attachment}");
+    let (status, headers, bytes) = member
+        .send_raw(Method::GET, &format!("/api/attachments/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes.len(), avif.len());
+    assert!(!contains(&bytes, b"GelabberCam") && !contains(&bytes, b"GPSLatitude"));
+    assert!(
+        headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+}
+
+#[sqlx::test]
 async fn heic_from_android_is_a_plain_file(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic....";

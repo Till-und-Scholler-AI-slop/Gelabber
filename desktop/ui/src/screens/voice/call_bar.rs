@@ -18,6 +18,7 @@ use super::{picture_stats, quick, session, sound_app, volume};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::platform::call_control::{self, CallAction, Origin};
+use crate::route::Route;
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::{self, line, paint_mid};
 use crate::text::{self, Block, TextStyle};
@@ -116,7 +117,7 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall
     let max = (end - 6.0 - x).max(10.0);
     let name = app
         .client
-        .with_state(|s| s.channel(channel).map(|ch| ch.name().to_owned()))
+        .with_state(|s| s.call_name(server, channel))
         .unwrap_or_default();
     let strong = line(
         ui,
@@ -159,12 +160,22 @@ fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<In
             .into_iter()
             .map(|(id, o)| {
                 let member = members.iter().find(|m| m.user_id == id);
-                let shown = member.map(|m| s.shown_member(m));
+                let peer = s.conversation_person(channel, id);
+                // Without a member list, as in a conversation's call.
+                let account = match (&peer, member) {
+                    (Some(p), _) => Some((p.shown_name(), p.avatar_url.as_deref())),
+                    (None, Some(m)) => Some((m.name.as_str(), m.avatar_url.as_deref())),
+                    (None, None) => s
+                        .me()
+                        .filter(|m| m.id == id && s.detail(server).is_none())
+                        .map(|m| (m.name.as_str(), m.avatar_url.as_deref())),
+                };
+                let shown = account.map(|(name, url)| s.shown(Some(server), id, name, url));
                 let someone = texts::people_someone();
                 InCall {
                     id,
                     name: shown.map_or(someone, |p| p.name).to_owned(),
-                    account: member.map_or(someone, |m| m.name.as_str()).to_owned(),
+                    account: account.map_or(someone, |(name, _)| name).to_owned(),
                     url: shown.and_then(|p| p.avatar_url).map(str::to_owned),
                     speaking: session::speaking(call, id, o.muted, o.deafened),
                     me: Some(id) == me,
@@ -283,7 +294,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     // server (GEL-110) leaves the call as it is.
     let (channel_name, server_name, can_live) = app.client.with_state(|s| {
         (
-            s.channel(channel).map(|c| c.name().to_owned()),
+            s.call_name(server, channel),
             s.raw_server(server).map(|v| v.name.clone()),
             s.raw_server(server)
                 .is_none_or(|v| v.can(gelabber_client::Permission::GoLive)),
@@ -1552,7 +1563,9 @@ fn status(
             } else {
                 c.muted
             };
-            let alpha = if *other == CallStatus::Connecting {
+            let pulses =
+                *other == CallStatus::Connecting && !crate::theme::motion::reduced(ui.ctx());
+            let alpha = if pulses {
                 let t = ui.input(|i| i.time) as f32;
                 ui.ctx().request_repaint();
                 let phase = (t / 1.2).fract();
@@ -1609,7 +1622,7 @@ fn status(
         painter.hline(x..=x + place.width(), y, Stroke::new(1.0, c.text));
     }
     if response.clicked() {
-        app.nav.navigate(&format!("/s/{server}/c/{channel}"));
+        app.nav.navigate_route(&Route::of_call(server, channel));
     }
 }
 

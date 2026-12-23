@@ -94,6 +94,8 @@ beforeEach(() => {
       onErr: () => () => {},
       onReady: () => () => {},
       onAccount: () => () => {},
+      silent: () => false,
+      reconnect: () => {},
     },
     getUserMedia: async () => openCamera(),
   });

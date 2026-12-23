@@ -25,6 +25,7 @@ import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions, type MentionMember } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
 import { plainLine } from "./system.ts";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { formatWhen } from "../components/messageTime.ts";
 import {
   mentionRenderer,
@@ -37,20 +38,35 @@ import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { SmallAttachments } from "../components/Attachments.tsx";
 import { GifMessageButton } from "../components/GifPicker.tsx";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import { personName } from "../components/personName.ts";
+import { PostHits } from "../forums/PostHits.tsx";
+import { type PostCard, type PostPlace } from "../forums/types.ts";
 
 /** What a conversation's search covers beyond it (GEL-137). */
 export type WideSearch = {
-  scope: Exclude<SearchScope, { in: "channel" }>;
-  /** Names the conversation a hit is in. */
-  place: (message: Message) => string;
-  /** Opens another conversation at this message. */
-  open: (message: Message) => void;
+  scope: Exclude<SearchScope, { channelId: string }>;
+  /** The other choice: this conversation, by what it is. */
+  here?: string;
   /** Who the hits can mention, when not the open conversation's members. */
   members?: readonly MentionMember[];
+} & Elsewhere;
+
+/** The hits outside the open conversation. */
+export type Elsewhere = {
+  /** Names the conversation a hit is in, or the `post` it is in. */
+  place: (message: Message, post?: PostPlace) => string;
+  /** A hit in a channel or `post` whose content warning the user has not
+   * confirmed (GEL-264) shows only where it is. */
+  hidden?: (message: Message, post?: PostPlace) => boolean;
+  /** Whether a post found by its title is left out for the same reason. */
+  postHidden?: (post: PostCard) => boolean;
+  /** Opens another conversation at this message. */
+  open: (message: Message) => void;
+  /** Opens a post whose title matches. */
+  openPost?: (post: PostCard) => void;
 };
 
 /**
@@ -60,20 +76,25 @@ export type WideSearch = {
  */
 export function MessageSearch({
   channelId,
+  forum = false,
   text,
   typed,
   onText,
   people,
   wide,
+  elsewhere = wide,
   searchesWide,
   onScope,
   fold,
   onClose,
+  closeLabel,
   renderMessage,
   listed,
   onJoin,
 }: {
   channelId: string;
+  /** It is a forum: the hits are in its posts. */
+  forum?: boolean;
   /** What is searched for: the field's text once typing paused. */
   text: string;
   /** The field's text as it is. */
@@ -82,18 +103,23 @@ export function MessageSearch({
   /** Whom a filter can name. */
   people: readonly MentionMember[];
   wide?: WideSearch;
+  /** A forum's hits are all in its posts, also without `wide`. */
+  elsewhere?: Elsewhere;
   /** The search covers `wide`, not this conversation alone. */
   searchesWide: boolean;
   onScope: (wide: boolean) => void;
   /** Fold the hits of people the user blocks, as the list does (#565). */
   fold: boolean;
   onClose: () => void;
+  /** Where that leads, when not back to a chat. */
+  closeLabel?: string;
   renderMessage: (message: Message) => ReactNode;
   /** A hit's context hands over to the live list (MessageContextView). */
   listed?: (id: string) => boolean;
   onJoin?: (anchor: Anchor) => void;
 }) {
   const t = useT(chat);
+  const ts = useT(servers);
   const userId = useUserId();
   const mentionable = useMentions();
   const { roles, me } = mentionable;
@@ -114,7 +140,9 @@ export function MessageSearch({
     lastSelected.current = selected;
   }, [selected]);
   const scope: SearchScope =
-    searchesWide && wide ? wide.scope : { in: "channel", channelId };
+    searchesWide && wide
+      ? wide.scope
+      : { in: forum ? "forum" : "channel", channelId };
   const query = useInfiniteQuery({
     queryKey: searchKey({ userId, generation }, scope, search, order),
     // Each page keeps the order it is in: the last hits stay shown while
@@ -150,8 +178,16 @@ export function MessageSearch({
     () => pages?.flatMap((page) => page.matched) ?? [],
     [pages],
   );
-  const reduced = useReducedMotion();
-  const total = pages?.[0]?.total;
+  const newest = pages?.[0];
+  const posts = (newest?.posts ?? []).filter(
+    (post) => !elsewhere?.postHidden?.(post),
+  );
+  const total =
+    newest?.total === undefined ? undefined : newest.total + posts.length;
+  const places = useMemo(
+    () => Object.assign({}, ...(pages?.map((page) => page.places) ?? [])),
+    [pages],
+  ) as Record<string, PostPlace>;
   if (selected)
     return (
       <MessageContextView
@@ -182,11 +218,13 @@ export function MessageSearch({
               },
               {
                 value: "conversation",
-                label: t(
-                  wide.scope.in === "dms"
-                    ? "search.thisConversation"
-                    : "search.thisChannel",
-                ),
+                label:
+                  wide.here ??
+                  t(
+                    wide.scope.in === "dms"
+                      ? "search.thisConversation"
+                      : "search.thisChannel",
+                  ),
               },
             ]}
             value={searchesWide ? "wide" : "conversation"}
@@ -194,7 +232,7 @@ export function MessageSearch({
           />
         ) : null}
         <button type="button" onClick={onClose} className="lr-search-close">
-          {t("pane.backToChat")}
+          {closeLabel ?? t("pane.backToChat")}
         </button>
       </div>
       <SearchFilterRow text={typed} onText={onText} people={people} />
@@ -238,7 +276,16 @@ export function MessageSearch({
             </button>
           </div>
         ) : null}
-        {query.isSuccess && rows.length === 0 ? (
+        <PostHits
+          posts={posts}
+          onOpen={
+            elsewhere?.openPost &&
+            ((post) =>
+              // The open one is behind the hits.
+              post.id === channelId ? onClose() : elsewhere.openPost?.(post))
+          }
+        />
+        {query.isSuccess && rows.length === 0 && posts.length === 0 ? (
           <p>{t("search.none")}</p>
         ) : null}
         {rows.map((message, index) => {
@@ -253,7 +300,25 @@ export function MessageSearch({
                 }
               />
             ) : null;
-          const place = wide?.place(message);
+          const place = elsewhere?.place(message, places[message.channel_id]);
+          if (wide?.hidden?.(message, places[message.channel_id]))
+            return (
+              <article key={message.id}>
+                <button
+                  type="button"
+                  className="lr-search-hit"
+                  onClick={() => wide.open(message)}
+                >
+                  <p>
+                    <strong>{place}</strong>
+                    <time dateTime={message.created_at}>
+                      {formatWhen(message.created_at)}
+                    </time>
+                  </p>
+                  <p>{ts("contentNotice.hidden")}</p>
+                </button>
+              </article>
+            );
           const name = personName(message.author);
           const gif = asGif(message.gif);
           const line =
@@ -275,8 +340,8 @@ export function MessageSearch({
                   else resultButtons.current.delete(message.id);
                 }}
                 onClick={() => {
-                  if (wide && message.channel_id !== channelId)
-                    wide.open(message);
+                  if (elsewhere && message.channel_id !== channelId)
+                    elsewhere.open(message);
                   else setOpened({ in: text, id: message.id });
                 }}
                 aria-label={
@@ -287,7 +352,10 @@ export function MessageSearch({
                 className="lr-search-hit"
               >
                 <p>
-                  <strong>{name}</strong>
+                  <strong>
+                    {name}
+                    <BotLabel of={message.author} />
+                  </strong>
                   {place ? (
                     <span className="lr-search-place">{place}</span>
                   ) : null}
@@ -316,9 +384,7 @@ export function MessageSearch({
               {message.attachments.length > 0 || gif ? (
                 <div className="lr-search-files">
                   <SmallAttachments attachments={message.attachments} />
-                  {gif ? (
-                    <GifMessageButton gif={gif} reduced={reduced} />
-                  ) : null}
+                  {gif ? <GifMessageButton gif={gif} /> : null}
                 </div>
               ) : null}
             </article>

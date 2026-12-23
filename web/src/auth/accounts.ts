@@ -6,6 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
+import { forgetEndedAccounts } from "../saved/sync.ts";
 import { keepAccountsHere } from "./accountsHere.ts";
 import { useSession } from "./store.ts";
 
@@ -34,6 +35,7 @@ export type Accounts = {
 export async function listAccounts(signal?: AbortSignal): Promise<Accounts> {
   const body = await api<Accounts>("/auth/accounts", signal ? { signal } : {});
   keepAccountsHere(body.accounts.map((account) => account.id));
+  void forgetEndedAccounts();
   return body;
 }
 

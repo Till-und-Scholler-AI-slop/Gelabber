@@ -21,6 +21,7 @@ import {
 } from "./media.ts";
 import { MediaPeer, MediaRetry } from "./mediaPeer.ts";
 import type { LeftCall } from "./leftCall.ts";
+import type { PageReturn } from "./pageReturn.ts";
 import { LivePreviewSender } from "./livePreviewSender.ts";
 import { ReceivedAudio } from "./receivedAudio.ts";
 import { VideoLimits } from "./videoLimits.ts";
@@ -45,7 +46,7 @@ export type RtpSender = MediaSender;
 
 export type VoiceGateway = Pick<
   Gateway,
-  "send" | "onSig" | "onErr" | "onReady" | "onAccount"
+  "send" | "onSig" | "onErr" | "onReady" | "onAccount" | "silent" | "reconnect"
 >;
 
 export type VoiceDeps = {
@@ -126,6 +127,9 @@ export type VoiceSession = {
    * `gone`). "connected" does not clear it: a server that revokes every
    * rebuilt seat would otherwise loop for ever. */
   seatRevocations: number[];
+  /** The seat's generation whose rebuild came due while the account's place
+   * was asked for (GEL-350): it is made up for once that is known. */
+  heldRebuild: number | null;
   /** What this join learned about its way to the media server; it names
    * the cause when the seat cannot be built again (GEL-237). */
   mediaPath: MediaPath;
@@ -212,6 +216,9 @@ export type VoiceSession = {
   /** Who watches the own Live. Kept over a reconnect, so whoever still
    * watches then is no new viewer. */
   viewers: LiveViewers;
+  /** Whether the system ended the call while the page was hidden (GEL-350),
+   * once the session is bound. */
+  pageReturn: PageReturn | null;
   /** GEL-226: what the call last heard of the own Live's limit, and when. */
   sentLimit: { limit: LiveLimit | null; at: number };
   /** The own Live's preview image for those who have not joined (GEL-222). */
@@ -259,6 +266,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     seatRecoverySlot: new Map(),
     seatRetry: new MediaRetry(() => (session.deps?.random ?? Math.random)()),
     seatRevocations: [],
+    heldRebuild: null,
     mediaPath: newMediaPath(),
     startedConnections: new WeakSet(),
     seatStarting: 0,
@@ -305,6 +313,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     watchedAway: new Set(),
     autoWatch: new AutoWatch(),
     leftCall: null,
+    pageReturn: null,
     viewers: new LiveViewers(),
     sentLimit: { limit: null, at: -Infinity },
     livePreview: new LivePreviewSender((error) =>

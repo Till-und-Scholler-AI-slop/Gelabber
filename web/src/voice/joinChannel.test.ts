@@ -1,24 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ joinVoice: vi.fn() }));
+const api = vi.hoisted(() => ({
+  answerCall: vi.fn<(id: string, accept: boolean) => Promise<boolean>>(),
+}));
 vi.mock("./session.ts", () => session);
+vi.mock("../dms/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../dms/api.ts")>()),
+  answerCall: api.answerCall,
+}));
 
 import { useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
+import { ApiError } from "../api/client.ts";
 import { blockKeys } from "../blocks/queries.ts";
 import { useConfirm, type ConfirmAnswer } from "../components/confirm.ts";
 import { useToasts } from "../components/toasts.ts";
+import { dmKeys } from "../dms/queries.ts";
+import type { Conversation } from "../dms/types.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Permission } from "../servers/types.ts";
+import type { Permission, ServerDetail } from "../servers/types.ts";
 import {
+  acceptCall,
   canJoinVoice,
   joinCall,
   joinChannel,
   retryCall,
 } from "./joinChannel.ts";
 import { applyVoiceJoin, applyVoiceLeave, resetVoiceRoster } from "./roster.ts";
+import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 afterEach(() => endPreview());
@@ -28,6 +40,14 @@ const server = (
   role: "owner" | "member",
   permissions: ("join_voice" | "send_messages")[],
 ) => ({ id: "s1", role, permissions });
+
+/** A server whose page the account had open, with nothing before its calls. */
+const opened = (id: string) =>
+  queryClient.setQueryData(serverKeys.detail("lena", scopeGeneration(), id), {
+    ...server("member", ["join_voice"]),
+    id,
+    channels: [],
+  });
 
 describe("joining a voice channel", () => {
   it("joins the channel by its name for who may", () => {
@@ -147,6 +167,150 @@ describe("joining during a timeout", () => {
   });
 });
 
+// GEL-264: the notice of a marked channel or an 18+ server comes before the
+// call as it comes before the page.
+describe("joining behind a content warning", () => {
+  const membership = server("member", ["join_voice"]);
+  const calls: string[] = [];
+
+  beforeEach(() => {
+    calls.length = 0;
+    vi.stubGlobal("fetch", async (path: RequestInfo | URL) => {
+      calls.push(String(path));
+      return new Response(null, { status: 204 });
+    });
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    setQueryScope("lena", scopeGeneration());
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      {
+        ...membership,
+        adult: true,
+        adult_notice: true,
+        channels: [{ ...sofa, content_warning: "spoiler" }],
+        channel_notices: ["sofa"],
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    queryClient.clear();
+    setQueryScope(null, scopeGeneration());
+    useConfirm.setState({ pending: null });
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  const asked = async (title: string) => {
+    await vi.waitFor(() =>
+      expect(useConfirm.getState().pending?.title).toBe(title),
+    );
+    const { pending, answer } = useConfirm.getState();
+    return (yes: boolean) => answer(pending!.id, yes);
+  };
+
+  it("confirms the server's, then the channel's, then joins", async () => {
+    joinChannel(membership, sofa);
+    (await asked("Diese Inhalte sind nur für Erwachsene"))(true);
+    (await asked("Dieser Kanal enthält Spoiler"))(true);
+    await vi.waitFor(() => expect(session.joinVoice).toHaveBeenCalledOnce());
+    expect(calls.map((path) => path.replace(/^.*\/api/, ""))).toEqual([
+      "/servers/s1/acknowledge",
+      "/channels/sofa/acknowledge",
+    ]);
+  });
+
+  // A ring from a server this page has not opened.
+  it("reads a server it does not know before it asks and joins", async () => {
+    queryClient.removeQueries({
+      queryKey: serverKeys.detail("lena", scopeGeneration(), "s1"),
+    });
+    const detail: ServerDetail = {
+      id: "s1",
+      name: "Runde",
+      rail_folder: null,
+      owner_id: "jonas",
+      created_at: "2026-12-01T00:00:00Z",
+      role: "member",
+      permissions: ["join_voice"],
+      member_permissions: ["join_voice"],
+      blocked: false,
+      timeout_until: null,
+      waiting_until: null,
+      joins_pause: null,
+      default_notify_level: "all",
+      afk_channel_id: null,
+      afk_timeout_s: 900,
+      system_channel_id: null,
+      banner_url: null,
+      description: "",
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
+      categories: [],
+      channels: [
+        {
+          ...sofa,
+          server_id: "s1",
+          category_id: null,
+          kind: "voice",
+          topic: null,
+          created_at: "2026-12-01T00:00:00Z",
+          limited: false,
+          role_ids: [],
+          user_limit: null,
+          audio_quality: "standard",
+          content_warning: "spoiler",
+        },
+      ],
+      channel_notices: ["sofa"],
+      members: [],
+      roles: [],
+      emoji: [],
+    };
+    vi.stubGlobal("fetch", async (path: RequestInfo | URL) =>
+      String(path).endsWith("/acknowledge")
+        ? new Response(null, { status: 204 })
+        : Response.json(detail),
+    );
+    joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
+    const answer = await asked("Dieser Kanal enthält Spoiler");
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    answer(true);
+    await vi.waitFor(() => expect(session.joinVoice).toHaveBeenCalledOnce());
+  });
+
+  it("says so instead of joining when that server cannot be read", async () => {
+    queryClient.clear();
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "not_found" }, { status: 404 }),
+    );
+    joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
+    await vi.waitFor(() =>
+      expect(useToasts.getState().toasts[0]?.message).toContain(
+        "Der Server konnte nicht geladen werden.",
+      ),
+    );
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    useToasts.setState({ toasts: [] });
+  });
+
+  it("neither confirms nor joins when it is turned down", async () => {
+    joinChannel(membership, sofa);
+    (await asked("Diese Inhalte sind nur für Erwachsene"))(false);
+    await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
+    expect(calls).toEqual([]);
+    expect(session.joinVoice).not.toHaveBeenCalled();
+  });
+});
+
 // GEL-158: a full channel says so, and a running call stays where it is.
 describe("joining a full channel", () => {
   const membership = server("member", ["join_voice"]);
@@ -244,6 +408,7 @@ describe("joining a channel someone blocked is in", () => {
     });
     // As the sign-in does: the cache keeps nobody else's entries.
     setQueryScope("lena", scopeGeneration());
+    opened("s1");
     queryClient.setQueryData(blockKeys.list("lena", scopeGeneration()), [
       { id: "max", name: "Max", avatar_url: null, created_at: "" },
     ]);
@@ -308,7 +473,9 @@ describe("joining a channel someone blocked is in", () => {
     applyVoiceJoin("s2", "max", "dach");
     join("dach");
     expect(asked()).toBeNull();
-    queryClient.clear();
+    queryClient.removeQueries({
+      queryKey: blockKeys.list("lena", scopeGeneration()),
+    });
     join("keller");
     expect(asked()).toBeNull();
     expect(joined()).toEqual(["dach", "keller"]);
@@ -333,5 +500,135 @@ describe("joining a channel someone blocked is in", () => {
         },
       ],
     ]);
+  });
+});
+
+// GEL-322: the call of a direct message or a group.
+describe("a conversation's call", () => {
+  const dm = (id: string) => ({
+    serverId: id,
+    channelId: id,
+    channelName: "Mia",
+  });
+  const lounge = { serverId: "s1", channelId: "lounge", channelName: "Lounge" };
+  const inCall = (call: typeof lounge) =>
+    useVoice.setState({ ...IDLE_VOICE, status: "joined", ...call }, true);
+  const asked = () => useConfirm.getState().pending;
+  const answer = async (choice: ConfirmAnswer) => {
+    useConfirm.getState().answer(asked()!.id, choice);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const joined = () =>
+    session.joinVoice.mock.calls.map(([input]) => input.channelId);
+
+  beforeEach(() => {
+    api.answerCall.mockReset();
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    setQueryScope("lena", scopeGeneration());
+    opened("s1");
+    queryClient.setQueryData(blockKeys.list("lena", scopeGeneration()), []);
+  });
+  afterEach(() => {
+    const open = asked();
+    if (open) useConfirm.getState().answer(open.id, false);
+    useVoice.setState({ ...IDLE_VOICE }, true);
+    useToasts.setState({ toasts: [] });
+    resetVoiceRoster();
+    queryClient.clear();
+    setQueryScope(null, scopeGeneration());
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  it.each([
+    ["a voice channel for a conversation", lounge, dm("d1")],
+    ["a conversation for a voice channel", { ...dm("d1") }, lounge],
+    ["a conversation for another", { ...dm("d1") }, dm("d2")],
+  ])("asks before it leaves %s", async (_, from, to) => {
+    inCall(from);
+    joinCall(to);
+    expect(asked()).toMatchObject({
+      title: "Anruf wechseln?",
+      message: `Du verlässt damit den laufenden Anruf (${from.channelName}).`,
+      confirmLabel: "Wechseln",
+    });
+    await answer(false);
+    expect(joined()).toEqual([]);
+
+    joinCall(to);
+    await answer(true);
+    expect(session.joinVoice.mock.calls).toEqual([[to]]);
+  });
+
+  it("asks nothing between voice channels, or without a running call", () => {
+    joinCall({ ...dm("d1"), ring: true });
+    expect(session.joinVoice.mock.calls).toEqual([
+      [{ ...dm("d1"), ring: true }],
+    ]);
+    inCall(lounge);
+    joinCall({ serverId: "s1", channelId: "bar", channelName: "Bar" });
+    expect(asked()).toBeNull();
+    expect(joined()).toEqual(["d1", "bar"]);
+  });
+
+  it("names the conversation the account is in on another device", async () => {
+    queryClient.setQueryData<Conversation[]>(
+      dmKeys.list("lena", scopeGeneration()),
+      [
+        {
+          id: "d9",
+          kind: "dm",
+          created_at: "",
+          peer: { id: "mia", name: "Mia", avatar_url: null },
+        },
+      ],
+    );
+    applyVoiceJoin("d9", "lena", "d9");
+    joinCall(dm("d1"));
+    expect(asked()?.title).toBe(
+      "Du bist auf einem anderen Gerät im Anruf: Mia.",
+    );
+    await answer(true);
+    expect(session.joinVoice.mock.calls).toEqual([
+      [{ ...dm("d1"), takeOver: true }],
+    ]);
+  });
+
+  it("„Annehmen“ joins once the server knows the ring", async () => {
+    api.answerCall.mockResolvedValue(true);
+    const taken = vi.fn();
+    acceptCall(dm("d1"), taken);
+    expect(taken).toHaveBeenCalledOnce();
+    expect(api.answerCall).toHaveBeenCalledExactlyOnceWith("d1", true);
+    await vi.waitFor(() => expect(joined()).toEqual(["d1"]));
+  });
+
+  it("„Annehmen“ answers only after its question", async () => {
+    api.answerCall.mockResolvedValue(true);
+    inCall(lounge);
+    const taken = vi.fn();
+    acceptCall(dm("d1"), taken);
+    await answer(false);
+    expect(taken).not.toHaveBeenCalled();
+    expect(api.answerCall).not.toHaveBeenCalled();
+
+    acceptCall(dm("d1"), taken);
+    await answer(true);
+    expect(taken).toHaveBeenCalledOnce();
+    expect(joined()).toEqual(["d1"]);
+  });
+
+  it("„Annehmen“ joins nothing once the ring is over, and says why it failed", async () => {
+    api.answerCall.mockResolvedValue(false);
+    acceptCall(dm("d1"), () => {});
+    await api.answerCall.mock.results[0]!.value;
+    expect(joined()).toEqual([]);
+
+    api.answerCall.mockRejectedValue(new ApiError("blocked", 403, "blocked"));
+    acceptCall(dm("d1"), () => {});
+    await vi.waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
+    expect(joined()).toEqual([]);
   });
 });

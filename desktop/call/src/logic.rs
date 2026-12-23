@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use gelabber_client::AudioQuality;
+use gelabber_client::{AudioQuality, CHANNEL_FULL, RULES_NOT_ACCEPTED};
 use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1441,6 +1441,29 @@ pub fn media_error_message(code: &str) -> &'static str {
         "forbidden" => texts::error_forbidden(),
         _ => texts::error_stream_failed(),
     }
+}
+
+/// Whether the gateway's `code` says no to a join, for the call to end with
+/// its text instead of trying again: `timed_out` a timeout this client did
+/// not know of yet (GEL-113), `waiting_period` a new member's wait
+/// (GEL-157), the rules, which the owner asked everyone to accept again
+/// (GEL-160), and what keeps a person out of a conversation's call
+/// (GEL-322).
+pub fn refuses_join(code: &str) -> bool {
+    matches!(
+        code,
+        "forbidden"
+            | "not_found"
+            | "bad_request"
+            | "timed_out"
+            | "waiting_period"
+            | CHANNEL_FULL
+            | RULES_NOT_ACCEPTED
+            | "call_over"
+            | "call_unavailable"
+            | "blocked"
+            | "peer_deleted"
+    )
 }
 
 /// Where a media error came from.
@@ -3386,6 +3409,23 @@ mod tests {
         assert!(!background_keeps_up(&source("active", 0.0)));
         assert!(background_keeps_up(&source("active", 12.0)));
         assert!(!background_keeps_up(&source("slow", 41.0)));
+    }
+
+    /// GEL-322: what the server says no to a conversation's call with ends
+    /// the join with its own words; what may pass is tried again.
+    #[test]
+    fn a_refused_call_ends_and_says_why() {
+        for (code, said) in [
+            ("call_over", "Der Anruf ist schon vorbei."),
+            ("call_unavailable", "Der Anruf ist gerade nicht möglich."),
+            ("blocked", gelabber_i18n::auth::error_blocked()),
+            ("peer_deleted", gelabber_i18n::auth::error_peer_deleted()),
+        ] {
+            assert!(refuses_join(code), "{code}");
+            assert_eq!(gelabber_client::error_message(code), said);
+        }
+        assert!(refuses_join("forbidden") && refuses_join("not_found"));
+        assert!(!refuses_join("unavailable") && !refuses_join("rate_limited"));
     }
 
     #[test]

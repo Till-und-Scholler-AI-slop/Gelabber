@@ -514,7 +514,7 @@
   margin-top: auto;
   padding: 0 12px;
   border-radius: var(--lr-radius-md);
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   font: 600 13px / 1 var(--lr-font);
   white-space: nowrap;
@@ -558,6 +558,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.overview-card__hidden {
+  margin-top: 4px;
+  color: var(--lr-muted);
+  font: 400 13px / 1.3 var(--lr-font);
+}
 .overview-card__preview-author {
   color: var(--lr-text);
   font-weight: 500;
@@ -594,7 +599,7 @@
   height: 20px;
   padding: 0 7px;
   border-radius: var(--lr-radius-full);
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   font: 700 11px / 20px var(--lr-font);
 }
@@ -696,6 +701,10 @@
   font: 600 14px / 1.3 var(--lr-font);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Outside the name, which a narrow card cuts short: 6px after it. */
+.overview-message__top .bot-label {
+  margin-inline-start: -2px;
 }
 .overview-message__top time {
   flex-shrink: 0;
@@ -855,6 +864,9 @@
   color: var(--lr-text);
   font-weight: 600;
 }
+.overview-shared__by .bot-label {
+  margin-inline-start: 0;
+}
 .overview-shared__by time {
   flex-shrink: 0;
 }
@@ -862,7 +874,7 @@
   content: "· ";
 }
 .lr-channel-content {
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
 }
 .member-profile {
   display: flex;
@@ -969,7 +981,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 18px;
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   border: 1px solid transparent;
   border-radius: 9px;
@@ -984,14 +996,14 @@
   opacity: 0.55;
   cursor: wait;
 }
-html[data-compact-rooms="true"] .voice-room {
+html[data-density="compact"] .voice-room {
   padding-block: 16px;
 }
-html[data-compact-rooms="true"] .voice-room-avatar {
+html[data-density="compact"] .voice-room-avatar {
   width: 64px;
   height: 64px;
 }
-html[data-compact-rooms="true"] .voice-room-participants {
+html[data-density="compact"] .voice-room-participants {
   gap: 12px;
   margin-block: 16px;
 }
@@ -1019,4 +1031,13 @@ html[data-compact-rooms="true"] .voice-room-participants {
   display: flex;
   justify-content: flex-end;
   margin-top: -10px;
+}
+/* The bar has its link to the whiteboard; a phone shows no bar. */
+.overview-whiteboard {
+  display: none;
+}
+@container app (max-width: 800px) {
+  .overview-whiteboard {
+    display: inline-flex;
+  }
 }

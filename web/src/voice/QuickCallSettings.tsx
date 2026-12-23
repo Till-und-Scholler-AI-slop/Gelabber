@@ -53,6 +53,7 @@ import {
   onlyDevice,
   useMediaDevices,
 } from "./devices.ts";
+import { SpeakerField } from "./SpeakerField.tsx";
 import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
 import { createMicrophoneSession, sentLevelMeter } from "./microphone.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
@@ -238,7 +239,6 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
   const micLive = useVoice((s) => s.mic === "live" || s.mic === "ptt-idle");
   const { devices, loaded, reveal } = useMediaDevices();
   const microphone = deviceChoices(devices.audioinput, settings.audioInputId);
-  const speaker = deviceChoices(devices.audiooutput, settings.audioOutputId);
   const camera = deviceChoices(devices.videoinput, settings.videoInputId);
   const [denied, setDenied] = useState(false);
   return (
@@ -275,24 +275,7 @@ export function QuickCallSettings({ onMore }: { onMore: () => void }) {
           </div>
         ) : null}
       </div>
-      {canChooseSpeaker() ? (
-        <div className="voice-quick-field">
-          <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
-          <Select
-            id={`${ids}-speaker`}
-            value={speaker.value}
-            onChange={(event) =>
-              settings.patch({ audioOutputId: event.target.value })
-            }
-          >
-            {speaker.options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-      ) : null}
+      <SpeakerField />
       {capable.camera ? (
         <div className="voice-quick-field">
           <label htmlFor={`${ids}-camera`}>{t("camera.title")}</label>
@@ -528,38 +511,15 @@ export function OutputSettings({
   onMore: () => void;
 }) {
   const t = useT(voiceSettings);
-  const ids = useId();
-  const settings = useMediaSettings();
   const openSettings = useOpenMediaSettings();
-  const { devices } = useMediaDevices();
-  const speaker = deviceChoices(devices.audiooutput, settings.audioOutputId);
-  const chooseSpeaker = canChooseSpeaker();
   return (
     <div
       className="voice-quick"
       tabIndex={-1}
       {...dialogFocusWhen(!focusField)}
     >
-      {chooseSpeaker ? (
-        <div className="voice-quick-field">
-          <label htmlFor={`${ids}-speaker`}>{t("output.speaker")}</label>
-          <Select
-            id={`${ids}-speaker`}
-            {...dialogFocusWhen(focusField)}
-            value={speaker.value}
-            onChange={(event) =>
-              settings.patch({ audioOutputId: event.target.value })
-            }
-          >
-            {speaker.options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-      ) : null}
-      <CallSound focus={focusField && !chooseSpeaker} />
+      <SpeakerField focus={focusField} />
+      <CallSound focus={focusField && !canChooseSpeaker()} />
       <Button
         size="sm"
         variant="ghost"

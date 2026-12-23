@@ -25,7 +25,7 @@ pub enum Kind {
     /// A channel of the server (GEL-338), with its category's name, which
     /// tells two channels of one name apart.
     Channel {
-        voice: bool,
+        channel: ChannelKind,
         category: Option<String>,
     },
     /// One of the server's own emoji (GEL-349) and where its picture is.
@@ -46,6 +46,8 @@ pub struct Face {
     /// in the member's name: the suggestions find them by it too, and the
     /// initials come from it.
     pub account: Option<String>,
+    /// A bot (GEL-292).
+    pub bot: bool,
 }
 
 /// Someone, a role, a channel or a server's emoji a draft can name.
@@ -73,8 +75,13 @@ impl Member {
             avatar: member.server_avatar().map(str::to_owned),
             nickname: None,
             account: member.nickname.is_some().then(|| member.name.clone()),
+            bot: member.is_bot(),
         };
         Self::person(member.user_id, member.server_name()).with_face(face)
+    }
+
+    pub fn is_bot(&self) -> bool {
+        matches!(&self.kind, Kind::Person(face) if face.bot)
     }
 
     pub fn with_face(self, face: Face) -> Self {
@@ -280,7 +287,7 @@ pub fn server_channels(detail: &ServerDetail) -> Vec<Member> {
             id: channel.id,
             name: channel.name().to_owned(),
             kind: Kind::Channel {
-                voice: channel.kind == ChannelKind::Voice,
+                channel: channel.kind,
                 category: channel.category_id.and_then(|id| {
                     let category = detail.categories.iter().find(|c| c.id == id)?;
                     Some(category.name().to_owned())
@@ -295,7 +302,7 @@ pub fn server_channels(detail: &ServerDetail) -> Vec<Member> {
 pub struct ChannelTag {
     pub server: Uuid,
     pub name: String,
-    pub voice: bool,
+    pub kind: ChannelKind,
 }
 
 /// Every channel this client knows: those of the servers it has loaded. The
@@ -313,7 +320,7 @@ pub fn known_channels(state: &State) -> Channels {
                 let tag = ChannelTag {
                     server,
                     name: channel.name().to_owned(),
-                    voice: channel.kind == ChannelKind::Voice,
+                    kind: channel.kind,
                 };
                 (channel.id, tag)
             })
@@ -971,7 +978,7 @@ mod tests {
             id: Uuid::from_u128(n),
             name: name.into(),
             kind: Kind::Channel {
-                voice: false,
+                channel: ChannelKind::Text,
                 category: category.map(str::to_owned),
             },
         }
@@ -1074,7 +1081,7 @@ mod tests {
         let tag = ChannelTag {
             server: Uuid::nil(),
             name: "allgemein".into(),
-            voice: false,
+            kind: ChannelKind::Text,
         };
         let channels = HashMap::from([(Uuid::from_u128(10), tag)]);
         let at = chrono::Local

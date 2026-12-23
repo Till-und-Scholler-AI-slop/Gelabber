@@ -4,11 +4,13 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { serverNow } from "../api/client.ts";
 import { blocksAuthor, useBlocks } from "../blocks/queries.ts";
-import { scopeGeneration, stampHolds } from "../auth/scope.ts";
+import { scopeGeneration, stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { notifiedName } from "../components/personName.ts";
 import { conversationName } from "../dms/group.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { knownChannels } from "../servers/knownChannels.ts";
 import { readPlace, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
@@ -77,6 +79,8 @@ import {
 import { nicknamesOf } from "../people/nicknames.ts";
 import { asGif } from "./types.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
+import { cachedPost } from "../forums/queries.ts";
+import { postName } from "../forums/postName.ts";
 
 /** The new message of a create event; the message cache reports a malformed
  *  one, and no toast shows for it. */
@@ -103,6 +107,23 @@ function announcedMessage(
     message,
     at: message.edited_at ?? message.created_at,
     key: `${message.id}:mentioned`,
+  };
+}
+
+/** The message of an `mp` frame as the event of its post's topic, which this
+ * account does not have: written, or edited to name it. */
+export function mentionEvent(
+  serverId: string,
+  message: { channel_id: string; mentioned_now?: string[] },
+  userId: string,
+): ChatEvent {
+  return {
+    op: "e",
+    t: message.mentioned_now?.includes(userId) ? "e" : "c",
+    s: serverId,
+    c: message.channel_id,
+    n: 0,
+    d: message,
   };
 }
 
@@ -156,6 +177,63 @@ export function channelLabel(
   return channel.kind === "voice"
     ? translate(chat, "toast.voiceChat", { voice: channel.name })
     : `#${channel.name}`;
+}
+
+/** The post an event happened in, as far as it is known here: one the account
+ * follows has an unread row, an open one its card. */
+type PostOf = { forumId: string; title: string; following: boolean };
+
+function postOf(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  { c }: Place,
+): PostOf | undefined {
+  if (!c) return undefined;
+  const row = client
+    .getQueryData<ReadState[]>(readKey(stamp))
+    ?.find((current) => current.channel_id === c);
+  if (row?.forum_id)
+    return {
+      forumId: row.forum_id,
+      title: row.title ?? "",
+      following: row.following ?? true,
+    };
+  const post = cachedPost(client, stamp, c);
+  return (
+    post && {
+      forumId: post.forum_id,
+      title: post.title,
+      following: post.following,
+    }
+  );
+}
+
+/** Where a message landed, with its server: "#allgemein · Runde", "hilfe › Wie
+ * richte ich… · Runde". Each part is cut on its own, so a long channel name
+ * leaves the server in a notification's title. Someone wrote a post's title,
+ * so an unconfirmed content warning of its forum leaves it out (GEL-264). */
+export function placeLabel(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  place: Place,
+  dm: boolean,
+  post: Pick<PostOf, "forumId" | "title"> | undefined = dm
+    ? undefined
+    : postOf(client, stamp, place),
+): string {
+  const { userId, generation } = stamp;
+  const forum =
+    post &&
+    channelOf(client, userId, generation, { s: place.s, c: post.forumId });
+  const title =
+    post && !contentHidden(client, stamp, place, post.forumId)
+      ? post.title
+      : "";
+  const where = forum
+    ? postName(titlePart(forum.name), titlePart(title))
+    : titlePart(title || channelLabel(client, userId, generation, place, dm));
+  const server = dm ? undefined : serverName(client, userId, generation, place);
+  return server ? `${where} · ${titlePart(server)}` : where;
 }
 
 /** The conversation of the DM list with id `channelId`, if cached. */
@@ -228,6 +306,36 @@ export function eventLooks(
     serverKeys.detail(userId, generation, event.s),
   )?.members;
   return members ? serverLooks(members) : null;
+}
+
+/** Whether the user still has to confirm the content warning of the place's
+ * `listed` channel, a post's forum, or of its server (GEL-264), as cached. A
+ * channel that is not known here counts as hidden, unless nothing in its
+ * server is. */
+function contentHidden(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  place: Place,
+  listed: string,
+): boolean {
+  const detail = client.getQueryData<ServerDetail>(
+    serverKeys.detail(stamp.userId, stamp.generation, place.s),
+  );
+  if (detail && contentNotice(detail, listed)) return true;
+  const rows = client.getQueryData<ReadState[]>(readKey(stamp));
+  const row = rows?.find((current) => current.channel_id === listed);
+  if (row) return row.content_hidden === true;
+  // What this device kept of the server may be from before the warning.
+  if (detail && !detail.saved)
+    return (
+      !detail.channels.some((channel) => channel.id === listed) &&
+      (detail.channel_notices ?? []).length > 0
+    );
+  return (
+    rows?.some(
+      (current) => current.server_id === place.s && current.content_hidden,
+    ) ?? true
+  );
 }
 
 /** The server's name, for a notification's title; none while its detail is
@@ -318,11 +426,14 @@ export function createMessageNoticeMemory(): MessageNoticeMemory {
 }
 
 /** One gateway chat event in; a popup, a system notification and the cue
- * out, as the conversation's level and this device's switches want them. */
+ * out, as the conversation's level and this device's switches want them.
+ * `named` is the post of a message that names the account in one it does not
+ * follow, or that is new in one it follows after a quiet time (`mp`,
+ * GEL-272). */
 export function createMessageNotices(
   deps: MessageNoticeDeps,
   memory: MessageNoticeMemory = createMessageNoticeMemory(),
-): (event: ChatEvent) => void {
+): (event: ChatEvent, named?: { forumId: string; title: string }) => void {
   const { client, userId, generation } = deps;
   // Once for a burst, never on a phone (its notifications sound as the
   // device is set) and never into a deafened call. And once for all
@@ -333,8 +444,15 @@ export function createMessageNotices(
     if (device.mobile || device.deafened || !deps.holds()) return;
     if (memory.sound.take("", deps.now())) deps.turn(deps.sound);
   };
-  return (event) => {
+  return (event, named) => {
     if (!deps.holds() || !event.c) return;
+    const dm = isDmTopic(event.s, event.c);
+    const known = dm
+      ? undefined
+      : postOf(client, { userId, generation }, event);
+    // An open post that is not followed raises nothing by itself.
+    if (!named && known && !known.following) return;
+    const post = named ?? known;
     const announced = announcedMessage(event, userId);
     if (!announced) return;
     const { message } = announced;
@@ -344,34 +462,47 @@ export function createMessageNotices(
     // Someone blocked raises nothing, not even a mention (#565).
     if (!own && blocksAuthor(client, userId, generation, message.author.id))
       return;
-    const dm = isDmTopic(event.s, event.c);
     // Level and mute of the conversation (#242), from the unread rows.
     // A conversation too new for a row yet follows its own setting, its
     // category's and its server's, as the row would (#276).
+    const unread = client
+      .getQueryData<ReadState[]>(readKey({ userId, generation }))
+      ?.find((current) => current.channel_id === event.c);
     const row =
-      client
-        .getQueryData<ReadState[]>(readKey({ userId, generation }))
-        ?.find((current) => current.channel_id === event.c) ??
+      unread ??
       conversationSetting(
         client.getQueryData<NotificationSetting[]>(
           settingsKey({ userId, generation }),
         ),
-        event.c,
-        dm ? null : readPlace(client, { userId, generation }, event.s, event.c),
+        post?.forumId ?? event.c,
+        dm
+          ? null
+          : readPlace(
+              client,
+              { userId, generation },
+              event.s,
+              post?.forumId ?? event.c,
+            ),
         deps.serverNow(),
       );
     // Where `@everyone` and `@here` are ignored, only a personal mention
-    // counts (GEL-207); an edit that adds no other is no news.
+    // counts (GEL-207); an edit that adds no other is no news. An `mp` frame
+    // leaves out whom the message answers, but lists them as mentioned.
     const mentioned =
       !own &&
-      countsAsMention(
-        message,
-        userId,
-        row?.suppress_everyone ?? false,
-        dm ? undefined : myRoles(client, userId, generation, event.s),
-      );
+      ((named !== undefined && message.mentions.includes(userId)) ||
+        countsAsMention(
+          message,
+          userId,
+          row?.suppress_everyone ?? false,
+          dm ? undefined : myRoles(client, userId, generation, event.s),
+        ));
     if (event.t === "e" && !mentioned) return;
-    if (!wantsNotification(row, { dm, mentioned }, deps.serverNow())) return;
+    // A reply in a post the account follows is wanted as one to its own
+    // message is.
+    const addressed = mentioned || (!own && post !== undefined);
+    if (!wantsNotification(row, { dm, mentioned: addressed }, deps.serverNow()))
+      return;
     const situation = {
       hidden: device.hidden,
       focused: device.focused,
@@ -390,7 +521,7 @@ export function createMessageNotices(
     // off, that is when they are missed (GEL-201).
     if (
       !own &&
-      (dm || mentioned) &&
+      (dm || addressed) &&
       !situation.doNotDisturb &&
       situation.ageMs < LIVE_MESSAGE_MS
     )
@@ -411,7 +542,7 @@ export function createMessageNotices(
       ...situation,
       toast: decision.toast,
       dm,
-      mentioned,
+      mentioned: addressed,
       openConversationSound: device.openConversationSound,
       announcedElsewhere: elsewhere !== null,
     });
@@ -420,16 +551,9 @@ export function createMessageNotices(
     if (!decision.toast && !decision.desktop) return;
     // Two servers may each have an #allgemein: the popup and the
     // notification say which one, in the same order (GEL-201, GEL-514).
-    // A DM's author names it. Each part is cut on its own, so a long
-    // channel name leaves the server in a notification's title; the
-    // popup's one line may still clip both long names.
-    const server = dm
-      ? undefined
-      : serverName(client, userId, generation, event);
-    const where = channelLabel(client, userId, generation, event, dm);
-    const label = server
-      ? `${titlePart(where)} · ${titlePart(server)}`
-      : titlePart(where);
+    // A DM's author names it. The popup's one line may still clip both long
+    // names.
+    const label = placeLabel(client, { userId, generation }, event, dm, post);
     const names = conversationNames(client, userId, generation, event, dm);
     const preview = messagePreview(
       message,
@@ -446,6 +570,14 @@ export function createMessageNotices(
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";
     const looks = eventLooks(client, userId, generation, event, dm);
     const author = shownPerson(message.author, nicknamesOf(userId), looks);
+    const unconfirmed =
+      !dm &&
+      contentHidden(
+        client,
+        { userId, generation },
+        event,
+        post?.forumId ?? event.c,
+      );
     if (decision.toast)
       deps.toast({
         // On its stage, with the chat closed: the preview there.
@@ -457,11 +589,19 @@ export function createMessageNotices(
         channelLabel: label,
         // As the viewer sees the author: their nickname for them (GEL-313),
         // else, in a server, the author's there (GEL-91).
-        author: author.name,
-        authorId: message.author.id,
-        authorAvatar: author.avatarUrl,
-        mentioned,
-        preview,
+        ...(unconfirmed
+          ? {
+              author: translate(chat, "notify.newMessage"),
+              hidden: true,
+              preview: "",
+            }
+          : {
+              author: notifiedName(message.author, author.name),
+              authorId: message.author.id,
+              authorAvatar: author.avatarUrl,
+              mentioned,
+              preview,
+            }),
       });
     const now = deps.now();
     const pacing = memory.pacing;
@@ -487,7 +627,10 @@ export function createMessageNotices(
             {
               // As a push names them: never by the viewer's own
               // nickname, in a server by the author's there (GEL-91).
-              author: displayName(message.author, new Map(), looks),
+              author: notifiedName(
+                message.author,
+                displayName(message.author, new Map(), looks),
+              ),
               // A group's author does not name it: titled like a
               // channel, with the group as the place (GEL-311).
               dm:
@@ -497,6 +640,7 @@ export function createMessageNotices(
               mentioned,
               label,
               preview,
+              unconfirmed,
             },
           ),
           channelId,
@@ -504,7 +648,7 @@ export function createMessageNotices(
           createdAt: announced.at,
           path: conversationPath(dm, event.s, channelId, voiceChat),
           user: userId,
-          icon: author.avatarUrl,
+          icon: unconfirmed ? null : author.avatarUrl,
           counted: true,
           missed,
         },
@@ -575,52 +719,64 @@ export function useMessageToastsBridge(): void {
         memory: createMessageNoticeMemory(),
       };
     const stamp = { userId, generation };
-    return getGateway().onEvent(
-      createMessageNotices(
-        {
-          client,
-          userId,
-          generation,
-          holds: () => stampHolds(stamp),
-          now: Date.now,
-          serverNow,
-          device: () => {
-            const settings = useMediaSettings.getState();
-            return {
-              toasts: settings.messageToasts,
-              voiceChatPreview: settings.voiceChatPreview,
-              voiceChatPage: useVoiceChatState.getState().page,
-              desktop: settings.desktopNotify,
-              openConversationSound: settings.openConversationSound,
-              hidden: typeof document !== "undefined" && document.hidden,
-              focused: typeof document === "undefined" || document.hasFocus(),
-              viewingChannelId: viewing.current,
-              doNotDisturb: isDoNotDisturb(),
-              mobile: useInstallation.getState().mobile,
-              deafened: useVoice.getState().deafened,
-            };
-          },
-          elsewhere: announcedElsewhere,
-          toast: (toast) => useMessageToasts.getState().push(toast),
-          notify: showMessageNotification,
-          sound: playMessageSound,
-          turn: (play) => void oneCue(userId, play),
-          open: (dm, serverId, channelId, voiceChat) => {
-            window.focus();
-            if (dm) {
-              void navigate({ to: "/d/$channelId", params: { channelId } });
-            } else {
-              if (voiceChat) askForVoiceChat(channelId);
-              void navigate({
-                to: "/s/$serverId/c/$channelId",
-                params: { serverId, channelId },
-              });
-            }
-          },
-          addressed: () => offerNotifications(userId),
+    const announce = createMessageNotices(
+      {
+        client,
+        userId,
+        generation,
+        holds: () => stampHolds(stamp),
+        now: Date.now,
+        serverNow,
+        device: () => {
+          const settings = useMediaSettings.getState();
+          return {
+            toasts: settings.messageToasts,
+            voiceChatPreview: settings.voiceChatPreview,
+            voiceChatPage: useVoiceChatState.getState().page,
+            desktop: settings.desktopNotify,
+            openConversationSound: settings.openConversationSound,
+            hidden: typeof document !== "undefined" && document.hidden,
+            focused: typeof document === "undefined" || document.hasFocus(),
+            viewingChannelId: viewing.current,
+            doNotDisturb: isDoNotDisturb(),
+            mobile: useInstallation.getState().mobile,
+            deafened: useVoice.getState().deafened,
+          };
         },
-        deliveries.current.memory,
-      ),
+        elsewhere: announcedElsewhere,
+        toast: (toast) => useMessageToasts.getState().push(toast),
+        notify: showMessageNotification,
+        sound: playMessageSound,
+        turn: (play) => void oneCue(userId, play),
+        open: (dm, serverId, channelId, voiceChat) => {
+          window.focus();
+          if (dm) {
+            void navigate({ to: "/d/$channelId", params: { channelId } });
+          } else {
+            if (voiceChat) askForVoiceChat(channelId);
+            void navigate({
+              to: "/s/$serverId/c/$channelId",
+              params: { serverId, channelId },
+            });
+          }
+        },
+        addressed: () => offerNotifications(userId),
+      },
+      deliveries.current.memory,
     );
+    const gateway = getGateway();
+    const stops = [
+      gateway.onEvent((event) => announce(event)),
+      gateway.onAccount((frame) => {
+        if (frame.op !== "mp" || !isMessage(frame.d)) return;
+        announce(mentionEvent(frame.s, frame.d, userId), {
+          forumId: frame.c,
+          title: frame.t,
+        });
+      }),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
   }, [client, me, navigate]);
 }

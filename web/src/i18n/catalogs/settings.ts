@@ -74,17 +74,68 @@ export const settings = defineCatalog(
     "appearance.scale.size200": "200 %",
     "appearance.scaleNarrow":
       "Dieses Fenster ist zu schmal für {chosen}. Bis es breiter ist, gilt {drawn}.",
-    "appearance.compactRooms": "Kompakte Sprachkanäle",
-    "appearance.compactRoomsHint": "Kleinere Avatare und weniger Abstand.",
+    "appearance.messageDisplay": "Nachrichtenanzeige",
+    "appearance.messageDisplay.cozy": "Gemütlich",
+    "appearance.messageDisplay.compact": "Kompakt",
+    "appearance.messageDisplay.cozyHint":
+      "Mit Avatar, Name und Zeit über dem Text.",
+    "appearance.messageDisplay.compactHint":
+      "Zeit, Name und Text in einer Zeile, ohne Avatare.",
+    "appearance.messageScale": "Textgröße der Nachrichten",
+    "appearance.messageScaleHint":
+      "Gilt nur für den Text der Nachrichten, zusätzlich zur Textgröße der Oberfläche.",
+    "appearance.scale.size87": "87,5 %",
+    "appearance.density": "Dichte",
+    "appearance.densityHint":
+      "Zeilenhöhe und Abstände der Server-, Kanal- und Mitgliederliste. „Kompakt“ macht auch Sprachkanäle enger.",
+    "appearance.density.compact": "Kompakt",
+    "appearance.density.comfortable": "Komfortabel",
+    "appearance.density.spacious": "Geräumig",
     "appearance.participantNames": "Teilnehmernamen immer anzeigen",
     "appearance.participantNamesHint":
       "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare.",
     "appearance.dmPreview": "Nachrichtenvorschau in der DM-Liste",
     "appearance.dmPreviewHint":
       "Zeigt unter jedem Namen den Anfang der letzten Nachricht, sonst den Status.",
+    "appearance.saturation": "Farbsättigung",
+    "appearance.saturationHint":
+      "Macht die Farben jedes Themes blasser, auch die für Online, Warnungen, Fehler, Live und Rollen.",
+    "appearance.saturation.s100": "100 %",
+    "appearance.saturation.s75": "75 %",
+    "appearance.saturation.s50": "50 %",
+    "appearance.saturation.s0": "0 % (Graustufen)",
+    "appearance.hdrLimit": "HDR-Helligkeit begrenzen",
+    "appearance.hdrLimitHint":
+      "Zeigt HDR-Bilder und HDR-Videos nicht heller als die Oberfläche.",
     "appearance.reducedMotion": "Bewegung reduzieren",
-    "appearance.reducedMotionHint":
-      "Berücksichtigt auch die Einstellung deines Geräts.",
+    "appearance.motion.system": "Dem System folgen",
+    "appearance.motion.reduce": "Reduzieren",
+    "appearance.motion.full": "Nicht reduzieren",
+    "appearance.motion.systemHint":
+      "Animationen richten sich nach der Einstellung deines Geräts.",
+    "appearance.motion.reduceHint":
+      "Animationen stehen still, auch wenn dein Gerät sie erlaubt.",
+    "appearance.motion.fullHint":
+      "Animationen laufen, auch wenn dein Gerät sie reduziert.",
+    "appearance.uploadSaver": "Datensparen beim Hochladen",
+    "appearance.uploadSaverHint":
+      "Auf Touchscreens werden Bilder aus „Fotos & Videos“ und „Kamera“ auf höchstens 2048 Pixel verkleinert. „Datei“ lässt sie unverändert.",
+    "appearance.appIcon": "App-Symbol",
+    "appearance.appIcon.amber": "Bernstein",
+    "appearance.appIcon.light": "Hell",
+    "appearance.appIcon.dark": "Dunkel",
+    "appearance.appIconHint":
+      "Gilt für das Logo beim Start und beim Anmelden. Das Symbol der installierten Web-App bleibt gleich.",
+    "appearance.accessibility": "Tastatur und Barrierefreiheit",
+    "appearance.messages": "Nachrichten",
+    "appearance.autoplayGifs": "GIFs automatisch abspielen",
+    "appearance.autoplayGifsHint":
+      "Wenn aus, spielen GIFs und animierte Bilder erst, wenn du auf sie zeigst oder sie startest.",
+    "appearance.linkPreviews": "Link-Vorschauen anzeigen",
+    "appearance.linkPreviewsHint": "Wenn aus, siehst du nur den Link.",
+    "appearance.showReactions": "Reaktionen anzeigen",
+    "appearance.showReactionsHint":
+      "Wenn aus, siehst du unter Nachrichten keine Reaktionen, auch deine eigenen nicht. Reagieren kannst du weiterhin.",
 
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
@@ -393,6 +444,11 @@ export const settings = defineCatalog(
     "privacy.requests.failed":
       "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
 
+    "privacy.saved.title": "Gespeicherte Unterhaltungen",
+    "privacy.saved.switch": "Letzte Unterhaltungen auf diesem Gerät speichern",
+    "privacy.saved.hint":
+      "Die letzten 50 Nachrichten der 20 zuletzt geöffneten Unterhaltungen erscheinen beim Start sofort und bleiben ohne Verbindung lesbar, Bilder und Dateien nicht. Beim Abmelden oder Ausschalten wird alles gelöscht.",
+
     "privacy.trusted.title": "Vertrauenswürdige Domains",
     "privacy.trusted.hint":
       "Links zu diesen Domains öffnen sich ohne Rückfrage.",
@@ -467,16 +523,67 @@ export const settings = defineCatalog(
     "appearance.scale.size200": "200%",
     "appearance.scaleNarrow":
       "This window is too narrow for {chosen}. Until it is wider, {drawn} is used.",
-    "appearance.compactRooms": "Compact voice channels",
-    "appearance.compactRoomsHint": "Smaller avatars and less spacing.",
+    "appearance.messageDisplay": "Message display",
+    "appearance.messageDisplay.cozy": "Cozy",
+    "appearance.messageDisplay.compact": "Compact",
+    "appearance.messageDisplay.cozyHint":
+      "With the avatar, and the name and time above the text.",
+    "appearance.messageDisplay.compactHint":
+      "Time, name and text on one line, without avatars.",
+    "appearance.messageScale": "Message text size",
+    "appearance.messageScaleHint":
+      "Applies only to the text of messages, on top of the interface’s text size.",
+    "appearance.scale.size87": "87.5%",
+    "appearance.density": "Density",
+    "appearance.densityHint":
+      "Row height and spacing of the server, channel and member lists. “Compact” also tightens voice channels.",
+    "appearance.density.compact": "Compact",
+    "appearance.density.comfortable": "Comfortable",
+    "appearance.density.spacious": "Spacious",
     "appearance.participantNames": "Always show participant names",
     "appearance.participantNamesHint":
       "Otherwise the channel list shows only avatars once a voice channel has 9 people.",
     "appearance.dmPreview": "Message preview in the DM list",
     "appearance.dmPreviewHint":
       "Shows the start of the last message below each name, otherwise the status.",
+    "appearance.saturation": "Colour saturation",
+    "appearance.saturationHint":
+      "Makes the colours of every theme paler, including those for online, warnings, errors, Live and roles.",
+    "appearance.saturation.s100": "100%",
+    "appearance.saturation.s75": "75%",
+    "appearance.saturation.s50": "50%",
+    "appearance.saturation.s0": "0% (greyscale)",
+    "appearance.hdrLimit": "Limit HDR brightness",
+    "appearance.hdrLimitHint":
+      "Shows HDR images and HDR videos no brighter than the interface.",
     "appearance.reducedMotion": "Reduce motion",
-    "appearance.reducedMotionHint": "Also follows your device’s setting.",
+    "appearance.motion.system": "Follow system",
+    "appearance.motion.reduce": "Reduce",
+    "appearance.motion.full": "Don’t reduce",
+    "appearance.motion.systemHint": "Animations follow your device’s setting.",
+    "appearance.motion.reduceHint":
+      "Animations stay still, even if your device allows them.",
+    "appearance.motion.fullHint":
+      "Animations play, even if your device reduces them.",
+    "appearance.uploadSaver": "Data saver for uploads",
+    "appearance.uploadSaverHint":
+      "On touch screens, images from “Photos & videos” and “Camera” are reduced to at most 2048 pixels. “File” leaves them unchanged.",
+    "appearance.appIcon": "App icon",
+    "appearance.appIcon.amber": "Amber",
+    "appearance.appIcon.light": "Light",
+    "appearance.appIcon.dark": "Dark",
+    "appearance.appIconHint":
+      "Applies to the logo at the start and on the sign-in pages. The installed web app’s icon stays the same.",
+    "appearance.accessibility": "Keyboard and accessibility",
+    "appearance.messages": "Messages",
+    "appearance.autoplayGifs": "Play GIFs automatically",
+    "appearance.autoplayGifsHint":
+      "When off, GIFs and animated images play only when you point at them or start them.",
+    "appearance.linkPreviews": "Show link previews",
+    "appearance.linkPreviewsHint": "When off, you see only the link.",
+    "appearance.showReactions": "Show reactions",
+    "appearance.showReactionsHint":
+      "When off, you see no reactions under messages, not even your own. You can still react.",
 
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",
@@ -772,6 +879,11 @@ export const settings = defineCatalog(
     "privacy.card.friendsOnlyHint":
       "Everyone else still sees your name, your picture, whether you are online, your roles and when your account was created. They do not see your status, pronouns, “About me”, banner, accent colour or the servers and friends you share.",
     "privacy.requests.failed": "The setting could not be saved. Try again.",
+
+    "privacy.saved.title": "Saved conversations",
+    "privacy.saved.switch": "Save recent conversations on this device",
+    "privacy.saved.hint":
+      "The last 50 messages of the 20 conversations you opened last appear at once when you start the app and stay readable without a connection, pictures and files do not. Signing out or turning this off deletes everything.",
 
     "privacy.trusted.title": "Trusted domains",
     "privacy.trusted.hint": "Links to these domains open without asking.",

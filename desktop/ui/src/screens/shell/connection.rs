@@ -167,7 +167,11 @@ pub fn show(ui: &mut Ui, status: GatewayStatus, refused: Option<&str>) {
     if let Some(at) = notices.next_timer() {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.0)));
     }
-    let opacity = notices.opacity(now);
+    let opacity = if motion::reduced(&ctx) {
+        1.0
+    } else {
+        notices.opacity(now)
+    };
     if opacity < 1.0 {
         ctx.request_repaint();
     }

@@ -36,7 +36,13 @@ import { askModeration, askNickname, requestMention } from "./requests.ts";
 
 /** Whom the menu is for: their account's name, as mentions and reports
  * carry it. */
-export type MenuPerson = { id: string; name: string; deleted?: boolean };
+export type MenuPerson = {
+  id: string;
+  name: string;
+  deleted?: boolean;
+  bot?: boolean;
+  webhook?: boolean;
+};
 
 /** Where the menu opened, and what it offers there. */
 export type PersonPlace = {
@@ -79,7 +85,11 @@ export function usePersonEntries(
 
   return personMenuEntries(
     {
-      person: { ...person, deleted: person.deleted === true },
+      person: {
+        ...person,
+        deleted: person.deleted === true,
+        bot: Boolean(person.bot ?? member?.bot),
+      },
       self: person.id === me,
       relation: relation === "self" ? undefined : relation,
       blocked,

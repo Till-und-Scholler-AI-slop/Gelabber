@@ -13,7 +13,7 @@ use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{IconButton, eased, focus_ring, keyboard_focus, snap};
+use crate::widgets::{IconButton, eased, eased_fill, focus_ring, keyboard_focus, snap};
 
 /// The primary lg join button (`.voice-room-join`): min-width 180,
 /// `SpeakerIcon 20` + label, at the left of `row`.
@@ -26,22 +26,23 @@ pub fn join_button(ui: &mut Ui, theme: &Theme, row: Rect, label: &str, id: Id) -
     let rect = Rect::from_min_size(row.min, Vec2::new(width, 44.0));
     let response = common::click(ui, rect, id);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let fill = eased(
+    let rest = theme.accent_fill();
+    let fill = eased_fill(
         ui.ctx(),
         response.id.with("hover"),
         response.hovered(),
-        c.accent,
-        theme.primary_hover,
+        rest,
+        rest.map(|c| crate::theme::brightness(c, 1.07)),
     );
     let pressed = response.is_pointer_button_down_on();
     let scale = ui.ctx().animate_value_with_time(
         response.id.with("press"),
         if pressed {
-            crate::theme::motion::PRESS_SCALE
+            crate::theme::motion::press_scale(ui.ctx())
         } else {
             1.0
         },
-        crate::theme::motion::MICRO,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::MICRO),
     );
     let shown = snap(
         ui.ctx(),
@@ -50,8 +51,12 @@ pub fn join_button(ui: &mut Ui, theme: &Theme, row: Rect, label: &str, id: Id) -
     if response.has_focus() && keyboard_focus(ui.ctx()) {
         focus_ring(ui.painter(), shown, theme.radius.sm, theme);
     }
-    ui.painter()
-        .rect_filled(shown, corner(theme.radius.sm), fill);
+    fill.paint(
+        ui.painter(),
+        shown,
+        corner(theme.radius.sm),
+        egui::Stroke::NONE,
+    );
     let x = rect.center().x - content / 2.0;
     icons::paint(
         ui.painter(),
@@ -648,9 +653,11 @@ pub fn view_menu(
 /// entry is the control.
 fn switch_track(ui: &Ui, rect: Rect, id: Id, on: bool) {
     let c = Theme::of(ui.ctx()).c;
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("track"), on, crate::theme::motion::FAST);
+    let t = ui.ctx().animate_bool_with_time(
+        id.with("track"),
+        on,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+    );
     let mix = |from, to| crate::widgets::lerp(from, to, t);
     ui.painter().rect(
         rect,

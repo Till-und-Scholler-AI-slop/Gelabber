@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use gelabber_media_core::opus;
 
-use super::{MonitorUser, logic, monitor, select_input};
+use super::{MonitorUser, logic, monitor, prepare_microphone, select_input};
 use crate::Inner;
 use crate::audio_file::OpusDecoder;
 use crate::recorder::{CaptureSink, Encoder, Microphone};
@@ -44,6 +44,7 @@ impl Microphone for EngineMicrophone {
         let inner = self.0.upgrade().ok_or_else(String::new)?;
         let engine = inner.media.engine().map_err(refusal)?;
         let settings = inner.settings();
+        prepare_microphone(&engine, &settings);
         if !crate::fake_media() {
             select_input(&engine, &settings.input).map_err(refusal)?;
         }

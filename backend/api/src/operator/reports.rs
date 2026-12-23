@@ -444,6 +444,9 @@ async fn report_account(
 ) -> Result<(StatusCode, Json<Filed>), ApiError> {
     let seen = public_profile(&state, user.id, account_id)
         .await?
+        // An operator decides about accounts of people; a bot's messages and
+        // its server can be reported.
+        .filter(|seen| !seen.profile.bot)
         .ok_or(ApiError::NotFound)?;
     rate_limit(&state, user.id)?;
     if account_id == user.id {

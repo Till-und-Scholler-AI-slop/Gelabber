@@ -8,6 +8,7 @@ import {
 
 import { useReadBridge } from "../messages/readState.ts";
 import { useUnreadIndicators } from "../messages/unreadIndicators.ts";
+import { useDisplaySettingsBridge } from "../messages/displaySettings.ts";
 import { useNotificationSettingsBridge } from "../messages/notificationSettings.ts";
 import { useSession } from "../auth/session.ts";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
@@ -16,6 +17,7 @@ import { useDirectoryBridge } from "../discover/queries.ts";
 import { BookmarkDialogs } from "../bookmarks/BookmarkDialogs.tsx";
 import { useBookmarksBridge } from "../bookmarks/queries.ts";
 import { useReminderNoticeBridge } from "../bookmarks/reminderNotices.ts";
+import { useEventNoticeBridge } from "../events/notices.ts";
 import { useBlocksBridge } from "../blocks/queries.ts";
 import { useNicknamesBridge } from "../people/nicknames.ts";
 import { usePrivacyBridge } from "../account/privacy.ts";
@@ -24,6 +26,7 @@ import { ModerationHost } from "./MemberActions.tsx";
 import { useRequestNoticeBridge } from "../friends/notices.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { NoticeBanner } from "../notice/NoticeBanner.tsx";
+import { ThemePreviewBar } from "../theme/ThemePreviewBar.tsx";
 import { useNoticeBridge } from "../notice/queries.ts";
 import { useOperatorBridge } from "../operator/queries.ts";
 import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
@@ -34,6 +37,7 @@ import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { PopoutHost } from "../voice/PopoutHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
+import { useCallMediaMetadata } from "../voice/useCallMediaMetadata.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
 import { useRingNotices } from "../voice/useRingNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
@@ -68,6 +72,7 @@ import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { useForumBridge } from "../forums/queries.ts";
 import { useOutbox } from "../messages/queries.ts";
 import { ForwardHost } from "./ForwardDialog.tsx";
 import { ReportHost } from "../reports/ReportDialog.tsx";
@@ -93,11 +98,13 @@ function AuthenticatedRealtime() {
   useScheduledBridge();
   useBookmarksBridge();
   useReminderNoticeBridge();
+  useEventNoticeBridge();
   useNoticeBridge();
   useOperatorBridge();
   useOperatorInboxBridge();
   useReactionNoticeBridge();
   useReportBridge();
+  useForumBridge();
   return null;
 }
 
@@ -125,12 +132,14 @@ export function AppShell() {
   // Sends that wait for the connection go once it is back (GEL-306).
   useOutbox(user?.id ?? null);
   usePresenceModeBridge(user?.id ?? null);
+  useDisplaySettingsBridge(user?.id ?? null);
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();
   useRingNotices();
   useWhatsNewNotice(user?.id ?? null);
   useCallWakeLock(useVoice((state) => state.status === "joined"));
+  useCallMediaMetadata();
   // On a phone the offer sits at the bottom, with the toasts (GEL-514).
   const offerAtBottom = useOfferAtBottom();
   const offer = user ? <NotificationOffer userId={user.id} /> : null;
@@ -170,6 +179,7 @@ export function AppShell() {
         {user ? <ConnectionNotice /> : null}
         <VersionNotice />
         {user ? <NoticeBanner key={user.id} /> : null}
+        {user ? <ThemePreviewBar /> : null}
         {offerAtBottom ? null : offer}
       </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>

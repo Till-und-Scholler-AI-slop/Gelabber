@@ -9,7 +9,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::controls;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, role_color};
+use crate::theme::{Theme, corner};
 use crate::widgets::{Checkbox, Popover, TextField};
 
 // --------------------------------------------------------- member rows
@@ -33,7 +33,7 @@ pub(crate) fn chip(ui: &Ui, rect: Rect, name: &str, color: RoleColor) {
     dot(
         painter,
         pos2(rect.left() + 13.0, rect.center().y),
-        role_color(color),
+        theme.role_color(color),
         &theme,
     );
     let b = Block::single(ui, name, text::META, theme.c.text);
@@ -137,7 +137,7 @@ impl RoleRow<'_> {
         dot(
             painter,
             pos2(check.right() + 12.0 + 5.0, mid),
-            role_color(self.color),
+            theme.role_color(self.color),
             &theme,
         );
         let nb = Block::single(ui, self.name, self.style, theme.c.text);
@@ -167,6 +167,15 @@ pub(crate) enum Picked {
     Manage,
 }
 
+/// Where a picker opens. A page can list a member twice, a bot under Bots
+/// and Mitglieder: only the one that was clicked opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PickerAt {
+    Members,
+    Bots,
+    Profile,
+}
+
 /// The dashed "+" of a member row at `rect` (24px) and, while open, its
 /// checklist of the custom roles. A checkbox saves at once and the list
 /// stays open.
@@ -175,17 +184,17 @@ pub(crate) fn picker(
     app: &mut AppCtx,
     r: &mut Roles,
     detail: &ServerDetail,
-    member: &Member,
+    (at, member): (PickerAt, &Member),
     rect: Rect,
 ) -> Picked {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let label = texts::members_roles_for(&member.name);
-    let open = r.picker == Some(member.user_id);
+    let open = r.picker == Some((at, member.user_id));
     let response = ui
         .interact(
             rect,
-            Id::unique(("gelabber-role-picker", member.user_id)),
+            Id::unique(("gelabber-role-picker", at, member.user_id)),
             Sense::click(),
         )
         .on_hover_text(&label);
@@ -227,9 +236,9 @@ pub(crate) fn picker(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if response.clicked() {
-        r.toggle_picker(member.user_id);
+        r.toggle_picker(at, member.user_id);
     }
-    picker_popover(ui, app, r, detail, member, rect)
+    picker_popover(ui, app, r, detail, (at, member), rect)
 }
 
 /// The checklist of `member`'s roles while their picker is open, anchored
@@ -240,10 +249,10 @@ pub(crate) fn picker_popover(
     app: &mut AppCtx,
     r: &mut Roles,
     detail: &ServerDetail,
-    member: &Member,
+    (at, member): (PickerAt, &Member),
     anchor: Rect,
 ) -> Picked {
-    if r.picker != Some(member.user_id) {
+    if r.picker != Some((at, member.user_id)) {
         return Picked::Nothing;
     }
     let label = texts::members_roles_for(&member.name);
@@ -252,7 +261,7 @@ pub(crate) fn picker_popover(
     let held = r.member_ids(member);
     let colors: Vec<RoleColor> = rows.iter().map(|x| r.color(&x.role)).collect();
     let mut query = std::mem::take(&mut r.picker_query);
-    let shown = Popover::new(("role-picker", member.user_id), anchor)
+    let shown = Popover::new(("role-picker", at, member.user_id), anchor)
         .align_end()
         .min_width(232.0)
         .padding(12.0)
@@ -263,7 +272,7 @@ pub(crate) fn picker_popover(
     let server = detail.server.id;
     match shown {
         None => {
-            r.toggle_picker(member.user_id);
+            r.toggle_picker(at, member.user_id);
             Picked::Nothing
         }
         Some(Choose::Role(id)) => {
@@ -276,7 +285,7 @@ pub(crate) fn picker_popover(
             Picked::Nothing
         }
         Some(Choose::Manage) => {
-            r.toggle_picker(member.user_id);
+            r.toggle_picker(at, member.user_id);
             Picked::Manage
         }
         Some(Choose::Nothing) => Picked::Nothing,

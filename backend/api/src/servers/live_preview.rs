@@ -21,6 +21,7 @@ use super::permissions::Permission;
 use super::rules;
 use crate::auth::session::CurrentUser;
 use crate::avatars;
+use crate::dms::calls;
 use crate::error::ApiError;
 use crate::gateway::PreviewUpload;
 use crate::image_size;
@@ -41,14 +42,43 @@ pub fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_BYTES))
 }
 
-/// The membership of someone who sees the voice channel, as their call there
-/// reads it.
-async fn in_room(state: &AppState, channel: Uuid, user: Uuid) -> Result<Membership, ApiError> {
-    let (member, channel) = channel::channel_for(&state.db, channel, user).await?;
-    if channel.kind != ChannelKind::Voice {
-        return Err(ApiError::NotFound);
+/// The voice channel as someone who sees it may use it, or the call of their
+/// conversation (GEL-322), where they may everything.
+struct Room {
+    server: Uuid,
+    member: Option<Membership>,
+}
+
+impl Room {
+    async fn of(state: &AppState, channel: Uuid, user: Uuid) -> Result<Self, ApiError> {
+        let (member, channel) = match channel::channel_for(&state.db, channel, user).await {
+            Err(ApiError::NotFound) => {
+                let mut db = state.db.acquire().await?;
+                if !calls::may_stay(&mut db, channel, user).await? {
+                    return Err(ApiError::NotFound);
+                }
+                return Ok(Self {
+                    server: channel,
+                    member: None,
+                });
+            }
+            found => found?,
+        };
+        if channel.kind != ChannelKind::Voice {
+            return Err(ApiError::NotFound);
+        }
+        let member = rules::in_call(state, member, channel.id).await?;
+        Ok(Self {
+            server: member.server.id,
+            member: Some(member),
+        })
     }
-    rules::in_call(state, member, channel.id).await
+
+    fn require(&self, permission: Permission) -> Result<(), ApiError> {
+        self.member
+            .as_ref()
+            .map_or(Ok(()), |member| member.require(permission))
+    }
 }
 
 /// `PUT`: the newest picture of the caller's own Live, `204`.
@@ -58,9 +88,9 @@ async fn upload(
     Id(channel): Id,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let member = in_room(&state, channel, user.id).await?;
-    member.require(Permission::JoinVoice)?;
-    member.require(Permission::GoLive)?;
+    let room = Room::of(&state, channel, user.id).await?;
+    room.require(Permission::JoinVoice)?;
+    room.require(Permission::GoLive)?;
     if avatars::sniff(&body) != Some(JPEG) {
         return Err(ApiError::BadRequest("image must be a JPEG".into()));
     }
@@ -71,7 +101,7 @@ async fn upload(
     }
     let voice = &state.gateway.voice;
     match voice
-        .store_preview(member.server.id, channel, user.id, &body)
+        .store_preview(room.server, channel, user.id, &body)
         .await?
     {
         PreviewUpload::Stored => Ok(StatusCode::NO_CONTENT),
@@ -89,11 +119,9 @@ async fn remove(
     CurrentUser(user): CurrentUser,
     Id(channel): Id,
 ) -> Result<StatusCode, ApiError> {
-    let member = in_room(&state, channel, user.id).await?;
+    let room = Room::of(&state, channel, user.id).await?;
     let voice = &state.gateway.voice;
-    voice
-        .drop_preview(member.server.id, channel, user.id)
-        .await?;
+    voice.drop_preview(room.server, channel, user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -102,8 +130,8 @@ async fn download(
     CurrentUser(viewer): CurrentUser,
     Ids(channel, user): Ids,
 ) -> Result<Response, ApiError> {
-    let member = in_room(&state, channel, viewer.id).await?;
-    if !member.can(Permission::JoinVoice) {
+    let room = Room::of(&state, channel, viewer.id).await?;
+    if room.require(Permission::JoinVoice).is_err() {
         return Err(ApiError::NotFound);
     }
     let image = state

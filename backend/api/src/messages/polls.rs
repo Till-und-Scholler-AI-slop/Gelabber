@@ -391,6 +391,9 @@ async fn voters(
                 name,
                 avatar_url,
                 deleted,
+                // Bots do not vote (`bots::ROUTES`).
+                bot: false,
+                webhook: false,
             })
             .collect(),
     }))
@@ -430,6 +433,7 @@ async fn end(
     if closed {
         info!(message_id = %id, by = %user.id, "poll ended early");
         delivery::wake(&state);
+        crate::forums::posts::changed_in(&state, message.channel_id).await;
     }
     Ok(Json(message))
 }
@@ -491,6 +495,7 @@ async fn close(
     .await?;
     let mut line = stored(tx, line_id, None).await?;
     persist_event(tx, server, EventKind::C, &mut line, None).await?;
+    crate::forums::posts::line_added(tx, line.channel_id, line.created_at).await?;
     Ok(true)
 }
 
@@ -568,6 +573,9 @@ async fn end_one(
     delivery::lock_channel(&mut tx, channel).await?;
     let closed = close(&mut tx, server, id, None).await?;
     tx.commit().await?;
+    if closed {
+        crate::forums::posts::changed_in(state, channel).await;
+    }
     Ok(closed)
 }
 

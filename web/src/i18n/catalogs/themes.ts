@@ -1,6 +1,6 @@
 // Themes: the gallery and editor (Einstellungen → Themes), the theme sync's
-// messages, the contrast check and the small preview of the app. The two
-// Gelabber presets are named here (`preset.<id>`); the other presets' names
+// messages, the contrast check and the small preview of the app. Gelabber's
+// own presets are named here (`preset.<id>`); the other presets' names
 // (Nord, Catppuccin) are proper names and stay as they are.
 import { defineCatalog } from "../catalog.ts";
 
@@ -15,8 +15,11 @@ export const themes = defineCatalog(
     "color.muted": "Sekundärtext",
     "color.accent": "Akzent",
     "color.border": "Rahmen",
+    "color.sidebarText": "Seitenleisten: Text",
+    "color.sidebarMuted": "Seitenleisten: Sekundärtext",
     "color.pickLabel": "{name} wählen",
     "color.hexLabel": "{name} Hexwert",
+    "color.dropperLabel": "{name} vom Bildschirm aufnehmen",
     "style.clear": "Klar",
     "style.soft": "Weich",
     "style.terminal": "Terminal",
@@ -36,7 +39,24 @@ export const themes = defineCatalog(
     "system.hint": "Folgt dem Gerät",
     "preset.dark": "Gelabber Dunkel",
     "preset.light": "Gelabber Hell",
+    "preset.lightDarkSidebars": "Gelabber Hell mit dunklen Seitenleisten",
+    "preset.highContrastLight": "Hoher Kontrast hell",
+    "preset.highContrastDark": "Hoher Kontrast dunkel",
     "system.title": "Wie dein Gerät",
+    "system.pickHint":
+      "Welches Theme erscheint, wenn dein Gerät hell oder dunkel ist.",
+
+    "device.label": "Auf diesem Gerät ein anderes Theme verwenden",
+    "device.off": "Dieses Gerät zeigt das Theme deines Kontos.",
+    "device.on":
+      "Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.",
+    "serverAccents.label": "Akzentfarben von Servern verwenden",
+    "serverAccents.hint":
+      "Hat ein Server eine eigene Akzentfarbe, ersetzt sie dort die deines Themes.",
+
+    "contrastHint.text": "Dein Gerät ist auf mehr Kontrast eingestellt.",
+    "contrastHint.use": "„{name}“ verwenden",
+    "contrastHint.dismiss": "Nicht jetzt",
 
     "action.copy": "Als eigenes Theme kopieren",
     "action.import": "Importieren",
@@ -45,8 +65,10 @@ export const themes = defineCatalog(
     "action.export": "Exportieren",
     "action.retryApply": "Erneut anwenden",
     "action.loadSaved": "Gespeicherten Stand laden",
+    "action.tryOn": "Anprobieren",
     "action.keep": "Behalten",
-    "action.revert": "Zurück zu {name}",
+    "action.random": "Zufällige Farben",
+    "action.send": "Senden an …",
 
     "notice.applied": "„{name}“ angewendet.",
     "notice.saved": "Theme gespeichert und angewendet.",
@@ -57,17 +79,36 @@ export const themes = defineCatalog(
     "discardPending.message":
       "Gelabber lädt dann wieder den Theme-Stand deines Kontos.",
     "delete.title": "Theme „{name}“ löschen?",
+    "card.label": "Theme „{name}“",
+    "send.title": "Theme senden an …",
+    "send.done": "Theme an {name} gesendet.",
+    "send.failed": "Das Theme an {name} wurde nicht gesendet.",
 
     "workbench.draft": "Dein Entwurf",
     "workbench.preview": "Vorschau",
     "workbench.newTheme": "Neues Theme",
     "previewBar.showing": "<b>„{name}“</b> wird angezeigt",
+    "previewBar.label": "Angezeigtes Theme",
     "contrast.title": "Kontrast prüfen",
     "contrast.fix": "Kontraste verbessern",
     "editor.name": "Name",
     "editor.mode": "Modus",
     "editor.style": "Stil",
     "editor.colors": "Farben",
+    "editor.sidebars": "Eigene Textfarben für die Seitenleisten",
+    "gradient.background": "Verlauf im Hintergrund",
+    "gradient.sidebar": "Verlauf in den Seitenleisten",
+    "gradient.accent": "Verlauf im Akzent",
+    "gradient.to": "{name}: zweite Farbe",
+    "gradient.angle": "{name}: Richtung",
+    "gradient.angle0": "Oben",
+    "gradient.angle45": "Oben rechts",
+    "gradient.angle90": "Rechts",
+    "gradient.angle135": "Unten rechts",
+    "gradient.angle180": "Unten",
+    "gradient.highContrast": "Themes mit hohem Kontrast zeigen keine Verläufe.",
+    "gradient.blocked":
+      "Ein Theme mit Verlauf lässt sich erst speichern, wenn alles darauf gut lesbar ist.",
     "editor.save": "Speichern und anwenden",
     "draft.discardTitle": "Ungespeicherten Theme-Entwurf verwerfen?",
     "draft.discardMessage": "Deine Änderungen an diesem Theme gehen verloren.",
@@ -80,6 +121,9 @@ export const themes = defineCatalog(
 
     "issue.text": "Text ist auf mindestens einer Fläche schwer lesbar.",
     "issue.muted": "Sekundärtext braucht mehr Kontrast.",
+    "issue.sidebarText": "Text in den Seitenleisten ist schwer lesbar.",
+    "issue.sidebarMuted":
+      "Sekundärtext in den Seitenleisten braucht mehr Kontrast.",
     "issue.accentInk": "Schrift auf der Akzentfarbe ist schwer lesbar.",
     "issue.accentText": "Links in der Akzentfarbe heben sich zu wenig ab.",
     "issue.border": "Rahmen von Eingabefeldern heben sich zu wenig ab.",
@@ -125,8 +169,11 @@ export const themes = defineCatalog(
     "color.muted": "Secondary text",
     "color.accent": "Accent",
     "color.border": "Borders",
+    "color.sidebarText": "Sidebars: text",
+    "color.sidebarMuted": "Sidebars: secondary text",
     "color.pickLabel": "Pick {name}",
     "color.hexLabel": "{name} hex value",
+    "color.dropperLabel": "Take {name} from the screen",
     "style.clear": "Clear",
     "style.soft": "Soft",
     "style.terminal": "Terminal",
@@ -146,7 +193,24 @@ export const themes = defineCatalog(
     "system.hint": "Follows your device",
     "preset.dark": "Gelabber Dark",
     "preset.light": "Gelabber Light",
+    "preset.lightDarkSidebars": "Gelabber Light with dark sidebars",
+    "preset.highContrastLight": "High contrast light",
+    "preset.highContrastDark": "High contrast dark",
     "system.title": "Same as your device",
+    "system.pickHint":
+      "Which theme shows while your device is light and while it is dark.",
+
+    "device.label": "Use a different theme on this device",
+    "device.off": "This device shows your account’s theme.",
+    "device.on":
+      "What you pick here applies to this device only. Your account keeps “{name}”.",
+    "serverAccents.label": "Use server accent colours",
+    "serverAccents.hint":
+      "If a server has its own accent colour, it replaces the one of your theme there.",
+
+    "contrastHint.text": "Your device is set to more contrast.",
+    "contrastHint.use": "Use “{name}”",
+    "contrastHint.dismiss": "Not now",
 
     "action.copy": "Copy as custom theme",
     "action.import": "Import",
@@ -155,8 +219,10 @@ export const themes = defineCatalog(
     "action.export": "Export",
     "action.retryApply": "Apply again",
     "action.loadSaved": "Load saved version",
+    "action.tryOn": "Try on",
     "action.keep": "Keep",
-    "action.revert": "Back to {name}",
+    "action.random": "Random colours",
+    "action.send": "Send to…",
 
     "notice.applied": "“{name}” applied.",
     "notice.saved": "Theme saved and applied.",
@@ -167,17 +233,36 @@ export const themes = defineCatalog(
     "discardPending.message":
       "Gelabber then loads your account’s themes again.",
     "delete.title": "Delete theme “{name}”?",
+    "card.label": "Theme “{name}”",
+    "send.title": "Send theme to…",
+    "send.done": "Theme sent to {name}.",
+    "send.failed": "The theme was not sent to {name}.",
 
     "workbench.draft": "Your draft",
     "workbench.preview": "Preview",
     "workbench.newTheme": "New theme",
     "previewBar.showing": "Showing <b>“{name}”</b>",
+    "previewBar.label": "Theme on show",
     "contrast.title": "Check contrast",
     "contrast.fix": "Improve contrast",
     "editor.name": "Name",
     "editor.mode": "Mode",
     "editor.style": "Style",
     "editor.colors": "Colours",
+    "editor.sidebars": "Separate text colours for the sidebars",
+    "gradient.background": "Gradient in the background",
+    "gradient.sidebar": "Gradient in the sidebars",
+    "gradient.accent": "Gradient in the accent",
+    "gradient.to": "{name}: second colour",
+    "gradient.angle": "{name}: direction",
+    "gradient.angle0": "Up",
+    "gradient.angle45": "Up and right",
+    "gradient.angle90": "Right",
+    "gradient.angle135": "Down and right",
+    "gradient.angle180": "Down",
+    "gradient.highContrast": "High-contrast themes show no gradients.",
+    "gradient.blocked":
+      "A theme with a gradient can only be saved once everything on it is easy to read.",
     "editor.save": "Save and apply",
     "draft.discardTitle": "Discard unsaved theme draft?",
     "draft.discardMessage": "Your changes to this theme will be lost.",
@@ -190,6 +275,8 @@ export const themes = defineCatalog(
 
     "issue.text": "Text is hard to read on at least one surface.",
     "issue.muted": "Secondary text needs more contrast.",
+    "issue.sidebarText": "Text in the sidebars is hard to read.",
+    "issue.sidebarMuted": "Secondary text in the sidebars needs more contrast.",
     "issue.accentInk": "Text on the accent colour is hard to read.",
     "issue.accentText": "Links in the accent colour don’t stand out enough.",
     "issue.border": "Input field borders don’t stand out enough.",

@@ -387,6 +387,8 @@ impl Replying {
                 id: self.author_id,
                 name: self.author_name,
                 deleted: false,
+                bot: false,
+                webhook: false,
             },
         }
     }
@@ -650,6 +652,21 @@ pub fn validate_text(wire: &str, max: i64) -> Option<&'static str> {
     }
 }
 
+/// Why nothing can be written here: what holds it back, the roles that may,
+/// or that a `preview` sends nothing.
+pub(super) fn read_only_note(
+    held: Option<&str>,
+    only_roles: Option<&[String]>,
+    preview: bool,
+) -> String {
+    match (held, only_roles) {
+        (Some(held), _) => held.to_owned(),
+        (None, Some(roles)) => texts::composer_only_roles(roles),
+        (None, None) if preview => texts::composer_preview().to_owned(),
+        (None, None) => texts::composer_read_only().to_owned(),
+    }
+}
+
 fn command_context(input: &ComposerInput) -> CommandContext {
     CommandContext {
         gifs: input.gifs == Gifs::On,
@@ -835,7 +852,7 @@ pub fn show(
     state.asked.take_if(|q| q.draft != state.draft);
     let h = height(ui.ctx(), state, input, pane.width());
     let area = Rect::from_min_max(pos2(pane.left(), pane.bottom() - h), pane.max);
-    ui.painter().rect_filled(area, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), area);
     if !input.can_send {
         let r = Rect::from_min_max(
             pos2(area.left() + 16.0, area.top()),
@@ -843,12 +860,7 @@ pub fn show(
         );
         ui.painter().rect_filled(r, corner(7.0), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
-        let note = match (input.held, input.only_roles) {
-            (Some(held), _) => held.to_owned(),
-            (None, Some(roles)) => texts::composer_only_roles(roles),
-            (None, None) if input.preview => texts::composer_preview().to_owned(),
-            (None, None) => texts::composer_read_only().to_owned(),
-        };
+        let note = read_only_note(input.held, input.only_roles, input.preview);
         Block::single(ui, &note, TextStyle::new(13.0, 400.0, 1.5), c.muted)
             .paint(ui.painter(), pos2(r.left() + 14.0, r.top() + 12.0));
         // The web's note is text a screen reader reads.
@@ -1125,64 +1137,12 @@ pub fn show(
     }
     // Files to attach, in rows that wrap.
     if !state.files.is_empty() {
-        let mut x = field.left() + 11.0;
-        let mut top = fy + 10.0;
-        let mut rows = 1;
-        let mut remove = None;
-        let mut describe = None;
-        for (i, file) in state.files.iter().enumerate() {
-            let name = Block::single(ui, &file.filename, TextStyle::new(13.0, 600.0, 1.5), c.text);
-            let mut note = format_size(file.data.len() as i64);
-            if file.spoiler {
-                note = format!("{note} · {}", texts::attachment_spoiler());
-            }
-            let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
-            let w = (8.0
-                + THUMB
-                + 10.0
-                + name.width().max(size.width())
-                + 10.0
-                + 2.0 * (4.0 + 26.0)
-                + 12.0)
-                .min(260.0)
-                .min(field.width() - 22.0);
-            if x > field.left() + 11.0 && x + w > field.right() - 11.0 {
-                x = field.left() + 11.0;
-                top += 56.0 + 8.0;
-                rows += 1;
-            }
-            let r = Rect::from_min_size(pos2(x, top), vec2(w, 56.0));
-            ui.painter().rect_filled(r, corner(7.0), c.surface);
-            let close = Rect::from_min_size(
-                pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
-                Vec2::splat(26.0),
-            );
-            let edit = close.translate(vec2(-26.0 - 4.0, 0.0));
-            let tile = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(THUMB));
-            paint_thumb(ui, file, tile);
-            let clip = ui.painter().with_clip_rect(r.with_max_x(edit.left() - 4.0));
-            let text = tile.right() + 10.0;
-            name.paint(&clip, pos2(text, r.top() + 8.0));
-            size.paint(&clip, pos2(text, r.top() + 8.0 + 19.5));
-            let label = texts::composer_edit_file_label(&file.filename);
-            let id = edit_id.with(("edit", i));
-            if chip_button(
-                ui,
-                edit,
-                Icon::Pencil,
-                &label,
-                texts::composer_edit_file(),
-                id,
-            ) {
-                describe = Some(i);
-            }
-            let label = texts::composer_remove_file();
-            let id = edit_id.with(("remove", i));
-            if chip_button(ui, close, Icon::Close, label, label, id) {
-                remove = Some(i);
-            }
-            x += w + 8.0;
-        }
+        let at = pos2(field.left() + 11.0, fy + 10.0);
+        let AttachedChips {
+            rows,
+            remove,
+            describe,
+        } = attached_chips(ui, &state.files, at, field.width() - 22.0, edit_id);
         if let Some(i) = remove {
             state.files.remove(i);
             state.set_file_error(None);
@@ -1548,16 +1508,18 @@ pub fn show(
     } else {
         let pressed = resp.is_pointer_button_down_on();
         let fill = if resp.hovered() {
-            crate::theme::brightness(c.accent, 1.08)
+            theme
+                .accent_fill()
+                .map(|c| crate::theme::brightness(c, 1.08))
         } else {
-            c.accent
+            theme.accent_fill()
         };
         let r = if pressed {
             Rect::from_center_size(send_rect.center(), send_rect.size() * 0.97)
         } else {
             send_rect
         };
-        ui.painter().rect_filled(r, corner(7.0), fill);
+        fill.paint(ui.painter(), r, corner(7.0), Stroke::NONE);
         icons::paint_centered(ui.painter(), Icon::Send, r, 17.0, c.accent_ink);
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
@@ -1865,7 +1827,7 @@ fn gif_chip(
     let r = Rect::from_min_size(min, vec2(w, 56.0));
     ui.painter().rect_filled(r, corner(7.0), c.surface);
     let thumb = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(40.0));
-    let playing = !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let playing = crate::theme::motion::autoplay(ui.ctx());
     super::gif::paint_picture(ui, images, &picked.gif, thumb, 5.0, playing, Color32::WHITE);
     let close = Rect::from_min_size(
         pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
@@ -1944,8 +1906,79 @@ pub(super) fn chip_button(
     resp.clicked()
 }
 
+/// What [`attached_chips`] drew and what was pressed, by the file's index.
+pub(super) struct AttachedChips {
+    pub rows: usize,
+    pub remove: Option<usize>,
+    pub describe: Option<usize>,
+}
+
+/// The files to attach as chips in rows from `at`, `width` wide, each with
+/// its buttons to edit and remove it.
+pub(super) fn attached_chips(
+    ui: &Ui,
+    files: &[OutgoingFile],
+    at: egui::Pos2,
+    width: f32,
+    id: egui::Id,
+) -> AttachedChips {
+    let c = Theme::of(ui.ctx()).c;
+    let (mut x, mut top) = (at.x, at.y);
+    let mut out = AttachedChips {
+        rows: 1,
+        remove: None,
+        describe: None,
+    };
+    for (i, file) in files.iter().enumerate() {
+        let name = Block::single(ui, &file.filename, TextStyle::new(13.0, 600.0, 1.5), c.text);
+        let mut note = format_size(file.data.len() as i64);
+        if file.spoiler {
+            note = format!("{note} · {}", texts::attachment_spoiler());
+        }
+        let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+        let w = (8.0
+            + THUMB
+            + 10.0
+            + name.width().max(size.width())
+            + 10.0
+            + 2.0 * (4.0 + 26.0)
+            + 12.0)
+            .min(260.0)
+            .min(width);
+        if x > at.x && x + w > at.x + width {
+            x = at.x;
+            top += 56.0 + 8.0;
+            out.rows += 1;
+        }
+        let r = Rect::from_min_size(pos2(x, top), vec2(w, 56.0));
+        ui.painter().rect_filled(r, corner(7.0), c.surface);
+        let close = Rect::from_min_size(
+            pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
+            Vec2::splat(26.0),
+        );
+        let edit = close.translate(vec2(-26.0 - 4.0, 0.0));
+        let tile = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(THUMB));
+        paint_thumb(ui, file, tile);
+        let clip = ui.painter().with_clip_rect(r.with_max_x(edit.left() - 4.0));
+        let text = tile.right() + 10.0;
+        name.paint(&clip, pos2(text, r.top() + 8.0));
+        size.paint(&clip, pos2(text, r.top() + 8.0 + 19.5));
+        let label = texts::composer_edit_file_label(&file.filename);
+        let tip = texts::composer_edit_file();
+        if chip_button(ui, edit, Icon::Pencil, &label, tip, id.with(("edit", i))) {
+            out.describe = Some(i);
+        }
+        let label = texts::composer_remove_file();
+        if chip_button(ui, close, Icon::Close, label, label, id.with(("remove", i))) {
+            out.remove = Some(i);
+        }
+        x += w + 8.0;
+    }
+    out
+}
+
 /// The chips' height in `rows` rows, 8 apart.
-fn chips_height(rows: usize) -> f32 {
+pub(super) fn chips_height(rows: usize) -> f32 {
     let rows = rows.max(1) as f32;
     rows * 56.0 + (rows - 1.0) * 8.0
 }
@@ -2655,6 +2688,8 @@ mod tests {
                     id: jonas,
                     name: "Jonas".into(),
                     deleted: false,
+                    bot: false,
+                    webhook: false,
                 },
             })]
         );
@@ -3376,7 +3411,7 @@ mod tests {
             id: Uuid::from_u128(id),
             name: "pläne".into(),
             kind: crate::screens::chat::mentions::Kind::Channel {
-                voice: false,
+                channel: gelabber_client::ChannelKind::Text,
                 category: Some(category.into()),
             },
         });

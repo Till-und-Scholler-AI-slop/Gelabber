@@ -12,6 +12,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { LOCALES } from "../i18n/locale.ts";
+import { AccessibilityPage } from "./AccessibilityPage.tsx";
 import { FeedbackPage } from "./FeedbackPage.tsx";
 import { HelpPage } from "./HelpPage.tsx";
 import { ImprintBody } from "./ImprintBody.tsx";
@@ -19,6 +20,7 @@ import { LandingPage } from "./LandingPage.tsx";
 import { LegalPage } from "./LegalPage.tsx";
 import { themesCss } from "./themes.ts";
 import {
+  accessibilityUrl,
   FEEDBACK_SLUGS,
   FEEDBACK_STATES,
   HELP_PAGES,
@@ -73,8 +75,10 @@ function document(element: ReactElement): string {
  * `de/impressum.html` … `en/terms.html`, and the feedback form with its
  * four answer pages, `de/feedback.html` and `de/feedback/gesendet.html` …
  * `en/feedback/error.html`, and the help pages, `de/hilfe.html` and
- * `de/hilfe/mikrofon.html` … `en/help/invites.html`. Only the landing page
- * gets scripts; nginx allows scripts on its two addresses alone (nginx.conf).
+ * `de/hilfe/mikrofon.html` … `en/help/invites.html`, and the page on
+ * accessibility, `de/barrierefreiheit.html` and `en/accessibility.html`. Only
+ * the landing page gets scripts; nginx allows scripts on its two addresses
+ * alone (nginx.conf).
  */
 export function renderPublicTemplates(built: BuiltAssets): PublicTemplate[] {
   const page = { stylesheets: [built.themesCss, built.publicCss] };
@@ -106,5 +110,9 @@ export function renderPublicTemplates(built: BuiltAssets): PublicTemplate[] {
       file: `${helpUrl(locale, help).slice(1)}.html`,
       html: document(<HelpPage locale={locale} page={help} assets={page} />),
     })),
+    {
+      file: `${accessibilityUrl(locale).slice(1)}.html`,
+      html: document(<AccessibilityPage locale={locale} assets={page} />),
+    },
   ]);
 }

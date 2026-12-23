@@ -23,6 +23,9 @@ pub enum Section {
     Language,
     ColorScheme,
     View,
+    /// "Nachrichten" in "Darstellung"; [`Self::Messages`] is the one in
+    /// "Benachrichtigungen".
+    MessageContent,
     Camera,
     Live,
     Messages,
@@ -35,7 +38,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Input,
         Self::Output,
         Self::VoiceProcessing,
@@ -48,6 +51,7 @@ impl Section {
         Self::Language,
         Self::ColorScheme,
         Self::View,
+        Self::MessageContent,
         Self::Camera,
         Self::Live,
         Self::Messages,
@@ -74,6 +78,7 @@ impl Section {
             Self::Language => ("appearance", "language"),
             Self::ColorScheme => ("appearance", "color-scheme"),
             Self::View => ("appearance", "view"),
+            Self::MessageContent => ("appearance", "messages"),
             Self::Camera => ("video", "camera"),
             Self::Live => ("video", "live"),
             Self::Messages => ("notifications", "messages"),

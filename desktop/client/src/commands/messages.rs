@@ -72,15 +72,16 @@ impl Client {
         self.send_with(channel, text, reply, None, Vec::new());
     }
 
-    /// Text and files (uploaded one after another, then bound).
+    /// Text and files (uploaded one after another, then bound). The nonce
+    /// of its pending row, `None` with nothing to send.
     pub fn send_files(
         &self,
         channel: Uuid,
         text: &str,
         files: Vec<OutgoingFile>,
         reply: Option<ReplyTo>,
-    ) {
-        self.send_with(channel, text, reply, None, files);
+    ) -> Option<Uuid> {
+        self.send_with(channel, text, reply, None, files)
     }
 
     /// A GIF, with or without text above it.
@@ -95,9 +96,9 @@ impl Client {
         reply: Option<ReplyTo>,
         gif: Option<PickedGif>,
         files: Vec<OutgoingFile>,
-    ) {
+    ) -> Option<Uuid> {
         if text.trim().is_empty() && gif.is_none() && files.is_empty() {
-            return;
+            return None;
         }
         let stage = if files.is_empty() || gif.is_some() {
             SendStage::Bind
@@ -111,6 +112,7 @@ impl Client {
             stage,
             ..PendingMessage::new(channel, text.to_owned(), self.http().server_now())
         };
+        let nonce = pending.nonce;
         self.stop_typing();
         let this = self.clone();
         self.spawn(async move {
@@ -130,6 +132,7 @@ impl Client {
                 this.deliver(pending).await;
             }
         });
+        Some(nonce)
     }
 
     /// Changes the pending row `nonce` of `channel` for the delivery that

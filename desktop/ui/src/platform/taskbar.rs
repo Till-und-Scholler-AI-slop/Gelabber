@@ -202,16 +202,20 @@ mod win {
     use windows::core::{Error, HSTRING, Result};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIcon, DestroyIcon, IsWindowVisible, SM_CXSMICON,
+        CreateIcon, DestroyIcon, ICON_BIG, ICON_SMALL, IsWindowVisible, SM_CXICON, SM_CXSMICON,
+        SendMessageW, WM_SETICON,
     };
 
     use super::{Button, Overlay, Unread};
+    use crate::app_icon::AppIcon;
 
     /// The overlay of one window's taskbar button, on the UI thread.
     pub struct Taskbar {
         window: HWND,
         button: Button,
         list: Option<List>,
+        /// The window's own icons, big and small, once the app changed them.
+        icons: Option<[Icon; 2]>,
         /// The last overlay could not be set, which was logged.
         failed: bool,
     }
@@ -223,6 +227,7 @@ mod win {
                 window: HWND(window as _),
                 button: Button::default(),
                 list: None,
+                icons: None,
                 failed: false,
             }
         }
@@ -248,6 +253,34 @@ mod win {
                     }
                 }
             }
+        }
+
+        /// The app icon on the button (big) and in the title bar (small).
+        pub fn set_window_icon(&mut self, icon: AppIcon) {
+            let Some(picture) = icon.picture() else {
+                return;
+            };
+            let sized = |metric, least| {
+                // SAFETY: plain queries; a closed window's DPI is 0.
+                let size =
+                    unsafe { GetSystemMetricsForDpi(metric, GetDpiForWindow(self.window.0)) };
+                let size = u32::try_from(size).unwrap_or(0).max(least);
+                let lanczos = image::imageops::FilterType::Lanczos3;
+                Icon::new(
+                    &image::imageops::resize(&picture, size, size, lanczos),
+                    size,
+                )
+            };
+            let (big, small) = match (sized(SM_CXICON, 32), sized(SM_CXSMICON, 16)) {
+                (Ok(big), Ok(small)) => (big, small),
+                (Err(e), _) | (_, Err(e)) => return tracing::info!("window icon: {e}"),
+            };
+            for (kind, icon) in [(ICON_BIG, &big), (ICON_SMALL, &small)] {
+                // SAFETY: the window uses the icon as long as `self.icons`
+                // keeps it: until the next one took its place.
+                unsafe { SendMessageW(self.window.0, WM_SETICON, kind as usize, icon.0 as isize) };
+            }
+            self.icons = Some([big, small]);
         }
 
         /// The window was hidden in the tray.

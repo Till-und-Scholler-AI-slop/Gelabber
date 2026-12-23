@@ -8,6 +8,7 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 
 use super::{Entry, Event, Events, Picture, Shown, menu};
+use crate::app_icon::AppIcon;
 
 struct Item {
     events: Events,
@@ -26,7 +27,7 @@ struct Look {
 }
 
 impl Look {
-    fn of(picture: Option<&Picture>, shown: &Shown) -> Self {
+    fn of(picture: Option<&mut Picture>, shown: &Shown) -> Self {
         let icon = picture.map(|picture| ksni::Icon {
             width: picture.width as i32,
             height: picture.height as i32,
@@ -138,12 +139,12 @@ pub struct Sni {
 impl Sni {
     pub fn start(events: Events, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
         let online = Arc::new(AtomicBool::new(true));
-        let picture = Picture::app(64);
+        let mut picture = Picture::app(AppIcon::default(), 64);
         let item = Item {
             events,
             wake,
             online: online.clone(),
-            look: Look::of(picture.as_ref(), &Shown::default()),
+            look: Look::of(picture.as_mut(), &Shown::default()),
         };
         // A sandbox may own no well-known name: the item goes by its
         // connection's unique name there (the Flatpak, GEL-249).
@@ -165,8 +166,8 @@ impl Sni {
     }
 
     /// The host asks for icon, tooltip and menu again after an update.
-    pub fn show(&self, shown: &Shown) {
-        let look = Look::of(self.picture.as_ref(), shown);
+    pub fn show(&mut self, shown: &Shown) {
+        let look = Look::of(self.picture.as_mut(), shown);
         self.handle.update(|item| item.look = look);
     }
 }

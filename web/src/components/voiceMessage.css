@@ -109,7 +109,7 @@
 }
 .lr-voice-bar + .lr-voice-button {
   border-radius: var(--lr-radius-full);
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .lr-voice-bar.is-away + .lr-voice-button {
@@ -170,7 +170,7 @@
   border-radius: var(--lr-radius-full);
 }
 .lr-voice-play {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .lr-voice-play:hover:not(:disabled) {

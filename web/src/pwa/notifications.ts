@@ -94,7 +94,7 @@ const shownByPage = new Map<
   { notification: PageNotification; count: number; message: string }
 >();
 
-const APP_ICON = "/icons/icon-192.png";
+export const APP_ICON = "/icons/icon-192.png";
 // The app's mark where the system shows a small monochrome one beside the
 // picture (Android's status bar; GEL-514). As `BADGE` in public/sw.js.
 const BADGE = "/icons/badge-96.png";
@@ -120,7 +120,12 @@ const ICON_WAIT_MS = 400;
 export async function notificationIcon(
   path: string | null | undefined,
 ): Promise<string | undefined> {
-  if (!path || !isStoredAvatar(path)) return undefined;
+  return path && isStoredAvatar(path) ? pictureData(path) : undefined;
+}
+
+/** A small picture this server stores, at `path`, as a `data:` URL;
+ * `undefined` where it cannot be loaded. */
+export async function pictureData(path: string): Promise<string | undefined> {
   try {
     const response = await fetch(path, {
       credentials: "same-origin",
@@ -139,7 +144,7 @@ export async function notificationIcon(
       binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
     return `data:${type};base64,${btoa(binary)}`;
   } catch {
-    // Signed out, offline or too slow: the notification matters more.
+    // Signed out, offline or too slow: the caller goes on without it.
     return undefined;
   }
 }

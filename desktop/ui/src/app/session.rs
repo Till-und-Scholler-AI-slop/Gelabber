@@ -1,5 +1,7 @@
 use crate::task::{Pending, poll};
+use gelabber_client::models::User;
 use gelabber_client::{ApiError, Client};
+use gelabber_i18n::intl::TimeFormat;
 use serde_json::Value;
 
 /// `useSession` status.
@@ -111,18 +113,28 @@ impl Session {
 /// user follows the `lc` frames and saves; the session's answer is there
 /// before the client knows the account.
 pub fn account_locale(session: &Session, client: &Client) -> Option<(String, String)> {
-    let user = session.user()?;
-    let id = user.get("id").and_then(Value::as_str)?.to_owned();
-    let locale = client
-        .with_state(|s| {
-            s.me()
-                .filter(|me| me.id.to_string() == id)
-                .map(|me| me.locale.clone())
-        })
-        .or_else(|| {
-            user.get("locale")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })?;
+    let id = session.user()?.get("id")?.as_str()?.to_owned();
+    let locale = account_field(session, client, "locale", |me| Some(me.locale.clone()))?;
     Some((id, locale))
+}
+
+/// The signed-in account's time format, read as [`account_locale`] reads the
+/// language. `None` signed out and on a v0.31 server, which has none (remove
+/// in v0.33).
+pub fn account_time_format(session: &Session, client: &Client) -> Option<TimeFormat> {
+    let format = account_field(session, client, "time_format", |me| me.time_format.clone())?;
+    TimeFormat::parse(&format)
+}
+
+fn account_field(
+    session: &Session,
+    client: &Client,
+    key: &str,
+    of: impl Fn(&User) -> Option<String>,
+) -> Option<String> {
+    let user = session.user()?;
+    let id = user.get("id")?.as_str()?;
+    client
+        .with_state(|s| s.me().filter(|me| me.id.to_string() == id).and_then(of))
+        .or_else(|| user.get(key)?.as_str().map(str::to_owned))
 }

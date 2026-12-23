@@ -13,6 +13,8 @@ pub fn settings(p: &Prefs) -> CallSettings {
     CallSettings {
         processing_mode: ProcessingMode::parse(&p.processing_mode),
         echo_cancellation: p.echo_cancellation,
+        system_echo: p.system_echo,
+        raw_microphone: p.raw_microphone,
         noise_suppression: p.noise_suppression,
         auto_gain_control: p.auto_gain_control,
         input_gain: p.input_gain,
@@ -25,6 +27,7 @@ pub fn settings(p: &Prefs) -> CallSettings {
         stream_muted: p.source_audio_muted,
         live_ducking: p.live_ducking.then_some(p.live_ducking_strength),
         live_ducking_own: p.live_ducking_own,
+        program_ducking: p.program_ducking.then_some(p.program_ducking_strength),
         spatial_audio: p.spatial_audio,
         camera_profile: p.camera_profile.clone(),
         screen_profile: p.screen_profile.clone(),

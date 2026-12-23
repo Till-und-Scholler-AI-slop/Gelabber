@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  chatPalette,
   contrast,
+  contrastFloors,
   derivedColors,
   ROLE_HEX,
   themeVariables,
@@ -39,9 +41,9 @@ describe("role colour tokens", () => {
   });
 
   it.each(BUILTIN_THEMES.map((theme) => [theme.id, theme]))(
-    "colours names in %s only at 4.5:1, else shows the dot",
+    "colours names in %s only where they read, else shows the dot",
     (_, theme) => {
-      const c = theme.colors;
+      const c = chatPalette(theme).colors;
       const surfaces = [
         c.background,
         c.panel,
@@ -49,10 +51,12 @@ describe("role colour tokens", () => {
         derivedColors(theme).hover,
       ];
       const vars = themeVariables(theme);
+      // 4.5:1, in a high-contrast theme 7:1.
+      const ratio = contrastFloors(theme).text;
       for (const [color, hex] of Object.entries(ROLE_HEX)) {
         const name = vars[`--lr-role-${color}-name`];
         const dot = vars[`--lr-role-${color}-dot`];
-        const reads = surfaces.every((bg) => contrast(hex, bg) >= 4.5);
+        const reads = surfaces.every((bg) => contrast(hex, bg) >= ratio);
         expect([name, dot]).toEqual(
           reads ? [hex, "initial"] : ["initial", "inline-block"],
         );

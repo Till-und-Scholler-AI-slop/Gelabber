@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 17
+#define GM_ABI_VERSION 18
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -50,6 +50,7 @@ typedef struct gm_source gm_source;
 typedef struct gm_producer gm_producer;
 typedef struct gm_consumer gm_consumer;
 typedef struct gm_sound gm_sound;
+typedef struct gm_programs gm_programs;
 typedef struct gm_opus_encoder gm_opus_encoder;
 typedef struct gm_opus_decoder gm_opus_decoder;
 typedef struct gm_video_decoder gm_video_decoder;
@@ -147,7 +148,9 @@ GM_API void gm_engine_free(gm_engine* engine);
 /* Audio devices of the engine's audio device module (Linux: PulseAudio API,
  * which PipeWire serves; Windows: Core Audio).
  * {"inputs":[{"id","name"}],"outputs":[{"id","name"}],
- * "input":"<id>","output":"<id>"}. The id "" is the system default; other ids
+ * "input":"<id>","output":"<id>","rawInputs"?:["<id>"]}. "rawInputs" are the
+ * inputs that can be opened raw (gm_audio_configure), only on Windows.
+ * The id "" is the system default; other ids
  * are the platform's device GUID where it reports one (Windows endpoint ids),
  * else the display name (PulseAudio). Monitor sources are not listed.
  * On Windows "" is the default device, not the default communications device:
@@ -157,9 +160,16 @@ GM_API char* gm_audio_devices(gm_engine* engine);
 /* Live audio settings; every key is optional:
  * {"input"?: "<id>", "output"?: "<id>", "inputGain"?: 0..2,
  *  "gate"?: {"mode": "off|auto|manual", "thresholdDb": -80..0},
- *  "spatial"?: bool}.
+ *  "spatial"?: bool, "systemEcho"?: bool, "rawInput"?: bool}.
  * "spatial" (off at first) is for voices with a pan (gm_consumer_set_pan):
  * the echo canceller then knows both sides of the output.
+ * "systemEcho" (off at first; Windows): the echo canceller compares the
+ * microphone with everything the output plays, of every program, instead of
+ * with this engine's playout. That sound goes nowhere else. While it cannot
+ * be read, the playout is the reference as without it.
+ * "rawInput" (off at first; Windows): the microphone without the processing
+ * of Windows and its driver; opened as usual where the device has no raw
+ * mode. Both take effect at once; gm_audio_levels tells how it went.
  * Switching a device restarts capture/playout if it runs. */
 GM_API int gm_audio_configure(gm_engine* engine, const char* options_json);
 /* Microphone test: with options ({"processingMode","inputGain","gate"} as for
@@ -187,6 +197,8 @@ GM_API int gm_audio_monitor(gm_engine* engine, const char* options_json);
  *  "strong" again tries again), "error": why it failed or "",
  *  "msPerBlock": its mean time per 10 ms block over the last second,
  *  "maxMs": its slowest block in that second},
+ *  "echoReference": "playout|system|unavailable" (unavailable: "systemEcho"
+ *  is wanted, but the playout has to do), "rawInput": "off|on|unavailable",
  *  "blocks": 10 ms blocks processed so far
  *  (stops growing while capture is idle), "channels": of the last block,
  *  "playout": {"gain": master gain of volumes above 1 (1..4), "peak": loudest
@@ -197,6 +209,13 @@ GM_API int gm_audio_monitor(gm_engine* engine, const char* options_json);
  *  after the gain, "thresholdDb": the threshold it was held against,
  *  "open": bool}}. */
 GM_API char* gm_audio_levels(gm_engine* engine);
+/* For tests: how much of the speakers' sound the echo canceller leaves in the
+ * microphone, on generated signals, without devices and faster than they
+ * would play (echo_measurement.cc has the scene). {"systemEcho"?: as in
+ * gm_audio_configure, "voices"?: true (the call's), "program"?: true (another
+ * program's sound), "driftPpm"?: 0}; returns {"heardDb","sentDb"}, both in dB
+ * of full scale. */
+GM_API char* gm_echo_measure(const char* options_json);
 /* The microphone as it would be sent, after all processing: 10 ms at a time,
  * mono, 48 kHz, -1..1. */
 typedef void (*gm_capture_fn)(void* user, const float* samples, size_t count);
@@ -315,6 +334,26 @@ GM_API gm_source* gm_source_new_screen(gm_engine* engine, const char* options_js
  * between any two entries: applications that call themselves the same are
  * "name (id)", next to an entry whose id is that name and chooses them all. */
 GM_API char* gm_audio_apps(gm_engine* engine);
+/* The volumes other programs play at. Needs no engine; one thread at a time,
+ * on Windows one without a COM apartment of its own. Null where the sound
+ * server is not there to ask (Linux: PipeWire). */
+GM_API gm_programs* gm_programs_open(void);
+GM_API void gm_programs_free(gm_programs* programs);
+/* [{"id","apps","keptAs","volumes"}]: every stream of another program (Linux: PipeWire
+ * playback streams; Windows: audio sessions) but those that may not be
+ * changed. "apps" are the ids that make gm_source_new_app_audio capture it,
+ * the program's own first; "keptAs" is what the system keeps the volume under
+ * for the next stream; "volumes" are linear, one per channel (Windows: one).
+ * Null once the sound server is gone. */
+GM_API char* gm_programs_list(gm_programs* programs);
+/* The volumes of a listed stream now, up to `size` of them; returns how many,
+ * 0 once it is gone. */
+GM_API int gm_programs_volumes(gm_programs* programs, const char* id, float* volumes, int size);
+/* 1 when the system took the volumes, 0 when the stream is gone. PipeWire
+ * applies them a moment later. Windows and WirePlumber keep them for the
+ * program's next stream, also of one that left between the last two lists
+ * (Windows only). */
+GM_API int gm_programs_set(gm_programs* programs, const char* id, const float* volumes, int count);
 /* Sound of other applications as an audio track for source audio, 48 kHz
  * stereo, separate from the microphone: {"app"?: id from gm_audio_apps;
  * default "" = every application but this one}. Applications that start

@@ -100,6 +100,13 @@ describe("the sentence of a notice", () => {
     );
   });
 
+  it("says that a bot reacted", () => {
+    const from = { ...frame.from, bot: true };
+    expect(reactionSentence(reactionNotice({ ...frame, from })!)).toBe(
+      "Bot Ada und 3 weitere haben mit 👍 auf deine Nachricht reagiert",
+    );
+  });
+
   it("says the same in English", () => {
     setLocale("en", { persist: false });
     expect(reactionSentence(by(0))).toBe("Ada reacted with 👍 to your message");

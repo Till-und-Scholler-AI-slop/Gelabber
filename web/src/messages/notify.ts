@@ -181,7 +181,8 @@ export const VOICE_CHAT_FRAGMENT = "chat";
 
 /**
  * The fragment of a voice channel's address that answers a ring into it
- * (GEL-202): the page joins the call, as long as the ring is open on the
+ * (GEL-202), and of a conversation's that takes its call (GEL-322): the page
+ * joins the call, as long as the ring is open on the
  * server (`deliver_ring` in backend/api/src/push/voice.rs).
  */
 export const RING_FRAGMENT = "ring";
@@ -227,7 +228,7 @@ export function conversationPath(
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
+    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+|#ring)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
       value,
     )
   );

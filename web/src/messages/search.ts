@@ -1,8 +1,16 @@
 import { api } from "../api/client.ts";
 import { count, texts } from "../api/shapes.ts";
-import { isMessage, malformed, wholePage, wholeRows } from "../api/wire.ts";
+import {
+  isMessage,
+  isPostCard,
+  malformed,
+  wholePage,
+  wholeRows,
+} from "../api/wire.ts";
 import { dayStart, type Search } from "./searchFilters.ts";
 import type { Message, MessagePage } from "./types.ts";
+import { postPlaces } from "../forums/api.ts";
+import { type PostCard, type PostPlace } from "../forums/types.ts";
 
 export type MessageContext = {
   target_id: string;
@@ -34,16 +42,17 @@ export function messageContext(
   });
 }
 
-/** Where a search looks: one conversation, a server's channels the reader
- * sees, or all their DMs (GEL-137). */
+/** Where a search looks: one conversation, the posts of a forum (GEL-272), a
+ * server's channels the reader sees, or all their DMs (GEL-137). */
 export type SearchScope =
-  | { in: "channel"; channelId: string }
+  | { in: "channel" | "forum"; channelId: string }
   | { in: "server"; serverId: string }
   | { in: "dms" };
 
 function searchPath(scope: SearchScope): string {
   switch (scope.in) {
     case "channel":
+    case "forum":
       return `/channels/${scope.channelId}/messages/search`;
     case "server":
       return `/servers/${scope.serverId}/messages/search`;
@@ -60,6 +69,11 @@ export type SearchPage = MessagePage & {
   total?: number;
   /** The words of these messages that matched, lower-cased. */
   matched: string[];
+  /** On the first page of a server's or a forum's search: the posts whose
+   * title matches (GEL-272). */
+  posts: PostCard[];
+  /** The post a message is in, by its channel. */
+  places: Record<string, PostPlace>;
 };
 
 export const TOTAL_MAX = 1000;
@@ -87,11 +101,13 @@ export function searchMessages(
     );
   return api<unknown>(`${searchPath(scope)}?${params}`, { signal }).then(
     (value): SearchPage => {
-      const { total, matched } = value as Partial<SearchPage>;
+      const { total, matched, posts, places } = value as Partial<SearchPage>;
       return {
         ...wholePage(value),
         total: count(total) ? total : undefined,
         matched: texts(matched) ? matched : [],
+        posts: posts === undefined ? [] : wholeRows(posts, isPostCard, "post"),
+        places: postPlaces(places),
       };
     },
   );

@@ -10,8 +10,10 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use gelabber_client::{ApiError, Client, Message, SearchPage, SearchScope};
-use gelabber_i18n::{chat as texts, intl};
+use gelabber_client::{
+    ApiError, Client, HitPlace, Message, PostCard, SearchPage, SearchScope, State,
+};
+use gelabber_i18n::{chat as texts, forums, intl};
 use uuid::Uuid;
 
 use super::attachments::{self, MediaAction};
@@ -21,11 +23,12 @@ use super::own_emoji::OwnEmoji;
 use super::search_filters::{self as filters, Filter, Key, Search};
 use super::search_suggest::{self, Suggest};
 use super::{calendar, header, pane, time};
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::platform::notify::rules::preview_text;
 use crate::screens::settings::{controls, prefs};
-use crate::screens::shell::common::line;
+use crate::screens::shell::common::{channel_tag, line};
 use crate::task::{Pending, poll};
 use crate::text::{Block, Rich, TextStyle};
 use crate::theme::{Theme, corner};
@@ -197,6 +200,8 @@ impl SearchState {
 
 pub enum SearchAction {
     Close,
+    /// A post found by its title (GEL-272).
+    OpenPost(Uuid),
     Open {
         channel: Uuid,
         message: Uuid,
@@ -205,9 +210,21 @@ pub enum SearchAction {
     Media(MediaAction),
 }
 
+/// What the search calls the place it is in.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Here {
+    Conversation,
+    /// Every hit is in one of its posts (GEL-272).
+    Forum,
+    /// The gallery of a media channel.
+    Media,
+    Post,
+}
+
 /// The conversation the search belongs to.
 pub struct Place {
     pub channel: Uuid,
+    pub here: Here,
     /// The whole of its server, or all DMs; `None` where the search stays in
     /// the conversation.
     pub all: Option<SearchScope>,
@@ -217,11 +234,23 @@ pub struct Place {
     pub spoilers_shown: bool,
 }
 
-/// Where a hit is: `channelTag`, or `@` and the DM's person.
-fn place_name(client: &Client, channels: &mentions::Channels, channel: Uuid) -> Option<String> {
+/// Where a hit is: `channelTag`, "Hilfe › Mein Mikrofon knackt" of a post,
+/// or `@` and the DM's person. `hidden`: behind a content notice, so of a
+/// post only its forum.
+fn place_name(
+    client: &Client,
+    channels: &mentions::Channels,
+    posts: &HashMap<Uuid, HitPlace>,
+    channel: Uuid,
+    hidden: bool,
+) -> Option<String> {
+    if let Some(post) = posts.get(&channel) {
+        let forum = channels.get(&post.forum_id)?;
+        let title = if hidden { "" } else { &post.title };
+        return Some(forums::place(&forum.name, title));
+    }
     match channels.get(&channel) {
-        Some(tag) if tag.voice => Some(tag.name.clone()),
-        Some(tag) => Some(format!("#{}", tag.name)),
+        Some(tag) => Some(channel_tag(tag.kind, &tag.name)),
         None => client.with_state(|s| match s.group(channel) {
             // A group goes by its name (GEL-311).
             Some(group) => Some(s.group_label(group)),
@@ -235,19 +264,25 @@ fn place_name(client: &Client, channels: &mentions::Channels, channel: Uuid) -> 
 fn scope_switch(
     ui: &mut Ui,
     at: egui::Pos2,
-    (channel, all): (Uuid, SearchScope),
+    (place, all): (&Place, SearchScope),
     wide: bool,
 ) -> (f32, Option<bool>) {
     let labels = if all == SearchScope::Dms {
         [texts::search_all_dms(), texts::search_this_conversation()]
     } else {
-        [texts::search_this_server(), texts::search_this_channel()]
+        let here = match place.here {
+            Here::Conversation => texts::search_this_channel(),
+            Here::Forum => forums::list_here(),
+            Here::Media => forums::list_here_channel(),
+            Here::Post => forums::post_here(),
+        };
+        [texts::search_this_server(), here]
     };
     let selected = usize::from(!wide);
     let width = controls::chips_width(ui, &labels, selected);
     let rect = Rect::from_min_size(at, vec2(width, SWITCH));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    let id = ("gelabber-search-scope", channel);
+    let id = ("gelabber-search-scope", place.channel);
     let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH, None);
     (rect.right(), chosen.map(|i| i == 0))
 }
@@ -370,19 +405,30 @@ fn filter_row(
 
 /// "Zurück zum Chat" at the end of an overlay's summary line.
 pub(super) fn back_label(ui: &Ui) -> Block {
+    back_label_of(ui, texts::pane_back_to_chat())
+}
+
+fn back_label_of(ui: &Ui, label: &str) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    let style = TextStyle::new(12.0, 600.0, 1.5);
-    Block::single(ui, texts::pane_back_to_chat(), style, c.muted)
+    Block::single(ui, label, TextStyle::new(12.0, 600.0, 1.5), c.muted)
 }
 
 /// The button of [`back_label`], from `at`, the middle of its left side.
 pub(super) fn back_button(ui: &Ui, back: &Block, at: egui::Pos2, id: egui::Id) -> egui::Response {
+    back_button_of(ui, texts::pane_back_to_chat(), back, at, id)
+}
+
+fn back_button_of(
+    ui: &Ui,
+    label: &str,
+    back: &Block,
+    at: egui::Pos2,
+    id: egui::Id,
+) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
     let rect = Rect::from_min_size(at - vec2(0.0, 13.0), vec2(back.width() + 16.0, 26.0));
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, texts::pane_back_to_chat())
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
         ui.painter().rect_filled(rect, corner(7.0), c.hover);
     }
@@ -433,6 +479,81 @@ fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::
         (!enabled).then_some(c.subtle),
     );
     enabled && response.clicked()
+}
+
+/// A post found by its title.
+struct FoundPost {
+    id: Uuid,
+    name: String,
+    at: DateTime<Utc>,
+}
+
+impl FoundPost {
+    /// None while its forum's content notice is not confirmed: that a title
+    /// has the words says what it is.
+    fn of(s: &State, card: &PostCard) -> Option<Self> {
+        (!s.content_hidden(card.server_id, card.forum_id)).then(|| Self {
+            id: card.id,
+            name: s.post_title(card),
+            at: card.last_activity_at,
+        })
+    }
+}
+
+/// The posts found by their title from `y` on, over the messages (web
+/// forums/PostHits.tsx); the one pressed.
+fn post_hits(ui: &mut Ui, y: &mut f32, posts: &[FoundPost], now: DateTime<Utc>) -> Option<Uuid> {
+    const ROW: f32 = 40.0;
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let body = ui.max_rect();
+    let left = body.left() + 12.0;
+    let heading = Block::single(ui, forums::list_posts(), crate::text::UI, c.muted);
+    let at = Rect::from_min_size(pos2(left, *y + 6.0), heading.size());
+    heading.paint(ui.painter(), at.min);
+    let id = egui::Id::unique("gelabber-post-hits");
+    let read = ui.interact(at, id, Sense::hover());
+    crate::widgets::announce(&read, egui::Role::Heading, forums::list_posts());
+    *y = at.bottom() + 4.0;
+    let mut opened = None;
+    for post in posts {
+        let row = Rect::from_min_size(pos2(body.left(), *y), vec2(body.width(), ROW));
+        *y += ROW;
+        if row.bottom() < body.top() || row.top() > body.bottom() {
+            continue;
+        }
+        let response = ui
+            .interact(row.intersect(body), id.with(post.id), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::widgets::announce(&response, egui::Role::Button, &post.name);
+        if response.hovered() {
+            ui.painter().rect_filled(row, corner(7.0), c.hover);
+        }
+        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring_edge(ui.painter(), row, 7.0, &theme);
+        }
+        let mid = row.center().y;
+        icons::paint(
+            ui.painter(),
+            Icon::Forum,
+            pos2(left, mid - 8.0),
+            16.0,
+            c.muted,
+        );
+        let when = time::format_from_now(post.at, now);
+        let when = Block::single(ui, &when, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+        let when_left = row.right() - 12.0 - when.width();
+        when.paint(ui.painter(), pos2(when_left, mid - when.height() / 2.0));
+        let style = TextStyle::new(14.0, 700.0, 1.5);
+        let room = when_left - left - 32.0;
+        let title = line(ui, &post.name, style, c.text, room);
+        title.paint(ui.painter(), pos2(left + 24.0, mid - title.height() / 2.0));
+        if response.clicked() {
+            opened = Some(post.id);
+        }
+    }
+    *y += 12.0;
+    opened
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -510,7 +631,7 @@ pub fn show(
             Err(_) => state.more_failed = true,
         }
     }
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let mut action = None;
     // Summary line: padding 10 20 0.
     let left = rect.left() + 20.0;
@@ -519,20 +640,24 @@ pub fn show(
     if let Some(all) = all {
         mid = rect.top() + 10.0 + SWITCH / 2.0;
         let at = pos2(left, rect.top() + 10.0);
-        let (right, chosen) = scope_switch(ui, at, (channel, all), wide);
+        let (right, chosen) = scope_switch(ui, at, (place, all), wide);
         switch_right = Some(right);
         if let Some(wide) = chosen {
             state.asked_wide = None;
             prefs::update(ui.ctx(), |p| p.search_conversation_only = !wide);
         }
     }
-    let back = back_label(ui);
+    let back_to = match place.here {
+        Here::Forum | Here::Media => forums::list_back(),
+        Here::Conversation | Here::Post => texts::pane_back_to_chat(),
+    };
+    let back = back_label_of(ui, back_to);
     let back_left = rect.right() - 20.0 - back.width() - 16.0;
     if switch_right.is_some_and(|right| right + 8.0 > back_left) {
         mid += SWITCH / 2.0 + 8.0 + 13.0;
     }
     let id = egui::Id::unique(("gelabber-search-back", channel));
-    let resp = back_button(ui, &back, pos2(back_left, mid), id);
+    let resp = back_button_of(ui, back_to, &back, pos2(back_left, mid), id);
     let back_rect = resp.rect;
     if resp.clicked() {
         action = Some(SearchAction::Close);
@@ -594,7 +719,16 @@ pub fn show(
         }
     }
     let hits = state.hits();
-    if matches!(state.result, Some(Ok(()))) && hits.is_empty() {
+    let found = state.pages.first().map_or(&[][..], |page| &page.posts);
+    let found: Vec<FoundPost> =
+        client.with_state(|s| found.iter().filter_map(|c| FoundPost::of(s, c)).collect());
+    if !found.is_empty() {
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        inner.set_clip_rect(body.intersect(ui.clip_rect()));
+        let opened = post_hits(&mut inner, &mut y, &found, now);
+        action = opened.map(SearchAction::OpenPost).or(action);
+    }
+    if matches!(state.result, Some(Ok(()))) && hits.is_empty() && found.is_empty() {
         state_line(ui, &mut y, texts::search_none());
     }
     let width = body.width() - 24.0;
@@ -608,6 +742,13 @@ pub fn show(
     } else {
         vec![None; hits.len()]
     };
+    let places: HashMap<Uuid, HitPlace> = state
+        .pages
+        .iter()
+        .flat_map(|page| &page.places)
+        .map(|(post, place)| (*post, place.clone()))
+        .collect();
+    let names_place = all.is_some() || matches!(place.here, Here::Forum | Here::Media);
     let mut unfold = None;
     for (m, fold) in hits.into_iter().zip(folds) {
         match fold {
@@ -624,7 +765,31 @@ pub fn show(
             Some(pane::Fold::Hidden) => continue,
             None => {}
         }
+        // Behind a content notice not confirmed yet (GEL-264): only where
+        // it is.
+        let listed = places
+            .get(&m.channel_id)
+            .map_or(m.channel_id, |place| place.forum_id);
+        let hidden = matches!(all, Some(SearchScope::Server(server))
+            if client.with_state(|s| s.content_hidden(server, listed)));
+        let conversation = names_place
+            .then(|| place_name(client, channels, &places, m.channel_id, hidden))
+            .flatten();
         let style = TextStyle::new(13.0, 400.0, 1.5);
+        if hidden {
+            let place = conversation.unwrap_or_default();
+            let at = pos2(body.left(), y);
+            let when = time::format_when(m.created_at, now);
+            let (height, open) = hidden_hit(ui, body, at, m.id, (&place, &when));
+            if open {
+                action = Some(SearchAction::Open {
+                    channel: m.channel_id,
+                    message: m.id,
+                });
+            }
+            y += height;
+            continue;
+        }
         let when = Rich::new(style)
             .push(
                 &time::format_when(m.created_at, now),
@@ -632,15 +797,16 @@ pub fn show(
                 c.muted,
             )
             .layout(ui);
-        let room = width - when.width() - 8.0;
+        let bot = BotLabel::of(ui, m.author.kind());
+        let bot_w = bot_label::width(bot.as_ref());
+        let room = width - when.width() - 8.0 - bot_w;
         let name = line(
             ui,
             m.author.shown_name(),
             style.weight(700.0),
             c.text,
-            if all.is_some() { room * 0.6 } else { room },
+            if names_place { room * 0.6 } else { room },
         );
-        let conversation = all.and_then(|_| place_name(client, channels, m.channel_id));
         let tag = conversation
             .as_deref()
             .map(|place| line(ui, place, style, c.muted, room - name.width() - 8.0));
@@ -686,7 +852,7 @@ pub fn show(
             } else {
                 text
             };
-            let author = m.author.shown_name();
+            let author = &bot_label::spoken(m.author.shown_name(), m.author.kind());
             let label = match &conversation {
                 Some(place) => texts::search_hit_label_in(author, place, &text),
                 None => texts::search_hit_label(author, &text),
@@ -703,7 +869,11 @@ pub fn show(
             }
             let x = hit.left() + 12.0;
             name.paint(&clip, pos2(x, y + 10.0));
-            let mut end = x + name.width() + 8.0;
+            if let Some(bot) = &bot {
+                let mid = y + 10.0 + name.height() / 2.0;
+                bot.paint_on(&clip, pos2(x + name.width(), mid));
+            }
+            let mut end = x + name.width() + bot_w + 8.0;
             if let Some(tag) = &tag {
                 tag.paint(&clip, pos2(end, y + 10.0));
                 end += tag.width() + 8.0;
@@ -781,6 +951,41 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     action
+}
+
+/// A hit that says only where it is, `(place, when)`, at `at` in `body`;
+/// its height, and whether it was pressed.
+fn hidden_hit(
+    ui: &mut Ui,
+    body: Rect,
+    at: egui::Pos2,
+    message: Uuid,
+    (place, when): (&str, &str),
+) -> (f32, bool) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = body.width() - 24.0;
+    let style = TextStyle::new(13.0, 400.0, 1.5);
+    let stamp = Block::single(ui, when, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+    let room = width - stamp.width() - 8.0;
+    let name = line(ui, place, style.weight(700.0), c.text, room);
+    let hidden = gelabber_i18n::servers::content_notice_hidden();
+    let words = Block::wrapped(ui, hidden, style, c.muted, width);
+    let height = 10.0 + name.height() + 4.0 + words.height() + 10.0;
+    let rect = Rect::from_min_size(at, vec2(body.width(), height)).intersect(body);
+    let id = egui::Id::unique(("gelabber-search-hit", message));
+    let response = ui.interact(rect, id, Sense::click());
+    let label = format!("{place}, {when}: {hidden}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let clip = ui.painter().with_clip_rect(body.intersect(ui.clip_rect()));
+    if response.hovered() {
+        clip.rect_filled(rect, corner(7.0), c.hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let x = at.x + 12.0;
+    name.paint(&clip, pos2(x, at.y + 10.0));
+    stamp.paint(&clip, pos2(x + name.width() + 8.0, at.y + 10.0));
+    words.paint(&clip, pos2(x, at.y + 10.0 + name.height() + 4.0));
+    (height, response.clicked())
 }
 
 /// How many hits there are and the switch of their order, in the line from
@@ -986,6 +1191,7 @@ mod tests {
                     &client,
                     &Place {
                         channel: Uuid::nil(),
+                        here: Here::Conversation,
                         all: None,
                         fold: false,
                         spoilers_shown: false,

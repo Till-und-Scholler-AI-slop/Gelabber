@@ -47,7 +47,7 @@
     font-size: 14px;
   }
   .ui-button--primary {
-    background: var(--lr-accent);
+    background: var(--lr-accent-image, var(--lr-accent));
     color: var(--lr-accent-ink);
     font-weight: 600;
   }
@@ -135,7 +135,7 @@
     color: var(--lr-text);
   }
   .ui-icon-button[aria-pressed="true"] {
-    background: var(--lr-accent);
+    background: var(--lr-accent-image, var(--lr-accent));
     color: var(--lr-accent-ink);
   }
   .ui-icon-button:disabled {
@@ -541,7 +541,7 @@
     justify-content: center;
     padding: 0 5px;
     border-radius: var(--lr-radius-full);
-    background: var(--lr-accent);
+    background: var(--lr-accent-image, var(--lr-accent));
     color: var(--lr-accent-ink);
     font: 700 11px / 1 var(--lr-font);
     letter-spacing: 0;
@@ -574,7 +574,7 @@
   .ui-chip:hover:not(:disabled) {
     background: var(--lr-hover);
   }
-  .ui-chip[aria-checked="true"] {
+  .ui-chip:is([aria-checked="true"], [aria-pressed="true"]) {
     border-color: var(--lr-accent);
     background: var(--lr-selected);
     font-weight: 600;
@@ -708,14 +708,9 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
     gap: var(--lr-space-4);
   }
-  /* The reduced-motion kill switches drop every animation, which would keep
+  /* The reduced-motion kill switch drops every animation, which would keep
      a skeleton invisible. Showing it after the delay is no motion; a layered
-     !important outranks theirs. */
-  @media (prefers-reduced-motion: reduce) {
-    .ui-skeleton {
-      animation: ui-skeleton-in 0s 150ms forwards !important;
-    }
-  }
+     !important outranks its own. */
   html[data-reduced-motion="true"] .ui-skeleton {
     animation: ui-skeleton-in 0s 150ms forwards !important;
   }
@@ -858,13 +853,31 @@
     padding-block: var(--lr-space-2);
     border-radius: var(--lr-radius-sm);
     font: var(--lr-type-title-sm);
+    touch-action: pinch-zoom;
   }
+  /* The handle, as wide as the sheet so that a finger finds it. */
   .ui-sheet__grip {
+    flex-shrink: 0;
+    height: 20px;
+    padding-top: var(--lr-space-2);
+    cursor: grab;
+    touch-action: pinch-zoom;
+  }
+  .ui-sheet > .ui-sheet__grip {
+    margin: calc(-1 * var(--lr-space-2)) calc(-1 * var(--lr-space-4)) 0;
+  }
+  .ui-sheet__grip::before {
+    content: "";
+    display: block;
     width: 36px;
     height: 4px;
-    margin: 0 auto var(--lr-space-2);
+    margin-inline: auto;
     border-radius: var(--lr-radius-full);
     background: var(--lr-border-strong);
+  }
+  /* Follows the pointer (useSheetDrag.ts); let go, it moves on from there. */
+  :is(.ui-sheet, .gel-modal)[data-dragged] {
+    transition: none;
   }
   @starting-style {
     .ui-popover {
@@ -931,6 +944,10 @@
     opacity: 0;
     transition-duration: var(--lr-dur-large-exit);
   }
+  /* A centred card has no handle. */
+  .gel-modal > .ui-sheet__grip {
+    display: none;
+  }
   .gel-modal__header {
     flex-shrink: 0;
     padding: var(--lr-space-5) 64px var(--lr-space-3) var(--lr-space-6);
@@ -985,8 +1002,13 @@
       border-width: 1px 0 0;
       border-radius: var(--lr-radius-xl) var(--lr-radius-xl) 0 0;
     }
+    .gel-modal > .ui-sheet__grip {
+      display: block;
+    }
     .gel-modal__header {
+      padding-top: 0;
       padding-inline: var(--lr-space-4) 60px;
+      touch-action: pinch-zoom;
     }
     .gel-modal__close {
       top: 8px;

@@ -96,6 +96,7 @@ const EXT_TYPE: Record<string, string> = {
   webp: "image/webp",
   heic: "image/heic",
   heif: "image/heif",
+  avif: "image/avif",
   pdf: "application/pdf",
   md: "text/markdown",
   markdown: "text/markdown",

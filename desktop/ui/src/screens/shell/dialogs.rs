@@ -6,9 +6,10 @@
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
     ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
-    Invite, NewChannel, OpState, ServerDetail, StarterLayout,
+    ContentWarning, ForumTagChanges, Invite, NewChannel, OpState, PostCard, ServerDetail,
+    StarterLayout,
 };
-use gelabber_i18n::{Text, dms, servers, shell};
+use gelabber_i18n::{Text, dms, forums, servers, shell};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
@@ -16,6 +17,8 @@ use uuid::Uuid;
 
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
+use super::content_notice;
+use super::forum_tags::TagsEdit;
 use super::invite_roles;
 use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
@@ -24,13 +27,15 @@ pub use super::state::InviteState;
 use super::state::{
     self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
 };
-use super::state::{ChannelAccess, TopicEdit, VoiceEdit, VoiceSettings};
+use super::state::{ChannelAccess, TopicEdit, VoiceEdit, VoiceSettings, WarningEdit};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::route::Route;
 use crate::rules;
+use crate::screens::chat::forum;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::message_text;
+use crate::screens::server_settings::webhooks::Webhooks;
 use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -96,6 +101,32 @@ pub fn open_channel(
     show_channel_form(ctx, server, id, editing, name, category);
 }
 
+/// "Neuer Beitrag" in a forum (GEL-272).
+pub(crate) fn open_new_post(ctx: &egui::Context, server: Uuid, forum: Uuid) {
+    super::overlays::opened(ctx);
+    state::with(ctx, |s| {
+        let draft = forum::new_post::Draft::new(server, forum);
+        s.dialog = Some(Dialog::NewPost(Box::new(draft)));
+    });
+}
+
+/// The post that is being written, for a test to reach into.
+#[cfg(test)]
+pub(crate) fn with_new_post(ctx: &egui::Context, f: impl FnOnce(&mut forum::new_post::Draft)) {
+    state::with(ctx, |s| match &mut s.dialog {
+        Some(Dialog::NewPost(draft)) => f(draft),
+        _ => panic!("no new post is open"),
+    });
+}
+
+/// Another title or other tags for a post.
+pub(crate) fn open_post_edit(ctx: &egui::Context, post: &PostCard, part: forum::edit::Part) {
+    super::overlays::opened(ctx);
+    state::with(ctx, |s| {
+        s.dialog = Some(Dialog::PostEdit(forum::edit::Edit::new(post, part)));
+    });
+}
+
 /// The create dialog with what `source` has (GEL-178).
 pub(super) fn open_duplicate(ctx: &egui::Context, app: &AppCtx, server: Uuid, source: &Channel) {
     let name = app.client.with_state(|s| {
@@ -120,7 +151,7 @@ fn show_channel_form(
         s.dialog = Some(Dialog::Channel {
             server,
             editing,
-            voice: source.is_some_and(|c| c.kind == ChannelKind::Voice),
+            kind: source.map_or(ChannelKind::Text, |c| c.kind),
             name: name.clone(),
             category: source.map_or(category, |c| c.category_id),
             error: None,
@@ -140,9 +171,17 @@ fn show_channel_form(
                 })
             }),
             topic: Box::new(TopicEdit {
-                saved: source.and_then(|c| c.topic.clone()?).unwrap_or_default(),
+                saved: source.and_then(|c| c.topic.clone()).unwrap_or_default(),
                 ..TopicEdit::default()
             }),
+            warning: WarningEdit {
+                value: source.and_then(|c| c.content_warning),
+                initial: source.and_then(|c| c.content_warning),
+            },
+            tags: Box::new(TagsEdit::of(source, editing.is_none())),
+            webhooks: editing
+                .filter(|_| source.is_some_and(|c| c.kind == ChannelKind::Text))
+                .map(|channel| Box::new(Webhooks::of_channel(channel))),
             follow: source.is_none(),
         });
     });
@@ -244,7 +283,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::Channel {
             server,
             editing,
-            voice,
+            kind,
             name,
             category,
             error,
@@ -252,13 +291,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             access,
             voice_edit,
             topic,
+            warning,
+            tags,
+            webhooks,
             follow,
         } => channel_dialog(
             ui,
             app,
             *server,
             *editing,
-            voice,
+            kind,
             name,
             category,
             error,
@@ -266,6 +308,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             access,
             voice_edit.as_deref_mut(),
             topic,
+            warning,
+            tags,
+            webhooks.as_deref_mut(),
             follow,
         ),
         Dialog::Category {
@@ -296,12 +341,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             },
         ),
         Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
+        Dialog::Event(event) => super::events::dialog(ui, app, event),
         Dialog::ServerProfile(edit) => super::server_profile::dialog(ui, app, edit),
         Dialog::RoleChoice(edit) => super::role_choice::dialog(ui, app, *edit),
         Dialog::Rules(reading) => super::rules::dialog(ui, app, reading),
         Dialog::RailFolder(edit) => super::rail::folder_dialog::dialog(ui, app, edit),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage(form) => new_message(ui, app, form),
+        Dialog::NewPost(draft) => forum::new_post::dialog(ui, app, draft),
+        Dialog::PostEdit(edit) => forum::edit::dialog(ui, app, edit),
     };
     if keep {
         let dropped = state::with(ui.ctx(), |s| {
@@ -1276,7 +1324,7 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
 }
 
 /// `.ui-chip`: 32 tall, pill, accent border and selected fill when chosen.
-fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
+pub(crate) fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let style = if selected {
@@ -1302,6 +1350,9 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
         Stroke::new(1.0, if selected { c.accent } else { c.border_strong }),
         StrokeKind::Inside,
     );
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.full, &theme);
+    }
     paint_mid(ui.painter(), &block, rect.left() + 13.0, rect.center().y);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1332,7 +1383,7 @@ fn channel_dialog(
     app: &mut AppCtx,
     server: Uuid,
     editing: Option<Uuid>,
-    voice: &mut bool,
+    kind: &mut ChannelKind,
     name: &mut String,
     category: &mut Option<Uuid>,
     error: &mut Option<String>,
@@ -1340,6 +1391,9 @@ fn channel_dialog(
     access: &mut ChannelAccess,
     voice_edit: Option<&mut VoiceEdit>,
     topic: &mut TopicEdit,
+    warning: &mut WarningEdit,
+    tags: &mut TagsEdit,
+    webhooks: Option<&mut Webhooks>,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1359,8 +1413,10 @@ fn channel_dialog(
     // the access list's popover closes on its own Esc too.
     let select_id = Id::unique(("channel-category", server));
     let access_id = Id::unique(("channel-access", server));
+    let members_id = access_id.with("members");
     let talk_id = Id::unique(("channel-talk", server));
     let quality_id = Id::unique(("channel-quality", server));
+    let warning_id = Id::unique(("channel-warning", server));
     let roles_href = crate::screens::server_settings::roles_href(&detail.server);
     // A new channel starts with the chosen category's lists (GEL-95).
     if *follow {
@@ -1368,7 +1424,18 @@ fn channel_dialog(
         access.value = chosen.and_then(|x| List::See.of_category(x));
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
-    for list in [select_id, access_id, talk_id, quality_id] {
+    tags.takes_escape(&ctx);
+    // Whoever manages the server; a v0.31 one has none (remove in v0.33).
+    let mut webhooks = webhooks.filter(|_| {
+        detail.webhooks && detail.server.can(gelabber_client::Permission::ManageServer)
+    });
+    if let Some(webhooks) = webhooks.as_deref_mut() {
+        webhooks.poll(ui, app, server);
+    }
+    let webhooks_open = webhooks.as_deref().is_some_and(|w| w.covers(&ctx));
+    for list in [
+        select_id, access_id, members_id, talk_id, quality_id, warning_id,
+    ] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
@@ -1379,12 +1446,14 @@ fn channel_dialog(
     let dirty = name.as_str() != initial_name
         || voice_edit.as_ref().is_some_and(|v| v.value != v.initial)
         || topic.text.dirty()
+        || warning.value != warning.initial
+        || kind.holds_posts() && tags.dirty()
         || !*follow
             && (!super::access::same(&access.value, &access.initial)
                 || !super::access::same(&access.talk, &access.initial_talk));
     let modal = Modal::new(("channel-dialog", server), title)
         .dirty(dirty)
-        .covered(topic.text.takes_esc());
+        .covered(topic.text.takes_esc() || tags.picking(&ctx) || webhooks_open);
     let output = modal.show(
         &ctx,
         |ui| {
@@ -1394,80 +1463,24 @@ fn channel_dialog(
                     // The legend sits 2px higher in its fieldset than a label.
                     ui.spacing_mut().item_spacing.y = 6.0;
                     text::label(ui, servers::channel_kind_legend(), text::UI, c.text);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let w = (ui.available_width() - 8.0) / 2.0;
-                        for (is_voice, icon, label, detail) in [
-                            (
-                                false,
-                                Icon::Hash,
-                                servers::channel_kind_text(),
-                                servers::channel_kind_text_hint(),
-                            ),
-                            (
-                                true,
-                                Icon::Speaker,
-                                servers::channel_kind_voice(),
-                                servers::channel_kind_voice_hint(),
-                            ),
-                        ] {
-                            // A `RadioCard`: the radio, then the label and its hint.
-                            let (rect, response) =
-                                ui.allocate_exact_size(Vec2::new(w, 63.0), egui::Sense::click());
-                            response.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::Role::RadioButton,
-                                    true,
-                                    *voice == is_voice,
-                                    label,
-                                )
-                            });
-                            let on = *voice == is_voice;
-                            ui.painter().rect(
-                                rect,
-                                corner(theme.radius.md),
-                                if on {
-                                    c.selected
-                                } else if response.hovered() {
-                                    c.hover
-                                } else {
-                                    c.panel
-                                },
-                                Stroke::new(1.0, if on { c.accent } else { c.border_strong }),
-                                StrokeKind::Inside,
-                            );
-                            crate::screens::settings::controls::radio_mark(
-                                ui,
-                                pos2(rect.left() + 13.0, rect.top() + 12.0),
-                                on,
-                            );
-                            let x = rect.left() + 46.0;
-                            icons::paint(
-                                ui.painter(),
-                                icon,
-                                pos2(x, rect.top() + 16.0),
-                                14.0,
-                                c.text,
-                            );
-                            let strong = Block::single(ui, label, text::UI.weight(600.0), c.text);
-                            strong.paint(ui.painter(), pos2(x + 14.0 + 6.0, rect.top() + 13.0));
-                            let small = Block::single(ui, detail, text::META, c.muted);
-                            small.paint(
-                                ui.painter(),
-                                pos2(x, rect.top() + 13.0 + strong.height() + 3.0),
-                            );
-                            if response.clicked() {
-                                *voice = is_voice;
-                            }
-                        }
-                    });
+                    kind_cards(ui, [ChannelKind::Text, ChannelKind::Voice], kind);
+                    // A v0.31 server has neither (remove in v0.33).
+                    if detail.forums {
+                        ui.add_space(2.0);
+                        kind_cards(ui, [ChannelKind::Forum, ChannelKind::Media], kind);
+                    }
                 });
             }
-            let saved_as = (!*voice)
+            let voice = *kind == ChannelKind::Voice;
+            let forum = kind.holds_posts();
+            let saved_as = (!voice)
                 .then(|| slug(name))
                 .filter(|s| !s.is_empty() && *s != name.trim())
-                .map(|s| servers::channel_saved_as(&s));
-            let in_use = new_channel::name_in_use(name, *voice, &detail.channels, editing)
+                .map(|s| match forum {
+                    true => forums::saved_as(&s),
+                    false => servers::channel_saved_as(&s),
+                });
+            let in_use = new_channel::name_in_use(name, *kind, &detail.channels, editing)
                 .then(|| servers::channel_name_in_use().to_owned());
             let hints: Vec<String> = [saved_as, in_use].into_iter().flatten().collect();
             let hint = hints.join(" · ");
@@ -1481,9 +1494,11 @@ fn channel_dialog(
             if field.response.changed() {
                 *error = None;
             }
-            let shown_topic = detail
-                .knows_topics()
-                .then(|| topic_field(ui, app, &detail, topic));
+            let shown_topic = topic_field(ui, app, &detail, topic, forum);
+            if forum {
+                let me = app.client.with_state(|s| s.me().map(|me| me.id));
+                tags.show(ui, me.unwrap_or_default(), app.images);
+            }
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 text::label(ui, servers::channel_category_label(), text::UI, c.text);
@@ -1502,9 +1517,12 @@ fn channel_dialog(
                     category,
                 )
             });
+            if detail.knows_warnings() {
+                warning_field(ui, warning_id, &mut warning.value);
+            }
             let mut submit = field.submitted;
-            // A copy that is made a text channel has none of them.
-            let mut voice_edit = voice_edit.filter(|_| *voice);
+            // A copy that is made another kind of channel has none of them.
+            let mut voice_edit = voice_edit.filter(|_| voice);
             if let Some(edit) = voice_edit.as_deref_mut() {
                 submit |= voice_settings(ui, quality_id, edit);
             }
@@ -1522,14 +1540,14 @@ fn channel_dialog(
                 super::access::single_members(
                     ui,
                     app,
-                    access_id.with("members"),
+                    members_id,
                     &detail,
                     &mut access.value,
                     &mut access.member_query,
                 );
             }
             super::access::seen_by_list(ui, app, access_id.with("seen"), &detail, &access.value);
-            let list = List::talk(*voice);
+            let list = List::talk(voice);
             to_roles |= super::access::field(
                 ui,
                 talk_id,
@@ -1571,10 +1589,11 @@ fn channel_dialog(
                     edit.error = edit.value.user_limit().is_none();
                 }
                 let limit_refused = voice_edit.as_ref().is_some_and(|v| v.error);
-                let topic_refused = shown_topic.as_ref().filter(|t| t.code.is_some());
+                let tags_refused = forum && !tags.check();
+                let topic_refused = Some(&shown_topic).filter(|t| t.code.is_some());
                 match rules::validate_name(name) {
                     Some(code) => *error = Some(rules::field_message("name", code)),
-                    None if limit_refused => {}
+                    None if limit_refused || tags_refused => {}
                     None if let Some(refused) = topic_refused => {
                         ui.memory_mut(|m| m.request_focus(refused.id));
                     }
@@ -1594,61 +1613,71 @@ fn channel_dialog(
                             },
                             &detail,
                         );
-                        let stored = if *voice { name.to_owned() } else { slug(name) };
+                        let stored = if voice { name.to_owned() } else { slug(name) };
                         let renamed = stored != *initial_name;
                         let starter = detail
                             .channels
                             .iter()
                             .any(|c| Some(c.id) == editing && c.starter_key.is_some());
                         let topic = if topic.text.dirty() {
-                            shown_topic.map(|t| t.wire)
+                            Some(shown_topic.wire)
                         } else {
                             // A copy takes its source's.
                             Some(topic.saved.clone())
                                 .filter(|saved| editing.is_none() && !saved.is_empty())
                         };
+                        let require_tag = tags.require_patch().filter(|_| forum);
+                        let tag_changes = match forum {
+                            true => tags.changes(),
+                            false => ForumTagChanges::default(),
+                        };
                         match editing {
-                            Some(channel) => app.client.update_channel(
-                                server,
-                                channel,
-                                ChannelPatch {
-                                    // The name shown for one a new server
-                                    // starts with is not the stored one.
-                                    name: (!starter || renamed).then(|| name.to_owned()),
-                                    starter_key: (starter && renamed).then(String::new),
-                                    category_id: Some(
-                                        category.map(|c| c.to_string()).unwrap_or_default(),
-                                    ),
-                                    lists,
-                                    user_limit: voice_edit
-                                        .as_ref()
-                                        .filter(|v| v.value.limit != v.initial.limit)
-                                        .and_then(|v| v.value.user_limit()),
-                                    audio_quality: voice_edit
-                                        .as_ref()
-                                        .filter(|v| v.value.quality != v.initial.quality)
-                                        .map(|v| v.value.quality),
-                                    topic,
-                                },
-                            ),
+                            Some(channel) => {
+                                app.client.save_forum_tags(server, channel, tag_changes);
+                                app.client.update_channel(
+                                    server,
+                                    channel,
+                                    ChannelPatch {
+                                        // The name shown for one a new server
+                                        // starts with is not the stored one.
+                                        name: (!starter || renamed).then(|| name.to_owned()),
+                                        starter_key: (starter && renamed).then(String::new),
+                                        category_id: Some(
+                                            category.map(|c| c.to_string()).unwrap_or_default(),
+                                        ),
+                                        lists,
+                                        user_limit: voice_edit
+                                            .as_ref()
+                                            .filter(|v| v.value.limit != v.initial.limit)
+                                            .and_then(|v| v.value.user_limit()),
+                                        audio_quality: voice_edit
+                                            .as_ref()
+                                            .filter(|v| v.value.quality != v.initial.quality)
+                                            .map(|v| v.value.quality),
+                                        topic,
+                                        content_warning: (warning.value != warning.initial)
+                                            .then(|| warning.value.map_or("", ContentWarning::code))
+                                            .map(str::to_owned),
+                                        require_tag,
+                                    },
+                                );
+                            }
                             None => {
-                                let kind = if *voice {
-                                    ChannelKind::Voice
-                                } else {
-                                    ChannelKind::Text
-                                };
                                 let settings = voice_edit.as_ref().map(|v| &v.value);
                                 let new = NewChannel {
                                     name: name.to_owned(),
-                                    kind,
+                                    kind: *kind,
                                     category: *category,
                                     lists,
                                     topic,
+                                    content_warning: warning.value,
                                     user_limit: settings
                                         .and_then(VoiceSettings::user_limit)
                                         .filter(|limit| *limit > 0),
                                     audio_quality: settings
                                         .map_or(AudioQuality::Standard, |v| v.quality),
+                                    require_tag: forum && tags.require,
+                                    tags: tag_changes,
                                 };
                                 new_channel::create(ui.ctx(), app, server, new);
                             }
@@ -1657,27 +1686,46 @@ fn channel_dialog(
                     }
                 }
             }
+            if let Some(webhooks) = webhooks.as_deref_mut() {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    webhooks.channel_section(ui, app, &detail);
+                });
+            }
         },
         None,
     );
+    if let Some(webhooks) = webhooks {
+        webhooks.dialogs(&ctx, app, &detail);
+        controls::show_confirm(&ctx);
+    }
     !(output.close_requested || done)
 }
 
-/// "Thema" (GEL-186). It can name anyone and anything of the server, as
-/// nobody is notified.
+/// "Thema" (GEL-186), a forum's "Leitfaden" (GEL-272). It can name anyone
+/// and anything of the server, as nobody is notified.
 fn topic_field(
     ui: &mut Ui,
     app: &AppCtx,
     detail: &ServerDetail,
     topic: &mut TopicEdit,
+    forum: bool,
 ) -> message_text::Shown {
     let look = message_text::Look {
         id: Id::unique("channel-topic"),
         field: "topic",
-        label: servers::channel_topic_label(),
-        hint: servers::channel_topic_hint(),
+        label: match forum {
+            true => forums::guideline(),
+            false => servers::channel_topic_label(),
+        },
+        hint: match forum {
+            true => forums::guideline_hint(),
+            false => servers::channel_topic_hint(),
+        },
         max: 1024,
-        min_height: 59.0,
+        // `.lr-message-edit`: 4 above it, and 3.5em high at least.
+        gap: 6.0 + 4.0,
+        min_height: 50.75,
         list_below: true,
     };
     let (me, members) = app.client.with_state(|s| {
@@ -1693,6 +1741,102 @@ fn topic_field(
             .show(ui, app.images, &look, me, &members, saved, None)
     })
     .inner
+}
+
+/// "Inhaltswarnung" (GEL-264), with what it does under it.
+fn warning_field(ui: &mut Ui, id: Id, value: &mut Option<ContentWarning>) {
+    let c = Theme::of(ui.ctx()).c;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let label = servers::channel_warning_label();
+        text::label(ui, label, text::UI, c.text);
+        let marks = [ContentWarning::Spoiler, ContentWarning::Adult];
+        let options: Vec<_> = std::iter::once((None, servers::channel_warning_none().to_owned()))
+            .chain(marks.map(|w| (Some(w), content_notice::label(w).to_owned())))
+            .collect();
+        let select = select(ui, id, label, &options, value);
+        let hint = servers::channel_warning_hint();
+        ui.ctx()
+            .accesskit_node_builder(select.id, |node| node.set_description(hint));
+        let hint = Block::wrapped(ui, hint, text::META, c.muted, ui.available_width());
+        text::show(ui, &hint);
+    });
+}
+
+fn kind_words(kind: ChannelKind) -> (&'static str, &'static str) {
+    match kind {
+        ChannelKind::Voice => (
+            servers::channel_kind_voice(),
+            servers::channel_kind_voice_hint(),
+        ),
+        ChannelKind::Forum => (forums::kind(), forums::kind_hint()),
+        ChannelKind::Media => (forums::kind_media(), forums::kind_media_hint()),
+        _ => (
+            servers::channel_kind_text(),
+            servers::channel_kind_text_hint(),
+        ),
+    }
+}
+
+/// Two choices of "Kanalart" side by side, as high as the longer hint asks.
+fn kind_cards(ui: &mut Ui, kinds: [ChannelKind; 2], chosen: &mut ChannelKind) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = (ui.available_width() - 8.0) / 2.0;
+    let hints = kinds.map(|kind| {
+        let room = width - 46.0 - 13.0;
+        Block::wrapped(ui, kind_words(kind).1, text::META, c.muted, room)
+    });
+    let lines = hints[0].height().max(hints[1].height());
+    let size = Vec2::new(width, 63.0 + lines - text::META.line_px());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for (kind, hint) in kinds.into_iter().zip(&hints) {
+            kind_card(ui, size, kind, hint, chosen);
+        }
+    });
+}
+
+/// A `RadioCard`: the radio, then the label and its hint.
+fn kind_card(ui: &mut Ui, size: Vec2, kind: ChannelKind, hint: &Block, chosen: &mut ChannelKind) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let label = kind_words(kind).0;
+    let on = *chosen == kind;
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, label));
+    let fill = if on {
+        c.selected
+    } else if response.hovered() {
+        c.hover
+    } else {
+        c.panel
+    };
+    let border = Stroke::new(1.0, if on { c.accent } else { c.border_strong });
+    ui.painter().rect(
+        rect,
+        corner(theme.radius.md),
+        fill,
+        border,
+        StrokeKind::Inside,
+    );
+    controls::radio_mark(ui, pos2(rect.left() + 13.0, rect.top() + 12.0), on);
+    let x = rect.left() + 46.0;
+    icons::paint(
+        ui.painter(),
+        common::channel_icon(kind),
+        pos2(x, rect.top() + 16.0),
+        14.0,
+        c.text,
+    );
+    let strong = Block::single(ui, label, text::UI.weight(600.0), c.text);
+    strong.paint(ui.painter(), pos2(x + 14.0 + 6.0, rect.top() + 13.0));
+    hint.paint(
+        ui.painter(),
+        pos2(x, rect.top() + 13.0 + strong.height() + 3.0),
+    );
+    if response.clicked() {
+        *chosen = kind;
+    }
 }
 
 /// "Benutzerlimit" and "Audioqualität" of a voice channel (GEL-158), with
@@ -1796,7 +1940,7 @@ fn category_dialog(
             let differing: Vec<(Uuid, String)> = match editing {
                 Some(id) => super::access::differing(&detail, id, form.access, form.talk)
                     .into_iter()
-                    .map(|ch| (ch.id, channel_name(ch)))
+                    .map(|ch| (ch.id, common::channel_tag(ch.kind, ch.name())))
                     .collect(),
                 _ => Vec::new(),
             };
@@ -1878,15 +2022,6 @@ fn category_dialog(
         None,
     );
     !(output.close_requested || done)
-}
-
-/// A channel as the category dialog lists it: "#name" for a text channel,
-/// a voice channel's name alone.
-fn channel_name(channel: &Channel) -> String {
-    match channel.kind {
-        ChannelKind::Voice => channel.name().to_owned(),
-        _ => format!("#{}", channel.name()),
-    }
 }
 
 /// "Auch auf {n} Kanäle übertragen" (GEL-95): a checkbox, and under it the
@@ -3046,6 +3181,8 @@ mod tests {
             workspace(method, path)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let spiele: Channel = serde_json::from_value(serde_json::json!({
             "id": SPIELE, "server_id": HOME, "category_id": null, "name": "spiele",
@@ -3305,6 +3442,8 @@ mod tests {
                 .is_some_and(|t| t == egui::accesskit::Toggled::True)
         };
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let home: Uuid = HOME.parse().expect("id");
 
@@ -3591,6 +3730,8 @@ mod tests {
         // Plaudern: Moderation see, Stammgäste write; Textkanäle is open.
         let (api, sent) = category_api(&[(2, &[MODERATION], &[STAMMGAESTE])]);
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let home: Uuid = HOME.parse().expect("id");
         let plaudern: Uuid = PLAUDERN.parse().expect("id");
@@ -3752,6 +3893,8 @@ mod tests {
                 .is_some_and(|t| t == egui::accesskit::Toggled::True)
         };
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        // The whole dialog, which scrolls in a lower window.
+        harness.set_size(egui::vec2(1280.0, 1200.0));
         wait_for_label(&mut harness, "musik");
         let home: Uuid = HOME.parse().expect("id");
         let spiele: Channel = serde_json::from_value(serde_json::json!({
@@ -3761,7 +3904,7 @@ mod tests {
         }))
         .expect("channel");
         open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
-        wait_for_label(&mut harness, "Sehen den Kanal 2");
+        wait_for_label(&mut harness, "Sehen den Kanal (2)");
         harness.get_by_label("Lena, Inhaber");
         harness.get_by_label("Jonas");
         assert!(harness.query_by_label("Ada").is_none());
@@ -3778,10 +3921,12 @@ mod tests {
         assert!(!checked(&harness, "Alle Mitglieder"));
         harness.key_press(egui::Key::Escape);
         harness.run_steps(4);
-        wait_for_label(&mut harness, "Sehen den Kanal 1");
+        wait_for_label(&mut harness, "Sehen den Kanal (1)");
         assert!(harness.query_by_label("Jonas").is_none());
 
         // Ada, found by name, sees it as a single member.
+        click_role(&mut harness, Role::Button, "Mitglied hinzufügen");
+        wait_for_label(&mut harness, "Mitglieder suchen");
         harness
             .get_by_role_and_label(Role::TextInput, "Mitglieder suchen")
             .focus();
@@ -3792,9 +3937,15 @@ mod tests {
         harness.run_steps(4);
         assert!(harness.query_by_label("Jonas hinzufügen").is_none());
         click_role(&mut harness, Role::Button, "Ada hinzufügen");
-        wait_for_label(&mut harness, "Sehen den Kanal 2");
+        wait_for_label(&mut harness, "Sehen den Kanal (2)");
         harness.get_by_role_and_label(Role::Button, "Ada entfernen");
         harness.get_by_label("Ada");
+        // She is offered no more; Esc closes the search, not the dialog.
+        assert!(harness.query_by_label("Ada hinzufügen").is_none());
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the closed search", |h| {
+            h.query_by_label("Mitglieder suchen").is_none()
+        });
         click_role(&mut harness, Role::Button, "Speichern");
         let patch = format!("PATCH /channels/{SPIELE}");
         wait_for(&mut harness, "the patch", |_| {

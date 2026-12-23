@@ -167,10 +167,11 @@ macro_rules! account_select {
 
 /// The list's search (`$1`, an `ILIKE` pattern or NULL) and filter (`$2`),
 /// and whether the retention rule is on (`$3`). An account under deletion
-/// (`deleted_at`) is left out.
+/// (`deleted_at`) is left out, and so is a bot (GEL-292), here and in every
+/// action: its server's managers answer for it.
 macro_rules! account_filter {
     () => {
-        "WHERE u.deleted_at IS NULL \
+        "WHERE u.deleted_at IS NULL AND u.kind = 'person' \
            AND ($1::text IS NULL \
              OR u.name ILIKE $1 ESCAPE '\\' OR u.email ILIKE $1 ESCAPE '\\' \
              OR u.username ILIKE $1 ESCAPE '\\' OR u.id::text ILIKE $1 ESCAPE '\\') \
@@ -347,7 +348,7 @@ async fn load(
 ) -> Result<Option<Account>, ApiError> {
     let row: Option<AccountRow> = sqlx::query_as(concat!(
         account_select!(),
-        "WHERE u.id = $1 AND u.deleted_at IS NULL"
+        "WHERE u.id = $1 AND u.deleted_at IS NULL AND u.kind = 'person'"
     ))
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -369,7 +370,8 @@ async fn lock_target(
 ) -> Result<Option<(String, bool, bool)>, ApiError> {
     Ok(sqlx::query_as(
         "SELECT email, email_verified_at IS NOT NULL, disabled_at IS NOT NULL \
-         FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE",
+         FROM users WHERE id = $1 AND deleted_at IS NULL AND kind = 'person' \
+         FOR NO KEY UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -746,7 +748,7 @@ async fn delete(
     let mut tx = state.db.begin().await?;
     let (email, verified): (String, bool) = sqlx::query_as(
         "SELECT email, email_verified_at IS NOT NULL FROM users \
-         WHERE id = $1 AND deleted_at IS NULL",
+         WHERE id = $1 AND deleted_at IS NULL AND kind = 'person'",
     )
     .bind(id)
     .fetch_optional(&mut *tx)

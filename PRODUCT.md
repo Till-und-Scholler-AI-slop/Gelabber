@@ -56,8 +56,8 @@ Undecided:
 
 - The name is Gelabber, also for an international audience.
 - The interface identity is the shipped one, called "Living Room" in the code (`--lr-*` tokens): rail, sidebar, optional members panel and a bottom call bar, drawn by default in the dark theme "Gelabber Dunkel" with an amber accent. New features are drawn in this identity. Four replacement directions were rejected on 2026-10-27, and three ways to fold the server rail into the sidebar were rejected on 2026-11-10: the rail stays.
-- Existing parts stay as shipped unless a change is asked for (2026-11-10: the sidebar participant list, the red of "Verlassen", row spacing).
-- People can switch themes (14 presets, a theme editor, three styles), so every design must keep working in all of them.
+- Existing parts stay as shipped unless a change is asked for (2026-11-10: the sidebar participant list, the red of "Verlassen", row spacing). From v0.31 (GEL-236) people choose the row spacing of the server, channel and member lists under "Dichte"; "Komfortabel", the default, is the shipped one.
+- People can switch themes (17 presets, a theme editor, three styles), so every design must keep working in all of them.
 - Interface copy is German and English from v0.10, in both clients. The German is informal ("du"); the English is British.
 
 ## Evidence on Hand
@@ -74,6 +74,8 @@ Undecided:
 5. Every web feature gets its native counterpart; the two clients stay at parity.
 
 ## Accessibility & Inclusion
+
+What Gelabber offers and what is missing is public at `/de/barrierefreiheit` and `/en/accessibility` (`web/src/public/AccessibilityPage.tsx`, texts in `web/src/i18n/catalogs/public.ts`). A change to anything below, or to the keys, text sizes, motion, contrast or alt texts, updates that page in the same pull request.
 
 - Themes are checked for WCAG contrast when they are derived (`web/src/theme/model.ts`); text needs 4.5:1.
 - Motion stops under reduced motion.

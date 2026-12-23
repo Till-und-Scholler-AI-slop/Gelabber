@@ -8,6 +8,7 @@ use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem}
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::{Entry, Event, Events, Picture, Shown, menu};
+use crate::app_icon::AppIcon;
 
 pub struct Win {
     tray: TrayIcon,
@@ -45,7 +46,7 @@ fn build(entries: &[Entry]) -> Option<(Menu, Vec<Box<dyn IsMenuItem>>)> {
 
 impl Win {
     pub fn start(events: Events, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
-        let picture = Picture::app(32)?;
+        let picture = Picture::app(AppIcon::default(), 32)?;
         let icon = Icon::from_rgba(picture.rgba.clone(), picture.width, picture.height).ok()?;
         let entries = menu(None);
         let (menu, items) = build(&entries)?;
@@ -93,11 +94,8 @@ impl Win {
     }
 
     pub fn show(&mut self, shown: &Shown) {
-        if let Ok(icon) = Icon::from_rgba(
-            self.picture.composed(shown),
-            self.picture.width,
-            self.picture.height,
-        ) {
+        let rgba = self.picture.composed(shown);
+        if let Ok(icon) = Icon::from_rgba(rgba, self.picture.width, self.picture.height) {
             let _ = self.tray.set_icon(Some(icon));
         }
         let _ = self.tray.set_tooltip(Some(shown.tooltip().join("\n")));

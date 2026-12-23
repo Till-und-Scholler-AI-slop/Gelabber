@@ -118,11 +118,11 @@ export function entrySettingsArea(
  * takes the same addresses, so the ids stay.
  */
 export const SETTINGS_SECTIONS = {
-  appearance: ["language", "color-scheme", "view"],
+  appearance: ["language", "color-scheme", "view", "messages"],
   audio: ["input", "output", "voice-processing", "diagnostics"],
   video: ["camera", "live"],
   notifications: ["messages", "reactions", "live", "servers", "lock-screen"],
-  privacy: ["requests", "trusted-domains"],
+  privacy: ["requests", "saved-conversations", "trusted-domains"],
   security: ["password", "passkeys", "two-factor", "devices", "delete-account"],
 } as const satisfies Partial<Record<SettingsArea, readonly string[]>>;
 

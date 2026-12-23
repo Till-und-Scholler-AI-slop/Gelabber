@@ -138,8 +138,10 @@ pub fn entry(ui: &mut Ui, app: &mut AppCtx, sidebar: Rect, top: f32) -> f32 {
 pub(crate) fn paint_mark(ui: &Ui, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let rect = crate::widgets::snap(ui.ctx(), rect);
-    ui.painter()
-        .circle_filled(rect.center(), rect.width() / 2.0, theme.c.accent);
+    let round = corner(rect.width() / 2.0);
+    theme
+        .accent_fill()
+        .paint(ui.painter(), rect, round, egui::Stroke::NONE);
     let size = (rect.width() * 0.5).round();
     icons::paint(
         ui.painter(),
@@ -220,7 +222,7 @@ fn page_id() -> Id {
 pub fn page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let (messages, unread) = app.client.with_state(|s| {
         (
             s.operator_messages.clone(),
@@ -318,7 +320,7 @@ fn header(ui: &Ui, page: Rect, title: &str) {
     let c = theme.c;
     let bar = Rect::from_min_size(page.min, vec2(page.width(), HEADER));
     let painter = ui.painter_at(bar);
-    painter.rect_filled(bar, 0.0, c.bg);
+    crate::gradient::paint_page(&painter, bar);
     crate::widgets::rule_h(&painter, c.border, bar.x_range(), bar.bottom() - 1.0);
     let mid = bar.top() + (HEADER - 1.0) / 2.0;
     let left = bar.left() + crate::screens::layout::HEADER_LEAD + 20.0;
@@ -466,7 +468,7 @@ fn bar_height(ui: &Ui, width: f32, contact: Option<&OperatorContact>) -> f32 {
 
 fn reply_bar(ui: &mut Ui, rect: Rect, contact: Option<&OperatorContact>) {
     let theme = Theme::of(ui.ctx());
-    ui.painter().rect_filled(rect, 0.0, theme.c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     hairline_h(ui.painter(), &theme, rect.x_range(), rect.top());
     let inner = Rect::from_min_max(rect.min + vec2(0.0, 1.0), rect.max).shrink2(BAR_PAD);
     let note = note(ui, note_width(ui, rect.width(), contact));

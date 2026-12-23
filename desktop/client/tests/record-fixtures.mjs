@@ -192,7 +192,7 @@ async function record(out) {
     await lena.call("GET", `/users/${seeded.users.jonas.id}`),
   );
   keep("mail", await lena.call("GET", "/auth/mail"));
-  keep("themes", await lena.call("GET", "/me/themes"));
+  keep("themes", await lena.call("GET", "/me/themes/v2"));
   keep("notification_privacy", await lena.call("GET", "/notification-privacy"));
   keep("gifs", await lena.call("GET", "/gifs"));
   keep("unread_seeded", await lena.call("GET", "/messages/unread"));

@@ -29,6 +29,7 @@ const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const server: ServerDetail = {
   default_notify_level: "all",
@@ -42,6 +43,7 @@ const server: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -103,6 +105,82 @@ describe("quick switcher entries", () => {
     });
     // The server sums up its channels.
     expect(entries[3]?.badge).toEqual({ count: 2, dot: true });
+  });
+
+  // GEL-272
+  it("offers the forums and the posts the user follows, the last active first", () => {
+    const forum = channel("hilfe", "forum");
+    const row = (channel_id: string, latest_order: number) => ({
+      channel_id,
+      server_id: "s1",
+      read_message_id: null,
+      read_at: null,
+      read_order: null,
+      membership_at: created_at,
+      latest_order,
+      unread_count: 0,
+      mention_count: 0,
+      level: "all" as const,
+      muted: false,
+      muted_until: null,
+      suppress_everyone: false,
+      forum_id: "hilfe",
+      title: `Frage ${channel_id}`,
+      following: true,
+    });
+    const entries = switchEntries({
+      servers: [server],
+      details: [{ ...server, channels: [forum] }],
+      dms: [],
+      badges: new Map([["neu", { count: 1, dot: true }]]),
+      current: "offen",
+      unread: false,
+      viewer: "me",
+      reads: [
+        { ...row("ohne", 0), title: "" },
+        row("alt", 1),
+        row("neu", 9),
+        row("offen", 5),
+      ],
+    });
+    expect(
+      entries.map(({ kind, label, detail }) => [kind, label, detail]),
+    ).toEqual([
+      ["post", "Frage neu", "hilfe"],
+      ["post", "Frage alt", "hilfe"],
+      ["post", "hilfe", "hilfe"],
+      ["forum", "hilfe", "Spieleabend"],
+      ["server", "Spieleabend", "Server"],
+    ]);
+    expect(entries[0]).toMatchObject({
+      target: { kind: "channel", serverId: "s1", channelId: "neu" },
+      badge: { count: 1, dot: true },
+    });
+    expect(
+      switcherResults(entries, "#", [], "https://chat.test").map(
+        ({ kind }) => kind,
+      ),
+    ).toEqual(expect.arrayContaining(["forum", "post"]));
+
+    // A content warning not confirmed yet hides what the titles say.
+    const warned = switchEntries({
+      servers: [server],
+      details: [
+        {
+          ...server,
+          channels: [{ ...forum, content_warning: "spoiler" }],
+          channel_notices: ["hilfe"],
+        },
+      ],
+      dms: [],
+      badges: new Map(),
+      current: undefined,
+      unread: false,
+      viewer: "me",
+      reads: [row("neu", 9)],
+    });
+    expect(warned[0]).toMatchObject({ kind: "post", label: "hilfe" });
+    expect(JSON.stringify(warned)).not.toContain("Frage neu");
   });
 
   it("knows whose presence a direct message shows", () => {

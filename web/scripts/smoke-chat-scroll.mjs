@@ -103,6 +103,7 @@ const server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -134,6 +135,7 @@ const detail = {
       role_ids: [],
       user_limit: null,
       audio_quality: "standard",
+      topic: null,
     },
   ],
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
@@ -218,8 +220,15 @@ function answer(path, method, unread) {
   // The DM button counts the requests that wait (GEL-242).
   if (path === "/api/friends")
     return { friends: [], incoming: [], outgoing: [] };
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+      customThemes: [],
+    };
   if (path.endsWith("/read") || method !== "GET")
     return readRow({
       read_message_id: newest.at(-1).id,

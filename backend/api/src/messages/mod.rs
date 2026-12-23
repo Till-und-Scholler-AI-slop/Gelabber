@@ -21,8 +21,9 @@
 macro_rules! message_columns {
     ($n:literal) => {
         concat!(
-            "m.id, m.channel_id, m.author_id, u.name AS author_name, \
+            "m.id, m.channel_id, m.author_id, COALESCE(m.webhook_name, u.name) AS author_name, \
              u.avatar_url AS author_avatar_url, u.deleted_at IS NOT NULL AS author_deleted, \
+             u.kind = 'bot' AS author_bot, u.webhook AS author_webhook, \
              CASE WHEN m.author_id = $", $n, " THEN COALESCE(m.sender_only_content, m.content) \
                   ELSE m.content END AS content, \
              m.created_at, \
@@ -69,9 +70,10 @@ mod search_words;
 pub mod system;
 pub mod tokens;
 pub mod validate;
+pub(crate) mod webhook;
 mod workflows;
 
-pub(crate) use workflows::read_latest;
+pub(crate) use workflows::{read_latest, unread_counts};
 
 use std::collections::BTreeMap;
 
@@ -87,13 +89,15 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::attachments::{self, Attachment};
-use crate::auth::session::CurrentUser;
+use crate::auth::session::{CurrentSession, CurrentUser};
 use crate::auth::user::User;
 use crate::error::{ApiError, FieldErrors};
+use crate::forums::posts::{self, Follows};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::gateway::{EventDraft, EventKind, delivery};
 use crate::gifs::{self, Gif, GifPick};
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::path::Id;
 use crate::previews::{self, LinkPreview, urls::preview_urls};
 use crate::servers::channel::{self, ChannelKind};
@@ -139,6 +143,29 @@ pub struct Author {
     /// clients show a deleted user. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// The author is a bot (GEL-292), which the clients label. Absent
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
+    /// The author is a webhook (GEL-337), whose account is a bot too. The
+    /// clients label it "Webhook" instead; `name` may be this message's own.
+    /// Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook: bool,
+}
+
+impl Author {
+    /// `shown`, the name a notification shows them under, with the label it
+    /// has no other room for. In front, so that cutting a long name keeps it.
+    pub fn labelled(&self, shown: String) -> String {
+        if self.webhook {
+            format!("Webhook {shown}")
+        } else if self.bot {
+            format!("Bot {shown}")
+        } else {
+            shown
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -216,11 +243,23 @@ pub struct Message {
 /// The answer to a send or an edit: the message, and the instance caps
 /// it met (GEL-154), left out when none.
 #[derive(Debug, Serialize)]
-struct Written {
+pub(crate) struct Written {
     #[serde(flatten)]
-    message: Message,
+    pub(crate) message: Message,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    dropped_mentions: Vec<mentions::Dropped>,
+    pub(crate) dropped_mentions: Vec<mentions::Dropped>,
+}
+
+/// What [`send_message`] writes.
+#[derive(Clone, Copy)]
+pub(crate) enum Sending<'a> {
+    /// A message somebody just sent.
+    Message,
+    /// The scheduled message whose time has come (GEL-96): its row goes in
+    /// the same transaction.
+    Scheduled(&'a scheduled::Due),
+    /// The first message of a new post of the forum it is sent to (GEL-272).
+    Post(&'a posts::NewPost),
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -241,6 +280,8 @@ struct MessageRow {
     author_name: String,
     author_avatar_url: Option<String>,
     author_deleted: bool,
+    author_bot: bool,
+    author_webhook: bool,
     content: String,
     created_at: DateTime<Utc>,
     edited_at: Option<DateTime<Utc>>,
@@ -276,6 +317,8 @@ impl From<MessageRow> for Message {
                 name: row.author_name,
                 avatar_url: row.author_avatar_url,
                 deleted: row.author_deleted,
+                bot: row.author_bot,
+                webhook: row.author_webhook,
             },
             content: row.content,
             created_at: row.created_at,
@@ -368,6 +411,9 @@ impl MessageInsert {
                 name: user.name.clone(),
                 avatar_url: user.avatar_url.clone(),
                 deleted: false,
+                bot: user.bot,
+                // Only `webhook::write` writes as one.
+                webhook: false,
             },
             content: self.content,
             created_at: self.created_at,
@@ -468,6 +514,7 @@ async fn list_messages(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     Query(params): Query<ListParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
@@ -493,6 +540,7 @@ async fn list_messages(
     attachments::for_messages(&state.db, &mut page.messages).await?;
     replies::for_messages(&state.db, &mut page.messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
+    forwards::tell(&mut page.messages, knows);
     Ok(Json(page))
 }
 
@@ -500,16 +548,32 @@ async fn create_message(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
+    knows: Knows,
     headers: HeaderMap,
     Body(body): Body<CreateBody>,
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
     let own_host = previews::request_host(&headers);
-    let created = |sent: Written| (StatusCode::CREATED, Json(sent)).into_response();
-    let again = |sent: Message| Json(sent).into_response();
+    let created = |mut sent: Written| {
+        forwards::tell([&mut sent.message], knows);
+        (StatusCode::CREATED, Json(sent)).into_response()
+    };
+    let again = |mut sent: Message| {
+        forwards::tell([&mut sent], knows);
+        Json(sent).into_response()
+    };
     let Some(nonce) = body.nonce else {
-        let sent = send_message(state, user, channel_id, access, own_host, body, None).await?;
+        let sent = send_message(
+            state,
+            user,
+            channel_id,
+            access,
+            own_host,
+            body,
+            Sending::Message,
+        )
+        .await?;
         return Ok(created(sent));
     };
     // A send repeated by a client that could not tell whether the first
@@ -519,7 +583,17 @@ async fn create_message(
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
         return Ok(again(sent));
     }
-    match send_message(state, user, channel_id, access, own_host, body, None).await {
+    match send_message(
+        state,
+        user,
+        channel_id,
+        access,
+        own_host,
+        body,
+        Sending::Message,
+    )
+    .await
+    {
         // The same attempt, sent again while this one ran, was written
         // first; the unique index fails this insert, or its uploads are
         // bound already.
@@ -736,17 +810,23 @@ async fn check_forward(
 }
 
 /// Writes a new message and tells everyone. `own_host` is the instance's
-/// host name, whose links get no preview. `due` is the scheduled message
-/// this one is (GEL-96): its row goes in the same transaction.
-async fn send_message(
+/// host name, whose links get no preview.
+pub(crate) async fn send_message(
     state: AppState,
     user: User,
     channel_id: Uuid,
     access: MessagingChannel,
     own_host: Option<String>,
     body: CreateBody,
-    due: Option<&scheduled::Due>,
+    sending: Sending<'_>,
 ) -> Result<Written, ApiError> {
+    let due = match sending {
+        Sending::Scheduled(due) => Some(due),
+        Sending::Message | Sending::Post(_) => None,
+    };
+    if let Some(post) = access.post() {
+        posts::require_open(&state.db, post.id).await?;
+    }
     let held = due.map(|due| due.id);
     let checked = check_draft(&state, &user, channel_id, &access, &body, held).await?;
     let Checked {
@@ -785,7 +865,10 @@ async fn send_message(
 
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, channel_id, user.id).await?;
-    access.require_send()?;
+    match sending {
+        Sending::Post(_) => access.require_post()?,
+        Sending::Message | Sending::Scheduled(_) => access.require_send()?,
+    }
     if checked.files() {
         access.require_send_files()?;
     }
@@ -825,6 +908,13 @@ async fn send_message(
     let suppress_embeds = forward
         .as_ref()
         .is_some_and(|source| source.suppress_embeds);
+    // The channel the message is in: a post's own, not its forum's.
+    let written_to = match (sending, &access) {
+        (Sending::Post(new), MessagingChannel::Server { channel, .. }) => {
+            posts::insert_channel(&mut tx, channel, new).await?
+        }
+        _ => channel_id,
+    };
     let row = sqlx::query_as::<_, MessageInsert>(
         concat!(
             "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
@@ -833,7 +923,7 @@ async fn send_message(
              RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles"
         ),
     )
-    .bind(channel_id)
+    .bind(written_to)
     .bind(user.id)
     .bind(content)
     .bind(gif.as_ref().map(sqlx::types::Json))
@@ -888,8 +978,13 @@ async fn send_message(
     if let Some(due) = due {
         due.remove(&mut tx).await?;
     }
-    if let MessagingChannel::Server { member, .. } = &access {
+    if let MessagingChannel::Server { member, channel } = &access {
         crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
+        // The statistics count people (GEL-292).
+        if !user.bot {
+            let counted = channel.parent_id.unwrap_or(channel.id);
+            crate::servers::stats::message(&mut tx, member.server.id, counted, user.id).await?;
+        }
     }
     let mut message = row.into_message(&user);
     message.attachments = bound;
@@ -909,6 +1004,14 @@ async fn send_message(
     if let MessagingChannel::Dm { .. } = &access {
         crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
     }
+    let follows = match sending {
+        Sending::Post(new) => {
+            posts::insert(&mut tx, new, &message).await?;
+            Follows::only(user.id)
+        }
+        _ if access.post().is_some() => posts::replied(&mut tx, &message).await?,
+        _ => Follows::default(),
+    };
     persist_event(
         &mut tx,
         access.event_server_id(),
@@ -918,7 +1021,7 @@ async fn send_message(
     )
     .await?;
     tx.commit().await?;
-    info!(channel_id = %channel_id, message_id = %message.id, "message created");
+    info!(channel_id = %written_to, message_id = %message.id, "message created");
     if let (Some(_), Some(pick), Some(gifs)) = (&message.gif, &body.gif, &state.gifs) {
         // The slug as Klipy handed it out, search token included: the
         // token ties the share to the search that found it.
@@ -927,7 +1030,12 @@ async fn send_message(
     delivery::wake(&state);
     let server = access.server_id();
     match gate {
-        crate::dms::request::Gate::Open => crate::push::announce(&state, &message, server),
+        crate::dms::request::Gate::Open => crate::push::announce(
+            &state,
+            &message,
+            server,
+            written_to != channel_id || access.post().is_some(),
+        ),
         // Nobody else hears of it (#619).
         crate::dms::request::Gate::SenderOnly => {}
         crate::dms::request::Gate::Request {
@@ -966,12 +1074,17 @@ async fn send_message(
             user.id,
             previews::Job {
                 message_id: message.id,
-                channel_id,
+                channel_id: written_to,
                 server_id: access.event_server_id(),
                 urls: preview_urls(checked.formatted()),
                 own_host,
             },
         );
+    }
+    if let Some(post) = posts::PostRef::of(sending, &access, written_to) {
+        posts::changed(&state, &post).await;
+        posts::follows_changed(&state, &follows).await;
+        posts::announce_mentions(&state, &post, &message, &message.mentions, &follows).await;
     }
     Ok(Written {
         message,
@@ -1116,7 +1229,7 @@ async fn update_message(
     // Attachments only, also with the text sent along unchanged (the desktop
     // app does, for servers from before #575).
     if content == current.content {
-        return edit_files_only(
+        let message = edit_files_only(
             &state,
             user.id,
             message_id,
@@ -1124,8 +1237,11 @@ async fn update_message(
             current.sender_only,
             &files,
         )
-        .await
-        .map(|message| Json(message).into_response());
+        .await?;
+        if let Some(post) = access.post() {
+            posts::changed(&state, &post).await;
+        }
+        return Ok(Json(message).into_response());
     }
     // Before the mentions are resolved, which may use an `@everyone`.
     within_mention_limit(&state.db, &access, &content).await?;
@@ -1304,6 +1420,11 @@ async fn update_message(
     delivery::wake(&state);
     if let MessagingChannel::Server { member, .. } = &access {
         crate::push::announce_mentions(&state, &message, member.server.id);
+    }
+    if let Some(post) = access.post() {
+        posts::changed(&state, &post).await;
+        let follows = posts::Follows::default();
+        posts::announce_mentions(&state, &post, &message, &message.mentioned_now, &follows).await;
     }
     if !suppressed && access.embeds_links() {
         previews::enqueue(
@@ -1588,11 +1709,15 @@ fn described_ids(texts: &[(Uuid, Option<String>)]) -> Vec<String> {
 
 async fn delete_message(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    session: CurrentSession,
     Id(message_id): Id,
 ) -> Result<StatusCode, ApiError> {
+    let user = &session.user;
     let (access, current) = message_for(&state.db, message_id, user.id).await?;
     if current.author.id != user.id {
+        if session.bot.is_some() {
+            return Err(ApiError::Forbidden("A bot deletes only its own messages."));
+        }
         access.require_manage_messages()?;
     }
 
@@ -1639,6 +1764,9 @@ async fn delete_message(
     tx.commit().await?;
     delivery::wake(&state);
     crate::push::recall(&state, (&current).into(), access.server_id());
+    if let Some(post) = access.post() {
+        posts::changed(&state, &post).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1663,7 +1791,8 @@ struct Deleted {
 
 /// Deletes `author`'s messages in the server's channels written at or after
 /// `since` (a ban, GEL-118), each as [`delete_message`] does: a delete
-/// event for the channel and a recall of its pushes. One channel and up to
+/// event for the channel and a recall of its pushes, and the forum posts
+/// `author` opened since then that nobody else wrote in. One channel and up to
 /// [`DELETE_BATCH`] messages per transaction, so no channel lock is held
 /// long. The caller makes sure `author` writes nothing new there.
 pub(crate) async fn delete_recent_in_server(
@@ -1674,8 +1803,8 @@ pub(crate) async fn delete_recent_in_server(
 ) -> Result<(), ApiError> {
     loop {
         let mut tx = state.db.begin().await?;
-        let channel: Option<Uuid> = sqlx::query_scalar(
-            "SELECT m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id \
+        let channel: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT m.channel_id, c.parent_id FROM messages m JOIN channels c ON c.id = m.channel_id \
              WHERE c.server_id = $1 AND m.author_id = $2 AND m.created_at >= $3 LIMIT 1",
         )
         .bind(server)
@@ -1683,8 +1812,8 @@ pub(crate) async fn delete_recent_in_server(
         .bind(since)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(channel) = channel else {
-            return Ok(());
+        let Some((channel, forum)) = channel else {
+            break;
         };
         delivery::lock_channel(&mut tx, channel).await?;
         let deleted: Vec<Deleted> = sqlx::query_as(
@@ -1720,13 +1849,23 @@ pub(crate) async fn delete_recent_in_server(
         tx.commit().await?;
         delivery::wake(state);
         info!(%server, %channel, count = deleted.len(), "messages of a banned member deleted");
+        if let Some(forum) = forum {
+            posts::publish(state, server, forum, channel, false).await;
+        }
         for message in deleted.into_iter().filter(|message| message.pushed) {
             let recalled = crate::push::Recalled {
                 id: message.id,
                 channel_id: channel,
                 created_at: message.created_at,
-                author_id: author,
-                author_name: message.author_name,
+                // A recall shows no picture, and no bot can be banned.
+                author: Author {
+                    id: author,
+                    name: message.author_name,
+                    avatar_url: None,
+                    deleted: false,
+                    bot: false,
+                    webhook: false,
+                },
                 mention_everyone: message.mentions_everyone,
                 mentioned: message.mentioned,
                 content: message.content,
@@ -1736,6 +1875,11 @@ pub(crate) async fn delete_recent_in_server(
             crate::push::recall(state, recalled, Some(server));
         }
     }
+    let mut tx = state.db.begin().await?;
+    let empty = posts::remove_empty(&mut tx, author, Some((server, since))).await?;
+    tx.commit().await?;
+    posts::announce_removed(state, &empty).await;
+    Ok(())
 }
 
 async fn persist_event(
@@ -2103,11 +2247,13 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
     persist_event(&mut tx, server_id, EventKind::E, &mut message, None).await?;
     tx.commit().await?;
     delivery::wake(state);
+    // A media channel's grid shows it without the post open (GEL-276).
+    posts::changed_in(state, channel_id).await;
     Ok(())
 }
 
-/// A server's text or voice channel (via server membership), or a 1:1 DM or
-/// a group (via channel_members).
+/// A server's channel or a post in one of its forums (via server
+/// membership), or a 1:1 DM or a group (via channel_members).
 pub(crate) enum MessagingChannel {
     /// The caller is a member who sees the channel ([`Membership::sees`]).
     Server {
@@ -2145,18 +2291,39 @@ impl MessagingChannel {
     /// Writing or editing a message: `send_messages`, and in a text channel
     /// its "who writes" list ([`Membership::talks_in`], GEL-92). The chat of
     /// a voice channel follows `send_messages` alone; its list is who speaks.
+    /// A post follows its forum, which takes no message itself (GEL-272).
     pub(crate) fn require_send(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { member, channel } => {
-                member.require(Permission::SendMessages)?;
-                if channel.kind == ChannelKind::Text && !member.talks_in(channel) {
-                    return Err(ApiError::Forbidden(
-                        "Only some roles can write in this channel.",
-                    ));
-                }
-                Ok(())
-            }
+            Self::Server { channel, .. } if channel.kind.holds_posts() => Err(ApiError::Forbidden(
+                "A forum takes posts. Write in one of them.",
+            )),
+            Self::Server { member, channel } => writes(member, channel),
             Self::Dm { .. } | Self::Group { .. } => Ok(()),
+        }
+    }
+
+    /// Opening a post in this forum, by the rules of [`Self::require_send`].
+    pub(crate) fn require_post(&self) -> Result<(), ApiError> {
+        match self {
+            Self::Server { member, channel } if channel.kind.holds_posts() => {
+                writes(member, channel)
+            }
+            _ => Err(ApiError::NotFound),
+        }
+    }
+
+    /// The post this channel is (GEL-272).
+    pub(crate) fn post(&self) -> Option<posts::PostRef<'_>> {
+        match self {
+            Self::Server { member, channel } if channel.kind == ChannelKind::Post => {
+                Some(posts::PostRef {
+                    server: member.server.id,
+                    forum: channel.parent_id?,
+                    id: channel.id,
+                    title: &channel.name,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -2220,6 +2387,16 @@ impl MessagingChannel {
             )),
         }
     }
+}
+
+pub(crate) fn writes(member: &Membership, channel: &channel::Channel) -> Result<(), ApiError> {
+    member.require(Permission::SendMessages)?;
+    if channel.kind != ChannelKind::Voice && !member.talks_in(channel) {
+        return Err(ApiError::Forbidden(
+            "Only some roles can write in this channel.",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) async fn messaging_channel(

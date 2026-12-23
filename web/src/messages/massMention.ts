@@ -24,7 +24,7 @@ export function massMentionReach(
   }: {
     memberCount: number;
     /** Who can see the channel. */
-    audience: readonly { id: string }[];
+    audience: readonly { id: string; bot?: boolean }[];
     me: string | undefined;
     online: PresenceMap | undefined;
   },
@@ -33,7 +33,7 @@ export function massMentionReach(
   const kinds = splitMentions(text, []).map((part) => part.kind);
   const everyone = kinds.includes("everyone");
   if (!everyone && !kinds.includes("here")) return null;
-  const others = audience.filter(({ id }) => id !== me);
+  const others = audience.filter(({ id, bot }) => id !== me && !bot);
   const reached =
     everyone || !online ? others : others.filter(({ id }) => online[id]);
   return reached.length > 0

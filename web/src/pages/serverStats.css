@@ -1,0 +1,120 @@
+/* The server settings section "Statistik" (ServerStats.tsx). */
+.server-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.server-stats h3 {
+  font: var(--lr-type-title-sm);
+}
+.server-stats-weeks {
+  display: grid;
+  /* A young server's few weeks are as wide as they will be. */
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  margin-top: 12px;
+}
+.server-stats-week {
+  min-width: 0;
+  text-align: center;
+  font: var(--lr-type-meta);
+  white-space: nowrap;
+}
+.server-stats-week__plot {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  /* The bar's 72px and the number above it. */
+  height: 94px;
+  border-bottom: 1px solid var(--lr-border-strong);
+}
+.server-stats-week__plot .server-stats-bar {
+  width: min(28px, 70%);
+  height: calc(72px * var(--share));
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+}
+.server-stats-week__count {
+  flex: none;
+}
+.server-stats-week__label {
+  display: block;
+  /* Wider than its column on a phone, and still centred. */
+  margin: 4px -8px 0;
+  color: var(--lr-muted);
+}
+.server-stats-bar {
+  display: block;
+  background: var(--lr-accent);
+}
+/* 1 or 2, which is not told: an outline instead of a height to read. */
+.server-stats-bar[data-few] {
+  background: none;
+  border: 1px dashed var(--lr-muted);
+}
+.server-stats-week__plot .server-stats-bar[data-few] {
+  min-height: 8px;
+  border-bottom: 0;
+}
+.server-stats-table summary {
+  width: fit-content;
+  cursor: pointer;
+  font: var(--lr-type-ui);
+}
+.server-stats-table__scroll {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+.server-stats-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--lr-type-body);
+  font-variant-numeric: tabular-nums;
+}
+.server-stats-table th,
+.server-stats-table td {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--lr-border);
+  text-align: right;
+}
+.server-stats-table th:first-child {
+  text-align: left;
+  white-space: nowrap;
+}
+.server-stats-table th {
+  font-weight: 500;
+}
+.server-stats-table thead th {
+  color: var(--lr-muted);
+}
+.server-stats-busy li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding-block: 8px;
+  font: var(--lr-type-body);
+}
+.server-stats-busy__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.server-stats-busy__count {
+  color: var(--lr-muted);
+}
+.server-stats-busy__track {
+  grid-column: 1 / -1;
+}
+.server-stats-busy__track .server-stats-bar {
+  width: calc(100% * var(--share));
+  min-width: 8px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+}
+/* Twelve dates do not fit next to each other on a phone. */
+@container app (max-width: 640px) {
+  .server-stats-week:nth-last-child(even) .server-stats-week__label {
+    visibility: hidden;
+  }
+}

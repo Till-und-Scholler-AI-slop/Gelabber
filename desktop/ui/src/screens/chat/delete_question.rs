@@ -122,8 +122,12 @@ pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateT
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            let who = crate::text::Rich::new(BODY)
-                .push(message.author.shown_name(), BODY.weight(600.0), c.text)
+            let who = crate::text::Rich::new(BODY).push(
+                message.author.shown_name(),
+                BODY.weight(600.0),
+                c.text,
+            );
+            let who = crate::bot_label::push(ui, who, message.author.kind())
                 .push(
                     &format!("  {}", time::format_when(message.created_at, now)),
                     SMALL,

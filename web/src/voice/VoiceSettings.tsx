@@ -31,6 +31,7 @@ import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { useSettingsSection } from "../pages/settingsSection.ts";
 import { Button } from "../components/ui/Button.tsx";
@@ -104,6 +105,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
   const [revealFailed, setRevealFailed] = useState(false);
   const [cameraRevealFailed, setCameraRevealFailed] = useState(false);
   const chooseSpeaker = canChooseSpeaker();
+  const phone = useInstallation((s) => s.mobile);
   const placeVoices = canPlaceVoices(settings.audioOutputId);
   const capable = useCapabilities();
   const processingModes = AUDIO_PROCESSING;
@@ -229,7 +231,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
           ) : (
             <SettingRow label={t("output.speaker")}>
               <p className="media-hint media-row-text">
-                {t("output.speakerUnsupported")}
+                {t(phone ? "output.speakerPhone" : "output.speakerUnsupported")}
               </p>
             </SettingRow>
           )}

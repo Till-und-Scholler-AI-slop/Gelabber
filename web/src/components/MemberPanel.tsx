@@ -2,7 +2,14 @@
 // The list is virtual (#613): only the rows in view are in the page, so a
 // server with thousands of members online stays light.
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useSession } from "../auth/session.ts";
@@ -13,6 +20,7 @@ import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { useListSizes } from "../interface/density.ts";
 import { accessOf, membersWhoSee, roleListSummary } from "../servers/roles.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
@@ -28,6 +36,8 @@ import { useVoice } from "../voice/session.ts";
 import { showsMuted } from "../voice/voiceStore.ts";
 import { statusLine } from "../profile/status.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
+import { Avatar } from "./Avatar.tsx";
+import { BotLabel } from "./BotLabel.tsx";
 import { ClockIcon, CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
   groupMembers,
@@ -54,6 +64,7 @@ import { MEMBERS_BREAKPOINT, memberListShown } from "./sidebarLayout.ts";
 import { useSidePanel } from "./sidePanel.ts";
 import { matchesMediaQuery } from "./useMediaQuery.ts";
 import { VoiceStateIcons } from "./VoiceStateIcons.tsx";
+import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 import { nameStyle } from "../people/nameStyle.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
@@ -148,14 +159,20 @@ export function MemberPanel({
       <button
         type="button"
         className="member-drawer-trigger"
-        aria-label={t("panel.countLabel", { count: members.length })}
+        aria-label={
+          server.saved
+            ? t("panel.title")
+            : t("panel.countLabel", { count: members.length })
+        }
         aria-expanded={drawerOpen}
         aria-controls={drawerId}
         onClick={() => setDrawerOpen(true)}
       >
         <UsersIcon size={18} />
         <span className="member-drawer-trigger-label">{t("panel.title")}</span>
-        <span className="member-drawer-trigger-count">{members.length}</span>
+        {server.saved ? null : (
+          <span className="member-drawer-trigger-count">{members.length}</span>
+        )}
       </button>
       <SidebarEdge
         side="members"
@@ -174,7 +191,7 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            <p>{members.length}</p>
+            {server.saved ? null : <p>{members.length}</p>}
           </header>
           {limited ? (
             <p className="member-panel-access">
@@ -183,20 +200,24 @@ export function MemberPanel({
               })}
             </p>
           ) : null}
-          <MemberList
-            groups={groups}
-            server={server}
-            me={me}
-            meUser={meUser}
-            roster={roster}
-            live={live[serverId] ?? EMPTY_LIVE}
-            session={session}
-            names={names}
-            onOpenProfile={(memberId) => {
-              setDrawerOpen(false);
-              setProfile({ serverId, memberId });
-            }}
-          />
+          {server.saved ? (
+            <SkeletonRows count={6} avatars />
+          ) : (
+            <MemberList
+              groups={groups}
+              server={server}
+              me={me}
+              meUser={meUser}
+              roster={roster}
+              live={live[serverId] ?? EMPTY_LIVE}
+              session={session}
+              names={names}
+              onOpenProfile={(memberId) => {
+                setDrawerOpen(false);
+                setProfile({ serverId, memberId });
+              }}
+            />
+          )}
         </aside>
       </WorkspaceDrawer>
       <MemberProfileDialog
@@ -240,6 +261,7 @@ function MemberList({
   const t = useT(membersCatalog);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => memberListRows(groups), [groups]);
+  const sizes = useListSizes();
   const memberCount = groups.reduce(
     (total, group) => total + group.members.length,
     0,
@@ -249,18 +271,21 @@ function MemberList({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => memberRowEstimate(rows[index]),
+    estimateSize: (index) => memberRowEstimate(rows[index], sizes),
     getItemKey: (index) => rows[index]?.key ?? index,
     // A hidden list (the drawer closed, or still closed on the first render
     // on a wide screen) measures every row as 0. That size would stay
     // cached, and the list would jump once it shows: keep the guess.
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) ||
-      memberRowEstimate(rows[instance.indexFromElement(element)]),
+      memberRowEstimate(rows[instance.indexFromElement(element)], sizes),
     overscan: 10,
     // The first rows render before the list is measured.
     initialRect: { width: 0, height: 600 },
   });
+  // Rows out of view keep the height of the previous density. Before the
+  // paint: the rows in view report their new height right after it.
+  useLayoutEffect(() => virtualizer.measure(), [sizes, virtualizer]);
   const items = virtualizer.getVirtualItems();
   // The list is one Tab stop; ↑ and ↓ move between the members. The key
   // hint is read once, on the first member, not on every row.
@@ -450,10 +475,18 @@ function MemberRow({
   const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
     name,
   });
-  const style = nameStyle(member, server, { offline: status === "x" });
+  const style = nameStyle(member, server, {
+    offline: status === "x" && !listed.bot,
+  });
   const deactivated = listed.deactivated ? t("deactivated") : null;
   const tagLabel = style.tag ? t("tag.label", { tag: style.tag.text }) : null;
-  const label = [profileLabel, tagLabel, deactivated, timeoutMark]
+  const label = [
+    profileLabel,
+    listed.bot ? t("bot.label") : null,
+    tagLabel,
+    deactivated,
+    timeoutMark,
+  ]
     .filter(Boolean)
     .join(", ");
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
@@ -473,19 +506,30 @@ function MemberRow({
         {...ROW_ITEM}
         {...menu.trigger}
       >
-        <PresenceAvatar
-          id={member.user_id}
-          name={member.name}
-          url={memberPicture(member)}
-          status={status}
-          size="md"
-          className="member-presence-avatar"
-          decoration={member.avatar_decoration}
-          accent={member.accent_color}
-        />
+        {listed.bot ? (
+          <Avatar
+            id={member.user_id}
+            name={member.name}
+            url={memberPicture(member)}
+            size="md"
+            className="member-presence-avatar"
+          />
+        ) : (
+          <PresenceAvatar
+            id={member.user_id}
+            name={member.name}
+            url={memberPicture(member)}
+            status={status}
+            size="md"
+            className="member-presence-avatar"
+            decoration={member.avatar_decoration}
+            accent={member.accent_color}
+          />
+        )}
         <span className="member-description">
           <strong>
             <StyledName style={style}>{name}</StyledName>
+            <BotLabel of={member} />
             {style.tag ? <ServerTagChip tag={style.tag} inside /> : null}
             {owner && (
               <span className="member-owner" title={tr("owner")}>

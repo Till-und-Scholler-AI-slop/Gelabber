@@ -1896,6 +1896,41 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["body"], "Nachricht gelöscht");
 }
 
+/// GEL-260: a time in a message reads on the recipient's clock, in the push
+/// of the message and in that of a reaction to it.
+#[sqlx::test]
+async fn a_push_writes_a_time_on_the_recipient_clock(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bob_browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &bob_browser).await;
+    let ada_browser = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada_browser).await;
+    for (client, body) in [
+        (&mut a, json!({ "time_format": "h12" })),
+        (&mut b, json!({ "locale": "en", "time_format": "h12" })),
+    ] {
+        let r = client.send(Method::PUT, "/api/me/locale", Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    let message = post(&mut a, &dm, "um <t:1795287600:t>").await;
+    let push = bob_browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "um 21/11/2026, 7:00 pm UTC");
+
+    let id = message["id"].as_str().unwrap();
+    let path = format!("/api/messages/{id}/reactions/%F0%9F%91%8D");
+    let r = b.send(Method::PUT, &path, None).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let push = ada_browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "um 21.11.2026, 7:00 PM UTC");
+}
+
 /// GEL-115: a push names an unrenamed starter channel, where it was written
 /// and where its text links one, in the recipient's language.
 #[sqlx::test]
@@ -3844,6 +3879,137 @@ async fn a_ring_pushes_until_it_is_answered(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+/// A call in a DM (GEL-322) pushes as long as it rings, and the push goes
+/// when it is answered elsewhere. None on Do not disturb or with the
+/// conversation muted.
+#[sqlx::test]
+async fn a_call_pushes_until_it_is_answered(pool: PgPool) {
+    let World {
+        state,
+        a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    let addr = serve(&state).await;
+    let mut ada = ws::connect(addr, &a).await;
+    let call = json!({"op": "sig", "t": "j", "s": dm, "c": dm, "ring": true});
+
+    ws::send(&mut ada, call).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    assert_eq!(hit.headers["ttl"], "30");
+    let payload = phone.open(&hit);
+    assert_eq!(payload["title"], "Ada ruft an");
+    assert_eq!(payload["path"], format!("/d/{dm}#ring"));
+    let ring_id = payload["message"].as_str().unwrap();
+    receipts_are(&pool, ring_id, 1).await;
+
+    let r = laptop
+        .send(
+            Method::POST,
+            &format!("/api/dms/{dm}/call/answer"),
+            Some(json!({"accept": false})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true, "{withdrawn}");
+    assert_eq!(withdrawn["message"], ring_id);
+}
+
+/// A call in a group names it, or with content hidden only who calls. Who
+/// does not want to be disturbed or muted the group gets no push.
+#[sqlx::test]
+async fn a_group_call_pushes_only_where_it_may_disturb(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        b,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let quiet = user(&state, "c@test.example", "Cara").await;
+    let muted = user(&state, "d@test.example", "Dan").await;
+    let hidden = user(&state, "e@test.example", "Eve").await;
+    let mut people = [b, quiet, muted, hidden];
+    for person in &people[1..] {
+        a.befriend(person.user_id()).await;
+    }
+    let ids: Vec<String> = people.iter().map(|p| p.user_id().to_owned()).collect();
+    let group = a
+        .send(
+            Method::POST,
+            "/api/dms/groups",
+            Some(json!({"user_ids": ids, "name": "Wandern"})),
+        )
+        .await;
+    let group = group.body["id"].as_str().unwrap().to_owned();
+    let browsers: Vec<Browser> = ["bob", "quiet", "muted", "hidden"]
+        .map(|name| Browser::new(&service, &format!("sub/{name}")))
+        .into();
+    for (person, browser) in people.iter_mut().zip(&browsers) {
+        subscribe(person, browser).await;
+    }
+    for (sql, who) in [
+        (
+            "UPDATE users SET presence_mode = 'dnd' WHERE id = $1::uuid",
+            &ids[1],
+        ),
+        (
+            "UPDATE users SET notifications_hide_content = true WHERE id = $1::uuid",
+            &ids[3],
+        ),
+    ] {
+        sqlx::query(sql).bind(who).execute(&pool).await.unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO notification_settings (user_id, scope_kind, scope_id, muted) \
+         VALUES ($1::uuid, 'channel', $2::uuid, true)",
+    )
+    .bind(&ids[2])
+    .bind(&group)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let addr = serve(&state).await;
+    let mut ada = ws::connect(addr, &a).await;
+    let mut dan = ws::connect(addr, &people[2]).await;
+
+    let call = json!({"op": "sig", "t": "j", "s": group, "c": group, "ring": true});
+    ws::send(&mut ada, call).await;
+    let mut texts = HashSet::new();
+    for _ in 0..2 {
+        let hit = next(&mut hits).await;
+        let browser = browsers
+            .iter()
+            .find(|browser| browser.endpoint.ends_with(&hit.path))
+            .unwrap();
+        let payload = browser.open(&hit);
+        texts.insert((
+            hit.path.clone(),
+            payload["title"].clone(),
+            payload["body"].clone(),
+        ));
+    }
+    let title = json!("Ada ruft an");
+    let shown: HashSet<(Value, Value)> = texts.into_iter().map(|(_, t, b)| (t, b)).collect();
+    let expected = [json!("Wandern"), json!("")].map(|body| (title.clone(), body));
+    assert_eq!(shown, HashSet::from(expected));
+    // Open pages of who muted it get a quiet notice.
+    let notice = ws::until(&mut dan, |f| f["op"] == "cr").await;
+    assert_eq!(notice["n"]["q"], true, "{notice}");
+    ws::until(&mut ada, |f| f["op"] == "cs").await;
+    settled(&state).await;
+    assert!(hits.try_recv().is_err());
+}
+
 /// No push of a ring on Do not disturb, with the server muted, on a device
 /// that takes no voice pushes, or with the app in front. With content
 /// hidden it says who, not where.
@@ -4574,4 +4740,360 @@ async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: Pg
     assert_eq!(muted.status, StatusCode::OK, "{}", muted.body);
     post(&mut b, &group, "Heute um acht?").await;
     assert_eq!(pushed_to(&state, &mut hits).await, ["sub/ada", "sub/dan"]);
+}
+
+/// GEL-280: an event's start pushes to those going, opens the voice channel
+/// and says only that an event starts where the account hides the content.
+/// A muted server, Do not disturb, a device without server pushes and a page
+/// in front hold it back.
+#[sqlx::test]
+async fn the_start_of_an_event_pushes_to_those_going(pool: PgPool) {
+    let World {
+        mut state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    state.workers.events = None;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    let phone = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &phone).await;
+    subscribe(&mut a, &Browser::new(&service, "sub/ada")).await;
+    let r = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/events"),
+            Some(json!({
+                "title": "Spieleabend",
+                "channel_id": lounge,
+                "starts_at": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+            })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let event = format!("/api/events/{}", r.body["id"].as_str().unwrap());
+    let r = b.send(Method::PUT, &format!("{event}/going"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let begin = async || {
+        sqlx::query("UPDATE server_events SET starts_at = now(), notified_at = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        gelabber_api::servers::events::start_due(&state)
+            .await
+            .unwrap();
+        settled(&state).await;
+    };
+
+    begin().await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/bob");
+    assert_eq!(hit.headers["urgency"], "high");
+    let payload = phone.open(&hit);
+    assert_eq!(payload["title"], "Spieleabend beginnt");
+    assert_eq!(payload["body"], "Lounge · Chat");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}"));
+
+    sqlx::query("UPDATE users SET notifications_hide_content=true WHERE name='Bob'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    begin().await;
+    let payload = phone.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ein Event beginnt");
+    assert_eq!(payload["body"], "");
+
+    let settings = format!("/api/servers/{server}/notification-settings");
+    for (muted, dnd) in [(true, "auto"), (false, "dnd")] {
+        let body = json!({ "level": null, "muted": muted });
+        let r = b.send(Method::PUT, &settings, Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let body = json!({ "mode": dnd });
+        let r = b.send(Method::PUT, "/api/me/presence", Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        begin().await;
+        assert!(hits.try_recv().is_err(), "muted {muted}, {dnd}");
+    }
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({ "mode": "auto" })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    subscribe_with(&mut b, &phone, json!({ "kinds": ["dm", "voice"] })).await;
+    begin().await;
+    assert!(hits.try_recv().is_err(), "a device without server pushes");
+    subscribe(&mut b, &phone).await;
+    let addr = serve(&state).await;
+    let mut page = ws::connect(addr, &b).await;
+    ws::send(&mut page, json!({"op": "f", "on": true})).await;
+    focus_is(&state, b.user_id(), true).await;
+    begin().await;
+    assert!(hits.try_recv().is_err(), "a page in front");
+}
+
+/// GEL-264: until a person confirms the notice of a marked channel, or of a
+/// server marked "18+", its pushes say only where something was written.
+#[sqlx::test]
+async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let write = async |client: &mut Client, method: Method, path: String, body: Value| {
+        let r = client.send(method, &path, Some(body)).await;
+        assert!(r.status.is_success(), "{path}: {}", r.body);
+    };
+    let channel_path = format!("/api/channels/{channel}");
+    let server_path = format!("/api/servers/{server}");
+    let secret = format!("<@{bob}> geheim");
+
+    let spoiler = json!({ "content_warning": "spoiler" });
+    write(&mut a, Method::PATCH, channel_path.clone(), spoiler.clone()).await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["many"], "Neue Nachrichten in #allgemein · Chat");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
+    let whole = payload.to_string();
+    assert!(
+        !whole.contains("geheim") && !whole.contains("Ada"),
+        "{whole}"
+    );
+
+    // Reactions to Bob's own message there quote nothing of it either.
+    let own = post(&mut b, &channel, "mein Geheimnis").await;
+    let all = json!({ "reactions": "all" });
+    write(&mut b, Method::PUT, "/api/notification-privacy".into(), all).await;
+    let react = format!(
+        "/api/messages/{}/reactions/%F0%9F%91%8D",
+        own["id"].as_str().unwrap()
+    );
+    let r = a.send(Method::PUT, &react, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "", "{payload}");
+
+    write(
+        &mut b,
+        Method::POST,
+        format!("{channel_path}/acknowledge"),
+        spoiler,
+    )
+    .await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Ada hat dich erwähnt");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob geheim");
+
+    let adult = json!({ "adult": true });
+    write(&mut a, Method::PATCH, server_path.clone(), adult).await;
+    post(&mut a, &channel, &secret).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "Neue Nachricht in #allgemein · Chat");
+    assert_eq!(payload["body"], "");
+}
+
+/// GEL-264, GEL-272: a post's title is behind the notice of its forum. Until
+/// the person confirms it, a push and its recall name the forum alone, and a
+/// link to the post elsewhere does for everyone.
+#[sqlx::test]
+async fn a_push_hides_a_posts_title_behind_its_forums_notice(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = b.user_id().to_owned();
+    let known = |request: &mut axum::http::request::Builder| {
+        let builder = std::mem::take(request);
+        *request = builder.header("x-gelabber-knows", "forums");
+    };
+    let mut create = async |path: String, body: Value| {
+        let made = a.send_with(Method::POST, &path, Some(body), known).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        made.body["id"].as_str().expect("an id").to_owned()
+    };
+    let forum = json!({"name": "serien", "kind": "forum", "content_warning": "spoiler"});
+    let forum = create(format!("/api/servers/{server}/channels"), forum).await;
+    let opened = json!({"title": "Wer stirbt am Ende", "content": "Alle"});
+    let opened = create(format!("/api/channels/{forum}/posts"), opened).await;
+    settled(&state).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+
+    let replies = format!("/api/channels/{opened}/messages");
+    let mention = json!({"content": format!("<@{bob}> geheim")});
+    let reply = create(replies.clone(), mention.clone()).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Neue Nachricht in serien · Chat");
+    assert!(!push.to_string().contains("stirbt"), "{push}");
+    let link = json!({"content": format!("<@{bob}> siehe <#{opened}>")});
+    create(format!("/api/channels/{channel}/messages"), link).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "#allgemein · Chat\n@Bob siehe #serien");
+
+    receipts_are(&pool, &reply, 1).await;
+    let gone = a
+        .send(Method::DELETE, &format!("/api/messages/{reply}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Neue Nachricht in serien · Chat");
+
+    let warning = json!({"content_warning": "spoiler"});
+    let path = format!("/api/channels/{forum}/acknowledge");
+    let confirmed = b.send_with(Method::POST, &path, Some(warning), known).await;
+    assert!(confirmed.status.is_success(), "{}", confirmed.body);
+    let sent = a
+        .send_with(Method::POST, &replies, Some(mention), known)
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        push["body"],
+        "serien › Wer stirbt am Ende · Chat\n@Bob geheim"
+    );
+}
+
+/// GEL-292: a push has no room for the label of a bot, so its name says that
+/// a programme wrote or reacted, also under a nickname and in the recall.
+#[sqlx::test]
+async fn a_push_says_that_a_bot_did_it(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bots = format!("/api/servers/{server}/bots");
+    let bot = a
+        .send(Method::POST, &bots, Some(json!({"name": "Ada"})))
+        .await;
+    assert_eq!(bot.status, StatusCode::CREATED, "{}", bot.body);
+    let id = bot.body["user_id"].as_str().unwrap().to_owned();
+    let token = format!("Bot {}", bot.body["token"].as_str().unwrap());
+    sqlx::query("UPDATE server_members SET nickname='Wetter' WHERE user_id=$1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let all = json!({"reactions": "all"});
+    let r = b
+        .send(Method::PUT, "/api/notification-privacy", Some(all))
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let own = post(&mut b, &channel, "Regnet es?").await;
+
+    let mut programme = Client::from_state(state.clone());
+    let mut act = async |method: Method, path: String, body: Option<Value>| {
+        let res = programme
+            .send_with(method, &path, body, |request| {
+                let headers = request.headers_mut().unwrap();
+                headers.insert("authorization", token.parse().unwrap());
+            })
+            .await;
+        assert!(res.status.is_success(), "{path}: {}", res.body);
+        res.body
+    };
+    let react = format!(
+        "/api/messages/{}/reactions/%F0%9F%91%8D",
+        own["id"].as_str().unwrap()
+    );
+    act(Method::PUT, react, None).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        push["title"],
+        "Bot Wetter hat mit 👍 auf deine Nachricht reagiert"
+    );
+
+    let messages = format!("/api/channels/{channel}/messages");
+    let mention = json!({"content": format!("<@{}> Regen", b.user_id())});
+    let sent = act(Method::POST, messages, Some(mention)).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Bot Wetter hat dich erwähnt");
+    let sent = sent["id"].as_str().unwrap();
+    receipts_are(&pool, sent, 1).await;
+    act(Method::DELETE, format!("/api/messages/{sent}"), None).await;
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Bot Wetter hat dich erwähnt");
+}
+
+/// GEL-272: a reply in a forum post reaches those who follow the post, as an
+/// answer to their own message does, and nobody else.
+#[sqlx::test]
+async fn a_reply_in_a_post_pushes_to_its_followers(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let known = |request: &mut axum::http::request::Builder| {
+        let builder = std::mem::take(request);
+        *request = builder.header("x-gelabber-knows", "forums");
+    };
+    let forum = json!({"name": "hilfe", "kind": "forum"});
+    let path = format!("/api/servers/{server}/channels");
+    let forum = a.send_with(Method::POST, &path, Some(forum), known).await;
+    let forum = forum.body["id"].as_str().expect("a forum").to_owned();
+    // Only what names Ada or Bob pushes.
+    level(&mut a, "servers", &server, json!("mentions")).await;
+    level(&mut b, "servers", &server, json!("mentions")).await;
+    let ada = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &ada).await;
+    let bob = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &bob).await;
+
+    let body = json!({"title": "Drucker klemmt", "content": "Papierstau"});
+    let path = format!("/api/channels/{forum}/posts");
+    let opened = a.send_with(Method::POST, &path, Some(body), known).await;
+    let opened = opened.body["id"].as_str().expect("a post").to_owned();
+    let replies = format!("/api/channels/{opened}/messages");
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "Bob does not follow it");
+
+    let body = json!({"content": "Klappe auf"});
+    let sent = b.send_with(Method::POST, &replies, Some(body), known).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = ada.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Bob · hilfe › Drucker klemmt · Chat");
+    assert_eq!(push["body"], "Klappe auf");
+
+    // Bob follows it by replying.
+    let body = json!({"content": "Danke"});
+    let sent = a.send_with(Method::POST, &replies, Some(body), known).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = bob.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Ada · hilfe › Drucker klemmt · Chat");
 }

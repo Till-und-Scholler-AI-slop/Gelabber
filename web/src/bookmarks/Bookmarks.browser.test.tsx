@@ -33,6 +33,7 @@ import { MessagePane } from "../components/MessagePane.tsx";
 import { clearToasts } from "../components/toasts.ts";
 import { Toasts } from "../components/Toasts.tsx";
 import { UserPanel } from "../components/UserPanel.tsx";
+import { setTimeFormat } from "../i18n/locale.ts";
 import { localDateTime } from "../lib/localDateTime.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Message } from "../messages/types.ts";
@@ -92,6 +93,9 @@ const read: ReadState = {
   suppress_everyone: false,
 };
 
+/** What the server says of unread messages. */
+let unread: ReadState[];
+
 type Body = { remind_at?: string | null };
 /** What the server has, the newest first. */
 let rows: Bookmark[];
@@ -138,11 +142,13 @@ function answer(method: string, path: string, body: Body): [unknown, number?] {
   if (path === "/api/channels/c1/messages")
     return [{ messages, has_more: false }];
   if (path === "/api/channels/c1/read") return [read];
+  if (path === "/api/messages/unread") return [unread];
   return [[]];
 }
 
 beforeEach(() => {
   rows = [];
+  unread = [];
   refusal = null;
   changes = [];
   navigate.mockClear();
@@ -180,6 +186,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setTimeFormat("auto");
   closeBookmarkDialogs();
   clearToasts();
   useSession.setState({ status: "unknown", user: null });
@@ -258,7 +265,7 @@ describe("a message's menu", () => {
     await open();
     await menuOf("Wer kommt mit?");
     await entry("Erinnern…").click();
-    for (const name of ["In 30 Minuten", "In 1 Stunde", "Morgen um 9:00"])
+    for (const name of ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"])
       await expect
         .element(question().getByRole("button", { name }))
         .toBeVisible();
@@ -282,6 +289,16 @@ describe("a message's menu", () => {
     expect(changes.map(({ method }) => method)).toEqual(["PUT", "PATCH"]);
   });
 
+  it("names the reminder's times on the account's 12-hour clock", async () => {
+    setTimeFormat("h12");
+    await open();
+    await menuOf("Wer kommt mit?");
+    await entry("Erinnern…").click();
+    await expect
+      .element(question().getByRole("button", { name: "Morgen um 9:00 AM" }))
+      .toBeVisible();
+  });
+
   it("says at the limit to remove some first, and keeps the question open", async () => {
     const full =
       "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
@@ -289,9 +306,7 @@ describe("a message's menu", () => {
     refusal = { status: 409, error: "bookmarks_full" };
     await menuOf("Wer kommt mit?");
     await entry("Für später speichern").click();
-    await expect
-      .element(page.getByText(full, { exact: false }))
-      .toBeVisible();
+    await expect.element(page.getByText(full, { exact: false })).toBeVisible();
     expect(marks()).toBe(0);
 
     refusal = { status: 409, error: "bookmarks_full" };
@@ -373,6 +388,38 @@ describe("the Saved list", () => {
     expect(shown[2]).toContain("Nur für dich");
     expect(shown[3]).toContain("Wanderfreunde");
     expect(shown[3]).toContain("Samstag um neun");
+  });
+
+  // GEL-264
+  it("names only the forum of a post whose content warning is not confirmed", async () => {
+    unread = [read, { ...read, channel_id: "f1", content_hidden: true }];
+    rows = [
+      row("m1", {
+        saved: {
+          ...inChannel({ ...messages[0]!, channel_id: "p1" }),
+          channel_name: "Er stirbt am Ende?",
+          channel_kind: "post",
+          forum_name: "filme",
+          forum_id: "f1",
+        },
+      }),
+      row("m2", {
+        saved: {
+          ...inChannel({ ...messages[1]!, channel_id: "p2" }),
+          channel_name: "Wer hat Zeit?",
+          channel_kind: "post",
+          forum_name: "hilfe",
+          forum_id: "f2",
+        },
+      }),
+    ];
+    await open();
+    await panelButton().click();
+    await expect
+      .element(list().getByText("hilfe › Wer hat Zeit? · Verein"))
+      .toBeVisible();
+    await expect.element(list().getByText("filme · Verein")).toBeVisible();
+    expect(list().element().textContent).not.toContain("Er stirbt");
   });
 
   it("ends a due reminder with Erledigt and keeps the bookmark", async () => {

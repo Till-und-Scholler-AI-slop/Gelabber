@@ -5,6 +5,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Hash,
+    Forum,
     Speaker,
     Plus,
     Gear,
@@ -81,6 +82,7 @@ pub enum Icon {
     Key,
     QrCode,
     Lock,
+    Tag,
     Stop,
     Inbox,
     Compass,
@@ -102,11 +104,21 @@ pub enum Icon {
     Ball,
     Bulb,
     Heart,
+    Whiteboard,
+    Pen,
+    Note,
+    Rectangle,
+    ArrowTool,
+    Eraser,
+    Undo,
+    Minus,
+    Fit,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 98] = [
+    pub const ALL: [Icon; 109] = [
         Icon::Hash,
+        Icon::Forum,
         Icon::Speaker,
         Icon::Plus,
         Icon::Gear,
@@ -183,6 +195,7 @@ impl Icon {
         Icon::Key,
         Icon::QrCode,
         Icon::Lock,
+        Icon::Tag,
         Icon::Stop,
         Icon::Inbox,
         Icon::Compass,
@@ -204,12 +217,22 @@ impl Icon {
         Icon::Ball,
         Icon::Bulb,
         Icon::Heart,
+        Icon::Whiteboard,
+        Icon::Pen,
+        Icon::Note,
+        Icon::Rectangle,
+        Icon::ArrowTool,
+        Icon::Eraser,
+        Icon::Undo,
+        Icon::Minus,
+        Icon::Fit,
     ];
 
     /// The SVG source, drawn in white so a tint gives it its colour.
     pub fn svg(self) -> &'static [u8] {
         match self {
             Icon::Hash => include_bytes!("../assets/icons/hash.svg"),
+            Icon::Forum => include_bytes!("../assets/icons/forum.svg"),
             Icon::Speaker => include_bytes!("../assets/icons/speaker.svg"),
             Icon::Plus => include_bytes!("../assets/icons/plus.svg"),
             Icon::Gear => include_bytes!("../assets/icons/gear.svg"),
@@ -286,6 +309,7 @@ impl Icon {
             Icon::Key => include_bytes!("../assets/icons/key.svg"),
             Icon::QrCode => include_bytes!("../assets/icons/qr-code.svg"),
             Icon::Lock => include_bytes!("../assets/icons/lock.svg"),
+            Icon::Tag => include_bytes!("../assets/icons/tag.svg"),
             Icon::Stop => include_bytes!("../assets/icons/stop.svg"),
             Icon::Inbox => include_bytes!("../assets/icons/inbox.svg"),
             Icon::Compass => include_bytes!("../assets/icons/compass.svg"),
@@ -307,6 +331,15 @@ impl Icon {
             Icon::Ball => include_bytes!("../assets/icons/ball.svg"),
             Icon::Bulb => include_bytes!("../assets/icons/bulb.svg"),
             Icon::Heart => include_bytes!("../assets/icons/heart.svg"),
+            Icon::Whiteboard => include_bytes!("../assets/icons/whiteboard.svg"),
+            Icon::Pen => include_bytes!("../assets/icons/pen.svg"),
+            Icon::Note => include_bytes!("../assets/icons/note.svg"),
+            Icon::Rectangle => include_bytes!("../assets/icons/rectangle.svg"),
+            Icon::ArrowTool => include_bytes!("../assets/icons/arrow-tool.svg"),
+            Icon::Eraser => include_bytes!("../assets/icons/eraser.svg"),
+            Icon::Undo => include_bytes!("../assets/icons/undo.svg"),
+            Icon::Minus => include_bytes!("../assets/icons/minus.svg"),
+            Icon::Fit => include_bytes!("../assets/icons/fit.svg"),
         }
     }
 }

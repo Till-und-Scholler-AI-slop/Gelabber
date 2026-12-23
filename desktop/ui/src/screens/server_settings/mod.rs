@@ -2,7 +2,10 @@
 //! and icon, the server's own emoji, roles, invites, safety, members, bans,
 //! the audit log and the danger zone, each for whom [`sections`] shows it.
 
+mod accent;
+mod account_form;
 mod audit;
+mod bots;
 mod bulk;
 mod description;
 mod directory;
@@ -22,9 +25,11 @@ pub(crate) mod roles;
 mod rules;
 mod safety;
 mod server_text;
+mod stats;
 mod template;
 pub(crate) mod transfer;
 pub(crate) mod typed_name;
+pub(crate) mod webhooks;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -161,16 +166,19 @@ pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str>
 }
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 13] = [
+const SECTIONS: [(&str, Text); 16] = [
     ("allgemein", texts::section_general),
     ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
+    ("bots", texts::section_bots),
+    ("integrationen", texts::section_integrations),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
     ("vorlagen", texts::section_template),
     ("verzeichnis", texts::section_directory),
     ("gemeldet", texts::section_flags),
+    ("statistik", texts::section_stats),
     ("mitglieder", texts::section_members),
     ("sperren", texts::section_bans),
     ("protokoll", texts::section_audit),
@@ -215,7 +223,8 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
 /// own emoji (GEL-349). The owner alone saves the server as a template link
-/// (GEL-142).
+/// (GEL-142). `manage_server` reads the statistics (GEL-288; not on a v0.31
+/// server, remove in v0.33).
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
@@ -225,7 +234,13 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     }
     out.push("emojis");
     if manage {
-        out.extend(["rollen", "einladungen", "sicherheit"]);
+        out.extend([
+            "rollen",
+            "bots",
+            "integrationen",
+            "einladungen",
+            "sicherheit",
+        ]);
     }
     if server.role == Role::Owner {
         out.push("vorlagen");
@@ -235,6 +250,9 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     }
     if server.moderates_flags() {
         out.push("gemeldet");
+    }
+    if manage && server.stats_since.is_some() {
+        out.push("statistik");
     }
     out.push("mitglieder");
     if moderate {
@@ -267,6 +285,7 @@ struct State {
     name_status: Status,
     saving_name: bool,
     welcome_text: server_text::Form,
+    accent: accent::Accent,
     /// Regeln: the text, the requirement and "Alle erneut fragen".
     rules: rules::Section,
     /// The default notification level picked, shown while its save runs.
@@ -281,6 +300,10 @@ struct State {
     emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
     roles: roles::Roles,
+    /// Bots: the list, its dialogs and calls.
+    bots: bots::Bots,
+    /// Integrationen: the same for the webhooks (GEL-337).
+    webhooks: webhooks::Webhooks,
     invites: Option<Result<Vec<Invite>, ApiError>>,
     invites_load: Load<Vec<Invite>>,
     invites_status: Status,
@@ -337,6 +360,8 @@ struct State {
     safety: safety::Safety,
     /// Vorlagen: the server's template link.
     template: template::Template,
+    /// Statistik (GEL-288).
+    stats: stats::Stats,
     /// Audit-Log: the entries read so far and the filters.
     audit: audit::Audit,
     /// Gemeldete Nachrichten (GEL-136).
@@ -356,7 +381,8 @@ impl State {
             .description
             .as_ref()
             .is_some_and(|text| text.trim() != detail.server.description);
-        (shows("allgemein") && (name || described || self.welcome_text.unsaved()))
+        (shows("allgemein")
+            && (name || described || self.welcome_text.unsaved() || self.accent.unsaved()))
             || (shows("einladungen") && self.join_approval.unsaved(&detail.server))
             || (shows("regeln") && self.rules.unsaved())
             || (shows("sicherheit") && self.safety.unsaved())
@@ -554,7 +580,7 @@ pub fn sidebar(_ui: &mut Ui, _app: &mut AppCtx, _server: Uuid) {}
 pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let ctx = ui.ctx().clone();
     ensure_workspace(app, &ctx);
-    crate::screens::settings::apply_preferences(&ctx, app.client);
+    crate::screens::settings::apply_preferences(&ctx, app.client, None);
     app.client.open_server(server);
     let rect = ui.max_rect();
     let theme = Theme::of(&ctx);
@@ -627,6 +653,12 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
+    if !bots::known(&detail) {
+        shown.retain(|id| *id != "bots");
+    }
+    if !detail.webhooks {
+        shown.retain(|id| *id != "integrationen");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -643,6 +675,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     );
     // How members joined: for who sees the bans, the same right (GEL-166).
     members::poll_joins(app, &mut s.members, &detail, shows("sperren"));
+    s.bots.poll(ui, app, server, shows("bots"));
+    if shows("integrationen") {
+        s.webhooks.poll(ui, app, server);
+    }
     let mut banned = s.members.bulk.poll(ui, app, &detail);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
@@ -678,6 +714,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     };
     safety::poll_loads(ui, app, &mut s.safety, server, manage || moderate || owner);
     template::poll_loads(ui, app, &mut s.template, server, shows("vorlagen"));
+    stats::poll_loads(app, &mut s.stats, server, shows("statistik"));
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -704,7 +741,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         .and_then(|id| s.anchors.get(id).copied())
         .map(|y| jump_offset(y, s.content_height, body.height()));
     // Under the scrollbar, which floats over the row as over the page.
-    ui.painter().rect_filled(nav, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), nav);
     crate::widgets::rule_h(ui.painter(), c.border, nav.x_range(), nav.bottom() - 1.0);
     let st = &mut *s;
     let mut links = Vec::with_capacity(ids.len());
@@ -813,6 +850,19 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             );
             roles::editor(&mut col, app, &mut st.roles, &detail, wide);
         }
+        if shows("bots") {
+            let hint = Some(texts::bots_hint());
+            section(&mut col, "bots", texts::section_bots(), hint, st);
+            if bots::section(&mut col, app, &mut st.bots, &mut st.roles, &detail) {
+                st.scroll_to = Some("rollen");
+            }
+        }
+        if shows("integrationen") {
+            let hint = Some(texts::webhooks_hint());
+            let title = texts::section_integrations();
+            section(&mut col, "integrationen", title, hint, st);
+            st.webhooks.section(&mut col, app, &detail);
+        }
         if shows("einladungen") {
             section(
                 &mut col,
@@ -861,6 +911,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         if shows("gemeldet") {
             section(&mut col, "gemeldet", texts::section_flags(), None, st);
             flags::section(&mut col, app, &mut st.flags, &detail);
+        }
+        if shows("statistik") {
+            let hint = Some(texts::stats_hint());
+            section(&mut col, "statistik", texts::section_stats(), hint, st);
+            stats::section(&mut col, app, &mut st.stats, &detail);
         }
         let title = texts::members_title(detail.members.len());
         let hint = manage.then(texts::members_hint);
@@ -998,6 +1053,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         st.prune = None;
     }
     st.emoji.dialog(&ctx, app, server);
+    st.bots.dialogs(&ctx, app, server);
+    st.webhooks.dialogs(&ctx, app, &detail);
     template::dialog(&ctx, app, &mut st.template, server);
     st.members.bulk.dialog(&ctx, app, &detail);
     app.nav.set_unsaved(st.unsaved(shows, &detail));
@@ -1311,11 +1368,35 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         ui.add_space(crate::theme::space::S5);
         s.welcome_text
             .show(ui, app, detail, &server_text::WELCOME, saved);
+        if let Some(saved) = &detail.server.accent {
+            ui.add_space(crate::theme::space::S5);
+            accent::show(ui, app, &mut s.accent, &detail.server, saved.as_deref());
+        }
+        if let Some(adult) = detail.server.adult {
+            ui.add_space(crate::theme::space::S5);
+            adult_server(ui, app, &detail.server, adult);
+        }
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
         afk_settings(ui, app, s, detail);
         welcome_settings(ui, app, s, detail);
     });
+}
+
+/// "18+-Server" (GEL-264), saved as it is switched; shown switched while
+/// that is on its way.
+fn adult_server(ui: &mut Ui, app: &mut AppCtx, server: &Server, saved: bool) {
+    let op = format!("adult:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    let mut on = saved != saving;
+    let hint = Some(texts::adult_hint());
+    let label = texts::adult_label();
+    let disabled = saving || !server.can(Permission::ManageServer);
+    if controls::switch_row_open(ui, "server-adult", label, hint, &mut on, disabled) {
+        app.client.set_adult(server.id, on);
+    }
 }
 
 /// Whether a line in a text channel says who joined, and which channel
@@ -4361,6 +4442,8 @@ mod tests {
                 "regeln",
                 "emojis",
                 "rollen",
+                "bots",
+                "integrationen",
                 "einladungen",
                 "sicherheit",
                 "gemeldet",
@@ -4377,6 +4460,8 @@ mod tests {
                 "regeln",
                 "emojis",
                 "rollen",
+                "bots",
+                "integrationen",
                 "einladungen",
                 "sicherheit",
                 "verzeichnis",
@@ -4395,6 +4480,8 @@ mod tests {
                 "regeln",
                 "emojis",
                 "rollen",
+                "bots",
+                "integrationen",
                 "einladungen",
                 "sicherheit",
                 "mitglieder",

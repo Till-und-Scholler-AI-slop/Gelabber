@@ -14,10 +14,12 @@ use uuid::Uuid;
 use super::access::List;
 use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
+use crate::theme::layout::ListSizes;
 use crate::widgets::{AvatarFrame, framed, hairline_h, hairline_v};
 
 struct Entry {
@@ -44,6 +46,8 @@ struct Entry {
     timeout: Option<chrono::DateTime<chrono::Utc>>,
     /// Deactivated by its owner (GEL-287): " · Deaktiviert" after the name.
     deactivated: bool,
+    /// A bot (GEL-292): no presence, "Bot" after the name.
+    bot: bool,
 }
 
 impl Entry {
@@ -95,9 +99,9 @@ impl RowText {
         Self { voice, lines_h }
     }
 
-    /// The row: 4px above and below the lines, at least the 42px button.
-    fn row_h(&self) -> f32 {
-        f32::max(4.0 + self.lines_h + 4.0, 42.0)
+    /// The row: the padding above and below the lines, at least the button.
+    fn row_h(&self, sizes: ListSizes) -> f32 {
+        f32::max(self.lines_h + 2.0 * sizes.member_pad, sizes.member)
     }
 }
 
@@ -113,7 +117,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, c.panel);
+    crate::gradient::paint_sidebar(&painter, rect);
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
     let now = app.client.http().server_now();
@@ -151,6 +155,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
             .map(|group| {
                 let label = match group.heading {
                     MemberHeading::Role(role) => role.name.clone(),
+                    MemberHeading::Bots => members::bots().to_owned(),
                     MemberHeading::Presence(PresenceStatus::Idle) => {
                         members::card_away().to_owned()
                     }
@@ -238,6 +243,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             live,
                             timeout: crate::timeout::active(ui.ctx(), m.timeout_until, now),
                             deactivated: m.deactivated,
+                            bot: m.is_bot(),
                         }
                     })
                     .collect();
@@ -290,6 +296,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let list = Rect::from_min_max(pos2(rect.left() + 1.0, rect.top() + 52.0), rect.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
+    let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
     let heading_style = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11.0);
     let texts: Vec<Vec<RowText>> = groups
         .iter()
@@ -311,9 +318,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         + 14.0
         + texts
             .iter()
-            .map(|t| 8.0 + 16.5 + 6.0 + t.iter().map(|x| x.row_h() + 2.0).sum::<f32>())
+            .map(|t| {
+                8.0 + 16.5
+                    + 6.0
+                    + t.iter()
+                        .map(|x| x.row_h(sizes) + sizes.row_gap)
+                        .sum::<f32>()
+            })
             .sum::<f32>()
-        + 18.0 * groups.len().saturating_sub(1) as f32
+        + (2.0 + sizes.group_gap) * groups.len().saturating_sub(1) as f32
         + 16.0;
     egui::ScrollArea::vertical()
         .id_salt(("members-scroll", server))
@@ -348,7 +361,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 y += block.height() + 14.0;
             }
             for (gi, (label, entries)) in groups.iter().enumerate() {
-                y += if gi == 0 { 8.0 } else { 18.0 - 2.0 };
+                y += if gi == 0 { 8.0 } else { sizes.group_gap };
                 let heading = Block::single(
                     ui,
                     &format!("{} — {}", label, entries.len()).to_uppercase(),
@@ -358,21 +371,24 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 heading.paint(ui.painter(), pos2(left + 6.0, y));
                 y += 16.5 + 6.0;
                 for (e, text) in entries.iter().zip(&texts[gi]) {
-                    let offline = e.presence == PresenceStatus::Offline;
+                    let offline = e.presence == PresenceStatus::Offline && !e.bot;
                     let mut label = if e.owner {
                         members::row_owner_profile_label(&e.shown)
                     } else {
                         members::row_profile_label(&e.shown)
                     };
+                    if e.bot {
+                        label = bot_label::spoken(&label, true).into_owned();
+                    }
                     if let Some(tag) = &e.style.tag {
                         label = format!("{label}, {}", members::tag_label(&tag.text));
                     }
                     if e.deactivated {
                         label = format!("{label}, {}", members::deactivated());
                     }
-                    let h = text.row_h();
+                    let h = text.row_h(sizes);
                     let row = Rect::from_min_size(pos2(left, y), Vec2::new(right - left, h));
-                    y += h + 2.0;
+                    y += h + sizes.row_gap;
                     let response = common::click(ui, row, Id::unique(("member-row", server, e.id)));
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
@@ -425,12 +441,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             under,
                         );
                     });
-                    common::presence_dot(
-                        ui.painter(),
-                        &theme,
-                        avatar,
-                        common::presence(e.presence),
-                    );
+                    if !e.bot {
+                        common::presence_dot(
+                            ui.painter(),
+                            &theme,
+                            avatar,
+                            common::presence(e.presence),
+                        );
+                    }
                     let text_left = avatar.right() + 10.0;
                     let text_right = row.right() - 6.0 - 22.0 - 10.0;
                     let mut ty = row.center().y - text.lines_h / 2.0;
@@ -460,6 +478,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let du_w = du.as_ref().map_or(0.0, Block::width);
                     // `.member-owner`: 4px gap, 14px.
                     let marks_w = styled.marks_width();
+                    let bot = BotLabel::of(ui, e.bot);
+                    let bot_w = bot_label::width(bot.as_ref());
                     let tag = e.style.tag.as_ref().map(|t| Chip::new(ui, t, chip::LINE));
                     let tag_w = tag.as_ref().map_or(0.0, |t| 6.0 + t.width());
                     let crown_w = if e.owner { 4.0 + 14.0 } else { 0.0 };
@@ -468,12 +488,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                         ui,
                         &e.shown,
                         if offline { c.muted } else { c.text },
-                        text_right - text_left - du_w - marks_w - tag_w - crown_w - clock_w,
+                        text_right - text_left - du_w - marks_w - bot_w - tag_w - crown_w - clock_w,
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
                     let mut nx = text_left + name.width();
                     let mid = ty + 21.0 / 2.0;
                     nx += styled.paint_marks(ui, Id::unique(("member-name", e.id)), nx, mid);
+                    if let Some(bot) = &bot {
+                        bot.paint(ui, pos2(nx, mid));
+                        nx += bot_w;
+                    }
                     if let Some(tag) = tag {
                         // Hover only: a click there is the row's, whose
                         // label names the tag, and opens the listing in
@@ -604,6 +628,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::{Entry, RowText, text_width};
+    use crate::theme::layout::COMFORTABLE;
 
     /// GEL-321: the owner's row says so; its crown carries "Inhaber".
     #[test]
@@ -659,6 +684,32 @@ mod tests {
             harness.query_all_by_label_contains("Deaktiviert").count(),
             1
         );
+    }
+
+    /// GEL-292: a bot has no presence. It stands in its own group, and its
+    /// row says what it is.
+    #[test]
+    fn a_bot_is_listed_apart() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::screens::auth::tests::painted;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-bot");
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                let members = reply.body["members"].as_array_mut()?;
+                members.push(serde_json::json!({
+                    "user_id": "00000000-0000-4000-8000-0000000000b9", "name": "Wetter",
+                    "username": "bot", "bot": true,
+                    "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
+                    "status_text": null, "accent_color": null, "avatar_decoration": null,
+                    "role": "member", "role_ids": [], "deactivated": false
+                }));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Wetter, Bot");
+        assert!(painted(&harness, "BOTS — 1"));
     }
 
     /// GEL-111: a member's status line has its emoji in front.
@@ -916,6 +967,7 @@ mod tests {
             live,
             timeout: None,
             deactivated: false,
+            bot: false,
         }
     }
 
@@ -939,7 +991,7 @@ mod tests {
                     );
                     let rows = text.voice.as_ref().map_or(0, |v| v.rows());
                     let voice_h = text.voice.as_ref().map_or(0.0, |v| v.height());
-                    out.push((live, list_w, rows, voice_h, text.row_h()));
+                    out.push((live, list_w, rows, voice_h, text.row_h(COMFORTABLE)));
                 }
             }
         });

@@ -16,6 +16,7 @@ import { listDms } from "../dms/api.ts";
 import { applyGroupFrame } from "../dms/groupQueries.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
+import { dropPostAuthor, knownPosts } from "../forums/queries.ts";
 import { listServers } from "../servers/api.ts";
 import { serverKeys } from "../servers/queries.ts";
 import {
@@ -48,7 +49,7 @@ import {
 import { forgetVoiceServer } from "../voice/roster.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
 import { getGateway, type GapRecovery, type Gateway } from "./client.ts";
-import type { ChatEvent } from "./protocol.ts";
+import { WHITEBOARD_REFUSED, type ChatEvent } from "./protocol.ts";
 import { shouldLeaveView } from "./leaveView.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -180,7 +181,8 @@ function removalKind(event: ChatEvent): string | null {
 
 /**
  * A member's account was deleted (#519): they leave the member list, and
- * their messages leave the cached histories of the server's channels.
+ * their messages leave the cached histories of the server's channels and
+ * posts.
  */
 export function applyAccountDeleted(
   client: QueryClient,
@@ -194,7 +196,16 @@ export function applyAccountDeleted(
     serverKeys.detail(userId, generation, serverId),
   );
   const channels = (detail?.channels ?? []).map((channel) => channel.id);
-  dropAuthorMessages(client, userId, generation, channels, deletedId);
+  const stamp = { userId, generation };
+  const posts = knownPosts(client, stamp, serverId);
+  dropAuthorMessages(
+    client,
+    userId,
+    generation,
+    [...channels, ...posts],
+    deletedId,
+  );
+  dropPostAuthor(client, stamp, serverId, deletedId);
 }
 
 /** Upper bound of the random wait before a reconnect refetches. */
@@ -744,6 +755,7 @@ export function useRealtimeBridge(
       applyProfileFrame(client, userId, generation, frame);
     });
     const offErr = gateway.onErr((err) => {
+      if (err.r === WHITEBOARD_REFUSED) return;
       if ((err.e === "kicked" || err.e === "banned") && err.s && userId) {
         const server = cachedServerName(client, userId, generation, err.s);
         leave({ reason: err.e, server }, err.s);

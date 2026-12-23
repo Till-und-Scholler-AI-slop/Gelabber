@@ -7,12 +7,13 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll};
+use gelabber_client::{Attachment, FileEdit, Forward, LinkPreview, Message, Poll};
+use gelabber_i18n::intl::{self, TimeFormat};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
 use super::attachments::{self, Media, MediaAction, Previews};
-use super::content::{self, ContentAction, Laid, Mentions};
+use super::content::{self, ContentAction, Laid, Mentions, RowText};
 use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
 use super::file_chips::{FileChips, Purpose};
@@ -23,9 +24,12 @@ use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
 use super::{system, time};
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
+use crate::screens::settings::messages;
+use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -163,6 +167,8 @@ pub struct RowCx<'a> {
     pub reply_folded: bool,
     pub send: Option<SendState>,
     pub can_send: bool,
+    /// Edit one's own: also in a closed post, which takes no reply.
+    pub can_edit: bool,
     /// Add reactions (GEL-329); taking one's own away needs no flag.
     pub can_react: bool,
     pub can_delete: bool,
@@ -214,6 +220,9 @@ pub struct RowCx<'a> {
     pub quick: &'a [String],
     /// Shift is held: my own message's bar offers "Löschen".
     pub shift: bool,
+    /// "Nachrichtenanzeige" and "Textgröße der Nachrichten" (GEL-240).
+    pub display: MessageDisplay,
+    pub text_scale: f32,
     /// The row's inline padding: [`PAD_X`], or [`PAD_X_COLUMN`].
     pub pad_x: f32,
     /// The cards of the invite links of this instance in the text.
@@ -224,6 +233,11 @@ pub struct RowCx<'a> {
     pub author_frame: Option<AvatarFrame>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
+    /// Its files stand above the list (GEL-276): the row only counts them.
+    pub files_above: bool,
+    /// It was forwarded from a post whose forum's content notice is not
+    /// confirmed: only the forum is named.
+    pub origin_hidden: bool,
     /// The author as the reader sees them
     /// ([`gelabber_client::State::shown`]): the reader's nickname for them
     /// (GEL-313), in a server their nickname there (GEL-91); `None`: the
@@ -237,6 +251,10 @@ pub struct RowCx<'a> {
 impl RowCx<'_> {
     fn pending(&self) -> bool {
         self.send.is_some()
+    }
+
+    fn compact(&self) -> bool {
+        self.display == MessageDisplay::Compact
     }
 
     /// The author's name as the reader sees it ([`Self::author`]).
@@ -321,11 +339,46 @@ struct Head {
     name: Block,
     /// The author's style: the role's dot and icon after the name.
     styled: crate::name::Name,
+    bot: Option<BotLabel>,
     tag: Option<Chip>,
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
     forward: Option<ForwardLine>,
+    /// Where "Kompakt" has the name; `None`: above the text.
+    line: Option<HeadLine>,
+}
+
+/// The line that a compact row's time, name and text share.
+struct HeadLine {
+    /// Its top and its baseline, both from the column's top.
+    top: f32,
+    baseline: f32,
+}
+
+impl HeadLine {
+    fn new(top: f32, style: TextStyle) -> Self {
+        Self {
+            top,
+            baseline: top + style.baseline(),
+        }
+    }
+}
+
+impl Head {
+    /// How much of its line the name takes, with what follows it.
+    fn width(&self, send: Option<&SendState>) -> f32 {
+        let after = |width: f32| width + 8.0;
+        let tag = self.tag.as_ref().map_or(0.0, |tag| after(tag.width()));
+        // On its way it shows in the time's place, which moves no text.
+        let status = match (&self.status, send) {
+            (Some(status), Some(SendState::Queued)) => after(status.width()),
+            (Some(status), Some(SendState::Failed { .. })) => after(18.0 + status.width()),
+            _ => 0.0,
+        };
+        let bot = bot_label::width(self.bot.as_ref());
+        after(self.name.width() + self.styled.marks_width() + bot) + tag + status
+    }
 }
 
 struct ReplyLine {
@@ -334,6 +387,7 @@ struct ReplyLine {
     /// "Anzeigen" follows: the quote of someone the user blocks, folded.
     folded: bool,
     author: Option<Block>,
+    bot: Option<BotLabel>,
     excerpt: Block,
     clip: bool,
     target: Uuid,
@@ -351,16 +405,23 @@ struct ForwardLine {
 }
 
 impl ForwardLine {
-    fn layout(ui: &Ui, forward: &Forward, now: DateTime<Utc>, column: f32) -> Self {
+    /// `hidden`: [`RowCx::origin_hidden`].
+    fn layout(ui: &Ui, forward: &Forward, hidden: bool, now: DateTime<Utc>, column: f32) -> Self {
         let c = Theme::of(ui.ctx()).c;
         let mut place = texts::forward_label().to_owned();
         if let Some(origin) = &forward.origin {
             place.push_str(" · "); // i18n-ok
             match origin.server_id {
-                Some(_) => {
-                    place.push('#');
-                    place.push_str(origin.channel_name());
-                }
+                Some(_) => match &origin.forum_name {
+                    Some(forum) if hidden => place.push_str(forum),
+                    Some(forum) => {
+                        place.push_str(&gelabber_i18n::forums::place(forum, origin.channel_name()))
+                    }
+                    None => {
+                        place.push('#');
+                        place.push_str(origin.channel_name());
+                    }
+                },
                 None => place.push_str(texts::forward_dm()),
             }
         }
@@ -431,6 +492,7 @@ pub struct RowLayout {
     system: Option<system::Line>,
     gif: Option<(f32, Vec2)>,
     media: Option<(f32, Media)>,
+    files_above: Option<(f32, Block)>,
     previews: Option<(f32, Previews)>,
     invites: Option<f32>,
     reactions: Option<(f32, Chips)>,
@@ -459,6 +521,16 @@ impl Stack {
 
     fn end(&self) -> f32 {
         self.y + self.pending
+    }
+}
+
+/// The room above and below what the row shows (`.lr-message-row`).
+fn pad_y(cx: &RowCx) -> (f32, f32) {
+    let alone = !cx.continued || cx.edit.is_some() || cx.msg.system.is_some();
+    if alone && !cx.compact() {
+        (6.0, 4.0)
+    } else {
+        (1.0, 1.0)
     }
 }
 
@@ -493,6 +565,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         system: None,
         gif: None,
         media: None,
+        files_above: None,
         previews: None,
         invites: None,
         reactions: None,
@@ -509,7 +582,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     };
     let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
     if msg.system.is_some() {
-        let line = system::Line::layout(ui, msg, cx.author_shown(), cx.names, &when, column);
+        let line = system::Line::layout(ui, msg, cx.author_shown(), cx.names, cx.me, &when, column);
         stack.add(0.0, line.height(), 0.0);
         out.system = Some(line);
     } else if head {
@@ -521,6 +594,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: false,
                     folded: false,
                     author: None,
+                    bot: None,
                     excerpt: Block::single(ui, texts::row_reply_deleted(), style, c.muted),
                     clip: false,
                     target: r.id,
@@ -531,6 +605,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: false,
                     folded: true,
                     author: None,
+                    bot: None,
                     excerpt: Block::single(ui, &note, REPLY, c.muted),
                     clip: false,
                     target: r.id,
@@ -564,7 +639,9 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
-                let room = (column - 13.0 - 6.0 - author_block.width() - 6.0).max(10.0);
+                let bot = r.author.as_ref().and_then(|a| BotLabel::of(ui, a.kind()));
+                let bot_w = bot_label::width(bot.as_ref());
+                let room = (column - 13.0 - 6.0 - author_block.width() - bot_w - 6.0).max(10.0);
                 let mut job = crate::text::job(&summary, REPLY, c.muted, Some(room));
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
@@ -572,6 +649,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: true,
                     folded: false,
                     author: Some(author_block),
+                    bot,
                     excerpt: Block::new(ui, job, REPLY),
                     clip: r.excerpt.is_some() && (r.has_attachment || r.has_gif),
                     target: r.id,
@@ -579,11 +657,13 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             }
         });
         if reply.is_some() {
-            stack.add(0.0, 20.0, 2.0);
+            // Off the message above, which a compact row is close to.
+            let above = if cx.compact() { 4.0 } else { 0.0 };
+            stack.add(above, 20.0, 2.0);
         }
         let forward = msg.forward.as_ref().map(|forward| {
             stack.add(0.0, 20.0, 2.0);
-            ForwardLine::layout(ui, forward, cx.now, column)
+            ForwardLine::layout(ui, forward, cx.origin_hidden, cx.now, column)
         });
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
         let styled =
@@ -591,26 +671,37 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.head = Some(Head {
             name: styled.single(ui, cx.author_shown(), c.text),
             styled,
+            bot: BotLabel::of(ui, msg.author.kind()),
             tag: cx
                 .author_style
                 .and_then(|style| style.tag.as_ref())
                 .map(|tag| Chip::new(ui, tag, chip::LINE)),
-            time: Block::single(ui, &when, TIME, c.muted),
+            time: if cx.compact() {
+                clock(ui, msg, c)
+            } else {
+                Block::single(ui, &when, TIME, c.muted)
+            },
             status,
             reply,
             forward,
+            line: None,
         });
-        stack.add(0.0, 21.0, 0.0);
+        if !cx.compact() {
+            stack.add(0.0, NAME.line_px(), 0.0);
+        }
     } else if cx.send.is_none() {
-        out.gutter = Some(Block::single(
-            ui,
-            &time::format_clock(msg.created_at),
-            GUTTER,
-            c.muted,
-        ));
+        out.gutter = Some(clock(ui, msg, c));
     }
-    let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
+    let body = content::scaled(content::BODY, cx.text_scale);
+    // A compact row's name, where the text does not begin on its line.
+    let name_alone = |out: &mut RowLayout, stack: &mut Stack, style: TextStyle| {
+        if let Some(head) = out.head.as_mut().filter(|_| cx.compact()) {
+            head.line = Some(HeadLine::new(stack.add(1.0, style.line_px(), 0.0), style));
+        }
+    };
+    let link_only = attachments::hides_link_text(&msg.content, link_previews(ui, msg));
     if let Some(draft) = cx.edit {
+        name_alone(&mut out, &mut stack, NAME);
         let editor = edit_field_height(ui, draft, column);
         let files = cx
             .edit_files
@@ -631,6 +722,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.edit = Some((top + list, editor));
         out.edit_files = files;
     } else if let Some(poll) = &cx.poll {
+        name_alone(&mut out, &mut stack, NAME);
         let rights = poll::Rights {
             actions: cx.actions && !cx.pending(),
             vote: cx.can_react,
@@ -645,16 +737,30 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         // line without text, as under an upload.
         && (!link_only || msg.edited_at.is_some())
     {
-        let laid = content::layout(
+        let head = out.head.as_ref().filter(|_| cx.compact());
+        let laid = content::layout_row(
             ui,
             if link_only { "" } else { &msg.content },
             column,
             &mentions,
             cx.revealed,
             msg.edited_at,
+            RowText {
+                scale: cx.text_scale,
+                indent: head.map_or(0.0, |head| head.width(cx.send.as_ref())),
+            },
         );
+        let first = laid.indented();
+        if first.is_none() {
+            name_alone(&mut out, &mut stack, body);
+        }
         let top = stack.add(laid.margin_top, laid.height, laid.margin_bottom);
+        if let (Some(style), Some(head)) = (first, &mut out.head) {
+            head.line = Some(HeadLine::new(top, style));
+        }
         out.content = Some((top, laid));
+    } else {
+        name_alone(&mut out, &mut stack, body);
     }
     if cx.edit.is_none() {
         add_extras(ui, cx, &mut out, &mut stack, column);
@@ -685,14 +791,33 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.cancel = Some(stack.add(6.0, 32.0, 0.0));
     }
     let column_h = stack.end();
-    out.height = if head {
-        6.0 + column_h.max(2.0 + AVATAR) + 4.0
-    } else if out.system.is_some() {
-        6.0 + column_h + 4.0
+    let beside = if head && !cx.compact() {
+        2.0 + AVATAR
+    } else if out.gutter.is_some() {
+        gutter_top(cx) + GUTTER.line_px()
     } else {
-        1.0 + column_h.max(18.0 + 4.0) + 1.0
+        0.0
     };
+    let (above, below) = pad_y(cx);
+    out.height = above + column_h.max(beside) + below;
     out
+}
+
+/// The time of day, for the avatar's column.
+fn clock(ui: &Ui, msg: &Message, c: crate::theme::Colors) -> Block {
+    Block::single(ui, &time::format_clock(msg.created_at), GUTTER, c.muted)
+}
+
+/// A clock's top that puts it on the baseline of a text's line, from the top
+/// of that line.
+fn clock_top(baseline: f32) -> f32 {
+    3.0 + baseline - content::BODY.baseline()
+}
+
+/// The top of a continued row's clock, from the column's top: its text has
+/// 1px above.
+fn gutter_top(cx: &RowCx) -> f32 {
+    1.0 + clock_top(content::scaled(content::BODY, cx.text_scale).baseline())
 }
 
 /// The words in place of the time: a stopped send's in the danger colour.
@@ -711,7 +836,13 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(4.0, size.y, 0.0);
         out.gif = Some((top, size));
     }
-    if let Some(media) = attachments::layout(
+    if cx.files_above {
+        let c = Theme::of(ui.ctx()).c;
+        let count = gelabber_i18n::forums::card_files(msg.attachments.len() as u64);
+        let line = Block::single(ui, &count, crate::text::UI, c.muted);
+        let top = stack.add(0.0, line.height(), 0.0);
+        out.files_above = Some((top, line));
+    } else if let Some(media) = attachments::layout(
         ui,
         cx.images,
         cx.call,
@@ -721,15 +852,19 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
             uploads: cx.uploads.as_deref(),
             editable: (cx.mine && !cx.pending() && msg.forward.is_none()).then_some(msg.id),
             spoilers_shown: cx.spoilers_shown,
-            small: false,
+            ..Default::default()
         },
     ) {
         let top = stack.add(6.0, media.height, 0.0);
         out.media = Some((top, media));
     }
-    if let Some(previews) =
-        attachments::layout_previews(ui, msg.id, &msg.previews, column, cx.spoilers_shown)
-    {
+    if let Some(previews) = attachments::layout_previews(
+        ui,
+        msg.id,
+        link_previews(ui, msg),
+        column,
+        cx.spoilers_shown,
+    ) {
         let top = stack.add(6.0, previews.height, 0.0);
         out.previews = Some((top, previews));
     }
@@ -737,10 +872,20 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         let top = stack.add(6.0, super::invite_card::height(&cx.invites), 0.0);
         out.invites = Some(top);
     }
-    if !cx.pending() && !cx.reactions.is_empty() {
+    if messages::shown(ui.ctx()).reactions && !cx.pending() && !cx.reactions.is_empty() {
         let chips = reactions::layout(ui, &cx.reactions, cx.own, column);
         let top = stack.add(6.0, chips.height, 0.0);
         out.reactions = Some((top, chips));
+    }
+}
+
+/// The previews to draw under `msg`: none where the account wants no cards
+/// (GEL-244), and the links stay.
+fn link_previews<'a>(ui: &Ui, msg: &'a Message) -> &'a [LinkPreview] {
+    if messages::shown(ui.ctx()).link_previews {
+        &msg.previews
+    } else {
+        &[]
     }
 }
 
@@ -796,24 +941,29 @@ fn background(theme: &Theme, cx: &RowCx, hovered: bool) -> Option<Color32> {
     let failed = cx.send.as_ref().is_some_and(SendState::stopped);
     let base = if failed {
         Some(if hovered {
-            mix(c.bg, c.danger_bg, 0.12)
+            theme.page_tint(c.danger_bg, 0.12)
         } else {
-            mix(c.bg, c.danger_bg, 0.08)
+            theme.page_tint(c.danger_bg, 0.08)
         })
     } else if cx.mentioned {
         Some(if hovered {
-            mix(c.bg, c.warning, 0.13)
+            theme.page_tint(c.warning, 0.13)
         } else {
-            mix(c.bg, c.warning, 0.09)
+            theme.page_tint(c.warning, 0.09)
         })
     } else if hovered {
-        Some(mix(c.bg, c.text, 0.035))
+        Some(theme.page_tint(c.text, 0.035))
     } else {
         None
     };
     if cx.highlight > 0.0 {
-        let under = base.unwrap_or(c.bg);
-        return Some(mix(under, c.accent, 0.14 * f64::from(cx.highlight)));
+        let share = 0.14 * f64::from(cx.highlight);
+        return Some(match base {
+            // Over the row's own tint, through which the page shows.
+            Some(under) if !under.is_opaque() => under.blend(theme.page_tint(c.accent, share)),
+            Some(under) => mix(under, c.accent, share),
+            None => theme.page_tint(c.accent, share),
+        });
     }
     base
 }
@@ -922,7 +1072,7 @@ fn offers(cx: &RowCx) -> Option<Offers> {
     let offers = Offers {
         react: cx.can_react,
         reply: cx.can_send,
-        edit: cx.mine && cx.can_send && cx.msg.text_editable(),
+        edit: cx.mine && cx.can_edit && cx.msg.text_editable(),
         delete: cx.can_delete,
         copy: !cx.msg.content.is_empty(),
     };
@@ -1055,7 +1205,7 @@ pub fn bar_rect(cx: &RowCx, rect: Rect) -> Option<Rect> {
     }
     let w = 2.0 + 2.0 + n as f32 * 30.0 + (n as f32 - 1.0) * 2.0 + 2.0;
     let top = rect.top()
-        - if cx.continued && cx.edit.is_none() {
+        - if cx.compact() || (cx.continued && cx.edit.is_none()) {
             16.0
         } else {
             14.0
@@ -1251,26 +1401,30 @@ pub fn paint(
     let column = rect.width() - column_x(cx.pad_x) - cx.pad_x;
     // Not sent yet: the text and files show faded.
     let sending = matches!(cx.send, Some(SendState::Sending { .. } | SendState::Queued));
-    let top = if layout.head.is_some() || layout.system.is_some() {
-        rect.top() + 6.0
-    } else {
-        rect.top() + 1.0
-    };
+    let top = rect.top() + pad_y(cx).0;
+    // The avatar's column, which has the times of day too.
+    let side = rect.left() + cx.pad_x + AVATAR;
     if let Some(head) = &layout.head {
-        let avatar =
-            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR));
-        framed(ui, avatar, cx.author_frame, theme.c.bg, || {
-            paint_avatar(
-                ui,
-                cx.images,
-                avatar,
-                Some(msg.author.id),
-                msg.author.shown_name(),
-                cx.author_avatar(),
-                12.0,
-            );
+        let avatar = (!cx.compact()).then(|| {
+            Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR))
         });
+        if let Some(avatar) = avatar {
+            framed(ui, avatar, cx.author_frame, theme.c.bg, || {
+                paint_avatar(
+                    ui,
+                    cx.images,
+                    avatar,
+                    Some(msg.author.id),
+                    msg.author.shown_name(),
+                    cx.author_avatar(),
+                    12.0,
+                );
+            });
+        }
         let mut y = top;
+        if cx.compact() && head.reply.is_some() {
+            y += 4.0;
+        }
         if let Some(reply) = &head.reply {
             let line = Rect::from_min_size(pos2(x, y), vec2(column, 20.0));
             let response = reply
@@ -1281,7 +1435,12 @@ pub fn paint(
             let mut tx = x + 13.0 + 6.0;
             if let Some(author) = &reply.author {
                 author.paint(ui.painter(), pos2(tx, y));
-                tx += author.width() + 6.0;
+                tx += author.width();
+                if let Some(bot) = &reply.bot {
+                    bot.paint(ui, pos2(tx, y + REPLY.line_px() / 2.0));
+                    tx += bot.width();
+                }
+                tx += 6.0;
             }
             reply
                 .excerpt
@@ -1324,17 +1483,23 @@ pub fn paint(
             actions.extend(forward.paint(ui, id, pos2(x, y)).map(RowAction::Original));
             y += 22.0;
         }
+        if let Some(line) = &head.line {
+            y = top + line.baseline - NAME.baseline();
+        }
         head.name.paint(ui.painter(), pos2(x, y));
         if !msg.author.deleted {
-            let avatar =
-                Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR));
             let name = Rect::from_min_size(pos2(x, y), head.name.size());
             actions.extend(author_links(ui, cx, id, avatar, name));
         }
         let name_end = x + head.name.width();
         let mid = y + NAME.line_px() / 2.0;
         let marks = head.styled.paint_marks(ui, id, name_end, mid);
-        let mut tx = name_end + marks + 8.0;
+        let mut tx = name_end + marks;
+        if let Some(bot) = &head.bot {
+            bot.paint(ui, pos2(tx, mid));
+            tx += bot.width();
+        }
+        tx += 8.0;
         if let Some(tag) = &head.tag {
             // No control of the message: the keyboard reaches the tag on
             // the profile card.
@@ -1347,9 +1512,15 @@ pub fn paint(
             }
             tx += tag.width() + 8.0;
         }
+        let clock_y = head
+            .line
+            .as_ref()
+            .map(|line| top + line.top + clock_top(line.baseline - line.top));
         match (&head.status, &cx.send) {
             (Some(status), Some(SendState::Sending { visible, .. })) => {
-                if *visible {
+                if let Some(clock_y) = clock_y.filter(|_| *visible) {
+                    paint_spinner(ui, pos2(side - 10.0, clock_y + 4.0), c.muted);
+                } else if *visible {
                     paint_spinner(ui, pos2(tx, y + 5.0 + 1.5), c.muted);
                     status.paint(ui.painter(), pos2(tx + 15.0, y + 3.0));
                 }
@@ -1368,7 +1539,11 @@ pub fn paint(
                 status.paint(ui.painter(), pos2(tx + 18.0, y + 3.0));
             }
             _ => {
-                let time_rect = Rect::from_min_size(pos2(tx, y + 4.0), head.time.size());
+                let at = match clock_y {
+                    Some(clock_y) => pos2(side - head.time.width(), clock_y),
+                    None => pos2(tx, y + 4.0),
+                };
+                let time_rect = Rect::from_min_size(at, head.time.size());
                 head.time.paint(ui.painter(), time_rect.min);
                 let response = ui.interact(time_rect, id.with("time"), Sense::hover());
                 Tooltip::new(&time::format_full(msg.created_at)).on_hover(&response, Side::Above);
@@ -1378,16 +1553,24 @@ pub fn paint(
     if let Some(gutter) = &layout.gutter
         && hovered
     {
-        let gx = rect.left() + cx.pad_x + AVATAR - gutter.width();
-        let grect = Rect::from_min_size(pos2(gx, top + 4.0), gutter.size());
+        let at = pos2(side - gutter.width(), top + gutter_top(cx));
+        let grect = Rect::from_min_size(at, gutter.size());
         gutter.paint(ui.painter(), grect.min);
         let response = ui.interact(grect, id.with("gutter"), Sense::hover());
         Tooltip::new(&time::format_full(msg.created_at)).on_hover(&response, Side::Above);
     }
     if cx.saved {
         // In the row's margin, where it moves nothing.
-        let down = if layout.head.is_some() { 9.0 } else { 7.0 };
-        let mark = Rect::from_min_size(rect.min + vec2(5.0, down), Vec2::splat(12.0));
+        let head = layout.head.is_some() && !cx.compact();
+        let down = if head { 9.0 } else { 7.0 };
+        // A 12-hour time in the avatar's column runs into the margin
+        // (GEL-260): the mark stands in the gap between the time and the text.
+        let left = if !head && intl::time_format() == TimeFormat::H12 {
+            cx.pad_x + AVATAR
+        } else {
+            5.0
+        };
+        let mark = Rect::from_min_size(rect.min + vec2(left, down), Vec2::splat(12.0));
         icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
         let label = texts::bookmarks_title();
         let response = ui.interact(mark, id.with("saved"), Sense::hover());
@@ -1425,7 +1608,9 @@ pub fn paint(
                 8.0,
             );
         } else {
-            icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+            let call = msg.system.as_ref().and_then(|s| s.call_line());
+            let icon = call.map_or(Icon::Poll, |_| Icon::Phone);
+            icons::paint_centered(ui.painter(), icon, mark, 14.0, c.muted);
         }
         if line.paint(ui, msg, pos2(x, top), id, &mut text)
             && let Some(reply) = &msg.reply
@@ -1435,7 +1620,7 @@ pub fn paint(
         if !msg.author.deleted
             && let Some(name) = line.name_rect(pos2(x, top))
         {
-            actions.extend(author_links(ui, cx, id, avatar, name));
+            actions.extend(author_links(ui, cx, id, Some(avatar), name));
         }
     }
     if let Some((y, card)) = &layout.poll
@@ -1481,6 +1666,9 @@ pub fn paint(
                 None => {}
             },
         );
+    }
+    if let Some((y, line)) = &layout.files_above {
+        line.paint(ui.painter(), pos2(x, top + y));
     }
     if let Some((y, previews)) = &layout.previews
         && let Some(a) = previews.paint(
@@ -1621,18 +1809,24 @@ fn author_links(
     ui: &mut Ui,
     cx: &RowCx,
     id: egui::Id,
-    avatar: Rect,
+    avatar: Option<Rect>,
     name: Rect,
 ) -> Option<RowAction> {
     let theme = Theme::of(ui.ctx());
-    let label = cx.author_shown();
-    let avatar = ui.interact(avatar, id.with("author-avatar"), Sense::CLICK);
+    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.kind());
+    // A webhook is nobody's account (GEL-337): there is nothing to open.
+    if cx.msg.author.webhook {
+        let name = ui.interact(name, id.with("author"), Sense::hover());
+        crate::widgets::announce(&name, egui::Role::Label, &label);
+        return None;
+    }
+    let avatar = avatar.map(|at| ui.interact(at, id.with("author-avatar"), Sense::CLICK));
     let name = ui.interact(name.expand(2.0), id.with("author"), Sense::click());
-    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &*label));
     if name.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), name.rect, 2.0, &theme);
     }
-    if avatar.hovered() || name.hovered() {
+    if name.hovered() || avatar.as_ref().is_some_and(|a| a.hovered()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if name.hovered() {
@@ -1641,23 +1835,25 @@ fn author_links(
         ui.painter()
             .hline(name.rect.left() + 2.0..=name.rect.right() - 2.0, y, stroke);
     }
-    let menu = avatar.secondary_clicked()
+    let on_avatar = avatar.filter(|a| a.clicked() || a.secondary_clicked());
+    let menu = on_avatar.as_ref().is_some_and(|a| a.secondary_clicked())
         || name.secondary_clicked()
         || crate::screens::shell::row_menu::menu_key(ui, &name);
-    let open = avatar.clicked() || name.clicked();
+    let open = on_avatar.is_some() || name.clicked();
     (menu || open).then(|| RowAction::Person {
         user: cx.msg.author.id,
         name: cx.msg.author.name.clone(),
-        anchor: if avatar.secondary_clicked() || avatar.clicked() {
-            avatar.rect
-        } else {
-            name.rect
-        },
+        anchor: on_avatar.map_or(name.rect, |a| a.rect),
         menu,
     })
 }
 
+/// A message on its way: a turning ring, a clock under reduced motion.
 fn paint_spinner(ui: &Ui, min: Pos2, color: Color32) {
+    if crate::theme::motion::reduced(ui.ctx()) {
+        icons::paint(ui.painter(), Icon::Clock, min, 10.0, color);
+        return;
+    }
     let t = ui.input(|i| i.time) as f32;
     let center = min + Vec2::splat(5.0);
     let start = (t / 0.8).fract() * std::f32::consts::TAU;
@@ -1985,8 +2181,8 @@ fn paint_editor(
     cancel.paint(ui.painter(), pos2(cancel_rect.left() + 10.0, y));
     // `disabled` while the draft cannot be saved.
     let alpha = if error.is_some() { 0.5 } else { 1.0 };
-    ui.painter()
-        .rect_filled(save_rect, corner(5.0), c.accent.gamma_multiply(alpha));
+    let fill = theme.accent_fill().map(|c| c.gamma_multiply(alpha));
+    fill.paint(ui.painter(), save_rect, corner(5.0), Stroke::NONE);
     save.paint_tinted(
         ui.painter(),
         pos2(save_rect.left() + 10.0, y),
@@ -2045,6 +2241,7 @@ mod tests {
             reply_folded: false,
             send: None,
             can_send: true,
+            can_edit: true,
             can_react: true,
             can_delete: true,
             moderate_reactions: false,
@@ -2074,10 +2271,14 @@ mod tests {
             quick: &quick,
             shift: false,
             pad_x: PAD_X,
+            display: MessageDisplay::Cozy,
+            text_scale: 1.0,
             invites: Vec::new(),
             author_style: None,
             author_frame: None,
             saved: false,
+            files_above: false,
+            origin_hidden: false,
             author: None,
             reply_author: None,
         };
@@ -2100,6 +2301,65 @@ mod tests {
         revealed: HashSet<usize>,
         images: Images,
         quick: Vec<String>,
+    }
+
+    /// GEL-260: the saved mark is beside the time in the avatar's column on
+    /// either clock, not over it, and the row is equally tall.
+    #[test]
+    fn the_saved_mark_is_beside_the_time_on_either_clock() {
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let draw = |clock, display, continued, saved| {
+            intl::set_time_format(clock);
+            let fixture = Fixture::new();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(600.0, 60.0))
+                .renderer(crate::app::testkit::gpu_renderer())
+                .build_ui_state(
+                    move |ui, height: &mut f32| {
+                        crate::fonts::install(ui.ctx());
+                        crate::theme::ensure(ui.ctx());
+                        let cx = RowCx {
+                            display,
+                            continued,
+                            saved,
+                            ..fixture.cx()
+                        };
+                        let laid = layout(ui, &cx, 600.0);
+                        *height = laid.height;
+                        let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, laid.height));
+                        let look = Look {
+                            hovered: true,
+                            menu_open: false,
+                        };
+                        paint(ui, &cx, &laid, rect, look, None);
+                    },
+                    0.0,
+                );
+            harness.run_steps(4);
+            (harness.render().expect("render"), *harness.state())
+        };
+        for (display, continued) in [
+            (MessageDisplay::Cozy, true),
+            (MessageDisplay::Compact, true),
+            (MessageDisplay::Compact, false),
+        ] {
+            let heights = [TimeFormat::H23, TimeFormat::H12].map(|clock| {
+                let (plain, height) = draw(clock, display, continued, false);
+                let (marked, _) = draw(clock, display, continued, true);
+                let ground = *plain.get_pixel(1, 12);
+                let mut mark = 0;
+                for (x, y, pixel) in marked.enumerate_pixels() {
+                    if pixel != plain.get_pixel(x, y) {
+                        mark += 1;
+                        let under = *plain.get_pixel(x, y);
+                        assert_eq!(under, ground, "{clock:?} {display:?} at {x}, {y}");
+                    }
+                }
+                assert!(mark > 0, "the mark shows");
+                height
+            });
+            assert_eq!(heights[0], heights[1]);
+        }
     }
 
     impl Fixture {
@@ -2138,6 +2398,7 @@ mod tests {
                 reply_folded: false,
                 send: None,
                 can_send: true,
+                can_edit: true,
                 can_react: true,
                 can_delete: true,
                 moderate_reactions: false,
@@ -2167,10 +2428,14 @@ mod tests {
                 quick: &self.quick,
                 shift: false,
                 pad_x: PAD_X,
+                display: MessageDisplay::Cozy,
+                text_scale: 1.0,
                 invites: Vec::new(),
                 author_style: None,
                 author_frame: None,
                 saved: false,
+                files_above: false,
+                origin_hidden: false,
                 author: None,
                 reply_author: None,
             }
@@ -2234,6 +2499,7 @@ mod tests {
 
         let silent = RowCx {
             can_send: false,
+            can_edit: false,
             can_react: false,
             ..f.cx()
         };
@@ -2246,6 +2512,7 @@ mod tests {
         // GEL-329: reacting follows add_reactions, not send_messages.
         let reader = RowCx {
             can_send: false,
+            can_edit: false,
             ..f.cx()
         };
         assert_eq!(
@@ -2412,6 +2679,7 @@ mod tests {
                     reply_folded: false,
                     send: None,
                     can_send: true,
+                    can_edit: true,
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
@@ -2441,10 +2709,14 @@ mod tests {
                     quick: &[],
                     shift: false,
                     pad_x: PAD_X,
+                    display: MessageDisplay::Cozy,
+                    text_scale: 1.0,
                     invites: Vec::new(),
                     author_style: None,
                     author_frame: None,
                     saved: false,
+                    files_above: false,
+                    origin_hidden: false,
                     author: None,
                     reply_author: None,
                 };
@@ -2528,6 +2800,7 @@ mod tests {
                         reply_folded: false,
                         send: None,
                         can_send: true,
+                        can_edit: true,
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
@@ -2559,6 +2832,8 @@ mod tests {
                         quick: &[],
                         shift: false,
                         pad_x: PAD_X,
+                        display: MessageDisplay::Cozy,
+                        text_scale: 1.0,
                         invites: Vec::new(),
                         highlight: 0.0,
                         gif_url: None,
@@ -2568,6 +2843,8 @@ mod tests {
                         author_style: None,
                         author_frame: None,
                         saved: false,
+                        files_above: false,
+                        origin_hidden: false,
                         author: None,
                         reply_author: None,
                     };
@@ -2887,6 +3164,7 @@ mod tests {
                     reply_folded: false,
                     send: None,
                     can_send: true,
+                    can_edit: true,
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
@@ -2911,6 +3189,8 @@ mod tests {
                     quick: &[],
                     shift: false,
                     pad_x: PAD_X,
+                    display: MessageDisplay::Cozy,
+                    text_scale: 1.0,
                     invites: Vec::new(),
                     highlight: 0.0,
                     gif_url: None,
@@ -2920,6 +3200,8 @@ mod tests {
                     author_style: None,
                     author_frame: None,
                     saved: false,
+                    files_above: false,
+                    origin_hidden: false,
                     author: None,
                     reply_author: None,
                 };
@@ -3147,6 +3429,40 @@ mod tests {
         }
     }
 
+    /// GEL-252: a message on its way turns a ring; under reduced motion a
+    /// clock stands there, and nothing asks for the next frame.
+    #[test]
+    fn a_sending_row_stands_still_under_reduced_motion() {
+        use crate::screens::settings::prefs::{self, Motion};
+        let _config = crate::platform::paths::testing::TempConfig::new("sending-still");
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let pass = |motion, time| {
+            prefs::update(&ctx, |p| p.motion = motion);
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                paint_spinner(ui, pos2(10.0, 10.0), Color32::WHITE);
+            });
+            out.textures_delta.clear();
+            let repaint = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            let drawn: Vec<_> = out.shapes.into_iter().map(|s| s.shape).collect();
+            (drawn, repaint.is_zero())
+        };
+        // The changed setting itself asks for a pass or two.
+        for time in [0.0, 0.1, 0.2] {
+            pass(Motion::Reduce, time);
+        }
+        let (first, repaints) = pass(Motion::Reduce, 1.0);
+        assert!(!first.is_empty() && !repaints);
+        assert_eq!(pass(Motion::Reduce, 1.3), (first, false));
+        let (turned, repaints) = pass(Motion::Full, 1.6);
+        assert!(repaints);
+        assert_ne!(pass(Motion::Full, 1.9).0, turned);
+    }
+
     /// GEL-306: a send that waits for the connection says so and offers
     /// "Abbrechen" alone, which takes it back.
     #[test]
@@ -3219,6 +3535,7 @@ mod tests {
                         reply_folded: false,
                         send: Some(send.clone()),
                         can_send: true,
+                        can_edit: true,
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
@@ -3248,10 +3565,14 @@ mod tests {
                         quick,
                         shift: false,
                         pad_x: PAD_X,
+                        display: MessageDisplay::Cozy,
+                        text_scale: 1.0,
                         invites: Vec::new(),
                         author_style: None,
                         author_frame: None,
                         saved: false,
+                        files_above: false,
+                        origin_hidden: false,
                         author: None,
                         reply_author: None,
                     };

@@ -21,6 +21,9 @@ vi.mock("../servers/queries.ts", () => ({
   useServer: () => fixture.server,
   useServers: () => fixture.servers,
 }));
+vi.mock("../forums/queries.ts", () => ({
+  usePost: () => ({ data: undefined, error: null, isPending: true }),
+}));
 vi.mock("../auth/scope.ts", () => ({ useUserId: () => "u1" }));
 vi.mock("../dms/queries.ts", () => ({
   useDms: () => ({ data: [], isPending: false, isError: false }),

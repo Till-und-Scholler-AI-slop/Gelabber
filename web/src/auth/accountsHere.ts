@@ -9,6 +9,9 @@
  * (drafts.ts, outbox.ts). Only ids, no profile and no token.
  */
 const HERE_KEY = "gelabber:accounts-here";
+/** The account in use, or the last one whose session ended. `HERE_KEY` lists
+ * it too, so only this tells it from the waiting ones. */
+const IN_USE_KEY = "gelabber:account-in-use";
 
 export function accountsHere(): string[] {
   try {
@@ -43,4 +46,26 @@ export function rememberAccountHere(id: string): void {
 /** `id` signs out here; `null`: every account does. */
 export function forgetAccountHere(id: string | null): void {
   keepAccountsHere(id === null ? [] : accountsHere().filter((x) => x !== id));
+}
+
+/** `id` came into use here; `null`: the one in use goes waiting. */
+export function noteAccountInUse(id: string | null): void {
+  try {
+    if (id === null) globalThis.localStorage?.removeItem(IN_USE_KEY);
+    else globalThis.localStorage?.setItem(IN_USE_KEY, id);
+  } catch {
+    /* Without storage no account waits here (`accountsHere`). */
+  }
+}
+
+/** The accounts signed in here besides the one last in use, whose session
+ * may have ended (saved/sync.ts). */
+export function waitingAccounts(): string[] {
+  let inUse: string | null = null;
+  try {
+    inUse = globalThis.localStorage?.getItem(IN_USE_KEY) ?? null;
+  } catch {
+    /* As above. */
+  }
+  return accountsHere().filter((id) => id !== inUse);
 }

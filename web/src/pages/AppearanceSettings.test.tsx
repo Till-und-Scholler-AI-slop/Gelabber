@@ -4,14 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   chosen: "compact",
+  density: "comfortable",
+  motion: "system",
+  messageDisplay: "cozy",
   /** Null draws the chosen text size. */
   drawn: null as string | null,
   themes: {
     owner: "u1",
     doc: {
-      version: 1,
+      version: 2,
       revision: 1,
       active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
       customThemes: [] as { id: string; name: string }[],
     },
     pending: { kind: "apply", id: "light" } as unknown,
@@ -26,7 +31,12 @@ vi.mock("../interface/preferences.ts", async (actual) => {
   return {
     ...module,
     useInterfacePreferences: () => ({
-      ...module.parsePreferences({ uiScale: fixture.chosen }),
+      ...module.parsePreferences({
+        uiScale: fixture.chosen,
+        density: fixture.density,
+        motion: fixture.motion,
+        messageDisplay: fixture.messageDisplay,
+      }),
       patch: vi.fn(),
     }),
   };
@@ -85,6 +95,76 @@ describe("appearance settings", () => {
       }
     },
   );
+
+  it.each([
+    ["system", "Dem System folgen", "nach der Einstellung deines Geräts"],
+    ["reduce", "Reduzieren", "auch wenn dein Gerät sie erlaubt"],
+    ["full", "Nicht reduzieren", "auch wenn dein Gerät sie reduziert"],
+  ])("says what the motion choice %s does (GEL-252)", (motion, name, hint) => {
+    fixture.motion = motion;
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      expect(html).toContain(`selected="">${name}</option>`);
+      expect(html).toMatch(
+        new RegExp(`Bewegung reduzieren<small>[^<]*${hint}`),
+      );
+    } finally {
+      fixture.motion = "system";
+    }
+  });
+
+  it.each([
+    ["cozy", "Gemütlich", "Mit Avatar, Name und Zeit über dem Text."],
+    ["compact", "Kompakt", "Zeit, Name und Text in einer Zeile, ohne Avatare."],
+  ])("says how %s lays out messages (GEL-240)", (display, name, hint) => {
+    fixture.messageDisplay = display;
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      expect(html).toContain(`selected="">${name}</option>`);
+      expect(html).toContain(`Nachrichtenanzeige<small>${hint}</small>`);
+    } finally {
+      fixture.messageDisplay = "cozy";
+    }
+  });
+
+  it("offers the messages' own text sizes (GEL-240)", () => {
+    const select = renderToStaticMarkup(<AppearanceSettings />).match(
+      /<select[^>]*id="message-text-size"[^>]*>(.*?)<\/select>/,
+    );
+    expect(select?.[1].match(/>[^<]+</g)).toEqual([
+      ">87,5 %<",
+      ">Normal (100 %)<",
+      ">112,5 %<",
+      ">125 %<",
+    ]);
+  });
+
+  it.each([
+    ["compact", "Kompakt"],
+    ["comfortable", "Komfortabel"],
+    ["spacious", "Geräumig"],
+  ])("offers three densities, %s chosen (GEL-236)", (density, name) => {
+    fixture.density = density;
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      const group = html.match(
+        /<div role="radiogroup" aria-label="Dichte"[^>]*>(.*?)<\/div>/,
+      );
+      const steps = [
+        ...(group?.[1] ?? "").matchAll(
+          /aria-checked="(true|false)"[^>]*>([^<]*)</g,
+        ),
+      ].map(([, checked, label]) => [label, checked === "true"]);
+      expect(steps).toEqual(
+        ["Kompakt", "Komfortabel", "Geräumig"].map((step) => [
+          step,
+          step === name,
+        ]),
+      );
+    } finally {
+      fixture.density = "comfortable";
+    }
+  });
 
   it("names the Gelabber presets in the interface language", () => {
     const de = renderToStaticMarkup(<AppearanceSettings />);

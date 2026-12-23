@@ -32,6 +32,34 @@
 .themes-filter {
   margin: 20px 0 16px;
 }
+.themes-device {
+  margin-top: 16px;
+}
+/* "System": which theme shows while the device is light, which while dark. */
+.theme-system-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+.theme-system-pair label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.theme-system-pair p {
+  grid-column: 1 / -1;
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.theme-editor .ui-choice-row {
+  flex-direction: row;
+  margin-top: 12px;
+}
+.theme-more-colors {
+  margin-top: 10px;
+}
 /* Gallery on the left, the large preview and the editor beside it. */
 .themes-layout {
   display: grid;
@@ -75,7 +103,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 /* The line under the preview and the swatch rings use this page's strong
@@ -149,24 +177,6 @@
   font: var(--lr-type-title-sm);
   overflow-wrap: anywhere;
 }
-/* "Nord" is shown · Behalten · Zurück: stays in reach while scrolling. */
-.themes-preview-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-top: 20px;
-  padding: 12px 16px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-lg);
-  background: var(--lr-elevated);
-  box-shadow: var(--lr-shadow-2);
-  font: var(--lr-type-ui);
-}
 .theme-large-preview {
   min-width: 0;
 }
@@ -177,7 +187,7 @@
   min-height: 240px;
   width: 100%;
   overflow: hidden;
-  background: var(--lr-bg);
+  background: var(--lr-bg-image, var(--lr-bg));
   color: var(--lr-text);
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius);
@@ -186,7 +196,8 @@
   text-align: left;
 }
 .theme-preview-sidebar {
-  background: var(--lr-panel);
+  background: var(--lr-panel-image, var(--lr-panel));
+  color: var(--lr-text);
   padding: 16px 10px;
   display: flex;
   flex-direction: column;
@@ -275,7 +286,7 @@
   font-size: 10px;
 }
 .theme-preview footer b {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   border-radius: var(--lr-radius-small);
   padding: 5px 8px;
@@ -363,11 +374,21 @@
   font-size: 13px;
   margin-bottom: 10px;
 }
+.theme-random {
+  margin-bottom: 10px;
+}
 .theme-editor-pair,
 .theme-color-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+/* In a settings form, with its labels (.ui-form-field). */
+.ui-form-field > .theme-color-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-1_5);
+  font: var(--lr-type-ui);
 }
 .theme-color-field > div {
   display: flex;

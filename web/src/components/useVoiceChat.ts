@@ -44,6 +44,9 @@ export function useVoiceChat(
   channelId: string,
   /** A message or a search to open the chat at waits for its pane. */
   wanted: boolean,
+  /** The call of a direct message or a group (GEL-322), whose page has no
+   * member list to fold away. */
+  conversation = false,
 ): VoiceChatView {
   const chosen = useVoiceChatState((state) => state.width) ?? CHAT_DEFAULT;
   // Where only the member list's room lets the chat stand beside the
@@ -69,6 +72,7 @@ export function useVoiceChat(
   });
   const widths = usePageWidths();
   const foldable =
+    !conversation &&
     widths.members &&
     voiceChatLayout(widths.withMembers, chosen, stage).mode === "panel" &&
     voiceChatLayout(widths.withoutMembers, chosen, stage).mode === "column";
@@ -87,14 +91,20 @@ export function useVoiceChat(
   const mode = layout.mode;
   // How it opens: beside the stage where folding the list makes room.
   const opening = foldable && members ? "column" : mode;
-  const shown = useVoiceChatState((state) => chatShown(state, channelId, mode));
+  const shown = useVoiceChatState((state) =>
+    chatShown(
+      conversation ? { ...state, open: state.openInCalls } : state,
+      channelId,
+      mode,
+    ),
+  );
   const asked = useVoiceChatState((state) => state.asked === channelId);
   useEffect(() => {
     if ((asked && takeVoiceChatAsk(channelId)) || wanted) {
       resetMemberPanelOverChat();
-      setVoiceChatShown(channelId, opening, true);
+      setVoiceChatShown(channelId, opening, true, conversation);
     }
-  }, [asked, wanted, channelId, opening]);
+  }, [asked, wanted, channelId, opening, conversation]);
   useEffect(() => {
     setVoiceChatPage({ channelId, shown });
   }, [channelId, shown]);
@@ -153,7 +163,7 @@ export function useVoiceChat(
       // In Kino the chat waits for the stage to come back from it.
       if (next) leaveVoiceChatKino();
       resetMemberPanelOverChat();
-      setVoiceChatShown(channelId, next ? opening : mode, next);
+      setVoiceChatShown(channelId, next ? opening : mode, next, conversation);
     },
   };
 }

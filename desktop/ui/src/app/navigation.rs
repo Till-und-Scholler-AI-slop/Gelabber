@@ -399,6 +399,11 @@ impl Nav {
         !self.back.is_empty()
     }
 
+    /// The page before this one.
+    pub fn came_from(&self) -> Option<&Route> {
+        self.back[self.before_sign_in..].last().map(|l| &l.route)
+    }
+
     /// Where settings were opened from: the newest way back that is not a
     /// settings page, if it is a place of the workspace and no older than
     /// the sign-in.
@@ -412,6 +417,7 @@ impl Nav {
                     l.route,
                     Route::Server(_)
                         | Route::Channel(_, _)
+                        | Route::Whiteboard(_)
                         | Route::Dms
                         | Route::Friends
                         | Route::DmRequests

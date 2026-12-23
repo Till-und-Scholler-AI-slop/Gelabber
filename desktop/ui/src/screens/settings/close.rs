@@ -26,18 +26,25 @@ pub(crate) fn button(ui: &mut Ui, page: Rect) -> bool {
 }
 
 /// Whether an Esc press of this frame is the settings page's, and consumes
-/// it: a question, a dialog, a popover and "Taste festlegen" have it first.
+/// it: a question, a dialog, a popover, "Taste festlegen" and a theme tried
+/// on have it first.
 /// To close settings, ask at the end of the page's frame: an area that used
 /// the key keeps it.
 pub(crate) fn escape(ctx: &egui::Context) -> bool {
-    !controls::asking(ctx)
-        && !crate::widgets::modal::any_open(ctx)
-        && !crate::widgets::popover::any_open(ctx)
-        && !super::shortcuts::recording_key(ctx)
+    esc_is_free(ctx)
+        && !super::themes::escape_preview(ctx)
         // `consume_key` would take Shift+Esc too.
         && ctx.input_mut(|i| {
             i.modifiers.is_none() && i.consume_key(Modifiers::NONE, Key::Escape)
         })
+}
+
+/// Whether nothing open over the page waits for Esc.
+pub(super) fn esc_is_free(ctx: &egui::Context) -> bool {
+    !controls::asking(ctx)
+        && !crate::widgets::modal::any_open(ctx)
+        && !crate::widgets::popover::any_open(ctx)
+        && !super::shortcuts::recording_key(ctx)
 }
 
 /// Where closing leads: to where settings were opened from, else `fallback`.

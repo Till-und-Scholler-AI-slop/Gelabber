@@ -1,12 +1,13 @@
 //! `.ui-button` and `.ui-icon-button` (components/ui/Button.tsx,
 //! IconButton.tsx, ui.css).
 
-use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, Widget};
+use egui::{Color32, Rect, Response, Sense, Stroke, Ui, Vec2, Widget};
 
-use super::{eased, focus_ring, keyboard_focus, snap};
+use super::{eased_fill, focus_ring, keyboard_focus, snap};
+use crate::gradient::Fill;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, control, corner, motion};
+use crate::theme::{Theme, brightness, control, corner, motion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -219,8 +220,8 @@ impl<'a> Button<'a> {
 }
 
 struct Look {
-    fill: Color32,
-    hover_fill: Color32,
+    fill: Fill,
+    hover_fill: Fill,
     border: Color32,
     text: Color32,
 }
@@ -229,38 +230,38 @@ fn look(theme: &Theme, variant: ButtonVariant) -> Look {
     let c = &theme.c;
     match variant {
         ButtonVariant::Primary => Look {
-            fill: c.accent,
-            hover_fill: theme.primary_hover,
+            fill: theme.accent_fill(),
+            hover_fill: theme.accent_fill().map(|c| brightness(c, 1.07)),
             border: Color32::TRANSPARENT,
             text: c.accent_ink,
         },
         ButtonVariant::Secondary => Look {
-            fill: c.surface,
-            hover_fill: c.hover,
+            fill: c.surface.into(),
+            hover_fill: c.hover.into(),
             border: c.border_strong,
             text: c.text,
         },
         ButtonVariant::Ghost => Look {
-            fill: Color32::TRANSPARENT,
-            hover_fill: c.hover,
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.hover.into(),
             border: Color32::TRANSPARENT,
             text: c.text,
         },
         ButtonVariant::Danger => Look {
-            fill: c.danger_bg,
-            hover_fill: theme.danger_hover,
+            fill: c.danger_bg.into(),
+            hover_fill: theme.danger_hover.into(),
             border: Color32::TRANSPARENT,
             text: c.on_danger,
         },
         ButtonVariant::DangerOutline => Look {
-            fill: Color32::TRANSPARENT,
-            hover_fill: c.danger_bg.gamma_multiply(0.14),
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.danger_bg.gamma_multiply(0.14).into(),
             border: c.danger,
             text: c.danger,
         },
         ButtonVariant::Outline => Look {
-            fill: Color32::TRANSPARENT,
-            hover_fill: c.hover,
+            fill: Color32::TRANSPARENT.into(),
+            hover_fill: c.hover.into(),
             border: c.border_strong,
             text: c.text,
         },
@@ -309,8 +310,8 @@ impl Widget for Button<'_> {
         let unavailable = self.disabled && !busy;
         if unavailable {
             look = Look {
-                fill: theme.c.surface,
-                hover_fill: theme.c.surface,
+                fill: theme.c.surface.into(),
+                hover_fill: theme.c.surface.into(),
                 border: theme.c.border,
                 text: theme.c.subtle,
             };
@@ -319,7 +320,7 @@ impl Widget for Button<'_> {
             look.text = color;
         }
         let hovered = enabled && response.hovered();
-        let fill = eased(
+        let fill = eased_fill(
             ui.ctx(),
             response.id.with("hover"),
             hovered,
@@ -329,8 +330,12 @@ impl Widget for Button<'_> {
         let pressed = enabled && response.is_pointer_button_down_on();
         let scale = ui.ctx().animate_value_with_time(
             response.id.with("press"),
-            if pressed { motion::PRESS_SCALE } else { 1.0 },
-            motion::MICRO,
+            if pressed {
+                motion::press_scale(ui.ctx())
+            } else {
+                1.0
+            },
+            motion::time(ui.ctx(), motion::MICRO),
         );
         let shown = Rect::from_center_size(rect.center(), rect.size() * scale);
         let painter = ui.painter();
@@ -339,12 +344,11 @@ impl Widget for Button<'_> {
         if response.has_focus() && keyboard_focus(ui.ctx()) {
             focus_ring(painter, box_rect, radius, &theme);
         }
-        painter.rect(
+        fill.paint(
+            painter,
             box_rect,
             corner(radius),
-            fill,
             Stroke::new(1.0, look.border),
-            StrokeKind::Inside,
         );
         let line = style.line_px();
         let top = rect.center().y - line / 2.0;
@@ -490,29 +494,29 @@ impl Widget for IconButton<'_> {
         }
         let hovered = !self.disabled && response.hovered();
         let (rest_fill, rest_fg, border) = if self.secondary {
-            (c.surface, c.text, c.border_strong)
+            (Fill::from(c.surface), c.text, c.border_strong)
         } else {
-            (Color32::TRANSPARENT, c.muted, Color32::TRANSPARENT)
+            (Color32::TRANSPARENT.into(), c.muted, Color32::TRANSPARENT)
         };
         let (mut fill, mut fg) = (rest_fill, rest_fg);
         if hovered {
             fg = c.text;
             if !self.plain {
-                fill = c.hover;
+                fill = c.hover.into();
             }
         }
         if self.pressed {
             if self.plain {
                 fg = c.text;
             } else {
-                fill = c.accent;
+                fill = theme.accent_fill();
                 fg = c.accent_ink;
             }
         }
         if self.disabled {
             fg = c.subtle;
         }
-        let fill = eased(
+        let fill = eased_fill(
             ui.ctx(),
             response.id.with("fill"),
             fill != rest_fill,
@@ -522,8 +526,12 @@ impl Widget for IconButton<'_> {
         let pressed = !self.disabled && response.is_pointer_button_down_on();
         let scale = ui.ctx().animate_value_with_time(
             response.id.with("press"),
-            if pressed { motion::PRESS_SCALE } else { 1.0 },
-            motion::MICRO,
+            if pressed {
+                motion::press_scale(ui.ctx())
+            } else {
+                1.0
+            },
+            motion::time(ui.ctx(), motion::MICRO),
         );
         let shown = snap(
             ui.ctx(),
@@ -534,12 +542,11 @@ impl Widget for IconButton<'_> {
         if ring && !self.plain {
             focus_ring(painter, shown, theme.radius.sm, &theme);
         }
-        painter.rect(
+        fill.paint(
+            painter,
             shown,
             corner(theme.radius.sm),
-            fill,
             Stroke::new(1.0, border),
-            StrokeKind::Inside,
         );
         // Inside a field (the password eye): ring along its own edge.
         if ring && self.plain {

@@ -97,6 +97,11 @@ pub const INVITE_PICTURE_PER_MIN: u32 = 30;
 /// Template links an account looks up a minute, by opening one or making a
 /// server from it (handler bucket `template`, GEL-142).
 pub const TEMPLATE_PER_MIN: u32 = 30;
+/// Messages of one webhook a minute (GEL-337, bucket `webhook`), and what one
+/// client address sends to all of them (bucket `webhook_ip`), refused or not.
+/// Both count in Redis, for every API process together ([`shared_hit`]).
+pub const WEBHOOK_PER_MIN: u32 = 30;
+pub const WEBHOOK_REQUESTS_PER_MIN: u32 = 60;
 /// Pages of a conversation's shared files and links per account and minute
 /// (handler bucket `shared`, also on GET): far above scrolling through them.
 pub const SHARED_PER_MIN: u32 = 120;
@@ -155,6 +160,17 @@ pub const WS_PRESENCE: FrameRate = FrameRate {
     per_min: 30,
     burst: 10,
 };
+
+/// Cursor frames on a whiteboard (`wbc`, GEL-284) per socket. The clients
+/// send at most eight a second.
+pub const WS_CURSOR: FrameRate = FrameRate {
+    per_min: 600,
+    burst: 10,
+};
+/// Elements an account draws, changes and removes on whiteboards a minute
+/// (bucket `board`, instead of `api`): a fast hand writes three strokes a
+/// second, and the eraser takes several with one move.
+pub const BOARD_PER_MIN: u32 = 600;
 
 pub(crate) const MINUTE: Duration = Duration::from_secs(60);
 pub(crate) const HOUR: Duration = Duration::from_secs(3600);
@@ -498,6 +514,8 @@ impl Default for Limiter {
 /// comes from a lookup at most [`SESSION_MEMO_TTL`] old, so a refused
 /// request with a cookie seen recently costs no query; one let through
 /// always gets a current lookup.
+///
+/// A bot (`bots`) brings its session along and counts in buckets of its own.
 pub async fn gate(
     State(state): State<AppState>,
     mut request: Request,
@@ -514,7 +532,11 @@ pub async fn gate(
     let ip = client_ip(request.headers(), peer);
     let path = request.uri().path();
 
-    let outcome = if is_auth_path(path) {
+    let message = request.method() == Method::POST
+        && (path.ends_with("/messages") || path.ends_with("/posts"));
+    let outcome = if let Some(bot) = crate::bots::session(&request) {
+        bot_buckets(&state, bot.user.id, message)
+    } else if is_auth_path(path) {
         check(
             &state.limiter,
             "auth",
@@ -524,7 +546,6 @@ pub async fn gate(
         )
     } else {
         let upload = is_upload(request.method(), path);
-        let message = request.method() == Method::POST && path.ends_with("/messages");
         let raw = cookies::get(request.headers(), SESSION_COOKIE)
             .filter(|raw| crate::token::is_valid(raw));
         let mut resolved = None;
@@ -540,7 +561,7 @@ pub async fn gate(
                 }
             },
         };
-        let outcome = session_buckets(&state, &actor_key(owner, &ip), upload, message);
+        let outcome = session_buckets(&state, &actor_key(owner, &ip), path, upload, message);
         if outcome.is_ok() {
             // Let through: the handler gets the session as it is now.
             let session = match (resolved, raw.as_deref()) {
@@ -581,13 +602,18 @@ fn memo_key(raw: &str) -> [u8; 16] {
     key
 }
 
-/// `up` or `msg` where they apply, then `api`, all for `actor`.
+/// `up` or `msg` where they apply, then `api`, all for `actor`; `board`
+/// alone for an element of a whiteboard.
 fn session_buckets(
     state: &AppState,
     actor: &str,
+    path: &str,
     upload: bool,
     message: bool,
 ) -> Result<(), (&'static str, u64)> {
+    if is_board_path(path) {
+        return check(&state.limiter, "board", actor, BOARD_PER_MIN, MINUTE);
+    }
     if upload {
         check(
             &state.limiter,
@@ -610,6 +636,29 @@ fn session_buckets(
         "api",
         actor,
         state.limits.api_per_min,
+        MINUTE,
+    )
+}
+
+/// A bot's `bot_msg` for a message, then `bot_api`: the numbers of a person's
+/// `msg` and `api` (`docs/native/bot-api.md` names them).
+fn bot_buckets(state: &AppState, bot: Uuid, message: bool) -> Result<(), (&'static str, u64)> {
+    let actor = bot.to_string();
+    let limits = &state.limits;
+    if message {
+        check(
+            &state.limiter,
+            "bot_msg",
+            &actor,
+            limits.msg_per_min,
+            MINUTE,
+        )?;
+    }
+    check(
+        &state.limiter,
+        "bot_api",
+        &actor,
+        limits.api_per_min,
         MINUTE,
     )
 }
@@ -645,15 +694,69 @@ pub fn shared_page(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
     })
 }
 
+/// KEYS[1]: a window's count, which ends ARGV[1] ms after its first hit.
+/// Counts one more and answers the count and the milliseconds left.
+const SHARED_HIT: &str = r#"
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+return {count, redis.call('PTTL', KEYS[1])}
+"#;
+
+/// Counts one hit of `id` in `bucket`, at most `max` a minute, for all API
+/// processes together. Without Redis this process counts alone, so an
+/// outage opens no limit.
+pub async fn shared_hit(
+    state: &AppState,
+    bucket: &'static str,
+    id: &str,
+    max: u32,
+) -> Result<(), ApiError> {
+    let key = format!(
+        "{}limit:{bucket}:{id}",
+        crate::gateway::protocol::REDIS_PREFIX
+    );
+    let key = &key;
+    let counted: Result<(u32, i64), redis::RedisError> = state
+        .gateway
+        .with_redis(|mut conn| async move {
+            redis::Script::new(SHARED_HIT)
+                .key(key)
+                .arg(MINUTE.as_millis() as u64)
+                .invoke_async(&mut conn)
+                .await
+        })
+        .await;
+    let outcome = match counted {
+        Ok((count, _)) if count <= max => Ok(()),
+        Ok((_, left)) => Err(u64::try_from(left).unwrap_or(0).div_ceil(1000).max(1)),
+        Err(err) => {
+            tracing::warn!(error = %err, bucket, "shared rate limit counted in this process");
+            state.limiter.hit(bucket, id, max, MINUTE)
+        }
+    };
+    outcome.map_err(|retry_after| {
+        state.metrics.rate_limited(bucket);
+        ApiError::RateLimited { retry_after }
+    })
+}
+
+fn is_board_path(path: &str) -> bool {
+    path.starts_with("/api/servers/") && path.contains("/whiteboard/elements/")
+}
+
 /// Requests that store a file and count in the `up` bucket.
 fn is_upload(method: &Method, path: &str) -> bool {
     (*method == Method::POST && path.ends_with("/attachments"))
         || (*method == Method::PUT
             && (matches!(path, "/api/me/avatar" | "/api/me/banner")
                 || (path.starts_with("/api/servers/")
-                    && ["/icon", "/banner", "/members/me/avatar"]
+                    && (["/icon", "/banner", "/members/me/avatar"]
                         .iter()
-                        .any(|end| path.ends_with(end)))))
+                        .any(|end| path.ends_with(end))
+                        || (path.contains("/bots/") && path.ends_with("/avatar"))))
+                || (path.starts_with("/api/channels/")
+                    && path.contains("/webhooks/")
+                    && path.ends_with("/avatar"))))
         || (*method == Method::POST && path == "/api/feedback/images")
 }
 
@@ -1180,6 +1283,7 @@ mod tests {
             (Method::PUT, "/api/servers/x/banner"),
             (Method::PUT, "/api/servers/x/members/me/avatar"),
             (Method::PUT, "/api/servers/x/members/me/banner"),
+            (Method::PUT, "/api/channels/x/webhooks/y/avatar"),
             (Method::POST, "/api/feedback/images"),
         ] {
             assert!(is_upload(&method, path), "{method} {path}");

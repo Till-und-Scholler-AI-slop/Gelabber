@@ -31,18 +31,64 @@ use crate::theme::{Theme, corner, motion};
 use crate::widgets::count_badge;
 use crate::widgets::tooltip::{Lead, Side, Tooltip};
 
-/// `TILE_PX`: one server row.
-const ROW: f32 = 60.0;
 const TILE: f32 = 44.0;
 /// `RAIL_DMS_MAX` (dms/railDms.ts): the DM button counts the rest.
 const RAIL_DMS_MAX: usize = 5;
-/// The list's padding and half of what a row leaves around its tile: the
-/// first tile starts this far under the top of the scrolled content.
-const LIST_PAD: f32 = 16.0;
+/// The padding above and below the rows of `.server-rail-scroll` and
+/// `.server-rail-dms`.
+const LIST_PAD: f32 = 8.0;
 /// The 52px line of the DM button and the inbox button's row under it
 /// (`.server-inbox-tile`: 40px and 4px below): what comes under them
 /// starts this far down.
 const HEADER: f32 = 52.0 + 44.0;
+
+/// The rail's rows: a tile, and the gap of "Dichte" (GEL-236) shared above
+/// and below it.
+#[derive(Clone, Copy, Debug)]
+struct Grid {
+    gap: f32,
+}
+
+impl Grid {
+    fn of(ctx: &egui::Context) -> Self {
+        Self {
+            gap: crate::screens::settings::prefs::list_sizes(ctx).rail_gap,
+        }
+    }
+
+    /// `rowPx`: one row.
+    fn height(self) -> f32 {
+        TILE + self.gap
+    }
+
+    /// How far under the top of the scrolled content the row `index` starts.
+    fn top(self, index: usize) -> f32 {
+        LIST_PAD + self.height() * index as f32
+    }
+
+    /// The same of its tile.
+    fn tile_top(self, index: usize) -> f32 {
+        self.top(index) + self.gap / 2.0
+    }
+
+    /// The tile of the row `index` in the list's content `area`.
+    fn tile(self, area: Rect, index: usize) -> Rect {
+        Rect::from_min_size(
+            pos2(area.left() + 10.0, area.top() + self.tile_top(index)),
+            Vec2::splat(TILE),
+        )
+    }
+
+    /// The scrolled content with `count` rows.
+    fn content(self, count: usize) -> f32 {
+        self.top(count) + LIST_PAD
+    }
+
+    /// `.server-rail-footer`'s gap.
+    fn footer_gap(self) -> f32 {
+        self.gap - 4.0
+    }
+}
 
 /// A server tile's marker (`railMarker`, voice/railCalls.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +131,7 @@ enum Target {
     Channel {
         id: Uuid,
         name: Option<String>,
-        voice: bool,
+        kind: ChannelKind,
     },
 }
 
@@ -101,14 +147,14 @@ fn rail_target(last: Option<Uuid>, in_voice: bool, channels: Option<&[Channel]>)
         return Target::Channel {
             id,
             name: None,
-            voice: false,
+            kind: ChannelKind::Text,
         };
     };
     match channels.iter().find(|c| c.id == id) {
         Some(channel) => Target::Channel {
             id,
             name: Some(channel.name().to_owned()),
-            voice: channel.kind == ChannelKind::Voice,
+            kind: channel.kind,
         },
         None => Target::Overview,
     }
@@ -121,12 +167,14 @@ fn leads(target: &Target) -> String {
         Target::Channel { name: None, .. } => shell::rail_opens_last().to_owned(),
         Target::Channel {
             name: Some(name),
-            voice: true,
+            kind: ChannelKind::Voice,
             ..
         } => shell::rail_opens_voice(name),
         Target::Channel {
-            name: Some(name), ..
-        } => shell::rail_opens_channel(name),
+            name: Some(name),
+            kind,
+            ..
+        } => shell::rail_opens_channel(&common::channel_tag(*kind, name)),
     }
 }
 
@@ -138,12 +186,14 @@ fn to(target: &Target) -> String {
         Target::Channel { name: None, .. } => shell::rail_to_last().to_owned(),
         Target::Channel {
             name: Some(name),
-            voice: true,
+            kind: ChannelKind::Voice,
             ..
         } => shell::rail_to_voice(name),
         Target::Channel {
-            name: Some(name), ..
-        } => shell::rail_to_channel(name),
+            name: Some(name),
+            kind,
+            ..
+        } => shell::rail_to_channel(&common::channel_tag(*kind, name)),
     }
 }
 
@@ -228,17 +278,6 @@ fn call_text(line: &RailCallLine) -> String {
     }
 }
 
-/// The tile of the row `index` in the list's content `area`.
-fn tile_at(area: Rect, index: usize) -> Rect {
-    Rect::from_min_size(
-        pos2(
-            area.left() + 10.0,
-            area.top() + LIST_PAD + ROW * index as f32,
-        ),
-        Vec2::splat(TILE),
-    )
-}
-
 /// The tooltip's line for what is unread.
 fn unread_summary(badge: gelabber_client::Badge) -> Option<String> {
     match badge.count {
@@ -254,6 +293,7 @@ fn unread_summary(badge: gelabber_client::Badge) -> Option<String> {
 /// above once its middle has left at the top, below once its bottom edge is
 /// cut: its count sits at the bottom corner (GEL-508).
 fn out_of_view(
+    grid: Grid,
     count: usize,
     top: f32,
     height: f32,
@@ -264,7 +304,7 @@ fn out_of_view(
         return (above, below);
     }
     for index in (0..count).filter(|i| flagged(*i)) {
-        let middle = LIST_PAD + ROW * index as f32 + TILE / 2.0;
+        let middle = grid.tile_top(index) + TILE / 2.0;
         let bottom = middle + TILE / 2.0;
         if middle < top {
             above.insert(0, index);
@@ -493,9 +533,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let failed = !loaded && super::home::bootstrap_failed(ui.ctx(), app.client, loaded);
     // "Entdecken" under "Server hinzufügen", while there is a directory.
     let discover = crate::screens::discover::enabled(ui.ctx(), app) == Some(true);
-    // `.server-rail-footer`: 5px, the 1px line, 12px gaps, 16px under it.
-    let footer_h = 5.0 + 1.0 + 12.0 + TILE + 16.0 + if discover { 12.0 + TILE } else { 0.0 };
-    let can_order = app.client.with_state(|s| s.arranges_rail());
+    let grid = Grid::of(ui.ctx());
+    // `.server-rail-footer`: 5px, the 1px line, its gaps, 16px under it.
+    let foot = grid.footer_gap() + TILE;
+    let footer_h = 5.0 + 1.0 + foot + 16.0 + if discover { foot } else { 0.0 };
     let carried = order::carried(ui);
     let count = if loaded { rows.len() } else { 3 };
     // Under an open folder at the end there is room for a tile that is
@@ -503,22 +544,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let drop_room = match rows.last() {
         Some(Row::Server {
             folder: Some(_), ..
-        }) if carried.is_some() => ROW / 2.0,
+        }) if carried.is_some() => grid.height() / 2.0,
         _ => 0.0,
     };
-    let content_h = LIST_PAD + ROW * count as f32 + drop_room;
+    let content_h = grid.content(count) + drop_room;
 
-    // `.server-rail-dms`: 8px padding and 60px rows as the servers', then a
+    // `.server-rail-dms`: 8px padding and rows as the servers', then a
     // 28px line; the server list starts under it. On a short rail the DMs
     // give way first and scroll, down to one row (`rail_heights`).
     let header = rect.top() + HEADER;
     let dm_content = if unread_dms.is_empty() {
         0.0
     } else {
-        16.0 + ROW * unread_dms.len() as f32
+        grid.content(unread_dms.len())
     };
     let line_h = if unread_dms.is_empty() { 0.0 } else { 1.0 };
     let (dm_h, list_h) = rail_heights(
+        grid,
         rect.bottom() - header - footer_h - line_h,
         dm_content,
         content_h,
@@ -557,7 +599,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     // On a rail too short for a row beside them, the bands stand aside and
     // the list keeps what room there is: they would squeeze it to nothing,
     // go with what it showed, and come back, frame after frame.
-    let fits = |b: &Bands| full.height() >= b.above.height() + b.below.height() + ROW;
+    let fits = |b: &Bands| full.height() >= b.above.height() + b.below.height() + grid.height();
     let shown = if fits(&bands) {
         bands
     } else {
@@ -573,7 +615,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let shift_id = Id::unique("rail-band-shift");
     let shift: Option<f32> = ui.ctx().data_mut(|d| d.remove_temp(shift_id));
     let mut clicked: Option<(Uuid, Option<Uuid>)> = None;
-    let by_mouse = can_order && !arranging::by_finger(ui);
+    let by_mouse = !arranging::by_finger(ui);
     let row_of = |id: Uuid| {
         rows.iter()
             .position(|row| row.id() == id || row.stands_for(id))
@@ -623,25 +665,24 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             let (area, _) =
                 ui.allocate_exact_size(Vec2::new(rect.width(), content_h), egui::Sense::hover());
             if !loaded {
-                let t = ui.input(|i| i.time) as f32;
-                // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
-                let phase = (t / 1.4) % 2.0;
-                let k = if phase < 1.0 { phase } else { 2.0 - phase };
-                let alpha = if failed {
+                let still = failed || motion::reduced(ui.ctx());
+                let alpha = if still {
                     1.0
                 } else {
+                    ui.ctx().request_repaint();
+                    let t = ui.input(|i| i.time) as f32;
+                    // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
+                    let phase = (t / 1.4) % 2.0;
+                    let k = if phase < 1.0 { phase } else { 2.0 - phase };
                     1.0 - 0.55 * (0.5 - 0.5 * (k * std::f32::consts::PI).cos())
                 };
                 for i in 0..3 {
-                    let tile = tile_at(area, i);
+                    let tile = grid.tile(area, i);
                     ui.painter().circle_filled(
                         tile.center(),
                         TILE / 2.0,
                         c.surface.gamma_multiply(alpha),
                     );
-                }
-                if !failed {
-                    ui.ctx().request_repaint();
                 }
                 return;
             }
@@ -652,23 +693,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     open: true,
                 } = row
                 {
-                    let top = tile_at(area, i).top() - (ROW - TILE) / 2.0;
-                    let at = Rect::from_x_y_ranges(area.x_range(), top..=top + ROW);
-                    folders::panel(ui, &theme, look, servers.len(), at);
+                    let top = area.top() + grid.top(i);
+                    let bottom = area.top() + grid.top(i + 1 + servers.len());
+                    let margin = grid.gap / 4.0;
+                    let y = egui::Rangef::new(top + margin, bottom - margin);
+                    folders::panel(ui, &theme, look, area.x_range(), y);
                 }
             }
             for (i, row) in rows.iter().enumerate() {
-                let tile = tile_at(area, i);
+                let tile = grid.tile(area, i);
                 let item = row.item();
                 if reveal == Some(i) {
                     // With reduced motion the list is there at once (the
                     // web's `behavior: "auto"`); egui glides by default.
-                    let glide = if crate::screens::settings::prefs::get(ui.ctx()).reduced_motion {
-                        egui::style::ScrollAnimation::none()
-                    } else {
-                        ui.style().scroll_animation
-                    };
-                    ui.scroll_to_rect_animation(tile, Some(egui::Align::Center), glide);
+                    ui.scroll_to_rect(tile, Some(egui::Align::Center));
                     // The pill goes once this tile is in view, and the
                     // focus it had would go with it: it comes here.
                     ui.memory_mut(|m| m.request_focus(item));
@@ -678,13 +716,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 if by_mouse {
                     response = response.interact(egui::Sense::DRAG);
                     if let Some(drop) =
-                        order::drag(ui, &response, row.id(), &rows, list, area.top())
+                        order::drag(ui, &response, row.id(), &rows, grid, list, area.top())
                     {
                         moved = Some((row.id(), order::Move::Drop(drop)));
                     }
                 }
-                if can_order
-                    && response.has_focus()
+                if response.has_focus()
                     && let Some(direction) = arranging::key(ui)
                 {
                     moved = Some((row.id(), order::Move::Step(direction)));
@@ -810,7 +847,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 );
                 ui.data_mut(|d| d.insert_temp(seen_id, seen));
                 if let Some(marker) = server.marker {
-                    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+                    let reduced = motion::reduced(ui.ctx());
                     let grown = marker_grown(seen, now, reduced);
                     if grown < 1.0 {
                         ui.ctx().request_repaint();
@@ -860,7 +897,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     server_tile(&over, app, &theme, tile, server, square);
                 }
             }
-            order::mark(ui, &theme, &layout, list, area);
+            order::mark(ui, &theme, &layout, grid, list, area);
         });
     if let Some((id, to)) = moved {
         order::go(ui.ctx(), app.client, id, to);
@@ -894,11 +931,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 None => server_of(row.id()).map_or(0, |server| server.badge.count),
             })
             .collect();
-        let (live_above, live_below) = out_of_view(rows.len(), top, height, |i| {
+        let (live_above, live_below) = out_of_view(grid, rows.len(), top, height, |i| {
             server_of(rows[i].id()).is_some_and(|server| server.live)
         });
         let (mention_above, mention_below) =
-            out_of_view(rows.len(), top, height, |i| mentions[i] > 0);
+            out_of_view(grid, rows.len(), top, height, |i| mentions[i] > 0);
         let band = |lives: &[usize], mentioned: &[usize]| Band {
             live: lives.first().copied(),
             mention: mentioned
@@ -944,7 +981,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         if let Some((index, tries)) = target
             && next.still >= 3
         {
-            let tile_top = LIST_PAD + ROW * index as f32;
+            let tile_top = grid.tile_top(index);
             let whole = tile_top >= top && tile_top + TILE <= top + height;
             target = if whole || tries >= 2 || height < TILE {
                 None
@@ -991,7 +1028,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         c.border_strong,
     );
     let add = Rect::from_min_size(
-        pos2(rect.left() + 10.0, full.bottom() + 5.0 + 1.0 + 12.0),
+        pos2(
+            rect.left() + 10.0,
+            full.bottom() + 5.0 + 1.0 + grid.footer_gap(),
+        ),
         Vec2::splat(TILE),
     );
     let response =
@@ -1014,17 +1054,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         super::dialogs::open_add(ui.ctx(), AddStep::Choose);
     }
     if discover {
-        let tile = Rect::from_min_size(pos2(add.left(), add.bottom() + 12.0), Vec2::splat(TILE));
+        let tile = add.translate(Vec2::new(0.0, foot));
         discover_tile(ui, app, &theme, tile);
     }
 }
 
 /// How `.server-rail-dms` and the server list share the `avail` height
 /// between the DM button and the footer (index.css): the DMs give way first,
-/// down to one row (`min-height: 76px`), then the servers. Their contents are
+/// down to one row (`min-height`), then the servers. Their contents are
 /// `dms` (0 without any) and `servers` high.
-fn rail_heights(avail: f32, dms: f32, servers: f32) -> (f32, f32) {
-    let dm_min = dms.min(16.0 + ROW);
+fn rail_heights(grid: Grid, avail: f32, dms: f32, servers: f32) -> (f32, f32) {
+    let dm_min = dms.min(grid.content(1));
     let dm_h = dms.min((avail - servers).max(dm_min));
     let list_h = servers.min(avail - dm_h).max(0.0);
     (dm_h, list_h)
@@ -1077,6 +1117,7 @@ fn unread_dms_block(
         }
     }
     let mut holding = None;
+    let grid = Grid::of(ui.ctx());
     if !dms.is_empty() {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(block));
         child.set_clip_rect(block);
@@ -1088,7 +1129,7 @@ fn unread_dms_block(
                 let (area, _) =
                     ui.allocate_exact_size(Vec2::new(rail.width(), content), egui::Sense::hover());
                 for (i, dm) in dms.iter().enumerate() {
-                    let tile = tile_at(area, i);
+                    let tile = grid.tile(area, i);
                     if unread_dm_tile(ui, app, theme, rail.left(), tile, dm) {
                         holding = Some((dm.channel, i));
                     }
@@ -1265,9 +1306,11 @@ fn action_tile(
     active: bool,
 ) -> f32 {
     let c = &theme.c;
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id, active || hovered, motion::FAST);
+    let t = ui.ctx().animate_bool_with_time(
+        id,
+        active || hovered,
+        motion::time(ui.ctx(), motion::FAST),
+    );
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let (fill, fg) = if active {
@@ -1287,7 +1330,9 @@ fn action_tile(
 /// active one; an accent ring would read as the keyboard focus ring.
 fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server, square: bool) {
     let id = Id::unique(("rail-radius", server.id));
-    let t = ui.ctx().animate_bool_with_time(id, square, motion::FAST);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id, square, motion::time(ui.ctx(), motion::FAST));
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let style = TextStyle::new(15.0, 600.0, 1.0).tracking(0.01);
@@ -1423,7 +1468,6 @@ fn requests_badge(ui: &Ui, theme: &Theme, tile: Rect, count: u64) {
 /// One edge band's buttons in `area`, a Live's first: the row of the one
 /// clicked.
 fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Option<usize> {
-    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
     let mut y = area.top() + 4.0;
     let mut clicked = None;
     let slots = [
@@ -1438,7 +1482,7 @@ fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Opt
         let shown = ui.ctx().animate_bool_with_time(
             Id::unique(("rail-jump-shown", up, kind == Jump::Live)),
             index.is_some(),
-            if reduced { 0.0 } else { motion::STANDARD },
+            motion::time(ui.ctx(), motion::STANDARD),
         );
         let Some(index) = index else { continue };
         let face = Rect::from_min_size(pos2(area.left(), y), Vec2::new(area.width(), 18.0));
@@ -1468,8 +1512,8 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     let id = Id::unique(("rail-jump", up, kind == Jump::Live));
     let style = TextStyle::new(11.0, 700.0, 1.0);
     let (fill, ink) = match kind {
-        Jump::Live => (c.live, c.on_live),
-        Jump::Mentions(_) => (c.accent, c.accent_ink),
+        Jump::Live => (c.live.into(), c.on_live),
+        Jump::Mentions(_) => (theme.accent_fill(), c.accent_ink),
     };
     let at = Block::single(ui, "@", style, ink);
     let glyph_w = match kind {
@@ -1497,8 +1541,7 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     // `filter: brightness(1.08)` while hovered.
     let fill = if response.hovered() {
-        let up = |x: u8| (f32::from(x) * 1.08).round().min(255.0) as u8;
-        Color32::from_rgb(up(fill.r()), up(fill.g()), up(fill.b()))
+        fill.map(|c| crate::theme::brightness(c, 1.08))
     } else {
         fill
     };
@@ -1512,7 +1555,8 @@ fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f
     } else {
         painter.add(theme.shadow_1.as_shape(rect, corner(radius)));
     }
-    painter.rect_filled(rect, corner(radius), fade(fill));
+    fill.map(fade)
+        .paint(painter, rect, corner(radius), egui::Stroke::NONE);
     let content_w = 12.0 + 1.0 + glyph_w;
     let left = rect.center().x - content_w / 2.0;
     let arrow = pos2(left, rect.center().y - 6.0);
@@ -1562,7 +1606,9 @@ fn pill(
     } else {
         (0.0, c.muted)
     };
-    let shown = ui.ctx().animate_value_with_time(id, height, motion::FAST);
+    let shown = ui
+        .ctx()
+        .animate_value_with_time(id, height, motion::time(ui.ctx(), motion::FAST));
     if shown < 0.5 {
         return;
     }
@@ -1596,13 +1642,14 @@ fn news_pill(painter: &egui::Painter, theme: &Theme, left: f32, center_y: f32) {
 mod tests {
     mod tests_folders;
 
-    use super::HEADER;
+    use super::{Grid, HEADER};
     use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
+    const GRID: Grid = Grid { gap: 16.0 };
     const JONAS_DM: &str = "00000000-0000-4000-8000-0000000000e1";
 
     /// The DMs give way first, down to one row; then the servers.
@@ -1610,14 +1657,14 @@ mod tests {
     fn a_short_rail_shrinks_the_dms_before_the_servers() {
         use super::rail_heights;
         // Room for all.
-        assert_eq!(rail_heights(600.0, 316.0, 196.0), (316.0, 196.0));
+        assert_eq!(rail_heights(GRID, 600.0, 316.0, 196.0), (316.0, 196.0));
         // The DMs scroll; the servers keep their height.
-        assert_eq!(rail_heights(400.0, 316.0, 196.0), (204.0, 196.0));
+        assert_eq!(rail_heights(GRID, 400.0, 316.0, 196.0), (204.0, 196.0));
         // The DMs keep one row; the servers get the rest.
-        assert_eq!(rail_heights(200.0, 316.0, 196.0), (76.0, 124.0));
-        assert_eq!(rail_heights(50.0, 316.0, 196.0), (76.0, 0.0));
+        assert_eq!(rail_heights(GRID, 200.0, 316.0, 196.0), (76.0, 124.0));
+        assert_eq!(rail_heights(GRID, 50.0, 316.0, 196.0), (76.0, 0.0));
         // Without DMs the list has it all, as before.
-        assert_eq!(rail_heights(100.0, 0.0, 196.0), (0.0, 100.0));
+        assert_eq!(rail_heights(GRID, 100.0, 0.0, 196.0), (0.0, 100.0));
     }
 
     #[test]
@@ -1868,24 +1915,33 @@ mod tests {
     fn a_server_is_out_of_view_once_its_tiles_middle_or_bottom_is() {
         let at = |rows: &'static [usize]| move |i: usize| rows.contains(&i);
         let none = (vec![], vec![]);
-        assert_eq!(out_of_view(20, 0.0, 300.0, at(&[])), none);
+        assert_eq!(out_of_view(GRID, 20, 0.0, 300.0, at(&[])), none);
         // In view: nothing to point at.
-        assert_eq!(out_of_view(20, 0.0, 300.0, at(&[0, 4])), none);
+        assert_eq!(out_of_view(GRID, 20, 0.0, 300.0, at(&[0, 4])), none);
         // Each side, the nearest first.
         assert_eq!(
-            out_of_view(20, 300.0, 120.0, at(&[0, 3, 5, 9, 12])),
+            out_of_view(GRID, 20, 300.0, 120.0, at(&[0, 3, 5, 9, 12])),
             (vec![3, 0], vec![9, 12])
         );
         // Below, the bottom edge decides (GEL-508): row 10's count sits at
         // 660, so a tile cut under its middle is still below.
-        assert_eq!(out_of_view(20, 0.0, 639.0, at(&[10])), (vec![], vec![10]));
-        assert_eq!(out_of_view(20, 0.0, 659.0, at(&[10])), (vec![], vec![10]));
-        assert_eq!(out_of_view(20, 0.0, 660.0, at(&[10])), none);
+        assert_eq!(
+            out_of_view(GRID, 20, 0.0, 639.0, at(&[10])),
+            (vec![], vec![10])
+        );
+        assert_eq!(
+            out_of_view(GRID, 20, 0.0, 659.0, at(&[10])),
+            (vec![], vec![10])
+        );
+        assert_eq!(out_of_view(GRID, 20, 0.0, 660.0, at(&[10])), none);
         // Above, the middle: row 10's is at 638.
-        assert_eq!(out_of_view(20, 637.0, 100.0, at(&[10])), none);
-        assert_eq!(out_of_view(20, 639.0, 100.0, at(&[10])), (vec![10], vec![]));
+        assert_eq!(out_of_view(GRID, 20, 637.0, 100.0, at(&[10])), none);
+        assert_eq!(
+            out_of_view(GRID, 20, 639.0, 100.0, at(&[10])),
+            (vec![10], vec![])
+        );
         // A list not laid out yet shows none.
-        assert_eq!(out_of_view(20, 0.0, 0.0, at(&[10])), none);
+        assert_eq!(out_of_view(GRID, 20, 0.0, 0.0, at(&[10])), none);
     }
 
     /// The marker's label only while the call lines are not known; the own
@@ -2701,7 +2757,9 @@ mod tests {
         assert!(glide.len() > 2, "a glide passes places between: {glide:?}");
         let (top, end) = (glide[0], glide[glide.len() - 1]);
 
-        crate::screens::settings::prefs::update(&h.ctx, |p| p.reduced_motion = true);
+        crate::screens::settings::prefs::update(&h.ctx, |p| {
+            p.motion = crate::screens::settings::prefs::Motion::Reduce;
+        });
         let jump = places_after_click(&mut h, ABOVE, BELOW);
         assert_eq!(jump, [end, top], "there in one step");
     }
@@ -2968,40 +3026,6 @@ mod tests {
         wait_for(&mut h, "the new order", |h| numbers(h) == [0, 2, 1]);
         wait_until_idle(&mut h);
         assert_eq!(kept(&rail), "0 2 1");
-    }
-
-    /// A v0.30 server keeps no arrangement: no entries, no keys and no drag
-    /// (remove in v0.32).
-    #[test]
-    fn a_server_without_an_order_offers_no_moves() {
-        use crate::app::testkit::wait_until_idle;
-        let _config = TempConfig::new("rail-order-none");
-        let api = sixteen_servers();
-        let mut h = launcher(&api, "/d");
-        wait_for(&mut h, "the servers", |h| {
-            tile_rect(h, "Server 02").is_some()
-        });
-        wait_until_idle(&mut h);
-        let before = numbers(&h);
-        let third = tile_rect(&h, "Server 02").expect("tile").bottom();
-        let at = carry(&mut h, "Server 00", third);
-        hold(&mut h, at, false);
-        h.get_by_role_and_label(Role::Link, "Server 00").focus();
-        h.step();
-        let keys = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
-        h.key_press_modifiers(keys, egui::Key::ArrowDown);
-        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
-        h.run_steps(3);
-        assert!(
-            h.query_by_role_and_label(Role::MenuItem, "Server verlassen")
-                .is_some()
-        );
-        for entry in ["Nach unten", "Zu Ordner hinzufügen…"] {
-            assert!(h.query_by_role_and_label(Role::MenuItem, entry).is_none());
-        }
-        wait_until_idle(&mut h);
-        assert_eq!(numbers(&h), before);
-        assert!(!api.saw("PUT /users/me/rail"));
     }
 
     /// Tabs to Wohnzimmer's tile on the rail and opens its menu with

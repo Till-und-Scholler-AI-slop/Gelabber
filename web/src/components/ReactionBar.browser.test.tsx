@@ -68,6 +68,7 @@ async function renderRow(
     { id: "me", name: "Ada" },
     { id: "bob", name: "Bob" },
     { id: "cleo", name: "Cleo" },
+    { id: "relay", name: "Relay", bot: true },
   ];
   return render(
     <QueryClientProvider client={new QueryClient()}>
@@ -166,6 +167,13 @@ describe("„Reaktionen ansehen“", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Cleo" }));
     expect(openProfile).toHaveBeenCalledExactlyOnceWith("cleo");
     expect(sent.api).not.toHaveBeenCalled();
+  });
+
+  // GEL-292
+  it("labels a bot among them", async () => {
+    await renderRow([{ emoji: "👍", user_ids: ["bob", "relay"] }]);
+    await openFromMenu();
+    expect(people()).toEqual(["BBob", "RRelayBot"]);
   });
 
   it("takes my own reaction back, and closes with the last one", async () => {

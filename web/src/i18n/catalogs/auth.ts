@@ -115,6 +115,10 @@ export const auth = defineCatalog(
       "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
     "error.permissionNotHeld":
       "Du kannst nur Rechte vergeben, die du selbst hast.",
+    "error.botsFull":
+      "Dieser Server hat schon {max} Bots. Lösche zuerst einen.",
+    "error.webhooksFull":
+      "Ein Kanal hat höchstens {channel} Webhooks, ein Server {server}. Lösche zuerst einen.",
     "error.ownManageServer":
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     "error.administratorOwnerOnly":
@@ -136,6 +140,8 @@ export const auth = defineCatalog(
       "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
     "error.groupFull": "Die Gruppe ist voll: höchstens 10 Mitglieder.",
     "error.groupMemberRefused": "Diese Person kann nicht hinzugefügt werden.",
+    "error.callUnavailable": "Der Anruf ist gerade nicht möglich.",
+    "error.callOver": "Der Anruf ist schon vorbei.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -173,6 +179,10 @@ export const auth = defineCatalog(
     "fieldLabel.attachmentIds": "Anhang",
     "fieldLabel.gif": "GIF",
     "fieldLabel.question": "Frage",
+    "fieldLabel.title": "Titel",
+    "fieldLabel.startsAt": "Beginn",
+    "fieldLabel.endsAt": "Ende",
+    "fieldLabel.channelId": "Kanal",
     "fieldLabel.answers": "Antwort",
     "fieldLabel.durationHours": "Dauer",
     "fieldLabel.q": "Suche",
@@ -188,6 +198,7 @@ export const auth = defineCatalog(
     "fieldLabel.reason": "Grund",
     "fieldLabel.description": "Beschreibung",
     "fieldLabel.topic": "Thema",
+    "fieldLabel.tagIds": "Tags",
     "fieldLabel.welcomeText": "Willkommenstext",
     "fieldLabel.rulesText": "Regeln",
     "fieldLabel.language": "Sprache",
@@ -675,6 +686,9 @@ export const auth = defineCatalog(
       "You can only do this for roles and members ranked below your highest role.",
     "error.permissionNotHeld":
       "You can only grant permissions you hold yourself.",
+    "error.botsFull": "This server already has {max} bots. Delete one first.",
+    "error.webhooksFull":
+      "A channel has {channel} webhooks at most, a server {server}. Delete one first.",
     "error.ownManageServer":
       "You cannot take “Manage server” away from yourself.",
     "error.administratorOwnerOnly":
@@ -692,6 +706,8 @@ export const auth = defineCatalog(
       "New direct messages are paused right now in a server you share.",
     "error.groupFull": "The group is full: at most 10 members.",
     "error.groupMemberRefused": "This person can’t be added.",
+    "error.callUnavailable": "The call isn’t possible right now.",
+    "error.callOver": "The call is already over.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",
@@ -728,6 +744,10 @@ export const auth = defineCatalog(
     "fieldLabel.attachmentIds": "Attachment",
     "fieldLabel.gif": "GIF",
     "fieldLabel.question": "Question",
+    "fieldLabel.title": "Title",
+    "fieldLabel.startsAt": "Start",
+    "fieldLabel.endsAt": "End",
+    "fieldLabel.channelId": "Channel",
     "fieldLabel.answers": "Answer",
     "fieldLabel.durationHours": "Duration",
     "fieldLabel.q": "Search",
@@ -743,6 +763,7 @@ export const auth = defineCatalog(
     "fieldLabel.reason": "Reason",
     "fieldLabel.description": "Description",
     "fieldLabel.topic": "Topic",
+    "fieldLabel.tagIds": "Tags",
     "fieldLabel.welcomeText": "Welcome text",
     "fieldLabel.rulesText": "Rules",
     "fieldLabel.language": "Language",

@@ -28,6 +28,10 @@
 //! chose for the server. The push service keeps it as long as the notice in
 //! the app shows, and a tap joins the call. Once they answer it on one
 //! device, the others close theirs ([`ring_over`]).
+//!
+//! **A call.** Someone calls in a DM or group (GEL-322,
+//! [`crate::dms::calls`]): as a ring, but kept only as long as the call
+//! rings, and closed as well when the call ends.
 
 use std::time::Duration;
 
@@ -43,8 +47,9 @@ use super::{
 };
 use crate::{
     auth::user::User,
+    dms::calls,
     error::ApiError,
-    i18n::{self, ChannelName},
+    i18n::{self, ChannelName, Locale},
     messages::Author,
     servers::{permissions::Permission, ring},
     state::AppState,
@@ -298,6 +303,91 @@ async fn deliver(
     Ok(())
 }
 
+/// Where a ring leads.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    /// A voice channel of `server` (GEL-202).
+    Voice { server: Uuid, channel: Uuid },
+    /// The call of a DM or group (GEL-322).
+    Conversation(Uuid),
+}
+
+impl Place {
+    fn server(self) -> Option<Uuid> {
+        match self {
+            Self::Voice { server, .. } => Some(server),
+            Self::Conversation(_) => None,
+        }
+    }
+
+    fn channel(self) -> Uuid {
+        match self {
+            Self::Voice { channel, .. } | Self::Conversation(channel) => channel,
+        }
+    }
+
+    /// As `conversationPath` in web/src/messages/notify.ts.
+    fn path(self) -> String {
+        match self {
+            Self::Voice { server, channel } => format!("/s/{server}/c/{channel}"),
+            Self::Conversation(channel) => format!("/d/{channel}"),
+        }
+    }
+
+    /// How long a push service keeps the ring.
+    fn ttl(self) -> Duration {
+        match self {
+            Self::Voice { .. } => ring::EVERY,
+            Self::Conversation(_) => calls::RING,
+        }
+    }
+}
+
+/// What a ring's push names besides the caller.
+enum Called {
+    Voice(VoicePlace),
+    /// A group's name; none for a DM or a group without one.
+    Conversation(Option<String>),
+}
+
+impl Called {
+    async fn load(state: &AppState, place: Place) -> Result<Option<Self>, ApiError> {
+        Ok(match place {
+            Place::Voice { server, channel } => sqlx::query_as(
+                "SELECT c.name, c.starter_key, s.name AS server_name FROM channels c JOIN servers s ON s.id=c.server_id
+                 WHERE c.id=$1 AND c.server_id=$2",
+            )
+            .bind(channel)
+            .bind(server)
+            .fetch_optional(&state.db)
+            .await?
+            .map(Self::Voice),
+            Place::Conversation(channel) => {
+                sqlx::query_scalar("SELECT NULLIF(name, '') FROM channels WHERE id=$1")
+                    .bind(channel)
+                    .fetch_optional(&state.db)
+                    .await?
+                    .map(Self::Conversation)
+            }
+        })
+    }
+
+    /// Title and body of the ring by `name`.
+    fn texts(&self, locale: Locale, name: &str, hidden: bool) -> (String, String) {
+        match (self, hidden) {
+            (Self::Voice(_), true) => (i18n::rings_you_somewhere(locale, name), String::new()),
+            (Self::Voice(place), false) => (
+                format!("{name} · {}", place.server_name),
+                i18n::rings_you(locale, name, place.voice.shown(locale)),
+            ),
+            (Self::Conversation(Some(group)), false) => {
+                (i18n::calls_you(locale, name), group.clone())
+            }
+            (Self::Conversation(_), _) => (i18n::calls_you(locale, name), String::new()),
+        }
+    }
+}
+
 /// Rings `to` into the voice channel in the background, on the devices that
 /// take voice pushes. `ring` is its id, for [`ring_over`], and its time. The
 /// caller of this has checked that `to` wants to be disturbed there.
@@ -309,6 +399,15 @@ pub fn ring(
     channel: Uuid,
     ring: (Uuid, DateTime<Utc>),
 ) {
+    send_ring(state, from, to, Place::Voice { server, channel }, ring);
+}
+
+/// [`ring`] for a call in a DM or group (GEL-322).
+pub fn call(state: &AppState, from: &Author, to: Uuid, channel: Uuid, ring: (Uuid, DateTime<Utc>)) {
+    send_ring(state, from, to, Place::Conversation(channel), ring);
+}
+
+fn send_ring(state: &AppState, from: &Author, to: Uuid, place: Place, ring: (Uuid, DateTime<Utc>)) {
     let Some(push) = state.push.clone() else {
         return;
     };
@@ -320,7 +419,7 @@ pub fn ring(
     };
     let (state, from) = (state.clone(), from.clone());
     tokio::spawn(async move {
-        if let Err(err) = deliver_ring(&state, &push, &from, to, server, channel, ring).await {
+        if let Err(err) = deliver_ring(&state, &push, &from, to, place, ring).await {
             debug!(error = err.code(), "ring push not sent");
         }
         drop(slot);
@@ -332,28 +431,19 @@ async fn deliver_ring(
     push: &Push,
     from: &Author,
     to: Uuid,
-    server: Uuid,
-    channel: Uuid,
+    place: Place,
     (ring, at): (Uuid, DateTime<Utc>),
 ) -> Result<(), ApiError> {
     let targets = own_targets(state, to, Some(Kind::Voice)).await?;
     if targets.is_empty() {
         return Ok(());
     }
-    let Some(VoicePlace { voice, server_name }) = sqlx::query_as(
-        "SELECT c.name, c.starter_key, s.name AS server_name FROM channels c JOIN servers s ON s.id=c.server_id
-         WHERE c.id=$1 AND c.server_id=$2",
-    )
-    .bind(channel)
-    .bind(server)
-    .fetch_optional(&state.db)
-    .await?
-    else {
+    let Some(called) = Called::load(state, place).await? else {
         return Ok(());
     };
     let shown = shown_person(
         state,
-        Some(server),
+        place.server(),
         from.id,
         &from.name,
         from.avatar_url.as_deref(),
@@ -361,21 +451,15 @@ async fn deliver_ring(
     .await?;
     let icon = shown.icon.as_deref();
     let name = shown.name.as_str();
+    let channel = place.channel();
     // `RING_FRAGMENT` in web/src/messages/notify.ts: the page joins the
     // call, as long as the ring is open.
-    let path = format!("/s/{server}/c/{channel}#ring");
+    let path = format!("{}#ring", place.path());
     let link = navigate(state, &path);
     let (link, path) = (link.as_str(), path.as_str());
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
-        let (title, body) = if target.hide_content {
-            (i18n::rings_you_somewhere(locale, name), String::new())
-        } else {
-            (
-                format!("{name} · {server_name}"),
-                i18n::rings_you(locale, name, voice.shown(locale)),
-            )
-        };
+        let (title, body) = called.texts(locale, name, target.hide_content);
         let payload = Payload {
             title: &title,
             body: &body,
@@ -400,7 +484,7 @@ async fn deliver_ring(
     }))
     .map(|(target, raw)| async move {
         (
-            send(push, &target, &raw, "high", ring, ring::EVERY.as_secs()).await,
+            send(push, &target, &raw, "high", ring, place.ttl().as_secs()).await,
             target.endpoint,
         )
     })
@@ -426,6 +510,16 @@ pub fn ring_over(
     channel: Uuid,
     ring: Uuid,
 ) {
+    close_ring(state, user, session, Place::Voice { server, channel }, ring);
+}
+
+/// [`ring_over`] for a call in a DM or group (GEL-322), also when it ended
+/// with nobody's answer; `session` is empty then.
+pub fn call_over(state: &AppState, user: Uuid, session: &[u8], channel: Uuid, ring: Uuid) {
+    close_ring(state, user, session, Place::Conversation(channel), ring);
+}
+
+fn close_ring(state: &AppState, user: Uuid, session: &[u8], place: Place, ring: Uuid) {
     let Some(push) = state.push.clone() else {
         return;
     };
@@ -461,7 +555,7 @@ pub fn ring_over(
                 return;
             }
         };
-        let path = format!("/s/{server}/c/{channel}");
+        let (path, channel) = (place.path(), place.channel());
         let at = chrono::Utc::now();
         let sent = close_shown(&state, &push, held, &path, channel, ring, at).await;
         debug!(channel_id = %channel, sent, "ring withdrawn");

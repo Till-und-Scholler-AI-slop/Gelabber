@@ -10,17 +10,19 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::budget::{self, Admit, Class, FrameBudget};
+use super::budget::{Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
     CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame, SigKind,
     Topic,
 };
+use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::{User, whole_cards};
 use crate::error::ApiError;
-use crate::servers::channel;
+use crate::knows::Knows;
+use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership;
 use crate::state::AppState;
 use crate::typing_style;
@@ -42,6 +44,11 @@ const SECURITY_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10
 /// Pongs included, is gone: its seat leaves the call within seconds instead
 /// of after `API_WS_DEAD_MS` (GEL-290). Never longer than that.
 const SEAT_SILENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long after a session and access check a batch of nothing but
+/// whiteboard cursors (GEL-284) goes out without a new one: every person at
+/// a board sends eight a second to everyone else there.
+const CURSOR_TRUST: std::time::Duration = std::time::Duration::from_secs(1);
 
 enum FrameEffect {
     /// Heartbeat: keep the socket and Redis TTL, do not reset idle.
@@ -107,6 +114,7 @@ impl Held {
                 Class::Signal
             }
             Inbound::Text(Some(ClientFrame::Presence { .. })) => Class::Presence,
+            Inbound::Text(Some(ClientFrame::WhiteboardCursor { .. })) => Class::Cursor,
             _ => Class::Frame,
         }
     }
@@ -114,8 +122,8 @@ impl Held {
 
 enum Read {
     Frame(Inbound),
-    /// Liveness only: a Pong, or a typing frame over its budget. Neither
-    /// takes the session lock.
+    /// Liveness only: a Pong, or a typing or cursor frame over its budget.
+    /// None takes the session lock.
     Alive,
     /// Close, a read error or the end of the stream.
     End,
@@ -151,8 +159,8 @@ async fn next_inbound(
         };
         match budget.admit(frame.class(), Instant::now()) {
             Admit::Handle => return Read::Frame(frame.inbound),
-            Admit::Drop => {
-                metrics.rate_limited(budget::TYPING_BUCKET);
+            Admit::Drop { bucket } => {
+                metrics.rate_limited(bucket);
                 return Read::Alive;
             }
             Admit::Wait { wait, bucket } => {
@@ -167,13 +175,23 @@ async fn next_inbound(
     }
 }
 
-pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
+pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession, knows: Knows) {
     let user = &session.user;
+    // A bot (GEL-292) only reads its server: nobody sees it come online, it
+    // is told nothing about an account of its own, and it sends no frame but
+    // those `ClientFrame::open_to_bots` names.
+    let person = session.bot.is_none();
+    // No events (GEL-280) either, whatever its programme says it knows.
+    let knows = Knows {
+        events: knows.events && person,
+        ..knows
+    };
     let (tx, mut rx) = mpsc::channel(super::hub::OUTBOUND_CAPACITY);
     let (conn, mut revoked) = state
         .gateway
         .attach_session(user.id, session.key(), tx)
         .await;
+    state.gateway.set_knows(conn, knows).await;
     let Some(recheck) = state.gateway.recheck_signal(conn).await else {
         return;
     };
@@ -202,7 +220,9 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     debug!(user_id = %user.id, "ws connected");
     // Online on every server of the account from the start, whatever the
     // client opens (GEL-164); the manual mode is back first (#590).
-    announce_everywhere(&state, conn, user.id).await;
+    if person {
+        announce_everywhere(&state, conn, user.id).await;
+    }
 
     let mut last_client = Instant::now();
     let mut last_seat_ping = Instant::now();
@@ -238,37 +258,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut close = None;
     let mut budget = FrameBudget::new(&state.limits, Instant::now());
     let mut held = None;
-    // Who announces the account's messages, if anyone says so yet: later
-    // changes come as `nf` to every socket of the account.
-    if let Ok(view) = state.gateway.notifiers(user.id).await
-        && !view.is_empty()
-        && send(
-            &mut sink,
-            ServerFrame::Notifiers {
-                front: view.front,
-                native: view.native,
-            },
-        )
-        .await
-        .is_err()
-    {
+    if person && greet(&state, user.id, &mut sink).await.is_err() {
         return detach(&state, conn, user.id).await;
-    }
-    // How many requests to join wait where the account answers them
-    // (GEL-146). Read once the socket is attached: a later change waits in
-    // the queue as `jq`.
-    match crate::directory::requests::open_counts(&state.gateway_db, user.id).await {
-        Ok(counts) => {
-            for (s, n) in counts {
-                if send(&mut sink, ServerFrame::JoinRequests { s, n, w: None })
-                    .await
-                    .is_err()
-                {
-                    return detach(&state, conn, user.id).await;
-                }
-            }
-        }
-        Err(err) => warn!(error = err.code(), "join request counts not sent"),
     }
 
     loop {
@@ -344,6 +335,17 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     }
                     Read::End => break,
                 };
+                // Where someone points comes several times a second and is
+                // relayed without a session check: opening the board made
+                // one, and a revocation closes the socket or the board.
+                if let Inbound::Text(Some(ClientFrame::WhiteboardCursor { s, at })) = incoming {
+                    last_client = Instant::now();
+                    last_activity = Instant::now();
+                    if let Err(err) = state.gateway.move_cursor(conn, s, at).await {
+                        debug!(error = err.code(), "whiteboard cursor not relayed");
+                    }
+                    continue;
+                }
                 let mut active = false;
                 let mut reply = Reply::default();
                 let mut pong = None;
@@ -357,7 +359,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 match incoming {
                     Inbound::Text(frame) => {
                         last_client = Instant::now();
-                        match handle_text(&state, &mut session_guard, user, &blockers, conn, frame, &mut reply).await {
+                        match handle_text(&state, &mut session_guard, (&session, &blockers), conn, frame, &mut reply).await {
                             Ok(FrameEffect::Liveness) => {
                                 let _ = state.gateway.touch_presence(conn).await;
                             }
@@ -423,7 +425,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     expires_at = at;
                     expired.as_mut().reset(until(at));
                 }
-                if active && chrono::Utc::now().date_naive() != recorded_on {
+                if person && active && chrono::Utc::now().date_naive() != recorded_on {
                     recorded_on = chrono::Utc::now().date_naive();
                     crate::auth::session::used(&state.db, session.user.id).await;
                 }
@@ -444,10 +446,14 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     debug!(user_id = %user.id, "ws silent death");
                     break;
                 }
-                let listening = state.gateway.listening(conn).await;
-                if idle_timer(&mut last_activity, idle, listening, state.ws_idle) {
-                    idle = true;
-                    let _ = state.gateway.set_conn_status(conn, PresenceStatus::Idle).await;
+                if person {
+                    let listening = state.gateway.listening(conn).await;
+                    if idle_timer(&mut last_activity, idle, listening, state.ws_idle) {
+                        idle = true;
+                        let _ = state.gateway.set_conn_status(conn, PresenceStatus::Idle).await;
+                    }
+                } else {
+                    crate::bots::used(&state.db, &session.hash).await;
                 }
                 if focused {
                     let _ = state.gateway.set_focus(user.id, conn, true, focus_ttl).await;
@@ -461,7 +467,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             }
             frame = rx.recv() => {
                 let Some(frame) = frame else { break };
-                let Ok(batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
+                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
                 // Redis lost its state (GEL-164) or notices were lost: read
                 // whom the account is blocked by again, since a lost `bb`
                 // frame is one of those notices (GEL-709), and announce the
@@ -476,7 +482,18 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                             break;
                         }
                     };
-                    announce_everywhere(&state, conn, user.id).await;
+                    if person {
+                        announce_everywhere(&state, conn, user.id).await;
+                    }
+                }
+                if !person {
+                    batch.retain(|(frame, _)| frame.open_to_bots());
+                }
+                if checked.elapsed() < CURSOR_TRUST && only_cursors(&batch) {
+                    if send_cursors(&state, conn, &mut sink, batch).await.is_err() {
+                        break;
+                    }
+                    continue;
                 }
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
@@ -514,6 +531,37 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
         }
     }
     detach(&state, conn, user.id).await;
+}
+
+/// What the account's own sockets learn as they connect.
+async fn greet(
+    state: &AppState,
+    user_id: Uuid,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+) -> Result<(), ApiError> {
+    // Who announces the account's messages, if anyone says so yet: later
+    // changes come as `nf` to every socket of the account.
+    if let Ok(view) = state.gateway.notifiers(user_id).await
+        && !view.is_empty()
+    {
+        let frame = ServerFrame::Notifiers {
+            front: view.front,
+            native: view.native,
+        };
+        send(sink, frame).await?;
+    }
+    // How many requests to join wait where the account answers them
+    // (GEL-146). Read once the socket is attached: a later change waits in
+    // the queue as `jq`.
+    match crate::directory::requests::open_counts(&state.gateway_db, user_id).await {
+        Ok(counts) => {
+            for (s, n) in counts {
+                send(sink, ServerFrame::JoinRequests { s, n, w: None }).await?;
+            }
+        }
+        Err(err) => warn!(error = err.code(), "join request counts not sent"),
+    }
+    Ok(())
 }
 
 /// Announces the socket on every server its account is a member of
@@ -591,17 +639,17 @@ async fn current_expiry(
     state: &AppState,
     session: &CurrentSession,
 ) -> Result<Option<chrono::DateTime<chrono::Utc>>, ()> {
-    match tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        sqlx::query_scalar(
-            "SELECT expires_at FROM sessions WHERE token_hash = $1 AND user_id = $2",
-        )
-        .bind(&session.hash)
-        .bind(session.user.id)
-        .fetch_optional(&state.db),
-    )
-    .await
-    {
+    let read = async {
+        if session.bot.is_some() {
+            return crate::bots::current_expiry(&state.db, &session.hash).await;
+        }
+        sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = $1 AND user_id = $2")
+            .bind(&session.hash)
+            .bind(session.user.id)
+            .fetch_optional(&state.db)
+            .await
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(1), read).await {
         Ok(Ok(at)) => Ok(at),
         _ => Err(()),
     }
@@ -692,6 +740,10 @@ async fn renew(
     session: &CurrentSession,
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> Option<chrono::DateTime<chrono::Utc>> {
+    // A bot's token has no end to move.
+    if session.bot.is_some() {
+        return None;
+    }
     if !crate::auth::session::needs_renewal(
         session.created_at,
         expires_at,
@@ -757,15 +809,18 @@ async fn security_tick(
     }
 }
 
+/// The socket's session and whom its account is blocked by.
+type Viewer<'a> = (&'a CurrentSession, &'a HashSet<Uuid>);
+
 async fn handle_text(
     state: &AppState,
     db: &mut sqlx::PgConnection,
-    user: &User,
-    blockers: &HashSet<Uuid>,
+    viewer: Viewer<'_>,
     conn: ConnId,
     frame: Option<ClientFrame>,
     reply: &mut Reply,
 ) -> Result<FrameEffect, ApiError> {
+    let user = &viewer.0.user;
     let frame = match frame {
         Some(frame) => frame,
         None => {
@@ -775,6 +830,12 @@ async fn handle_text(
             return Ok(FrameEffect::Liveness);
         }
     };
+    if viewer.0.bot.is_some() && !frame.open_to_bots() {
+        reply
+            .frames
+            .push(ServerFrame::error("forbidden", None, None));
+        return Ok(FrameEffect::Liveness);
+    }
 
     match frame {
         ClientFrame::Heartbeat => {
@@ -786,9 +847,7 @@ async fn handle_text(
         ClientFrame::Subscribe { s, c, n, ep } => {
             // The scope tells the client which subscribe to retry. A database
             // error also fails the frame's commit, which ends the socket.
-            if let Err(err) =
-                subscribe(state, db, (user, blockers), conn, (s, c), (n, ep), reply).await
-            {
+            if let Err(err) = subscribe(state, db, viewer, conn, (s, c), (n, ep), reply).await {
                 state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
                 warn!(error = err.code(), user_id = %user.id, "ws subscribe failed");
                 reply
@@ -828,6 +887,27 @@ async fn handle_text(
             typing(state, db, user, conn, (s, c), on, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
+        ClientFrame::Whiteboard { s, on: true } => {
+            let opened = state.gateway.open_whiteboard(conn, db, s, user.id).await;
+            reply.frames.push(match opened {
+                Ok(n) => ServerFrame::Whiteboard(WhiteboardFrame {
+                    s,
+                    n,
+                    change: WhiteboardChange::On(true),
+                }),
+                Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
+                    ServerFrame::whiteboard_refused(err.code(), s)
+                }
+                Err(err) => return Err(err),
+            });
+            Ok(FrameEffect::Activity)
+        }
+        ClientFrame::Whiteboard { s, on: false } => {
+            state.gateway.close_whiteboard(conn, s).await;
+            Ok(FrameEffect::Activity)
+        }
+        // `run` relays it before the session check.
+        ClientFrame::WhiteboardCursor { .. } => Ok(FrameEffect::Liveness),
         ClientFrame::VoiceStatus { s, c, text } => {
             super::signal::set_status(state, db, user, (s, c), text, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
@@ -841,12 +921,13 @@ async fn handle_text(
 async fn subscribe(
     state: &AppState,
     db: &mut sqlx::PgConnection,
-    (user, blockers): (&User, &HashSet<Uuid>),
+    (session, blockers): Viewer<'_>,
     conn: ConnId,
     scope: (Uuid, Option<Uuid>),
     resume: (Option<u64>, Option<Uuid>),
     reply: &mut Reply,
 ) -> Result<(), ApiError> {
+    let user = &session.user;
     let (server_id, channel_id) = scope;
     let _guard = if channel_id.is_some_and(|cid| cid == server_id) {
         None // DM authorization below still verifies participants.
@@ -862,7 +943,8 @@ async fn subscribe(
             Err(err) => return Err(err),
         }
     };
-    match authorize(&mut *db, user.id, server_id, channel_id).await {
+    let knows = state.gateway.knows(conn).await;
+    match authorize(&mut *db, user.id, server_id, channel_id, knows).await {
         Ok(()) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             reply
@@ -923,13 +1005,22 @@ async fn subscribe(
             if !forwards.is_empty() {
                 let origins =
                     crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
+                let knows = state.gateway.knows(conn).await;
                 for frame in &mut frames {
-                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
+                    if let Some(origin) = frame
+                        .forward()
+                        .and_then(|id| origins.get(&id))
+                        .filter(|origin| origin.told_to(knows))
+                    {
                         frame.set_origin(origin);
                     }
                 }
             }
+            let knows = state.gateway.knows(conn).await;
             for frame in frames {
+                if frame.is_server_events() && !knows.events {
+                    continue;
+                }
                 let json = to_json(&frame)?;
                 if let Some((_, json)) = read_from(frame, json, from)? {
                     texts.push(json);
@@ -945,6 +1036,18 @@ async fn subscribe(
     texts.push(to_json(
         &ServerFrame::subscribed(server_id, channel_id, current).with_epoch(epoch),
     )?);
+    if session.bot.is_some() {
+        reply.subscribed = Some(Subscribed {
+            server_id,
+            topic,
+            current,
+            epoch,
+            texts,
+            presence: None,
+            roster: None,
+        });
+        return Ok(());
+    }
 
     // Presence is ephemeral: its snapshot goes out after the sequenced `ok`
     // so it never looks like catch-up and never bumps `n`. A failure here
@@ -1041,7 +1144,8 @@ async fn hidden_rooms(
     user_id: Uuid,
 ) -> Result<HashSet<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM channels WHERE server_id = $1 AND NOT channel_visible_to(id, $2)",
+        "SELECT id FROM channels \
+         WHERE server_id = $1 AND parent_id IS NULL AND NOT channel_visible_to(id, $2)",
     )
     .bind(server_id)
     .bind(user_id)
@@ -1083,7 +1187,8 @@ async fn typing(
             Err(err) => return Err(err),
         }
     };
-    match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
+    let knows = state.gateway.knows(conn).await;
+    match authorize(&mut *db, user.id, server_id, Some(channel_id), knows).await {
         Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
             out.push(ServerFrame::error(
@@ -1153,6 +1258,7 @@ async fn authorize(
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Option<Uuid>,
+    knows: Knows,
 ) -> Result<(), ApiError> {
     let Some(channel_id) = channel_id else {
         membership::load(&mut *db, server_id, user_id).await?;
@@ -1161,6 +1267,9 @@ async fn authorize(
     let channel = channel::get(&mut *db, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if channel.kind.holds_posts() || channel.kind == ChannelKind::Post {
+        knows.require_forums()?;
+    }
     if channel.kind.is_conversation() {
         if server_id != channel.id {
             return Err(ApiError::NotFound);
@@ -1313,6 +1422,7 @@ async fn deliver(
                 && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
                     .await?
                     .get(&id)
+                && origin.told_to(state.gateway.knows(conn).await)
             {
                 frame.set_origin(origin);
                 json = to_json(&frame)?;
@@ -1357,6 +1467,27 @@ async fn deliver(
         send_texts(sink, out).await?;
     }
     Ok(checked)
+}
+
+fn only_cursors(batch: &[(ServerFrame, String)]) -> bool {
+    batch
+        .iter()
+        .all(|(frame, _)| matches!(frame, ServerFrame::WhiteboardCursor(_)))
+}
+
+async fn send_cursors(
+    state: &AppState,
+    conn: ConnId,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    batch: Vec<(ServerFrame, String)>,
+) -> Result<(), ApiError> {
+    let mut out = Vec::with_capacity(batch.len());
+    for (frame, json) in batch {
+        if state.gateway.wants_frame(conn, &frame).await {
+            out.push(json);
+        }
+    }
+    send_texts(sink, out).await
 }
 
 /// `frame`, serialized as `json`, as someone reads it whose history starts
@@ -1406,18 +1537,21 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
         ServerFrame::Event { s, c, .. }
         | ServerFrame::Gap { s, c, .. }
         | ServerFrame::Sig { s, c, .. } => Some((*s, *c)),
-        ServerFrame::Presence { s, .. } => Some((*s, None)),
+        ServerFrame::Presence { s, .. }
+        | ServerFrame::Whiteboard(WhiteboardFrame { s, .. })
+        | ServerFrame::WhiteboardCursor(WhiteboardCursor { s, .. }) => Some((*s, None)),
         ServerFrame::Typing { s, c, .. }
         | ServerFrame::Pin { s, c, .. }
+        | ServerFrame::Post { s, c, .. }
         | ServerFrame::VoiceStatus { s, c, .. }
         | ServerFrame::LivePreview { s, c, .. } => Some((*s, Some(*c))),
         _ => None,
     }
 }
 
-/// [`frame_scope`] for the dequeue check. Presence on a DM is published on
-/// the DM id, which is no server row: it is checked as the DM it is. A DM
-/// or group discovery notice carries only the channel id and is only ever
+/// [`frame_scope`] for the dequeue check. Presence on a DM and the roster of
+/// its call (GEL-322) carry only the DM id, which is no server row: they are
+/// checked as the DM it is. A DM or group discovery notice carries only the channel id and is only ever
 /// queued for that conversation's own members; it passes unchecked, so the
 /// notice that a deleted account's DM is gone (`account::deletion`) reaches
 /// the peer, and the one that someone left a group reaches them.
@@ -1427,7 +1561,10 @@ fn dequeue_scope(frame: &ServerFrame, dms: &HashSet<Uuid>) -> Option<Scope> {
     }
     match frame_scope(frame) {
         Some((sid, None))
-            if matches!(frame, ServerFrame::Presence { .. }) && dms.contains(&sid) =>
+            if matches!(
+                frame,
+                ServerFrame::Presence { .. } | ServerFrame::Sig { .. }
+            ) && dms.contains(&sid) =>
         {
             Some((sid, Some(sid)))
         }
@@ -1450,7 +1587,8 @@ async fn scope_allowed(
             Err(err) => return Err(err),
         }
     }
-    match authorize(db, user_id, sid, cid).await {
+    // The subscribe checked what the socket knows.
+    match authorize(db, user_id, sid, cid, Knows::ALL).await {
         Ok(_) => Ok(true),
         Err(ApiError::NotFound | ApiError::ServerBlocked) => Ok(false),
         Err(err) => Err(err),
@@ -1613,6 +1751,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             use_unrecorded: false,
+            bot: None,
         };
 
         let renewed = renew(&state, &session, expires_at).await.expect("renewed");
@@ -1694,6 +1833,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             use_unrecorded: false,
+            bot: None,
         };
         let server: Uuid = sqlx::query_scalar(
             "INSERT INTO servers (name, owner_id) VALUES ('Tick', $1) RETURNING id",
@@ -1831,6 +1971,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             use_unrecorded: false,
+            bot: None,
         };
 
         // The only connection is busy for longer than the row lock may wait.

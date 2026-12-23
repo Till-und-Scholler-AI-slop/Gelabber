@@ -4,6 +4,7 @@ import { ApiError } from "./client.ts";
 import {
   isMemberJoin,
   isMessage,
+  isPostCard,
   isReadState,
   isReadSync,
   isServerDetail,
@@ -12,6 +13,7 @@ import {
   resetMalformedReports,
   whole,
   wholePage,
+  wholePostPage,
   wholeRows,
 } from "./wire.ts";
 
@@ -102,6 +104,7 @@ describe("what the server hands over", () => {
       join_request_prompt: null,
       join_message_required: false,
       needs_rules: false,
+      rail_folder: null,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -198,6 +201,42 @@ describe("what the server hands over", () => {
         "member join",
       ),
     ).toEqual([invite, inviterGone, directory]);
+  });
+});
+
+describe("a forum's posts (GEL-272)", () => {
+  const post = {
+    id: "p1",
+    server_id: "s1",
+    forum_id: "f1",
+    title: "Wie viele Karten?",
+    author: { id: "u1", name: "Ada", avatar_url: null },
+    created_at: "2026-12-01T00:00:00Z",
+    last_activity_at: "2026-12-01T00:00:00Z",
+    first_message_id: null,
+    excerpt: null,
+    files: 0,
+    tag_ids: ["t1"],
+    reply_count: 3,
+    pinned: false,
+    closed: false,
+    following: true,
+    unread_count: 1,
+  };
+
+  it("takes a post only with every field its type promises", () => {
+    expect(isPostCard(post)).toBe(true);
+    for (const key of Object.keys(post))
+      expect(isPostCard(without(post, key)), key).toBe(false);
+  });
+
+  it("leaves a malformed post out of a page and keeps the others", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      wholePostPage({ pinned: [], posts: [post, { id: "p2" }], next: "x" }),
+    ).toEqual({ pinned: [], posts: [post], next: "x" });
+    expect(() => wholePostPage({ posts: [post] })).toThrow();
   });
 });
 
@@ -300,6 +339,7 @@ describe("everything a server sends, filled in", () => {
       join_request_prompt: null,
       join_message_required: false,
       needs_rules: false,
+      rail_folder: null,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -332,6 +372,7 @@ describe("everything a server sends, filled in", () => {
           role_ids: ["r1"],
           user_limit: null,
           audio_quality: "standard",
+          topic: null,
         },
       ],
       members: [
@@ -373,13 +414,14 @@ describe("everything a server sends, filled in", () => {
     const banner = { banner_url: "/api/server-banners/s1/b", description: "" };
     expect(isServerDetail({ ...full, ...banner })).toBe(true);
     expect(isServerDetail({ ...full, description: null })).toBe(false);
-    // The folder on the account's rail (GEL-192): none from a v0.30 server.
+    // The folder on the account's rail (GEL-192).
     for (const [folder, ok] of [
       [null, true],
       [{ id: "f1", name: null, color: null }, true],
       [{ id: "f1", name: "Spiele", color: "teal" }, true],
       [{ id: "f1", name: "Spiele" }, false],
       ["f1", false],
+      [undefined, false],
     ])
       expect(isServerDetail({ ...full, rail_folder: folder })).toBe(ok);
     // The directory (GEL-168).

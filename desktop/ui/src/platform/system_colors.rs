@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use egui::Color32;
 
+use crate::gradient::Gradients;
 use crate::theme::{self, BaseColors, Definition, DesktopPalette, Mode, Style};
 
 /// Theme files are a few hundred bytes; anything far larger is not one.
@@ -223,6 +224,7 @@ fn omarchy_definition(slug: &str, text: &str, light_marker: bool) -> Option<Defi
         accent: get(&["accent", "color4", "blue"]).unwrap_or(foreground),
         border: get(&["selection", "selection_background", "color8", "color0"])
             .unwrap_or(background),
+        sidebars: None,
     };
     let mode = match pairs
         .get("mode")
@@ -241,6 +243,7 @@ fn omarchy_definition(slug: &str, text: &str, light_marker: bool) -> Option<Defi
         mode,
         style: Style::Clear,
         colors,
+        gradients: Gradients::default(),
     })
 }
 
@@ -305,6 +308,7 @@ fn kde(text: &str) -> Option<Definition> {
             .or_else(|| get("Selection", "BackgroundNormal"))
             .unwrap_or(text_color),
         border: theme::mix(background, text_color, 0.15),
+        sidebars: None,
     };
     Some(Definition {
         id: "system".into(),
@@ -316,6 +320,7 @@ fn kde(text: &str) -> Option<Definition> {
         },
         style: Style::Clear,
         colors,
+        gradients: Gradients::default(),
     })
 }
 

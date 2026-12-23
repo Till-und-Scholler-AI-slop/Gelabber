@@ -24,8 +24,11 @@ export type Saved = {
   channel_name: string | null;
   /** As `Channel.starter_key`, beside the stored name. */
   channel_starter_key?: string | null;
+  /** The forum of a post (GEL-272), whose title is `channel_name`. */
+  forum_name?: string | null;
+  forum_id?: string | null;
   /** A group's `channel_name` is its name, empty while it has none. */
-  channel_kind: "text" | "voice" | "dm" | "group";
+  channel_kind: "text" | "voice" | "post" | "dm" | "group";
   /** The other person of a direct message. */
   peer: MessageAuthor | null;
 };
@@ -57,7 +60,11 @@ const isSaved = (value: unknown): boolean =>
   absentOr(value.channel_starter_key, textOrNull) &&
   (value.channel_kind === "dm" || value.channel_kind === "group"
     ? value.server_id === null
-    : (value.channel_kind === "text" || value.channel_kind === "voice") &&
+    : (value.channel_kind === "text" ||
+        value.channel_kind === "voice" ||
+        value.channel_kind === "post") &&
+      absentOr(value.forum_name, textOrNull) &&
+      absentOr(value.forum_id, textOrNull) &&
       text(value.server_id) &&
       text(value.server_name) &&
       text(value.channel_name));

@@ -13,6 +13,7 @@ import {
 } from "../messages/notify.ts";
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
+import { joinCall } from "../voice/joinChannel.ts";
 import { useVoice } from "../voice/session.ts";
 import { currentCall, joinToWatch, watchLabel } from "../voice/watchLive.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -25,6 +26,7 @@ import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { friends } from "../i18n/catalogs/friends.ts";
+import { voice } from "../i18n/catalogs/voice.ts";
 import "./ui/ui.css";
 
 const toastKey = (toast: MessageToast) => toast.id;
@@ -86,17 +88,28 @@ export function MessageToasts() {
                 release(toast.id, "focus");
             }}
           >
-            <Avatar
-              id={toast.authorId ?? null}
-              name={toast.about?.by ?? toast.author}
-              url={toast.authorAvatar ?? null}
-              decorative
-            />
+            {toast.hidden ? null : (
+              <Avatar
+                id={toast.authorId ?? null}
+                name={toast.about?.by ?? toast.author}
+                url={toast.authorAvatar ?? null}
+                decorative
+              />
+            )}
             {toast.request ? (
               <RequestToastBody
                 id={toast.id}
                 label={toast.channelLabel}
                 request={toast.request}
+                dismiss={() => dismiss(toast.id)}
+              />
+            ) : toast.event ? (
+              <EventToastBody
+                id={toast.id}
+                label={toast.channelLabel}
+                text={toast.preview}
+                serverId={toast.serverId}
+                event={toast.event}
                 dismiss={() => dismiss(toast.id)}
               />
             ) : toast.joinRequests ? (
@@ -247,18 +260,68 @@ function RequestToastBody({
   );
 }
 
+/** News of an event the user is going to (GEL-280): at its start the way
+ * into the voice channel, else to the overview. */
+function EventToastBody({
+  id,
+  label,
+  text,
+  serverId,
+  event,
+  dismiss,
+}: {
+  id: number;
+  label: string;
+  text: string;
+  serverId: string;
+  event: NonNullable<MessageToast["event"]>;
+  dismiss: () => void;
+}) {
+  const t = useT(voice);
+  const navigate = useNavigate();
+  const { news, channelId } = event;
+  const here = useVoice(currentCall) === `${serverId}/${channelId}`;
+  const params = { serverId, channelId };
+  const open = () => {
+    dismiss();
+    void (news === "started"
+      ? navigate({ to: "/s/$serverId/c/$channelId", params })
+      : navigate({ to: "/s/$serverId", params: { serverId } }));
+  };
+  return (
+    <NoticeBody
+      id={id}
+      label={label}
+      text={text}
+      acceptLabel={t("ring.join")}
+      onAccept={
+        news === "started" && !here
+          ? () => {
+              open();
+              joinCall({ serverId, channelId, channelName: event.voice });
+            }
+          : undefined
+      }
+      onOpen={open}
+    />
+  );
+}
+
 /** A notice that is no message: what happened, and buttons to accept it,
  * where that is possible, and to view it. */
 function NoticeBody({
   id,
   label,
   text,
+  acceptLabel,
   onAccept,
   onOpen,
 }: {
   id: number;
   label: string;
   text: string;
+  /** What `onAccept` does, unless it accepts a request. */
+  acceptLabel?: string;
   onAccept?: () => void;
   onOpen: () => void;
 }) {
@@ -279,7 +342,7 @@ function NoticeBody({
             aria-describedby={textId}
             onClick={onAccept}
           >
-            {t("action.accept")}
+            {acceptLabel ?? t("action.accept")}
           </Button>
         ) : null}
         <Button size="sm" aria-describedby={textId} onClick={onOpen}>

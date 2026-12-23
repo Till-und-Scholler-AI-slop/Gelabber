@@ -8,14 +8,20 @@
 //    after the phone was turned;
 //  - a phone on its side in a call whose sound the browser blocks: "Ton
 //    starten" is on screen in the call bar;
+//  - a phone's call bar explains on a tap that going live needs a computer,
+//    and gives that control up before any other moves off screen (GEL-352);
 //  - on a desktop, the user panel and the call bar form one strip, and the
 //    bar's controls keep one height whether they are on or off;
 //  - upright, only the navigation drawer's button is at the top left of a
-//    text channel and of the settings (GEL-89).
+//    text channel and of the settings (GEL-89);
+//  - the browser's own touch: a finger scrolls the messages up and down and
+//    swipes one to the left to answer it, and drags a sheet down to close it
+//    (GEL-341); held on a link it opens the menu with the link's entries, and
+//    a tap shows a message's full date or copies its inline code (GEL-343).
 // WebKit itself is not covered here; real phones remain device checks.
 // Run in web/: node scripts/smoke-phone-layout.mjs
 // GELABBER_PHONE_BROWSER_EXECUTABLE names a Chromium other than Playwright's.
-/* global process, console, window, document, CSS, MediaDevices, URL, innerHeight, getComputedStyle, requestAnimationFrame */
+/* global process, console, window, document, navigator, CSS, MediaDevices, URL, innerHeight, getComputedStyle, requestAnimationFrame */
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -37,7 +43,7 @@ const SERVER = id(101);
 const TEXT = id(201);
 const VOICE = id(202);
 const AT = "2026-01-01T00:00:00Z";
-const permissions = ["send_messages", "send_files", "join_voice"];
+const permissions = ["send_messages", "send_files", "join_voice", "camera"];
 const server = {
   id: SERVER,
   name: "Wohnzimmer",
@@ -62,6 +68,7 @@ const server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
 };
 const channel = (channelId, name, kind) => ({
   id: channelId,
@@ -74,6 +81,7 @@ const channel = (channelId, name, kind) => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -115,7 +123,9 @@ const history = Array.from({ length: 24 }, (_, i) => ({
   created_order: i + 1,
   channel_id: TEXT,
   author: i % 2 ? person(ME, "Lena") : person(JONAS, "Jonas"),
-  content: `Nachricht ${i}: etwas Text, der auf dem Handy in die nächste Zeile umbricht.`,
+  content: `Nachricht ${i}: etwas Text, der auf dem Handy in die nächste Zeile umbricht.${
+    i === 21 ? " Mit `npm test` und https://example.org/regeln" : ""
+  }`,
   created_at: new Date(Date.UTC(2026, 0, 1, 17, i)).toISOString(),
   edited_at: null,
   attachments: [],
@@ -161,8 +171,15 @@ function answer(path, method, body) {
     return { friends: [], incoming: [], outgoing: [] };
   if (path === "/api/notification-privacy")
     return { hide_content: false, reactions: "dms", live_notices: true };
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+      customThemes: [],
+    };
   if (path === `/api/channels/${TEXT}/messages`)
     return method === "GET"
       ? { messages: history, has_more: false }
@@ -430,6 +447,166 @@ async function topLeft() {
   await done(device);
 }
 
+/** One finger from the middle of an element along `way`, a list of
+ * distances from there, as the browser's own touch input: the page scrolls
+ * and taps by it. Waits before it lifts, so that it ends as no flick. */
+async function finger(page, target, ...way) {
+  const box = await target.boundingBox();
+  const input = await page.context().newCDPSession(page);
+  const touch = (type, [dx, dy] = []) =>
+    input.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints:
+        dx === undefined
+          ? []
+          : [
+              {
+                x: box.x + box.width / 2 + dx,
+                y: box.y + box.height / 2 + dy,
+              },
+            ],
+    });
+  await touch("touchStart", [0, 0]);
+  let [x, y] = [0, 0];
+  for (const [toX, toY] of way) {
+    for (let step = 1; step <= 8; step++)
+      await touch("touchMove", [
+        x + ((toX - x) * step) / 8,
+        y + ((toY - y) * step) / 8,
+      ]);
+    [x, y] = [toX, toY];
+  }
+  await page.waitForTimeout(150);
+  return async () => {
+    await touch("touchEnd");
+    await input.detach();
+  };
+}
+
+/** Swiping a message and dragging its menu, with scrolling as it was. */
+async function gestures() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  const list = page.locator('[role="log"]');
+  const scrolled = () => list.evaluate((log) => Math.round(log.scrollTop));
+  const row = page.locator(".lr-message-row").filter({
+    hasText: "Nachricht 21:",
+  });
+  const text = row.locator(".lr-message-text");
+  const at = (target) =>
+    target.evaluate((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return [Math.round(left), Math.round(top)];
+    });
+  const bar = page.locator(".lr-composer-reply");
+
+  // Up and down, also a little aslant, the finger scrolls and nothing else.
+  const start = await scrolled();
+  await (
+    await finger(page, text, [20, 120])
+  )();
+  await page.waitForFunction(
+    (from) => document.querySelector('[role="log"]').scrollTop < from - 60,
+    start,
+  );
+  assert.equal(await bar.count(), 0, "scrolling started a reply");
+  await page.locator(".lr-jump-latest").waitFor();
+  await page.tap(".lr-jump-latest");
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role="log"]');
+    return log.scrollHeight - log.scrollTop - log.clientHeight <= 1;
+  });
+  await frames(page);
+
+  // A swipe that starts on a control does not press it as well.
+  const [rest] = await at(row);
+  const name = row.locator(".lr-message-author [data-person]");
+  const lift = await finger(page, name, [-70, 5]);
+  assert.equal((await at(row))[0], rest - 70, "the row is not at the finger");
+  await lift();
+  await bar.waitFor();
+  // The finger also drifted down a little: that scrolled nothing.
+  await atEnd(page, "after swiping a message");
+  assert.ok(
+    await page.evaluate(() =>
+      document.activeElement.matches(".lr-composer textarea"),
+    ),
+    "the composer has no focus after a swipe",
+  );
+  assert.equal(
+    await page.locator("dialog[open]").count(),
+    0,
+    "the swipe also pressed the author's name",
+  );
+  await page.waitForFunction(
+    () => !document.querySelector(".lr-message-swipe"),
+  );
+  assert.equal((await at(row))[0], rest, "the row did not go back");
+
+  // Held, the message opens its menu; the sheet goes with the finger.
+  const sheet = page.locator(".ui-sheet");
+  const held = await finger(page, text);
+  await sheet.waitFor();
+  await held();
+  const grip = sheet.locator(".ui-sheet__grip");
+  const settled = () =>
+    sheet.evaluate((element) =>
+      Promise.all(
+        element.getAnimations().map((animation) => animation.finished),
+      ),
+    );
+  await settled();
+  const [, top] = await at(sheet);
+  const early = await finger(page, grip, [0, 60]);
+  assert.equal(
+    (await at(sheet))[1],
+    top + 60,
+    "the sheet is not at the finger",
+  );
+  await early();
+  await settled();
+  assert.equal((await at(sheet))[1], top, "the sheet did not go back up");
+  await (
+    await finger(page, grip, [0, 160])
+  )();
+  await sheet.waitFor({ state: "detached" });
+
+  // Held on a link, the menu starts with the link; lifting opens neither.
+  const pressed = await finger(page, row.locator(".lr-md-link"));
+  await sheet.getByRole("menuitem", { name: "Link öffnen" }).waitFor();
+  await pressed();
+  await settled();
+  assert.match(
+    await sheet.locator(".lr-message-menu").innerText(),
+    /^https:\/\/example\.org\/regeln\s+Link kopieren\s+Link öffnen/,
+    "the menu does not start with the link",
+  );
+  await sheet.getByRole("menuitem", { name: "Link öffnen" }).tap();
+  const question = page.getByRole("alertdialog", {
+    name: "Gelabber verlassen?",
+  });
+  await question.getByRole("button", { name: "Abbrechen" }).tap();
+  await question.waitFor({ state: "detached" });
+
+  // A tap on the time shows its date beside it, the next one closes it, also
+  // on the line under another message's time: that one keeps its date.
+  const date = page.getByRole("dialog", { name: "Datum und Uhrzeit" });
+  await row.locator("time").tap();
+  await date.getByText("Donnerstag, 1. Januar 2026").waitFor();
+  assert.equal(await sheet.count(), 0, "the date opened as a sheet");
+  await page.getByText("Nachricht 20:").tap();
+  await date.waitFor({ state: "detached" });
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await row.locator(".lr-md-code").tap();
+  await page.locator(".ui-toast").getByText("Kopiert").waitFor();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "npm test",
+  );
+  await done(device);
+}
+
 const VOICE_STATES = {
   "in a call with a stream": {
     status: "joined",
@@ -527,6 +704,200 @@ async function blockedSound() {
 }
 
 const IN_A_CALL = VOICE_STATES["in a call"];
+
+/** The call bar's buttons that are drawn, which of them are not whole on the
+ * screen or lie under another, and whether the status word is whole. */
+const phoneBar = (page) =>
+  page.evaluate(() => {
+    const buttons = [
+      ...document.querySelectorAll(
+        ".voice-session-dock :is(.voice-controls button, .voice-call-view-open, .voice-control-leave)",
+      ),
+    ].filter((button) => button.getClientRects().length > 0);
+    const name = (button) => button.getAttribute("aria-label");
+    return {
+      names: buttons.map(name),
+      status: (() => {
+        const word = document.querySelector(".voice-session-status strong");
+        return word.scrollWidth <= word.clientWidth;
+      })(),
+      cut: buttons
+        .filter((button) => {
+          const box = button.getBoundingClientRect();
+          const y = (box.top + box.bottom) / 2;
+          return ![box.left + 2, box.right - 2].every((x) =>
+            button.contains(document.elementFromPoint(x, y)),
+          );
+        })
+        .map(name),
+    };
+  });
+
+const GO_LIVE = "Live gehen, nur am Computer";
+const CALL_VIEW = "Anrufansicht öffnen";
+
+/** "Live gehen" on a phone (GEL-352): there wherever it fits, and never at
+ * the cost of the controls that do something. */
+async function goLiveOnPhone() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  await page.addScriptTag({ type: "module", url: callState });
+  await page.waitForFunction(() => window.smokeCall);
+  const seat = { channelId: VOICE, muted: false, deafened: false };
+  await page.evaluate((roster) => window.smokeRoster(roster), {
+    [SERVER]: { [ME]: seat, [JONAS]: seat },
+  });
+  const inACall = { ...IN_A_CALL, connection: "connected" };
+  const watching = {
+    ...inACall,
+    sourceSubscriptions: { [JONAS]: { s: true } },
+  };
+  const always = [
+    "Stummschalten",
+    "Eingabeeinstellungen",
+    "Taubschalten",
+    "Ausgabeeinstellungen",
+    "Kamera",
+    "Verlassen",
+  ];
+  for (const [width, height, state, fits, callView = true] of [
+    [320, 568, inACall, true],
+    // One button more, and the narrowest phone has no room left.
+    [320, 568, watching, false],
+    [360, 640, watching, true],
+    [390, 664, watching, true],
+    // On its side the controls share a row with the call's status and people.
+    [568, 320, watching, false, false],
+    [740, 360, watching, true],
+    // The channel list takes its place beside the bar from 801px on.
+    [844, 390, watching, false, false],
+    [932, 430, watching, false],
+    // A tablet has no call view.
+    [1180, 820, watching, true, false],
+  ]) {
+    const where = `${width}x${height}${state === watching ? ", watching a Live" : ""}`;
+    await page.setViewportSize({ width, height });
+    await page.evaluate((next) => window.smokeCall(next), state);
+    await page.locator(".voice-session-dock .voice-control-leave").waitFor();
+    await frames(page);
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .querySelector(".voice-session-dock")
+          .getAnimations()
+          .map((animation) => animation.finished),
+      ),
+    );
+    const bar = await phoneBar(page);
+    assert.deepEqual(bar.cut, [], `${where}: controls cut off or covered`);
+    if (fits) assert.ok(bar.status, `${where}: "Verbunden" is cut off`);
+    assert.deepEqual(
+      [...bar.names].sort(),
+      [
+        ...always,
+        ...(state === watching ? ["Live-Ton"] : []),
+        ...(fits ? [GO_LIVE] : []),
+        ...(callView ? [CALL_VIEW] : []),
+      ].sort(),
+      `${where}: the call bar's controls`,
+    );
+  }
+  await page.setViewportSize(UPRIGHT);
+  // Forced: Playwright waits for a control marked unavailable to be enabled.
+  await page.getByRole("button", { name: GO_LIVE }).tap({ force: true });
+  await page
+    .getByRole("dialog", { name: "Live gehen" })
+    .getByText("Live gehen geht nur am Computer")
+    .waitFor();
+  await done(device);
+}
+
+/** The call view (GEL-350) on every size of phone: its title, who speaks and
+ * its controls are on screen however many people are in the call, the
+ * controls as large as a finger. */
+async function callView() {
+  const device = await phone(UPRIGHT);
+  const { page } = device;
+  await page.addScriptTag({ type: "module", url: callState });
+  await page.waitForFunction(() => window.smokeCall);
+  const seat = { channelId: VOICE, muted: false, deafened: false };
+  const crowd = Array.from({ length: 20 }, (_, i) => id(300 + i));
+  await page.evaluate((roster) => window.smokeRoster(roster), {
+    [SERVER]: Object.fromEntries(
+      [ME, JONAS, ...crowd].map((userId) => [userId, seat]),
+    ),
+  });
+  const open = page.getByRole("button", { name: CALL_VIEW });
+  const sheet = page.getByRole("dialog", { name: "Sofa" });
+  for (const [width, height] of [
+    [320, 568],
+    [390, 664],
+    [740, 360],
+    [932, 430],
+  ]) {
+    const where = `${width}x${height}`;
+    await page.setViewportSize({ width, height });
+    await page.evaluate((next) => window.smokeCall(next), {
+      ...IN_A_CALL,
+      connection: "connected",
+    });
+    await open.waitFor();
+    assert.equal(await sheet.count(), 0, `${where}: opened by itself`);
+    await open.tap();
+    await sheet.waitFor();
+    await sheet.evaluate((element) =>
+      Promise.all(element.getAnimations().map(({ finished }) => finished)),
+    );
+    await frames(page);
+    const seen = await sheet.evaluate((element) => {
+      const whole = (target) => {
+        const box = target.getBoundingClientRect();
+        const y = (box.top + box.bottom) / 2;
+        return (
+          box.top >= 0 &&
+          box.bottom <= innerHeight &&
+          [box.left + 8, box.right - 8].every((x) =>
+            target.contains(document.elementFromPoint(x, y)),
+          )
+        );
+      };
+      const buttons = [
+        ...element.querySelectorAll(".voice-call-view-controls button"),
+      ];
+      return {
+        names: buttons.map((button) => button.getAttribute("aria-label")),
+        hidden: [
+          ...buttons,
+          element.querySelector(".voice-call-view-speaking"),
+        ].filter((target) => !whole(target)).length,
+        small: buttons.filter((button) => {
+          const box = button.getBoundingClientRect();
+          return box.width < 44 || box.height < 44;
+        }).length,
+        // Nobody of the list shows below the controls.
+        below: !element
+          .querySelector(".voice-call-view-controls")
+          .contains(document.elementFromPoint(40, innerHeight - 4)),
+        sideways: element.scrollWidth > element.clientWidth,
+      };
+    });
+    assert.deepEqual(
+      seen,
+      {
+        names: ["Stummschalten", "Taubschalten", "Verlassen"],
+        hidden: 0,
+        small: 0,
+        below: false,
+        sideways: false,
+      },
+      `${where}: the call view`,
+    );
+    await sheet.getByRole("button", { name: "Verlassen" }).tap();
+    await sheet.waitFor({ state: "detached" });
+  }
+  await done(device);
+}
+
 const DESK_STATES = {
   "in a call": IN_A_CALL,
   "with camera and Live on, muted": {
@@ -683,10 +1054,25 @@ try {
   console.log(
     "PASS: upright, only the navigation button is at the top left, in a text channel and in the settings",
   );
+  step = "gestures";
+  await gestures();
+  console.log(
+    "PASS: a finger scrolls the messages, swipes one to answer it, drags its menu down to close it, holds a link for its entries, and taps the time and inline code",
+  );
   step = "phone on its side";
   await blockedSound();
   console.log(
     'PASS: "Ton starten" is on screen on a phone on its side, in the call bar',
+  );
+  step = "go live on a phone";
+  await goLiveOnPhone();
+  console.log(
+    "PASS: a phone's call bar says that going live needs a computer, and keeps every other control on screen from 320px on",
+  );
+  step = "call view";
+  await callView();
+  console.log(
+    "PASS: the call view opens on a press only and keeps who speaks, mute, headset and hang-up on screen, from 320px on and on its side",
   );
   step = "desk";
   await deskStrip();

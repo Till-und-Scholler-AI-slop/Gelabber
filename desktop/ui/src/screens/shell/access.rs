@@ -20,8 +20,8 @@ use crate::icons::{self, Icon};
 use crate::screens::server_settings::roles::{dot, matches, removable_row};
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner, role_color};
-use crate::widgets::{Avatar, AvatarSize, Checkbox, Link, Popover, TextField};
+use crate::theme::{Theme, corner};
+use crate::widgets::{Avatar, Button, Checkbox, Link, Popover, TextField};
 
 /// Whom one of a channel's lists is limited to: its roles and, for who
 /// sees it, single members (GEL-99). Both empty leaves the owner and the
@@ -541,7 +541,7 @@ enum Pressed {
 }
 
 /// `.channel-access__list`: a 36px checkbox row for everyone (muted dot),
-/// one for who is left ("Nur Inhaber", GEL-99), and one per role
+/// one for who is left ("Nur Inhaber", GEL-99, accent dot), and one per role
 /// with its dot; under them where roles are made, a link to Server
 /// settings > Rollen for whom it shows (`roles_href`).
 fn checklist(
@@ -566,12 +566,18 @@ fn checklist(
         value.is_none(),
         false,
     ))
-    .chain([(Row::NoneLeft, list.none_left(), None, none_left, false)])
+    .chain([(
+        Row::NoneLeft,
+        list.none_left(),
+        Some(c.accent),
+        none_left,
+        false,
+    )])
     .chain(in_order(roles).into_iter().map(|r| {
         (
             Row::Role(r.id),
             r.name.as_str(),
-            role_color(r.color),
+            theme.role_color(r.color),
             value.as_ref().is_some_and(|v| v.roles.contains(&r.id)),
             r.self_assignable,
         )
@@ -623,6 +629,8 @@ fn checklist(
     let text = servers::channel_access_make_roles();
     match roles_href {
         Some(_) => {
+            // As high as its line, not as a control's row.
+            ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
                 if ui.add(Link::new(text).style(text::META)).clicked() {
@@ -640,34 +648,10 @@ fn checklist(
     pressed
 }
 
-/// A field's label, with a muted count after it, and its muted hint
-/// under it.
-fn heading(ui: &mut Ui, label: &str, count: Option<usize>, hint: Option<&str>) {
-    let c = Theme::of(ui.ctx()).c;
-    let title = Block::single(ui, label, text::UI, c.text);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), title.height()), Sense::hover());
-    title.paint(ui.painter(), rect.min);
-    let mut name = label.to_owned();
-    if let Some(n) = count {
-        let n = gelabber_i18n::intl::count(n as u64);
-        let b = Block::single(ui, &n, text::UI, c.muted);
-        b.paint(
-            ui.painter(),
-            pos2(rect.left() + title.width() + 6.0, rect.top()),
-        );
-        name = format!("{label} {n}");
-    }
-    crate::widgets::announce(&response, egui::Role::Label, &name);
-    if let Some(hint) = hint {
-        let b = Block::wrapped(ui, hint, text::META, c.muted, ui.available_width());
-        text::show(ui, &b);
-    }
-}
-
-/// "Einzelne Mitglieder" (GEL-99), while the channel is limited: the members added apart from the roles, each with
-/// its remove button, and a search over the server's members that adds
-/// one; it offers only [`addable`] members. Enter adds the first match.
+/// "Einzelne Mitglieder" (GEL-99), while the channel is limited: the
+/// members added apart from the roles, each with its remove button, and
+/// "Mitglied hinzufügen", which opens a search over the server's members;
+/// it offers only [`addable`] members. Enter adds the first match.
 pub fn single_members(
     ui: &mut Ui,
     app: &AppCtx,
@@ -676,16 +660,10 @@ pub fn single_members(
     value: &mut Selection,
     query: &mut String,
 ) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
+    let c = Theme::of(ui.ctx()).c;
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        heading(
-            ui,
-            servers::channel_members_label(),
-            None,
-            Some(servers::channel_members_hint()),
-        );
+        ui.spacing_mut().item_spacing.y = 8.0;
+        text::label(ui, servers::channel_members_label(), text::UI, c.text);
         let added: Vec<&Member> = value
             .as_ref()
             .map(|a| {
@@ -696,108 +674,154 @@ pub fn single_members(
             })
             .unwrap_or_default();
         let mut removed = None;
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for m in &added {
-                if removable_row(ui, app, m, None) {
-                    removed = Some(m.user_id);
-                }
-            }
-        });
-        if let Some(user) = removed {
-            *value = remove_member(value, user);
-        }
-        let search = settings_texts::roles_members_search();
-        let out = TextField::new(id.with("search"), query)
-            .name(search)
-            .placeholder(search)
-            .show(ui);
-        if query.trim().is_empty() {
-            return;
-        }
-        let offered = addable(detail, value, query);
-        if offered.is_empty() {
-            let b = Block::wrapped(
-                ui,
-                settings_texts::roles_members_none_found(),
-                text::META,
-                c.muted,
-                ui.available_width(),
-            );
-            text::show(ui, &b);
-            return;
-        }
-        let mut chosen = out.submitted.then(|| offered[0].user_id);
-        let width = ui.available_width();
-        egui::ScrollArea::vertical()
-            .id_salt(id.with("results"))
-            .max_height(6.0 * 36.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                for m in offered {
-                    let label = servers::channel_member_add(&m.name);
-                    if member_row(
-                        ui,
-                        app,
-                        id.with(("add", m.user_id)),
-                        width,
-                        m,
-                        None,
-                        Some(&label),
-                    )
-                    .clicked()
-                    {
-                        chosen = Some(m.user_id);
+        if !added.is_empty() {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for m in &added {
+                    if removable_row(ui, app, m, None) {
+                        removed = Some(m.user_id);
                     }
                 }
             });
-        if let Some(user) = chosen {
-            *value = add_member(value, user);
+        }
+        if let Some(user) = removed {
+            *value = remove_member(value, user);
+        }
+        let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+        let button = ui.add(
+            Button::new(servers::channel_member_choose())
+                .small()
+                .icon(Icon::Plus),
+        );
+        if button.clicked() {
+            open = !open;
+        }
+        if open {
+            let chosen = Popover::new(id, button.rect)
+                .min_width(280.0)
+                .max_width(280.0)
+                .padding(12.0)
+                .show(ui.ctx(), |ui| {
+                    member_search(ui, app, id, detail, value, query)
+                });
+            match chosen {
+                None => open = false,
+                Some(Some(user)) => {
+                    *value = add_member(value, user);
+                    query.clear();
+                }
+                Some(None) => {}
+            }
+        }
+        if !open {
             query.clear();
         }
+        ui.data_mut(|d| d.insert_temp(id, open));
     });
 }
 
-/// At most this many rows of "Sehen den Kanal"; the rest is counted.
-const SEEN_ROWS: usize = 50;
+/// `.channel-members-add`: the search and whom it finds; whom to add.
+fn member_search(
+    ui: &mut Ui,
+    app: &AppCtx,
+    id: Id,
+    detail: &ServerDetail,
+    value: &Selection,
+    query: &mut String,
+) -> Option<Uuid> {
+    let c = Theme::of(ui.ctx()).c;
+    ui.spacing_mut().item_spacing.y = 8.0;
+    let search = settings_texts::roles_members_search();
+    let out = TextField::new(id.with("search"), query)
+        .name(search)
+        .placeholder(search)
+        .show(ui);
+    crate::widgets::popover::autofocus(&out.response);
+    let offered = addable(detail, value, query);
+    let width = ui.available_width();
+    if offered.is_empty() {
+        let none = servers::channel_members_none();
+        let b = Block::wrapped(ui, none, text::META, c.muted, width - 8.0);
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(width, b.height() + 8.0), Sense::hover());
+        b.paint(ui.painter(), rect.min + Vec2::splat(4.0));
+        crate::widgets::announce(&response, egui::Role::Label, none);
+        return None;
+    }
+    // Enter in an empty search names nobody.
+    let mut chosen = (out.submitted && !query.trim().is_empty()).then(|| offered[0].user_id);
+    egui::ScrollArea::vertical()
+        .id_salt(id.with("results"))
+        .max_height((ui.ctx().content_rect().height() / 2.0).min(320.0))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            for m in offered.iter().take(SHOWN_ROWS) {
+                let label = servers::channel_member_add(&m.name);
+                let id = id.with(("add", m.user_id));
+                if member_row(ui, app, id, width, m, None, Some(&label)).clicked() {
+                    chosen = Some(m.user_id);
+                }
+            }
+            more(ui, offered.len());
+        });
+    chosen
+}
+
+/// "und {n} weitere" under a list of `count` cut at [`SHOWN_ROWS`].
+fn more(ui: &mut Ui, count: usize) {
+    if count <= SHOWN_ROWS {
+        return;
+    }
+    let c = Theme::of(ui.ctx()).c;
+    let more = servers::channel_seen_by_more((count - SHOWN_ROWS) as u64);
+    let b = Block::wrapped(ui, &more, text::META, c.muted, ui.available_width());
+    crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &more);
+}
+
+/// At most this many rows of a list of members; the rest is counted.
+const SHOWN_ROWS: usize = 50;
 
 /// "Sehen den Kanal" with the count (GEL-99): who sees the channel with
 /// the dialog's choice, as it changes, the owner marked with the crown and
-/// administrators by name; at most [`SEEN_ROWS`] rows, then "und {n}
+/// administrators by name; at most [`SHOWN_ROWS`] rows, then "und {n}
 /// weitere". Open, and seen by every member, it says "Alle {n} Mitglieder".
 pub fn seen_by_list(ui: &mut Ui, app: &AppCtx, id: Id, detail: &ServerDetail, value: &Selection) {
     let c = Theme::of(ui.ctx()).c;
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.spacing_mut().item_spacing.y = 8.0;
         let seeing = seen_by(detail, value);
-        heading(ui, servers::channel_seen_by(), Some(seeing.len()), None);
+        let label = servers::channel_seen_by();
         if value.is_none() && seeing.len() == detail.members.len() {
+            text::label(ui, label, text::UI, c.text);
             let all = servers::channel_seen_by_all(detail.members.len() as u64);
-            let b = Block::wrapped(ui, &all, text::BODY, c.muted, ui.available_width());
+            let b = Block::wrapped(ui, &all, text::META, c.muted, ui.available_width());
             crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &all);
             return;
         }
+        let count = gelabber_i18n::intl::count(seeing.len() as u64);
+        let label = format!("{label} ({count})");
+        crate::widgets::announce(
+            &text::label(ui, &label, text::UI, c.text),
+            egui::Role::Label,
+            &label,
+        );
         let width = ui.available_width();
         egui::ScrollArea::vertical()
             .id_salt(id.with("rows"))
-            .max_height(6.0 * 36.0)
+            .max_height(200.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                for (m, mark) in seeing.iter().take(SEEN_ROWS) {
+                for (m, mark) in seeing.iter().take(SHOWN_ROWS) {
                     let _ = member_row(ui, app, id.with(m.user_id), width, m, Some(*mark), None);
                 }
             });
-        if seeing.len() > SEEN_ROWS {
-            let more = servers::channel_seen_by_more((seeing.len() - SEEN_ROWS) as u64);
-            let b = Block::wrapped(ui, &more, text::META, c.muted, width);
-            crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &more);
-        }
+        more(ui, seeing.len());
     });
 }
 
-/// A 36px row: avatar 24, the name, and for "Sehen den Kanal" the owner's
+/// A 40px row: avatar 32, the name, and for "Sehen den Kanal" the owner's
 /// crown or "Administrator" after it. With `button` it is a button of
 /// that name (the search's results), else a label naming the mark.
 fn member_row(
@@ -811,7 +835,7 @@ fn member_row(
 ) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
     let sense = if button.is_some() {
         Sense::click()
     } else {
@@ -852,10 +876,9 @@ fn member_row(
         crate::widgets::focus_ring(ui.painter(), row, theme.radius.sm, &theme);
     }
     let mid = row.center().y;
-    let av = Rect::from_min_size(pos2(row.left() + 4.0, mid - 12.0), vec2(24.0, 24.0));
+    let av = Rect::from_min_size(pos2(row.left() + 4.0, mid - 16.0), vec2(32.0, 32.0));
     Avatar::new(Some(member.user_id), name)
         .image(member.server_avatar(), app.images)
-        .size(AvatarSize::Px(24))
         .paint(ui, av);
     let x = av.right() + 10.0;
     let after = match mark {

@@ -11,11 +11,12 @@ pub use accounts::{AccountChange, change_account, origin};
 
 pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
-pub use session::{Session, SessionStatus, account_locale};
+pub use session::{Session, SessionStatus, account_locale, account_time_format};
 
 use std::time::Duration;
 
 use egui::Ui;
+use gelabber_client::store::conversation_call;
 use gelabber_client::{ApiError, Client};
 use serde_json::Value;
 
@@ -188,7 +189,13 @@ impl GelabberApp {
     /// "Verlassen" (GEL-290).
     pub fn resume_call(&mut self, intent: &gelabber_call::logic::CallIntent) {
         self.call.resume(intent);
-        self.toasts.call_resumed(&intent.channel_name);
+        let name = &intent.channel_name;
+        self.toasts
+            .call_resumed(if conversation_call(intent.server_id, intent.channel_id) {
+                gelabber_i18n::voice::call_resumed_conversation(name)
+            } else {
+                gelabber_i18n::voice::call_resumed(name)
+            });
     }
 
     pub fn navigate(&mut self, href: &str) {
@@ -369,12 +376,17 @@ impl GelabberApp {
             self.toasts.text_size(said);
         }
         // The account's theme (or the one stored for the first paint), text
-        // size and motion, on every page.
-        screens::settings::apply_preferences(&ctx, &self.client);
+        // size and motion, on every page. A server's accent colour (GEL-232)
+        // stays off its settings, like every settings page.
+        let server = match self.nav.route() {
+            Route::ServerSettings(_) => None,
+            route => route.server(),
+        };
+        screens::settings::apply_preferences(&ctx, &self.client, server);
         let theme = Theme::of(&ctx);
         self.background.set(theme.c.bg);
         let screen = ctx.content_rect();
-        ui.painter().rect_filled(screen, 0.0, theme.c.bg);
+        crate::gradient::paint_page(ui.painter(), screen);
         // The first Tab stop of every page.
         let skip = skip_link(ui);
 
@@ -425,6 +437,7 @@ impl GelabberApp {
         screens::settings::appearance::settle_language(&ctx, &self.client, || {
             account_locale(&self.session, &self.client).map(|(_, l)| l)
         });
+        screens::settings::appearance::show_time_format(&ctx, &self.client, &self.session);
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
         screens::voice::sync::sync(&ctx, &self.call, &mut self.toasts, signed_in);
         let in_call = call_busy(&self.call);
@@ -449,6 +462,9 @@ impl GelabberApp {
         }
         hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
+        if signed_in {
+            screens::settings::themes::over_pages(&ctx, &mut app);
+        }
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
         hand_over_jump(&ctx, &mut self.nav);
@@ -607,7 +623,12 @@ impl SkipLink {
             egui::Order::Foreground,
             egui::Id::unique("gelabber-skip-layer"),
         ));
-        painter.rect_filled(self.rect, theme::corner(theme.radius.md), theme.c.accent);
+        theme.accent_fill().paint(
+            &painter,
+            self.rect,
+            theme::corner(theme.radius.md),
+            egui::Stroke::NONE,
+        );
         crate::widgets::focus_ring(&painter, self.rect, theme.radius.md, &theme);
         let block = crate::text::Block::single(
             ui,
@@ -708,6 +729,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Server(_)
             | Route::Channel(_, _)
             | Route::ServerSettings(_)
+            | Route::Whiteboard(_)
             | Route::Settings(_)
             | Route::Dms
             | Route::Friends

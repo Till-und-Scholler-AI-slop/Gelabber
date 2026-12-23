@@ -40,9 +40,10 @@ use super::personal_list::{Personal, PinMove};
 use super::{rail, state};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::chat::forum::menu::{self as post_menu, PostAct};
 use crate::screens::server_settings::roles::{self, color_name};
 use crate::text::{self, Block};
-use crate::theme::{Theme, role_color};
+use crate::theme::Theme;
 use crate::widgets::{Popover, hairline_h, popover};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
@@ -71,6 +72,8 @@ pub enum Owner {
     Listing(Uuid, String, bool),
     /// Someone (GEL-313): the person menu.
     Person(Box<Person>),
+    /// An open post (GEL-272).
+    Post(Uuid),
 }
 
 impl Owner {
@@ -85,7 +88,7 @@ impl Owner {
             | Owner::RailDm(id, _) => *id,
             Owner::AllDms => Uuid::nil(),
             Owner::Live { user, .. } => *user,
-            Owner::Listing(id, ..) => *id,
+            Owner::Listing(id, ..) | Owner::Post(id) => *id,
             Owner::Person(p) => p.user,
         }
     }
@@ -93,31 +96,25 @@ impl Owner {
     /// Its notification target, if it has notifications.
     fn target(&self) -> Option<Target> {
         match self {
-            Owner::Channel(server, ch) if ch.kind == ChannelKind::Text => {
-                Some(Target::channel(ch.id, *server, format!("#{}", ch.name())))
-            }
-            // A voice channel's notifications are those of its chat
-            // (GEL-211).
-            Owner::Channel(server, ch) => {
-                Some(Target::channel(ch.id, *server, ch.name().to_owned()).voice_chat())
-            }
+            Owner::Channel(server, ch) => Some(Target::of_channel(*server, ch)),
             Owner::Category(server, cat) => {
                 Some(Target::category(cat.id, *server, cat.name().to_owned()))
             }
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
-            Owner::RailFolder(..) | Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => {
-                None
-            }
+            Owner::RailFolder(..)
+            | Owner::Live { .. }
+            | Owner::Listing(..)
+            | Owner::Person(_)
+            | Owner::Post(_) => None,
         }
     }
 
     /// The menu's name (`aria-label`).
     fn label(&self) -> String {
         match self {
-            Owner::Channel(_, ch) if ch.kind == ChannelKind::Text => format!("#{}", ch.name()),
-            Owner::Channel(_, ch) => ch.name().to_owned(),
+            Owner::Channel(_, ch) => common::channel_tag(ch.kind, ch.name()),
             Owner::Category(_, cat) => shell::row_menu_category_label(cat.name()),
             Owner::Server(_, name)
             | Owner::RailFolder(_, name)
@@ -127,6 +124,7 @@ impl Owner {
             Owner::AllDms => shell::rail_dms().into(),
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
             Owner::Person(p) => voice::participant_options_label(&p.name),
+            Owner::Post(_) => gelabber_i18n::forums::post_menu().into(),
         }
     }
 }
@@ -246,6 +244,8 @@ enum Act {
     LeaveGroup,
     /// The person menu's (GEL-313).
     Person(person_menu::Act),
+    /// A post's (GEL-272).
+    Post(PostAct),
 }
 
 #[derive(Clone, Debug)]
@@ -443,20 +443,16 @@ fn server_entries(
     entries
 }
 
-/// Which ways the server or folder `id` can go, where the rail can be
-/// arranged.
-fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Option<Moves> {
-    client.with_state(|s| {
-        let beside = s.rail_layout().siblings(id);
-        s.arranges_rail().then(|| Moves {
-            up: beside.first() != Some(&id),
-            down: beside.last() != Some(&id),
-        })
-    })
+/// Which ways the server or folder `id` can go on the rail.
+fn rail_moves(client: &gelabber_client::Client, id: Uuid) -> Moves {
+    let beside = client.with_state(|s| s.rail_layout().siblings(id));
+    Moves {
+        up: beside.first() != Some(&id),
+        down: beside.last() != Some(&id),
+    }
 }
 
-/// Which ways a row of the channel list can go (GEL-174), where the server
-/// keeps an order.
+/// Which ways a row of the channel list can go (GEL-174).
 fn list_moves(
     client: &gelabber_client::Client,
     server: Uuid,
@@ -464,7 +460,7 @@ fn list_moves(
     unseen: &[Uuid],
 ) -> Option<Moves> {
     client.with_state(|s| {
-        let detail = s.detail(server).filter(|d| d.keeps_order())?;
+        let detail = s.detail(server)?;
         Some(Moves {
             up: detail.stepped(row, Direction::Up, unseen).is_some(),
             down: detail.stepped(row, Direction::Down, unseen).is_some(),
@@ -475,8 +471,7 @@ fn list_moves(
 /// The rail's folders for the server, where there is another server to
 /// share one with.
 fn rail_folders(client: &gelabber_client::Client, server: Uuid) -> Option<FolderChoices> {
-    let (layout, offered) =
-        client.with_state(|s| (s.rail_layout(), s.arranges_rail() && s.servers.len() > 1));
+    let (layout, offered) = client.with_state(|s| (s.rail_layout(), s.servers.len() > 1));
     if !offered {
         return None;
     }
@@ -752,11 +747,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }),
         _ => false,
     };
-    // A v0.30 server knows no category settings (remove in v0.32).
-    let target = owner.target().filter(|target| {
-        target.scope != SettingScope::Category || app.client.with_state(|s| s.category_settings)
-    });
-    let mut out = match target {
+    let mut out = match owner.target() {
         Some(target) => {
             let (own, follows, above, unread) = app.client.with_state(|s| {
                 (
@@ -867,7 +858,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 })
             });
             if !previewing {
-                let moves = rail_moves(app.client, *id);
+                let moves = Some(rail_moves(app.client, *id));
                 let folders = rail_folders(app.client, *id);
                 out.push(Entry::Leaf(Leaf::Separator));
                 out.extend(server_entries(owner, can_invite, moves, folders));
@@ -878,10 +869,8 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             let color = app
                 .client
                 .with_state(|s| Some(s.rail_layout().folder(*id)?.0.role_color()));
-            if let Some(color) = color
-                && let Some(moves) = rail_moves(app.client, *id)
-            {
-                out.extend(folder_entries(moves, color));
+            if let Some(color) = color {
+                out.extend(folder_entries(rail_moves(app.client, *id), color));
             }
         }
         // No entries close the menu: it does not outlast the Live.
@@ -903,6 +892,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             }
         }
         Owner::Person(person) => out.extend(person_leaves(ctx, app, person)),
+        Owner::Post(post) => out.extend(post_leaves(ctx, app, *post)),
         // A conversation's menu: its own entries (GEL-282), then the
         // person's (GEL-313).
         Owner::Dm(id, _) | Owner::RailDm(id, _) => {
@@ -1026,6 +1016,28 @@ fn person_leaves(ctx: &egui::Context, app: &AppCtx, person: &Person) -> Vec<Entr
             })
         })
         .collect()
+}
+
+/// A post's entries as the menu's own.
+fn post_leaves(ctx: &egui::Context, app: &AppCtx, post: Uuid) -> Vec<Entry> {
+    let leaf = |entry| match entry {
+        post_menu::Entry::Separator => Leaf::Separator,
+        post_menu::Entry::Act {
+            act,
+            label,
+            icon,
+            disabled,
+        } => Leaf::Item {
+            label: label.to_owned(),
+            icon: Some(icon),
+            hint: None,
+            danger: act == PostAct::Delete,
+            disabled,
+            act: Act::Post(act),
+        },
+    };
+    let entries = post_menu::entries(ctx, app, post);
+    entries.into_iter().map(leaf).map(Entry::Leaf).collect()
 }
 
 /// The person a DM is with.
@@ -1540,6 +1552,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             overlays::ask(ctx, overlays::confirm::Question::leave_group(*id, name));
         }
         (Owner::Person(person), Act::Person(act)) => person_menu::run(ctx, app, person, act),
+        (Owner::Post(post), Act::Post(act)) => post_menu::run(ctx, app, *post, act),
         (Owner::Dm(dm, _) | Owner::RailDm(dm, _), Act::Person(act)) => {
             if let Some(person) = dm_person(app, *dm) {
                 person_menu::run(ctx, app, &person, act);
@@ -1700,7 +1713,7 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
     let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
     if let Some(swatch) = look.swatch {
         let center = pos2(x + SWATCH / 2.0, rect.center().y);
-        roles::dot(painter, center, role_color(swatch), &theme);
+        roles::dot(painter, center, theme.role_color(swatch), &theme);
         x += SWATCH + 10.0;
     }
     match hint {
@@ -1944,8 +1957,10 @@ mod tests {
     #[test]
     fn a_voice_channels_chat_notifications_are_one_submenu() {
         let now = chrono::Utc::now();
-        let sofa =
-            Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into()).voice_chat();
+        let sofa = Target {
+            voice_chat: true,
+            ..Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into())
+        };
         let entries = notification_entries(
             &sofa,
             notify::Setting::default(),

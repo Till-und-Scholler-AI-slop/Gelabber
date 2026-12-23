@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuSetup, wgpu};
 use gelabber_ui::Launcher;
+use gelabber_ui::app_icon::AppIcon;
 use gelabber_ui::platform::{
     self, Platform, Software, aumid, autostart, instance, log, settings, state, update,
 };
@@ -235,6 +236,8 @@ fn main() -> eframe::Result {
         instance::Claim::First(instance) => instance,
         instance::Claim::Running => return Ok(()),
     };
+    // Before anything else sounds: what a crash left turned down.
+    platform::start_program_volumes();
     autostart::refresh();
     // The language before any window: this device's, the system's or English.
     gelabber_ui::setup::start_locale();
@@ -254,7 +257,7 @@ fn main() -> eframe::Result {
             viewport = viewport.with_position([x, y]);
         }
     }
-    if let Some(icon) = gelabber_ui::window_icon() {
+    if let Some(icon) = AppIcon::at_start().window() {
         viewport = viewport.with_icon(icon);
     }
     let mut platform = Platform::new(Some(instance));

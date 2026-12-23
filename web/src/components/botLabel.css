@@ -1,0 +1,14 @@
+/* "Bot" after a name (GEL-292), the size of a server tag. */
+.bot-label {
+  display: inline-block;
+  flex-shrink: 0;
+  margin-inline-start: 6px;
+  padding: 0 5px;
+  border-radius: var(--lr-radius-sm);
+  background: color-mix(in srgb, var(--lr-accent) 16%, transparent);
+  color: var(--lr-accent-text);
+  font: 600 11px / 16px var(--lr-font);
+  letter-spacing: 0;
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}

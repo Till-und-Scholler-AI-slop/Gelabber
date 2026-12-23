@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
 import { translateIn } from "./i18n/catalog.ts";
 import { language } from "./i18n/catalogs/language.ts";
 import { detectLocale } from "./i18n/locale.ts";
+import { APP_ICONS } from "./interface/preferences.ts";
+import { builtinTheme } from "./theme/presets.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const offline = readFileSync(
@@ -16,8 +18,26 @@ const offline = readFileSync(
 );
 const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
+/** The picture the shell's own styles give the splash. */
+function splashIcon(variant) {
+  const picture = (selector) =>
+    html.match(
+      new RegExp(`${escape(selector)} \\{[^}]*url\\("([^"]+)"\\)`),
+    )?.[1];
+  return (
+    picture(`html[data-app-icon="${variant}"] .boot-splash-icon`) ??
+    picture("      .boot-splash-icon")
+  );
+}
+
 /** Runs the shell's inline script and returns its error listener and the splash. */
-function boot({ stored = null, languages = ["de-DE"], storage } = {}) {
+function boot({
+  stored = null,
+  preferences = null,
+  systemReduces = false,
+  languages = ["de-DE"],
+  storage,
+} = {}) {
   const listeners = [];
   const splash = { attributes: {} };
   splash.setAttribute = (name, value) => (splash.attributes[name] = value);
@@ -29,10 +49,16 @@ function boot({ stored = null, languages = ["de-DE"], storage } = {}) {
     addEventListener: (type, listener, capture) =>
       listeners.push({ type, listener, capture }),
     localStorage: storage ?? {
-      getItem: (key) => (key === "gelabber.locale" ? stored : null),
+      getItem: (key) =>
+        ({
+          "gelabber.locale": stored,
+          "gelabber.interface": preferences && JSON.stringify(preferences),
+        })[key] ?? null,
     },
     navigator: { languages, language: languages[0] },
-    matchMedia: () => ({ matches: true }),
+    matchMedia: (query) => ({
+      matches: query.includes("reduced-motion") ? systemReduces : true,
+    }),
     document: {
       documentElement: {
         lang: "de",
@@ -53,6 +79,8 @@ function boot({ stored = null, languages = ["de-DE"], storage } = {}) {
     HTMLScriptElement,
     ErrorEvent,
     lang: context.document.documentElement.lang,
+    reducedMotion: context.document.documentElement.dataset.reducedMotion,
+    icon: splashIcon(context.document.documentElement.dataset.appIcon),
   };
 }
 
@@ -108,6 +136,52 @@ describe("boot splash", () => {
     expect(boot({ storage, languages: ["de-CH"] }).lang).toBe("de");
   });
 
+  // GEL-252: before the first paint, as useReducedMotion decides later.
+  it.each([
+    [null, "false", "true"],
+    [{ uiScale: "large" }, "false", "true"],
+    [{ motion: "system" }, "false", "true"],
+    [{ motion: "reduce" }, "true", "true"],
+    [{ motion: "full" }, "false", "false"],
+    // The switch of v0.30 and before.
+    [{ reducedMotion: true }, "true", "true"],
+    [{ reducedMotion: false }, "false", "true"],
+    [{ motion: "full", reducedMotion: true }, "false", "false"],
+  ])("with %j stored, reduces motion", (preferences, plays, reduces) => {
+    expect(boot({ preferences }).reducedMotion).toBe(plays);
+    expect(boot({ preferences, systemReduces: true }).reducedMotion).toBe(
+      reduces,
+    );
+  });
+
+  it("follows the system's motion when the storage is blocked", () => {
+    const storage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(boot({ storage }).reducedMotion).toBe("false");
+    expect(boot({ storage, systemReduces: true }).reducedMotion).toBe("true");
+  });
+
+  // GEL-214: before the app runs, the same picture it shows afterwards.
+  it.each(Object.entries(APP_ICONS))("shows the %s icon", (appIcon, src) => {
+    expect(boot({ preferences: { appIcon } }).icon).toBe(src);
+  });
+
+  it("shows the amber icon without a known choice", () => {
+    expect(boot().icon).toBe(APP_ICONS.amber);
+    expect(boot({ preferences: { appIcon: "winter" } }).icon).toBe(
+      APP_ICONS.amber,
+    );
+    const storage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(boot({ storage }).icon).toBe(APP_ICONS.amber);
+  });
+
   it("shows it when the entry script fails to load", () => {
     const { errors, splash, HTMLScriptElement } = boot();
     // Load errors do not bubble: only a capturing listener sees them.
@@ -128,6 +202,31 @@ describe("boot splash", () => {
     expect(splash.attributes).toEqual({});
   });
 });
+
+/** The page colour the offline page takes from the app's paint cache. */
+function offlineColours(cache, systemDark) {
+  const colours = {};
+  runInNewContext(offline.match(/<script>([\s\S]*?)<\/script>/)[1], {
+    localStorage: {
+      getItem: (key) =>
+        key === "gelabber.theme.paint" ? JSON.stringify(cache) : null,
+    },
+    navigator: { languages: ["de"] },
+    matchMedia: () => ({ matches: systemDark }),
+    document: {
+      documentElement: {
+        style: {
+          setProperty: (name, value) => (colours[name] = value),
+          set colorScheme(mode) {
+            colours.mode = mode;
+          },
+        },
+      },
+      querySelector: () => ({ setAttribute() {} }),
+    },
+  });
+  return [colours.mode, colours["--bg"]];
+}
 
 describe("offline page", () => {
   const blocks = Object.fromEntries(
@@ -159,5 +258,28 @@ describe("offline page", () => {
         source.indexOf("document.documentElement.lang = locale;"),
       );
     expect(pick(offline)).toBe(pick(html));
+  });
+
+  // GEL-220: the app cached both while it was on, and the device may have
+  // changed its mode since.
+  it("follows the device with the pair of themes chosen for System", () => {
+    const light = builtinTheme("rose-pine");
+    const dark = builtinTheme("nord");
+    const cache = { theme: light, system: { light, dark } };
+    expect(offlineColours(cache, true)).toEqual([
+      "dark",
+      dark.colors.background,
+    ]);
+    expect(offlineColours(cache, false)).toEqual([
+      "light",
+      light.colors.background,
+    ]);
+    const older = { theme: light, system: true };
+    expect(offlineColours(older, true)).toEqual(["dark", "#17191a"]);
+    const one = { theme: light, system: false };
+    expect(offlineColours(one, true)).toEqual([
+      "light",
+      light.colors.background,
+    ]);
   });
 });

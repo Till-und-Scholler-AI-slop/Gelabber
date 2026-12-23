@@ -20,6 +20,7 @@ import {
 } from "../messages/api.ts";
 import { CodeText } from "../messages/CodeText.tsx";
 import { codeTokens } from "../messages/codeTokens.ts";
+import { useAutoplay } from "../messages/displaySettings.ts";
 import {
   isPendingId,
   useAttachmentText,
@@ -42,13 +43,15 @@ import {
 import type { Attachment } from "../messages/types.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { translate, useT } from "../i18n/catalog.ts";
+import { namedLikeTheme } from "../theme/themeFile.ts";
 import { AltTextDialog } from "./AltTextDialog.tsx";
+import { AttachmentTheme } from "./AttachmentTheme.tsx";
 import { notifyError } from "./toasts.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { useDownload } from "./download.ts";
 import { playable, useCovers, type Covers } from "./fileFace.ts";
-import { CheckIcon, PaperclipIcon } from "./Icons.tsx";
+import { CheckIcon, PaperclipIcon, PauseIcon, PlayIcon } from "./Icons.tsx";
 import {
   imageFit,
   knownImageSize,
@@ -71,7 +74,9 @@ import {
 } from "./playbackSpeed.ts";
 import { RowMenu } from "./RowMenu.tsx";
 import { SpoilerCover } from "./SpoilerCover.tsx";
+import { usePlayback } from "./usePlayback.ts";
 import { VoiceMessage } from "./VoiceMessage.tsx";
+import { useSeen } from "../lib/useSeen.ts";
 
 /** Where my own message's alt texts are changed (#575). */
 export type AltTextTarget = { messageId: string; channelId: string };
@@ -108,6 +113,48 @@ export function AttachmentList({
       ) : null}
       <OtherFiles files={others} {...covers} />
     </div>
+  );
+}
+
+/** One file as large as its place allows, such as a media post's (GEL-276).
+ *  A picture opens the viewer, which steps through the pictures `among` the
+ *  files. */
+export function LargeAttachment({
+  attachment,
+  among,
+  editAlt,
+  ...covers
+}: Covers & {
+  attachment: Attachment;
+  among: Attachment[];
+  editAlt?: AltTextTarget;
+}) {
+  const [editing, setEditing] = useState<Attachment | null>(null);
+  if (!isImageType(attachment.content_type))
+    return <OtherFiles files={[attachment]} {...covers} />;
+  return (
+    <>
+      <AttachmentImage
+        attachment={attachment}
+        gallery={among.filter(
+          (file) => isImageType(file.content_type) && !covers.isCovered(file),
+        )}
+        large
+        onReveal={
+          covers.isCovered(attachment)
+            ? () => covers.onReveal([attachment])
+            : undefined
+        }
+        onEditAlt={editAlt ? setEditing : undefined}
+      />
+      {editAlt && editing ? (
+        <AltTextEditor
+          target={editAlt}
+          attachment={editing}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -184,8 +231,23 @@ function OtherFile({ attachment }: { attachment: Attachment }) {
     hasTextPreview(attachment) &&
     // Still uploading: nothing to read yet.
     !isPendingId(attachment.id)
-  )
-    return <AttachmentText attachment={attachment} />;
+  ) {
+    const text = <AttachmentText attachment={attachment} />;
+    return namedLikeTheme(attachment) ? (
+      <AttachmentTheme
+        attachmentId={attachment.id}
+        file={text}
+        download={
+          <DownloadLink
+            href={attachmentDownloadUrl(attachment.id)}
+            filename={attachment.filename}
+          />
+        }
+      />
+    ) : (
+      text
+    );
+  }
   return <AttachmentFile attachment={attachment} />;
 }
 
@@ -348,6 +410,7 @@ function AttachmentImage({
   gallery,
   tile = false,
   small = false,
+  large = false,
   more,
   moreCount = 0,
   onReveal,
@@ -360,6 +423,8 @@ function AttachmentImage({
   tile?: boolean;
   /** No side longer than SMALL_BOX. */
   small?: boolean;
+  /** Up to its own size, and as high as `--lr-large-height` (chat.css). */
+  large?: boolean;
   /** "+N" over the last tile, for the pictures the mosaic leaves out. */
   more?: string;
   moreCount?: number;
@@ -384,18 +449,34 @@ function AttachmentImage({
   };
   // Size known: the picture's own box, reserved before it arrives, so
   // loading does not move the list.
-  const sized = fit
-    ? {
-        width: `min(100%, ${fit.width}px)`,
-        aspectRatio: `${fit.width} / ${fit.height}`,
-      }
-    : undefined;
+  const sized =
+    large && size
+      ? {
+          width: `min(100%, ${size.width}px, var(--lr-large-height) * ${size.width / size.height})`,
+          aspectRatio: `${size.width} / ${size.height}`,
+        }
+      : fit
+        ? {
+            width: `min(100%, ${fit.width}px)`,
+            aspectRatio: `${fit.width} / ${fit.height}`,
+          }
+        : undefined;
   const colour = placeholderColour(attachment);
   const original = attachment.preview_url ?? attachmentUrl(attachment.id);
   const playsInline =
     attachment.animated === true && attachment.size <= ANIMATED_INLINE_MAX;
+  const autoplay = useAutoplay();
+  const { playing, toggle, watch } = usePlayback(autoplay);
+  // An animation that does not start on its own has a play button, but not
+  // under a spoiler's cover or a "+N".
+  const startable = playsInline && !autoplay && !onReveal && moreCount === 0;
+  const atRest = playsInline && !(startable ? playing : autoplay);
+  // Its still is the thumbnail. Only the server makes one: until it has,
+  // there is nothing to show that does not move.
+  const withoutStill = atRest && attachment.thumbnail !== true;
   const thumbed =
-    attachment.thumbnail === true && !attachment.preview_url && !playsInline;
+    attachment.thumbnail === true &&
+    (atRest || (!attachment.preview_url && !playsInline));
   const src = thumbed ? thumbnailUrl(attachment.id, 400) : original;
   // The thumbnails are measured on the long edge, so each one's width
   // is the picture's share of it; and boxes are drawn with cover, so the
@@ -409,9 +490,11 @@ function AttachmentImage({
     : undefined;
   const wide = Math.max(1, ratio);
   const sizes = thumbed
-    ? tile
-      ? `(max-width: 600px) ${Math.ceil(50 * wide)}vw, ${Math.ceil(200 * wide)}px`
-      : `${Math.ceil(fit ? Math.max(fit.width, fit.height * ratio) : PICTURE_BOX)}px`
+    ? large
+      ? `min(100vw, ${size?.width ?? 800}px)`
+      : tile
+        ? `(max-width: 600px) ${Math.ceil(50 * wide)}vw, ${Math.ceil(200 * wide)}px`
+        : `${Math.ceil(fit ? Math.max(fit.width, fit.height * ratio) : PICTURE_BOX)}px`
     : undefined;
   if (failed && !onReveal)
     return (
@@ -428,6 +511,7 @@ function AttachmentImage({
     "lr-attachment-image",
     sized ? "is-sized" : "",
     tile ? "is-tile" : "",
+    large ? "is-large" : "",
     !size && !tile ? "is-unsized" : "",
   ]
     .filter(Boolean)
@@ -436,7 +520,7 @@ function AttachmentImage({
     ...sized,
     ...(colour ? { backgroundColor: colour } : {}),
   };
-  const picture = (
+  const picture = withoutStill ? null : (
     <img
       key={attempt}
       src={src}
@@ -488,8 +572,12 @@ function AttachmentImage({
   return (
     <div
       className={tile ? "lr-picture is-tile" : "lr-picture"}
+      // Else as wide as what the box holds: nothing yet, or a thumbnail
+      // smaller than the picture.
+      style={sized && { width: sized.width }}
       data-picture={attachment.id}
       tabIndex={attachment.spoiler ? -1 : undefined}
+      {...(startable ? watch : {})}
     >
       <a
         href={original}
@@ -528,6 +616,21 @@ function AttachmentImage({
         ) : null}
         {overlays}
       </a>
+      {startable ? (
+        <button
+          type="button"
+          className="lr-attachment-play"
+          // A neutral name: the pressed state already says whether it plays.
+          aria-label={t("gif.animationLabel", {
+            label: attachment.description ?? attachment.filename,
+          })}
+          aria-pressed={playing}
+          onClick={toggle}
+        >
+          {playing ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
+          {t("attachment.animated")}
+        </button>
+      ) : null}
       <AltTextBadge
         attachment={attachment}
         onEdit={
@@ -870,21 +973,6 @@ function SpeedButton({ video }: { video: RefObject<HTMLVideoElement | null> }) {
       />
     </>
   );
-}
-
-/** Whether the element has been in view, from then on. */
-function useSeen(ref: RefObject<Element | null>): boolean {
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (seen || !element) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref, seen]);
-  return seen;
 }
 
 /** A text file's first lines, more of them in place, and the way to all of

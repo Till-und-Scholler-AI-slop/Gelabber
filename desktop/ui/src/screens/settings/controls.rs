@@ -95,7 +95,7 @@ pub fn header(ui: &Ui, page: Rect, title: &str, context: Option<&str>) {
     let c = &theme.c;
     let painter = ui.painter();
     let bar = Rect::from_min_size(page.min, vec2(page.width(), 52.0));
-    painter.rect_filled(bar, 0.0, c.bg);
+    crate::gradient::paint_page(painter, bar);
     crate::widgets::rule_h(painter, c.border, page.x_range(), page.top() + 51.0);
     let top = page.top() + 14.25;
     let left = page.left() + crate::screens::layout::HEADER_LEAD + 20.0;
@@ -502,18 +502,47 @@ pub fn chips(
     height: f32,
     color: Option<Color32>,
 ) -> Option<usize> {
+    chips_up_to(ui, id, options, selected, height, color, f32::INFINITY)
+}
+
+/// [`chips`] that go on in a new line where the width ends, as on the web
+/// (`flex-wrap`). For a place that can grow in height.
+pub fn chips_wrapped(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    options: &[&str],
+    selected: usize,
+    height: f32,
+) -> Option<usize> {
+    let right = ui.cursor().left() + ui.available_width();
+    chips_up_to(ui, id, options, selected, height, None, right)
+}
+
+fn chips_up_to(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    options: &[&str],
+    selected: usize,
+    height: f32,
+    color: Option<Color32>,
+    right: f32,
+) -> Option<usize> {
+    const GAP: f32 = 8.0;
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let id = scoped(ui.ctx(), Id::unique(("gelabber-chips", id)));
     let mut chosen = None;
     let start = ui.cursor().min;
-    let mut x = start.x;
+    let mut at = start;
     let mut focused_any = None;
     for (i, label) in options.iter().enumerate() {
         let on = i == selected;
         let block = chip_block(ui, label, on);
         let w = block.width() + 24.0 + 2.0;
-        let rect = Rect::from_min_size(pos2(x, start.y), vec2(w, height));
+        if at.x > start.x && at.x + w > right {
+            at = pos2(start.x, at.y + height + GAP);
+        }
+        let rect = Rect::from_min_size(at, vec2(w, height));
         // One Tab stop for the group, the chosen chip (`role=radiogroup`
         // with a roving tabIndex); the arrows move between them.
         let stop = on || ui.memory(|m| m.has_focus(id.with(i)));
@@ -553,13 +582,13 @@ pub fn chips(
         );
         block.paint_tinted(
             painter,
-            pos2(x + 13.0, rect.center().y - block.height() / 2.0),
+            pos2(at.x + 13.0, rect.center().y - block.height() / 2.0),
             Some(color.unwrap_or(c.text)),
         );
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        x += w + 8.0;
+        at.x += w + GAP;
     }
     if let Some(i) = focused_any {
         let (left, right) = ui.input(|inp| {
@@ -580,7 +609,8 @@ pub fn chips(
             chosen = Some(n);
         }
     }
-    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let size = vec2(ui.available_width(), at.y + height - start.y);
+    ui.allocate_exact_size(size, Sense::hover());
     chosen.filter(|i| *i != selected)
 }
 

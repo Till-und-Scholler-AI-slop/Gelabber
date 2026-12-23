@@ -81,6 +81,19 @@ crate::strings! {
     channel_topic_hint = "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand."
         | "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.";
     channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
+    channel_warning_label = "Inhaltswarnung" | "Content warning";
+    channel_warning_hint = "Bevor jemand den Kanal zum ersten Mal öffnet, erscheint ein Hinweis."
+        | "People see a notice before they open the channel for the first time.";
+    channel_warning_none = "Keine" | "None";
+    channel_warning_spoiler = "Spoiler" | "Spoiler";
+    channel_warning_adult = "18+" | "18+";
+    content_notice_spoiler = "Dieser Kanal enthält Spoiler" | "This channel contains spoilers";
+    content_notice_spoiler_confirm = "Kanal anzeigen" | "Show channel";
+    content_notice_adult = "Diese Inhalte sind nur für Erwachsene" | "This content is for adults only";
+    content_notice_adult_confirm = "Ich bin 18 oder älter" | "I am 18 or older";
+    content_notice_hidden = "Wird erst angezeigt, wenn du den Kanal öffnest."
+        | "Shown once you open the channel.";
+    error_content_not_confirmed = "Bestätigung nicht gespeichert." | "Confirmation not saved.";
     channel_category_label = "Kategorie" | "Category";
     channel_no_category = "Ohne Kategorie" | "No category";
     channel_user_limit_label = "Benutzerlimit" | "User limit";
@@ -111,8 +124,9 @@ crate::strings! {
         | "Every member can pick this role.";
     /// The single members a limited channel is opened to (GEL-99).
     channel_members_label = "Einzelne Mitglieder" | "Individual members";
-    channel_members_hint = "Sehen den Kanal auch ohne eine der Rollen."
-        | "See the channel without holding one of the roles.";
+    channel_member_choose = "Mitglied hinzufügen" | "Add member";
+    channel_members_none = "Niemand gefunden, der den Kanal noch nicht sieht."
+        | "No one found who doesn’t see the channel yet.";
     /// Who sees the channel with the dialog's choice (GEL-99).
     channel_seen_by = "Sehen den Kanal" | "Can see the channel";
     /// Who writes in a text channel (GEL-92).
@@ -200,6 +214,36 @@ crate::strings! {
     overview_join = "Beitreten" | "Join";
     /// The row of the call the user is in.
     overview_call_here = "Du bist hier" | "You’re here";
+
+    /// What the server plans (GEL-280).
+    events_heading = "Events" | "Events";
+    events_create = "Event erstellen" | "Create event";
+    events_none = "Es ist kein Event geplant." | "No event is planned.";
+    events_going = "Dabei" | "Going";
+    events_going_not_saved = "Nicht gespeichert." | "Not saved.";
+    events_running = "Läuft" | "Now";
+    events_by_you = "von dir" | "by you";
+    events_edit = "Bearbeiten" | "Edit";
+    events_edit_title = "Event bearbeiten" | "Edit event";
+    events_title = "Titel" | "Title";
+    events_start = "Beginn" | "Start";
+    events_end = "Ende (optional)" | "End (optional)";
+    events_start_day = "Tag des Beginns" | "Start day";
+    events_end_day = "Tag des Endes" | "End day";
+    events_channel = "Sprachkanal" | "Voice channel";
+    events_description = "Beschreibung (optional)" | "Description (optional)";
+    events_cancel = "Event absagen" | "Cancel event";
+    events_cancel_title = "Event absagen?" | "Cancel event?";
+    events_start_too_soon = "Der Beginn muss in der Zukunft liegen."
+        | "The start must be in the future.";
+    events_end_too_soon = "Das Ende muss nach dem Beginn und in der Zukunft liegen."
+        | "The end must be after the start and in the future.";
+    events_start_too_late = "Du kannst höchstens ein Jahr im Voraus planen."
+        | "You can plan up to one year ahead.";
+    events_end_too_late = "Ein Event dauert höchstens 14 Tage."
+        | "An event can last up to 14 days.";
+    error_events_full = "Dieser Server hat schon 100 geplante Events. Sage zuerst eines ab."
+        | "This server already has 100 planned events. Cancel one first.";
     overview_own_screen = "Dein Bildschirm" | "Your screen";
 
     load_server = "Der Server konnte nicht geladen werden." | "The server couldn’t be loaded.";
@@ -693,6 +737,37 @@ pub fn overview_join_requests_waiting(count: u64) -> String {
             format!("{count} person wants to join"),
             format!("{count} people want to join"),
         ),
+    }
+}
+
+/// How many people go to an event.
+pub fn events_going_count(count: u64) -> String {
+    match get() {
+        Locale::De => format!("{count} dabei"),
+        Locale::En => format!("{count} going"),
+    }
+}
+
+/// Who made an event; [`events_by_you`] for the reader.
+pub fn events_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("von {name}"),
+        Locale::En => format!("by {name}"),
+    }
+}
+
+/// From when to when an event is.
+pub fn events_from_to(start: &str, end: &str) -> String {
+    format!("{start} – {end}")
+}
+
+/// What cancelling an event does.
+pub fn events_cancel_hint(title: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("„{title}“ wird gelöscht. Alle, die dabei sind, bekommen Bescheid.")
+        }
+        Locale::En => format!("“{title}” will be deleted. Everyone going will be told."),
     }
 }
 

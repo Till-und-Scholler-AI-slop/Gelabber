@@ -9,11 +9,13 @@ pub mod accounts;
 pub mod aumid;
 pub mod autostart;
 pub mod call_control;
+pub mod contrast;
 pub mod files;
 pub mod idle;
 pub mod inhibit;
 pub mod instance;
 pub mod log;
+pub mod motion;
 pub mod notify;
 mod open;
 pub mod paths;
@@ -29,6 +31,8 @@ pub mod taskbar;
 pub mod title;
 pub mod tray;
 pub mod update;
+#[cfg(all(windows, not(test)))]
+mod windows_settings;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
@@ -65,6 +69,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::GelabberApp;
+use crate::app_icon::AppIcon;
 use crate::route::Route;
 use crate::screens::settings::prefs;
 use crate::screens::{chat, shell};
@@ -76,6 +81,15 @@ pub const FLATPAK_INFO: &str = "/.flatpak-info";
 /// The Flatpak's id (desktop/packaging/flatpak), which its desktop entry,
 /// icon and portal permissions carry; fixed once people have installed it.
 pub const FLATPAK_APP_ID: &str = "io.github.till_und_scholler_ai_slop.Gelabber";
+
+/// Gives back what a crashed run left turned down of other programs, and
+/// turns them down for the calls of this one (GEL-263).
+#[cfg(feature = "media")]
+pub fn start_program_volumes() {
+    if let Some(file) = paths::file("program-volumes.json") {
+        gelabber_call::program_volumes::start(file);
+    }
+}
 
 /// Whether this process runs in a Flatpak sandbox (GEL-249).
 pub fn flatpak() -> bool {
@@ -358,6 +372,8 @@ pub struct Platform {
     updates: update::Updater,
     /// The window title last sent (`titleWith`, or a sign-in page's).
     title: String,
+    /// The window's icon last sent.
+    icon: AppIcon,
     /// The title bar's theme last sent.
     title_bar: Option<egui::SystemTheme>,
     /// The last pass showed the setup screen.
@@ -405,6 +421,7 @@ impl Platform {
             shortcuts: ShortcutLink::default(),
             updates: update::Updater::default(),
             title: "Gelabber".into(),
+            icon: AppIcon::at_start(),
             title_bar: None,
             in_setup: false,
             screen: None,
@@ -476,11 +493,14 @@ impl Platform {
             self.badge = tray::unity::Badge::start(None).map(|b| (b, u32::MAX));
             // winit reports no light or dark on Linux; "System" and the
             // setup screen follow the portal's preference, "System" its
-            // accent colour too.
+            // accent colour too, "Follow system" its motion, and the hint
+            // about high contrast its contrast.
             let scheme = ctx.clone();
             scheme::watch(None, move |change| match change {
                 scheme::Change::Dark(dark) => crate::theme::set_os_dark(&scheme, dark),
                 scheme::Change::Accent(accent) => crate::theme::set_os_accent(&scheme, accent),
+                scheme::Change::ReducedMotion(on) => motion::set_system(&scheme, Some(on)),
+                scheme::Change::MoreContrast(on) => contrast::set_system(&scheme, Some(on)),
             });
             // ... and the desktop theme's colours (Omarchy, KDE).
             if let Some(places) = system_colors::Places::from_env() {
@@ -495,6 +515,10 @@ impl Platform {
         }
         self.tray = tray::Tray::start(self.tray_events.clone(), waker(&self.wake));
         self.updates.start(Instant::now());
+        // Tests keep their animations, whatever the test machine is set to,
+        // and see no hint about its contrast.
+        #[cfg(all(windows, not(test)))]
+        windows_settings::watch(ctx.clone());
         // Tests stay on window input: the process-wide source would leak
         // the test machine's input into every client.
         #[cfg(not(test))]
@@ -823,17 +847,28 @@ impl Platform {
         };
         let call = app.call();
         let channel = call.with_state(crate::screens::voice::session::joined);
-        let name = channel.and_then(|(_, channel)| {
-            app.client()
-                .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
+        let name = channel.and_then(|(server, channel)| {
+            app.client().with_state(|s| s.call_name(server, channel))
         });
         tray.set_call(call.with_state(|s| call_control::InCall::of(s, name)));
     }
 
-    /// The tray's dot, the window title, the taskbar's overlay and the
-    /// launcher's count.
+    /// The tray's icon and dot, the window's icon and title, the taskbar's
+    /// overlay and the launcher's count.
     fn show_unread(&mut self, ctx: &Context, unread: tray::Unread, title: String) {
+        let icon = prefs::app_icon(ctx);
+        if self.icon != icon {
+            self.icon = icon;
+            // winit sets only the title bar's icon on Windows.
+            #[cfg(windows)]
+            if let Some(taskbar) = &mut self.taskbar {
+                taskbar.set_window_icon(icon);
+            }
+            #[cfg(not(windows))]
+            ctx.send_viewport_cmd(ViewportCommand::Icon(icon.window().map(Arc::new)));
+        }
         if let Some(tray) = &mut self.tray {
+            tray.set_icon(icon);
             tray.set_unread(unread);
             tray.set_locale(gelabber_i18n::get());
         }
@@ -916,7 +951,7 @@ impl Platform {
                 user,
                 |server, channel| {
                     client
-                        .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
+                        .with_state(|s| s.call_name(server, channel))
                         .or_else(|| {
                             stored
                                 .filter(|i| (i.server_id, i.channel_id) == (server, channel))
@@ -1024,6 +1059,7 @@ impl Platform {
         {
             account.call = None;
         }
+        gelabber_call::program_volumes::close();
         self.save();
         // The queued writes (state, settings, volumes) finish before the process ends.
         if !paths::flush(Duration::from_secs(3)) {
@@ -1196,6 +1232,34 @@ mod tests {
         let window = stored.window.unwrap();
         assert_eq!((window.width, window.height), (900.0, 700.0));
         drop(config);
+    }
+
+    /// GEL-214: the window gets the chosen icon once, on the setup screen
+    /// too. Windows sets it past egui (taskbar.rs).
+    #[cfg(not(windows))]
+    #[test]
+    fn a_new_app_icon_reaches_the_window_once() {
+        let _config = paths::testing::TempConfig::new("platform-app-icon");
+        let ctx = Context::default();
+        let mut platform = Platform::new(None);
+        let mut icons = || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::Setup);
+            });
+            out.textures_delta.clear();
+            let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+            commands
+                .iter()
+                .filter_map(|c| match c {
+                    ViewportCommand::Icon(icon) => icon.as_deref().cloned(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(icons(), [], "the window opened with it");
+        prefs::update(&ctx, |p| p.app_icon = AppIcon::Light);
+        assert_eq!(icons(), [AppIcon::Light.window().unwrap()]);
+        assert_eq!(icons(), []);
     }
 
     /// GEL-134: closing the window over unsaved server settings keeps it
@@ -1613,6 +1677,7 @@ mod tests {
             set_planned(
                 &ctx,
                 Plan {
+                    server: Uuid::new_v4(),
                     channel: voice,
                     layout: ChatLayout::Column {
                         chat: 320.0,
@@ -1668,6 +1733,7 @@ mod tests {
                     "edited_at": null, "revision": 1, "created_order": 1, "mentions": [],
                 })),
                 r: None,
+                personal: false,
             });
             let mut input = egui::RawInput::default();
             input

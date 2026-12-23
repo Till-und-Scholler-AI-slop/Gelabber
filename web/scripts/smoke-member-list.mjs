@@ -59,6 +59,7 @@ const server = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({
@@ -92,6 +93,7 @@ function detail(count) {
         role_ids: [],
         user_limit: null,
         audio_quality: "standard",
+        topic: null,
       },
     ],
     members: [
@@ -153,8 +155,15 @@ function answer(path, count) {
     path === "/api/users/me/blocks"
   )
     return [];
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+      customThemes: [],
+    };
   if (path === "/api/friends")
     return { friends: [], incoming: [], outgoing: [] };
   const profile = /^\/api\/users\/([^/]+)$/.exec(path)?.[1];

@@ -741,6 +741,11 @@ async fn declared_type_must_match_the_bytes(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     // The field names the position of the rejected file.
     assert_eq!(body["fields"]["attachment_ids.1"], "mismatch", "{body}");
+    // A file that is only saved is checked as well.
+    let bad = upload(&mut owner, &channel_id, "cat.avif", "image/avif", PNG).await;
+    let (status, body) = post_files(&mut owner, &channel_id, &[bad]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["fields"]["attachment_ids.0"], "mismatch", "{body}");
     let page = owner
         .send(
             Method::GET,

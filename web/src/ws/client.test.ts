@@ -416,6 +416,45 @@ describe("gateway client", () => {
     gateway.stop();
   });
 
+  it("stays silent across a new socket until the server says something", () => {
+    let now = 0;
+    const sockets: FakeSocket[] = [];
+    const gateway = new Gateway({
+      url: "ws://test/ws",
+      retryMs: 5,
+      maxRetryMs: 5,
+      heartbeatMs: 20,
+      deadMs: 40,
+      now: () => now,
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    gateway.start();
+    sockets[0]?.emit("open");
+    sockets[0]?.emit("message", '{"op":"h"}');
+    now = 39;
+    expect(gateway.silent()).toBe(false);
+    now = 40;
+    expect(gateway.silent()).toBe(true);
+
+    const atReady: boolean[] = [];
+    gateway.onReady(() => atReady.push(gateway.silent()));
+    gateway.reconnect();
+    expect(sockets[0]?.closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    sockets[1]?.emit("open");
+    expect(atReady).toEqual([true]);
+    sockets[1]?.emit("message", '{"op":"h"}');
+    expect(gateway.silent()).toBe(false);
+
+    gateway.stop();
+    gateway.reconnect();
+    expect(sockets).toHaveLength(2);
+  });
+
   it("gives up on a handshake that never answers", async () => {
     vi.useFakeTimers();
     let now = 0;
@@ -792,10 +831,10 @@ describe("gateway client", () => {
     };
 
     it("opens the gateway on the page's host", () => {
-      expect(gatewayUrl()).toBe("/ws");
+      expect(gatewayUrl()).toBe("/ws?knows=events,forums");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
-        expect(gatewayUrl()).toBe("wss://chat.test/ws");
+        expect(gatewayUrl()).toBe("wss://chat.test/ws?knows=events,forums");
       } finally {
         vi.unstubAllGlobals();
       }

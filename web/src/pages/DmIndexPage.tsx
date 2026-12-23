@@ -21,6 +21,7 @@ import { lastDmId, useLastDm } from "../dms/lastDm.ts";
 import { isGoneError, lastDmStillListed } from "../dms/open.ts";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
+import { listSettled } from "../saved/copy.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
@@ -30,7 +31,9 @@ export function DmIndexPage() {
   const tf = useT(friendsCatalog);
   const client = useQueryClient();
   const userId = useUserId();
-  const { data: dms, isPending, isError, isFetching, refetch } = useDms();
+  const list = useDms();
+  const { data: dms, isError, isFetching, refetch } = list;
+  const settled = listSettled(list);
   const byUser = useLastDm((s) => s.byUser);
   const lastId = lastDmId(byUser, userId);
   const forgetLast = useLastDm((s) => s.forget);
@@ -50,12 +53,21 @@ export function DmIndexPage() {
       forgetLast(userId, lastId);
       return;
     }
-    if (dms && !lastDmStillListed(lastId, dms)) {
+    if (dms && settled && !lastDmStillListed(lastId, dms)) {
       forgetLast(userId, lastId);
     }
-  }, [lastId, dms, detailFailed, lastDetail.error, client, forgetLast, userId]);
+  }, [
+    lastId,
+    dms,
+    settled,
+    detailFailed,
+    lastDetail.error,
+    client,
+    forgetLast,
+    userId,
+  ]);
 
-  if (isPending && !isError) return <MainSkeleton kind="list" />;
+  if (!settled && !dms?.length) return <MainSkeleton kind="list" />;
   if (isError)
     return (
       <div className="p-6">

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
 use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
-use gelabber_i18n::{auth, chat, polls, server_settings, servers};
+use gelabber_i18n::{auth, chat, forums, polls, server_settings, servers};
 
 use crate::screens::chat::time::format_clock;
 
@@ -150,9 +150,15 @@ fn field_label(field: &str) -> Option<&'static str> {
         "details" => auth::field_label_details(),
         "reason" => auth::field_label_reason(),
         "description" => auth::field_label_description(),
+        "title" => servers::events_title(),
+        "starts_at" => servers::events_start(),
+        "ends_at" => servers::events_end(),
+        "channel_id" => servers::events_channel(),
         "welcome_text" => gelabber_i18n::server_settings::welcome_text_label(),
         "rules_text" => servers::rules_label(),
         "topic" => servers::channel_topic_label(),
+        "content_warning" => servers::channel_warning_label(),
+        "tag_ids" => forums::tags_label(),
         "language" => auth::field_label_language(),
         "note" => auth::field_label_note(),
         "expires_in_days" => auth::field_label_expires_in_days(),
@@ -205,6 +211,7 @@ pub fn field_message(field: &str, code: &str) -> String {
             return server_settings::safety_words_too_long().into();
         }
         ("blocked_name_words", _) => return server_settings::safety_words_invalid().into(),
+        ("tag_ids", "invalid") => return forums::tags_gone().into(),
         ("username", "required") => return auth::field_error_username_required().into(),
         ("username", "too_short") => return auth::field_error_username_too_short().into(),
         ("username", "too_long") => return auth::field_error_username_too_long().into(),
@@ -238,6 +245,11 @@ pub fn field_message(field: &str, code: &str) -> String {
         // When a reminder comes (GEL-120).
         ("remind_at", "too_soon") => return chat::schedule_too_soon().into(),
         ("remind_at", "too_late") => return chat::bookmarks_too_late().into(),
+        // When an event is (GEL-280).
+        ("starts_at", "too_soon") => return servers::events_start_too_soon().into(),
+        ("starts_at", "too_late") => return servers::events_start_too_late().into(),
+        ("ends_at", "too_soon") => return servers::events_end_too_soon().into(),
+        ("ends_at", "too_late") => return servers::events_end_too_late().into(),
         // Accepting rules (GEL-160).
         ("version", "outdated") => return auth::field_error_rules_outdated().into(),
         _ => {}
@@ -363,7 +375,12 @@ pub fn error_message(code: &str) -> &'static str {
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => chat::error_scheduled_full(),
         "pins_full" => chat::error_pins_full(),
+        "forum_pins_full" => forums::error_pins_full(),
+        "post_closed" => forums::error_post_closed(),
+        "forum_tags_full" => forums::error_tags_full(),
         "bookmarks_full" => chat::error_bookmarks_full(),
+        "events_full" => servers::error_events_full(),
+        "whiteboard_full" => gelabber_i18n::whiteboard::full(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         "update_required" => auth::error_update_required(),
@@ -1443,7 +1460,11 @@ mod tests {
             "gif_favourites_full",
             "scheduled_full",
             "pins_full",
+            "forum_pins_full",
+            "post_closed",
+            "forum_tags_full",
             "bookmarks_full",
+            "events_full",
             "owns_servers",
             "export_pending",
             "update_required",

@@ -39,6 +39,36 @@ export function animatedImage(bytes: Uint8Array): AnimatedImage | null {
   return image && image.frames > 1 ? image : null;
 }
 
+/** Whether a picture of any format is animated: APNG, and HEIF and AVIF image
+ *  sequences, besides what `animatedImage` reads. */
+export function isAnimated(bytes: Uint8Array): boolean {
+  return animatedImage(bytes) !== null || apng(bytes) || imageSequence(bytes);
+}
+
+/** A PNG with an animation chunk, which comes before the picture's data. */
+function apng(bytes: Uint8Array): boolean {
+  if (ascii(bytes, 1, 3) !== "PNG") return false;
+  let at = 8;
+  while (at + 8 <= bytes.length) {
+    const chunk = ascii(bytes, at + 4, 4);
+    if (chunk === "acTL") return true;
+    if (chunk === "IDAT") return false;
+    // Its length, name and checksum around the data.
+    at += 12 + u32be(bytes, at);
+  }
+  return false;
+}
+
+/** HEIF and AVIF name what they hold in the brands of their first box. */
+function imageSequence(bytes: Uint8Array): boolean {
+  if (ascii(bytes, 4, 4) !== "ftyp") return false;
+  const end = Math.min(u32be(bytes, 0), bytes.length);
+  for (let at = 8; at + 4 <= end; at += 4)
+    if (["avis", "msf1", "hevc", "hevx"].includes(ascii(bytes, at, 4)))
+      return true;
+  return false;
+}
+
 /**
  * The logical screen's size, and the image descriptors counted by walking
  * every block. A cut-off file counts the frames before the cut.
@@ -128,4 +158,8 @@ function u24(bytes: Uint8Array, at: number): number {
 
 function u32(bytes: Uint8Array, at: number): number {
   return u24(bytes, at) + bytes[at + 3]! * 2 ** 24;
+}
+
+function u32be(bytes: Uint8Array, at: number): number {
+  return new DataView(bytes.buffer, bytes.byteOffset).getUint32(at);
 }

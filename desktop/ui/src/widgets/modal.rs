@@ -88,6 +88,15 @@ impl<'a> Modal<'a> {
         body: impl FnOnce(&mut Ui) -> R,
         footer: Option<&mut dyn FnMut(&mut Ui)>,
     ) -> ModalOutput<R> {
+        crate::theme::on_page(ctx, || self.draw(ctx, body, footer))
+    }
+
+    fn draw<R>(
+        self,
+        ctx: &egui::Context,
+        body: impl FnOnce(&mut Ui) -> R,
+        footer: Option<&mut dyn FnMut(&mut Ui)>,
+    ) -> ModalOutput<R> {
         let theme = Theme::of(ctx);
         let c = theme.c;
         let screen = ctx.content_rect();
@@ -175,11 +184,16 @@ impl<'a> Modal<'a> {
                 });
             } else {
                 ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
+                    // The bar floats in the padding: a body that scrolls is
+                    // as wide as one that does not, and as the footer.
+                    let gutter = ui.spacing().scroll.floating_allocated_width;
+                    ui.spacing_mut().scroll.floating_allocated_width = 0.0;
                     egui::ScrollArea::vertical()
                         .id_salt(self.id.with("body"))
                         .max_height(body_max)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
+                            ui.spacing_mut().scroll.floating_allocated_width = gutter;
                             egui::Frame::NONE
                                 .inner_margin(egui::Margin {
                                     left: 24,
@@ -275,4 +289,39 @@ pub fn any_open(ctx: &egui::Context) -> bool {
 /// The top-left of a centred box of `size` inside `screen`.
 pub fn centered(screen: Rect, size: Vec2) -> Pos2 {
     screen.center() - size / 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A body that scrolls is as wide as one that does not: its fields end
+    /// where the footer's buttons do.
+    #[test]
+    fn a_body_that_scrolls_keeps_its_width() {
+        let widths = [100.0, 2000.0].map(|height| {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(Vec2::new(1280.0, 800.0))
+                .with_context_setup(|ctx| {
+                    crate::fonts::install(ctx);
+                    crate::theme::set(ctx, Theme::dark());
+                })
+                .build_ui_state(
+                    |ui, width: &mut f32| {
+                        let modal = Modal::new("modal-width", "Titel");
+                        let body = |ui: &mut Ui| {
+                            let width = ui.available_width();
+                            ui.allocate_space(Vec2::new(width, height));
+                            width
+                        };
+                        *width = modal.show(ui.ctx(), body, None).inner;
+                    },
+                    0.0,
+                );
+            harness.run_steps(4);
+            *harness.state()
+        });
+        assert!(widths[0] > 0.0);
+        assert_eq!(widths[0], widths[1]);
+    }
 }

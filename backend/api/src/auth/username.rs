@@ -98,7 +98,7 @@ pub async fn claim(
 
 /// A username nobody has or had lately: `name` in its characters, as the
 /// migration writes them (`username_base`), and some digits.
-pub(super) async fn generate(conn: &mut PgConnection, name: &str) -> Result<String, ApiError> {
+pub(crate) async fn generate(conn: &mut PgConnection, name: &str) -> Result<String, ApiError> {
     for digits in [4, 4, 4, 6, 6, 8, 8, 8] {
         let number = rand::rng().random_range(10_u32.pow(digits - 1)..10_u32.pow(digits));
         let free: Option<String> = sqlx::query_scalar(

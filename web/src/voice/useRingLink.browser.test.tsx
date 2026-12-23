@@ -15,11 +15,16 @@ import { render } from "vitest-browser-react";
 
 const mocks = vi.hoisted(() => ({
   answerRing: vi.fn<(channelId: string) => Promise<boolean>>(),
+  answerCall: vi.fn<(id: string, accept: boolean) => Promise<boolean>>(),
   joinCall: vi.fn(),
 }));
 vi.mock("../servers/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/api.ts")>()),
   answerRing: mocks.answerRing,
+}));
+vi.mock("../dms/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../dms/api.ts")>()),
+  answerCall: mocks.answerCall,
 }));
 vi.mock("./joinChannel.ts", () => ({ joinCall: mocks.joinCall }));
 
@@ -42,6 +47,11 @@ function VoicePage() {
   return <main>Sofa</main>;
 }
 
+function DmPage() {
+  useRingLink("d1", "d1", "Ada");
+  return <main>Ada</main>;
+}
+
 async function open(at: string) {
   const client = new QueryClient();
   client.setQueryData(blockKeys.list("me", scopeGeneration()), []);
@@ -53,6 +63,11 @@ async function open(at: string) {
         path: "/s/$serverId/c/$channelId",
         component: VoicePage,
       }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/d/$channelId",
+        component: DmPage,
+      }),
     ]),
     history: createMemoryHistory({ initialEntries: [at] }),
   });
@@ -62,7 +77,7 @@ async function open(at: string) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  await expect.element(page.getByText("Sofa")).toBeVisible();
+  await expect.element(page.getByRole("main")).toBeVisible();
   return router;
 }
 
@@ -102,5 +117,27 @@ describe("a voice channel's address that answers a ring", () => {
     applyVoiceSnap("s1", []);
     await open("/s/s1/c/sofa");
     expect(mocks.answerRing).not.toHaveBeenCalled();
+  });
+});
+
+// GEL-322: the push of a call leads to its conversation the same way.
+describe("a conversation's address that answers a call", () => {
+  it("joins while it rings, and only opens the conversation after that", async () => {
+    applyVoiceSnap("d1", []);
+    mocks.answerCall.mockResolvedValue(true);
+    const router = await open("/d/d1#ring");
+    await expect.poll(() => router.state.location.href).toBe("/d/d1");
+    await expect
+      .poll(() => mocks.joinCall.mock.calls)
+      .toEqual([[{ serverId: "d1", channelId: "d1", channelName: "Ada" }]]);
+    expect(mocks.answerCall.mock.calls).toEqual([["d1", true]]);
+    expect(mocks.answerRing).not.toHaveBeenCalled();
+
+    mocks.answerCall.mockResolvedValue(false);
+    await router.navigate({ href: "/d/d1#ring" });
+    await expect.poll(() => mocks.answerCall.mock.calls).toHaveLength(2);
+    await mocks.answerCall.mock.results[1]!.value;
+    await expect.poll(() => router.state.location.href).toBe("/d/d1");
+    expect(mocks.joinCall).toHaveBeenCalledOnce();
   });
 });

@@ -16,7 +16,8 @@ import { useCallDuration } from "./callDuration.ts";
 import { CALL_STATUS_MAX, sendCallStatus, statusRights } from "./callStatus.ts";
 import { EMPTY_OCCUPANCY, useVoiceRoster } from "./roster.ts";
 
-/** "12:34", and the pencil for the status, beside the call's facts. */
+/** "12:34", and the pencil for the status, beside the call's facts. A
+ * conversation's call has no status (GEL-322). */
 export function CallLine({
   server,
   channelId,
@@ -24,8 +25,8 @@ export function CallLine({
 }: {
   server: Pick<Server, "id" | "role" | "permissions">;
   channelId: string;
-  /** Opens the dialog for the status. */
-  onSetStatus: () => void;
+  /** Opens the dialog for the status; absent where the call has none. */
+  onSetStatus?: () => void;
 }) {
   const t = useT(texts);
   const calls = useVoiceRoster((s) => s.calls[server.id]);
@@ -33,7 +34,8 @@ export function CallLine({
   const rights = statusRights(server, channelId, seats, calls, useUserId());
   const call = calls?.[channelId];
   const time = useCallDuration(call?.startedAt ?? null);
-  if (!time && !rights.set) return null;
+  const maySet = rights.set && onSetStatus !== undefined;
+  if (!time && !maySet) return null;
   return (
     <span className="voice-call-line">
       {time ? (
@@ -45,7 +47,7 @@ export function CallLine({
           {time}
         </span>
       ) : null}
-      {rights.set ? (
+      {maySet ? (
         <button
           type="button"
           className="lr-header-icon"

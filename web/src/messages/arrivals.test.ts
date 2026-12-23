@@ -35,11 +35,7 @@ describe("live arrivals", () => {
   });
 
   it("include one's own message on its way", () => {
-    const found = arrivals(
-      rows("1"),
-      [row("1"), row("tmp:a", "me")],
-      "me",
-    );
+    const found = arrivals(rows("1"), [row("1"), row("tmp:a", "me")], "me");
     expect(found.get("tmp:a")).toBe("live");
   });
 

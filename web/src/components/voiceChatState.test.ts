@@ -146,6 +146,17 @@ describe("whether the chat shows", () => {
     expect(items.has("gelabber.voiceChat.open")).toBe(false);
   });
 
+  it("remembers the calls of conversations apart (GEL-322)", () => {
+    setVoiceChatShown("d1", "column", false, true);
+    expect(useVoiceChatState.getState().openInCalls).toBe(false);
+    expect(items.get("gelabber.voiceChat.closedInCalls")).toBe("1");
+    setVoiceChatShown("a", "column", true);
+    expect(useVoiceChatState.getState().openInCalls).toBe(false);
+    setVoiceChatShown("d1", "column", true, true);
+    expect(useVoiceChatState.getState().openInCalls).toBe(true);
+    expect(items.has("gelabber.voiceChat.closedInCalls")).toBe(false);
+  });
+
   it("covers the stage for one channel only, and forgets it", () => {
     setVoiceChatShown("a", "panel", true);
     const state = useVoiceChatState.getState();

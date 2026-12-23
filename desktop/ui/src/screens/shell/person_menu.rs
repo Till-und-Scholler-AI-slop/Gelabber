@@ -43,6 +43,10 @@ pub struct Context {
     pub own: bool,
     /// A deleted account: no menu at all.
     pub deleted: bool,
+    /// A bot (GEL-292): it takes no messages or friend requests, its server
+    /// answers for it, and it is deleted in the settings, not kicked or
+    /// banned.
+    pub bot: bool,
     /// `None` while the friend list is not read: no friendship entry.
     pub relation: Option<Relation>,
     /// The viewer blocks them.
@@ -146,13 +150,14 @@ pub fn person_menu_entries(cx: &Context) -> Vec<Entry> {
     if cx.own {
         return out;
     }
-    if !cx.blocked {
+    if !cx.blocked && !cx.bot {
         out.push(Entry::Act(Act::Message));
     }
     if cx.surface == Surface::ServerChannel && cx.can_write {
         out.push(Entry::Act(Act::Mention));
     }
     if !cx.blocked
+        && !cx.bot
         && let Some(relation) = cx.relation
     {
         out.push(Entry::Act(match relation {
@@ -173,7 +178,9 @@ pub fn person_menu_entries(cx: &Context) -> Vec<Entry> {
     } else {
         Act::Block
     }));
-    out.push(Entry::Act(Act::Report));
+    if !cx.bot {
+        out.push(Entry::Act(Act::Report));
+    }
     if cx.surface.in_server() && cx.moderate {
         out.push(Entry::Separator);
         out.push(Entry::Act(Act::Timeout));
@@ -183,8 +190,10 @@ pub fn person_menu_entries(cx: &Context) -> Vec<Entry> {
         if cx.server_nickname {
             out.push(Entry::Act(Act::ResetNickname));
         }
-        out.push(Entry::Act(Act::Kick));
-        out.push(Entry::Act(Act::Ban));
+        if !cx.bot {
+            out.push(Entry::Act(Act::Kick));
+            out.push(Entry::Act(Act::Ban));
+        }
     }
     out
 }
@@ -257,6 +266,8 @@ pub fn context(ctx: &Egui, app: &AppCtx, person: &Person) -> Context {
         Context {
             own: me == Some(person.user),
             deleted: person.deleted,
+            bot: member.is_some_and(|(_, m)| m.is_bot())
+                || s.profiles.get(&(person.user, None)).is_some_and(|p| p.bot),
             relation: s.friends.as_ref().map(|f| f.relation(person.user)),
             blocked: s.blocks_user(person.user),
             nickname: s.nickname(person.user).is_some(),
@@ -348,6 +359,7 @@ mod tests {
         Context {
             own: false,
             deleted: false,
+            bot: false,
             relation: Some(Relation::None),
             blocked: false,
             nickname: false,
@@ -435,6 +447,22 @@ mod tests {
         assert_eq!(
             acts(&ended),
             [Profile, Message, AddFriend, RemoveNickname, Block, Report].map(Some)
+        );
+    }
+
+    /// GEL-292: a bot takes no messages and no friend requests, its server
+    /// deletes it instead of removing it, and whoever made it answers for it.
+    #[test]
+    fn a_bot_is_mentioned_blocked_and_timed_out_only() {
+        let bot = Context {
+            bot: true,
+            can_write: true,
+            moderate: true,
+            ..cx(Surface::ServerChannel)
+        };
+        assert_eq!(
+            acts(&bot).into_iter().flatten().collect::<Vec<_>>(),
+            [Profile, Mention, Block, Timeout]
         );
     }
 

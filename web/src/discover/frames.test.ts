@@ -23,6 +23,7 @@ vi.mock("../auth/scope.ts", async (importOriginal) => ({
   stampHolds: () => mocks.holds,
 }));
 
+import { readKey } from "../messages/readState.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { declineNotice, joinNotice, joinNoticeText } from "./joinNotices.ts";
 import {
@@ -45,6 +46,7 @@ const server = (id: string, name: string): Server => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id,
   name,
   owner_id: "owner",
@@ -70,6 +72,46 @@ beforeEach(() => {
   mocks.holds = true;
 });
 afterEach(() => setLocale("de", { persist: false }));
+
+// GEL-264
+describe("ca: a content warning was confirmed on another device", () => {
+  const detail = {
+    ...server("home", "Wohnzimmer"),
+    adult: true,
+    adult_notice: true,
+    channel_notices: ["serien", "spaet"],
+  };
+  const heard = async (frame: { c?: string }) => {
+    const queryClient = client();
+    const { userId, generation } = stamp;
+    const key = serverKeys.detail(userId, generation, "home");
+    queryClient.setQueryData(key, detail);
+    queryClient.setQueryData(readKey(stamp), []);
+    await applyDirectoryFrame(queryClient, stamp, {
+      op: "ca",
+      s: "home",
+      ...frame,
+    });
+    // Whether previews show the messages comes with the unread rows.
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryState(readKey(stamp))?.isInvalidated).toBe(
+        true,
+      ),
+    );
+    return queryClient.getQueryData(key);
+  };
+
+  it("takes the channel's notice away, or the server's own", async () => {
+    expect(await heard({ c: "serien" })).toMatchObject({
+      adult_notice: true,
+      channel_notices: ["spaet"],
+    });
+    expect(await heard({})).toMatchObject({
+      adult_notice: false,
+      channel_notices: ["serien", "spaet"],
+    });
+  });
+});
 
 describe("jn: a request was accepted", () => {
   it("reads the server list again and names the new server", async () => {

@@ -10,6 +10,7 @@
 //! predate it show its message as it is.
 
 pub mod account;
+pub mod calls;
 pub mod email;
 pub mod feedback;
 pub mod layouts;
@@ -19,6 +20,7 @@ pub mod push;
 pub mod reports;
 pub mod servers;
 
+pub use calls::*;
 pub use push::*;
 pub use servers::{ChannelName, Starter};
 
@@ -99,6 +101,30 @@ impl Locale {
             }
         });
         Some(found.unwrap_or(Self::En))
+    }
+}
+
+/// The clock an account reads times of day on (`users.time_format`, GEL-260).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum TimeFormat {
+    /// As the language writes it: 24 hours in German and British English.
+    #[default]
+    Auto,
+    H12,
+    H23,
+}
+
+impl TimeFormat {
+    /// `"auto"`, `"h12"` or `"h23"`, exactly; anything else is `None`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "auto" => Some(Self::Auto),
+            "h12" => Some(Self::H12),
+            "h23" => Some(Self::H23),
+            _ => None,
+        }
     }
 }
 

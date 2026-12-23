@@ -6,12 +6,7 @@ import {
   useParams,
   useRouterState,
 } from "@tanstack/react-router";
-import {
-  useEffect,
-  useId,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, type CSSProperties, type ReactNode } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
@@ -54,12 +49,14 @@ import { useInstallation } from "../pwa/install.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
 import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { unreadMark } from "../messages/unreadIndicators.ts";
+import { listSettled } from "../saved/copy.ts";
 import { forgetServer, useServer, useServers } from "../servers/queries.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
 import { JoinStepHost } from "../servers/JoinStepHost.tsx";
 import { RulesBanner } from "../servers/Rules.tsx";
+import { useSuggestedAccent } from "../theme/serverAccent.ts";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
@@ -76,6 +73,7 @@ import {
   openShortcutSheet,
   useShortcutSheetOpen,
 } from "../components/shortcutSheetOpen.ts";
+import { useListedChannelId } from "../forums/queries.ts";
 
 // After the first screen has settled, so it does not land among the start's
 // own notices; not on the page it would lead to.
@@ -337,8 +335,9 @@ function SelectedServer({
   const navigate = useNavigate();
   const userId = useUserId();
   const { data: server, error, isFetching, refetch } = useServer(serverId);
-  const { data: servers, isError: listFailed } = useServers();
-  const listed = servers?.find((row) => row.id === serverId);
+  const list = useServers();
+  const listed = list.data?.find((row) => row.id === serverId);
+  const listedId = useListedChannelId(server, channelId);
   const goneError =
     error instanceof ApiError &&
     (error.code === "not_found" || error.code === "forbidden");
@@ -346,12 +345,16 @@ function SelectedServer({
     serverId,
     goneError,
     server !== undefined || listed !== undefined,
-    servers !== undefined || listFailed,
+    listSettled(list),
   );
   // Blocked by an operator: the list says so, or a read just met it.
   const blockedRead =
     error instanceof ApiError && error.code === "server_blocked";
   const blocked = blockedRead || listed?.blocked === true;
+  useSuggestedAccent(
+    serverId,
+    goneError || blocked ? null : (server ?? listed)?.accent,
+  );
   // Lifted meanwhile: the list (read again) knows first.
   const lifted = blockedRead && listed?.blocked === false;
   useEffect(() => {
@@ -413,7 +416,7 @@ function SelectedServer({
         sidebar={
           server ? (
             <InServer server={server}>
-              <ChannelSidebar server={server} activeChannelId={channelId} />
+              <ChannelSidebar server={server} activeChannelId={listedId} />
             </InServer>
           ) : (
             <SidebarPlaceholder

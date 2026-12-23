@@ -32,6 +32,7 @@ import {
   mergeServer,
   rememberJoinedServer,
   serverKeys,
+  contentAcknowledged,
   rulesAccepted,
 } from "../servers/queries.ts";
 import type { InvitePreview, Server } from "../servers/types.ts";
@@ -74,8 +75,7 @@ export const directoryKeys = {
   /** `useServerTagChoices` (GEL-98). */
   tag: (userId: string, generation: number) =>
     ["user", userId, generation, "directory", "tag"] as const,
-  settings: (userId: string, generation: number, serverId: string) =>
-    ["user", userId, generation, "directory", "settings", serverId] as const,
+  settings: serverKeys.listingSettings,
   requests: (userId: string, generation: number, serverId: string) =>
     ["user", userId, generation, "directory", "requests", serverId] as const,
   requestCount: (userId: string, generation: number, serverId: string) =>
@@ -444,7 +444,7 @@ export function useDirectoryBridge(): void {
   }, [client, userId, generation]);
 }
 
-/** What `jn`, `ra`, `jd` and `jq` change in the cache; other frames pass
+/** What `jn`, `ra`, `ca`, `jd` and `jq` change in the cache; other frames pass
  * by. */
 export async function applyDirectoryFrame(
   client: QueryClient,
@@ -457,6 +457,10 @@ export async function applyDirectoryFrame(
   }
   if (frame.op === "ra" && typeof frame.s === "string") {
     rulesAccepted(client, stamp, frame.s);
+    return;
+  }
+  if (frame.op === "ca" && typeof frame.s === "string") {
+    contentAcknowledged(client, stamp, frame.s, frame.c);
     return;
   }
   if (frame.op === "jd") {

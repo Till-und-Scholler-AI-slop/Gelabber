@@ -12,9 +12,11 @@
 pub mod background;
 mod ffi;
 pub mod opus;
+mod program_volumes;
 pub mod strong_filter;
 mod video_decoder;
 
+pub use program_volumes::{ProgramStream, ProgramVolumes};
 pub use video_decoder::{VideoCodec, VideoDecoder};
 
 /// C ABI version of the native core this crate was written against.
@@ -142,6 +144,15 @@ pub fn video_codecs() -> Result<Value> {
     owned_json(unsafe { ffi::gm_video_codecs() })
 }
 
+/// For tests: how much of the speakers' sound the echo canceller leaves in
+/// the microphone, on generated signals: `{"heardDb","sentDb"}` for
+/// `{"systemEcho"?, "voices"?, "program"?, "driftPpm"?}` (`gm_echo_measure`).
+pub fn measure_echo(options: &Value) -> Result<Value> {
+    let options = json_arg(options)?;
+    // SAFETY: NUL-terminated JSON; the result is a malloc'ed string or null.
+    owned_json(unsafe { ffi::gm_echo_measure(options.as_ptr()) })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Audio {
     /// System audio devices (Linux: PulseAudio API, served by pipewire-pulse
@@ -205,15 +216,20 @@ impl Engine {
 
     /// `{"inputs":[{"id","name"}],"outputs":[...],"input","output"}`; id `""`
     /// is the system default (on Windows the default device, not the default
-    /// communications device).
+    /// communications device). On Windows also `"rawInputs":[id]`, the inputs
+    /// `"rawInput"` of [`Self::configure_audio`] is for.
     pub fn audio_devices(&self) -> Result<Value> {
         // SAFETY: live engine.
         owned_json(unsafe { ffi::gm_audio_devices(self.raw()) })
     }
 
     /// Live audio settings, each optional:
-    /// `{"input"?: id, "output"?: id, "inputGain"?: 0..2, "spatial"?: bool}`,
-    /// the last for voices with a [`Consumer::set_pan`].
+    /// `{"input"?: id, "output"?: id, "inputGain"?: 0..2, "spatial"?: bool,
+    /// "systemEcho"?: bool, "rawInput"?: bool}`, `"spatial"` for voices with
+    /// a [`Consumer::set_pan`]. The last two are for Windows: the echo
+    /// canceller compares with everything the output plays, and the
+    /// microphone without the system's processing. [`Self::audio_levels`]
+    /// tells whether they work (`"echoReference"`, `"rawInput"`).
     pub fn configure_audio(&self, options: &Value) -> Result<()> {
         let options = json_arg(options)?;
         // SAFETY: live engine, NUL-terminated JSON.

@@ -9,15 +9,15 @@ import { layoutGroups } from "../servers/layout.ts";
 import { PERMISSIONS } from "../servers/permissions.ts";
 import { starterName } from "../servers/starterNames.ts";
 import type { Layout } from "../servers/types.ts";
-import { HashIcon, LockIcon, SpeakerIcon } from "./Icons.tsx";
+import { ChannelIcon } from "./ChannelIcon.tsx";
+import { LockIcon } from "./Icons.tsx";
 import { RoleDot } from "./RoleDot.tsx";
 import "./layoutPreview.css";
 
 function ChannelName({ channel }: { channel: Layout["channels"][number] }) {
-  const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
   return (
     <>
-      <Icon size={14} />
+      <ChannelIcon kind={channel.kind} size={14} />
       <span className="layout-name">
         {starterName(channel.name, channel.starter_key)}
       </span>

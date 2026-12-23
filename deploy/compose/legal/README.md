@@ -46,11 +46,62 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   messages written since they joined, also after being added again; who
   left reads nothing more. Deleting the account leaves its groups, and the
   last member to leave deletes the group with its messages and files.
+- **Calls in conversations:** while a call runs in a direct message or
+  group, the server stores who started it and when, whom it rings, and who
+  took or declined it. At its end this is deleted, and a line in the
+  conversation remains: who called, when, how long it lasted and who missed
+  it. It stays until the person who called deletes it or their messages go
+  with their account. Every member of the conversation sees the line. A
+  person's data export contains the calls they started and the ones they
+  missed. To ring a phone the server sends a push message with the name of
+  who calls. The calls run over your own media server and are not recorded.
+- **Whiteboards of servers:** each server has a board on which its members
+  draw lines, notes, rectangles and arrows. The server stores every element
+  with who drew it and when, until it is erased or someone with "Manage
+  server" clears the board; nothing expires on its own. An erased element
+  loses its content at once. Everyone who may see the server sees the board
+  and who drew what. Where someone points is passed on only to the people who
+  have the board open at that moment, with their name, and is never stored.
+  The audit log keeps for 90 days who cleared the board, not what was on it.
+  Deleting the account deletes the person's elements. The data export
+  contains them.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The
   entry stays until the person removes it or their account is deleted, also
   when the message itself is deleted.
+- **Recent conversations on the person's device:** the installed web app keeps
+  the last 50 messages of the 20 conversations a person opened last in the
+  browser's storage (IndexedDB) on their own device, so that they show at
+  once and stay readable without a connection. With them it keeps the names
+  of their servers, channels and direct messages and of the people in those
+  messages. It keeps no files or pictures, no message requests and no
+  messages of people they block. It also keeps no messages of a channel
+  marked as Spoiler or 18+, nor of any channel on an 18+ server; when the
+  mark comes later, the app deletes them once the server has told it. The
+  app deletes them when the person signs out, their session or account ends
+  or they lose access to the conversation, and when it next opens after 30
+  days without use. When it opens, it also deletes the messages of every
+  conversation last opened more than 30 days ago. A message that was deleted
+  or edited while the app was closed therefore leaves the device when the
+  person opens the conversation again, or after 30 days. In a browser tab
+  this is off until the person turns it on; the switch is under Settings ›
+  Privacy, and turning it off deletes everything at once. The
+  server stores nothing for this, and the data export does not change.
+- **What is shared to the installed web app:** when a person shares a text,
+  a link or files from another app to Gelabber, these wait in the browser's
+  storage (IndexedDB) on their own device until the person has picked a
+  conversation. The app deletes them then, when the person cancels, signs
+  out or changes the account, and after ten minutes; if the app is closed by
+  then, when it next opens. The server gets them only when the person sends
+  the message.
+- **Content notices:** a channel can warn of spoilers or adult content, and a
+  server can be marked "18+". When a person confirms such a notice, the
+  server stores which channel or server it was, what the notice warned of
+  and when. "I am 18 or older" is the person's own statement: the server asks
+  for no date of birth and checks nothing. Only the person sees their
+  confirmations. They stay until the channel, the server or the account is
+  deleted. The data export contains them.
 - **Nicknames for friends:** a person can store a name of their own for a
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes
@@ -68,6 +119,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   them with the name, the picture or the profile, for the name also someone
   the person blocks. They stay until the person changes them or the account
   is deleted. The data export contains them.
+- **How messages are shown:** a person can choose whether GIFs play on their
+  own and whether they see link previews and reactions. The server stores
+  the three choices until the person changes them or their account is
+  deleted, and their browser keeps a copy. Only the person sees them. The
+  data export contains them.
+- **Time format:** a person can choose a 12-hour or a 24-hour clock. The
+  server stores the choice with the account's language until the account is
+  deleted. Only the person sees it. The data export contains it.
 - **Servers and folders in the rail:** the server stores the order a person
   gives their servers, and the folders they group them into with their names
   and colours, until they change them or their account is deleted. Only the
@@ -132,6 +191,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   and stays when they leave the server. It is deleted with their account,
   also when the account's other messages stay. The person's data export
   contains it.
+- **Events:** someone who may manage a server's channels can plan an event
+  there, with a title, a text, a time and a voice channel. Everyone who can
+  see that channel sees the event, who created it, how many are going and
+  the names and pictures of the first five. Marking oneself as going is
+  voluntary; whoever does is told when the event begins, moves or is
+  cancelled. The server deletes an event with these marks when it is
+  cancelled, or 30 days after it ended. Deleting an account removes its
+  marks and its name from the events it created. The data export contains
+  the events a person created and those they are going to.
 - **Roles members pick:** a server can offer roles that members choose for
   themselves, for example for an interest. Everyone in the server sees who
   has which role, so a choice can say something about the person. The server
@@ -140,6 +208,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   does not record the choice. The data export contains a person's roles on
   each server, also those someone gave them, and says which of them members
   can pick.
+- **Server statistics:** the owner of a server and members who may manage it
+  see how many people joined, left, asked to join and were active per week,
+  and the channels with the most messages and voice minutes. They see
+  numbers only, never names, and a 1 or 2 only as "fewer than 3". To count
+  each person once, the server stores for each member in which weeks they
+  wrote a message or joined a voice channel, not what, where or how long.
+  Nobody is shown this. It is deleted after 13 weeks and with the account,
+  and the data export contains it. The numbers stay for 53 weeks.
 - **What an invite link shows:** everyone who has a working invite link sees
   the server's name, picture, banner, description and number of members,
   also without an account. It names no members and not who made the link.
@@ -156,6 +232,19 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   their account together with their messages. It goes when the copy itself
   is deleted, for example with the messages of the person who forwarded it.
   Your privacy text should say so.
+- **Forum posts:** a person can open a post with a title in a forum or a
+  media channel; everyone who sees the channel sees it with their name. The
+  title and the post stay when the person deletes the post's first message, for the
+  replies of the others; a moderator can delete the whole post. When the
+  person deletes their account together with their messages, posts nobody
+  else wrote in are deleted; the others stay with their titles, without the
+  person's name. The server also stores which posts a
+  person follows, which nobody else sees. When they stop following a post,
+  the server keeps that they stopped, so that their next reply does not make
+  them follow it again. Both go when the post is deleted, and when the
+  person leaves the server or deletes their account. The data export
+  contains the posts they opened with their titles and the posts they
+  follow.
 - **Status:** a person can show a short status text, one emoji in front
   of it, or both, and choose when the status ends. The server stores the
   text, the emoji and the end with the account. When the end passes, nobody
@@ -182,6 +271,24 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   addresses and no device names. This is off until they tick it, and the
   dialog shows the content. Operators can download it. It stays until the
   feedback entry or the account is deleted.
+- **Bots:** who may manage a server can create bots for it, accounts that a
+  program uses with a token. The server stores who created a bot and when its
+  token was last used, to about 5 minutes. Everyone who may manage the server
+  sees both. They stay until the bot or the server is deleted; deleting the
+  creator's account leaves the bot without their name. The creator's data
+  export contains their bots with these times. A bot's program reads the
+  messages of the channels its roles open to it, with their authors, and may
+  store them outside the server. Your privacy text should say so.
+- **Webhooks:** who may manage a server can create webhooks for its text
+  channels, addresses that another service posts messages to. The server
+  stores who created a webhook and when, and everyone who may manage the
+  server sees both. They stay until the webhook, its channel or the server is
+  deleted; deleting the creator's account leaves the webhook without their
+  name. The creator's data export contains their webhooks. The IP address of a
+  service that posts is counted in Redis for up to a minute, against too many
+  requests, and not stored in the database. The server's log names the
+  webhook and the result of each request, not its text or address. A proxy of
+  your own in front with access logs writes the address to them.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

@@ -209,7 +209,7 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
     });
     // Less motion: the view is where it goes at once, so a test can measure
     // it; `the_view_comes_glides_and_leaves` turns it back on.
-    prefs::update(&h.ctx, |p| p.reduced_motion = true);
+    prefs::update(&h.ctx, |p| p.motion = prefs::Motion::Reduce);
     h.run_steps(4);
     Stage {
         h,
@@ -974,7 +974,7 @@ fn tick(stage: &mut Stage, dt: f64) {
 fn the_view_comes_glides_and_leaves() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-motion", call, &s);
-    prefs::update(&stage.h.ctx, |p| p.reduced_motion = false);
+    prefs::update(&stage.h.ctx, |p| p.motion = prefs::Motion::Full);
     let target = stage.view();
     stage.set(|scene| scene.on_call_page = true);
     stage.scene.lock().unwrap().on_call_page = false;
@@ -1014,7 +1014,7 @@ fn the_view_comes_glides_and_leaves() {
     assert_eq!(floating::hidden(&stage.h.ctx), Some(JONAS));
 
     // Less motion: at once.
-    prefs::update(&stage.h.ctx, |p| p.reduced_motion = true);
+    prefs::update(&stage.h.ctx, |p| p.motion = prefs::Motion::Reduce);
     floating::show_again(&stage.h.ctx);
     tick(&mut stage, 0.01);
     tick(&mut stage, 0.01);

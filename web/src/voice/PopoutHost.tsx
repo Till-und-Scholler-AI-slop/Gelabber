@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { CollapseIcon } from "../components/Icons.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
-import { useServer } from "../servers/queries.ts";
+import { useCallPlace } from "./callPlace.ts";
 import { play, popIn, usePopout, usePopoutOver } from "./popout.ts";
 import { useVoice } from "./voiceStore.ts";
 import { usePictureWakeLock } from "./wakeLock.ts";
@@ -22,7 +22,8 @@ export function PopoutHost() {
     open ? (voice.remote[open.userId]?.[open.kind] ?? null) : null,
   );
   const serverId = useVoice((voice) => voice.serverId);
-  const { data: server } = useServer(open && serverId ? serverId : undefined);
+  const channelId = useVoice((voice) => voice.channelId);
+  const server = useCallPlace(open ? serverId : null, channelId);
   useEffect(() => {
     if (over) popIn();
   }, [over]);

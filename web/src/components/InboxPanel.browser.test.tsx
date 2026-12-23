@@ -69,6 +69,7 @@ const server = (id: string, name: string): Server => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id,
   name,
   owner_id: ME,
@@ -100,6 +101,7 @@ const detail = (
     role_ids: [],
     user_limit: null,
     audio_quality: "standard",
+    topic: null,
   })),
   members: [
     [ME, "Lena"],
@@ -317,6 +319,53 @@ describe("the inbox's mentions", () => {
         has_more: false,
       },
     };
+  });
+
+  // GEL-264
+  it("say only where before the channel's content warning is confirmed", async () => {
+    client.setQueryData(
+      readKey({ userId: ME, generation: scopeGeneration() }),
+      [row("allgemein", wohnzimmer.id, 1, { content_hidden: true })],
+    );
+    await mount();
+    showInbox({ tab: "mentions" });
+    await expect.poll(mentionLinks).toHaveLength(4);
+    const [hidden, voice] = mentionLinks();
+    expect(hidden).toBe(
+      "allgemeinWohnzimmerWird erst angezeigt, wenn du den Kanal öffnest.",
+    );
+    expect(voice).toContain("Film läuft");
+  });
+
+  // GEL-272: a post goes by its forum, whose row the unread rows have.
+  it("say only where before the content warning of a post's forum is confirmed", async () => {
+    client.setQueryData(
+      readKey({ userId: ME, generation: scopeGeneration() }),
+      [row("hilfe", wohnzimmer.id, 0, { content_hidden: true })],
+    );
+    fixture.pages = {
+      first: {
+        mentions: [
+          {
+            ...inServer(
+              message(9, "frage", [BO, "Bo"], `Er stirbt, <@${ME}>`),
+              wohnzimmer,
+              "Regelfrage",
+            ),
+            channel_kind: "post",
+            forum_name: "hilfe",
+            forum_id: "hilfe",
+          },
+        ],
+        has_more: false,
+      },
+    };
+    await mount();
+    showInbox({ tab: "mentions" });
+    await expect.poll(mentionLinks).toHaveLength(1);
+    const [hidden] = mentionLinks();
+    expect(hidden).toContain("Wird erst angezeigt, wenn du den Kanal öffnest.");
+    expect(hidden).not.toMatch(/Er stirbt|Bo|Regelfrage/);
   });
 
   it("lists them newest first without blocked people, and asks for the next page below the last one", async () => {

@@ -9,9 +9,8 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { create } from "zustand";
 
-import { api, ApiError, serverNow } from "../api/client.ts";
+import { api, serverNow } from "../api/client.ts";
 import {
   scopeGeneration,
   stampHolds,
@@ -58,38 +57,14 @@ export type SettingChange = {
 export const settingsKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "notification-settings"] as const;
 
-/** Whether the server has notification settings and "mark as read" for
- * categories. A v0.30 server has none (remove in v0.32). */
-export const useCategoriesSupported = create<{ supported: boolean }>(() => ({
-  supported: false,
-}));
-
-/** Categories come apart from servers and channels: a v0.30 desktop app
- * reads no other scope. */
-async function listCategorySettings(
-  signal?: AbortSignal,
-): Promise<NotificationSetting[]> {
-  try {
-    const rows = await api<NotificationSetting[]>(
-      "/category-notification-settings",
-      { signal },
-    );
-    useCategoriesSupported.setState({ supported: true });
-    return rows;
-  } catch (error) {
-    // A v0.30 server (remove in v0.32).
-    if (!(error instanceof ApiError) || error.status !== 404) throw error;
-    useCategoriesSupported.setState({ supported: false });
-    return [];
-  }
-}
-
+/** Those of categories (GEL-171) have a list of their own. */
 export const listNotificationSettings = async (signal?: AbortSignal) =>
   (
-    await Promise.all([
-      api<NotificationSetting[]>("/notification-settings", { signal }),
-      listCategorySettings(signal),
-    ])
+    await Promise.all(
+      ["/notification-settings", "/category-notification-settings"].map(
+        (path) => api<NotificationSetting[]>(path, { signal }),
+      ),
+    )
   ).flat();
 
 const SCOPE_PATH = {

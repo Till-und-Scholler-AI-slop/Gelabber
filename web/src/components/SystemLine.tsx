@@ -3,6 +3,7 @@
 
 import { useContext } from "react";
 
+import { useSession } from "../auth/session.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { systemText, type LinePerson } from "../messages/system.ts";
@@ -15,7 +16,8 @@ import {
 } from "../messages/types.ts";
 import { useMentions } from "./mentionContext.ts";
 import { JumpTo } from "./messagePaneContext.ts";
-import { formatFull, formatWhen } from "./messageTime.ts";
+import { MessageTime } from "./MessageTime.tsx";
+import { formatWhen } from "./messageTime.ts";
 
 export function SystemLine({
   message,
@@ -33,6 +35,7 @@ export function SystemLine({
   // sees them here; anyone else by the name the line stored.
   const { members } = useMentions();
   const shown = useShownPerson();
+  const viewer = useSession((state) => state.user?.id);
   const nameOf = (person: LinePerson) =>
     shown({
       id: person.id,
@@ -45,7 +48,7 @@ export function SystemLine({
         {message.system.kind === "member_joined" ? (
           <MemberJoined author={message.author} />
         ) : (
-          systemText(message, nameOf)
+          systemText(message, nameOf, viewer)
         )}
       </span>{" "}
       {poll && !poll.deleted ? (
@@ -59,14 +62,13 @@ export function SystemLine({
           </button>{" "}
         </>
       ) : null}
-      <time
+      <MessageTime
         id={whenId}
-        dateTime={message.created_at}
-        title={formatFull(message.created_at)}
+        at={message.created_at}
         className="lr-message-time"
       >
         {formatWhen(message.created_at)}
-      </time>
+      </MessageTime>
     </p>
   );
 }

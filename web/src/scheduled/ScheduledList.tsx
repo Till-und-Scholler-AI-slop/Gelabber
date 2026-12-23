@@ -27,7 +27,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
-import { mentionRoles } from "../messages/mentions.ts";
+import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { can } from "../servers/permissions.ts";
@@ -48,7 +48,8 @@ import { ScheduledEdit } from "./ScheduledEdit.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
 import { formatSendAt } from "./times.ts";
 import "./scheduled.css";
-import { memberPicture } from "../people/displayName.ts";
+import { useContentHidden } from "../messages/hiddenContent.ts";
+import { postName } from "../forums/postName.ts";
 
 const REASONS: Record<string, () => string> = {
   no_access: () => translate(chat, "schedule.reason.noAccess"),
@@ -354,20 +355,21 @@ function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
   const self = useSession((state) => state.user);
   const { target, channel_id } = message;
   const peer = target.kind === "dm" ? target.peer : null;
+  // Who sees a post is its forum's.
+  const forum = target.kind === "channel" ? target.forum_id : null;
+  const inPost = Boolean(forum);
+  const place = forum ?? channel_id;
   return useMemo(() => {
     if (detail) {
-      const named = (rows: ServerDetail["members"]) =>
-        rows.map((member) => ({
-          id: member.user_id,
-          name: member.name,
-          username: member.username,
-          avatar_url: memberPicture(member),
-        }));
-      const channel = detail.channels.find((row) => row.id === channel_id);
+      const channel = detail.channels.find((row) => row.id === place);
       return {
-        members: named(detail.members),
-        mentionable: named(
-          channel ? membersWhoSee(detail, channel) : detail.members,
+        members: mentionMembers(detail.members),
+        mentionable: mentionMembers(
+          channel
+            ? membersWhoSee(detail, channel)
+            : inPost
+              ? []
+              : detail.members,
         ),
         roles: mentionRoles(detail),
         channels: channelOptions(detail),
@@ -389,7 +391,7 @@ function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
       me,
       keywords: false,
     };
-  }, [detail, channel_id, peer, self, me]);
+  }, [detail, inPost, place, peer, self, me]);
 }
 
 function Text({ content }: { content: string }) {
@@ -414,6 +416,10 @@ function Target({
   detail: ServerDetail | undefined;
 }) {
   const t = useT(chat);
+  // A post's title waits for the forum's content notice (GEL-264).
+  const hidden = useContentHidden(
+    (target.kind === "channel" && target.forum_id) || null,
+  );
   if (target.kind === "dm") {
     if (!target.peer)
       return <span className="scheduled-target">{t("schedule.goneDm")}</span>;
@@ -446,7 +452,10 @@ function Target({
       <span className="scheduled-target">{name}</span>
     );
   }
-  const name = `#${starterName(target.channel_name, target.channel_starter_key)} · ${target.server_name}`;
+  const channel = target.forum_name
+    ? postName(target.forum_name, hidden ? "" : target.channel_name)
+    : `#${starterName(target.channel_name, target.channel_starter_key)}`;
+  const name = `${channel} · ${target.server_name}`;
   const voice = detail?.channels.some(
     (channel) => channel.id === channel_id && channel.kind === "voice",
   );

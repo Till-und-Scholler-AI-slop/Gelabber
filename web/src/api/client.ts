@@ -140,11 +140,23 @@ export type ApiErrorCode =
   | "scheduled_full"
   /** The conversation pins as many messages as it may (GEL-116). */
   | "pins_full"
+  /** The server's whiteboard holds as many elements as it may (GEL-284). */
+  | "whiteboard_full"
+  /** A closed forum post takes no new replies (GEL-272). */
+  | "post_closed"
+  /** The forum has as many tags as it may (GEL-272). */
+  | "forum_tags_full"
   /** As many saved messages as an account may have (GEL-120). */
   | "bookmarks_full"
+  /** As many planned events as a server may have (GEL-280). */
+  | "events_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
+  /** The server has as many bots as it may (GEL-292). */
+  | "bots_full"
+  /** The channel or its server has as many webhooks as it may (GEL-337). */
+  | "webhooks_full"
   | "own_manage_server"
   | "administrator_owner_only"
   /** More distinct mentions than the server allows; the body's `limit`
@@ -167,7 +179,12 @@ export type ApiErrorCode =
   | "group_full"
   /** Someone cannot be added to a group (GEL-311). The message names
    * them, in the reader's language, and never says why. */
-  | "group_member_refused";
+  | "group_member_refused"
+  /** The conversation cannot be called right now (GEL-322); why stays
+   * unsaid. */
+  | "call_unavailable"
+  /** No call runs in the conversation any more (GEL-322). */
+  | "call_over";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -617,10 +634,16 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "gif_favourites_full",
   "scheduled_full",
   "pins_full",
+  "whiteboard_full",
+  "post_closed",
+  "forum_tags_full",
   "bookmarks_full",
+  "events_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",
+  "bots_full",
+  "webhooks_full",
   "own_manage_server",
   "administrator_owner_only",
   "too_many_mentions",
@@ -632,6 +655,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "dms_paused",
   "group_full",
   "group_member_refused",
+  "call_unavailable",
+  "call_over",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {
@@ -975,7 +1000,11 @@ function rememberServerClock(response: Response): void {
 
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({ Accept: "application/json" });
+  const headers = new Headers({
+    Accept: "application/json",
+    // Without it the server leaves forums out (GEL-272; remove in v0.33).
+    "X-Gelabber-Knows": "forums",
+  });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {

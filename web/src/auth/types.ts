@@ -1,5 +1,5 @@
 import type { FriendPerson } from "../friends/types.ts";
-import type { Locale } from "../i18n/locale.ts";
+import type { Locale, TimeFormat } from "../i18n/locale.ts";
 import type { ServerTag } from "../people/serverTag.ts";
 import type { PaletteColor, ServerProfile } from "../servers/types.ts";
 
@@ -67,6 +67,8 @@ export type User = ProfileCard & {
   created_at: string;
   /** The account's language: the interface, push texts and mail. */
   locale: Locale;
+  /** The clock times of day are written on (GEL-260). */
+  time_format?: TimeFormat;
   /** When the status text and emoji end (GEL-111); `null` for never. */
   status_until?: string | null;
 };
@@ -80,6 +82,8 @@ export type PublicProfile = ProfileCard & {
   created_at: string;
   /** Its owner deactivated the account (GEL-287). */
   deactivated: boolean;
+  /** A bot of a server the viewer is in (GEL-292); absent for a person. */
+  bot?: boolean;
   /** The viewer may write to them: a DM exists, or the server would open
    * one or send a message request (GEL-320). */
   can_message: boolean;

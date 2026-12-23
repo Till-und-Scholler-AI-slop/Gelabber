@@ -159,7 +159,7 @@ pub(super) fn overlays(
         };
         let mine = message.author.id == me;
         let can_react = conv.can_react;
-        let can_edit = mine && conv.can_send && message.text_editable();
+        let can_edit = mine && conv.can_edit && message.text_editable();
         let blocked = matches!(conv.closed, Some(super::Closed::Blocked(_)));
         let can_forward = !message.is_plain() && !conv.preview && !blocked;
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
@@ -182,6 +182,9 @@ pub(super) fn overlays(
                 })
             })
             .filter(|_| message.system.is_none() && !conv.preview);
+        // The server counts no unread replies of a post the user does not
+        // follow (GEL-272).
+        let counts = client.with_state(|s| s.post_place(channel).is_none() || s.follows(channel));
         let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
@@ -191,6 +194,7 @@ pub(super) fn overlays(
             conv.can_ban
                 && !mine
                 && !message.author.id.is_nil()
+                && !message.author.webhook
                 && client.with_state(|s| {
                     s.detail(*server)
                         .is_some_and(|d| !d.members.iter().any(|m| m.user_id == message.author.id))
@@ -218,7 +222,7 @@ pub(super) fn overlays(
                 delete: can_delete,
                 pinned,
                 saved,
-                mark_unread: !conv.preview,
+                mark_unread: !conv.preview && counts,
             },
         );
         let mut chosen: Option<MenuChoice> = None;

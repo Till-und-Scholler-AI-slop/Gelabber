@@ -142,7 +142,7 @@ fn welcome_error(ui: &mut Ui, app: &mut AppCtx, left: f32, top: f32, width: f32)
 pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     // The header line other pages have, with the channel list's button.
     crate::screens::settings::controls::header(ui, rect, "", None);
     let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
@@ -270,6 +270,47 @@ mod tests {
         crate::app::testkit::wait_for(&mut harness, "the app to stop repainting", |h| {
             !h.ctx.has_requested_repaint()
         });
+    }
+
+    /// GEL-252: while the lists load, the placeholders of the rail, the
+    /// channel list and the page pulse. Under reduced motion they stand
+    /// still, and the app does not draw frame after frame.
+    #[test]
+    fn placeholders_stand_still_under_reduced_motion() {
+        use crate::app::testkit::{HOME, workspace};
+        use crate::screens::settings::prefs::{self, Motion};
+        /// Lets the held requests go at the end, also of a failed test.
+        struct Release(Arc<AtomicBool>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let _config = TempConfig::new("placeholders-still");
+        let release = Release(Arc::new(AtomicBool::new(false)));
+        let hold = release.0.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if path.starts_with("/servers") {
+                while !hold.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            workspace(method, path)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for(&mut harness, "the channel list's placeholder", |h| {
+            h.query_by_label(gelabber_i18n::shell::sidebar_loading_label())
+                .is_some()
+        });
+        prefs::update(&harness.ctx, |p| p.motion = Motion::Reduce);
+        wait_for(&mut harness, "the app to stop repainting", |h| {
+            !h.ctx.has_requested_repaint()
+        });
+        prefs::update(&harness.ctx, |p| p.motion = Motion::Full);
+        for _ in 0..10 {
+            harness.step();
+            assert!(harness.ctx.has_requested_repaint(), "they pulse again");
+        }
     }
 
     /// DmIndexPage and the DM sidebar's placeholder: LoadError and its text.

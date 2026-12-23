@@ -14,12 +14,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::auth::user::{self, ProfilePatch, ProfileSummary, PublicProfile, User};
+use crate::auth::user::{self, ProfilePatch, ProfileSummary, PublicProfile, Reading, User};
 use crate::auth::validate;
 use crate::avatars::NewImage;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::UserFrame;
-use crate::i18n::Locale;
+use crate::i18n::{Locale, TimeFormat};
 use crate::json::Body;
 use crate::mutual::{self, Mutual};
 use crate::operator;
@@ -248,50 +248,54 @@ async fn profile_of(
     }))
 }
 
-/// `PUT /api/me/locale` with `{"locale":"en"}` (issue #515): the account's
-/// language, for both clients, push and mail.
+/// `PUT /api/me/locale` with `{"locale":"en"}` (issue #515), the account's
+/// language, for both clients, push and mail; with `{"time_format":"h12"}`
+/// (GEL-260), its clock; or with both. One left out stays as it is.
 #[derive(Debug, Default, Deserialize)]
 pub struct LocaleBody {
     #[serde(default)]
     pub locale: Option<String>,
+    #[serde(default)]
+    pub time_format: Option<String>,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
-pub struct LocaleResponse {
-    pub locale: Locale,
-}
-
-/// Sets the language and tells the account's other sockets (`lc`).
+/// Saves what `body` holds and tells the account's sockets (`lc`, `tf`).
 async fn put_locale(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Body(body): Body<LocaleBody>,
-) -> Result<Json<LocaleResponse>, ApiError> {
+) -> Result<Json<Reading>, ApiError> {
     let mut errors = FieldErrors::new();
-    let locale = match body.locale.as_deref() {
-        None => {
-            errors.insert("locale", "required");
-            None
-        }
-        Some(raw) => Locale::parse(raw).or_else(|| {
+    let locale = body.locale.as_deref().and_then(|raw| {
+        Locale::parse(raw).or_else(|| {
             errors.insert("locale", "invalid");
             None
-        }),
-    };
+        })
+    });
+    let time_format = body.time_format.as_deref().and_then(|raw| {
+        TimeFormat::parse(raw).or_else(|| {
+            errors.insert("time_format", "invalid");
+            None
+        })
+    });
+    if body.locale.is_none() && body.time_format.is_none() {
+        errors.insert("locale", "required");
+    }
     validate::finish(errors)?;
-    let locale = locale.expect("validated");
-    let saved = user::set_locale(&state.db, user.id, locale)
+    let saved = user::set_reading(&state.db, user.id, locale, time_format)
         .await?
         // The account went between the extractor and the update.
         .ok_or(ApiError::Unauthenticated)?;
-    if let Err(error) = state
-        .gateway
-        .publish_user(user.id, &UserFrame::Locale { l: saved })
-        .await
-    {
-        tracing::debug!(error = error.code(), "locale not announced");
+    let frames = [
+        locale.map(|l| UserFrame::Locale { l }),
+        time_format.map(|f| UserFrame::TimeFormat { f }),
+    ];
+    for frame in frames.into_iter().flatten() {
+        if let Err(error) = state.gateway.publish_user(user.id, &frame).await {
+            tracing::debug!(error = error.code(), "locale not announced");
+        }
     }
-    Ok(Json(LocaleResponse { locale: saved }))
+    Ok(Json(saved))
 }
 
 /// What of `user` goes out live, with the server tag they wear now. A tag

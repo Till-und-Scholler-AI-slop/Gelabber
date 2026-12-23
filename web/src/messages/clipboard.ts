@@ -20,7 +20,7 @@ type ClipboardFiles = {
   items?: ArrayLike<TransferItem> | null;
 };
 
-const EXT: Record<string, string> = {
+export const PICTURE_ENDINGS: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/gif": "gif",
@@ -128,7 +128,7 @@ function named(file: File, now: Date): File {
     .slice(0, 19)
     .replace(/[-:]/g, "")
     .replace("T", "-");
-  const ext = EXT[file.type] ?? "bin";
+  const ext = PICTURE_ENDINGS[file.type] ?? "bin";
   const name = translate(chat, "composer.pastedImageName", { stamp });
   return new File([file], `${name}.${ext}`, {
     type: file.type,

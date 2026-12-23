@@ -9,7 +9,7 @@
     }
   },
   "queue": {
-    "baseBranch": "v0.31",
+    "baseBranch": "v0.32",
     "maxConcurrentSpecs": 3,
     "maxConcurrentTickets": 5,
     "defaultMergeLevel": "B",
@@ -54,6 +54,10 @@
   "packages": {
     "backend": {
       "path": "backend",
+      "ciOnly": [
+        "test",
+        "build"
+      ],
       "commands": {
         "lint": "(cd backend && cargo fmt --all -- --check && CARGO_PROFILE_DEV_DEBUG=0 DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings)",
         "test": "CARGO_PROFILE_DEV_DEBUG=0 .claude/skills/test-services/own-postgres.sh sh backend/build/run-native-ci.sh nextest run --locked --workspace --all-targets"
@@ -65,6 +69,10 @@
     },
     "web": {
       "path": "web",
+      "ciOnly": [
+        "test",
+        "build"
+      ],
       "commands": {
         "lint": "npm --prefix web run lint",
         "typecheck": "(cd web && npx tsc --noEmit)",
@@ -79,6 +87,10 @@
     },
     "desktop": {
       "path": "desktop",
+      "ciOnly": [
+        "test",
+        "build"
+      ],
       "commands": {
         "lint": "desktop/checks.sh lint",
         "test": "desktop/checks.sh test",

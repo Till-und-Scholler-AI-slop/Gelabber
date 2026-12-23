@@ -163,13 +163,16 @@ pub const EPOCH: &str = "00000000-0000-4000-8000-0000000000e0";
 
 /// The `op`s the API's gateway takes from a client (`ClientFrame` in
 /// backend/api/src/gateway/protocol.rs).
-const CLIENT_OPS: [&str; 8] = ["h", "s", "u", "sig", "f", "p", "y", "vst"];
+const CLIENT_OPS: [&str; 10] = ["h", "s", "u", "sig", "f", "p", "y", "vst", "wb", "wbc"];
 
 impl Gateway {
     /// Sends `frame` to the app on every open socket, or on the first one
     /// once it opens.
     pub fn push(&self, frame: Value) {
-        if let (Some(s), Some(n)) = (frame["s"].as_str(), frame["n"].as_u64()) {
+        // A whiteboard counts its changes for itself.
+        if frame["op"] != "wb"
+            && let (Some(s), Some(n)) = (frame["s"].as_str(), frame["n"].as_u64())
+        {
             let topic = (s.to_owned(), frame["c"].as_str().map(str::to_owned));
             self.sequence.lock().insert(topic, n);
         }
@@ -255,6 +258,13 @@ impl Gateway {
                             ok["c"] = frame["c"].clone();
                         }
                         if socket.send(ok.to_string().into()).is_err() {
+                            return;
+                        }
+                    }
+                    // A whiteboard is open, and unchanged since.
+                    if frame["op"] == "wb" && frame["on"] == true {
+                        let open = json!({"op": "wb", "s": frame["s"], "n": 0, "on": true});
+                        if socket.send(open.to_string().into()).is_err() {
                             return;
                         }
                     }
@@ -642,9 +652,11 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
         ("GET", "/notification-privacy") => {
             Reply::json(json!({"hide_content": false, "reactions": "dms", "live_notices": true}))
         }
-        ("GET", "/me/themes") => {
-            Reply::json(json!({"version": 1, "revision": 0, "active": "dark", "customThemes": []}))
-        }
+        ("GET", "/me/themes/v2") => Reply::json(json!({
+            "version": 2, "revision": 0, "active": "dark",
+            "system": {"light": "light", "dark": "dark"}, "useServerAccents": true,
+            "customThemes": [],
+        })),
         _ => Reply::error(404, "not_found"),
     }
 }
@@ -774,6 +786,24 @@ pub fn member_workspace(method: &str, path: &str) -> Option<Reply> {
     server["role"] = json!("member");
     server["permissions"] = json!(["view_channels", "create_invites"]);
     Some(reply)
+}
+
+/// The texts the last frame painted, with their places: what is no node of
+/// the accessibility tree.
+pub fn painted_texts(harness: &Harness<'_, Launcher>) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let shapes = &harness.output().shapes;
+    shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+    out
 }
 
 /// The presence dots the app draws at the bottom right of the avatars that

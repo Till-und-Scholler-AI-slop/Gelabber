@@ -56,12 +56,15 @@ const NARROW_COLUMN = 320;
 /**
  * A voice channel's page: its stage, and its chat beside it. Where the page
  * has no room for both, the open chat takes the stage's place; the stage
- * stays mounted under it, with its call and its view.
+ * stays mounted under it, with its call and its view. The page of a
+ * conversation in its call is laid out so too (`conversation`, GEL-322).
  */
 export function VoiceChatFrame({
   channelId,
   channelName,
   wanted = false,
+  conversation = false,
+  members = <MemberPanelToggle />,
   stage,
   chat,
 }: {
@@ -69,13 +72,16 @@ export function VoiceChatFrame({
   channelName: string;
   /** A message or a search to open the chat at waits for its pane. */
   wanted?: boolean;
+  conversation?: boolean;
+  /** What the page's header ends with, the member list's button. */
+  members?: ReactNode;
   /** The stage; `toggle` is the chat's button for its header. */
   stage: (toggle: ReactNode) => ReactNode;
   /** The message pane, with what its header starts with and its buttons
    * at the end. */
   chat: (actions: ReactNode, title: ReactNode) => ReactNode;
 }) {
-  const view = useVoiceChat(channelId, wanted);
+  const view = useVoiceChat(channelId, wanted, conversation);
   const panel = view.layout.mode === "panel";
   // C shows and hides the chat, in Kino too (design review F8).
   const onChatKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -116,11 +122,14 @@ export function VoiceChatFrame({
             ? chat(
                 <>
                   <VoiceChatClose view={view} />
-                  <MemberPanelToggle />
+                  {members}
                 </>,
                 <>
                   <VoiceChatBack view={view} />
-                  <VoiceChatTitle channelName={channelName} />
+                  <VoiceChatTitle
+                    channelName={channelName}
+                    conversation={conversation}
+                  />
                 </>,
               )
             : chat(null, <VoiceChatTitle />)}
@@ -237,7 +246,13 @@ function VoiceChatColumn({
 /** What the chat's header starts with: "Chat" beside the stage; in the
  * stage's place, the channel's name with "Chat" after it, as the stage's
  * header named the channel. */
-export function VoiceChatTitle({ channelName }: { channelName?: string }) {
+export function VoiceChatTitle({
+  channelName,
+  conversation = false,
+}: {
+  channelName?: string;
+  conversation?: boolean;
+}) {
   const t = useT(voice);
   if (channelName === undefined)
     return (
@@ -248,7 +263,7 @@ export function VoiceChatTitle({ channelName }: { channelName?: string }) {
     );
   return (
     <h2 className="voice-chat-title is-named">
-      <SpeakerIcon size={18} />
+      {conversation ? null : <SpeakerIcon size={18} />}
       <span className="voice-chat-title-name">
         <DetailsTitle name={channelName} />
       </span>

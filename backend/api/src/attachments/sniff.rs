@@ -113,6 +113,9 @@ pub fn matches(content_type: &str, head: &[u8]) -> bool {
                 .iter()
                 .any(|brand| at(8, *brand))
         }
+        // Some AVIFs open with a general HEIF brand (`mif1`, `msf1`) and
+        // name their own only among the compatible ones.
+        "image/avif" => iso_brands(head).any(|brand| brand == b"avif" || brand == b"avis"),
         // Older QuickTime files may open with another top-level atom.
         "video/quicktime" => [b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"]
             .iter()
@@ -122,6 +125,20 @@ pub fn matches(content_type: &str, head: &[u8]) -> bool {
         super::validate::OTHER_TYPE => true,
         _ => false,
     }
+}
+
+/// The brands of an ISO base media file, as far as `head` shows its `ftyp`
+/// box: the main one, then (after the minor version) the compatible ones.
+fn iso_brands(head: &[u8]) -> impl Iterator<Item = &[u8; 4]> {
+    let ftyp = match head {
+        [a, b, c, d, b'f', b't', b'y', b'p', ..] => {
+            let size = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+            &head[..size.clamp(8, head.len())]
+        }
+        _ => &[],
+    };
+    let mut fields = ftyp.as_chunks().0.iter().skip(2);
+    fields.next().into_iter().chain(fields.skip(1))
 }
 
 /// MPEG audio frame sync: eleven set bits, then a valid layer.
@@ -157,6 +174,18 @@ mod tests {
         assert!(matches("image/heic", b"\0\0\0\x18ftypheic"));
         assert!(matches("image/heif", b"\0\0\0\x18ftypmif1"));
         assert!(!matches("image/heic", b"\0\0\0\x20ftypisom"));
+        assert!(matches("image/avif", b"\0\0\0\x18ftypavif\0\0\0\0mif1miaf"));
+        assert!(matches("image/avif", b"\0\0\0\x18ftypavis\0\0\0\0msf1miaf"));
+        assert!(matches("image/avif", b"\0\0\0\x18ftypmif1\0\0\0\0miafavif"));
+        assert!(matches("image/avif", b"\0\0\0\x18ftypmsf1\0\0\0\0avismiaf"));
+        assert!(!matches(
+            "image/avif",
+            b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"
+        ));
+        // The minor version is no brand, nor is what follows the box.
+        assert!(!matches("image/avif", b"\0\0\0\x14ftypmif1avifmiafavif"));
+        assert!(!matches("image/avif", b"\xFF\xD8\xFF\xE0\0\x10JFIF"));
+        assert!(!matches("image/avif", b"\0\0\0\0ftyp"));
         assert!(matches("video/webm", &[0x1A, 0x45, 0xDF, 0xA3, 1]));
         assert!(matches("audio/mpeg", &[0xFF, 0xFB, 0x90, 0x64]));
         assert!(matches("audio/mpeg", b"ID3\x04"));

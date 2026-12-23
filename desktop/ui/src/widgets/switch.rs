@@ -49,9 +49,11 @@ impl Widget for Switch<'_> {
             response.mark_changed();
         }
         if ui.is_rect_visible(rect) {
-            let t = ui
-                .ctx()
-                .animate_bool_with_time(response.id, *self.on, motion::STANDARD);
+            let t = ui.ctx().animate_bool_with_time(
+                response.id,
+                *self.on,
+                motion::time(ui.ctx(), motion::STANDARD),
+            );
             let alpha = if self.disabled { 0.5 } else { 1.0 };
             let track = lerp(c.surface, c.accent, t).gamma_multiply(alpha);
             let border = lerp(c.border_strong, c.accent, t).gamma_multiply(alpha);
@@ -195,9 +197,11 @@ impl Widget for Checkbox<'_> {
                 Stroke::new(1.0, border.gamma_multiply(alpha)),
                 StrokeKind::Inside,
             );
-            let scale = ui
-                .ctx()
-                .animate_bool_with_time(response.id, *self.checked, motion::FAST);
+            let scale = ui.ctx().animate_bool_with_time(
+                response.id,
+                *self.checked,
+                motion::time(ui.ctx(), motion::FAST),
+            );
             if scale > 0.0 {
                 let ink = c.accent_ink.gamma_multiply(alpha);
                 if self.radio {

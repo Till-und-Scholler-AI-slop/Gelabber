@@ -13,10 +13,8 @@ import {
   MicIcon,
   MicOffIcon,
 } from "../../components/Icons.tsx";
-import { translateIn } from "../../i18n/catalog.ts";
-import { themes as themeTexts } from "../../i18n/catalogs/themes.ts";
 import type { Locale } from "../../i18n/locale.ts";
-import { BUILTIN_THEMES } from "../../theme/presets.ts";
+import { BUILTIN_THEMES, themeName } from "../../theme/presets.ts";
 import type { LandingTexts } from "../text.ts";
 import { AppDemo, Avatar, ServerPicture } from "./AppDemo.tsx";
 import { ByHand } from "./ByHand.tsx";
@@ -46,13 +44,11 @@ export function Themes({
   locale: Locale;
   text: LandingTexts;
 }) {
-  const nameOf = ({ id, name }: (typeof BUILTIN_THEMES)[number]) =>
-    id === "dark" || id === "light"
-      ? translateIn(locale, themeTexts, `preset.${id}`)
-      : name;
+  const nameOf = (theme: (typeof BUILTIN_THEMES)[number]) =>
+    themeName(theme, locale);
   return (
     <section className="lp-themes" id="features">
-      <h2>{text("themes.title")}</h2>
+      <h2>{text("themes.title", { count: BUILTIN_THEMES.length })}</h2>
       <div className="lp-themes-try">
         <AppDemo text={text} label={text("themes.app")} start="pictures" />
         <div

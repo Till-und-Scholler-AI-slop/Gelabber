@@ -14,6 +14,7 @@ import {
   useMediaSettings,
   videoSendBudget,
 } from "./settings.ts";
+import { useInstallation } from "../pwa/install.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 
 const field = () =>
@@ -131,6 +132,31 @@ describe("lowering the Lives while someone speaks (GEL-215)", () => {
       liveDuckingStrength: "strong",
       liveDuckingOwn: true,
     });
+  });
+});
+
+describe("a phone whose browser cannot choose the speaker (GEL-350)", () => {
+  const own = Object.getOwnPropertyDescriptor(
+    HTMLMediaElement.prototype,
+    "setSinkId",
+  )!;
+  afterEach(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "setSinkId", own);
+    useInstallation.setState(useInstallation.getInitialState(), true);
+  });
+
+  it("is told that the phone decides where the sound goes", async () => {
+    Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
+    useInstallation.setState({ mobile: true });
+    await render(<MediaSettingsForm section="audio" />);
+    await expect
+      .element(
+        page.getByText("Wo der Ton herauskommt, entscheidet dein Handy."),
+      )
+      .toBeVisible();
+    expect(
+      page.getByRole("combobox", { name: "Lautsprecher" }).query(),
+    ).toBeNull();
   });
 });
 

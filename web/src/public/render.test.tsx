@@ -3,14 +3,21 @@
 // scripts, its own two.
 import { describe, expect, it } from "vitest";
 
+import { shortcutGroups } from "../components/shortcutSheet.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { landing } from "../i18n/catalogs/landing.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { themes } from "../i18n/catalogs/themes.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import { formatNumber } from "../i18n/format.ts";
+import { setLocale } from "../i18n/locale.ts";
+import { MESSAGE_SCALES, UI_SCALES } from "../interface/preferences.ts";
+import { ALT_TEXT_MAX } from "../messages/altText.ts";
 import { LINUX_TARBALL_URL, WINDOWS_SETUP_URL } from "../pwa/desktopRelease.ts";
 import { KEY } from "./keys.ts";
 import { HOSTED, SOURCES } from "./landing/facts.ts";
@@ -55,6 +62,8 @@ const PUBLIC_URLS = [
   "/en/help/microphone",
   "/en/help/go-live",
   "/en/help/invites",
+  "/de/barrierefreiheit",
+  "/en/accessibility",
 ];
 
 /** Where the landing page leads outside the instance. */
@@ -87,6 +96,11 @@ const HELP_FILES = [
   "en/help/microphone.html",
   "en/help/go-live.html",
   "en/help/invites.html",
+];
+
+const ACCESSIBILITY_FILES = [
+  "de/barrierefreiheit.html",
+  "en/accessibility.html",
 ];
 
 const LEGAL_BLOCKS: Record<string, string> = {
@@ -128,7 +142,7 @@ function blockLines(html: string): { line: string; keys: string[] }[] {
 }
 
 describe("public page templates", () => {
-  it("are the landing page, the three legal pages, the feedback pages and the help pages in both languages", () => {
+  it("are the landing page, the three legal pages, the feedback pages, the help pages and the page on accessibility in both languages", () => {
     expect(templates.map((t) => t.file).sort()).toEqual(
       [
         "de/datenschutz.html",
@@ -141,6 +155,7 @@ describe("public page templates", () => {
         "en/terms.html",
         ...FEEDBACK_FILES,
         ...HELP_FILES,
+        ...ACCESSIBILITY_FILES,
       ].sort(),
     );
   });
@@ -264,6 +279,12 @@ describe("public page templates", () => {
       expect([...new Set(marks)].sort()).toEqual([...notes].sort());
     },
   );
+
+  it.each(LANDING_FILES)("%s says how many themes it offers", (file) => {
+    const themes = page(file).split('id="features"')[1] ?? "";
+    const offered = themes.match(/data-theme-button=/g)?.length;
+    expect(Number(/<h2>(\d+) /.exec(themes)?.[1])).toBe(offered);
+  });
 
   it("marks the current language in the landing page's footer", () => {
     expect(page("de/index.html")).toMatch(
@@ -488,7 +509,7 @@ describe("feedback pages", () => {
 });
 
 describe("help pages (GEL-206)", () => {
-  it("lead from the list to the microphone, Go Live and invites", () => {
+  it("lead from the list to the microphone, Go Live, invites and accessibility", () => {
     const links = (file: string) => {
       const html = page(file);
       return anchors(html.slice(html.indexOf("<main")));
@@ -497,11 +518,13 @@ describe("help pages (GEL-206)", () => {
       "/de/hilfe/mikrofon",
       "/de/hilfe/live",
       "/de/hilfe/einladungen",
+      "/de/barrierefreiheit",
     ]);
     expect(links("en/help.html")).toEqual([
       "/en/help/microphone",
       "/en/help/go-live",
       "/en/help/invites",
+      "/en/accessibility",
     ]);
   });
 
@@ -514,22 +537,78 @@ describe("help pages (GEL-206)", () => {
     expect(page(file)).toContain(`<a href="${other}" hrefLang=`);
   });
 
-  // A label that is renamed in the app would leave the help behind.
-  it.each(HELP_FILES)("%s names labels as the app shows them", (file) => {
-    const locale = file.slice(0, 2) as "de" | "en";
-    const labels = new Set(
-      [settings, shell, voice, voiceSettings, servers, serverSettings].flatMap(
-        (catalog) => Object.values(catalog[locale]),
-      ),
-    );
-    const html = decode(page(file));
-    const named = [
-      ...html
-        .slice(html.indexOf("<main"))
-        .matchAll(locale === "de" ? /„([^“]+)“/g : /“([^”]+)”/g),
-    ].map(([, label]) => label);
-    expect(named.length).toBeGreaterThan(0);
-    expect(named.filter((label) => !labels.has(label))).toEqual([]);
+  // A label that is renamed in the app would leave these pages behind.
+  it.each([...HELP_FILES, ...ACCESSIBILITY_FILES])(
+    "%s names labels as the app shows them",
+    (file) => {
+      const locale = file.slice(0, 2) as "de" | "en";
+      const labels = new Set(
+        [
+          settings,
+          shell,
+          voice,
+          voiceSettings,
+          servers,
+          serverSettings,
+          themes,
+          chat,
+        ].flatMap((catalog) => Object.values(catalog[locale])),
+      );
+      const html = decode(page(file));
+      const named = [
+        ...html
+          .slice(html.indexOf("<main"))
+          .matchAll(locale === "de" ? /„([^“]+)“/g : /“([^”]+)”/g),
+      ].map(([, label]) => label);
+      expect(named.length).toBeGreaterThan(0);
+      expect(named.filter((label) => !labels.has(label))).toEqual([]);
+    },
+  );
+});
+
+describe("page on accessibility (GEL-255)", () => {
+  it.each([
+    ["de/barrierefreiheit.html", "de"],
+    ["en/accessibility.html", "en"],
+  ] as const)("%s says what the app does", (file, locale) => {
+    const text = decode(page(file));
+    setLocale(locale, { persist: false });
+    try {
+      const general = shortcutGroups(false)[0].shortcuts;
+      const keysOf = (label: "help" | "switcher" | "search") =>
+        general
+          .find((row) => row.label === shell[locale][`shortcuts.${label}`])
+          ?.keys.join("+");
+      expect(text).toContain(`${keysOf("help")} `);
+      expect(text).toContain(`${keysOf("switcher")} `);
+      expect(text).toContain(`${keysOf("search")} `);
+      const percent = (factor: number) => formatNumber(factor * 100);
+      const range = (steps: readonly { factor: number }[]) =>
+        `${percent(steps[0].factor)} ${locale === "de" ? "bis" : "to"} ${percent(steps.at(-1)!.factor)}`;
+      expect(text).toContain(range(UI_SCALES));
+      expect(text).toContain(range(MESSAGE_SCALES));
+      expect(text).toContain(formatNumber(ALT_TEXT_MAX));
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+
+  it("is linked from the footer and the legal pages on every instance", () => {
+    for (const file of [
+      "de/index.html",
+      "en/index.html",
+      "de/impressum.html",
+      "en/terms.html",
+    ]) {
+      const href = file.startsWith("de/")
+        ? "/de/barrierefreiheit"
+        : "/en/accessibility";
+      const lines = blockLines(page(file)).filter(({ line }) =>
+        line.includes(`href="${href}"`),
+      );
+      expect(lines, file).toHaveLength(1);
+      expect(lines[0].keys, file).toEqual([]);
+    }
   });
 });
 

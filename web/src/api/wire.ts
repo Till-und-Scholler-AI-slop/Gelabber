@@ -12,6 +12,7 @@ import type {
   Message,
   MessagePage,
 } from "../messages/types.ts";
+import type { ForumTag, PostCard, PostPage } from "../forums/types.ts";
 import type { Pin, Pins } from "../messages/pins.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { SharedKind, SharedPage } from "../messages/sharedLists.ts";
@@ -29,6 +30,7 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  ServerStats,
   StarterLayout,
   TemplateLink,
   TemplatePreview,
@@ -156,10 +158,12 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.join_request_prompt) &&
   flag(value.join_message_required) &&
   flag(value.needs_rules) &&
-  absentOr(
-    value.rail_folder,
-    (folder) => folder === null || isRailFolder(folder),
-  );
+  absentOr(value.whiteboard, flag) &&
+  (value.rail_folder === null || isRailFolder(value.rail_folder)) &&
+  absentOr(value.stats_since, text) &&
+  absentOr(value.adult, flag) &&
+  absentOr(value.adult_notice, flag) &&
+  absentOr(value.accent, textOrNull);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -172,6 +176,43 @@ const isCategory: Check<Category> = (value): value is Category =>
   absentOr(value.role_ids, texts) &&
   absentOr(value.send_limited, flag) &&
   absentOr(value.send_role_ids, texts);
+
+export const isForumTag: Check<ForumTag> = (value): value is ForumTag =>
+  record(value) &&
+  text(value.id) &&
+  text(value.name) &&
+  textOrNull(value.emoji);
+
+export const isPostCard: Check<PostCard> = (value): value is PostCard =>
+  record(value) &&
+  text(value.id) &&
+  text(value.server_id) &&
+  text(value.forum_id) &&
+  text(value.title) &&
+  isAuthor(value.author) &&
+  text(value.created_at) &&
+  text(value.last_activity_at) &&
+  textOrNull(value.first_message_id) &&
+  textOrNull(value.excerpt) &&
+  count(value.files) &&
+  texts(value.tag_ids) &&
+  count(value.reply_count) &&
+  flag(value.pinned) &&
+  flag(value.closed) &&
+  flag(value.following) &&
+  count(value.unread_count) &&
+  absentOr(value.media, (media) => listOf(media, isAttachment));
+
+/** A page of a forum's posts with its whole cards. */
+export function wholePostPage(value: unknown): PostPage {
+  if (!record(value) || !absentOr(value.next, text))
+    throw malformed("post page", value);
+  return {
+    pinned: wholeRows(value.pinned, isPostCard, "post"),
+    posts: wholeRows(value.posts, isPostCard, "post"),
+    next: value.next as string | undefined,
+  };
+}
 
 export const isChannel: Check<Channel> = (value): value is Channel =>
   record(value) &&
@@ -189,7 +230,10 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   absentOr(value.send_role_ids, texts) &&
   (value.user_limit === null || count(value.user_limit)) &&
   text(value.audio_quality) &&
-  absentOr(value.topic, textOrNull);
+  textOrNull(value.topic) &&
+  absentOr(value.content_warning, textOrNull) &&
+  absentOr(value.tags, (tags) => listOf(tags, isForumTag)) &&
+  absentOr(value.require_tag, flag);
 
 export const isMember: Check<Member> = (value): value is Member =>
   record(value) &&
@@ -274,9 +318,11 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
   listOf((value as Fields).emoji, isServerEmoji) &&
+  absentOr((value as Fields).channel_notices, texts) &&
   isWelcomeOrNull((value as Fields).welcome) &&
   isJoinModeOrNull((value as Fields).directory_join_mode) &&
-  isRulesOrNull((value as Fields).rules);
+  isRulesOrNull((value as Fields).rules) &&
+  absentOr((value as Fields).forums, flag);
 
 const isPlaces = (value: unknown) => value === null || listOf(value, count);
 
@@ -327,6 +373,28 @@ export const isOwnTemplate: Check<OwnTemplate> = (
   record(value) &&
   (value.template === null || isTemplateLink(value.template)) &&
   isLayout(value.layout);
+
+const isBusyChannel = (value: unknown) =>
+  record(value) && text(value.channel_id) && countOrNull(value.count);
+
+export const isServerStats: Check<ServerStats> = (
+  value,
+): value is ServerStats =>
+  record(value) &&
+  text(value.since) &&
+  listOf(
+    value.weeks,
+    (week) =>
+      record(week) &&
+      text(week.week) &&
+      countOrNull(week.joins) &&
+      countOrNull(week.leaves) &&
+      countOrNull(week.requests) &&
+      countOrNull(week.active_members),
+  ) &&
+  flag(value.takes_requests) &&
+  listOf(value.text_channels, isBusyChannel) &&
+  listOf(value.voice_channels, isBusyChannel);
 
 export const isTemplatePreview: Check<TemplatePreview> = (
   value,
@@ -397,7 +465,11 @@ export const isReadState: Check<ReadState> = (value): value is ReadState =>
   absentOr((value as Fields).level, text) &&
   absentOr((value as Fields).muted, flag) &&
   absentOr((value as Fields).muted_until, textOrNull) &&
-  flag((value as Fields).suppress_everyone);
+  absentOr((value as Fields).forum_id, text) &&
+  absentOr((value as Fields).title, text) &&
+  absentOr((value as Fields).following, flag) &&
+  flag((value as Fields).suppress_everyone) &&
+  absentOr((value as Fields).content_hidden, flag);
 
 /** A page of messages with its whole rows; the others are reported and left
  *  out. */
@@ -465,8 +537,11 @@ const isMention: Check<Mention> = (value): value is Mention =>
   textOrNull(value.server_name) &&
   textOrNull(value.channel_name) &&
   absentOr(value.channel_starter_key, textOrNull) &&
+  absentOr(value.forum_name, textOrNull) &&
+  absentOr(value.forum_id, textOrNull) &&
   (value.channel_kind === "text" ||
     value.channel_kind === "voice" ||
+    value.channel_kind === "post" ||
     value.channel_kind === "dm" ||
     value.channel_kind === "group");
 

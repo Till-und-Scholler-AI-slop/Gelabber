@@ -104,6 +104,13 @@ pub enum SeatChange {
     Limited,
 }
 
+/// See [`Gateway::voice_occupied`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Occupied {
+    pub seated: bool,
+    pub held: bool,
+}
+
 pub(super) enum SeatExit {
     Leave,
     Disconnect,
@@ -190,6 +197,23 @@ end
 "#
     };
 }
+/// The Lua function `seated` (GEL-288): whether a person holds a seat in the
+/// channel whose index is `room`.
+macro_rules! seated {
+    () => {
+        r#"
+local function seated(room, person)
+  local now = redis.call('TIME')
+  local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+  for _, key in ipairs(redis.call('ZRANGEBYSCORE', room, '('..ms, '+inf')) do
+    local raw = redis.call('GET', key)
+    if raw and cjson.decode(raw).u == person then return true end
+  end
+  return false
+end
+"#
+    };
+}
 const HAS_ROOM: &str = concat!(
     people_in!(),
     room_for!(),
@@ -201,11 +225,13 @@ const HAS_ROOM: &str = concat!(
 // dropped, whom the channel still holds a place for: their call goes on.
 // A new seat also gets the lowest free one of the ARGV[6] in the room view
 // (KEYS[6], GEL-205), and so does one without, once there is a free one.
+// Someone's first seat starts their time in the channel (KEYS[7], GEL-288).
 const WRITE_SEAT: &str = concat!(
     people_in!(),
     room_for!(),
     taken_places!(),
     occupied!(),
+    seated!(),
     r#"
 if not room_for(ARGV[3], tonumber(ARGV[4]), KEYS[2], KEYS[4]) then return 0 end
 if ARGV[5] == '1' and not occupied(KEYS[2]) then
@@ -223,6 +249,9 @@ if ARGV[5] == '1' or redis.call('HEXISTS', KEYS[6], ARGV[3]) == 0 then
   end
 end
 redis.call('PEXPIRE', KEYS[6], tonumber(ARGV[2])*2)
+if ARGV[5] == '1' and not seated(KEYS[2], ARGV[3]) then redis.call('HDEL', KEYS[7], ARGV[3]) end
+redis.call('HSETNX', KEYS[7], ARGV[3], string.format('%.0f', ms))
+redis.call('PEXPIRE', KEYS[7], tonumber(ARGV[2])*2)
 redis.call('ZREM', KEYS[4], ARGV[3])
 local expires = ms + tonumber(ARGV[2])
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
@@ -257,15 +286,31 @@ return 1
 "#;
 // The last one to leave (ARGV[1]) ends the call (KEYS[4], GEL-162). One that
 // only dropped out may come back to it: it runs out with the place held for
-// them.
+// them. Returns how long the person (ARGV[2]) was in the channel (KEYS[5],
+// GEL-288), in ms, once this was their last seat there; else 0.
 const DROP_SEAT: &str = concat!(
     occupied!(),
+    seated!(),
     r#"
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], KEYS[1])
 redis.call('ZREM', KEYS[3], KEYS[1])
 if ARGV[1] == '1' and not occupied(KEYS[2]) then redis.call('DEL', KEYS[4]) end
-return 1
+if seated(KEYS[2], ARGV[2]) then return 0 end
+local since = redis.call('HGET', KEYS[5], ARGV[2])
+if not since then return 0 end
+redis.call('HDEL', KEYS[5], ARGV[2])
+local now = redis.call('TIME')
+return math.max(tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000) - tonumber(since), 0)
+"#
+);
+// Whether anyone holds a seat in the channel, and a place without one.
+const OCCUPIED: &str = concat!(
+    occupied!(),
+    r#"
+local now = redis.call('TIME')
+local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+return {occupied(KEYS[1]) and 1 or 0, redis.call('ZCOUNT', KEYS[2], '('..ms, '+inf')}
 "#
 );
 // A server's seats with the calls of their channels (GEL-162) and who sits
@@ -510,6 +555,11 @@ const PLACES_PREFIX: &str = "gb:voice:places:";
 fn places_key(c: Uuid) -> String {
     format!("{PLACES_PREFIX}{c}")
 }
+/// Since when (ms, Redis `TIME`) each person in a channel is there
+/// (GEL-288), a hash by person, whatever number of seats they hold.
+fn since_key(c: Uuid) -> String {
+    format!("gb:voice:since:{c}")
+}
 fn server_key(s: Uuid) -> String {
     format!("gb:voice:server:{s}")
 }
@@ -614,6 +664,7 @@ impl VoiceRoster {
                         .key(held_key(c))
                         .key(call_key(c))
                         .key(places_key(c))
+                        .key(since_key(c))
                         .arg(raw)
                         .arg(lease)
                         .arg(u.to_string())
@@ -646,6 +697,23 @@ impl VoiceRoster {
             })
             .await
             .map_err(redis_err)
+    }
+    pub(super) async fn occupied(&self, c: Uuid) -> Result<Occupied, ApiError> {
+        let (seated, held): (bool, u32) = self
+            .connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(OCCUPIED)
+                    .key(room_key(c))
+                    .key(held_key(c))
+                    .invoke_async(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)?;
+        Ok(Occupied {
+            seated,
+            held: held > 0,
+        })
     }
     pub(super) async fn hold_place(&self, u: Uuid, c: Uuid) -> Result<(), ApiError> {
         let lease = self.lease_ms();
@@ -947,20 +1015,37 @@ impl VoiceRoster {
             self.hold_place(u, c).await?;
         }
         let left = i32::from(matches!(exit, SeatExit::Leave));
-        self.connections
+        let spent = self
+            .connections
             .with_conn(|mut conn| async move {
                 redis::Script::new(DROP_SEAT)
                     .key(seat_key(seat.id))
                     .key(room_key(c))
                     .key(server_key(seat.server_id))
                     .key(call_key(c))
+                    .key(since_key(c))
                     .arg(left)
-                    .invoke_async::<i32>(&mut conn)
+                    .arg(u.to_string())
+                    .invoke_async::<u64>(&mut conn)
                     .await
             })
             .await
             .map_err(redis_err)?;
         let (s, id) = (seat.server_id, seat.id);
+        // Only a server's channels have statistics, no conversation.
+        if s != c && spent > 0 {
+            let week = crate::servers::stats::week_of(chrono::Utc::now());
+            self.connections.inner.add_voice_time(c, week, spent);
+        }
+        if s == c && matches!(exit, SeatExit::Leave) {
+            let inner = &self.connections.inner;
+            inner
+                .calls_left
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(c);
+            inner.call_left.notify_one();
+        }
         let limited = seat.limit.is_some();
         let mode = match exit {
             SeatExit::Leave => "leave",
@@ -1635,12 +1720,25 @@ impl VoiceRoster {
     }
 
     /// Read each watched server's roster once and queue it to every local
-    /// socket on that server whose last roster differs. A DM has no roster;
-    /// its subscribe already sent the empty one. Frames are authorized again
-    /// at dequeue like every other scoped frame. A server whose read fails
+    /// socket on that server whose last roster differs. A conversation has
+    /// one only while a call runs there (GEL-322) and once after it, to
+    /// empty it; its subscribe already sent the empty one. Frames are
+    /// authorized again at dequeue like every other scoped frame. A server whose read fails
     /// keeps its last roster until the next pass.
     pub async fn refresh_rosters(&self) {
         use futures_util::StreamExt;
+        let calls = self
+            .connections
+            .inner
+            .calls
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let wants = |socket: &super::hub::Socket, s: &Uuid| {
+            !socket.dms.contains(s)
+                || calls.contains(s)
+                || (socket.voice_rosters.get(s)).is_some_and(|roster| !roster.seats.is_empty())
+        };
         let servers: HashSet<Uuid> = self
             .connections
             .inner
@@ -1648,7 +1746,7 @@ impl VoiceRoster {
             .read()
             .await
             .values()
-            .flat_map(|socket| socket.servers.difference(&socket.dms).copied())
+            .flat_map(|socket| socket.servers.iter().filter(|s| wants(socket, s)).copied())
             .collect();
         if servers.is_empty() {
             return;
@@ -1678,7 +1776,7 @@ impl VoiceRoster {
         for socket in sockets.values_mut() {
             for (server, snapshot) in &snapshots {
                 if socket.servers.contains(server)
-                    && !socket.dms.contains(server)
+                    && wants(socket, server)
                     && socket.voice_rosters.get(server) != Some(snapshot)
                 {
                     socket.voice_rosters.insert(*server, snapshot.clone());

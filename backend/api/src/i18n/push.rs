@@ -5,7 +5,8 @@
 
 use chrono::{DateTime, Utc};
 
-use super::Locale;
+use super::{Locale, TimeFormat};
+use crate::gateway::protocol::EventNews;
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
 pub fn new_message_from(locale: Locale, author: &str) -> String {
@@ -21,6 +22,25 @@ pub fn new_messages_from(locale: Locale, author: &str) -> String {
     match locale {
         Locale::De => format!("Neue Nachrichten von {author}"),
         Locale::En => format!("New messages from {author}"),
+    }
+}
+
+/// Title of a message behind a content notice the reader has not confirmed
+/// (GEL-264): where, neither who nor what. The pages say
+/// `notify.newMessageIn`.
+pub fn new_message_in(locale: Locale, place: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachricht in {place}"),
+        Locale::En => format!("New message in {place}"),
+    }
+}
+
+/// That title once the notification stands for several messages
+/// (`data.many`).
+pub fn new_messages_in(locale: Locale, place: &str) -> String {
+    match locale {
+        Locale::De => format!("Neue Nachrichten in {place}"),
+        Locale::En => format!("New messages in {place}"),
     }
 }
 
@@ -171,6 +191,45 @@ pub fn reminder_due(locale: Locale) -> &'static str {
     }
 }
 
+/// News of a server event someone is going to (GEL-280), by its title. The
+/// pages and the desktop app say the same.
+pub fn event_news(locale: Locale, news: EventNews, title: &str) -> String {
+    match (locale, news) {
+        (Locale::De, EventNews::Started) => format!("{title} beginnt"),
+        (Locale::En, EventNews::Started) => format!("{title} is starting"),
+        (Locale::De, EventNews::Moved) => format!("{title} wurde verschoben"),
+        (Locale::En, EventNews::Moved) => format!("{title} was moved"),
+        (Locale::De, EventNews::Cancelled) => format!("{title} wurde abgesagt"),
+        (Locale::En, EventNews::Cancelled) => format!("{title} was cancelled"),
+    }
+}
+
+/// The line under it. The server does not know the reader's time zone, so a
+/// moved event's push says where the new time is, not when.
+pub fn event_news_place(locale: Locale, news: EventNews, voice: &str, server: &str) -> String {
+    match (locale, news) {
+        (_, EventNews::Started) => format!("{voice} · {server}"),
+        (Locale::De, EventNews::Moved) => {
+            format!("Die neue Zeit steht in der Übersicht von {server}.")
+        }
+        (Locale::En, EventNews::Moved) => format!("The new time is in the overview of {server}."),
+        (_, EventNews::Cancelled) => server.to_owned(),
+    }
+}
+
+/// The same for an account that hides the content of its notifications
+/// (#268).
+pub fn some_event(locale: Locale, news: EventNews) -> &'static str {
+    match (locale, news) {
+        (Locale::De, EventNews::Started) => "Ein Event beginnt",
+        (Locale::En, EventNews::Started) => "An event is starting",
+        (Locale::De, EventNews::Moved) => "Ein Event wurde verschoben",
+        (Locale::En, EventNews::Moved) => "An event was moved",
+        (Locale::De, EventNews::Cancelled) => "Ein Event wurde abgesagt",
+        (Locale::En, EventNews::Cancelled) => "An event was cancelled",
+    }
+}
+
 /// A poll as a push previews it (GEL-90): as `row.poll` in both clients.
 pub fn poll(locale: Locale, question: &str) -> String {
     match locale {
@@ -287,11 +346,13 @@ pub fn unknown_channel(locale: Locale) -> &'static str {
     }
 }
 
-/// A time written in a message (GEL-338).
-pub fn time(locale: Locale, at: DateTime<Utc>) -> String {
-    let format = match locale {
-        Locale::De => "%d.%m.%Y, %H:%M UTC",
-        Locale::En => "%d/%m/%Y, %H:%M UTC",
+/// A time written in a message (GEL-338), on the reader's clock (GEL-260).
+pub fn time(locale: Locale, clock: TimeFormat, at: DateTime<Utc>) -> String {
+    let format = match (locale, clock) {
+        (Locale::De, TimeFormat::H12) => "%d.%m.%Y, %-I:%M %p UTC",
+        (Locale::De, _) => "%d.%m.%Y, %H:%M UTC",
+        (Locale::En, TimeFormat::H12) => "%d/%m/%Y, %-I:%M %P UTC",
+        (Locale::En, _) => "%d/%m/%Y, %H:%M UTC",
     };
     at.format(format).to_string()
 }

@@ -16,17 +16,12 @@ export type ListMove =
   /** After another category, or first. */
   | { kind: "category"; id: string; after: string | null };
 
-/** Whether the server keeps an order: a v0.30 server does not, and sends no
- * `rail_folder`, which is as old as the order (remove in v0.32). */
-export const keepsOrder = (server: ServerDetail) =>
-  server.rail_folder !== undefined;
-
 const inGroup = (moved: Channel, category: string | null) => (other: Channel) =>
   other.id !== moved.id &&
   !isPendingId(other.id) &&
   other.category_id === category &&
-  // Without a category, text and voice channels are listed apart.
-  (category !== null || other.kind === moved.kind);
+  // Without a category, voice channels are listed apart from the others.
+  (category !== null || (other.kind === "voice") === (moved.kind === "voice"));
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -177,7 +172,7 @@ export function withChannelLast(
   id: string,
 ): ServerDetail {
   const row = server.channels.find((channel) => channel.id === id);
-  if (!row || !keepsOrder(server)) return server;
+  if (!row) return server;
   return {
     ...server,
     channels: [...server.channels.filter((other) => other !== row), row],

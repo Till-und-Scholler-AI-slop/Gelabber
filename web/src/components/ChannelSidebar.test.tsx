@@ -95,6 +95,7 @@ const channel = (
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 
 const server: ServerDetail = {
@@ -109,6 +110,7 @@ const server: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -207,6 +209,22 @@ function row({
     />,
   );
 }
+
+// GEL-264
+it("labels the rows of marked channels", () => {
+  const html = list({
+    of: {
+      ...server,
+      channels: [
+        channel("offen", null),
+        { ...channel("serien", null), content_warning: "spoiler" },
+        { ...channel("spaet", null, "voice"), content_warning: "adult" },
+      ],
+    },
+  });
+  const labels = [...html.matchAll(/channel-row-warning">([^<]*)</g)];
+  expect(labels.map(([, label]) => label)).toEqual(["Spoiler", "18+"]);
+});
 
 describe("channel list", () => {
   it("is a list whose items know their place in it", () => {

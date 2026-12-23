@@ -203,11 +203,11 @@ impl Toasts {
         );
     }
 
-    /// The notice that the app joined the call in `channel` again after a
-    /// crash or an update restart, with "Verlassen" (GEL-290).
-    pub fn call_resumed(&mut self, channel: &str) {
+    /// The notice that the app joined the call again after a crash or an
+    /// update restart, with "Verlassen" (GEL-290).
+    pub fn call_resumed(&mut self, text: String) {
         self.push(
-            gelabber_i18n::voice::call_resumed(channel),
+            text,
             false,
             vec![(
                 gelabber_i18n::voice::call_leave().to_owned(),

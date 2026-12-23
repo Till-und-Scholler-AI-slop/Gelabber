@@ -59,6 +59,7 @@ const CREATED: ServerDetail = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",

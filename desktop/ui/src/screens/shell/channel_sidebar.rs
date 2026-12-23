@@ -16,6 +16,7 @@ use super::call_status;
 use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
+use super::content_notice;
 use super::new_channel;
 use super::overlays::notify;
 use super::personal_list::{self, Personal};
@@ -28,8 +29,11 @@ use crate::icons::{self, Icon};
 use crate::images::ImageState;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
+use crate::theme::layout::ListSizes;
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{AvatarFrame, Button, Popover, hairline_h, mention_badge, tooltip};
+use crate::widgets::{
+    AvatarFrame, Button, Popover, count_badge, hairline_h, mention_badge, tooltip,
+};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -66,12 +70,12 @@ impl Seat {
 }
 
 impl Row {
-    fn slot(&self) -> f32 {
+    fn slot(&self, sizes: ListSizes) -> f32 {
         match self {
-            Row::Pinned | Row::Section | Row::Category(..) => 34.0,
+            Row::Pinned | Row::Section | Row::Category(..) => sizes.row,
             Row::Divider => 13.0,
-            Row::Empty | Row::Crowd(_) | Row::Person(_) => 28.0,
-            Row::Channel(_) => 36.0,
+            Row::Empty | Row::Crowd(_) | Row::Person(_) => sizes.person,
+            Row::Channel(_) => sizes.row + sizes.row_gap,
             Row::Status(..) => 22.0,
         }
     }
@@ -238,7 +242,7 @@ pub fn show(
     let turn = ui.ctx().animate_bool_with_time(
         Id::unique("server-menu-turn"),
         menu_open,
-        crate::theme::motion::FAST,
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
     );
     if turn > 0.5 {
         icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
@@ -337,10 +341,11 @@ pub fn show(
         );
     }
 
+    let sizes = crate::screens::settings::prefs::list_sizes(ui.ctx());
     // "Übersicht".
     let link = Rect::from_min_size(
         pos2(rect.left() + 8.0, rect.top() + 62.0),
-        Vec2::new(rect.width() - 1.0 - 16.0, 34.0),
+        Vec2::new(rect.width() - 1.0 - 16.0, sizes.row),
     );
     let response = common::click(ui, link, Id::unique(("overview-link", server)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, shell::overview()));
@@ -372,7 +377,7 @@ pub fn show(
     }
 
     show_new(ui.ctx(), app, &detail);
-    // The list: rows from y 98, padding 0 8 12.
+    // The list: rows from 2px under the link, padding 0 8 12.
     let personal = Personal::of(ui.ctx(), app, &detail);
     let (rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);
     let list = Rect::from_min_max(
@@ -424,14 +429,11 @@ pub fn show(
         }
         return;
     }
-    let content_h: f32 = rows.iter().map(Row::slot).sum::<f32>() + 12.0;
+    let content_h: f32 = rows.iter().map(|row| row.slot(sizes)).sum::<f32>() + 12.0;
     let now = chrono::Utc::now();
     // Who may join gets into a voice channel from its row (GEL-167).
     let can_join = session::can_join(app, server);
     let own_voice = session::own_seat(app, server).map(|(c, _, _)| c);
-    // A v0.30 server has no menu of a category for members (remove in
-    // v0.32).
-    let category_menu = can_manage || app.client.with_state(|s| s.category_settings);
     // One Tab stop for the list; the rows that take focus, in order.
     let mut nav = Vec::new();
     let mut nav_of = vec![None; rows.len()];
@@ -456,9 +458,7 @@ pub fn show(
                 if can_manage {
                     items.push(Id::unique(("category-add", category.id)));
                 }
-                if category_menu {
-                    items.push(Id::unique(("category-more", category.id)));
-                }
+                items.push(Id::unique(("category-more", category.id)));
                 items
             }
             Row::Crowd(crowd) => vec![voice_crowd::row_id(crowd.channel)],
@@ -492,14 +492,14 @@ pub fn show(
         rows.iter()
             .filter_map(|row| {
                 let top = y;
-                y += row.slot();
+                y += row.slot(sizes);
                 let Row::Channel(ch) = row else { return None };
                 let badge = s.channel_badge(ch.id, now);
                 (badge.count > 0 || badge.dot).then_some(UnreadRow {
                     id: ch.id,
                     mention: badge.count > 0,
                     top,
-                    bottom: top + 34.0,
+                    bottom: top + sizes.row,
                 })
             })
             .collect()
@@ -509,12 +509,11 @@ pub fn show(
     let reveal = ui.data_mut(|d| d.remove_temp::<Uuid>(reveal_id));
     // Who manages channels moves them for everyone (GEL-174), everyone
     // moves their pinned ones (GEL-182).
-    let can_move = can_manage && detail.keeps_order();
     let by_mouse = !arranging::by_finger(ui);
     let view = channel_moves::View {
         server: &detail,
         personal: &personal,
-        slots: channel_moves::slots(&rows, |row| (row.kind(), row.slot())),
+        slots: channel_moves::slots(&rows, |row| (row.kind(), row.slot(sizes))),
         pins,
     };
     let carried = channel_moves::carried(ui, personal.account, &detail);
@@ -534,8 +533,8 @@ pub fn show(
             let left = area.left() + 8.0;
             let right = area.right() - 8.0;
             for (index, row) in rows.iter().enumerate() {
-                let slot = Rect::from_min_max(pos2(left, y), pos2(right, y + row.slot()));
-                y += row.slot();
+                let slot = Rect::from_min_max(pos2(left, y), pos2(right, y + row.slot(sizes)));
+                y += row.slot(sizes);
                 let at = nav_of[index];
                 let stop = at.and_then(|r| roved.stop.filter(|(s, _)| *s == r).map(|(_, i)| i));
                 let within = at.is_some_and(|r| roved.has_focus_within(r));
@@ -545,21 +544,15 @@ pub fn show(
                     Row::Channel(_) | Row::Category(..) if !within => stop.map(|_| 0),
                     _ => stop,
                 };
-                // Smooth unless reduced motion, as the rail's pills.
                 if let Row::Channel(ch) = row
                     && reveal == Some(ch.id)
                 {
-                    let glide = if crate::screens::settings::prefs::get(ui.ctx()).reduced_motion {
-                        egui::style::ScrollAnimation::none()
-                    } else {
-                        ui.style().scroll_animation
-                    };
-                    ui.scroll_to_rect_animation(slot, Some(egui::Align::Center), glide);
+                    ui.scroll_to_rect(slot, Some(egui::Align::Center));
                 }
                 // The stop and the focused row stay in the frame off screen
                 // too: egui drops focus from a widget it does not see.
                 // So does the carried row, which tells when it is let go.
-                let movable = row.movable().filter(|_| can_move || index < pins);
+                let movable = row.movable().filter(|_| can_manage || index < pins);
                 let own = movable.map(|(row, _)| row);
                 let carried = carried.as_ref().filter(|drag| Some(drag.row) == own);
                 let follows = follow.is_some() && follow == own.map(ListRow::id);
@@ -604,12 +597,9 @@ pub fn show(
                         caps(ui, slot, servers::voice_heading(), slot.width() - 11.0);
                     }
                     Row::Category(category, folded) => {
-                        let offers = CategoryOffers {
-                            add: can_manage,
-                            menu: category_menu,
-                        };
-                        if category_row(ui, app, slot, server, category, *folded, offers, now, keys)
-                        {
+                        if category_row(
+                            ui, app, slot, server, category, *folded, can_manage, now, keys,
+                        ) {
                             let existing = detail.categories.iter().map(|c| c.id);
                             let account = personal.account;
                             collapsed::toggle(ui.ctx(), account, server, category.id, existing);
@@ -625,7 +615,8 @@ pub fn show(
                         paint_mid(ui.painter(), &block, slot.left() + 8.0, slot.center().y);
                     }
                     Row::Channel(ch) => {
-                        let row_rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), 34.0));
+                        let size = Vec2::new(slot.width(), sizes.row);
+                        let row_rect = Rect::from_min_size(slot.min, size);
                         let draft = drafts.contains(&ch.id) && channel != Some(ch.id);
                         channel_row(
                             ui,
@@ -663,8 +654,14 @@ pub fn show(
                 let Some(link) = ui.ctx().read_response(link) else {
                     continue;
                 };
-                // The link keeps its click and focus, and can be dragged too.
-                let link = link.interact(egui::Sense::DRAG);
+                // The link keeps its click and can be dragged too. It keeps the
+                // focus an action of the row gave it in this frame: egui takes
+                // that from a widget that senses none.
+                let sense = match link.has_focus() {
+                    true => egui::Sense::DRAG | egui::Sense::FOCUSABLE,
+                    false => egui::Sense::DRAG,
+                };
+                let link = link.interact(sense);
                 if let Some(drop) = channel_moves::drag(ui, &link, row, &view, list, area.top()) {
                     moved = Some(drop.made);
                 }
@@ -825,7 +822,7 @@ pub(super) enum Listed<'a> {
     Channel(&'a Channel),
 }
 
-/// `sidebarRows`: uncategorised text channels, the uncategorised voice
+/// `sidebarRows`: uncategorised text channels and forums, the uncategorised voice
 /// rooms under their own heading, then the categories. A category named
 /// like the heading in either language ("Sprachkanäle" or "Voice
 /// channels") takes the rooms at its top instead, so the heading does not
@@ -833,15 +830,15 @@ pub(super) enum Listed<'a> {
 /// so a channel created from one of them is uncategorised too, and deleting
 /// that category leaves them under their own heading again.
 pub(super) fn listed(detail: &gelabber_client::ServerDetail) -> Vec<Listed<'_>> {
-    let loose = |kind: ChannelKind| {
+    let loose = |voice: bool| {
         detail
             .channels
             .iter()
-            .filter(move |c| c.category_id.is_none() && c.kind == kind)
+            .filter(move |c| c.category_id.is_none() && (c.kind == ChannelKind::Voice) == voice)
     };
-    let voice: Vec<&Channel> = loose(ChannelKind::Voice).collect();
+    let voice: Vec<&Channel> = loose(true).collect();
     let home = detail.voice_home().filter(|_| !voice.is_empty());
-    let mut out: Vec<Listed<'_>> = loose(ChannelKind::Text).map(Listed::Channel).collect();
+    let mut out: Vec<Listed<'_>> = loose(false).map(Listed::Channel).collect();
     if home.is_none() && !voice.is_empty() {
         out.push(Listed::Section);
         out.extend(voice.iter().map(|c| Listed::Channel(c)));
@@ -905,16 +902,9 @@ pub(super) struct RowKeys {
     within: bool,
 }
 
-/// What a category's row offers besides folding it.
-#[derive(Clone, Copy)]
-struct CategoryOffers {
-    /// Creating a channel in it, for those who manage channels.
-    add: bool,
-    menu: bool,
-}
-
 /// A category: its row folds its channels away and back (GEL-171), under a
-/// chevron that says which. Whether that was asked for.
+/// chevron that says which, and offers its menu and, with `can_add`, a new
+/// channel in it. Whether folding was asked for.
 #[allow(clippy::too_many_arguments)]
 fn category_row(
     ui: &mut Ui,
@@ -923,7 +913,7 @@ fn category_row(
     server: Uuid,
     category: &Category,
     folded: bool,
-    offers: CategoryOffers,
+    can_add: bool,
     now: chrono::DateTime<chrono::Utc>,
     keys: RowKeys,
 ) -> bool {
@@ -936,11 +926,11 @@ fn category_row(
     ui.ctx()
         .accesskit_node_builder(id, |node| node.set_expanded(!folded));
     let owner = || Owner::Category(server, category.clone());
-    if offers.menu && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
+    if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
         row_menu::open(ui.ctx(), owner(), slot, Some(id));
     }
     // The room of the hidden actions stays free.
-    let actions = 26.0 * (u8::from(offers.add) + u8::from(offers.menu)) as f32;
+    let actions = 26.0 * (1 + u8::from(can_add)) as f32;
     let bell = app.client.with_state(|s| {
         let own = notify::setting_of(s, SettingScope::Category, category.id);
         notify::row_bell(own.is_muted(now), own.until, own.level)
@@ -976,26 +966,23 @@ fn category_row(
             pos2(slot.right() - 3.0 - actions, slot.bottom() - 27.0),
             Vec2::splat(26.0),
         );
-        if offers.add {
+        if can_add {
             let id = Id::unique(("category-add", category.id));
             let label = shell::category_create_channel_label(category.name());
             let add = shell_icon_button_stop(ui, at, Icon::Plus, 14.0, &label, id, stop_at(1, id));
-            if offers.menu && row_menu::menu_key(ui, &add) {
+            if row_menu::menu_key(ui, &add) {
                 row_menu::open(ui.ctx(), owner(), at, Some(id));
             } else if add.clicked() {
                 super::dialogs::open_channel(ui.ctx(), server, None, Some(category.id));
             }
             at = at.translate(Vec2::new(26.0, 0.0));
         }
-        if offers.menu {
-            let id = Id::unique(("category-more", category.id));
-            let label = shell::category_actions_label(category.name());
-            let index = 1 + usize::from(offers.add);
-            let stop = stop_at(index, id);
-            let more = shell_icon_button_stop(ui, at, Icon::More, 14.0, &label, id, stop);
-            if row_menu::menu_key(ui, &more) || more.clicked() {
-                row_menu::open(ui.ctx(), owner(), at, Some(id));
-            }
+        let id = Id::unique(("category-more", category.id));
+        let label = shell::category_actions_label(category.name());
+        let stop = stop_at(1 + usize::from(can_add), id);
+        let more = shell_icon_button_stop(ui, at, Icon::More, 14.0, &label, id, stop);
+        if row_menu::menu_key(ui, &more) || more.clicked() {
+            row_menu::open(ui.ctx(), owner(), at, Some(id));
         }
     }
     response.clicked()
@@ -1039,7 +1026,7 @@ fn category_link_id(category: Uuid) -> Id {
 }
 
 /// The link of `channel`'s row.
-fn row_link_id(channel: Uuid) -> Id {
+pub(super) fn row_link_id(channel: Uuid) -> Id {
     Id::unique(("channel-row", channel))
 }
 
@@ -1099,6 +1086,8 @@ struct Marks {
     live: bool,
     /// How full a voice channel with a user limit is (GEL-158).
     seats: bool,
+    /// What the channel warns of (GEL-264).
+    warning: bool,
     draft: bool,
     lock: bool,
 }
@@ -1106,7 +1095,8 @@ struct Marks {
 /// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
 /// (design review F25, GEL-512). The unread "@" and the Live say what
 /// happens now, a draft is the user's own, the lock never changes. How full
-/// a voice channel is always shows and takes the room of one.
+/// a voice channel is and what a channel warns of always show and take the
+/// room of one each.
 fn trailing_marks(has: Marks) -> Marks {
     let mut room = 2;
     let mut take = |wanted: bool| {
@@ -1119,11 +1109,13 @@ fn trailing_marks(has: Marks) -> Marks {
     let mention = take(has.mention);
     let live = take(has.live);
     take(has.seats);
+    take(has.warning);
     let draft = take(has.draft);
     Marks {
         mention,
         live,
         seats: has.seats,
+        warning: has.warning,
         draft,
         lock: take(has.lock),
     }
@@ -1228,7 +1220,7 @@ fn channel_row(
     }
     icons::paint(
         &painter,
-        if voice { Icon::Speaker } else { Icon::Hash },
+        common::channel_icon(ch.kind),
         pos2(row.left() + 10.0, row.center().y - 8.5),
         17.0,
         icon_color,
@@ -1244,8 +1236,11 @@ fn channel_row(
     let actions = shown.then(|| {
         let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
         Rect::from_min_max(
-            pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
-            pos2(row.right() - 3.0, row.top() + 30.0),
+            pos2(
+                row.right() - 3.0 - 6.0 - 26.0 * count,
+                row.center().y - 13.0,
+            ),
+            pos2(row.right() - 3.0, row.center().y + 13.0),
         )
     });
     // Two marks at most after the name (design review F25): the others are
@@ -1254,12 +1249,13 @@ fn channel_row(
         mention: badge.count > 0,
         live: live && voice,
         seats: occupancy.is_some(),
+        warning: ch.content_warning.is_some(),
         draft,
         // One lock a row: that of a full channel goes before.
         lock: ch.limited && !full,
     });
     // The LIVE chip sits at the end of the link, the "@" of an unread
-    // mention (a server channel counts nothing else) before it.
+    // mention or a forum's unread replies before it.
     if marks.live {
         let chip_style = text::TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
         let block = Block::single(ui, "LIVE", chip_style, c.on_live);
@@ -1275,7 +1271,12 @@ fn channel_row(
         // Beside the hover actions, not under them (GEL-213).
         let right = actions.map_or(name_right, |a| name_right.min(a.left() - 6.0));
         let count = badge.count.min(i64::from(u32::MAX)) as u32;
-        let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
+        let at = pos2(right, row.center().y + 9.0);
+        // A forum's number counts replies.
+        let r = match ch.kind {
+            kind if kind.holds_posts() => count_badge(&painter, ui, at, count, None),
+            _ => mention_badge(&painter, ui, at, count, None),
+        };
         name_right = r.left() - 10.0;
     }
     if let Some(Occupancy { people, limit }) = occupancy {
@@ -1362,6 +1363,20 @@ fn channel_row(
         crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
         mark.on_hover_text(shell::channel_draft());
         name_right = pencil.left() - 10.0;
+    }
+    if let Some(warning) = ch.content_warning {
+        // `.channel-row-warning`, a neutral `.ui-badge`.
+        let label = content_notice::label(warning);
+        let words = Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted);
+        let badge = Rect::from_min_max(
+            pos2(name_right - words.width() - 12.0, row.center().y - 10.0),
+            pos2(name_right, row.center().y + 10.0),
+        );
+        painter.rect_filled(badge, corner(theme.radius.xs), c.surface);
+        paint_mid(&painter, &words, badge.left() + 6.0, badge.center().y);
+        let mark = ui.interact(badge, link_id.with("warning"), egui::Sense::hover());
+        crate::widgets::announce(&mark, egui::Role::Label, label);
+        name_right = badge.left() - 10.0;
     }
     let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
@@ -1695,7 +1710,7 @@ const SPEAKING_BARS_WIDTH: f32 = 13.0;
 /// told by the green ring alone. Each scales 35 % → 100 % and back over
 /// 0.9s, 0.3s apart; with less motion they rest at 50, 100 and 70 %.
 fn speaking_bars(ui: &Ui, painter: &egui::Painter, theme: &Theme, left_mid: egui::Pos2) {
-    let reduced = crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    let reduced = crate::theme::motion::reduced(ui.ctx());
     let time = ui.input(|i| i.time);
     for (i, rest) in [0.5_f32, 1.0, 0.7].into_iter().enumerate() {
         let scale = if reduced {
@@ -2069,9 +2084,7 @@ pub fn placeholder(
     );
     match failure {
         None => {
-            let t = ui.input(|i| i.time) as f32;
-            // Tailwind animate-pulse: 1 → .5 → 1 over 2s.
-            let k = 0.75 + 0.25 * (t * std::f32::consts::PI).cos();
+            let k = crate::widgets::skeleton::pulse(ui);
             for i in 0..4 {
                 let bar = Rect::from_min_size(
                     pos2(
@@ -2082,7 +2095,6 @@ pub fn placeholder(
                 );
                 painter.rect_filled(bar, corner(theme.radius.md), c.surface.gamma_multiply(k));
             }
-            ui.ctx().request_repaint();
         }
         Some(message) => {
             let block = Block::wrapped(
@@ -2180,6 +2192,7 @@ mod tests {
             mention: true,
             live: true,
             seats: false,
+            warning: false,
             draft: true,
             lock: true,
         };
@@ -2222,6 +2235,19 @@ mod tests {
             Marks {
                 lock: false,
                 ..limited
+            }
+        );
+        // What the channel warns of likewise (GEL-264).
+        let marked = Marks {
+            warning: true,
+            ..limited
+        };
+        assert_eq!(
+            trailing_marks(marked),
+            Marks {
+                seats: true,
+                warning: true,
+                ..Marks::default()
             }
         );
     }
@@ -2900,26 +2926,6 @@ mod tests {
                 row.accesskit_node().description().as_deref() == Some("Stumm, bis du es aufhebst")
             });
         }
-
-        /// A v0.30 server answers 404 for category settings (remove in
-        /// v0.32): members fold but have no menu, managers have theirs.
-        #[test]
-        fn without_category_settings_only_managers_have_a_menu() {
-            for (rest, manages) in [(member_workspace as Handler, false), (workspace, true)] {
-                let _config = TempConfig::new("sidebar-category-v030");
-                let api = FakeApi::start(true, move |method, path, _| rest(method, path));
-                let mut h = open(&api, ALLGEMEIN);
-                h.get_by_role_and_label(Role::Button, "Plaudern")
-                    .click_secondary();
-                h.run_steps(4);
-                assert_eq!(h.query_by_label("Kategorie löschen").is_some(), manages);
-                assert!(h.query_by_label("Als gelesen markieren").is_none());
-                h.key_press(egui::Key::Escape);
-                h.run_steps(3);
-                fold(&mut h, "Plaudern");
-                assert!(!listed(&h, "spiele"));
-            }
-        }
     }
 
     /// A channel limited to roles shows a lock in its row and in the
@@ -3061,7 +3067,7 @@ mod tests {
                 if path == "/server-banners/white" {
                     return Some(Reply::file(png.clone()));
                 }
-                if (method, path) == ("GET", "/me/themes") {
+                if (method, path) == ("GET", "/me/themes/v2") {
                     return Some(Reply::json(serde_json::json!({
                         "version": 1, "revision": 0, "active": id, "customThemes": []
                     })));
@@ -3074,7 +3080,8 @@ mod tests {
             });
             let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
             wait_until_idle(&mut h);
-            let now = crate::theme::Theme::of(&h.ctx);
+            let page = crate::theme::Theme::of(&h.ctx);
+            let now = page.sidebars.as_deref().unwrap_or(&page);
             assert_eq!(now.c.panel, theme.colors.panel, "{}", theme.id);
             let role = egui::accesskit::Role::DisclosureTriangle;
             let name = h.get_by_role_and_label(role, "Wohnzimmer").rect();

@@ -24,7 +24,9 @@ use super::stage::{self, Kind, KinoKey, PicId, StageRect, StageView, Thumb, View
 use super::tile::{self, Place};
 use super::video::{self, Fit};
 use super::zoom::{self, Zoom};
-use super::{chips, hint, live_sound, picture_stats, quick, room_view, summary, watchers};
+use super::{
+    chips, conversation, hint, live_sound, picture_stats, quick, room_view, summary, watchers,
+};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
@@ -89,10 +91,8 @@ fn view_of(ctx: &egui::Context, room: &Room, picked: Option<View>) -> View {
 
 /// Draws the page into `ui.max_rect()`.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let page = ui.max_rect();
-    ui.painter().rect_filled(page, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), page);
     let Some(room) = session::room(app, server, channel) else {
         return;
     };
@@ -130,7 +130,8 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
         stage_room(ui, app, room, body, choices, Shown::Kino);
     } else {
         header(ui, app, page, room, choices, can_kino);
-        let body = Rect::from_min_max(pos2(page.left(), page.top() + HEADER), page.max);
+        let mut body = Rect::from_min_max(pos2(page.left(), page.top() + HEADER), page.max);
+        body.min.y += conversation::answers(ui, app, room, body);
         if staged {
             stage_room(ui, app, room, body, choices, Shown::Page);
         } else if let Some(seats) = seats_of(room).filter(|_| choices.room) {
@@ -169,7 +170,7 @@ pub(super) fn people_stage(room: &Room) -> bool {
 /// Who sits where in the room view (GEL-205), by their index among the
 /// occupants; `None` where it is not offered.
 fn seats_of(room: &Room) -> Option<Vec<Option<usize>>> {
-    if !room.here || room.staged() {
+    if !room.here || room.staged() || room.conversation() {
         return None;
     }
     let seats: Vec<Option<u8>> = room.occupants.iter().map(|p| p.seat).collect();
@@ -215,9 +216,10 @@ pub(super) fn facts(room: &Room) -> Option<String> {
             room.occupants.len(),
             room.running_cameras(),
             room.occupants.iter().filter(|p| p.live).count(),
+            room.conversation(),
         )
     } else {
-        summary::room_summary(&room.others, true, &[])
+        summary::room_summary(&room.others, true, &[], room.conversation())
     })
 }
 
@@ -238,14 +240,18 @@ pub(super) fn header(
     let (name, server, channel) = (&room.channel_name, room.server, room.channel);
     let rect = Rect::from_min_size(page.min, vec2(page.width(), HEADER));
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(&painter, rect);
     crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
     let mid = rect.top() + (HEADER - 1.0) / 2.0;
     // After the channel list's button.
     let x = rect.left() + crate::screens::layout::HEADER_LEAD + 20.0;
     icons::paint(
         ui.painter(),
-        Icon::Speaker,
+        if room.conversation() {
+            Icon::Phone
+        } else {
+            Icon::Speaker
+        },
         pos2(x, mid - 9.0),
         18.0,
         c.muted,
@@ -259,13 +265,32 @@ pub(super) fn header(
     let ctx = ui.ctx().clone();
     // The chat's button before the members' (GEL-211), where the server
     // has a chat for the room.
-    let chat_end = toggle.left() - 10.0;
+    // A conversation has no member list: the chat's button is the last.
+    let members = !room.conversation();
+    let chat_end = if members {
+        toggle.left() - 10.0
+    } else {
+        toggle.right()
+    };
     let has_chat = super::chat::offered(&ctx, channel);
     let mut end = if has_chat {
         chat_end - 32.0
-    } else {
+    } else if members {
         toggle.left()
+    } else {
+        rect.right() - 2.0
     };
+    if members && crate::screens::whiteboard::offered(app, server) {
+        let at = Rect::from_min_size(pos2(end - 10.0 - 32.0, mid - 16.0), Vec2::splat(32.0));
+        let label = gelabber_i18n::whiteboard::title();
+        let button = IconButton::new(Icon::Whiteboard, label)
+            .icon_size(18.0)
+            .at(at);
+        if ui.add(button).clicked() {
+            crate::screens::whiteboard::open(app, server);
+        }
+        end = at.left();
+    }
     // A header 640 wide or less, as beside the chat, shows the view and
     // Kino as one menu named after the view (`StageViewMenu`, GEL-512).
     let compact = rect.width() <= COMPACT_HEADER;
@@ -364,6 +389,9 @@ pub(super) fn header(
 
     if has_chat {
         super::chat::button(ui, app, channel, chat_end, mid);
+    }
+    if !members {
+        return;
     }
     let on = layout::members_visible(ui.ctx());
     let label = if on {
@@ -479,16 +507,17 @@ pub(super) fn room_content(
 ) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    // `html[data-compact-rooms]`: 16px above and below, cards as high as
+    // `html[data-density="compact"]`: 16px above and below, cards as high as
     // their content.
-    let compact = crate::screens::settings::prefs::get(ui.ctx()).compact_rooms;
+    let density = crate::screens::settings::prefs::get(ui.ctx()).density;
+    let compact = density == crate::screens::settings::prefs::Density::Compact;
     let left = left + 28.0;
     let w = (width - 56.0).max(0.0);
     let mut y = top + if compact { 16.0 } else { 20.0 };
     // In the call the header carries the facts, and a card alone starts
     // where the people stage does.
     if !room.here {
-        let line = summary::room_summary(&room.others, room.here, &room.others_live);
+        let line = summary::room_summary(&room.others, room.here, &room.others_live, false);
         let block = Block::wrapped(ui, &line, text::BODY, c.muted, w);
         block.paint(ui.painter(), pos2(left, y + 2.0));
         y += 2.0 + block.height();
@@ -1008,7 +1037,7 @@ fn full_stage(ui: &mut Ui, app: &mut AppCtx, room: &Room, choices: stage::Choice
         .fixed_pos(screen.min)
         .show(&ctx, |ui| {
             ui.allocate_rect(screen, Sense::hover());
-            ui.painter().rect_filled(screen, 0.0, Theme::of(&ctx).c.bg);
+            crate::gradient::paint_page(ui.painter(), screen);
             let awake = stage_room(ui, app, room, screen, choices, Shown::Full);
             // A pointer resting on the strip keeps it.
             let band = screen.with_min_y(screen.bottom() - STRIP_BOTTOM - STRIP_HEIGHT);

@@ -75,6 +75,7 @@ export function Participant({
   speaking,
   media,
   cameraHidden = false,
+  conversation = false,
   camera,
   pinned,
   onTogglePin,
@@ -107,6 +108,8 @@ export function Participant({
   media: string | null;
   /** Their camera is on and hidden here: the avatar says so. */
   cameraHidden?: boolean;
+  /** In the call of a direct message or a group (GEL-322). */
+  conversation?: boolean;
   camera: CameraTile | null;
   pinned: string | null;
   onTogglePin: (id: string) => void;
@@ -152,7 +155,11 @@ export function Participant({
           ? t("participant.muted")
           : speaking
             ? t("participant.speaking")
-            : t("participant.present");
+            : t(
+                conversation
+                  ? "participant.presentInCall"
+                  : "participant.present",
+              );
   const stripState = strip?.live ? "live" : strip?.watching ? "watching" : null;
   const about = [
     status,

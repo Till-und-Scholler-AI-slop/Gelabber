@@ -16,6 +16,8 @@ import {
 } from "../auth/session.ts";
 import { useDms } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
+import { isDmTopic } from "../messages/notify.ts";
+import { useReadState, type ReadState } from "../messages/readState.ts";
 import { useRawServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
@@ -24,6 +26,7 @@ import { getGateway, type Gateway } from "./client.ts";
 import { topicKey, type Topic } from "./protocol.ts";
 import { useLiveBridge } from "./useLive.ts";
 import { useRealtimeBridge } from "./useRealtime.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 /** Keeps the signed-in session in step with the socket. */
 export function followSession(gateway: Gateway): () => void {
@@ -99,7 +102,8 @@ export function workspaceTopics(
 }
 
 /** The channels of the remembered server + every known DM. A voice channel
- * has a chat too (GEL-211). */
+ * has a chat too (GEL-211); a forum has none, and its topic is followed only
+ * while it is open (GEL-272). */
 export function notificationTopics(
   server: ServerDetail | undefined,
   dms: Conversation[] | undefined,
@@ -108,13 +112,24 @@ export function notificationTopics(
   if (server) {
     topics.push({ s: server.id });
     for (const channel of server.channels) {
-      topics.push({ s: server.id, c: channel.id });
+      if (!holdsPosts(channel.kind))
+        topics.push({ s: server.id, c: channel.id });
     }
   }
   for (const dm of dms ?? []) {
     topics.push({ s: dm.id, c: dm.id });
   }
   return topics;
+}
+
+/** The forum posts the user follows (GEL-272), in every server: their
+ * replies notify. */
+export function postTopics(rows: readonly ReadState[] | undefined): Topic[] {
+  return (rows ?? []).flatMap((row) =>
+    row.forum_id !== undefined && row.server_id !== null
+      ? [{ s: row.server_id, c: row.channel_id }]
+      : [],
+  );
 }
 
 /**
@@ -137,7 +152,9 @@ export function mediaContextTopics(input: {
 }): Topic[] {
   const topics: Topic[] = [];
   if (input.status === "joined" && input.serverId && input.channelId) {
-    topics.push({ s: input.serverId });
+    // A conversation is no server of its own: its call has one topic.
+    if (!isDmTopic(input.serverId, input.channelId))
+      topics.push({ s: input.serverId });
     topics.push({ s: input.serverId, c: input.channelId });
   }
   return mergeTopics(topics);
@@ -163,11 +180,19 @@ export function viewTopics(input: SessionInput): Topic[] {
 }
 
 /** Everything a signed-in client subscribes: the view, what notifies, the
- * call and every server on the rail. */
+ * call, every server on the rail and the posts the user follows. */
 export function sessionTopics(
-  input: SessionInput & { servers: readonly Server[] | undefined },
+  input: SessionInput & {
+    servers: readonly Server[] | undefined;
+    /** The unread rows. */
+    reads?: readonly ReadState[];
+  },
 ): Topic[] {
-  return mergeTopics(viewTopics(input), railTopics(input.servers));
+  return mergeTopics(
+    viewTopics(input),
+    railTopics(input.servers),
+    postTopics(input.reads),
+  );
 }
 
 /**
@@ -202,6 +227,7 @@ export function useAuthenticatedSubscriptions(): void {
   const effectiveServerId = routeServerId ?? rememberedServerId;
   const { data: dms } = useDms();
   const { data: servers } = useServers();
+  const { data: reads } = useReadState();
   const { data: server, error: serverError } = useRawServer(effectiveServerId);
 
   const serverGone =
@@ -230,8 +256,9 @@ export function useAuthenticatedSubscriptions(): void {
         dms,
         voice,
         servers,
+        reads,
       }),
-    [routeServerId, routeChannelId, server, dms, voice, servers],
+    [routeServerId, routeChannelId, server, dms, voice, servers, reads],
   );
 
   const topicKeyStr = topics

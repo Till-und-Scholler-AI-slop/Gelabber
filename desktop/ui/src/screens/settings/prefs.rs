@@ -6,11 +6,16 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use egui::style::ScrollAnimation;
 use egui::{Context, Id};
 use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+
+use crate::app_icon::AppIcon;
+use crate::theme::Saturation;
+use crate::theme::layout::{self, ListSizes};
 
 /// `UI_SCALES` of interface/preferences.ts: the text sizes, smallest
 /// first. The stored keys of 100, 112.5 and 125 % are their old names.
@@ -151,6 +156,223 @@ impl Spoilers {
     }
 }
 
+/// "Bewegung reduzieren" (GEL-252): whether animations play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// As the system asks; they play where it does not tell.
+    #[default]
+    System,
+    /// None do.
+    Reduce,
+    /// All do, also where the system asks for less.
+    Full,
+}
+
+impl Motion {
+    pub const ALL: [Self; 3] = [Self::System, Self::Reduce, Self::Full];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => gelabber_i18n::settings::appearance_motion_system(),
+            Self::Reduce => gelabber_i18n::settings::appearance_motion_reduce(),
+            Self::Full => gelabber_i18n::settings::appearance_motion_full(),
+        }
+    }
+
+    /// What the choice does here.
+    pub fn hint(self, ctx: &Context) -> &'static str {
+        match self {
+            Self::System if crate::platform::motion::system(ctx).is_none() => {
+                gelabber_i18n::settings::appearance_motion_system_unknown_hint()
+            }
+            Self::System => gelabber_i18n::settings::appearance_motion_system_hint(),
+            Self::Reduce => gelabber_i18n::settings::appearance_motion_reduce_hint(),
+            Self::Full => gelabber_i18n::settings::appearance_motion_full_hint(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Reduce => "reduce",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.key() == key)
+            .unwrap_or_default()
+    }
+
+    /// The stored choice. Up to v0.30 it was the switch `reducedMotion`.
+    fn stored(v: &Value) -> Self {
+        match v.get("motion").and_then(Value::as_str) {
+            Some(key) => Self::parse(key),
+            None if v.get("reducedMotion") == Some(&Value::Bool(true)) => Self::Reduce,
+            None => Self::System,
+        }
+    }
+
+    /// Whether animations stand still under this choice.
+    pub fn reduced(self, ctx: &Context) -> bool {
+        match self {
+            Self::System => crate::platform::motion::system(ctx) == Some(true),
+            Self::Reduce => true,
+            Self::Full => false,
+        }
+    }
+}
+
+/// "Dichte" (GEL-236): how tight the server rail, the channel list and the
+/// member list are drawn. `Compact` tightens the voice channel view too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+impl Density {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Spacious];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => gelabber_i18n::settings::appearance_density_compact(),
+            Self::Comfortable => gelabber_i18n::settings::appearance_density_comfortable(),
+            Self::Spacious => gelabber_i18n::settings::appearance_density_spacious(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Comfortable => "comfortable",
+            Self::Spacious => "spacious",
+        }
+    }
+
+    pub fn sizes(self) -> ListSizes {
+        match self {
+            Self::Compact => layout::COMPACT,
+            Self::Comfortable => layout::COMFORTABLE,
+            Self::Spacious => layout::SPACIOUS,
+        }
+    }
+
+    /// The stored choice. Up to v0.30 it was the switch `compactRooms`, for
+    /// the voice channel view only.
+    fn stored(v: &Value) -> Self {
+        match v.get("density").and_then(Value::as_str) {
+            Some(key) => Self::ALL
+                .into_iter()
+                .find(|step| step.key() == key)
+                .unwrap_or_default(),
+            None if v.get("compactRooms") == Some(&Value::Bool(true)) => Self::Compact,
+            None => Self::Comfortable,
+        }
+    }
+}
+
+/// "Nachrichtenanzeige" (GEL-240): how a conversation's messages stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MessageDisplay {
+    /// The avatar, and the name and time above the text.
+    #[default]
+    Cozy,
+    /// The time, the name and the text on one line.
+    Compact,
+}
+
+impl MessageDisplay {
+    pub const ALL: [Self; 2] = [Self::Cozy, Self::Compact];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cozy => gelabber_i18n::settings::appearance_message_display_cozy(),
+            Self::Compact => gelabber_i18n::settings::appearance_message_display_compact(),
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Cozy => gelabber_i18n::settings::appearance_message_display_cozy_hint(),
+            Self::Compact => gelabber_i18n::settings::appearance_message_display_compact_hint(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Cozy => "cozy",
+            Self::Compact => "compact",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.key() == key)
+            .unwrap_or_default()
+    }
+}
+
+/// "Textgröße der Nachrichten" (GEL-240), on top of [`UiScale`]:
+/// `MESSAGE_SCALES` of interface/preferences.ts, smallest first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MessageScale {
+    Percent87,
+    #[default]
+    Percent100,
+    Percent112,
+    Percent125,
+}
+
+impl MessageScale {
+    pub const ALL: [Self; 4] = [
+        Self::Percent87,
+        Self::Percent100,
+        Self::Percent112,
+        Self::Percent125,
+    ];
+
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Percent87 => 0.875,
+            Self::Percent100 => 1.0,
+            Self::Percent112 => 1.125,
+            Self::Percent125 => 1.25,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        use gelabber_i18n::settings as texts;
+        match self {
+            Self::Percent87 => texts::appearance_scale_87(),
+            Self::Percent100 => texts::appearance_scale_compact(),
+            Self::Percent112 => texts::appearance_scale_standard(),
+            Self::Percent125 => texts::appearance_scale_large(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Percent87 => "87.5",
+            Self::Percent100 => "100",
+            Self::Percent112 => "112.5",
+            Self::Percent125 => "125",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|scale| scale.key() == key)
+            .unwrap_or_default()
+    }
+}
+
 /// The camera's backgrounds, as the media core names them: none, the blur and
 /// the built-in pictures (web voice/settings.ts).
 pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest", "sand"];
@@ -159,11 +381,17 @@ pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub ui_scale: UiScale,
-    pub compact_rooms: bool,
+    pub message_display: MessageDisplay,
+    pub message_scale: MessageScale,
+    pub density: Density,
     /// A full voice channel's people show with their names in the channel
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
-    pub reduced_motion: bool,
+    /// "Farbsättigung" (GEL-248).
+    pub saturation: Saturation,
+    pub motion: Motion,
+    /// "App-Symbol" (GEL-214).
+    pub app_icon: AppIcon,
     /// "Nachrichtenvorschau in der DM-Liste" (GEL-279): a DM row shows the
     /// start of its last message under the name, else the status text.
     pub dm_preview: bool,
@@ -180,6 +408,10 @@ pub struct Prefs {
     /// [`CAMERA_BACKGROUNDS`].
     pub camera_background: String,
     pub echo_cancellation: bool,
+    /// "Echo-Unterdrückung für den ganzen Systemton" and
+    /// "System-Tonverarbeitung umgehen" (GEL-263, Windows).
+    pub system_echo: bool,
+    pub raw_microphone: bool,
     pub noise_suppression: bool,
     pub auto_gain_control: bool,
     pub output_volume: f64,
@@ -194,6 +426,10 @@ pub struct Prefs {
     pub live_ducking: bool,
     pub live_ducking_strength: DuckingStrength,
     pub live_ducking_own: bool,
+    /// "Andere Programme leiser stellen, wenn jemand spricht" (GEL-263,
+    /// Windows and Linux).
+    pub program_ducking: bool,
+    pub program_ducking_strength: DuckingStrength,
     /// "Vorschaubild zeigen" (GEL-222).
     pub live_preview: bool,
     /// "Neue Lives automatisch ansehen" (GEL-222).
@@ -265,7 +501,14 @@ pub struct Prefs {
     pub only_with_picture: bool,
     /// "Technische Angaben" on every large picture.
     pub picture_stats: bool,
-    /// The account's last theme, painted at start before /me/themes answers.
+    /// This device's own theme (GEL-220), which wins over the account's
+    /// until it is switched off; `None` follows the account.
+    pub device_theme: Option<String>,
+    /// "Not now" on the hint about high contrast, until the system asks for
+    /// it anew (GEL-248).
+    pub contrast_hint_dismissed: bool,
+    /// The last theme shown, painted at start before /me/themes answers, in
+    /// its full colours.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
     /// signed out (the web's `localStorage["gelabber.locale"]`).
@@ -287,6 +530,10 @@ pub struct Prefs {
     /// server or all DMs (GEL-137; the web's
     /// `localStorage["gelabber.search.conversationOnly"]`).
     pub search_conversation_only: bool,
+    /// Every forum lists its newest posts first instead of the last
+    /// answered ones (GEL-272; the web's
+    /// `localStorage["gelabber.forum.sort"]`).
+    pub newest_posts_first: bool,
     /// The chat's videos (GEL-271), all of them together: their loudness
     /// 0 to 1, whether they are muted, and their speed, one of
     /// `gelabber_call::VIDEO_SPEEDS` (the web's
@@ -300,9 +547,13 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             ui_scale: UiScale::Compact,
-            compact_rooms: false,
+            message_display: MessageDisplay::Cozy,
+            message_scale: MessageScale::Percent100,
+            density: Density::Comfortable,
             participant_names: false,
-            reduced_motion: false,
+            saturation: Saturation::Full,
+            motion: Motion::System,
+            app_icon: AppIcon::Amber,
             dm_preview: true,
             emoticons: false,
             spoilers: Spoilers::Click,
@@ -312,6 +563,8 @@ impl Default for Prefs {
             camera_preview: true,
             camera_background: "off".into(),
             echo_cancellation: true,
+            system_echo: false,
+            raw_microphone: false,
             noise_suppression: true,
             auto_gain_control: true,
             output_volume: 1.0,
@@ -323,6 +576,8 @@ impl Default for Prefs {
             live_ducking: false,
             live_ducking_strength: DuckingStrength::default(),
             live_ducking_own: false,
+            program_ducking: false,
+            program_ducking_strength: DuckingStrength::default(),
             live_preview: false,
             auto_watch_lives: false,
             spatial_audio: false,
@@ -359,6 +614,8 @@ impl Default for Prefs {
             hide_own_picture: false,
             only_with_picture: false,
             picture_stats: false,
+            device_theme: None,
+            contrast_hint_dismissed: false,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -366,6 +623,7 @@ impl Default for Prefs {
             trusted_domains: Vec::new(),
             sign_out_unasked: false,
             search_conversation_only: false,
+            newest_posts_first: false,
             video_volume: 1.0,
             video_muted: false,
             video_speed: 1.0,
@@ -402,6 +660,8 @@ impl Prefs {
         let d = Self::default();
         *self = Self {
             echo_cancellation: d.echo_cancellation,
+            system_echo: d.system_echo,
+            raw_microphone: d.raw_microphone,
             noise_suppression: d.noise_suppression,
             auto_gain_control: d.auto_gain_control,
             output_volume: d.output_volume,
@@ -412,6 +672,8 @@ impl Prefs {
             live_ducking: d.live_ducking,
             live_ducking_strength: d.live_ducking_strength,
             live_ducking_own: d.live_ducking_own,
+            program_ducking: d.program_ducking,
+            program_ducking_strength: d.program_ducking_strength,
             live_preview: d.live_preview,
             auto_watch_lives: d.auto_watch_lives,
             processing_mode: d.processing_mode,
@@ -455,9 +717,13 @@ impl Prefs {
         let s = |k: &str, def: &str| v.get(k).and_then(Value::as_str).unwrap_or(def).to_owned();
         Self {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
-            compact_rooms: b("compactRooms", d.compact_rooms),
+            message_display: MessageDisplay::parse(&s("messageDisplay", "")),
+            message_scale: MessageScale::parse(&s("messageScale", "")),
+            density: Density::stored(v),
             participant_names: b("participantNames", d.participant_names),
-            reduced_motion: b("reducedMotion", d.reduced_motion),
+            saturation: Saturation::from_key(&s("saturation", "")).unwrap_or_default(),
+            motion: Motion::stored(v),
+            app_icon: AppIcon::parse(&s("appIcon", "")),
             dm_preview: b("dmPreview", d.dm_preview),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
@@ -468,6 +734,8 @@ impl Prefs {
             audio_output_id: s("audioOutputId", ""),
             video_input_id: s("videoInputId", ""),
             echo_cancellation: b("echoCancellation", d.echo_cancellation),
+            system_echo: b("systemEcho", d.system_echo),
+            raw_microphone: b("rawMicrophone", d.raw_microphone),
             noise_suppression: b("noiseSuppression", d.noise_suppression),
             auto_gain_control: b("autoGainControl", d.auto_gain_control),
             output_volume: n("outputVolume", d.output_volume).clamp(0.0, 4.0),
@@ -483,6 +751,8 @@ impl Prefs {
             live_ducking: b("liveDucking", d.live_ducking),
             live_ducking_strength: DuckingStrength::parse(&s("liveDuckingStrength", "")),
             live_ducking_own: b("liveDuckingOwn", d.live_ducking_own),
+            program_ducking: b("programDucking", d.program_ducking),
+            program_ducking_strength: DuckingStrength::parse(&s("programDuckingStrength", "")),
             live_preview: b("livePreview", d.live_preview),
             auto_watch_lives: b("autoWatchLives", d.auto_watch_lives),
             spatial_audio: b("spatialAudio", d.spatial_audio),
@@ -555,6 +825,11 @@ impl Prefs {
             hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
             only_with_picture: b("onlyWithPicture", d.only_with_picture),
             picture_stats: b("pictureStats", d.picture_stats),
+            device_theme: v
+                .get("deviceTheme")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            contrast_hint_dismissed: b("contrastHintDismissed", d.contrast_hint_dismissed),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -582,6 +857,7 @@ impl Prefs {
                 }),
             sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
             search_conversation_only: b("searchConversationOnly", d.search_conversation_only),
+            newest_posts_first: b("newestPostsFirst", d.newest_posts_first),
             video_volume: n("videoVolume", d.video_volume).clamp(0.0, 1.0),
             video_muted: b("videoMuted", d.video_muted),
             // `isPlaybackSpeed`: another number is the default.
@@ -601,9 +877,17 @@ impl Prefs {
             m.insert(k.to_owned(), v);
         };
         put("uiScale", json!(self.ui_scale.key()));
-        put("compactRooms", json!(self.compact_rooms));
+        put("messageDisplay", json!(self.message_display.key()));
+        put("messageScale", json!(self.message_scale.key()));
+        put("density", json!(self.density.key()));
+        // For an app up to v0.30 on this device (remove in v0.33).
+        put("compactRooms", json!(self.density == Density::Compact));
         put("participantNames", json!(self.participant_names));
-        put("reducedMotion", json!(self.reduced_motion));
+        put("saturation", json!(self.saturation.key()));
+        put("motion", json!(self.motion.key()));
+        // For an app up to v0.30 on this device (remove in v0.33).
+        put("reducedMotion", json!(self.motion == Motion::Reduce));
+        put("appIcon", json!(self.app_icon.key()));
         put("dmPreview", json!(self.dm_preview));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
@@ -611,6 +895,8 @@ impl Prefs {
         put("audioOutputId", json!(self.audio_output_id));
         put("videoInputId", json!(self.video_input_id));
         put("echoCancellation", json!(self.echo_cancellation));
+        put("systemEcho", json!(self.system_echo));
+        put("rawMicrophone", json!(self.raw_microphone));
         put("noiseSuppression", json!(self.noise_suppression));
         put("autoGainControl", json!(self.auto_gain_control));
         put("outputVolume", json!(self.output_volume));
@@ -625,6 +911,11 @@ impl Prefs {
             json!(self.live_ducking_strength.as_str()),
         );
         put("liveDuckingOwn", json!(self.live_ducking_own));
+        put("programDucking", json!(self.program_ducking));
+        put(
+            "programDuckingStrength",
+            json!(self.program_ducking_strength.as_str()),
+        );
         put("livePreview", json!(self.live_preview));
         put("autoWatchLives", json!(self.auto_watch_lives));
         put("spatialAudio", json!(self.spatial_audio));
@@ -680,9 +971,14 @@ impl Prefs {
             "searchConversationOnly",
             json!(self.search_conversation_only),
         );
+        put("newestPostsFirst", json!(self.newest_posts_first));
         put("videoVolume", json!(self.video_volume));
         put("videoMuted", json!(self.video_muted));
         put("videoSpeed", json!(self.video_speed));
+        if let Some(id) = &self.device_theme {
+            put("deviceTheme", json!(id));
+        }
+        put("contrastHintDismissed", json!(self.contrast_hint_dismissed));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -744,6 +1040,28 @@ pub fn get(ctx: &Context) -> Prefs {
     shared(ctx).lock().clone()
 }
 
+/// [`Prefs::motion`] alone, without a copy of them all: every animation asks
+/// in every frame.
+pub fn motion(ctx: &Context) -> Motion {
+    shared(ctx).lock().motion
+}
+
+/// [`Prefs::saturation`] alone: the theme asks in every frame.
+pub fn saturation(ctx: &Context) -> Saturation {
+    shared(ctx).lock().saturation
+}
+
+/// [`Prefs::app_icon`] alone: the platform asks in every pass.
+pub fn app_icon(ctx: &Context) -> AppIcon {
+    shared(ctx).lock().app_icon
+}
+
+/// What the server rail, the channel list and the member list measure in
+/// the chosen [`Prefs::density`].
+pub fn list_sizes(ctx: &Context) -> ListSizes {
+    shared(ctx).lock().density.sizes()
+}
+
 /// Changes and stores them (`patch`), and applies what affects the whole
 /// window (text size, motion).
 pub fn update(ctx: &Context, change: impl FnOnce(&mut Prefs)) {
@@ -764,6 +1082,11 @@ pub fn update(ctx: &Context, change: impl FnOnce(&mut Prefs)) {
 /// (the start reads it: setup.rs `start_locale`).
 pub fn stored_locale() -> Option<gelabber_i18n::Locale> {
     load().locale
+}
+
+/// The app icon chosen on this device, before any window.
+pub fn stored_app_icon() -> AppIcon {
+    load().app_icon
 }
 
 /// The notice after an update ([`crate::whats_new::take`]): the newest
@@ -801,8 +1124,9 @@ pub fn drawn_scale(ctx: &Context, prefs: &Prefs) -> UiScale {
 }
 
 /// Text size as egui zoom (the web's `zoom: var(--lr-ui-scale)`), limited
-/// by the window's width, and reduced motion as instant animations. Strg+Plus
-/// and its like are the app's ([`super::text_size`]), not egui's own zoom.
+/// by the window's width, and reduced motion as instant animations and jumps
+/// instead of scrolling, for what egui animates itself. Strg+Plus and its
+/// like are the app's ([`super::text_size`]), not egui's own zoom.
 pub fn apply(ctx: &Context, prefs: &Prefs) {
     if ctx.options(|o| o.zoom_with_keyboard) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -811,13 +1135,16 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
     if (ctx.zoom_factor() - factor).abs() > 0.001 {
         ctx.set_zoom_factor(factor);
     }
-    let time = if prefs.reduced_motion {
-        0.0
+    let (time, scroll) = if prefs.motion.reduced(ctx) {
+        (0.0, ScrollAnimation::none())
     } else {
-        crate::theme::motion::STANDARD
+        (crate::theme::motion::STANDARD, ScrollAnimation::default())
     };
     if ctx.global_style().animation_time != time {
-        ctx.all_styles_mut(|s| s.animation_time = time);
+        ctx.all_styles_mut(|s| {
+            s.animation_time = time;
+            s.scroll_animation = scroll;
+        });
     }
 }
 
@@ -1020,6 +1347,8 @@ mod tests {
         };
         let mut p = Prefs {
             echo_cancellation: !d.echo_cancellation,
+            system_echo: !d.system_echo,
+            raw_microphone: !d.raw_microphone,
             noise_suppression: !d.noise_suppression,
             auto_gain_control: !d.auto_gain_control,
             output_volume: 0.3,
@@ -1030,6 +1359,8 @@ mod tests {
             live_ducking: !d.live_ducking,
             live_ducking_strength: DuckingStrength::Strong,
             live_ducking_own: !d.live_ducking_own,
+            program_ducking: !d.program_ducking,
+            program_ducking_strength: DuckingStrength::Strong,
             live_preview: !d.live_preview,
             auto_watch_lives: !d.auto_watch_lives,
             processing_mode: "original".into(),
@@ -1077,9 +1408,14 @@ mod tests {
         let p = Prefs {
             ui_scale: UiScale::Large,
             participant_names: true,
+            app_icon: AppIcon::Light,
             dm_preview: false,
             input_gain: 1.5,
             spatial_audio: true,
+            system_echo: true,
+            raw_microphone: true,
+            program_ducking: true,
+            program_ducking_strength: DuckingStrength::Strong,
             live_ducking: true,
             live_ducking_strength: DuckingStrength::Light,
             live_ducking_own: true,
@@ -1098,6 +1434,8 @@ mod tests {
             hide_own_picture: true,
             only_with_picture: true,
             picture_stats: true,
+            saturation: Saturation::Half,
+            contrast_hint_dismissed: true,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -1105,6 +1443,7 @@ mod tests {
             trusted_domains: vec!["a.example".into(), "example.org".into()],
             sign_out_unasked: true,
             search_conversation_only: true,
+            newest_posts_first: true,
             emoticons: true,
             spoilers: Spoilers::Moderated,
             video_volume: 0.4,
@@ -1122,6 +1461,19 @@ mod tests {
             None
         );
         assert_eq!(p.to_json()["participantNames"], true);
+        // The web's values; an unknown one shows full colours.
+        assert_eq!(p.to_json()["saturation"], "50");
+        for unknown in [
+            json!({}),
+            json!({"saturation": "60"}),
+            json!({"saturation": 50}),
+        ] {
+            assert_eq!(Prefs::from_json(&unknown).saturation, Saturation::Full);
+        }
+        assert_eq!(p.to_json()["appIcon"], "light");
+        for unknown in [json!({}), json!({"appIcon": "winter"})] {
+            assert_eq!(Prefs::from_json(&unknown).app_icon, AppIcon::Amber);
+        }
         assert_eq!(p.to_json()["locale"], "en");
         assert_eq!(p.to_json()["whatsNewSeen"], "0.17.0");
         assert_eq!(Prefs::from_json(&json!({})).whats_new_seen, None);
@@ -1139,6 +1491,8 @@ mod tests {
         assert_eq!(p.to_json()["dmPreview"], false);
         // Off until someone asks for them (GEL-201, GEL-194).
         assert!(!partial.open_conversation_sound && !partial.spatial_audio);
+        // The system's sound stays alone until someone asks (GEL-263).
+        assert!(!partial.system_echo && !partial.raw_microphone && !partial.program_ducking);
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
         assert!(partial.camera_preview);
@@ -1155,6 +1509,7 @@ mod tests {
         assert!(partial.trusted_domains.is_empty());
         assert!(!partial.sign_out_unasked);
         assert!(!partial.search_conversation_only);
+        assert!(!partial.newest_posts_first);
         assert!(!partial.emoticons);
         assert_eq!(partial.spoilers, Spoilers::Click);
         // Videos play at full loudness and at 1x until chosen otherwise; a
@@ -1196,6 +1551,104 @@ mod tests {
             ["a.example", "b.example"]
         );
         assert!(read(json!("example.org")).is_empty());
+    }
+
+    /// GEL-240: under the web's keys; anything else is the default.
+    #[test]
+    fn the_message_display_and_text_size_stay_on_this_device() {
+        for display in MessageDisplay::ALL {
+            for scale in MessageScale::ALL {
+                let p = Prefs {
+                    message_display: display,
+                    message_scale: scale,
+                    ..Prefs::default()
+                };
+                let written = p.to_json();
+                assert_eq!(written["messageDisplay"], json!(display.key()));
+                assert_eq!(written["messageScale"], json!(scale.key()));
+                assert_eq!(Prefs::from_json(&written), p);
+            }
+        }
+        let p = Prefs::from_json(&json!({"messageDisplay": "tiny", "messageScale": 100}));
+        assert_eq!(p.message_display, MessageDisplay::Cozy);
+        assert_eq!(p.message_scale, MessageScale::Percent100);
+    }
+
+    /// GEL-252: the switch of v0.30 and before is taken over, and what is
+    /// stored still tells such an app the same.
+    #[test]
+    fn the_motion_choice_takes_over_the_older_switch() {
+        for (stored, motion, switch) in [
+            (json!({}), Motion::System, false),
+            (json!({"reducedMotion": false}), Motion::System, false),
+            (json!({"reducedMotion": true}), Motion::Reduce, true),
+            (json!({"motion": "reduce"}), Motion::Reduce, true),
+            (json!({"motion": "slow"}), Motion::System, false),
+            (
+                json!({"motion": "full", "reducedMotion": true}),
+                Motion::Full,
+                false,
+            ),
+        ] {
+            let p = Prefs::from_json(&stored);
+            assert_eq!(p.motion, motion, "{stored}");
+            let written = p.to_json();
+            assert_eq!(written["reducedMotion"], json!(switch), "{stored}");
+            assert_eq!(Prefs::from_json(&written).motion, motion, "{stored}");
+        }
+    }
+
+    /// GEL-236: the switch of v0.30 and before is taken over, and what is
+    /// stored still tells such an app the same.
+    #[test]
+    fn the_density_takes_over_the_older_switch() {
+        for (stored, density, switch) in [
+            (json!({}), Density::Comfortable, false),
+            (json!({"compactRooms": false}), Density::Comfortable, false),
+            (json!({"compactRooms": true}), Density::Compact, true),
+            (json!({"density": "compact"}), Density::Compact, true),
+            (json!({"density": "tiny"}), Density::Comfortable, false),
+            (
+                json!({"density": "spacious", "compactRooms": true}),
+                Density::Spacious,
+                false,
+            ),
+        ] {
+            let p = Prefs::from_json(&stored);
+            assert_eq!(p.density, density, "{stored}");
+            let written = p.to_json();
+            assert_eq!(written["compactRooms"], json!(switch), "{stored}");
+            assert_eq!(Prefs::from_json(&written).density, density, "{stored}");
+        }
+    }
+
+    /// GEL-252: "Follow system" goes with the system, and plays where it
+    /// does not tell; the other two never ask it. egui's own animations and
+    /// scrolling follow while the app runs.
+    #[test]
+    fn only_follow_system_asks_the_system() {
+        use crate::platform::motion::set_system;
+        use crate::theme::motion;
+        let _config = crate::platform::paths::testing::TempConfig::new("motion");
+        let ctx = Context::default();
+        for (choice, [unknown, plays, reduces]) in [
+            (Motion::System, [false, false, true]),
+            (Motion::Reduce, [true, true, true]),
+            (Motion::Full, [false, false, false]),
+        ] {
+            update(&ctx, |p| p.motion = choice);
+            for (system, still) in [(None, unknown), (Some(false), plays), (Some(true), reduces)] {
+                set_system(&ctx, system);
+                apply(&ctx, &get(&ctx));
+                assert_eq!(motion::reduced(&ctx), still, "{choice:?} with {system:?}");
+                assert_eq!(motion::time(&ctx, 0.2) == 0.0, still);
+                assert_eq!(ctx.global_style().animation_time == 0.0, still);
+                assert_eq!(
+                    ctx.global_style().scroll_animation == ScrollAnimation::none(),
+                    still
+                );
+            }
+        }
     }
 
     /// GEL-204: what an older version stored says nothing about the two

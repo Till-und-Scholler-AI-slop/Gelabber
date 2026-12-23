@@ -21,6 +21,10 @@ const fixture = vi.hoisted(() => ({
   applyCategoryAccess: vi.fn(),
   createChannel: vi.fn(),
   updateChannel: vi.fn(),
+  createTag: vi.fn(),
+  updateTag: vi.fn(),
+  deleteTag: vi.fn(),
+  listWebhooks: vi.fn(),
   navigate: vi.fn(),
 }));
 
@@ -34,8 +38,16 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
   applyCategoryAccess: fixture.applyCategoryAccess,
   createChannel: fixture.createChannel,
   updateChannel: fixture.updateChannel,
+  listWebhooks: fixture.listWebhooks,
+}));
+vi.mock("../forums/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../forums/api.ts")>()),
+  createTag: fixture.createTag,
+  updateTag: fixture.updateTag,
+  deleteTag: fixture.deleteTag,
 }));
 
+import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import { useNewInList } from "../servers/newChannel.ts";
 import { useToasts } from "./toasts.ts";
@@ -88,6 +100,7 @@ const channel = (
   role_ids: access ?? [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
   send_limited: send !== null,
   send_role_ids: send ?? [],
 });
@@ -103,6 +116,7 @@ const server = (channels: Channel[]): ServerDetail => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -133,6 +147,9 @@ const channels = [
 ];
 
 async function open(node: ReactNode) {
+  // Room for the whole channel dialog: its styles, which let it scroll, are
+  // not loaded here.
+  await page.viewport(1000, 1600);
   const screen = await render(
     <QueryClientProvider client={new QueryClient()}>
       {node}
@@ -352,6 +369,7 @@ describe("duplicating a channel (GEL-178)", () => {
     ...channel("leitung", "cat", ["r-mod"], ["r-reg"]),
     member_ids: ["u7"],
     topic: "Nur für **uns**",
+    content_warning: "spoiler",
   };
   const members = [{ user_id: "u7", name: "Ben", role_ids: [] } as never];
   const duplicate = (source: Channel, others: Channel[] = []) => {
@@ -394,6 +412,7 @@ describe("duplicating a channel (GEL-178)", () => {
         send_limited: true,
         send_role_ids: ["r-reg"],
         topic: "Nur für **uns**",
+        content_warning: "spoiler",
       }),
     );
     await vi.waitFor(() =>
@@ -613,6 +632,42 @@ describe("editing a channel", () => {
   });
 });
 
+describe("the content warning (GEL-264)", () => {
+  const open_ = async (server: ServerDetail) => {
+    const chat = { ...channel("chat", null, null), content_warning: null };
+    fixture.updateChannel.mockResolvedValue(chat);
+    return open(
+      <ChannelDialog
+        server={server}
+        state={{ mode: "edit", channel: chat }}
+        onClose={() => {}}
+      />,
+    );
+  };
+
+  it("sends what the channel warns of", async () => {
+    const { screen } = await open_({ ...server([]), adult: false });
+    const field = screen.getByLabelText("Inhaltswarnung");
+    await expect.element(field).toHaveValue("");
+    await userEvent.selectOptions(field, "18+");
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("chat", {
+        name: "chat",
+        category_id: null,
+        content_warning: "adult",
+      }),
+    );
+  });
+
+  // remove in v0.33
+  it("is not offered on a v0.31 server, which knows none", async () => {
+    const { screen } = await open_(server([]));
+    await expect.element(screen.getByLabelText("Name")).toBeVisible();
+    expect(screen.getByLabelText("Inhaltswarnung").query()).toBeNull();
+  });
+});
+
 describe("the topic (GEL-186)", () => {
   const known = (id: string, topic: string | null): Channel => ({
     ...channel(id, null, null),
@@ -676,7 +731,6 @@ describe("the topic (GEL-186)", () => {
   });
 
   it("takes at most 1024 characters", async () => {
-    await page.viewport(1000, 1200);
     const { screen, onClose } = await edit(null);
     await userEvent.fill(field(screen), "x".repeat(1025));
     await expect
@@ -706,17 +760,272 @@ describe("the topic (GEL-186)", () => {
       ),
     );
   });
+});
 
-  // remove in v0.32
-  it("is not offered on a v0.30 server, which knows none", async () => {
-    const { screen } = await open(
+describe("a forum (GEL-272)", () => {
+  const hilfe: Channel = {
+    ...channel("hilfe", null, null),
+    kind: "forum",
+    topic: "Eine Frage je Beitrag",
+    tags: [
+      { id: "t1", name: "Technik", emoji: "🎧" },
+      { id: "t2", name: "Regeln", emoji: null },
+    ],
+  };
+  const create = (forums: boolean) =>
+    open(
       <ChannelDialog
-        server={server(channels)}
+        server={{ ...server([]), forums }}
         state={{ mode: "create", categoryId: null }}
         onClose={() => {}}
       />,
     );
-    await expect.element(screen.getByLabelText("Name")).toBeVisible();
-    expect(field(screen).query()).toBeNull();
+  const kind = (screen: Screen) =>
+    screen.getByRole("radio", { name: /^Forum/ });
+  const tagNames = (screen: Screen) =>
+    screen.getByRole("textbox", { name: "Name des Tags" });
+
+  // remove in v0.33
+  it("is offered only by a server that has them", async () => {
+    const { screen } = await create(false);
+    await expect
+      .element(screen.getByRole("radio", { name: /^Text/ }))
+      .toBeVisible();
+    expect(kind(screen).query()).toBeNull();
+    const { screen: newer } = await create(true);
+    await expect.element(kind(newer).last()).toBeVisible();
+  });
+
+  it("is created with its guideline, then gets its tags and the switch", async () => {
+    fixture.createChannel.mockResolvedValue({ ...hilfe, tags: [] });
+    fixture.updateChannel.mockResolvedValue(hilfe);
+    fixture.createTag.mockResolvedValue(hilfe.tags![0]);
+    const { screen } = await create(true);
+    await userEvent.click(kind(screen));
+    await userEvent.fill(
+      screen.getByLabelText("Name", { exact: true }),
+      "hilfe",
+    );
+    await userEvent.fill(
+      screen.getByRole("combobox", { name: "Leitfaden" }),
+      "Eine Frage je Beitrag",
+    );
+    const add = screen.getByRole("button", { name: "Tag hinzufügen" });
+    await userEvent.click(add);
+    await userEvent.keyboard("Technik");
+    await userEvent.click(add);
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Neue Beiträge brauchen einen Tag" }),
+    );
+    await save(screen, "Erstellen");
+    await vi.waitFor(() =>
+      expect(fixture.createTag).toHaveBeenCalledExactlyOnceWith("hilfe", {
+        name: "Technik",
+        emoji: null,
+      }),
+    );
+    expect(fixture.createChannel).toHaveBeenCalledExactlyOnceWith(
+      "s1",
+      expect.objectContaining({
+        kind: "forum",
+        name: "hilfe",
+        topic: "Eine Frage je Beitrag",
+      }),
+    );
+    expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("hilfe", {
+      require_tag: true,
+    });
+  });
+
+  /** The bodies of the PATCH requests of the channel "hilfe", sent by the
+   * real API call. */
+  async function patches(): Promise<unknown[]> {
+    const api =
+      await vi.importActual<typeof import("../servers/api.ts")>(
+        "../servers/api.ts",
+      );
+    fixture.updateChannel.mockImplementation(api.updateChannel);
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH" && url.endsWith("/channels/hilfe"))
+        bodies.push(JSON.parse(String(init.body)));
+      return Promise.resolve(Response.json({ ...hilfe, csrf_token: "t" }));
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    return bodies;
+  }
+  const needsTag = (screen: Screen) =>
+    screen.getByRole("switch", { name: "Neue Beiträge brauchen einen Tag" });
+
+  it("asks the server for a tag on each post when it is created so", async () => {
+    const bodies = await patches();
+    fixture.createChannel.mockResolvedValue(hilfe);
+    const { screen } = await create(true);
+    await userEvent.click(kind(screen));
+    await userEvent.fill(
+      screen.getByLabelText("Name", { exact: true }),
+      "hilfe",
+    );
+    await userEvent.click(needsTag(screen));
+    await save(screen, "Erstellen");
+    await expect.poll(() => bodies).toEqual([{ require_tag: true }]);
+  });
+
+  it.each([true, false])(
+    "saves the switch for a tag on each post: %s",
+    async (on) => {
+      const bodies = await patches();
+      const forum = { ...hilfe, ...(!on && { require_tag: true as const }) };
+      const { screen } = await open(
+        <ChannelDialog
+          server={server([forum])}
+          state={{ mode: "edit", channel: forum }}
+          onClose={() => {}}
+        />,
+      );
+      await userEvent.click(needsTag(screen));
+      await save(screen, "Speichern");
+      await expect
+        .poll(() => bodies)
+        .toEqual([expect.objectContaining({ require_tag: on })]);
+    },
+  );
+
+  it("changes, removes and adds tags when it is saved", async () => {
+    fixture.updateChannel.mockResolvedValue(hilfe);
+    fixture.updateTag.mockResolvedValue(hilfe.tags![0]);
+    fixture.deleteTag.mockResolvedValue(null);
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([hilfe])}
+        state={{ mode: "edit", channel: hilfe }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(tagNames(screen).first(), "Ton");
+    await userEvent.click(
+      screen.getByRole("button", { name: "„Regeln“ entfernen" }),
+    );
+    expect(fixture.deleteTag).not.toHaveBeenCalled();
+    await save(screen, "Speichern");
+    await vi.waitFor(() =>
+      expect(fixture.updateTag).toHaveBeenCalledExactlyOnceWith("t1", {
+        name: "Ton",
+      }),
+    );
+    expect(fixture.deleteTag).toHaveBeenCalledExactlyOnceWith("t2");
+    expect(fixture.createTag).not.toHaveBeenCalled();
+  });
+
+  it("saves the other tags when someone else deleted some", async () => {
+    const gone = new ApiError("not_found", 404, "");
+    fixture.updateChannel.mockResolvedValue(hilfe);
+    fixture.deleteTag.mockRejectedValue(gone);
+    fixture.updateTag.mockRejectedValue(gone);
+    fixture.createTag.mockResolvedValue({ id: "t3", name: "Neu", emoji: null });
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([hilfe])}
+        state={{ mode: "edit", channel: hilfe }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(tagNames(screen).first(), "Ton");
+    await userEvent.click(
+      screen.getByRole("button", { name: "„Regeln“ entfernen" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Tag hinzufügen" }),
+    );
+    await userEvent.fill(tagNames(screen).last(), "Neu");
+    await save(screen, "Speichern");
+    await vi.waitFor(() =>
+      expect(fixture.createTag).toHaveBeenCalledExactlyOnceWith("hilfe", {
+        name: "Neu",
+        emoji: null,
+      }),
+    );
+    expect(fixture.updateTag).toHaveBeenCalledOnce();
+  });
+
+  it("is not saved with a tag that has no name or one twice", async () => {
+    const onClose = vi.fn();
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([hilfe])}
+        state={{ mode: "edit", channel: hilfe }}
+        onClose={onClose}
+      />,
+    );
+    await userEvent.fill(tagNames(screen).last(), "technik");
+    await save(screen, "Speichern");
+    await expect
+      .element(screen.getByText("Diesen Tag gibt es schon."))
+      .toBeVisible();
+    await userEvent.fill(tagNames(screen).last(), "");
+    await expect
+      .element(screen.getByText("Gib dem Tag einen Namen."))
+      .toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+});
+
+describe("Integrationen in the channel dialog (GEL-337)", () => {
+  const webhook = (id: string, channel_id: string, name: string) => ({
+    id,
+    channel_id,
+    name,
+    avatar_url: null,
+    allow_mentions: false,
+    token_end: "x9Kd",
+    created_by: null,
+    created_at,
+  });
+  const edit = (channel: Channel, webhooks?: boolean) =>
+    open(
+      <ChannelDialog
+        server={{
+          ...server([channel]),
+          permissions: ["manage_channels", "manage_server"],
+          webhooks,
+        }}
+        state={{ mode: "edit", channel }}
+        onClose={() => {}}
+      />,
+    );
+  const lager = channel("lager", null, null);
+
+  it("lists the webhooks of this channel", async () => {
+    useSession.setState({ user: { id: "lena" } as never });
+    onTestFinished(() => useSession.setState({ user: null }));
+    fixture.listWebhooks.mockResolvedValue([
+      webhook("w1", "lager", "Build"),
+      webhook("w2", "laut", "Wetter"),
+    ]);
+    const { screen } = await edit(lager, true);
+    const section = screen.getByRole("region", { name: "Integrationen" });
+    await expect.element(section.getByText("1 von 10")).toBeVisible();
+    await expect
+      .element(section.getByRole("button", { name: "Build bearbeiten" }))
+      .toBeVisible();
+    expect(section.getByText("Wetter").query()).toBeNull();
+  });
+
+  it("offers none for a voice channel or on a v0.31 server", async () => {
+    for (const [one, webhooks] of [
+      [{ ...lager, kind: "voice" as const }, true],
+      [lager, undefined],
+    ] as const) {
+      const { screen } = await edit(one, webhooks);
+      await expect
+        .element(screen.getByRole("button", { name: "Speichern" }))
+        .toBeVisible();
+      expect(screen.getByText("Integrationen").query()).toBeNull();
+      await screen.unmount();
+    }
+    expect(fixture.listWebhooks).not.toHaveBeenCalled();
   });
 });

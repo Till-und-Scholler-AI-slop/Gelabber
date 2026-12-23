@@ -39,6 +39,8 @@ vi.mock("../discover/serverTag.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../discover/serverTag.ts")>()),
   useOwnServerTag: () => undefined,
 }));
+// The address of a call: useRingLink.browser.test.tsx.
+vi.mock("../voice/useRingLink.ts", () => ({ useRingLink: () => {} }));
 vi.mock("../components/TypingBar.tsx", () => ({ TypingBar: () => null }));
 vi.mock("../components/UserProfileDialog.tsx", () => ({
   UserProfileDialog: () => null,

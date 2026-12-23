@@ -12,8 +12,11 @@
 pub mod access;
 pub mod afk;
 pub mod audit;
+pub mod bots;
 pub mod channel;
+pub mod content_warning;
 pub mod emoji;
+pub mod events;
 pub mod export;
 pub mod flags;
 pub mod image;
@@ -31,10 +34,13 @@ pub mod ring;
 pub mod roles;
 pub mod rules;
 pub mod safety;
+pub mod stats;
 pub mod template;
 pub mod validate;
 pub mod voice_moderation;
+pub mod webhooks;
 pub mod welcome;
+pub mod whiteboard;
 
 use axum::Router;
 use axum::extract::State;
@@ -47,13 +53,14 @@ use sqlx::FromRow;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::auth::session::CurrentUser;
+use crate::auth::session::{self, CurrentUser, EndReason};
 use crate::auth::user::ProfileSummary;
 use crate::directory;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, delivery, publish_server};
 use crate::i18n::layouts::StarterLayout;
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::messages::{self, validate::CONTENT_MAX};
 use crate::notifications;
 use crate::operator::measure::Measure;
@@ -67,6 +74,7 @@ use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{Permission, Permissions};
 use self::rules::Rules;
+use self::stats::Tally;
 use self::welcome::Welcome;
 
 pub fn router() -> Router<AppState> {
@@ -79,8 +87,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/servers/{id}/leave", post(leave_server))
         .route("/api/servers/{id}/transfer", post(transfer_server))
         .merge(audit::router())
+        .merge(bots::router())
         .merge(channel::router())
+        .merge(content_warning::router())
         .merge(emoji::router())
+        .merge(events::router())
         .merge(flags::router())
         .merge(image::router())
         .merge(invite::router())
@@ -94,8 +105,11 @@ pub fn router() -> Router<AppState> {
         .merge(roles::router())
         .merge(rules::router())
         .merge(safety::router())
+        .merge(stats::router())
         .merge(template::router())
         .merge(voice_moderation::router())
+        .merge(webhooks::router())
+        .merge(whiteboard::router())
 }
 
 /// The select list that builds a [`ServerRow`] from `servers s`. Every query
@@ -104,7 +118,7 @@ macro_rules! server_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.banner_url, \
          s.description, s.created_at, s.default_notify_level, s.afk_channel_id, s.afk_timeout_s, s.system_channel_id, \
-         s.join_approval, s.join_request_prompt, s.join_message_required"
+         s.join_approval, s.join_request_prompt, s.join_message_required, s.stats_since, s.adult, s.accent"
     };
 }
 pub(crate) use server_columns;
@@ -142,6 +156,14 @@ pub struct ServerRow {
     /// write something (GEL-150).
     pub join_request_prompt: Option<String>,
     pub join_message_required: bool,
+    /// Since when its statistics count (GEL-288, [`stats`]).
+    pub stats_since: DateTime<Utc>,
+    /// Marked "18+" (GEL-264, [`content_warning`]). Such a server is never in
+    /// the directory.
+    pub adult: bool,
+    /// The accent colour it suggests to its members (GEL-232), `#rrggbb` in
+    /// lower case.
+    pub accent: Option<String>,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -179,6 +201,16 @@ pub struct ServerView {
     pub join_approval: bool,
     pub join_request_prompt: Option<String>,
     pub join_message_required: bool,
+    /// The whole server is marked "18+" (GEL-264), and whether the caller
+    /// still has to confirm its notice. A server of v0.31 lacks both and takes
+    /// no change of the mark (remove in v0.33).
+    pub adult: bool,
+    pub adult_notice: bool,
+    /// The accent colour clients show in the server in place of that of the
+    /// caller's theme (GEL-232), unless the caller switched it off
+    /// ([`crate::themes`]). A server of v0.31 lacks the field and takes none
+    /// (remove in v0.33).
+    pub accent: Option<String>,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -207,11 +239,19 @@ pub struct ServerView {
     /// The server's active pause of joins (GEL-157), for callers holding
     /// `manage_server` or `moderate_members`; `None` for everyone else.
     pub joins_pause: Option<safety::JoinsPause>,
+    /// Since when the server's statistics count (GEL-288, [`stats`]). A
+    /// server of v0.31 lacks the field and has none (remove in v0.33).
+    pub stats_since: DateTime<Utc>,
     /// The folder the caller put the server in on their rail (GEL-192,
     /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
-    /// servers one after another. A server of v0.30 lacks the field and
-    /// takes no layout (remove in v0.32).
+    /// servers one after another.
     pub rail_folder: Option<rail::RailFolder>,
+    /// The server has a whiteboard (GEL-284): every one does since v0.32. A
+    /// v0.31 server lacks the field (remove in v0.33).
+    pub whiteboard: bool,
+    /// The server's text channels take webhooks (GEL-337): every server's do
+    /// since v0.32. A v0.31 server lacks the field (remove in v0.33).
+    pub webhooks: bool,
 }
 
 impl From<Membership> for ServerView {
@@ -235,6 +275,9 @@ impl From<Membership> for ServerView {
             join_approval: m.server.join_approval,
             join_request_prompt: m.server.join_request_prompt,
             join_message_required: m.server.join_message_required,
+            adult: m.server.adult,
+            adult_notice: m.adult_notice,
+            accent: m.server.accent,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -245,7 +288,10 @@ impl From<Membership> for ServerView {
             role_choice: m.role_choice,
             needs_rules: m.needs_rules,
             joins_pause,
+            stats_since: m.server.stats_since,
             rail_folder: m.rail_folder.map(|sqlx::types::Json(folder)| folder),
+            whiteboard: true,
+            webhooks: true,
         }
     }
 }
@@ -271,6 +317,9 @@ pub struct MemberRow {
     pub timeout_until: Option<DateTime<Utc>>,
     /// Its owner deactivated the account (GEL-287): the list labels it.
     pub deactivated: bool,
+    /// A bot (GEL-292): the list labels it. A server of v0.31 lacks the
+    /// field and has no bots (remove in v0.33).
+    pub bot: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -301,6 +350,14 @@ pub struct ServerDetail {
     pub directory_join_mode: Option<directory::validate::JoinMode>,
     /// The server's rules (GEL-160).
     pub rules: Option<Rules>,
+    /// Those of `channels` whose content warning the caller still has to
+    /// confirm (GEL-264).
+    pub channel_notices: Vec<Uuid>,
+    /// Always true, and only for a client that knows forums: it offers to
+    /// create one where a server says this. remove in v0.33: every
+    /// supported server then has them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forums: bool,
 }
 
 /// What `PATCH /api/servers/{id}` answers: the server with the settings that
@@ -354,6 +411,10 @@ pub struct UpdateServerBody {
     /// Whether members must accept the rules. Omitted, new rules are to be
     /// accepted.
     pub rules_required: Option<bool>,
+    /// Marks the server "18+" (GEL-264), which takes it out of the directory.
+    pub adult: Option<bool>,
+    /// `#rrggbb`, or empty for none (GEL-232).
+    pub accent: Option<String>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -405,6 +466,7 @@ async fn list_servers(
 async fn create_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Body(body): Body<CreateServerBody>,
 ) -> Result<Response, ApiError> {
     let mut errors = FieldErrors::new();
@@ -448,7 +510,7 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id), knows).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
 }
 
@@ -456,16 +518,33 @@ async fn get_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    knows: Knows,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state, member).await?))
+    Ok(Json(load_detail(&state, member, knows).await?))
 }
 
-async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
+/// Without its forums for a client that does not know them ([`Knows`], remove
+/// in v0.33).
+async fn load_detail(
+    state: &AppState,
+    member: Membership,
+    knows: Knows,
+) -> Result<ServerDetail, ApiError> {
     let db = &state.db;
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles, emoji, welcome, directory_join_mode, rules) = tokio::try_join!(
+    let (
+        categories,
+        channels,
+        members,
+        roles,
+        emoji,
+        welcome,
+        directory_join_mode,
+        rules,
+        mut channel_notices,
+    ) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(state, server_id, member.user_id),
@@ -474,8 +553,11 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         welcome::load(db, server_id),
         directory::shown_join_mode(state, server_id),
         rules::load(db, server_id),
+        content_warning::unconfirmed_channels(db, server_id, member.user_id),
     )?;
-    let (categories, channels) = visible_to(&member, categories, channels);
+    let (categories, mut channels) = visible_to(&member, categories, channels);
+    channels.retain(|channel| knows.forums || !channel.kind.holds_posts());
+    channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
     let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
@@ -503,6 +585,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         )
         .collect();
     Ok(ServerDetail {
+        forums: knows.forums,
         server: member.into(),
         categories,
         channels,
@@ -512,6 +595,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         welcome,
         directory_join_mode,
         rules,
+        channel_notices,
     })
 }
 
@@ -560,7 +644,7 @@ macro_rules! member_rows {
              (SELECT t.until FROM server_timeouts t \
                WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
                  AND t.until > now()) AS timeout_until, \
-             u.deactivated_at IS NOT NULL AS deactivated, ",
+             u.deactivated_at IS NOT NULL AS deactivated, u.kind = 'bot' AS bot, ",
             $crate::worn_tag!("$2"),
             " AS tag",
             $($more,)+
@@ -751,6 +835,9 @@ async fn update_server(
     let rules_text = body
         .rules_text
         .and_then(|raw| messages::validate::text("rules_text", &raw, rules::TEXT_MAX, &mut errors));
+    let accent = body
+        .accent
+        .and_then(|raw| validate::accent(&raw, &mut errors));
     let rules_before = rules::load(&mut *tx, server_id).await?;
     if body.rules_required == Some(true) && rules_text.is_none() && rules_before.is_none() {
         errors.insert("rules_required", "invalid");
@@ -773,6 +860,8 @@ async fn update_server(
         && body.join_message_required.is_none()
         && rules_text.is_none()
         && body.rules_required.is_none()
+        && body.adult.is_none()
+        && accent.is_none()
     {
         return Ok(Json(UpdatedServer {
             server: member.into(),
@@ -798,6 +887,8 @@ async fn update_server(
              join_approval = COALESCE($11, s.join_approval), \
              join_request_prompt = CASE WHEN $12 THEN $13 ELSE s.join_request_prompt END, \
              join_message_required = COALESCE($14, s.join_message_required), \
+             adult = COALESCE($15, s.adult), \
+             accent = CASE WHEN $16 THEN $17 ELSE s.accent END, \
              updated_at = now() \
          WHERE s.id = $1 \
          RETURNING ",
@@ -817,6 +908,9 @@ async fn update_server(
     .bind(join_prompt.is_some())
     .bind(join_prompt.flatten())
     .bind(body.join_message_required)
+    .bind(body.adult)
+    .bind(accent.is_some())
+    .bind(accent.flatten())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -834,6 +928,7 @@ async fn update_server(
         // connection in it ends, and the next ticket has no microphone.
         crate::media::revoke_channel(&state.redis, channel).await?;
     }
+    let unlisted = server.adult && directory::unlist(&mut tx, server_id).await?;
     let welcome_changed = match &welcome_text {
         Some(text) => welcome::store(&mut tx, server_id, text).await?,
         None => false,
@@ -896,7 +991,10 @@ async fn update_server(
             "rules_required",
             rules_before.is_some_and(|rules| rules.required),
             required,
-        );
+        )
+        .field("adult", member.server.adult, server.adult)
+        .field("accent", &member.server.accent, &server.accent)
+        .field("listed", unlisted, false);
     audit::record(
         &mut tx,
         server_id,
@@ -949,6 +1047,8 @@ pub(crate) struct ServerRemoval {
     members: Vec<Uuid>,
     channel_ids: Vec<Uuid>,
     images: Vec<String>,
+    /// The token hashes of its bots (GEL-292), deleted with it.
+    bots: Vec<Vec<u8>>,
 }
 
 /// Deletes the server in the caller's transaction, which holds its row
@@ -963,12 +1063,12 @@ pub(crate) async fn remove(
             .fetch_all(&mut *tx)
             .await?;
     let channel_ids = moderation::channel_ids(tx, server_id).await?;
+    let (bots, mut images) = bots::before_server_removal(tx, server_id).await?;
     let (icon, banner): (Option<String>, Option<String>) =
         sqlx::query_as("DELETE FROM servers WHERE id = $1 RETURNING icon_url, banner_url")
             .bind(server_id)
             .fetch_one(&mut *tx)
             .await?;
-    let mut images = Vec::new();
     for (image, url) in [(ServerImage::Icon, icon), (ServerImage::Banner, banner)] {
         images.extend(image::schedule_removal(tx, image, server_id, url.as_deref()).await?);
     }
@@ -977,6 +1077,7 @@ pub(crate) async fn remove(
         members,
         channel_ids,
         images,
+        bots,
     })
 }
 
@@ -1004,6 +1105,7 @@ impl ServerRemoval {
             .gateway
             .announce_recheck(Recheck::Server(self.server_id))
             .await;
+        session::disconnect(state, &self.bots, EndReason::Deleted).await;
         info!(server_id = %self.server_id, "server deleted");
     }
 }
@@ -1029,6 +1131,7 @@ async fn leave_server(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    stats::count(&mut tx, server_id, Tally::Leave, 1).await?;
     moderation::after_removal(&state, &mut tx, server_id, user.id, "not_found").await?;
     publish_left(&state, server_id, user.id).await;
     tx.commit().await?;
@@ -1236,7 +1339,7 @@ enum Usable {
 async fn account_usable(tx: &mut sqlx::PgConnection, user_id: Uuid) -> Result<Usable, ApiError> {
     let found: Option<(bool, bool)> = sqlx::query_as(
         "SELECT disabled_at IS NOT NULL, deactivated_at IS NOT NULL FROM users \
-         WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+         WHERE id = $1 AND deleted_at IS NULL AND kind = 'person' FOR SHARE",
     )
     .bind(user_id)
     .fetch_optional(&mut *tx)

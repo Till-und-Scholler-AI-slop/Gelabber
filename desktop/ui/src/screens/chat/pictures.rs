@@ -58,6 +58,12 @@ pub fn fit(size: Vec2, width: f32) -> (Vec2, bool) {
     )
 }
 
+/// The box of a picture of `size` as large as `room`, never enlarged.
+pub fn fit_large(size: Vec2, room: Vec2) -> Vec2 {
+    let scale = 1f32.min(room.x / size.x).min(room.y / size.y);
+    (size * scale).max(Vec2::splat(BOX_MIN))
+}
+
 /// `mosaic`: the height of the mosaic for `count` pictures as a share of
 /// its width, and how many tiles it shows.
 pub fn mosaic(count: usize) -> (f32, usize) {
@@ -153,8 +159,15 @@ pub fn original_url(att: &Attachment) -> String {
 /// one, the original before, and the original of an animation small
 /// enough to play.
 pub fn inline_url(att: &Attachment, shown: Vec2, pixels_per_point: f32) -> String {
-    let plays = att.animated && att.size <= ANIMATED_INLINE_MAX;
-    if !att.thumbnail || plays {
+    if att.animated && att.size <= ANIMATED_INLINE_MAX {
+        return original_url(att);
+    }
+    still_url(att, shown, pixels_per_point)
+}
+
+/// [`inline_url`] of a picture that never plays.
+pub fn still_url(att: &Attachment, shown: Vec2, pixels_per_point: f32) -> String {
+    if !att.thumbnail {
         return original_url(att);
     }
     let edge = if needed_edge(att, shown) * pixels_per_point > 400.0 {

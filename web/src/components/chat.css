@@ -10,7 +10,7 @@
   min-height: var(--lr-header-height);
   padding: 0 12px 0 20px;
   border-bottom: 1px solid var(--lr-border);
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
   color: var(--lr-text);
 }
 .lr-channel-header > svg {
@@ -110,7 +110,7 @@ button.dm-peer-button:hover {
   /* If the keyboard model and call dock leave less than the controls' minimum
      height, the composer remains reachable inside this conversation pane. */
   overflow-y: auto;
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
 }
 .lr-inline-notice {
   display: flex;
@@ -250,11 +250,11 @@ button.dm-peer-button:hover {
 }
 .lr-jump-latest.has-news {
   border-color: transparent;
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .lr-jump-latest.has-news:hover {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   filter: brightness(1.08);
 }
 /* Rises into view when the reader leaves the end of the conversation. */
@@ -334,16 +334,52 @@ button.dm-peer-button:hover {
 
 /* Messages */
 .lr-message-row {
+  /* "Textgröße der Nachrichten" (GEL-240): the rows' text, not the text of
+     other places that look like a message. */
+  --lr-message-scale: var(--lr-message-font-scale);
+  --lr-message-margin: 20px;
   position: relative;
-  padding: 6px 20px 4px;
+  padding: 6px var(--lr-message-margin) 4px;
 }
 .lr-message-row.lr-message-continued {
   padding-top: 1px;
   padding-bottom: 1px;
 }
+/* A finger swipes the message to the left to answer it (useSwipeToReply.ts);
+   up and down still scroll. The row follows by --lr-swipe, the icon stays in
+   place beside it and shows as the row clears it. */
+.lr-message-row[data-swipe] {
+  touch-action: pan-y pinch-zoom;
+}
+.lr-message-row:is([data-swipe="moving"], [data-swipe="armed"]) {
+  translate: calc(-1 * var(--lr-swipe));
+}
+.lr-message-row[data-swipe="returning"],
+.lr-message-row[data-swipe="returning"] .lr-message-swipe {
+  transition:
+    translate var(--lr-dur) var(--lr-ease-enter),
+    opacity var(--lr-dur) var(--lr-ease-enter);
+}
+.lr-message-swipe {
+  position: absolute;
+  inset-block: 0;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--lr-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+:is([data-swipe="moving"], [data-swipe="armed"]) > .lr-message-swipe {
+  translate: var(--lr-swipe);
+  opacity: calc(var(--lr-swipe-share) * 2 - 1);
+}
+[data-swipe="armed"] > .lr-message-swipe {
+  color: var(--lr-accent);
+}
 .lr-message-row:hover,
 .lr-message-row:focus-within {
-  background: color-mix(in srgb, var(--lr-bg), var(--lr-text) 3.5%);
+  background: color-mix(in srgb, var(--lr-page, var(--lr-bg)), var(--lr-text) 3.5%);
 }
 /* The arrow keys move focus onto whole messages (GEL-438). A row spans the
    list's width, which would cut a ring drawn outside it: inside instead. */
@@ -389,13 +425,23 @@ button.dm-peer-button:hover {
 .lr-message-continued > .lr-message-saved {
   top: 7px;
 }
+/* A 12-hour time in the avatar's column runs into the margin (GEL-260): the
+   mark stands in the gap between the time and the text. */
+:is(.lr-message-continued, [data-message-display="compact"] .lr-message-row)
+  > .lr-message-saved.is-beside-time {
+  left: calc(var(--lr-message-margin) + 36px);
+}
 /* A grouped message's time sits in the avatar column, shown on hover or
-   focus, so it costs no height. */
+   focus, so it costs no height. A 12-hour time is wider than the column and
+   runs into the row's margin. */
 .lr-message-gutter {
+  display: flex;
   flex-shrink: 0;
+  justify-content: flex-end;
   width: 36px;
-  padding-top: 4px;
-  text-align: right;
+  /* On the baseline of the text's first line, whatever its size. */
+  padding-top: calc(4px + 16px * (var(--lr-message-scale, 1) - 1));
+  white-space: nowrap;
   font-size: 10.5px;
   line-height: 18px;
   color: var(--lr-muted);
@@ -414,6 +460,89 @@ button.dm-peer-button:hover {
 .lr-message-time {
   font-size: 11px;
   color: var(--lr-muted);
+}
+/* "Kompakt" (GEL-240), a choice in the settings that MessagePane.tsx puts on
+   the list: the time in the avatar's column, then the name and the text on
+   one line. The DOM is that of the other display, for screen readers. */
+[data-message-display="compact"] .lr-message-row {
+  padding-block: 1px;
+}
+[data-message-display="compact"] .lr-message-saved {
+  top: 7px;
+}
+[data-message-display="compact"] .lr-message-actions {
+  top: -16px;
+}
+[data-message-display="compact"] .lr-message-avatar {
+  visibility: hidden;
+  width: 36px;
+  height: 0;
+  margin: 0;
+}
+[data-message-display="compact"] .lr-message-line {
+  position: relative;
+  margin-top: 1px;
+}
+/* The line's height is the text's, not the page's. */
+[data-message-display="compact"]
+  .lr-message-line:not(:has(> :is(.lr-message-edit, .lr-poll))) {
+  font-size: calc(14.5px * var(--lr-message-scale, 1));
+  line-height: 1.5;
+}
+[data-message-display="compact"]
+  .lr-message-line
+  > :is(.lr-message-head, .lr-message-text) {
+  display: inline;
+}
+/* Over an editor or a poll the name has a line of its own. */
+[data-message-display="compact"]
+  .lr-message-line:has(> :is(.lr-message-edit, .lr-poll))
+  > .lr-message-head {
+  display: block;
+  font-size: 14px;
+  line-height: 1.5;
+}
+[data-message-display="compact"] .lr-message-author {
+  line-height: 1;
+}
+[data-message-display="compact"]
+  .lr-message-head
+  :is(.lr-message-author, .server-tag, .lr-message-status) {
+  margin-right: 8px;
+}
+/* The time of day alone: the day lines of the list have the date. Its words,
+   and those of a message on its way, stay for screen readers. */
+[data-message-display="compact"]
+  .lr-message-head
+  :is(.lr-message-time, .lr-message-status.is-sending) {
+  position: absolute;
+  top: calc(3px + 16px * (var(--lr-message-scale, 1) - 1));
+  right: calc(100% + 12px);
+  margin: 0;
+  font-size: 0;
+  line-height: 18px;
+  white-space: nowrap;
+}
+/* Emoji alone are larger than text, and so is their line. */
+[data-message-display="compact"]
+  .lr-message-line:has(.lr-md-jumbo)
+  :is(.lr-message-time, .lr-message-status.is-sending) {
+  top: calc(
+    3px + 16px * (var(--lr-message-scale, 1) - 1) + 12.5px *
+      var(--lr-message-scale, 1)
+  );
+}
+/* The quote belongs to its answer, not to the message above. */
+[data-message-display="compact"] .lr-reply-header {
+  margin-top: 4px;
+}
+[data-message-display="compact"] .lr-message-time::before {
+  content: attr(data-clock);
+  content: attr(data-clock) / "";
+  font-size: 10.5px;
+}
+[data-message-display="compact"] .lr-message-status.is-sending {
+  height: 18px;
 }
 .lr-reply-header {
   display: flex;
@@ -478,14 +607,14 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   margin-top: 1px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--lr-message-scale, 1));
   line-height: 1.5;
   color: color-mix(in srgb, var(--lr-text) 90%, var(--lr-muted));
 }
 /* A message of only emoji (GEL-177): twice the text size, in the chat's
    rows only (the community overview keeps text size). */
 .lr-message-text .lr-md-jumbo {
-  font-size: 29px;
+  font-size: calc(29px * var(--lr-message-scale, 1));
   line-height: 1.25;
 }
 /* A server's own emoji (GEL-349): as large as the Unicode emoji of the text
@@ -718,12 +847,12 @@ button.lr-poll-count:focus-visible {
   }
 }
 .lr-message-row.is-failed {
-  background: color-mix(in srgb, var(--lr-danger-bg) 8%, var(--lr-bg));
+  background: color-mix(in srgb, var(--lr-danger-bg) 8%, var(--lr-page, var(--lr-bg)));
   box-shadow: inset 3px 0 0 var(--lr-danger-bg);
 }
 .lr-message-row.is-failed:hover,
 .lr-message-row.is-failed:focus-within {
-  background: color-mix(in srgb, var(--lr-danger-bg) 12%, var(--lr-bg));
+  background: color-mix(in srgb, var(--lr-danger-bg) 12%, var(--lr-page, var(--lr-bg)));
 }
 .lr-message-status {
   display: inline-flex;
@@ -759,11 +888,6 @@ button.lr-poll-count:focus-visible {
 @keyframes lr-spin {
   to {
     rotate: 1turn;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .lr-message-spinner {
-    animation: none;
   }
 }
 html[data-reduced-motion="true"] .lr-message-spinner {
@@ -823,9 +947,11 @@ html[data-reduced-motion="true"] .lr-message-spinner {
 }
 h3.lr-md-h1 {
   font: var(--lr-type-title);
+  font-size: calc(20px * var(--lr-message-scale, 1));
 }
 h4.lr-md-h2 {
   font: var(--lr-type-title-sm);
+  font-size: calc(16px * var(--lr-message-scale, 1));
 }
 h5.lr-md-h3 {
   font-size: inherit;
@@ -836,13 +962,16 @@ h5.lr-md-h3 {
 .lr-md-subtext {
   display: block;
   font: var(--lr-type-meta);
+  font-size: calc(12px * var(--lr-message-scale, 1));
   color: var(--lr-muted);
 }
 .lr-md-list {
   display: block;
   margin: 2px 0;
   /* Room for markers of two digits, and for each digit more. */
-  padding-left: calc(24px + 9px * var(--lr-md-more-digits, 0));
+  padding-left: calc(
+    (24px + 9px * var(--lr-md-more-digits, 0)) * var(--lr-message-scale, 1)
+  );
   list-style: disc;
 }
 .lr-md-list .lr-md-list {
@@ -1429,6 +1558,16 @@ video.lr-preview-media {
     -webkit-user-select: text;
     user-select: text;
   }
+  /* The time opens its date by a tap (MessageTime.tsx): room for a finger,
+     short of the line under it. */
+  .lr-message-time {
+    position: relative;
+  }
+  .lr-message-time::after {
+    content: "";
+    position: absolute;
+    inset: -10px -10px -4px -6px;
+  }
 }
 
 /* The actions menu (MessageActionSheet.tsx): a popover at "Mehr", a bottom
@@ -1466,7 +1605,11 @@ video.lr-preview-media {
   background: var(--lr-selected);
 }
 .lr-message-menu-address {
-  padding: 4px 10px 8px;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin: 4px 10px 8px;
   font: var(--lr-type-meta);
   color: var(--lr-muted);
   overflow-wrap: anywhere;
@@ -1621,7 +1764,7 @@ video.lr-preview-media {
   background: var(--lr-hover);
 }
 .lr-message-edit-actions > button[type="submit"] {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .lr-message-edit-actions > button:disabled {
@@ -1679,6 +1822,18 @@ video.lr-preview-media {
   height: 100%;
   object-fit: cover;
 }
+/* One picture alone above a conversation (LargeAttachment). */
+.lr-attachment-image.is-large {
+  max-width: 100%;
+}
+.lr-attachment-image.is-large.is-unsized {
+  height: var(--lr-large-height);
+}
+/* The files of a message shown above the list (FilesAbove). */
+.lr-files-above {
+  color: var(--lr-muted);
+  font-size: 13px;
+}
 .lr-attachment-badge,
 .lr-attachment-more {
   position: absolute;
@@ -1695,6 +1850,27 @@ video.lr-preview-media {
   background: rgb(0 0 0 / 0.6);
   font-size: 11px;
   letter-spacing: 0.04em;
+}
+/* Starts and stops an animation that does not play on its own (GEL-244). */
+.lr-attachment-play {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: var(--lr-radius-small);
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.lr-attachment-play:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
 }
 .lr-attachment-more {
   inset: 0;
@@ -1989,14 +2165,6 @@ video.lr-preview-media {
   font-variant-numeric: tabular-nums;
   color: rgb(255 255 255 / 0.75);
 }
-@media (prefers-reduced-motion: reduce) {
-  .lr-lightbox,
-  .lr-lightbox::backdrop,
-  .lr-lightbox-stage > img,
-  .lr-lightbox-stage > img:not(.is-dragging) {
-    transition: none;
-  }
-}
 .lr-lightbox-bar {
   position: fixed;
   inset: 0 0 auto;
@@ -2255,11 +2423,6 @@ video.lr-preview-media {
   background: var(--lr-accent);
   transition: width 120ms linear;
 }
-@media (prefers-reduced-motion: reduce) {
-  .lr-attachment-progress {
-    transition: none;
-  }
-}
 .lr-attachment-media {
   display: flex;
   flex-direction: column;
@@ -2387,6 +2550,20 @@ video.lr-preview-media {
   }
 }
 
+/* A theme file's card (AttachmentTheme.tsx). */
+.lr-attachment-theme {
+  width: min(100%, 320px);
+  overflow: hidden;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+}
+/* As high as the file was until its text came (.lr-attachment-text). */
+.lr-attachment-theme .theme-preview-small {
+  height: 102px;
+  min-height: 102px;
+}
+
 /* A text file's full view (TextFileDialog.tsx): only its text scrolls. */
 .lr-text-file {
   display: flex;
@@ -2410,6 +2587,10 @@ video.lr-preview-media {
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius);
   background: var(--lr-panel);
+}
+/* A file's text, opened from a message, keeps its size. */
+.lr-text-file-pane {
+  --lr-message-scale: 1;
 }
 .lr-text-file-pane > .lr-message-text {
   margin: 0;
@@ -2674,7 +2855,7 @@ video.lr-preview-media {
   cursor: default;
 }
 .lr-composer-send {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   transition:
     background-color var(--lr-dur-fast) var(--lr-ease-standard),
@@ -2850,6 +3031,17 @@ video.lr-preview-media {
   height: 64px;
   border-radius: var(--lr-radius-small);
   object-fit: cover;
+}
+/* Tapped, it opens the editor (GEL-345). */
+.lr-composer-attachment > button.lr-composer-picture {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  margin: 0;
+  border-radius: var(--lr-radius-small);
+}
+.lr-composer-picture:hover img {
+  opacity: 0.8;
 }
 .lr-composer-attachment > div {
   min-width: 0;
@@ -3084,7 +3276,7 @@ video.lr-preview-media {
     display: none;
   }
   .lr-message-row {
-    padding-inline: 16px;
+    --lr-message-margin: 16px;
   }
   .lr-composer {
     padding: 0 12px 12px;
@@ -3298,7 +3490,7 @@ span.lr-reactors-person {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
 }
 /* One quiet line above the hits, no second search field (#377). */
 .lr-search-summary {
@@ -3730,12 +3922,12 @@ button.lr-md-time:hover {
   color: var(--lr-muted);
 }
 .lr-message-row.is-mentioned {
-  background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-bg));
+  background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-page, var(--lr-bg)));
   box-shadow: inset 2px 0 0 var(--lr-warning);
 }
 .lr-message-row.is-mentioned:hover,
 .lr-message-row.is-mentioned:focus-within {
-  background: color-mix(in srgb, var(--lr-warning) 13%, var(--lr-bg));
+  background: color-mix(in srgb, var(--lr-warning) 13%, var(--lr-page, var(--lr-bg)));
 }
 .lr-mention-list {
   margin: 0;
@@ -3968,11 +4160,6 @@ button.lr-md-time:hover {
 .lr-alt-count.is-over {
   color: var(--lr-danger);
 }
-@media (prefers-reduced-motion: reduce) {
-  .lr-picture > .lr-alt-badge.is-empty {
-    transition: none;
-  }
-}
 
 /* The chat of a voice channel (GEL-211, VoiceChat.tsx): a column beside
    the stage with a draggable left edge, or in the stage's place where the
@@ -3995,7 +4182,7 @@ button.lr-md-time:hover {
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--lr-border);
-  background: var(--lr-bg);
+  background: var(--lr-page, var(--lr-bg));
 }
 .voice-chat-column.is-panel {
   flex: 1;
@@ -4059,7 +4246,10 @@ button.lr-md-time:hover {
   > span {
   display: none;
 }
-.voice-chat-column.is-column :is(.lr-message-row, .lr-history-start) {
+.voice-chat-column.is-column .lr-message-row {
+  --lr-message-margin: 16px;
+}
+.voice-chat-column.is-column .lr-history-start {
   padding-inline: 16px;
 }
 .voice-chat-column.is-column .lr-composer {

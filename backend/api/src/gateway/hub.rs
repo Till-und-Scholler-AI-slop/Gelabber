@@ -15,11 +15,12 @@ use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::leases::SeatExit;
+use super::leases::{Occupied, SeatExit};
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame,
-    SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, RemovalReason,
+    Roster, ServerFrame, SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
+use super::whiteboard::{WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
 use crate::servers::permissions::Permissions;
@@ -60,6 +61,16 @@ pub(super) struct Inner {
     conn: Mutex<Option<redis::aio::MultiplexedConnection>>,
     pub(super) sockets: RwLock<HashMap<ConnId, Socket>>,
     pub(super) voice_ops: Mutex<()>,
+    /// The conversations with a call (GEL-322), whose rosters go out like a
+    /// server's ([`VoiceRoster::refresh_rosters`]).
+    pub(super) calls: std::sync::RwLock<HashSet<Uuid>>,
+    /// Conversations someone left the call of on this process, for
+    /// `dms::calls` to see whether it is over.
+    pub(super) calls_left: std::sync::Mutex<HashSet<Uuid>>,
+    pub(super) call_left: tokio::sync::Notify,
+    /// Ms people spent in voice channels they left on this process, by
+    /// channel and week, until `servers::stats` writes them.
+    pub(super) voice_time: std::sync::Mutex<VoiceTime>,
     media_sessions: Mutex<HashMap<String, (Uuid, std::time::Instant)>>,
     /// Sockets per account on this process, upgrades in flight included.
     per_account: std::sync::Mutex<HashMap<Uuid, usize>>,
@@ -68,6 +79,20 @@ pub(super) struct Inner {
     /// How long a voice seat lives without a refresh, in ms
     /// ([`super::leases::VOICE_LEASE_MS`]; [`Gateway::with_voice_lease`]).
     pub(super) voice_lease_ms: AtomicU64,
+}
+
+pub(crate) type VoiceTime = HashMap<(Uuid, chrono::NaiveDate), u64>;
+
+impl Inner {
+    fn voice_time(&self) -> std::sync::MutexGuard<'_, VoiceTime> {
+        self.voice_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn add_voice_time(&self, channel_id: Uuid, week: chrono::NaiveDate, ms: u64) {
+        *self.voice_time().entry((channel_id, week)).or_default() += ms;
+    }
 }
 
 /// One account's place among its sockets ([`Gateway::reserve_socket`]),
@@ -138,6 +163,8 @@ pub(super) struct Socket {
     /// ([`Gateway::history_from`]). Refreshed by every access check.
     groups: HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
     pub(super) voice_rosters: HashMap<Uuid, Roster>,
+    /// The servers whose whiteboard is open on this socket (GEL-284).
+    pub(super) whiteboards: HashSet<Uuid>,
     /// Channels this socket started typing in (`server`, `channel`).
     typing: HashSet<(Uuid, Uuid)>,
     pub(super) topics: HashSet<Topic>,
@@ -154,6 +181,9 @@ pub(super) struct Socket {
     /// Live Pub/Sub frames held until catch-up finishes. Dropping them
     /// here would punch a hole the replay log can miss.
     catching_up: HashMap<Topic, Vec<Event>>,
+    /// What the client said it knows (`/ws?knows=…`, [`crate::knows`]).
+    /// remove in v0.33.
+    pub(super) knows: crate::knows::Knows,
     pub(super) tx: mpsc::Sender<ServerFrame>,
 }
 
@@ -183,6 +213,22 @@ impl Socket {
             || channel
                 .and_then(|id| self.rooms.get(&id))
                 .is_some_and(|seat| seat.server_id == server)
+    }
+
+    /// Lets `server` go unless a topic, a voice seat or the open whiteboard
+    /// still needs its membership recheck.
+    pub(super) fn release(&mut self, server: Uuid) {
+        if self.scopes.values().any(|sid| *sid == server)
+            || self.rooms.values().any(|seat| seat.server_id == server)
+            || self.whiteboards.contains(&server)
+        {
+            return;
+        }
+        self.servers.remove(&server);
+        self.dms.remove(&server);
+        self.groups.remove(&server);
+        self.access.remove(&server);
+        self.voice_rosters.remove(&server);
     }
 
     /// Ends the socket for an overflow, unless it is ending already.
@@ -236,6 +282,10 @@ impl ConnTable {
                 conn: Mutex::new(None),
                 sockets: RwLock::new(HashMap::new()),
                 voice_ops: Mutex::new(()),
+                calls: std::sync::RwLock::default(),
+                calls_left: std::sync::Mutex::default(),
+                call_left: tokio::sync::Notify::new(),
+                voice_time: std::sync::Mutex::default(),
                 media_sessions: Mutex::new(HashMap::new()),
                 per_account: std::sync::Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::watch::channel(false).0,
@@ -261,6 +311,7 @@ impl ConnTable {
                 dms: HashSet::new(),
                 groups: HashMap::new(),
                 voice_rosters: HashMap::new(),
+                whiteboards: HashSet::new(),
                 typing: HashSet::new(),
                 topics: HashSet::new(),
                 epochs: HashMap::new(),
@@ -268,10 +319,18 @@ impl ConnTable {
                 recheck: Arc::new(tokio::sync::Notify::new()),
                 rooms: HashMap::new(),
                 catching_up: HashMap::new(),
+                knows: crate::knows::Knows::default(),
                 tx,
             },
         );
         id
+    }
+
+    /// Records what the socket's client knows, before its first frame.
+    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.knows = knows;
+        }
     }
 
     pub async fn watch_server(&self, id: ConnId, server_id: Uuid) {
@@ -392,15 +451,8 @@ impl ConnTable {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.topics.remove(&topic);
             socket.catching_up.remove(&topic);
-            if let Some(server) = socket.scopes.remove(&topic)
-                && !socket.scopes.values().any(|sid| *sid == server)
-                && !socket.rooms.values().any(|seat| seat.server_id == server)
-            {
-                socket.servers.remove(&server);
-                socket.dms.remove(&server);
-                socket.groups.remove(&server);
-                socket.access.remove(&server);
-                socket.voice_rosters.remove(&server);
+            if let Some(server) = socket.scopes.remove(&topic) {
+                socket.release(server);
             }
         }
     }
@@ -522,6 +574,9 @@ impl Gateway {
                 warn!(error = err.code(), "voice leave on detach failed");
             }
         }
+        for server in socket.whiteboards {
+            self.hide_cursor(server, socket.user_id).await;
+        }
         Some((socket.user_id, socket.servers, socket.typing))
     }
 
@@ -609,7 +664,7 @@ impl Gateway {
         reason: &'static str,
         only_if_held: bool,
     ) -> Option<Uuid> {
-        let (user_id, rooms, typing) = {
+        let (user_id, rooms, typing, whiteboard) = {
             let mut sockets = self.connections.inner.sockets.write().await;
             let socket = sockets.get_mut(&id)?;
             if only_if_held && !socket.access.contains_key(&server_id) {
@@ -621,6 +676,7 @@ impl Gateway {
             socket.groups.remove(&server_id);
             socket.scopes.retain(|_, sid| *sid != server_id);
             socket.voice_rosters.remove(&server_id);
+            let whiteboard = socket.whiteboards.remove(&server_id);
             socket.topics.remove(&Topic::Server(server_id));
             socket.catching_up.remove(&Topic::Server(server_id));
             for channel_id in channel_ids {
@@ -643,8 +699,11 @@ impl Gateway {
                 socket.typing.remove(pair);
             }
             socket.send(ServerFrame::error(reason, Some(server_id), None));
-            (socket.user_id, rooms, typing)
+            (socket.user_id, rooms, typing, whiteboard)
         };
+        if whiteboard {
+            self.hide_cursor(server_id, user_id).await;
+        }
         for cid in rooms {
             if let Err(err) = self.leave_voice(id, user_id, server_id, cid).await {
                 warn!(error = err.code(), "voice cleanup failed");
@@ -853,11 +912,28 @@ impl Gateway {
         crate::servers::membership::revision_history_from(revision)
     }
 
+    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
+        self.connections.set_knows(id, knows).await
+    }
+
+    /// What the socket's client said it knows ([`Self::set_knows`]).
+    pub async fn knows(&self, id: ConnId) -> crate::knows::Knows {
+        let sockets = self.connections.inner.sockets.read().await;
+        sockets
+            .get(&id)
+            .map(|socket| socket.knows)
+            .unwrap_or_default()
+    }
+
     pub async fn wants_frame(&self, id: ConnId, frame: &ServerFrame) -> bool {
         let sockets = self.connections.inner.sockets.read().await;
         let Some(socket) = sockets.get(&id) else {
             return false;
         };
+        // remove in v0.33 (`crate::knows`).
+        if frame.is_server_events() && !socket.knows.events {
+            return false;
+        }
         match frame {
             ServerFrame::Resync | ServerFrame::Dm { .. } | ServerFrame::Group { .. } => true,
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
@@ -874,9 +950,17 @@ impl Gateway {
                 socket.hears_voice(*s, Some(*c))
             }
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
+            ServerFrame::Whiteboard(WhiteboardFrame { s, .. })
+            | ServerFrame::WhiteboardCursor(WhiteboardCursor { s, .. }) => {
+                socket.whiteboards.contains(s)
+            }
             ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
                 socket.topics.contains(&Topic::Channel(*c))
             }
+            ServerFrame::Post { s, x: true, .. } => socket.servers.contains(s),
+            ServerFrame::Post { c, p, .. } => [c, p]
+                .into_iter()
+                .any(|id| socket.topics.contains(&Topic::Channel(*id))),
             _ => true,
         }
     }
@@ -1043,6 +1127,20 @@ impl Gateway {
             }
         }
         for (cid, sid, speaking, was_afk) in rooms {
+            if sid == cid {
+                if !crate::dms::calls::may_stay(&mut *db, cid, user_id).await?
+                    && self.leave_voice(id, user_id, sid, cid).await?
+                    && let Some(socket) = self.connections.inner.sockets.read().await.get(&id)
+                {
+                    socket.send(ServerFrame::VoiceRemoved {
+                        s: sid,
+                        c: cid,
+                        to: None,
+                        r: Some(RemovalReason::CallClosed),
+                    });
+                }
+                continue;
+            }
             let member = crate::servers::membership::load(&mut *db, sid, user_id).await;
             let (allowed, afk) = match member {
                 Ok(member) => {
@@ -1160,22 +1258,35 @@ impl Gateway {
     /// which would otherwise keep its last bodies. Call it after the delete,
     /// which also removed the channel's queued outbox rows, has committed.
     /// Best effort.
-    pub async fn drop_channel_log(&self, channel_id: Uuid) {
-        let topic = Topic::Channel(channel_id);
-        let dropped = self
-            .connections
-            .with_conn(|mut conn| async move {
-                redis::cmd("DEL")
-                    .arg(topic.seq_key())
-                    .arg(topic.log_key())
-                    .arg(topic.epoch_key())
-                    .arg(topic.delivery_key())
-                    .query_async::<()>(&mut conn)
-                    .await
-            })
-            .await;
-        if let Err(err) = dropped {
-            warn!(error = %err, %channel_id, "deleted channel's realtime keys not dropped");
+    pub async fn drop_channel_logs(&self, channel_ids: &[Uuid]) {
+        for some in channel_ids.chunks(500) {
+            let keys: Vec<String> = some
+                .iter()
+                .map(|id| Topic::Channel(*id))
+                .flat_map(|topic| {
+                    [
+                        topic.seq_key(),
+                        topic.log_key(),
+                        topic.epoch_key(),
+                        topic.delivery_key(),
+                    ]
+                })
+                .collect();
+            let dropped = self
+                .connections
+                .with_conn(|mut conn| {
+                    let keys = keys.clone();
+                    async move {
+                        redis::cmd("DEL")
+                            .arg(keys)
+                            .query_async::<()>(&mut conn)
+                            .await
+                    }
+                })
+                .await;
+            if let Err(err) = dropped {
+                warn!(error = %err, channels = some.len(), "deleted channels' realtime keys not dropped");
+            }
         }
     }
 
@@ -1402,6 +1513,48 @@ impl Gateway {
         self.voice.has_room(user_id, channel_id, limit).await
     }
 
+    /// Whether someone sits in voice channel or conversation `channel_id`,
+    /// on any process, and whether a place is held for someone who dropped
+    /// out.
+    pub async fn voice_occupied(&self, channel_id: Uuid) -> Result<Occupied, ApiError> {
+        self.voice.occupied(channel_id).await
+    }
+
+    /// Which conversations have a call now, of those `dms::calls` read.
+    pub fn set_calls(&self, calls: HashSet<Uuid>) {
+        *self
+            .connections
+            .inner
+            .calls
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = calls;
+    }
+
+    /// Waits until someone left a conversation's call on this process, and
+    /// returns which ones since the last time.
+    pub async fn calls_left(&self) -> HashSet<Uuid> {
+        self.connections.inner.call_left.notified().await;
+        std::mem::take(
+            &mut *self
+                .connections
+                .inner
+                .calls_left
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// The voice time collected since the last call.
+    pub(crate) fn take_voice_time(&self) -> VoiceTime {
+        let mut spent = self.connections.inner.voice_time();
+        std::mem::take(&mut *spent)
+    }
+
+    /// People spent `ms` in voice channel `channel_id`, in `week`.
+    pub(crate) fn add_voice_time(&self, channel_id: Uuid, week: chrono::NaiveDate, ms: u64) {
+        self.connections.inner.add_voice_time(channel_id, week, ms);
+    }
+
     /// Keeps a place in `channel_id` for `user_id` as long as a seat lease
     /// lasts (GEL-158): a moderator moves them there, full or not.
     pub async fn hold_voice_place(&self, user_id: Uuid, channel_id: Uuid) -> Result<(), ApiError> {
@@ -1585,6 +1738,25 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        self.publish_user_raw(user, raw).await
+    }
+
+    /// [`Self::publish_user`] for a frame about a post (GEL-272): only the
+    /// sockets that know forums get it. remove in v0.33 (`crate::knows`).
+    pub async fn publish_post_user(
+        &self,
+        user: Uuid,
+        frame: &super::protocol::UserFrame,
+    ) -> Result<(), ApiError> {
+        let mut value = serde_json::to_value(frame)
+            .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("post".to_owned(), serde_json::Value::Bool(true));
+        }
+        self.publish_user_raw(user, value.to_string()).await
+    }
+
+    async fn publish_user_raw(&self, user: Uuid, raw: String) -> Result<(), ApiError> {
         self.connections.ensure_subscriber();
         let channel = format!("{USER_PREFIX}{user}");
         self.connections
@@ -1871,7 +2043,7 @@ mod resilience_tests {
             .await
             .unwrap();
         g.revoke_channel(s, c).await.unwrap();
-        g.drop_channel_log(c).await;
+        g.drop_channel_logs(&[c]).await;
         // Redis hands a subscriber the messages in the order it ran their
         // PUBLISH: everything the revoke published comes before this.
         let mut conn = client.get_multiplexed_async_connection().await.unwrap();

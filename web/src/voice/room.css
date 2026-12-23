@@ -536,7 +536,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   height: 100%;
   padding: max(16px, var(--lr-safe-top)) max(24px, var(--lr-safe-right))
     max(16px, var(--lr-safe-bottom)) max(24px, var(--lr-safe-left));
-  background: var(--lr-bg);
+  background: var(--lr-bg-image, var(--lr-bg));
   outline: none;
 }
 .voice-room[data-full]:not([data-awake]):not(
@@ -661,8 +661,8 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   background: var(--lr-surface);
 }
 /* A camera keeps its card's shape: everything on it lies over the picture. */
-html[data-compact-rooms="true"] .voice-room-participant:not(.has-video),
-html[data-compact-rooms="true"] .voice-room-seat {
+html[data-density="compact"] .voice-room-participant:not(.has-video),
+html[data-density="compact"] .voice-room-seat {
   aspect-ratio: auto;
 }
 .voice-room-avatar,
@@ -929,12 +929,14 @@ html[data-compact-rooms="true"] .voice-room-seat {
   background: var(--lr-surface);
 }
 .voice-room-primary {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
-  border-color: var(--lr-accent);
+  border-color: transparent;
 }
 .voice-room-primary:hover {
-  background: color-mix(in srgb, var(--lr-accent), white 14%);
+  background:
+    linear-gradient(rgb(255 255 255 / 0.14) 0 0) border-box,
+    var(--lr-accent-image, var(--lr-accent));
 }
 .voice-room-muted {
   color: var(--lr-muted);
@@ -1099,7 +1101,7 @@ html[data-compact-rooms="true"] .voice-room-seat {
    speaker in green. */
 .voice-stage[data-view="people"] .gel-avatar.is-speaking {
   box-shadow: none;
-  outline: 3px solid var(--lr-speaking);
+  outline: 3px solid var(--lr-online);
   outline-offset: 2px;
 }
 .voice-stage[data-view="people"] .gel-avatar.is-speaking::after {
@@ -1570,7 +1572,7 @@ a.voice-session-link:hover > span {
 }
 .voice-control-compact.is-talking,
 .voice-control-compact.is-talking:hover {
-  color: var(--lr-speaking);
+  color: var(--lr-online);
 }
 .voice-control-badge {
   font: var(--lr-type-caps);
@@ -1604,6 +1606,44 @@ a.voice-session-link:hover > span {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+/* "Live gehen" on a phone, where it only explains itself (GEL-352): it takes
+   the width the other controls leave, at most a finger's 44px and the gap
+   before it, and is gone where that much is not left. */
+.voice-live-spare {
+  display: grid;
+  grid-template-columns: minmax(0, 48px);
+  margin-left: -4px;
+}
+.voice-live-spare-room {
+  display: flex;
+  justify-content: flex-end;
+  container: live-spare / inline-size;
+}
+.voice-session-dock .voice-live-spare .voice-control-compact {
+  display: none;
+}
+/* 47, not 48: a zoomed page rounds. */
+@container live-spare (min-width: 47px) {
+  .voice-session-dock .voice-live-spare .voice-control-compact {
+    display: inline-flex;
+  }
+}
+/* In one row it also goes before the call's status loses "Verbunden". */
+@container app (min-width: 481px) {
+  .voice-session-call:not(.is-failed):has(.voice-live-spare)
+    > .voice-session-head {
+    flex: 1 1 140px;
+  }
+  .voice-session-call:has(.voice-live-spare) > .voice-controls {
+    flex-shrink: 999;
+  }
+}
+@container app (min-width: 801px) {
+  .voice-session-call:not(.is-failed):has(.voice-live-spare)
+    > .voice-session-head {
+    max-width: 340px;
+  }
 }
 .voice-session-dock .voice-control-compact.voice-control-more {
   width: 24px;
@@ -1716,8 +1756,86 @@ a.voice-session-link:hover > span {
   color: var(--lr-online-text);
   font: var(--lr-type-meta);
 }
+/* Whom the call of a conversation rings (CalledPeople.tsx). */
+.voice-called {
+  flex: none;
+  width: min(100%, 320px);
+  margin: 12px 0 0;
+}
+.voice-called small {
+  color: var(--lr-muted);
+}
 .voice-call-people li:only-child .voice-call-person {
   margin-bottom: 0;
+}
+/* The call view: the call bar's sheet on a phone (CallScreen.tsx). */
+/* The way to it gives way like "Live gehen": last, and only where the
+   call's status is as narrow as it gets, as on a phone on its side with the
+   channel list beside the bar. */
+.voice-call-view-spare {
+  flex: 0 1 44px;
+  min-width: 0;
+  container: call-view-spare / inline-size;
+}
+.voice-session-dock .voice-call-view-open {
+  display: none;
+}
+@container app (min-width: 481px) {
+  .voice-session-dock
+    .voice-session-call:not(.is-failed):has(.voice-call-view-spare)
+    > .voice-session-head {
+    flex-shrink: 40;
+  }
+}
+/* 43, not 44: a zoomed page rounds. */
+@container call-view-spare (min-width: 43px) {
+  .voice-session-dock .voice-call-view-open {
+    display: inline-flex;
+  }
+}
+.voice-call-view-speaking {
+  margin: 0 0 12px;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+  font: var(--lr-type-ui);
+}
+.voice-call-view ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.voice-call-view .voice-call-person {
+  margin-bottom: 0;
+}
+.voice-call-view .voice-call-person > [role="img"] {
+  color: var(--lr-muted);
+}
+.voice-call-view .voice-hold-to-talk {
+  width: 100%;
+  margin-top: 12px;
+}
+.voice-call-view-controls {
+  position: sticky;
+  bottom: calc(-1 * (var(--lr-space-4) + var(--lr-safe-bottom)));
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  /* Over the sheet's own padding, so that nothing scrolls by below it. */
+  margin: 12px 0 calc(-1 * (var(--lr-space-4) + var(--lr-safe-bottom)));
+  padding: 8px 0 calc(var(--lr-space-4) + var(--lr-safe-bottom));
+  background: var(--lr-elevated);
+}
+.voice-call-view-controls > .voice-control {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+}
+.voice-call-view-controls > .voice-control-leave,
+.voice-call-view-controls > .voice-control-leave:hover {
+  border-color: transparent;
+  background: var(--lr-danger-bg);
+  color: var(--lr-on-danger);
 }
 /* The Teilen menu and the missing microphone's explanation. */
 .voice-menu {
@@ -2015,8 +2133,12 @@ a.voice-session-link:hover > span {
   translate: 14px 0;
   background: var(--lr-accent-ink);
 }
-.voice-mic-problem {
+.voice-mic-problem,
+.ui-popover.voice-live-computer {
   max-width: 320px;
+}
+.voice-live-computer p {
+  font: var(--lr-type-body);
 }
 .voice-mic-problem p {
   margin-bottom: 12px;
@@ -2045,8 +2167,8 @@ a.voice-session-link:hover > span {
   -webkit-touch-callout: none;
 }
 .voice-hold-to-talk.is-held {
-  border-color: var(--lr-accent);
-  background: var(--lr-accent);
+  border-color: transparent;
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .voice-session-playback {
@@ -2183,16 +2305,6 @@ a.voice-session-link:hover > span {
   outline: 2px solid var(--lr-focus);
   outline-offset: 3px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .voice-control,
-  .voice-menu-switch-track,
-  .voice-menu-switch-track::before {
-    transition: none;
-  }
-  .voice-session-head[data-connection="connecting"] .voice-session-signal {
-    animation: none;
-  }
-}
 html[data-reduced-motion="true"]
   .voice-session-head[data-connection="connecting"]
   .voice-session-signal {
@@ -2286,10 +2398,10 @@ html[data-reduced-motion="true"]
 }
 .voice-video-tile::before {
   box-shadow: inset 0 0 22px 6px
-    color-mix(in srgb, var(--lr-speaking) 50%, transparent);
+    color-mix(in srgb, var(--lr-online) 50%, transparent);
 }
 .voice-video-tile::after {
-  box-shadow: inset 0 0 0 3px var(--lr-speaking);
+  box-shadow: inset 0 0 0 3px var(--lr-online);
 }
 .voice-video-tile.is-speaking::after {
   opacity: 1;
@@ -2297,11 +2409,6 @@ html[data-reduced-motion="true"]
 .voice-video-tile.is-speaking::before {
   opacity: 0.45;
   animation: lr-speaking-glow 1.2s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .voice-video-tile.is-speaking::before {
-    animation: none;
-  }
 }
 html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
   animation: none;

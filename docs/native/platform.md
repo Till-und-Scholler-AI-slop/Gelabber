@@ -25,6 +25,7 @@ renamed, so a crash never leaves half a file.
 | `native-state.json` (0600) | per account: last place, last channel per server, last DM, drafts (7 days); window size, position, maximized | no |
 | `user-volumes.json` | per account: each person's playback volume and local mute (`screens/voice/volume.rs`) | no |
 | `live-volumes.json` | per account: the volume and mute of each person's Live (`screens/voice/live_sound.rs`) | no |
+| `program-volumes.json` (0600) | only while other programs are turned down for a voice, or one closed while it was: their original volumes, each with a fingerprint of the name the system keeps it under, for the next start after a crash (GEL-263, `desktop/call/src/program_volumes.rs`) | no |
 | `emoji-usage.json` | per account: how often and how recently each emoji was inserted or given as a reaction (`screens/chat/emoji_usage.rs`) | no |
 | `emoji-tone.json` | per account: the skin tone chosen in the emoji picker, 0 (default) to 5 (`screens/chat/emoji_tone.rs`) | no |
 
@@ -107,6 +108,12 @@ without notifications; the settings page then shows the browser texts.
   "Gelabber öffnen" / "Beenden", a left click shows the window, a red dot
   for counted unread (mentions, DMs), a light dot for other unread, tooltip
   `Gelabber: 2 neue Nachrichten`.
+- The device setting `appIcon` (`app_icon.rs`, GEL-214) picks the variant of
+  the app icon for the tray and the window, at once and at the next start. On
+  the light variant the dot for other unread is grey, as a light one would
+  vanish. Windows: the window's big and small icon are set (`WM_SETICON`), as
+  winit sets only the small one. Not everywhere: on Wayland the window's icon
+  comes from the desktop entry, on macOS the Dock keeps the default.
 - In a call (GEL-245) the menu has, between "Gelabber öffnen" and
   "Beenden", the channel as a heading, then mute, deafen and "Anruf
   verlassen" with the call bar's words and sounds. A control a moderator,
@@ -177,7 +184,7 @@ without notifications; the settings page then shows the browser texts.
   change nothing and say "Diesen Link kann Gelabber nicht öffnen." A link
   only opens a page: an invite still waits for "Beitreten". A start by a link
   reads no `--server`, since the link is someone else's text.
-- Window: title "Gelabber", app id `gelabber`, icon `icon-192.png`, 1280×800,
+- Window: title "Gelabber", app id `gelabber`, icon by `appIcon`, 1280×800,
   at least 480×360 (as the Tauri window), dark title bar through the window
   theme, size and position restored.
 

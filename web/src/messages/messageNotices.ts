@@ -34,18 +34,12 @@ import type { AccountFrame } from "../ws/protocol.ts";
 import {
   hidesContent,
   privacyKey,
-  titlePart,
   type NotificationPrivacy,
 } from "./notificationPrivacy.ts";
 import { conversationPath, type DmNoticeSituation } from "./notify.ts";
 import { useMessageToasts, type MessageToast } from "./toasts.ts";
 import type { MessageAuthor } from "./types.ts";
-import {
-  channelLabel,
-  channelOf,
-  eventLooks,
-  serverName,
-} from "./useMessageToasts.ts";
+import { channelOf, eventLooks, placeLabel } from "./useMessageToasts.ts";
 
 export type MessageNotice = {
   message: string;
@@ -54,7 +48,8 @@ export type MessageNotice = {
   server: string | null;
   /** Who it is from, for its picture. */
   from: MessageAuthor;
-  /** The message as a push shows it, in the account's language. */
+  /** The message as a push shows it, in the account's language: empty before
+   * the content warning is confirmed (GEL-264). */
   excerpt: string;
   /** When it came, on the server clock. */
   at: string;
@@ -76,7 +71,10 @@ export function messageNotice(
     typeof from !== "object"
   )
     return null;
-  const { id, name, avatar_url, deleted } = from as Record<string, unknown>;
+  const { id, name, avatar_url, deleted, bot, webhook } = from as Record<
+    string,
+    unknown
+  >;
   if (
     !filled(id) ||
     // The name of a deleted account is empty (GEL-291).
@@ -93,6 +91,8 @@ export function messageNotice(
       name: String(name),
       avatar_url: avatar_url ?? null,
       ...(deleted === true ? { deleted } : {}),
+      ...(bot === true ? { bot } : {}),
+      ...(webhook === true ? { webhook } : {}),
     },
     excerpt,
     at,
@@ -161,8 +161,6 @@ function announce<N extends MessageNotice>(
   // A direct message's topic is its channel (`isDmTopic`).
   const place = { s: notice.server ?? notice.channel, c: notice.channel };
   const { userId, generation } = stamp;
-  const where = channelLabel(client, userId, generation, place, dm);
-  const server = dm ? undefined : serverName(client, userId, generation, place);
   const voiceChat =
     !dm && channelOf(client, userId, generation, place)?.kind === "voice";
   const picture = shownPerson(
@@ -176,9 +174,7 @@ function announce<N extends MessageNotice>(
       serverId: place.s,
       dm,
       voiceChat,
-      channelLabel: server
-        ? `${titlePart(where)} · ${titlePart(server)}`
-        : titlePart(where),
+      channelLabel: placeLabel(client, stamp, place, dm),
       author: kind.sentence(notice),
       authorId: notice.from.id,
       authorAvatar: picture,

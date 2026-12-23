@@ -1,7 +1,13 @@
-import { translate } from "../i18n/catalog.ts";
+import { translateIn } from "../i18n/catalog.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
+import { currentLocale } from "../i18n/locale.ts";
 import defaults from "./defaults.json";
-import { fixContrast, type ThemeDefinition } from "./model.ts";
+import {
+  fixContrast,
+  type ThemeDefinition,
+  type ThemeDocument,
+  type ThemeMode,
+} from "./model.ts";
 
 // Omarchy palettes: see THIRD_PARTY_THEMES.md. UI contrast is adapted for Gelabber.
 const palettes: ThemeDefinition[] = [
@@ -20,6 +26,54 @@ const palettes: ThemeDefinition[] = [
     mode: "light",
     style: "clear",
     colors: defaults.light,
+  },
+  {
+    version: 2,
+    id: "light-dark-sidebars",
+    name: "Gelabber Hell mit dunklen Seitenleisten",
+    mode: "light",
+    style: "clear",
+    colors: {
+      ...defaults.light,
+      panel: defaults.dark.panel,
+      rail: defaults.dark.rail,
+      sidebarText: defaults.dark.text,
+      sidebarMuted: defaults.dark.muted,
+    },
+  },
+  {
+    version: 1,
+    id: "high-contrast-light",
+    name: "Hoher Kontrast hell",
+    mode: "light",
+    style: "clear",
+    colors: {
+      background: "#ffffff",
+      panel: "#f7f7f7",
+      surface: "#ededed",
+      rail: "#f2f2f2",
+      text: "#000000",
+      muted: "#333333",
+      accent: "#7a4a00",
+      border: "#595959",
+    },
+  },
+  {
+    version: 1,
+    id: "high-contrast-dark",
+    name: "Hoher Kontrast dunkel",
+    mode: "dark",
+    style: "clear",
+    colors: {
+      background: "#000000",
+      panel: "#0a0a0a",
+      surface: "#1a1a1a",
+      rail: "#050505",
+      text: "#ffffff",
+      muted: "#d6d6d6",
+      accent: "#ffc65c",
+      border: "#999999",
+    },
   },
   {
     version: 1,
@@ -226,19 +280,66 @@ const palettes: ThemeDefinition[] = [
     },
   },
 ];
-export const BUILTIN_THEMES = palettes.map(fixContrast);
-export const BUILTIN_IDS = ["system", ...BUILTIN_THEMES.map((t) => t.id)];
+export const BUILTIN_THEMES = palettes.map((theme) => fixContrast(theme));
 export function builtinTheme(id: string): ThemeDefinition {
   return BUILTIN_THEMES.find((t) => t.id === id) ?? BUILTIN_THEMES[0];
 }
 
+type Themes = Pick<ThemeDocument, "system" | "customThemes">;
+
+function find(id: string, { customThemes }: Themes): ThemeDefinition {
+  return customThemes.find((t) => t.id === id) ?? builtinTheme(id);
+}
+
+/** Both themes of "System". */
+export function systemThemes(doc: Themes): Record<ThemeMode, ThemeDefinition> {
+  return {
+    light: find(doc.system.light, doc),
+    dark: find(doc.system.dark, doc),
+  };
+}
+
+/** The theme `id` shows: "system" follows the device with the chosen pair. */
+export function themeShown(
+  id: string,
+  doc: Themes,
+  systemDark: boolean,
+): ThemeDefinition {
+  return id === "system"
+    ? systemThemes(doc)[systemDark ? "dark" : "light"]
+    : find(id, doc);
+}
+
+/** Gelabber's own presets, named in the interface language. */
+const NAMES = {
+  dark: "preset.dark",
+  light: "preset.light",
+  "light-dark-sidebars": "preset.lightDarkSidebars",
+  "high-contrast-light": "preset.highContrastLight",
+  "high-contrast-dark": "preset.highContrastDark",
+} as const;
+
 /**
- * The name a theme shows. The two Gelabber presets are named in the
- * interface language; the stored `name` stays German for older clients.
- * Every other preset is a proper name, and a custom theme keeps its own.
+ * The name a theme shows. Gelabber's own presets are named in the interface
+ * language (`locale`, or the current one); the stored `name` stays German for
+ * older clients. Every other preset is a proper name, and a custom theme
+ * keeps its own.
  */
-export function themeName(theme: Pick<ThemeDefinition, "id" | "name">): string {
-  return theme.id === "dark" || theme.id === "light"
-    ? translate(themes, `preset.${theme.id}`)
+export function themeName(
+  theme: Pick<ThemeDefinition, "id" | "name">,
+  locale = currentLocale(),
+): string {
+  return theme.id in NAMES
+    ? translateIn(locale, themes, NAMES[theme.id as keyof typeof NAMES])
     : theme.name;
+}
+
+/** The name of the theme `id`, "system" included. */
+export function themeTitle(id: string, doc: ThemeDocument): string {
+  return id === "system"
+    ? translateIn(currentLocale(), themes, "system.name")
+    : themeName(
+        [...BUILTIN_THEMES, ...doc.customThemes].find((t) => t.id === id) ??
+          builtinTheme("dark"),
+      );
 }

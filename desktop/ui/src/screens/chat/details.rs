@@ -18,6 +18,7 @@ use super::pins::{self, PinsAction, PinsInput, PinsState};
 use super::row::RowAction;
 use super::topic::{self, Topic};
 use super::{header, search, time};
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle, UI, line as one_line};
 use crate::theme::{Theme, corner};
@@ -108,8 +109,7 @@ pub fn show(
     call: &Call,
     topic: Option<&Topic>,
 ) -> Option<DetailsAction> {
-    let c = Theme::of(ui.ctx()).c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let (mut bottom, closed) = bar(ui, rect, state, input.channel);
     let mut asked = closed.map(DetailsAction::Pins);
     if let Some(topic) = topic {
@@ -622,12 +622,20 @@ fn sender(
     let when = time::format_when(sent, input.now);
     let time = Block::single(ui, &when, WHEN, c.muted);
     let beside = if stacked { 0.0 } else { time.width() + 8.0 };
-    let name = one_line(ui, author.shown_name(), NAME, c.text, room - beside);
+    let bot = BotLabel::of(ui, author.kind());
+    let bot_w = bot_label::width(bot.as_ref());
+    let name = one_line(ui, author.shown_name(), NAME, c.text, room - beside - bot_w);
     name.paint(ui.painter(), at);
+    if let Some(bot) = &bot {
+        bot.paint(ui, at + vec2(name.width(), name.height() / 2.0));
+    }
     let time_at = if stacked {
         at + vec2(0.0, name.height())
     } else {
-        at + vec2(name.width() + 8.0, NAME.baseline() - WHEN.baseline())
+        at + vec2(
+            name.width() + bot_w + 8.0,
+            NAME.baseline() - WHEN.baseline(),
+        )
     };
     time.paint(ui.painter(), time_at);
     let rect =
@@ -640,6 +648,9 @@ fn sender(
     announce(
         &said,
         egui::Role::Label,
-        &format!("{}, {when}", author.shown_name()),
+        &format!(
+            "{}, {when}",
+            bot_label::spoken(author.shown_name(), author.kind())
+        ),
     );
 }

@@ -320,6 +320,19 @@ describe("settings routes", () => {
     ).toBe("/settings/security");
   });
 
+  it("asks for a sign-in at /share and comes back to it (GEL-348)", async () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const share = router.routesById["/workspace/share"];
+    const beforeLoad = share.parentRoute.options.beforeLoad as (
+      at: unknown,
+    ) => Promise<void>;
+    await expect(
+      beforeLoad({ location: { href: "/share?failed=true" } }),
+    ).rejects.toMatchObject({
+      options: { to: "/login", search: { redirect: "/share?failed=true" } },
+    });
+  });
+
   it("sends a signed-out visitor of an approval to the sign-in and back (GEL-266)", async () => {
     useSession.setState({ status: "anonymous", user: null });
     const workspace = router.routesById["/workspace"].options.beforeLoad;
