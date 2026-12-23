@@ -56,6 +56,17 @@ below, the role colours, code colours, tiles, backdrop and light shadows include
 run after it, so text keeps its ratio. At 100 % every value is as listed.
 `tokens.fixture.json` holds the other steps under `faded`; both apps are tested against it.
 
+**Gradients** (v0.32, GEL-229; `themeVariables`, `gradient.rs`): `gradients` runs `background`,
+`panel` or `accent` into a second colour. Wherever a ratio below names that colour, both ends
+and the 50 % mix count. The first colour stays in the flat variables. The page is one gradient
+over the whole window, under every surface that is `--lr-bg` in a flat theme; a sidebar (channel
+list with the user panel's height, member list) is one of its own; an accent fill with text or
+an icon on it spans that control. The server rail, user panel and call bar keep `--lr-panel` or
+`--lr-rail`; dots, lines, switches and checks keep `--lr-accent`, and a server's accent (GEL-232)
+is flat. High-contrast themes and the web's forced-colours mode draw none. "Kontraste verbessern"
+raises text first, then moves second colours towards the first in 5 % steps. Both apps are tested
+against the two gradient themes in `tokens.fixture.json`.
+
 ### 1.2 `--lr-*` colour variables, resolved (`model.ts:295-391`)
 
 | Variable | Source expression | Dark (default) | Light |
