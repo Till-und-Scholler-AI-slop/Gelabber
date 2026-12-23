@@ -396,7 +396,7 @@ one button.
   message groups), in `field`, without movement. A spinner is only for a single control or tile.
 - **Error** says what did not work, in the person's words, and offers "Erneut versuchen". What was
   typed stays. Without a connection the old content stays readable under a notice.
-- **Forbidden** says what is missing ("Du brauchst das Recht »Kanäle verwalten«.") and who can
+- **Forbidden** says what is missing ("Du brauchst das Recht „Kanäle verwalten“.") and who can
   give it, with no button that leads nowhere. A thing that is secret looks like a thing that does
   not exist ("Diesen Kanal gibt es nicht oder du hast keinen Zugriff.").
 
@@ -410,12 +410,257 @@ keyboard's way), swipe on a row, long press, a pointer position for menus, "focu
 
 ## 3 Layout
 
-Follows in the next version.
+### 3.1 The frame
+
+```
+┌──────┬────────────┬──────────────────────────────┬────────────┐
+│ rail │ sidebar    │ header 48                    │ side       │
+│ 64   │ 240        ├──────────────────────────────┤ 280        │
+│      │            │ page                         │            │
+│      ├────────────┼──────────────────────────────┴────────────┤
+│      │ user 56    │ call bar 56, only in a call               │
+└──────┴────────────┴───────────────────────────────────────────┘
+```
+
+Each region has one job, and a screen never gives it another:
+
+- **Rail**: where you are, home or a server. It never changes with the page.
+- **Sidebar**: the places inside that: channels, conversations, or the sections of settings.
+- **Header**: names the open place (icon, name in `head`, topic in `body` `muted`) and holds its tools.
+- **Page**: the content. A conversation, a stage, a form, a list.
+- **Side pane**: one companion of the page at a time: members, pinned messages, files, search, inbox,
+  a profile, or the chat of a voice channel. It has its own header (title in `head`, a close button),
+  and opening one replaces the other. Which one is open is kept per kind of place and device.
+- **Bar**: you, and your call.
+
+Panes are parted by a `line`, never by a shadow. The page keeps at least 480; a stage keeps 480 beside
+its chat.
+
+### 3.2 Wide, narrow, phone, and what gives way first
+
+| Width | Shows | Change from the step above |
+|---|---|---|
+| wide, from 1120 | all regions | |
+| narrow, 720 to 1119 | rail, sidebar, page | 1. the side pane leaves the row and lies over the right of the page (`shadow-2`, a press beside it closes it). 2. under 960 the call bar shows icons without words, and header tools other than search and the side pane's button move into "…" |
+| phone, under 720 | one region at a time | 3. rail and sidebar together are level one, the page is level two, the side pane level three, each full screen with a back arrow at the top left |
+
+Sizes of text, icons and avatars never shrink. Under a finger rows are 44 high. The sidebar can be
+folded on wide and narrow screens; the rail stays.
+
+On a phone, level one is the rail beside the list, with the user panel under it. Opening a place
+goes to level two; a swipe from the left edge or the back arrow returns. The composer sits above
+the keyboard, and the safe areas of the phone stay free. While in a call a mini bar 48 high stays
+at the bottom of every level: the channel's name, microphone, "Verlassen"; a press opens the call.
+
+| Thing | Wide and narrow | Phone |
+|---|---|---|
+| members, pins, files, search, inbox, profile, voice chat | side pane | level three |
+| menu | popover at its button or at the pointer | sheet |
+| dialog | centred on `scrim` | sheet |
+| profile card, emoji picker | popover beside what opened it | sheet, half high, can be pulled up |
+| quick switcher | dialog in the upper third, 560 wide | full screen |
+| picture, video, text file | viewer over the whole window on `media` | the same |
+| settings of you, a server, a channel, the operator | settings frame (3.5) | list of sections, then one section |
+| a call | the page is the stage, plus the call bar | full screen, plus the mini bar elsewhere |
+
+### 3.3 A call
+
+The stage fills the page with tiles of 16:9, 8 apart, 16 from the edges. For n tiles it takes the
+number of columns from 1 to 5 that makes a tile largest; more than 25 go to a second page with
+"1 / 2" and arrows. Order: Lives you watch, cameras, then people. As soon as one tile has a picture,
+people without one leave the grid for a strip 72 high under it (avatar 40 and name, scrolls
+sideways). The view is a select in the header:
+
+- **Kacheln**: all tiles equal. **Fokus**: one tile large over a strip of tiles 96 high.
+- **Kino**: one picture fills the window; header, sidebar and side pane go, the call bar stays.
+- **Raum**: no pictures; avatars 56 sit on seats around a table drawn in `field`.
+
+On a phone the call is one full screen: at the top the back arrow (the call goes on), the channel
+and the time, and the chat button; in the middle Fokus, with a swipe between tiles; at the bottom a
+sheet on `panel` with four round buttons 56 across: microphone (or "Halten zum Sprechen"), speaker,
+camera, and the danger button "Verlassen". Pulled up, the sheet lists the people with their volume,
+the Lives to watch, and the rest of the call's controls.
+
+### 3.4 One way back
+
+Escape, the back arrow, the phone's back gesture and the browser's back button do the same thing:
+they close the topmost of these and nothing else. Tooltip; menu or popover; dialog or sheet (asking
+first if text would be lost); viewer or full screen; settings, back to the page they were opened
+from; on a phone the level. Every page, side pane and settings section has an address, so back and
+forward of the browser walk the same steps; menus and dialogs have none. A close button, where there
+is one, is at the top right of what it closes and does exactly what Escape does. With nothing left
+to close, Escape marks the open conversation as read.
+
+### 3.5 The settings frame
+
+Your settings, a server's, a channel's and the operator area are one frame, so nobody learns four.
+The rail stays. The sidebar becomes the list of sections, under a header with a back arrow and the
+name of what is being set ("Einstellungen", "Wohnzimmer", "#allgemein"); groups have `caps`
+headings; a section a person may not use is not listed. The page shows one section: its title in
+`title`, then groups, each with a heading in `head`, one sentence in `body` `muted`, and its
+controls in a column at most 720 wide. Rows of a group are parted by a `line`. A group says where
+it applies when that is not the account: "Nur dieses Gerät" in `small` `muted` after the heading.
+
+One rule for saving, in every section. A switch, a choice, a select and a slider apply at once and
+answer "Gespeichert" in `small` `success-text` beside the control for 2 s; if the server refuses,
+the control goes back and says why. Text, pictures and everything that can be half done wait: a
+bar rises at the bottom of the page with "Ungespeicherte Änderungen", the quiet button
+"Zurücksetzen" and the main button "Speichern", and leaving the section asks. What destroys
+something is the last group of the last section, under the heading "Gefahrenzone", and asks in a
+dialog.
 
 ## 4 Screens
 
-Follows in the next version.
+`look/places.tsv` names the place of each of the 1,143 open functions; `node look/places.mjs` writes
+it from `look/places.rules` and fails when a function has no place. 959 are on the 95 places below,
+14 are rules of section 2 (`parts`), 25 are drawn by the operating system around the window
+(`system`: tray, taskbar, title bar, notifications, the installed app), and 145 have no screen
+(`none`). Every place has the four states of 2.17; the last column says only what is special.
+**New** marks what today's app does not have in this form.
+
+### 4.1 Signed out
+
+All of these are one card, 400 wide, centred on `bg`, with the logo above and language, legal links
+and the app's downloads in `small` under it.
+
+| Place | On it | Main action | States |
+|---|---|---|---|
+| `out.start` | Splash: icon and name, after 600 ms "Verbinde…". The same card says: the app could not be loaded, the server does not answer (counts down to the next try, links the status page), no network, this version is too old, too many windows open | "Erneut versuchen" | it is the loading and error state of the whole app; a call that runs is never reloaded |
+| `out.signin` | Address, password, "Anmelden"; under a `line` "Mit Passkey anmelden", the sign-in providers, "Mit einem anderen Gerät anmelden" (code and QR). The second step (app code, recovery code, passkey) is in the same card. A notice above says why the last session ended or which invite waits | "Anmelden" | error: one sentence above the button, the fields keep their text; a limit: the button counts down; disabled account: reason, end and contact in place of the form; account being deleted: "Wiederherstellen" |
+| `out.register` | Display name, username (suggested while typing), address, password, the invitation code and the age box if the instance asks, the terms as one line with links. Then "Sieh in dein Postfach" with "Erneut senden" and "Adresse ändern"; it signs in by itself. A provider sign-up ends with the name step | "Konto erstellen" | registration closed: says so and how to get an invitation |
+| `out.link` | What a mail link or another device opens: confirm the address, forgot and reset the password, approve a new device (its client, system and place) | the one button the link is for | link used or too old: says so and offers a new one |
+| `out.instance` | Desktop only: the address of the instance, checked while typed, and the ones used before | "Verbinden" | error in plain words, the technical detail folded |
+| `out.invite` | The server's banner, picture, name, description, members and who invites; a template shows its channels and roles; a friend link shows the person's card | "Beitreten", "Anfrage senden" or "Server erstellen" | invite no longer works: says so; signed out: "Anmelden" and "Konto erstellen", the invite waits; "In der App öffnen" |
+| `out.error` | 2.17 as a page: not found, this page crashed, a part could not be loaded after an update. The rest of the app and a call go on | "Zur Startseite", "Neu laden" | a server fault shows its reference with "Kopieren" |
+| `out.public` | Landing, help, legal, accessibility, public feedback: pages without script. They take tokens and words from here, their layout is their own | | |
+
+### 4.2 Frame, home, people
+
+| Place | On it | Main action | States |
+|---|---|---|---|
+| `shell.frame` `shell.phone` | 3.1 and 3.2. Kept per device: the last place, widths, the open side pane, folded lists. Without a server: a page that greets by name and offers "Server erstellen", "Server beitreten", "Entdecken" | | |
+| `shell.rail` | Home with its badge; unread conversations as avatars; a `line`; servers and folders in the person's order; then "+" (create or join), "Entdecken", own join requests. A tile shows: current (a pill at the rail's edge), unread (dot), mentions (badge), people in voice (a speaker mark), live (small LIVE chip). Tooltip: name, who is in which voice channel, what is unread. A button at the edge points to a mention or Live out of sight. Menu: mark read, mute, notifications, invite, settings, leave | open a server | |
+| `shell.sidebar` | The server's name as a button that opens its menu; "Übersicht"; pinned channels; categories with channels (an icon by kind, a lock when limited); under a voice channel its people (avatar 24, name, state icons; avatars only when crowded or chosen). Bars "Neue Nachrichten" at the top or bottom edge when unread is out of sight | open a channel | empty: "Noch keine Kanäle" and "Kanal erstellen" if allowed |
+| `shell.header` | 3.1; tools from the right: side pane button, pins, inbox, search field. A LIVE notice "Jonas ist live in Sofa" with "Zuschauen" stands before them | | |
+| `shell.user` | 2.16. The account menu: status (emoji, text, an end), presence, profile, the accounts on this device (up to five; switch, add), settings, feedback, shortcuts, help, operator area, "Abmelden" (asks and names what is lost) | | |
+| `shell.switcher` | Ctrl/⌘+K: a field over a list, unread first and then recent; # ! @ narrow it; a pasted invite opens | Enter opens | "Nichts gefunden für „…“" |
+| `shell.keys` | Every key by group as a section of the settings frame; the keys rest in dialogs and while typing | | |
+| `shell.notices` | Notices under the header: no connection (with the next try), the operator's notice, "Neue Version" with "Neu laden", joins paused, a theme tried on ("Behalten", "Zurück"). Toasts. Cards at the bottom right above the bar, on `raised`: a ring, a message from elsewhere, "Benachrichtigungen einschalten", what is new | | |
+| `home.list` | Sidebar of home: "Freunde", "Anfragen" with a count, "Betreiber" when there is a message; then conversations by latest message: avatar with presence (a group: two avatars), name, last line or "schreibt…", badge. Menu: pin, mute, close, mark read. "+" finds a person to write to | open a conversation | empty: "Noch keine Unterhaltung" |
+| `home.friends` | Tabs Online, Alle, Ausstehend, Hinzufügen; a search; rows of people with bare buttons (message, call, "…"); on top the calls that run in your servers with "Beitreten" and "Zuschauen". Hinzufügen: a username field and your own code as code, link and QR | "Freund hinzufügen" | each tab says what to do when empty |
+| `home.requests` `home.group` `home.official` | Requests: person, first lines, "Annehmen", "Ablehnen". Group: a dialog that picks friends as chips and names it; its side pane lists members, renames, adds, leaves. Operator messages: a conversation without a composer | | |
+| `people.card` | Popover 320 wide: banner 3:1, avatar 80 with presence, name in `head`, username with copy, pronouns, badges, status, about; in a server its roles as chips and "Mitglied seit"; tabs for common servers and friends; the voice channel with "Beitreten"; a field "Nachricht an …"; "…" | write a message | a stranger may see a reduced card; a deleted account shows "Gelöschtes Konto" |
+| `people.menu` `people.mod` `report` | The menu on a person: profile, message, call, nickname, volume (in a call), friend, block, report; for moderators after a `line`: roles, timeout, remove, ban, and in voice mute, deafen, move, disconnect. **New:** every moderating step is one dialog shape: who (avatar and name), reason, how long or what goes with it (a ban: delete messages of the last …), and the danger button named by the act. Report: reason as choices, details, then "Auch blockieren" | | a step a person may not take is not in the menu |
+
+### 4.3 Conversation
+
+A channel, a direct message, a group, a forum post and the chat of a voice channel are the same
+page: feed above, composer below.
+
+| Place | On it | Main action | States |
+|---|---|---|---|
+| `conv.feed` | 2.11, 2.13, 2.14. At the start of the history: what the channel is for and what to do next. A "Neu" line at the first unread message; a button "Neueste Nachrichten" with the count when scrolled up; "Zurück" after a jump. Lines of the server (joined, a call took place, a poll ended) centred in `small` `muted` with an icon | read | empty: "Schreib die erste Nachricht", in a direct message "Sag Hallo" as a button; loading: skeleton groups, older messages arrive above and nothing moves; history from before joining: says so |
+| `conv.composer` | 2.12. **New:** one "+" menu holds all that is not text (file, photo or camera, GIF, poll, voice message, time, schedule) with what is left of today's upload limit at its foot; today these are buttons of their own. A formatting bar appears over selected text. Commands are suggestions after "/" | "Senden" | no right, timeout, waiting period, blocked, deleted account: one sentence in place of the box, with the end time if there is one |
+| `conv.menu` | The message menu, always in this order: react, reply, edit, forward, pin, save, remind, copy text, copy link, mark unread from here, flag or report, delete. Dialogs: delete (shows the message), forward (pick conversations, add a comment), a link that leaves the app (shows the address, "Dieser Seite immer vertrauen") | | |
+| `conv.picker` | Popover 420 × 440 over the composer, tabs Emoji and GIFs, a search, most used first, the server's emoji as a group, skin tone | pick | GIFs off on this instance: no tab |
+| `conv.viewer` | Picture, video or text file over the whole window on `media`; arrows step through the message's pictures; a bar on top: name, zoom, copy, save, original, "Zur Nachricht", close | | failed: reason and "Erneut laden" |
+| `conv.poll` `conv.schedule` | Dialogs. Poll: question, 2 to 10 answers, several allowed, how long. In the feed a poll is a card whose answers are rows that fill with their share once you voted. Schedule: day and time; the list is in `inbox` | "Umfrage starten", "Planen" | |
+| `conv.forum` | A forum's page: guidelines (folded), tags as chips that filter, sort, the main button; posts as rows with title in `head`, author, first line, picture at the right, tags, replies, last activity; pinned first. A media channel shows a grid. A post is a conversation with its title in the header. A new post is a page: title, text, files, tags | "Neuer Beitrag" | empty: "Noch kein Beitrag"; closed post: says so in place of the composer |
+| `search` | **New:** today a field with typed operators. The header's field opens the side pane "Suche": where as tabs (Dieser Kanal, Server, Direktnachrichten), filters as chips that open a menu (von, erwähnt, enthält, Datum), sort, the number of hits; hits are message rows with their place above; a press jumps there. Typed operators still work and become chips | | before typing: the last searches; no hits: says so and offers the wider place |
+| `inbox` | **New:** one side pane "Eingang" behind the bell, in place of four lists. Tabs: Ungelesen (conversations with their newest unread lines, "Alle als gelesen markieren" with "Rückgängig"), Erwähnungen, Gemerkt (saved messages and reminders, due ones first), Geplant (scheduled messages: edit, move, send now, and why one failed) | | "Alles gelesen." |
+| `side.members` | Groups: roles shown separately, Online, Abwesend, Bots, Offline (folded above 100 people). A row: avatar with presence, name in the role's colour, status, marks (owner, bot, "du"). In a limited channel only those with access, under "Zugriff: …" | open the card | |
+| `side.pins` `side.files` `side.profile` | Pins: message rows, newest pin first, "Zur Nachricht". Files: tabs Bilder und Videos (grid), Dateien, Links. Profile: the card of a direct message's other person, full height | | "Nichts angeheftet. Hefte eine Nachricht über ihr Menü an." |
+| `notify.dialog` | **New:** one dialog for a server, a category, a channel and a conversation: the level as choices (Alle Nachrichten, Nur Erwähnungen, Nichts, Wie der Server), "Stumm bis" as a select, switches for @everyone, calls that start and Lives. Today each has a menu of its own | | |
+
+### 4.4 Server
+
+| Place | On it | Main action | States |
+|---|---|---|---|
+| `server.overview` | "Übersicht": the welcome text (folds), the first steps of a new owner as a list to tick off, who is in voice with "Beitreten", Lives as tiles with "Zuschauen", events, missed conversations, newest files, the rules | join or watch | a server the operator blocked: a notice with the reason and the end |
+| `server.create` `server.invite` | Create: a dialog in two steps, "Erstellen" or "Beitreten" (paste a link or code), then picture, name, starter layout or template. Invite: the link in a read-only field with "Kopieren"; under it how long and how often, roles for who joins, friends to send it to | "Server erstellen", "Kopieren" | |
+| `server.gate` | What stands between joining and taking part, as one page with steps: content notice, rules to accept, roles to pick | "Akzeptieren und weiter" | "Später" where the server allows it |
+| `server.events` `server.me` | Event: a dialog (title, voice channel, start, end, text); on the overview a card with "Ich komme" as a switch. "Mein Profil hier": a section of the server's settings with nickname, picture, banner, about, pronouns and the card beside | | |
+| `discover` | A page from the rail: search, filters as chips (language, topic), servers as cards (banner, name, description, members, tag) with "Beitreten" or "Anfragen"; a tab "Meine Anfragen" | join | "Kein Server gefunden"; directory off: no entry in the rail |
+| `chan.create` | Dialog: the kind as choices with one line each, name, category, a switch "Privat" that opens the access lists | "Kanal erstellen" | |
+| `chan.settings` | Settings frame of one channel or category. Allgemein: name, topic, content warning; for voice the sound quality and the limit of people; for a forum guidelines and tags. Zugriff, **new:** two lists side by side, "Wer sieht den Kanal" and "Wer schreibt" or "Wer spricht", each "Alle" or chips of roles and members, and under them "Das sehen 12 Mitglieder" with the people. Webhooks. Löschen | | |
+| `whiteboard` | The board fills the page; a toolbar at the bottom centre on `raised` (pen, rectangle, arrow, note, eraser, seven colours, undo), zoom at the bottom right, other people's pointers with their names | draw | read only: the reason in place of the toolbar; full: a notice |
+| `sset.general` | Name, picture, banner, accent, description, welcome text, the channel for join messages, AFK channel and time, default notifications, 18+ | "Speichern" | |
+| `sset.roles` | **New:** the roles in rank order at the left of the page (drag, or "Nach oben" in the menu), the chosen role at the right with tabs: Anzeige (name, colour, icon, listed separately, can be mentioned, can be picked), Rechte (switches in the groups Allgemein, Mitglieder, Text, Sprache, one line each), Mitglieder (add and remove, several at once), Sichtbarkeit (the channels it sees, writes and speaks in). "Als diese Rolle ansehen" shows the server as its holder | "Rolle erstellen" | a right the person does not hold is disabled and says so; switching off a voice right says how many people in voice it hits |
+| `sset.members` | A table: member, joined, how, roles; search, sort, filter. Ticked rows bring a bar: "Rolle geben", "Entfernen", "Sperren". "Inaktive entfernen" shows the number first | | |
+| `sset.invites` `sset.requests` `sset.bans` | Lists, one row per entry with its action: revoke; accept, decline, message; lift. Requests have the tabs Offen and Entschieden; "Alle ablehnen" asks | | each says what would be listed |
+| `sset.safety` | Rules (text, must accept, ask again), waiting period, minimum age of accounts, approval of new members, limit of mentions, words blocked in names, "Beitritte pausieren" with its end | | |
+| `sset.flags` `sset.audit` | Flags: the message as it was, reason, who flagged, "Zur Nachricht", "Löschen", "Erledigt". Audit log: who did what to whom and when, filters by person and kind | | |
+| `sset.emoji` `sset.stats` `sset.bots` | Emoji: a grid with name fields, "Emoji hinzufügen", "12 / 50". Numbers: the week's figures as numbers with a small bar chart, the five busiest channels. Bots and webhooks: lists; creating one shows its token once with "Kopieren" | | |
+| `sset.discover` `sset.danger` | Listing (description, language, topic, open or by request, the question), the server's tag, the template link (create, sync, delete); a notice when the operator delisted it. Gefahrenzone: hand over the server, delete it (type its name) | | |
+
+### 4.5 Calls
+
+| Place | On it | Main action | States |
+|---|---|---|---|
+| `call.channel` | A voice channel before joining: who is there as tiles, its status and running time, Lives as stills with "Zuschauen", the main button, and the quiet "Geräte prüfen" (devices, levels, test). The side pane is the channel's chat | "Beitreten" | empty: "Noch niemand hier"; may not join: the reason in place of the button (full, timeout, rules, no right); asks first: a content notice, a blocked person inside, leaving another call |
+| `call.stage` | 3.3. In the header: the view, the chat's button with its unread badge, full screen. The menu of a tile (2.15). A Live that stutters says why on its tile and offers the step that helps. Your own Live says what is sent, who watches and whether its sound goes out | | a picture that is late: "Bild fehlt" and "Neu laden" on the tile |
+| `call.bar` | 2.16. Popovers from it: people (who speaks, each volume), connection (four bars; ping, loss, path; "Diagnose" opens a dialog with all numbers and a download), the menus of microphone and headphones (device, filter, mode). Notices in a row above the bar: nobody hears you, the browser blocks sound ("Ton einschalten"), reconnecting, a moderator muted you | "Verlassen" | a call that cannot be restored ends with the reason and "Erneut beitreten" |
+| `call.live` | "Live gehen": the system's picker, then a dialog with a preview, quality (size, frame rate, sharp text), the sound's source and the public still. While live the button is on and its menu switches source, quality and sound, and ends | "Live gehen" | no right, or a phone: says why before anything opens |
+| `call.float` | A watched Live on other pages: a tile 320 wide in a corner above the bar; it moves to another corner, grows, steps through Lives and closes; "Eigenes Fenster" puts it over other windows | | a Live that ended says so for a moment |
+| `call.ring` `call.dm` | "Leute holen": a dialog that lists who may join, to tick, and "Klingeln"; an invite link for others. The person rung gets a card: avatar, "holt dich in Sofa", "Beitreten", "Später". A call in a conversation is a stage at the top of the conversation with the feed under it; a line in the feed keeps its length or that it was missed | | |
+| `call.phone` | 3.3, the phone's call screen and mini bar | | |
+
+### 4.6 Settings and operator
+
+| Place | On it | Main action | States |
+|---|---|---|---|
+| `set.frame` | 3.5. Konto: Profil, Sicherheit, Privatsphäre, Benachrichtigungen. App: Darstellung, Themes, Sprache und Zeit, Audio, Video, Tasten, App, Erweitert, Feedback, Über. A search above the list finds a setting by its name | | |
+| `set.profile` | At the left the form: name, username, pronouns, about, picture (crop dialog, earlier pictures), banner, colours, frame, effect, name font, server tag, the badges explained. At the right the card as others see it, which stays in sight; under 960 it stands above | "Speichern" | |
+| `set.security` | Groups: address (masked, "Zeigen"), password, two-factor sign-in (its state; setting up is a page with QR and the codes), passkeys, sign-in providers, devices ("dieses Gerät", "Abmelden", "Alle anderen abmelden"), data export (parts to tick, its state), deactivate, delete (the dialog names the date and the export) | | |
+| `set.privacy` `set.notify` | Switches and selects in groups; blocked people as a list with "Entsperren". Notifications: what is announced, sounds, popups, push on this device with a test, hide content, and the servers and channels that have a setting of their own | | push refused by the browser: says where to allow it |
+| `set.appearance` `set.language` | Colour scheme, text size, density, message display, saturation, motion, app icon, each with a small example that changes at once. Language, clock, dates | | |
+| `set.themes` | A gallery of cards, each a small frame in the theme's colours; choosing one tries it on the whole app under a notice "Behalten" or "Zurück". The editor is a page: eight colour fields, style, gradients, contrast problems as a list with "Beheben", export, import, send | "Behalten" | |
+| `set.audio` `set.video` | **New:** today about 45 settings on one long page. Three levels. On top what everybody needs: devices, the level meter with a test, volumes, voice activity or push to talk. Then groups, folded: Störgeräusche, Lives und andere Programme, Klänge, Verbindung. Last "Erweitert". Video: the camera's preview on top, device, quality, background; then Live, upload limit, codec | | no device, or blocked: the reason and how to allow it, in place of the meter or preview |
+| `set.keys` | Actions by group; a row has the action, its keys as chips and "Ändern" ("Drücke eine Taste…"); a key in use asks whether to move it | | |
+| `set.app` `set.advanced` `set.about` `set.feedback` | App: tray, start with the system, updates, the installers. Erweitert: account ID to copy, verbose log, drawing without the graphics card. Über: version to copy, instance, legal pages, licences, what is new. Feedback: the kind as choices, text, one picture, the list of what is sent along; below it your own feedback with the answers | "Senden" | |
+| `op.overview` | The operator area is the settings frame. Übersicht: how much the instance is used, as numbers; warnings found at start as notices; your own switches (mails about reports, badge) | | not an operator: the area does not exist |
+| `op.accounts` `op.servers` `op.invites` | Tables with search and pages. A row opens the side pane with the details and the steps: disable (reason, end), enable, confirm the address, switch off the authenticator, delete, write; delist, block, hand over; revoke | | |
+| `op.reports` `op.feedback` `op.notice` | Reports and feedback: the list at the left, the open entry at the right with all it holds and the buttons that close it. Notice: text, kind, end, and how it will look | "Veröffentlichen" | "Keine offenen Meldungen." |
+| `op.config` | **New:** today about 45 variables of the environment. What can change while the server runs is a form here, in groups (registration, limits, mail, GIFs, link previews, push, directory); what is fixed at start (addresses, folders, secrets) is listed read-only with where it comes from, and a secret is never shown | "Speichern" | a wrong value says which field and why |
 
 ## 5 Words
 
-Follows in the next version.
+German is informal ("du"), English is British. Both say the same thing; neither is a translation
+that shows.
+
+- **Plain.** Say what the thing is and what happens. No slogan, no metaphor, no joke, no "einfach",
+  "schnell", "erfolgreich", no "Ups" or "Oops", no exclamation mark, no "bitte" before every verb.
+- **Buttons are verbs** that name the act and, if it is not obvious, its object: "Kanal löschen",
+  "Einladung kopieren", "Create server". Never "OK", "Ja", "Nein", "Absenden".
+- **Titles are nouns**, in sentence case in both languages: "Rollen", "Neuer Kanal", "Create channel"
+  is a button, "New channel" a title.
+- **An error** says what did not work and what to do, in one or two sentences, from the person's
+  side: "Die Nachricht wurde nicht gesendet. Prüfe deine Verbindung." A reference for support comes
+  last, small. Nobody is blamed and nothing is "ungültig" without saying what is expected.
+- **An empty place** says what will be here and how to fill it.
+- **A question before something is destroyed** names the thing and what goes with it: "„#spiele“
+  löschen? Alle 1.204 Nachrichten gehen verloren." The danger button repeats the verb.
+- **Names people typed** stand in quotes, „…“ in German and ‘…’ in English. Three dots are one
+  sign (…) and mean "goes on" or "is being done", nothing else.
+- **Numbers and times** follow the language: "24.12.2026, 14:05" and "24 December 2026, 14:05";
+  "heute", "gestern", then the weekday within a week, then the date; "vor 5 Min." up to an hour.
+  Counts have their plural forms in the catalogue, never "(s)" or "(n)".
+- **For a screen reader** a name is words, not the icon's name: "Mikrofon stummschalten", not
+  "mic-off". States are spoken as states: "ein", "aus", "ausgewählt", "3 ungelesen".
+- **Length.** German runs about a third longer. Buttons grow with their words, labels wrap, and no
+  width is set by an English word.
+
+Words that are fixed, so that ten people do not find ten:
+
+| German | English | Not |
+|---|---|---|
+| Server, Kanal, Sprachkanal, Kategorie | server, channel, voice channel, category | Gruppe, Raum, Community |
+| Direktnachricht, Unterhaltung, Gruppe | direct message, conversation, group | DM, Chat |
+| Mitglied, Rolle, Recht, Inhaber, Betreiber | member, role, permission, owner, operator | User, Admin (but "Administrator" is the name of one right) |
+| Einladung, Beitreten, Verlassen | invite, join, leave | |
+| Live gehen, Zuschauen, ein Live | go live, watch, a Live | Stream, Übertragung |
+| Stummschalten, Taubschalten | mute, deafen | |
+| Entfernen, Sperren, Auszeit, Melden | remove, ban, timeout, report | Kicken, Bannen |
+| Anheften, Merken, Eingang, Übersicht | pin, save, inbox, overview | |
+| Einstellungen, Speichern, Abbrechen, Zurücksetzen | settings, save, cancel, reset | |
+| Anmelden, Abmelden, Konto erstellen | sign in, sign out, create account | Login, Logout, Registrieren |
