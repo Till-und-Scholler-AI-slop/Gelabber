@@ -20,7 +20,7 @@ use crate::icons::{self, Icon};
 use crate::screens::server_settings::roles::{dot, matches, removable_row};
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control, corner};
 use crate::widgets::{Avatar, Button, Checkbox, Link, Popover, TextField};
 
 /// Whom one of a channel's lists is limited to: its roles and, for who
@@ -651,7 +651,8 @@ fn checklist(
 /// "Einzelne Mitglieder" (GEL-99), while the channel is limited: the
 /// members added apart from the roles, each with its remove button, and
 /// "Mitglied hinzufügen", which opens a search over the server's members;
-/// it offers only [`addable`] members. Enter adds the first match.
+/// it offers only [`addable`] members. Enter adds the first match. At
+/// [`MEMBERS_MAX`] nobody more is added, and a note says so.
 pub fn single_members(
     ui: &mut Ui,
     app: &AppCtx,
@@ -687,12 +688,24 @@ pub fn single_members(
         if let Some(user) = removed {
             *value = remove_member(value, user);
         }
-        let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
-        let button = ui.add(
-            Button::new(servers::channel_member_choose())
-                .small()
-                .icon(Icon::Plus),
-        );
+        let full = value
+            .as_ref()
+            .is_some_and(|a| a.members.len() >= MEMBERS_MAX);
+        let mut open: bool = !full && ui.data(|d| d.get_temp(id)).unwrap_or(false);
+        let button = controls::row(ui, 8.0, control::SM, |ui| {
+            let button = ui.add(
+                Button::new(servers::channel_member_choose())
+                    .small()
+                    .icon(Icon::Plus)
+                    .disabled(full),
+            );
+            if full {
+                let max = servers::channel_members_max(MEMBERS_MAX as u64);
+                let b = Block::wrapped(ui, &max, text::META, c.muted, ui.available_width());
+                crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &max);
+            }
+            button
+        });
         if button.clicked() {
             open = !open;
         }
@@ -778,6 +791,10 @@ fn more(ui: &mut Ui, count: usize) {
     let b = Block::wrapped(ui, &more, text::META, c.muted, ui.available_width());
     crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &more);
 }
+
+/// How many single members the server takes for a channel (web
+/// `ACCESS_MEMBERS_MAX`).
+const MEMBERS_MAX: usize = 200;
 
 /// At most this many rows of a list of members; the rest is counted.
 const SHOWN_ROWS: usize = 50;

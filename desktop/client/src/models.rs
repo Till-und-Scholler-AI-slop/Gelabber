@@ -6625,6 +6625,10 @@ pub enum ServerFrame {
         c: Uuid,
         t: String,
         d: serde_json::Value,
+        /// It names the account personally, not only through `@everyone` or
+        /// `@here`. A v0.32 server does not say (remove in v0.34).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        p: Option<bool>,
     },
     #[serde(other)]
     Unknown,
@@ -6673,11 +6677,22 @@ pub struct EventFrame {
     pub d: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r: Option<i64>,
-    /// It came as `mp` (GEL-272): meant for the account, as a mention where
-    /// `mentions` lists it, else as the first reply after a quiet time in a
-    /// post it follows.
     #[serde(skip)]
-    pub personal: bool,
+    pub personal: Personal,
+}
+
+/// Whether an event came as `mp` (GEL-272), meant for the account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Personal {
+    /// Its topic brought it.
+    #[default]
+    No,
+    /// The first reply after a quiet time in a post the account follows. It
+    /// may still mention it through `@everyone` or `@here`.
+    Reply,
+    /// It names the account itself, also where nothing in the message says
+    /// so (a reply to it).
+    Named,
 }
 
 impl EventFrame {

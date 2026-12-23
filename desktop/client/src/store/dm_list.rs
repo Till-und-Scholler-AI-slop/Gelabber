@@ -188,7 +188,7 @@ mod tests {
             i: Some(m.id),
             d: (t != EventKind::D).then(|| serde_json::to_value(m).unwrap()),
             r: None,
-            personal: false,
+            personal: crate::Personal::No,
         }
     }
 

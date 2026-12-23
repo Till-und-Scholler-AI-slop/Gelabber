@@ -921,7 +921,7 @@ mod tests {
             i: Some(uuid::Uuid::from_u128(9)),
             d: Some(message),
             r: None,
-            personal: false,
+            personal: crate::Personal::No,
         }));
         // Longer than the old 750 ms debounce.
         std::thread::sleep(std::time::Duration::from_millis(1_200));
@@ -973,7 +973,7 @@ mod tests {
             i: None,
             d: Some(serde_json::json!({"k": k})),
             r: None,
-            personal: false,
+            personal: crate::Personal::No,
         };
         let fetches = || {
             let seen = seen.lock();
@@ -1028,7 +1028,7 @@ mod tests {
                 i: None,
                 d: Some(serde_json::json!({"k": "a"})),
                 r: None,
-                personal: false,
+                personal: crate::Personal::No,
             }));
         }
         settle(&client);
@@ -1068,7 +1068,7 @@ mod tests {
                 i: None,
                 d: Some(d),
                 r: None,
-                personal: false,
+                personal: crate::Personal::No,
             })
         };
         let listed = |channel: uuid::Uuid| {

@@ -426,7 +426,7 @@ impl Client {
             ServerFrame::EventNews { n } => self.write(|s| s.event_notices.push(n)),
             ServerFrame::Post { c, p, x, .. } => self.post_changed(c, p, x),
             ServerFrame::FollowedPosts => self.followed_posts_changed(),
-            ServerFrame::PostMention { s, c, t, d } => self.post_mention(s, c, t, d),
+            ServerFrame::PostMention { s, c, t, d, p } => self.post_mention(s, c, t, d, p),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to, r } => self.voice_removed(s, c, to, r),
             _ => {}
