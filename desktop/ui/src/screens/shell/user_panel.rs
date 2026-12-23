@@ -979,8 +979,8 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
 
 /// What a chosen entry does.
 /// The instance's help pages in the interface language, if its
-/// `/public-pages.json` names any: a server before v0.31 has none, and a
-/// web container that could not write them publishes none.
+/// `/public-pages.json` names any: a web container that could not write
+/// them publishes none.
 fn help_path<'a>(app: &'a AppCtx<'_>) -> Option<&'a str> {
     let help = app.public_pages.as_ref()?.help.as_ref()?;
     help.path(gelabber_i18n::get())
