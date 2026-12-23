@@ -152,7 +152,7 @@ priv fn from_page(mut e: Edge, origin: str, token: str) -> (u16, u16) needs { Wo
     (upgraded, ask(mut e, mut other, "POST", "/api/sign-out", token, "Origin: $origin\r\n", [])?.status)
 }
 
-test "OPS-098 another site can neither change anything nor listen" {
+test "OPS-097 OPS-098 another site can neither change anything nor listen" {
     provide { Sims } {
         std.sim.Env.seed(1)
         provide { Host, sql.sqlite.Memory } {
@@ -233,7 +233,7 @@ priv layer FullPipe: std.sys.Net needs { std.sys.Net, Stuck } {
 test "a client that stops reading is cut off, the others hear everything, and it catches up later" {
     provide { Sims } {
         std.sim.Env.seed(1)
-        provide { std.sim.SimNet, StuckFd, FullPipe, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, sql.sqlite.Memory } {
+        provide { std.sim.SimNet, StuckFd, FullPipe, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, Callers.Local, sql.sqlite.Memory } {
             let e = open(Options { behind_most: 50_000, ..options() })?
             defer e.close()
             let slow = edge.client.Person.new(PORT, register(mut e, "slow")?)
@@ -322,22 +322,53 @@ test "stopping says goodbye and lets a running answer finish" {
     }
 }
 
-test "the web client's files come with a type and a tag, and its pages are its index" {
+/// A server with a small web client.
+priv fn with_web(move live: srv.live.Settings) -> Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/web/js")?
+    std.sys.write_text("/web/index.html", "<!doctype html><script src=\"/js/app.js\"></script>")?
+    std.sys.write_text("/web/js/app.js", "start('/app.wasm') // ${"x".repeat(500)}")?
+    std.sys.write_text("/web/app.wasm", "wasm")?
+    std.sys.write_text("/web/icon.png", "png")?
+    Edge.open(srv.app.App.open(move live)?, Assets.load("/web")?, options())?
+}
+
+test "OPS-103 the page is asked for each time, its files carry their build in the address and stay" {
     provide { Sims } {
         std.sim.Env.seed(1)
         provide { Host, sql.sqlite.Memory } {
-            std.sys.Fs.make_dir_all("/web/js")?
-            std.sys.write_text("/web/index.html", "<!doctype html>")?
-            std.sys.write_text("/web/js/app.js", "start()")?
-            let e = Edge.open(srv.app.App.open(srv.live.Settings { files: "/data/files" })?, Assets.load("/web")?, options())?
+            let e = with_web(srv.live.Settings { files: "/data/files" })?
             defer e.close()
             let w = edge.client.Wire.connect(PORT)?
             defer w.close()
-            let js = ask(mut e, mut w, "GET", "/js/app.js", "", "", [])?
-            assert js.status == 200 && js.text() == "start()" && js.field("Content-Type") == "text/javascript"
-            assert ask(mut e, mut w, "GET", "/js/app.js", "", "If-None-Match: ${js.field("ETag")}\r\n", [])?.status == 304
-            for path in ["/", "/servers/12/rooms/13"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.text() == "<!doctype html>" }
-            for path in ["/js/gone.js", "/api/gone", "/../data/gelabber.db"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.status == 404 }
+            let page = ask(mut e, mut w, "GET", "/", "", "", [])?
+            assert page.status == 200 && page.field("Content-Type") == "text/html; charset=utf-8" && page.field("Cache-Control") == "no-cache"
+            assert ask(mut e, mut w, "GET", "/servers/12/rooms/13", "", "", [])?.text() == page.text()
+            assert ask(mut e, mut w, "GET", "/", "", "If-None-Match: ${page.field("ETag")}\r\n", [])?.status == 304
+            let path = page.text().split("\"")[1]
+            assert path.starts_with("/_") && path.ends_with("/js/app.js")
+            let js = ask(mut e, mut w, "GET", path, "", "", [])?
+            assert js.status == 200 && js.field("Content-Type") == "text/javascript" && js.field("Cache-Control") == "public, max-age=31536000, immutable"
+            let wasm = ask(mut e, mut w, "GET", js.text().split("'")[1], "", "", [])?
+            assert wasm.text() == "wasm" && wasm.field("Content-Type") == "application/wasm"
+            assert ask(mut e, mut w, "GET", "/js/app.js", "", "", [])?.field("Cache-Control") == "no-cache"
+            for path in ["/_0123456789abcdef/js/app.js", "/js/gone.js", "/api/gone", "/../data/gelabber.db", "${path[..18]}/icon.png"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.status == 404 }
+        }
+    }
+}
+
+test "OPS-091 text files travel packed to a browser that can unpack them" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { files: "/data/files" })?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let plain = ask(mut e, mut w, "GET", "/js/app.js", "", "", [])?
+            let packed = ask(mut e, mut w, "GET", "/js/app.js", "", "Accept-Encoding: gzip, br\r\n", [])?
+            assert packed.field("Content-Encoding") == "gzip" && packed.field("Vary") == "Accept-Encoding" && packed.body.len() < plain.body.len() / 2
+            assert std.compress.gzip.decompress(packed.body, 10_000)? == plain.body && plain.field("Content-Encoding") == ""
+            assert ask(mut e, mut w, "GET", "/icon.png", "", "Accept-Encoding: gzip\r\n", [])?.field("Content-Encoding") == ""
         }
     }
 }

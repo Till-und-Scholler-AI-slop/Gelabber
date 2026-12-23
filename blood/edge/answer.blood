@@ -5,21 +5,22 @@ namespace edge
 priv fn next_mode(p: Peer) -> Mode { if p.keep { .Sending } else { .Closing { linger: true } } }
 
 /// Refuses a request. If its body is still on the way, the connection cannot be used again.
-priv fn refuse(mut e: Edge, i: u64, no: model.Refusal) needs { std.sys.Fs } {
+priv fn refuse(mut e: Edge, i: u64, no: model.Refusal) needs { std.sys.Fs, std.sys.Clock } {
     e.peers[i].keep = false
     reply(mut e, i, srv.app.refused(no))
 }
 
 /// Writes the answer into the peer's buffer.
-priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs } {
+priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std.sys.Clock } {
     close_file(mut e, i)
     drop_part(mut e, i)
     e.peers[i].until = e.now.ms + IDLE_MS
     match r {
-        .Json { status, body, cookie } => {
+        .Json { status, body, cookie, wait_ms } => {
             start(mut e, i, status)
             field(mut e.peers[i].tx, "Content-Type", "application/json")
             field(mut e.peers[i].tx, "Cache-Control", "no-store")
+            if wait_ms > 0 { field(mut e.peers[i].tx, "Retry-After", "${(wait_ms + 999) / 1000}") }
             if cookie is .Some(token) { field(mut e.peers[i].tx, "Set-Cookie", cookie_of(e.app.world.settings, token)) }
             finish(mut e, i, body.len())
             if !e.peers[i].head_only { e.peers[i].tx.push_str(body) }
@@ -39,32 +40,45 @@ priv fn cookie_of(s: srv.live.Settings, token: str) -> str {
 }
 
 /// A file of the web client. Every other path without an ending is a page inside the client.
-priv fn page(mut e: Edge, i: u64, r: srv.live.Request) needs { std.sys.Fs } {
+priv fn page(mut e: Edge, i: u64, r: srv.live.Request) needs { std.sys.Fs, std.sys.Clock } {
+    e.peers[i].keep = e.peers[i].keep && r.length == 0
     let found = e.web.find(r.path)
     if !(r.method is .Get) || found is .None {
-        e.peers[i].keep = e.peers[i].keep && r.length == 0
         reply(mut e, i, srv.app.refused(.Missing))
         return
     }
-    let at = found ?? 0
+    let (at, forever) = found ?? (0, false)
     let known = e.peers[i].if_none_match == e.web.all[at].etag
+    let packed = e.peers[i].gzip && !e.web.all[at].packed.is_empty()
     start(mut e, i, if known { 304 } else { 200 })
     field(mut e.peers[i].tx, "ETag", e.web.all[at].etag)
-    field(mut e.peers[i].tx, "Cache-Control", "no-cache")
-    // No other site may show this one in a frame and have people click into it.
-    field(mut e.peers[i].tx, "Content-Security-Policy", "frame-ancestors 'none'")
+    // Whatever keeps its address asks each time and gets a short 304. The other addresses change with every release.
+    field(mut e.peers[i].tx, "Cache-Control", if forever { "public, max-age=31536000, immutable" } else { "no-cache" })
+    field(mut e.peers[i].tx, "Vary", "Accept-Encoding")
+    if e.web.all[at].mime.starts_with("text/html") { field(mut e.peers[i].tx, "Content-Security-Policy", e.policy) }
     if known { e.peers[i].tx.push_str("\r\n") } else {
         field(mut e.peers[i].tx, "Content-Type", e.web.all[at].mime)
-        finish(mut e, i, e.web.all[at].bytes.len())
-        if !e.peers[i].head_only { e.peers[i].tx.push_bytes(e.web.all[at].bytes) }
+        if packed { field(mut e.peers[i].tx, "Content-Encoding", "gzip") }
+        finish(mut e, i, if packed { e.web.all[at].packed.len() } else { e.web.all[at].bytes.len() })
+        if !e.peers[i].head_only { e.peers[i].tx.push_bytes(if packed { e.web.all[at].packed } else { e.web.all[at].bytes }) }
     }
-    e.peers[i].keep = e.peers[i].keep && r.length == 0
+    e.peers[i].until = e.now.ms + IDLE_MS
+    e.peers[i].mode = next_mode(e.peers[i])
+}
+
+/// A short text for a program that watches the server.
+priv fn plain(mut e: Edge, i: u64, status: u16, mime: str, body: str) needs { std.sys.Clock } {
+    start(mut e, i, status)
+    field(mut e.peers[i].tx, "Content-Type", mime)
+    field(mut e.peers[i].tx, "Cache-Control", "no-store")
+    finish(mut e, i, body.len())
+    if !e.peers[i].head_only { e.peers[i].tx.push_str(body) }
     e.peers[i].until = e.now.ms + IDLE_MS
     e.peers[i].mode = next_mode(e.peers[i])
 }
 
 /// An upload. Its bytes never change, so its id is its version.
-priv fn file(mut e: Edge, i: u64, f: model.File, path: str) needs { std.sys.Fs } {
+priv fn file(mut e: Edge, i: u64, f: model.File, path: str) needs { std.sys.Fs, std.sys.Clock } {
     let etag = "\"${std.path.file_name(path) ?? ""}\""
     if e.peers[i].if_none_match == etag {
         start(mut e, i, 304)
@@ -105,10 +119,12 @@ priv fn file(mut e: Edge, i: u64, f: model.File, path: str) needs { std.sys.Fs }
     e.peers[i].mode = .Download { at: from, end: to }
 }
 
-priv fn start(mut e: Edge, i: u64, status: u16) {
+priv fn start(mut e: Edge, i: u64, status: u16) needs { std.sys.Clock } {
     e.peers[i].tx.push_str("HTTP/1.1 $status \r\n")
     e.peers[i].tx.push_bytes(e.now.date)
-    e.peers[i].tx.push_str("X-Content-Type-Options: nosniff\r\n")
+    e.peers[i].tx.push_str(e.common)
+    note_answer(mut e, i, status)
+    if !e.peers[i].asked.id.is_empty() { field(mut e.peers[i].tx, "X-Request-Id", e.peers[i].asked.id) }
     if !e.peers[i].keep { e.peers[i].tx.push_str("Connection: close\r\n") }
 }
 

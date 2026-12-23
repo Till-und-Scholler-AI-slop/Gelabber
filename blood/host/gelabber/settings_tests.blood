@@ -1,30 +1,71 @@
 namespace gelabber
 
-priv fn with(vars: [(str, str)]) -> Settings fails { Wrong } {
-    let m: Map<str, str> = Map.new()
-    for (name, value) in vars { m.insert(name.clone(), value.clone()) }
-    read(m)?
+/// Settings from `NAME=value` lines.
+priv fn from(lines: Vec<str>) -> Settings fails { Wrong } {
+    let vars: Map<str, str> = Map.new()
+    for l in lines { let at = l.find("=") ?? 0; vars.insert(l[..at].clone(), l[at + 1..].clone()) }
+    read(vars)?
 }
 
-test "a server without settings serves this computer only and sends no mail" {
-    let s = with([])?
-    assert s.address == std.sys.SocketAddr.parse("127.0.0.1:8080")? && s.public == "http://localhost:8080" && s.data == "data" && s.web == ""
-    assert s.mail is .None
+/// The variable that stops the start.
+priv fn blamed(line: str) -> str {
+    let got = try from([line.clone()])
+    match got { .Ok(_s) => "none", .Err(w) => w.name.clone() }
 }
 
-test "a public address has to be one a browser keeps the session for" {
-    assert with([("GELABBER_ADDRESS", "0.0.0.0:80"), ("GELABBER_PUBLIC", "https://chat.example.org/")])?.public == "https://chat.example.org"
-    assert with([("GELABBER_ADDRESS", "[::1]:9000")])?.public == "http://localhost:9000"
-    for bad in ["http://chat.example.org", "chat.example.org", "https://", "https://example.org/chat"] {
-        assert (try with([("GELABBER_PUBLIC", bad.clone())])) is .Err(w) && w.name == "GELABBER_PUBLIC"
+test "OPS-190 a server without settings serves this computer only, and an address and port can be set" {
+    let s = from([])?
+    assert s.address == std.sys.SocketAddr.parse("127.0.0.1:8080")? && s.live.public == "http://localhost:8080" && s.data == "data" && s.live.files == "data/files" && s.web == ""
+    assert from(["GELABBER_ADDRESS=0.0.0.0:80", "GELABBER_DATA=/data"])?.address == std.sys.SocketAddr.parse("0.0.0.0:80")?
+    assert from(["GELABBER_ADDRESS=[::1]:9000"])?.live.public == "http://localhost:9000"
+}
+
+test "OPS-252 a public address has to be one a browser keeps the session for" {
+    assert from(["GELABBER_PUBLIC=https://chat.example.org/"])?.live.public == "https://chat.example.org"
+    assert from(["GELABBER_PUBLIC=https://chat.example.org:8443"])?.live.public == "https://chat.example.org:8443"
+    for bad in ["http://chat.example.org", "chat.example.org", "https://", "https://example.org/chat", "https://example.org?a", "https://a@b.org", "https://a b"] {
+        assert blamed("GELABBER_PUBLIC=$bad") == "GELABBER_PUBLIC"
     }
-    for bad in ["8080", "localhost:8080"] { assert (try with([("GELABBER_ADDRESS", bad.clone())])) is .Err(w) && w.name == "GELABBER_ADDRESS" }
 }
 
-test "a mail server is one address with name and password in it" {
-    let s = with([("GELABBER_PUBLIC", "https://chat.example.org"), ("GELABBER_MAIL", "smtp://me%40example.org:p%3Ass@mail.example.org")])?
-    assert s.mail == .Some(.Smtp(jobs.Smtp { host: "mail.example.org", port: 587, safety: .StartTls, user: "me@example.org", password: "p:ss", hello: "chat.example.org" }))
-    assert s.mail_from == "Gelabber <noreply@chat.example.org>"
-    assert with([("GELABBER_MAIL", "folder:/tmp/x")])?.mail == .Some(.Folder { path: "/tmp/x" })
-    for bad in ["mail.example.org", "https://mail.example.org", "smtp://"] { assert (try with([("GELABBER_MAIL", bad.clone())])) is .Err(w) && w.name == "GELABBER_MAIL" }
+test "OPS-062 a wrong setting stops the start and names the variable, an empty one counts as not set" {
+    for bad in ["8080", "localhost:8080", "0.0.0.0:99999"] { assert blamed("GELABBER_ADDRESS=$bad") == "GELABBER_ADDRESS" }
+    for bad in ["GELABBER_PROXIES=proxy", "GELABBER_PROXIES=10.0.0.0/33", "GELABBER_LOG=loud", "GELABBER_OPERATORS=till"] { assert blamed(bad) == bad[..bad.find("=")?] }
+    for name in NAMES { assert blamed("$name=") == "none" && blamed("$name=  ") == "none" }
+}
+
+test "OPS-253 the log says as much as the operator wants" {
+    assert from([])?.live.log is .Info && from(["GELABBER_LOG=error"])?.live.log is .Error && from(["GELABBER_LOG=debug"])?.live.log is .Debug
+}
+
+test "OPS-281 proxies in private networks are believed unless the operator lists others" {
+    let usual = from([])?.proxies
+    let near = std.sys.IpAddr.parse("172.18.0.2")?
+    assert usual.has(near) && !usual.has(std.sys.IpAddr.parse("8.8.8.8")?)
+    let listed = from(["GELABBER_PROXIES=203.0.113.7, private_ranges"])?.proxies
+    assert listed.has(near) && listed.has(std.sys.IpAddr.parse("203.0.113.7")?)
+    assert !from(["GELABBER_PROXIES=none"])?.proxies.has(near)
+}
+
+priv fn office_of(line: str) -> Option<jobs.Office> fails { Wrong } { from([line.clone()])?.live.mail }
+
+test "OPS-246 OPS-247 OPS-248 without a mail server there is no mail, and its address says port and encryption" {
+    assert from([])?.live.mail is .None
+    for (text, port, safety) in [("smtps://mail.example.org", 465u16, jobs.Safety.Tls), ("smtp://mail.example.org", 587u16, jobs.Safety.StartTls), ("smtp+plain://mail.example.org", 25u16, jobs.Safety.Plain), ("smtps://mail.example.org:2465", 2465u16, jobs.Safety.Tls)] {
+        assert office_of("GELABBER_MAIL=$text")? is .Some(.Smtp(m)) && m.host == "mail.example.org" && m.port == port && m.safety == safety && m.user == ""
+    }
+    assert office_of("GELABBER_MAIL=folder:/tmp/x")? == .Some(.Folder { path: "/tmp/x" })
+    for bad in ["mail.example.org", "https://mail.example.org", "smtp://", "smtp+plain://me:pass@mail.example.org"] { assert blamed("GELABBER_MAIL=$bad") == "GELABBER_MAIL" }
+}
+
+test "OPS-249 OPS-250 the mail server gets a name and a password, or neither" {
+    let s = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me%40example.org:p%3Ass@mail.example.org"])?
+    assert s.live.mail == .Some(.Smtp(jobs.Smtp { host: "mail.example.org", port: 587, safety: .StartTls, user: "me@example.org", password: "p:ss", hello: "chat.example.org" }))
+    for bad in ["smtp://me@mail.example.org", "smtp://:pass@mail.example.org"] { assert blamed("GELABBER_MAIL=$bad") == "GELABBER_MAIL" }
+}
+
+test "OPS-251 mails come from an address the operator can choose" {
+    assert from(["GELABBER_PUBLIC=https://chat.example.org"])?.live.mail_from == "Gelabber <noreply@chat.example.org>"
+    assert from(["GELABBER_MAIL_FROM=Our chat <chat@example.org>"])?.live.mail_from == "Our chat <chat@example.org>"
+    assert blamed("GELABBER_MAIL_FROM=chat") == "GELABBER_MAIL_FROM"
 }
