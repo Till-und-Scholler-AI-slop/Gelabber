@@ -14,7 +14,7 @@ import {
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import { canArrange, useArrangeRail } from "../servers/rail.ts";
+import { useArrangeRail } from "../servers/rail.ts";
 import {
   dropAt,
   dropped,
@@ -78,7 +78,6 @@ export function useRailOrder(
 ) {
   const t = useT(shell);
   const { arrange, current } = useArrangeRail();
-  const offered = canArrange(servers);
   const layout = useMemo(() => layoutOf(servers), [servers]);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   /** Where the dragged tile would go, over the list only. */
@@ -138,7 +137,6 @@ export function useRailOrder(
   const last = rows.at(-1);
 
   return {
-    offered,
     layout,
     change,
     move,
@@ -184,7 +182,7 @@ export function useRailOrder(
     }),
     tile: (index: number): TileOrder | null => {
       const id = rows[index]?.id;
-      if (!offered || id === undefined) return null;
+      if (id === undefined) return null;
       const step = (by: 1 | -1) => () =>
         move(id, (layout) => stepped(layout, id, by));
       const beside = siblings(layout, id);

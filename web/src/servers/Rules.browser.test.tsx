@@ -35,6 +35,7 @@ const SERVER: ServerDetail = {
   role: "member",
   role_choice: true,
   needs_rules: true,
+  rail_folder: null,
   permissions: ["send_messages"],
   member_permissions: ["send_messages"],
   blocked: false,

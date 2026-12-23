@@ -24,6 +24,7 @@ const channel = (id: string, name: string, starter_key?: string) => ({
   kind: "text",
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 // As the API sends a server whose creator writes German.
 const stored = {
@@ -37,6 +38,7 @@ const stored = {
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   afk_timeout_s: 900,
   id: "s1",
   name: "Werkstatt",

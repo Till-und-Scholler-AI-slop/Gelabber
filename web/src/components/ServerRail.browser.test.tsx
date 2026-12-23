@@ -148,6 +148,7 @@ const server = (id: string, name: string): Server => ({
   join_request_prompt: null,
   join_message_required: false,
   needs_rules: false,
+  rail_folder: null,
   id,
   name,
   owner_id: "ada",
@@ -178,6 +179,7 @@ const detail = (
     role_ids: [],
     user_limit: null,
     audio_quality: "standard",
+    topic: null,
   })),
   members: PEOPLE.map((name) => ({
     user_id: name.toLowerCase(),
@@ -589,11 +591,15 @@ describe("a server tile on the rail", () => {
     expect(
       menu(spieleabend.id)?.querySelector(".menu-intro")?.textContent,
     ).toBe("Im Sprachkanal");
+  });
 
-    // A quiet server's menu has nothing above its entries.
+  it("puts nothing above the entries of a quiet server's menu", async () => {
+    await mount(<ServerList servers={[lesekreis]} activeId={undefined} />);
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
-    await expect.poll(() => menu(lesekreis.id)).not.toBeNull();
-    expect(menu(lesekreis.id)?.querySelector(".menu-intro")).toBeNull();
+    const menu = () =>
+      document.querySelector(`.menu[data-for="${lesekreis.id}"]`);
+    await expect.poll(menu).not.toBeNull();
+    expect(menu()?.querySelector(".menu-intro")).toBeNull();
   });
 
   // GEL-110: a role preview changes nothing, from the rail neither.
@@ -611,13 +617,26 @@ describe("a server tile on the rail", () => {
     await userEvent.click(tile("Wohnzimmer")!, { button: "right" });
     await expect
       .poll(() => extra(manager.id))
-      .toEqual(["Leute einladen", "Server verlassen"]);
+      .toEqual([
+        "Leute einladen",
+        "Nach oben",
+        "Nach unten",
+        "Zu Ordner hinzufügen…",
+        "Server verlassen",
+      ]);
 
     startPreview({ server: manager.id, roles: [] });
     await expect.poll(() => extra(manager.id)).toEqual([]);
     // Another server's menu stays as it is.
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
-    await expect.poll(() => extra(lesekreis.id)).toEqual(["Server verlassen"]);
+    await expect
+      .poll(() => extra(lesekreis.id))
+      .toEqual([
+        "Nach oben",
+        "Nach unten",
+        "Zu Ordner hinzufügen…",
+        "Server verlassen",
+      ]);
   });
 
   it("leads to the overview once the channel it remembered is gone", async () => {
@@ -764,8 +783,7 @@ describe("a mention or a Live on a server outside the visible part of the rail",
 });
 
 describe("ordering the servers on the rail (GEL-189)", () => {
-  const ordered = (of: Server): Server => ({ ...of, rail_folder: null });
-  const three = [wohnzimmer, spieleabend, lesekreis].map(ordered);
+  const three = [wohnzimmer, spieleabend, lesekreis];
   const Rail = () => (
     <ServerList servers={useServers().data ?? []} activeId={undefined} />
   );
@@ -886,22 +904,6 @@ describe("ordering the servers on the rail (GEL-189)", () => {
       targetPosition: { x: 22, y: 4 },
     });
     expect(names()).toEqual(["Wohnzimmer", "Spieleabend", "Lesekreis"]);
-    expect(fixture.layouts).toEqual([]);
-  });
-
-  it("offers nothing on a v0.30 server, which keeps no order", async () => {
-    await mountRail([wohnzimmer, spieleabend, lesekreis]);
-    expect(tile("Wohnzimmer")!.draggable).toBe(false);
-    tile("Wohnzimmer")!.focus();
-    await press("ArrowDown");
-    await userEvent.click(tile("Wohnzimmer")!, { button: "right" });
-    await expect
-      .poll(() =>
-        [...document.querySelectorAll(".menu-extra")].map(
-          (entry) => entry.textContent,
-        ),
-      )
-      .toEqual(["Server verlassen"]);
     expect(fixture.layouts).toEqual([]);
   });
 });

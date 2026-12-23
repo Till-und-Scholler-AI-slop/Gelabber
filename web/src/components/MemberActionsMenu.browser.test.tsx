@@ -46,6 +46,7 @@ const channel = (id: string, kind: Channel["kind"]): Channel => ({
   role_ids: [],
   user_limit: null,
   audio_quality: "standard",
+  topic: null,
 });
 const jonas = member("jonas", "Jonas");
 

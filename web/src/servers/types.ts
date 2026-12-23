@@ -101,9 +101,8 @@ export type Server = {
    * or join voice (GEL-160). */
   needs_rules: boolean;
   /** The folder the account keeps the server in on its rail (GEL-192),
-   * `null` in none; the list comes in the rail's order. Absent from a v0.30
-   * server, which takes no arrangement from here (remove in v0.32). */
-  rail_folder?: RailFolder | null;
+   * `null` in none; the list comes in the rail's order. */
+  rail_folder: RailFolder | null;
   /** Since when the statistics count (GEL-288). Absent from a v0.31 server,
    * which has none (remove in v0.33). */
   stats_since?: string;
@@ -190,8 +189,8 @@ export type Channel = {
   /** "standard" in a text channel. */
   audio_quality: ChannelAudioQuality;
   /** What the channel is for (GEL-186), in a message's wire form; `null` for
-   * none. Absent from a v0.30 server, which knows none (remove in v0.32). */
-  topic?: string | null;
+   * none. */
+  topic: string | null;
   /** `null` for none. Absent from a v0.31 server, which knows none (remove
    * in v0.33). */
   content_warning?: ContentWarning | null;

@@ -83,6 +83,7 @@ beforeEach(async () => {
     join_request_prompt: null,
     join_message_required: false,
     needs_rules: false,
+    rail_folder: null,
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",

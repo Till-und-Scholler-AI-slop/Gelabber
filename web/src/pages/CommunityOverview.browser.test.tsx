@@ -150,6 +150,7 @@ async function mountMissedCard(
     role_ids: [],
     user_limit: null,
     audio_quality: "standard",
+    topic: null,
   };
   const card: MissedCard = {
     channel,
