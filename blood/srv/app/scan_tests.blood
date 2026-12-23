@@ -40,6 +40,8 @@ priv layer WatchedDb: sql.Db needs { sql.Db, Meter } {
 }
 
 /// Rows next to the ones that the commands touch: other people, rooms, uploads and messages.
+priv fn other(n: i64) -> model.Id<model.User> { model.Id<model.User> { n } }
+
 priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Error } {
     let long = "x".repeat(400)
     sql.tx_write<()> { mut tx =>
@@ -50,6 +52,16 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES($n, $n, ${"$long$n"}, 0, 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
         }
+        for i in 101..=2_000 {
+            let n = i.to_i64()
+            let next = 1 + n % 2000
+            let _ = tx.exec(sql"INSERT INTO friends(user, friend, since_ms) VALUES($n, $next, 0)")?
+            let _ = tx.exec(sql"INSERT INTO blocks(user, blocked, since_ms) VALUES($n, $next, 0)")?
+            let _ = tx.exec(sql"INSERT INTO friend_asks(asker, asked, at_ms) VALUES($n, $next, 0)")?
+            let _ = tx.exec(sql"INSERT INTO asked_before(asker, asked, told_ms) VALUES($n, $next, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO nicks(user, other, name) VALUES($n, $next, $long)")?
+        }
+        let _ = tx.exec(sql"INSERT INTO friend_asks(asker, asked, at_ms) VALUES(9, $user, 0)")?
         for i in 1..=20_000 {
             let n = i.to_i64()
             let where = if i % 3 == 0 { room } else { 1 + n % 2000 }
@@ -91,6 +103,17 @@ test "no command reads a whole table" {
             .Server(.Create { key: "s2", name: "Two" })
             .Server(.Join { server })
             .Server(.AddRoom { key: "r", server, kind: .Text, name: "x", parent: .None })
+            .People(.Code { fresh: true })
+            .People(.Ask(.Name("other7")))
+            .People(.Withdraw { user: other(7) })
+            .People(.Ask(.Name("other8")))
+            .People(.Block { user: other(8) })
+            .People(.Unblock { user: other(8) })
+            .People(.Answer { user: other(9), yes: true })
+            .People(.Nick { user: other(9), name: "Nine" })
+            .People(.Part { user: other(9) })
+            .People(.Status(.Some(model.Status { text: "x" })))
+            .People(.Idle { away: true })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Edit { id, text: "y" })

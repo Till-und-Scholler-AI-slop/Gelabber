@@ -185,6 +185,11 @@ priv fn text_of(rx: [u8], head: http.RequestHead, name: str) -> str {
     got ?? ""
 }
 
+priv fn last_of(list: str) -> str {
+    let parts = list.split(",")
+    parts[parts.len() - 1].trim()
+}
+
 priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
     let token = ""
     for part in text_of(rx, head, "cookie").split(";") {
@@ -193,7 +198,9 @@ priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
     }
     let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Delete => .Delete, _ => .Other }
     Incoming {
-        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length }
+        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length
+            // The last one is the proxy's own word; what stands before it came with the request.
+            from: last_of(text_of(rx, head, "x-forwarded-for")), agent: text_of(rx, head, "user-agent") }
         origin: text_of(rx, head, "origin"), range: text_of(rx, head, "range"), if_none_match: text_of(rx, head, "if-none-match"), socket_key: text_of(rx, head, "sec-websocket-key")
     }
 }

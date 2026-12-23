@@ -115,6 +115,7 @@ test "nobody has more than fifty open requests" {
             let id: model.Id<model.User> = s.world.new_id()
             s.world.put_person(model.User { id, name: "n", username: "other$i" })?
             done(mut s, till, .Ask(.Name("other$i")))?
+            if i % 20 == 19 { std.sys.Clock.Test.advance(ms(AGAIN_MS)) }
         }
         assert refused(mut s, till, .Ask(.Name("eva"))) == .Some(.Denied(.TooMany))
     }
@@ -299,5 +300,16 @@ test "a card for friends hides the status from strangers, and shows it again at 
         assert sight(mut s, till, rafi)? is .Some(x) && x.status is .None
         done(mut s, rafi, .LetIn(model.LetIn {}))?
         assert sight(mut s, till, rafi)? is .Some(x) && x.status is .Some(_)
+    }
+}
+
+test "names and codes can be tried twenty times an hour" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        for i in 0..20u64 { assert refused(mut s, till, if i % 2 == 0 { .Ask(.Name("nobody")) } else { .Ask(.Code("AAAA-AAAA")) }) == .Some(.Missing) }
+        assert refused(mut s, till, .Ask(.Name("eva"))) is .Some(.TooOften { .. })
+        // Somebody whose card is open needs no looking up.
+        done(mut s, till, .Ask(.User(rafi.user)))?
     }
 }

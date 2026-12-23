@@ -27,6 +27,8 @@ pub fn tables() -> store.Tables {
 
 /// How long a no holds, and how long asking again after taking it back stays quiet.
 priv const AGAIN_MS: i64 = 3_600_000
+/// How many names and codes somebody may try, so that nobody finds out who exists.
+priv const LOOKUPS: srv.live.Rate = srv.live.Rate { most: 20, per_ms: 3_600_000 }
 
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.People.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let me = who.user
@@ -96,6 +98,7 @@ priv fn named(w: srv.live.World, me: model.Id<model.User>, whom: model.Whom) -> 
 priv struct Before { told_ms: i64, declined_ms: Option<i64> }
 
 priv fn ask(mut w: srv.live.World, me: model.Id<model.User>, whom: model.Whom) -> model.People.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if whom is .Name(_) | .Code(_) { w.limit("friend", "${me.n}", LOOKUPS)? }
     let (user, way) = named(w, me, whom)?
     let now = srv.live.now_ms()
     let before = sql"SELECT told_ms, declined_ms FROM asked_before WHERE asker = $me AND asked = $user".query_opt<Before>()?
