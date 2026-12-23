@@ -1,0 +1,7 @@
+/// `media.host`: what a call needs from a machine, as one service. Types, the service, what every
+/// host has to keep, and the machine made of numbers that tests use. `media.mac` answers it with
+/// the real devices.
+Package {
+    name: "media.host"
+    caps: []
+}

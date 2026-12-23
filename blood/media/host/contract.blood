@@ -1,0 +1,74 @@
+/// What every `media.Devices` has to keep, as code: the tests of the fake and of each platform run it.
+/// Each check answers the first promise that is broken.
+namespace media.host
+
+/// Two channels go in, one comes back, and everything is counted in frames.
+pub fn check_loopback() -> Option<str> needs { Devices } fails { Trouble } {
+    let s = Devices.sound_open(SoundConfig { mode: .Loopback, out_channels: 2 })?
+    defer Devices.sound_close(s)
+    let total: u64 = 24000
+    let pcm: Vec<f32> = [(if i % 2 == 0 { 1.0 } else { -1.0 }) * 0.001 * (i / 2 % 97 + 1).to_f32() for i in 0..2 * total]
+    let got = Vec.filled(total, 0.0f32)
+    let out = Devices.sound_write(s, pcm.view_of()[0..1920])?
+    if out != 1920 { return .Some("960 frames did not fit into an empty ring: $out samples") }
+    let back: u64 = 0
+    while back < total {
+        if !Devices.sound_wait(s, std.num.min(total - back, 480).to_u32(), 0, 1000)? { return .Some("no sound came back after $back frames") }
+        back += Devices.sound_read(s, mut got.items.slice_mut(back, total))?
+        if out < 2 * total { out += Devices.sound_write(s, pcm.view_of()[out..std.num.min(out + 960, 2 * total)])? }
+    }
+    for i in 0..total { if got[i] != pcm[2 * i] { return .Some("frame $i came back as ${got[i]}, not ${pcm[2 * i]}") } }
+    let stats = Devices.sound_stats(s)?
+    if stats.played != total || stats.captured != total { return .Some("$total frames were counted as ${stats.played} played, ${stats.captured} captured") }
+    if stats.overrun != 0 { return .Some("frames got lost: ${stats.overrun}") }
+    .None
+}
+
+/// Closed handles and handles of another kind are refused; closing twice does nothing.
+pub fn check_handles() -> Option<str> needs { Devices } fails { Trouble } {
+    let s = Devices.sound_open(SoundConfig { mode: .Loopback })?
+    let f = Devices.frame_new(64, 64, .Bgra)?
+    if !((try Devices.sound_stats(f)) is .Err(Trouble.StaleHandle)) { return .Some("a picture passed for a sound") }
+    Devices.sound_close(s)
+    Devices.sound_close(s)
+    Devices.frame_drop(f)
+    Devices.frame_drop(f)
+    if !((try Devices.sound_stats(s)) is .Err(Trouble.StaleHandle)) { return .Some("a closed sound still answers") }
+    if !((try Devices.frame_size(f)) is .Err(Trouble.StaleHandle)) { return .Some("a dropped picture still answers") }
+    .None
+}
+
+/// The first picture is a key frame, one that was asked for too, and a lost packet costs pictures
+/// only until the next key frame.
+pub fn check_video() -> Option<str> needs { Devices } fails { Trouble } {
+    let before = Devices.frames_alive()
+    let e = Devices.encoder_open(VideoConfig { width: 640, height: 360, bitrate: 4000000, low_latency: false })?
+    defer Devices.encoder_close(e)
+    let d = Devices.decoder_open(.H264, .Bgra)?
+    defer Devices.decoder_close(d)
+    let frame = Devices.frame_new(640, 360, .Bgra)?
+    let out = Vec.filled(1000000, 0u8)
+    let after_key: u64 = 0
+    for n in 0u64..30 {
+        Devices.frame_pattern(frame, n.to_u32())?
+        Devices.encoder_push(e, frame, (n * 16667).to_i64(), n == 20)?
+        let .Some(p) = Devices.encoder_next(e, mut out, 1000)? else { return .Some("picture $n never left the encoder") }
+        if p.len == 0 { return .Some("picture $n was left out") }
+        if (n == 0 || n == 20) && !p.key { return .Some("picture $n is no key frame") }
+        if n == 10 { continue }
+        let pushed = try Devices.decoder_push(d, out.view_of()[0..p.len], p.pts_us)
+        if n > 10 && n < 20 { continue }
+        if pushed is .Err(t) { return .Some("picture $n was refused: $t") }
+        // What was refused or damaged between may still answer first.
+        loop {
+            let .Some(pic) = Devices.decoder_next(d, 1000)? else { return .Some("picture $n never came back") }
+            Devices.frame_drop(pic.frame)
+            if pic.pts_us == p.pts_us { break }
+        }
+        if n >= 20 { after_key += 1 }
+    }
+    Devices.frame_drop(frame)
+    if after_key != 10 { return .Some("$after_key of 10 pictures after the key frame") }
+    if Devices.frames_alive() != before { return .Some("${Devices.frames_alive() - before} pictures stayed alive") }
+    .None
+}
