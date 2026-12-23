@@ -55,6 +55,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         calls,
         server_tags,
         join_requests,
+        server_stats,
     } = Workers::default();
     let expected = [
         ("delivery", delivery, &[Worker::Delivery][..]),
@@ -90,6 +91,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         ("calls", calls, &[Worker::Calls]),
         ("server_tags", server_tags, &[Worker::ServerTags]),
         ("join_requests", join_requests, &[Worker::JoinRequests]),
+        ("server_stats", server_stats, &[Worker::ServerStats]),
     ];
     for (name, every, passes) in &expected {
         assert!(every.is_some(), "Workers::default() leaves {name} off");
@@ -120,6 +122,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         calls: short(calls),
         server_tags: short(server_tags),
         join_requests: short(join_requests),
+        server_stats: short(server_stats),
     };
     let _app = app(state.clone());
 

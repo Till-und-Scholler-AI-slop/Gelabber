@@ -67,6 +67,9 @@ pub(super) struct Inner {
     /// `dms::calls` to see whether it is over.
     pub(super) calls_left: std::sync::Mutex<HashSet<Uuid>>,
     pub(super) call_left: tokio::sync::Notify,
+    /// Ms people spent in voice channels they left on this process, by
+    /// channel and week, until `servers::stats` writes them.
+    pub(super) voice_time: std::sync::Mutex<VoiceTime>,
     media_sessions: Mutex<HashMap<String, (Uuid, std::time::Instant)>>,
     /// Sockets per account on this process, upgrades in flight included.
     per_account: std::sync::Mutex<HashMap<Uuid, usize>>,
@@ -75,6 +78,20 @@ pub(super) struct Inner {
     /// How long a voice seat lives without a refresh, in ms
     /// ([`super::leases::VOICE_LEASE_MS`]; [`Gateway::with_voice_lease`]).
     pub(super) voice_lease_ms: AtomicU64,
+}
+
+pub(crate) type VoiceTime = HashMap<(Uuid, chrono::NaiveDate), u64>;
+
+impl Inner {
+    fn voice_time(&self) -> std::sync::MutexGuard<'_, VoiceTime> {
+        self.voice_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn add_voice_time(&self, channel_id: Uuid, week: chrono::NaiveDate, ms: u64) {
+        *self.voice_time().entry((channel_id, week)).or_default() += ms;
+    }
 }
 
 /// One account's place among its sockets ([`Gateway::reserve_socket`]),
@@ -249,6 +266,7 @@ impl ConnTable {
                 calls: std::sync::RwLock::default(),
                 calls_left: std::sync::Mutex::default(),
                 call_left: tokio::sync::Notify::new(),
+                voice_time: std::sync::Mutex::default(),
                 media_sessions: Mutex::new(HashMap::new()),
                 per_account: std::sync::Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::watch::channel(false).0,
@@ -1483,6 +1501,17 @@ impl Gateway {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
+    }
+
+    /// The voice time collected since the last call.
+    pub(crate) fn take_voice_time(&self) -> VoiceTime {
+        let mut spent = self.connections.inner.voice_time();
+        std::mem::take(&mut *spent)
+    }
+
+    /// People spent `ms` in voice channel `channel_id`, in `week`.
+    pub(crate) fn add_voice_time(&self, channel_id: Uuid, week: chrono::NaiveDate, ms: u64) {
+        self.connections.inner.add_voice_time(channel_id, week, ms);
     }
 
     /// Keeps a place in `channel_id` for `user_id` as long as a seat lease

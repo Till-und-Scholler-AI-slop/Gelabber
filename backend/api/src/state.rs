@@ -132,6 +132,7 @@ pub struct AppState {
     pub(crate) measure_worker_started: Arc<AtomicBool>,
     pub(crate) server_tag_worker_started: Arc<AtomicBool>,
     pub(crate) join_request_worker_started: Arc<AtomicBool>,
+    pub(crate) stats_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     pub(crate) afk_worker_started: Arc<AtomicBool>,
     pub(crate) call_worker_started: Arc<AtomicBool>,
@@ -214,6 +215,9 @@ pub struct Workers {
     /// The trailing notices of new join requests, and the end of the
     /// history of decided ones (`directory::requests`).
     pub join_requests: Option<Duration>,
+    /// The writing of voice time and the end of old weeks
+    /// (`servers::stats`).
+    pub server_stats: Option<Duration>,
 }
 
 impl Workers {
@@ -241,6 +245,7 @@ impl Workers {
             calls: None,
             server_tags: None,
             join_requests: None,
+            server_stats: None,
         }
     }
 }
@@ -269,6 +274,7 @@ impl Default for Workers {
             calls: Some(crate::dms::calls::TICK),
             server_tags: Some(crate::directory::tags::TICK),
             join_requests: Some(crate::directory::requests::SWEEP_EVERY),
+            server_stats: Some(crate::servers::stats::SWEEP_EVERY),
         }
     }
 }
@@ -300,6 +306,7 @@ pub enum Worker {
     Calls,
     ServerTags,
     JoinRequests,
+    ServerStats,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -487,6 +494,7 @@ impl AppState {
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             server_tag_worker_started: Arc::new(AtomicBool::new(false)),
             join_request_worker_started: Arc::new(AtomicBool::new(false)),
+            stats_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             afk_worker_started: Arc::new(AtomicBool::new(false)),
             call_worker_started: Arc::new(AtomicBool::new(false)),

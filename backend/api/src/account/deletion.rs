@@ -64,7 +64,8 @@ use crate::gateway::{Recheck, delivery};
 use crate::i18n::Locale;
 use crate::mail::Mail;
 use crate::operator::servers::{mail_transferred, recipient};
-use crate::servers::{self, ServerRemoval, moderation};
+use crate::servers::stats::{self, Tally};
+use crate::servers::{self, ServerRemoval, membership, moderation};
 use crate::state::{AppState, Worker};
 
 /// How often the worker looks for deleted accounts without being woken.
@@ -330,6 +331,10 @@ pub async fn mark_deleted(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM server_member_activity WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM invites WHERE created_by = $1")
         .bind(user_id)
         .execute(&mut *tx)
@@ -376,6 +381,11 @@ pub async fn mark_deleted(
 /// waited in and its friends' lists reload, and the purge starts.
 pub async fn finish(state: &AppState, user_id: Uuid, removed: &Removed) {
     session::disconnect(state, &removed.sessions, session::EndReason::Deleted).await;
+    for &server_id in &removed.servers {
+        if let Err(err) = count_leave(state, server_id).await {
+            warn!(error = err.code(), %server_id, "leave after account deletion not counted");
+        }
+    }
     if !removed.servers.is_empty() {
         match state.db.acquire().await {
             Ok(mut conn) => {
@@ -418,6 +428,16 @@ pub async fn finish(state: &AppState, user_id: Uuid, removed: &Removed) {
         servers = removed.servers.len(),
         "account deleted, purge queued"
     );
+}
+
+/// Counts the person as one who left. Not in [`mark_deleted`]'s transaction,
+/// which holds the memberships: a kick holds the server while it waits for
+/// one of them.
+async fn count_leave(state: &AppState, server_id: Uuid) -> Result<(), ApiError> {
+    let mut tx = membership::lock_server(&state.db, server_id, false).await?;
+    stats::count(&mut tx, server_id, Tally::Leave, 1).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Starts the purge worker once per process (see the module comment).

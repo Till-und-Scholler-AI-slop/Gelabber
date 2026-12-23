@@ -510,6 +510,13 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(until, status_until);
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);
     assert_eq!(account["servers"][0]["id"], server_id.as_str());
+    // GEL-288: she wrote there this week.
+    let weeks: Vec<chrono::NaiveDate> =
+        serde_json::from_value(account["active_weeks"][0]["weeks"].clone()).unwrap();
+    assert_eq!(account["active_weeks"][0]["server_id"], server_id.as_str());
+    assert_eq!(account["active_weeks"][0]["server_name"], "Team");
+    assert_eq!(weeks.len(), 1, "{account}");
+    assert!((Utc::now().date_naive() - weeks[0]).num_days() < 8);
     assert_eq!(account["servers"][0]["owner"], false);
     assert_eq!(account["servers"][0]["name"], "Team");
     assert_eq!(account["servers"][0]["nickname"], "Ada im Team");
