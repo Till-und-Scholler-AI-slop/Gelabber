@@ -13,14 +13,13 @@ use gelabber_client::{Http, LegalPageKind, PublicPages};
 use gelabber_i18n::{Locale, auth, language};
 
 use crate::app::{AppCtx, SessionStatus};
+use crate::app_icon;
 use crate::images;
 use crate::screens::settings::prefs;
 use crate::text::{self, Block, Rich, TextStyle};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::field::layout_unit;
 use crate::widgets::{Link, external, link};
-
-const ICON: &[u8] = include_bytes!("../../../assets/images/icon-192.png");
 
 /// `.lr-auth-card h1`: `--lr-type-page`, letter-spacing −0.03em.
 pub const HEADING: TextStyle = text::PAGE.tracking(-0.03);
@@ -150,13 +149,8 @@ pub fn page(
                 pos2(left + (width - brand_w) / 2.0, top),
                 Vec2::new(brand_w, 40.0),
             );
-            if let Some(icon) = images::bundled(&ctx, "icon-192", ICON) {
-                let icon_rect = Rect::from_min_size(brand.min, Vec2::splat(40.0));
-                ui.painter().add(
-                    RectShape::filled(icon_rect, corner(theme.radius.md), Color32::WHITE)
-                        .with_texture(icon.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))),
-                );
-            }
+            let icon_rect = Rect::from_min_size(brand.min, Vec2::splat(40.0));
+            app_icon::paint(ui, icon_rect, corner(theme.radius.md));
             brand_text.paint(
                 ui.painter(),
                 pos2(
@@ -595,13 +589,8 @@ pub fn placeholder(ui: &mut Ui) {
     let status = Block::single(ui, auth::layout_connecting(), text::UI, theme.c.muted);
     let total = 48.0 + 12.0 + word.height() + 12.0 + status.height();
     let top = screen.center().y - total / 2.0;
-    if let Some(icon) = images::bundled(&ctx, "icon-192", ICON) {
-        let rect = Rect::from_min_size(pos2(screen.center().x - 24.0, top), Vec2::splat(48.0));
-        ui.painter().add(
-            RectShape::filled(rect, CornerRadius::same(12), Color32::WHITE)
-                .with_texture(icon.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))),
-        );
-    }
+    let icon = Rect::from_min_size(pos2(screen.center().x - 24.0, top), Vec2::splat(48.0));
+    app_icon::paint(ui, icon, CornerRadius::same(12));
     let y = top + 48.0 + 12.0;
     word.paint(
         ui.painter(),

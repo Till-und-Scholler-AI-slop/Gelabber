@@ -302,7 +302,7 @@ Full-viewport modal dialog, transparent, padding `56px 16px 16px`, image centred
 | page | full window, bg `--lr-bg`, grid centred both axes, min-height 100vh, padding `32px 16px` |
 | artwork (viewport ≥ 800px, i.e. always on desktop) | fixed full-window layer behind content: `public/images/living-room/community-banner.webp` (the app bundles the same file) `cover` centred at **opacity .18**, then over it a radial gradient `ellipse at center: transparent 30% → --lr-bg 95%` |
 | column | flex column, **gap 24px**, width `min(100%, 384px)` |
-| brand (top, centred) | inline-flex, centre, gap 10: `public/icons/icon-192.png` drawn **40×40, radius 7** + text **"Gelabber"** 700 20px/1.2, letter-spacing −0.02em, colour text; links to `/` |
+| brand (top, centred) | inline-flex, centre, gap 10: `public/icons/icon-192.png`, or the variant "App-Symbol" (§6.4) chose, drawn **40×40, radius 7** + text **"Gelabber"** 700 20px/1.2, letter-spacing −0.02em, colour text; links to `/` |
 | card `.lr-auth-card` | flex column, padding **32px**, border 1 border, radius **10px**, bg panel, colour text → inner width **318px** |
 | card `h1` | 700 28px/1.15, letter-spacing −0.03em, wraps anywhere; programmatically focused h1 has no outline |
 | `.auth-lead` | margin-top 4, 400 14px/1.5, muted |
@@ -678,6 +678,7 @@ Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`
 - Switch row **"Kompakte Sprachkanäle"** / "Kleinere Avatare und weniger Abstand."
 - Switch row **"Teilnehmernamen immer anzeigen"** / "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare." (v0.25, GEL-165)
 - Stacked row **"Bewegung reduzieren"**: a select with **"Dem System folgen"** (default), **"Reduzieren"**, **"Nicht reduzieren"**; stored under `motion` as `system`, `reduce`, `full` (GEL-252). Without `motion`, the older switch `reducedMotion: true` reads as `reduce`. The small text says what the chosen option does: "Animationen richten sich nach der Einstellung deines Geräts." / "Animationen stehen still, auch wenn dein Gerät sie erlaubt." / "Animationen laufen, auch wenn dein Gerät sie reduziert." Desktop app, where the system's setting cannot be read (macOS, a Linux desktop whose settings portal does not tell): "Gelabber kann die Einstellung deines Geräts hier nicht lesen, deshalb laufen Animationen."
+- Stacked row **"App-Symbol"** (GEL-214): the chosen icon 37×37, radius 7, gap 10, then a select with **"Bernstein"** (default), **"Hell"**, **"Dunkel"**; stored under `appIcon` as `amber`, `light`, `dark` (an unknown value reads as `amber`). It changes the logo on the start screen and the sign-in pages. Web: "Gilt für das Logo beim Start und beim Anmelden. Das Symbol der installierten Web-App bleibt gleich."; favicon and notifications keep the default too. Desktop app: "Gilt für das Logo beim Start und beim Anmelden und, wo das System es zulässt, für das Fenster und den Infobereich." (`platform.md`).
 
 ### 6.5 Themes (`theme/ThemesPanel.tsx:118-604`, `theme/themes.css`, `theme/ThemePreview.tsx`)
 

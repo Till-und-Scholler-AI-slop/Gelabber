@@ -63,6 +63,14 @@ describe("interface preferences", () => {
     ).toBe("full");
   });
 
+  it("keeps the amber app icon unless another variant was chosen (GEL-214)", () => {
+    expect(parsePreferences(null).appIcon).toBe("amber");
+    expect(parsePreferences({ appIcon: "light" }).appIcon).toBe("light");
+    expect(parsePreferences({ appIcon: "dark" }).appIcon).toBe("dark");
+    expect(parsePreferences({ appIcon: "winter" }).appIcon).toBe("amber");
+    expect(parsePreferences({ appIcon: "toString" }).appIcon).toBe("amber");
+  });
+
   it("shortens busy voice channels until names are asked for (GEL-165)", () => {
     expect(parsePreferences({ compactRooms: true }).participantNames).toBe(
       false,

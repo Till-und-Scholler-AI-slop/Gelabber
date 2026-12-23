@@ -1,6 +1,6 @@
 //! "Darstellung" (pages/AppearanceSettings.tsx): the account's language,
 //! light, dark or system, text size, compact voice rooms, reduced motion
-//! and the DM list's message preview.
+//! the DM list's message preview and the app icon.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::OpState;
@@ -11,6 +11,7 @@ use super::controls::{self, Scope, Status};
 use super::prefs::{self, Motion, UiScale};
 use super::themes::{self, preset};
 use crate::app::AppCtx;
+use crate::app_icon::{self, AppIcon};
 use crate::text::{self, Block};
 use crate::theme::{BaseColors, Theme, corner};
 use crate::widgets::{Link, eased, focus_ring, keyboard_focus, link};
@@ -448,6 +449,19 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.dm_preview,
         false,
     );
+    let name = texts::appearance_app_icon();
+    let hint = texts::appearance_app_icon_hint();
+    stacked_row(ui, "app-icon-hint", name, hint, |ui| {
+        controls::row(ui, 10.0, 37.0, |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(37.0), Sense::hover());
+            app_icon::paint(ui, rect, corner(Theme::of(ui.ctx()).radius.md));
+            let options = AppIcon::ALL.map(|i| (i.key().to_owned(), i.label().to_owned()));
+            let mut key = p.app_icon.key().to_owned();
+            if stacked_select(ui, "app-icon", name, &options, &mut key) {
+                p.app_icon = AppIcon::parse(&key);
+            }
+        });
+    });
     if p != before {
         prefs::update(ui.ctx(), |x| *x = p);
     }
@@ -711,6 +725,7 @@ mod tab_tests {
         FakeApi, Reply, click, click_role, focused_label, launcher, lena, wait_for, wait_for_label,
         wait_until_idle, workspace,
     };
+    use crate::app_icon::AppIcon;
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs::{self, Motion};
 
@@ -929,6 +944,25 @@ mod tab_tests {
         }
     }
 
+    /// GEL-214: the choice is kept on this device.
+    #[test]
+    fn the_app_icon_is_chosen_from_its_variants() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-app-icon");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, texts::appearance_app_icon_hint());
+        harness
+            .get_by_role_and_label(Role::ComboBox, "App-Symbol")
+            .scroll_to_me();
+        wait_until_idle(&mut harness);
+        for (label, icon) in [("Hell", AppIcon::Light), ("Dunkel", AppIcon::Dark)] {
+            click_role(&mut harness, Role::ComboBox, "App-Symbol");
+            click_role(&mut harness, Role::ListBoxOption, label);
+            assert_eq!(prefs::app_icon(&harness.ctx), icon);
+        }
+    }
+
     /// The area's heading holds the focus on arrival, then the controls
     /// are named Tab stops, each radio group once (the checked radio), as
     /// the browser has them; the radio marks inside the cards used to
@@ -964,7 +998,8 @@ mod tab_tests {
                 "Kompakte Sprachkanäle",
                 "Teilnehmernamen immer anzeigen",
                 "Bewegung reduzieren",
-                "Nachrichtenvorschau in der DM-Liste"
+                "Nachrichtenvorschau in der DM-Liste",
+                "App-Symbol"
             ]
         );
     }

@@ -13,6 +13,8 @@ use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
+use crate::app_icon::AppIcon;
+
 /// `UI_SCALES` of interface/preferences.ts: the text sizes, smallest
 /// first. The stored keys of 100, 112.5 and 125 % are their old names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -234,6 +236,8 @@ pub struct Prefs {
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
     pub motion: Motion,
+    /// "App-Symbol" (GEL-214).
+    pub app_icon: AppIcon,
     /// "Nachrichtenvorschau in der DM-Liste" (GEL-279): a DM row shows the
     /// start of its last message under the name, else the status text.
     pub dm_preview: bool,
@@ -373,6 +377,7 @@ impl Default for Prefs {
             compact_rooms: false,
             participant_names: false,
             motion: Motion::System,
+            app_icon: AppIcon::Amber,
             dm_preview: true,
             emoticons: false,
             spoilers: Spoilers::Click,
@@ -528,6 +533,7 @@ impl Prefs {
             compact_rooms: b("compactRooms", d.compact_rooms),
             participant_names: b("participantNames", d.participant_names),
             motion: Motion::stored(v),
+            app_icon: AppIcon::parse(&s("appIcon", "")),
             dm_preview: b("dmPreview", d.dm_preview),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
@@ -676,6 +682,7 @@ impl Prefs {
         put("motion", json!(self.motion.key()));
         // For an app up to v0.30 on this device (remove in v0.33).
         put("reducedMotion", json!(self.motion == Motion::Reduce));
+        put("appIcon", json!(self.app_icon.key()));
         put("dmPreview", json!(self.dm_preview));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
@@ -822,6 +829,11 @@ pub fn motion(ctx: &Context) -> Motion {
     shared(ctx).lock().motion
 }
 
+/// [`Prefs::app_icon`] alone: the platform asks in every pass.
+pub fn app_icon(ctx: &Context) -> AppIcon {
+    shared(ctx).lock().app_icon
+}
+
 /// Changes and stores them (`patch`), and applies what affects the whole
 /// window (text size, motion).
 pub fn update(ctx: &Context, change: impl FnOnce(&mut Prefs)) {
@@ -842,6 +854,11 @@ pub fn update(ctx: &Context, change: impl FnOnce(&mut Prefs)) {
 /// (the start reads it: setup.rs `start_locale`).
 pub fn stored_locale() -> Option<gelabber_i18n::Locale> {
     load().locale
+}
+
+/// The app icon chosen on this device, before any window.
+pub fn stored_app_icon() -> AppIcon {
+    load().app_icon
 }
 
 /// The notice after an update ([`crate::whats_new::take`]): the newest
@@ -1159,6 +1176,7 @@ mod tests {
         let p = Prefs {
             ui_scale: UiScale::Large,
             participant_names: true,
+            app_icon: AppIcon::Light,
             dm_preview: false,
             input_gain: 1.5,
             spatial_audio: true,
@@ -1204,6 +1222,10 @@ mod tests {
             None
         );
         assert_eq!(p.to_json()["participantNames"], true);
+        assert_eq!(p.to_json()["appIcon"], "light");
+        for unknown in [json!({}), json!({"appIcon": "winter"})] {
+            assert_eq!(Prefs::from_json(&unknown).app_icon, AppIcon::Amber);
+        }
         assert_eq!(p.to_json()["locale"], "en");
         assert_eq!(p.to_json()["whatsNewSeen"], "0.17.0");
         assert_eq!(Prefs::from_json(&json!({})).whats_new_seen, None);

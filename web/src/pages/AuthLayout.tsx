@@ -19,6 +19,10 @@ import {
   type Locale,
 } from "../i18n/locale.ts";
 import {
+  APP_ICONS,
+  useInterfacePreferences,
+} from "../interface/preferences.ts";
+import {
   legalPageUrl,
   usePublicPages,
   type PublicPages,
@@ -35,11 +39,17 @@ export function AuthLayout() {
   );
 }
 
+/** The app icon in the variant this device chose (GEL-214). */
+function AppLogo({ size }: { size: number }) {
+  const icon = useInterfacePreferences((state) => state.appIcon);
+  return <img src={APP_ICONS[icon]} alt="" width={size} height={size} />;
+}
+
 export function AuthFrame({ children }: { children: ReactNode }) {
   const pages = usePublicPages();
   const brand = (
     <>
-      <img src="/icons/icon-192.png" alt="" width={40} height={40} />
+      <AppLogo size={40} />
       {/* i18n-ok */}Gelabber
     </>
   );
@@ -154,7 +164,7 @@ export function AppPlaceholder() {
     <div
       className={`app-placeholder ${immediate ? "app-placeholder--immediate" : ""}`}
     >
-      <img src="/icons/icon-192.png" alt="" width={48} height={48} />
+      <AppLogo size={48} />
       <strong>{/* i18n-ok */}Gelabber</strong>
       <span role="status">{t("splash.connecting")}</span>
     </div>
