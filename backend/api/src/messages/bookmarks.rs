@@ -159,6 +159,8 @@ struct Place {
     /// Of a post (GEL-272), whose title is `channel_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     forum_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forum_id: Option<Uuid>,
     /// When the caller joined the group (GEL-311): they read from then on.
     /// None elsewhere.
     #[serde(skip)]
@@ -215,6 +217,7 @@ async fn readable(state: &AppState, user: Uuid) -> Result<HashMap<Uuid, Saved>, 
         ", c.server_id, s.name AS server_name, c.name AS channel_name, \
            c.starter_key AS channel_starter_key, c.kind AS channel_kind, \
            (SELECT f.name FROM channels f WHERE f.id = c.parent_id) AS forum_name, \
+           c.parent_id AS forum_id, \
            peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
            peer.deleted_at IS NOT NULL AS peer_deleted, \
            (SELECT g.joined_at FROM channel_members g \

@@ -539,6 +539,7 @@ const isMention: Check<Mention> = (value): value is Mention =>
   textOrNull(value.channel_name) &&
   absentOr(value.channel_starter_key, textOrNull) &&
   absentOr(value.forum_name, textOrNull) &&
+  absentOr(value.forum_id, textOrNull) &&
   (value.channel_kind === "text" ||
     value.channel_kind === "voice" ||
     value.channel_kind === "post" ||

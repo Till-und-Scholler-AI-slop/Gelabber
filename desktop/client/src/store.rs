@@ -922,7 +922,7 @@ impl State {
         self.raw_detail(server).is_none()
             && self
                 .read
-                .get(&channel)
+                .get(&self.listed_channel(channel))
                 .map_or(self.read.is_empty(), |row| row.content_hidden)
     }
 

@@ -246,7 +246,9 @@ function SavedMessage({
   const ts = useT(serverTexts);
   const names = useNames(saved, detail);
   const { message } = saved;
-  const hidden = useContentHidden(saved.server_id && message.channel_id);
+  const hidden = useContentHidden(
+    saved.server_id && (saved.forum_id ?? message.channel_id),
+  );
   if (hidden) return <p className="saved-text">{ts("contentNotice.hidden")}</p>;
   const text = messageExcerpt(message, names);
   // A voice message is named by its excerpt already.

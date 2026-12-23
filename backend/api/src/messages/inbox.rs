@@ -50,6 +50,8 @@ struct Place {
     /// The forum of a post (GEL-272), whose title is `channel_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     forum_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forum_id: Option<Uuid>,
     /// Set while the channel has its starter name (`Channel::starter_key`).
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_starter_key: Option<Starter>,
@@ -124,19 +126,19 @@ const MENTIONS: &str = concat!(
     WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind='forum' AND $4))
       AND channel_visible_to(c.id, $1)
 ), visible AS (
-    SELECT v.*, NULL::text AS forum_name FROM visible_channels v WHERE v.channel_kind<>'forum'
+    SELECT v.*, NULL::text AS forum_name, NULL::uuid AS forum_id FROM visible_channels v WHERE v.channel_kind<>'forum'
     UNION ALL
     -- A post is seen by whoever sees its forum; the 30 days leave out the
     -- quiet ones.
     SELECT p.channel_id, v.server_id, v.server_name, c.name, NULL, c.kind, v.joined_at,
-      v.suppress_everyone, NULL, v.channel_name
+      v.suppress_everyone, NULL, v.channel_name, v.channel_id
     FROM visible_channels v JOIN posts p ON p.forum_id=v.channel_id
       AND p.last_activity_at>now()-interval '30 days'
     JOIN channels c ON c.id=p.channel_id
     WHERE v.channel_kind='forum'
     UNION ALL
     SELECT c.id, NULL, NULL, CASE WHEN c.kind='group' THEN NULLIF(c.name, '') END, NULL, c.kind,
-      cm.joined_at, false, CASE WHEN c.kind='group' THEN cm.joined_at END, NULL
+      cm.joined_at, false, CASE WHEN c.kind='group' THEN cm.joined_at END, NULL, NULL
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
     WHERE (c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1))
        OR c.kind='group'
@@ -160,7 +162,8 @@ const MENTIONS: &str = concat!(
       WHERE NOT v.suppress_everyone)
 ) SELECT ",
     message_columns!("1"),
-    ", v.server_id, v.server_name, v.channel_name, v.channel_starter_key, v.channel_kind, v.joined_group_at, v.forum_name
+    ", v.server_id, v.server_name, v.channel_name, v.channel_starter_key, v.channel_kind, v.joined_group_at, v.forum_name,
+      v.forum_id
   FROM hits h JOIN messages m ON m.id=h.id JOIN users u ON u.id=m.author_id
   JOIN visible v ON v.channel_id=h.channel_id
   ORDER BY h.created_order DESC LIMIT $3"

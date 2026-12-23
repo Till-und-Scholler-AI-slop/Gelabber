@@ -3,6 +3,7 @@
 
 import { useParams } from "@tanstack/react-router";
 
+import { ContentNotice } from "../components/ContentNotice.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { Redirect } from "../components/Redirect.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
@@ -10,6 +11,7 @@ import { useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { InServer } from "../people/InServer.tsx";
+import { contentNotice } from "../servers/contentWarning.ts";
 import { useServer } from "../servers/queries.ts";
 import { WhiteboardPart } from "./whiteboardPart.ts";
 
@@ -40,6 +42,8 @@ export function WhiteboardPage() {
     ) : (
       <Redirect to="/s/$serverId" params={{ serverId }} />
     );
+  const notice = contentNotice(server);
+  if (notice) return <ContentNotice server={server} notice={notice} />;
   return (
     <InServer server={server}>
       <WhiteboardPart.Component

@@ -306,17 +306,24 @@ export function eventLooks(
 }
 
 /** Whether the user still has to confirm the content warning of the event's
- * channel or server (GEL-264), as cached. */
+ * `listed` channel, a post's forum, or of its server (GEL-264), as cached. */
 function contentHidden(
   client: QueryClient,
   userId: string,
   generation: number,
   event: ChatEvent,
+  listed: string,
 ): boolean {
   const server = client.getQueryData<ServerDetail>(
     serverKeys.detail(userId, generation, event.s),
   );
-  return server !== undefined && contentNotice(server, event.c) !== null;
+  return (
+    (server !== undefined && contentNotice(server, listed) !== null) ||
+    (client
+      .getQueryData<ReadState[]>(readKey({ userId, generation }))
+      ?.some((row) => row.channel_id === listed && row.content_hidden) ??
+      false)
+  );
 }
 
 /** The server's name, for a notification's title; none while its detail is
@@ -551,8 +558,13 @@ export function createMessageNotices(
     const author = shownPerson(message.author, nicknamesOf(userId), looks);
     const unconfirmed =
       !dm &&
-      (Boolean(unread?.content_hidden) ||
-        contentHidden(client, userId, generation, event));
+      contentHidden(
+        client,
+        userId,
+        generation,
+        event,
+        post?.forumId ?? event.c,
+      );
     if (decision.toast)
       deps.toast({
         // On its stage, with the chat closed: the preview there.

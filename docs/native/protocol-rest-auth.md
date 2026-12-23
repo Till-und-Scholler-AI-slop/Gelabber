@@ -1546,7 +1546,7 @@ A server detail has `forums: true`; a client offers to create a forum only where
 
 - **Closed:** nobody writes in a closed post, `409 post_closed`. Edits, reactions and deletions still work.
 - **Following:** the author and everyone who replies follow a post; `DELETE …/follow` stops that for good, also for later replies. A reply notifies its followers like a reply to their own message. `GET /api/messages/unread` has a row for each followed post with a message in the last 30 days, at most 200 (the most recently active), where `mention_count` counts every unread reply (not the line under an ended poll), and one for each forum that only carries its notification level. The level of a post is its forum's; a post has none of its own (`404`).
-- **Names:** where another answer names a channel (saved and scheduled messages, the inbox of mentions, a forward's origin), a post has its title as `channel_name` and `forum_name` beside it.
+- **Names:** where another answer names a channel (saved and scheduled messages, the inbox of mentions, a forward's origin), a post has its title as `channel_name` and `forum_name` beside it. Saved messages and the inbox also carry `forum_id`: the forum's content warning holds for its posts, and its row in `GET /api/messages/unread` has `content_hidden` for them.
 
 ## 7. Read state and unread counts (`messages/workflows.rs:42-436`; web `messages/readState.ts:20-60`)
 

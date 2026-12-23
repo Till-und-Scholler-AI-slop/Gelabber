@@ -673,6 +673,7 @@ async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
     assert_eq!(flags["total"], 1);
     let mention = &mentions["mentions"][0];
     assert_eq!(mention["forum_name"], "hilfe");
+    assert_eq!(mention["forum_id"], w.forum.as_str());
     assert_eq!(mention["channel_name"], "eins");
 }
 

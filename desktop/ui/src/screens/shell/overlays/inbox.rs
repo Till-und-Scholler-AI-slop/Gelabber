@@ -259,9 +259,9 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             }
             // Behind a content notice not confirmed yet (GEL-264): only
             // where it is.
-            let hidden = m
-                .server_id
-                .is_some_and(|server| s.content_hidden(server, message.channel_id));
+            let hidden = m.server_id.is_some_and(|server| {
+                s.content_hidden(server, m.forum_id.unwrap_or(message.channel_id))
+            });
             if hidden {
                 return MentionRow {
                     path: mention_path(m),

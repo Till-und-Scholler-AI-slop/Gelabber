@@ -360,7 +360,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 blocked::show(&mut page_ui(ui, page, cols), app, page, server);
             }
         }
-        Route::Server(s) | Route::Channel(s, _) if let Some(notice) = notice => {
+        Route::Server(s) | Route::Channel(s, _) | Route::Whiteboard(s)
+            if let Some(notice) = notice =>
+        {
             if open {
                 let channel = match route {
                     // A post stands in the list as its forum.
@@ -796,7 +798,14 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
     let user = app.client.with_state(|s| s.me().map(|m| m.id));
     let blocked = blocked_route(app, &route).is_some();
     let board = match route {
-        Route::Whiteboard(s) if !blocked && whiteboard::offered(app, s) => Some(s),
+        // Nor is a board read before the server's notice is confirmed.
+        Route::Whiteboard(s)
+            if !blocked
+                && content_notice::of(app, &route).is_none()
+                && whiteboard::offered(app, s) =>
+        {
+            Some(s)
+        }
         _ => None,
     };
     whiteboard::keep_open(ui.ctx(), app, board);

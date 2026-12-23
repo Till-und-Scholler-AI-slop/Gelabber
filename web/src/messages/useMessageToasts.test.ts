@@ -709,6 +709,52 @@ describe("a new message", () => {
       );
     });
 
+    // The post is not in the server's list, and one it does not follow has
+    // no unread row: the forum's notice holds for it (GEL-264).
+    it.each([
+      ["the server", { channel_notices: ["hilfe"] }, []],
+      [
+        "the forum's unread row",
+        {},
+        [{ channel_id: "hilfe", content_hidden: true }],
+      ],
+    ])(
+      "names neither author nor text before the forum's content warning is confirmed, as %s says",
+      async (_from, notices, rows) => {
+        const w = world({ desktop: true, focused: false });
+        w.client.setQueryData(
+          serverKeys.detail("me", 0, "srv"),
+          (detail: ServerDetail | undefined) => ({
+            ...detail!,
+            ...notices,
+            channels: detail!.channels.map((channel) => ({
+              ...channel,
+              content_warning: "spoiler" as const,
+            })),
+          }),
+        );
+        w.client.setQueryData(readKey({ userId: "me", generation: 0 }), rows);
+        const written = created("srv", "frage", {
+          content: "Er stirbt",
+          mentions: ["me"],
+        });
+        await w.hear(
+          mentionEvent("srv", written.d as { channel_id: string }, "me"),
+          { forumId: "hilfe", title: "Regelfrage" },
+        );
+        const [popup] = w.toast.mock.calls[0]!;
+        expect(popup).toMatchObject({
+          author: "Neue Nachricht",
+          hidden: true,
+          preview: "",
+        });
+        expect(w.notified).toHaveLength(1);
+        expect(JSON.stringify([popup, w.notified])).not.toMatch(
+          /Er stirbt|Ada/,
+        );
+      },
+    );
+
     // `mp` comes also for a followed post that was quiet for 30 days; `fp`
     // follows, with which the app reads the rows and subscribes the post.
     it("announces a mention in a followed one that was quiet once", async () => {

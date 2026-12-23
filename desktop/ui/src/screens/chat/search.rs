@@ -740,8 +740,11 @@ pub fn show(
             .flatten();
         // Behind a content notice not confirmed yet (GEL-264): only where
         // it is.
+        let listed = places
+            .get(&m.channel_id)
+            .map_or(m.channel_id, |place| place.forum_id);
         let hidden = matches!(all, Some(SearchScope::Server(server))
-            if client.with_state(|s| s.content_hidden(server, m.channel_id)));
+            if client.with_state(|s| s.content_hidden(server, listed)));
         let style = TextStyle::new(13.0, 400.0, 1.5);
         if hidden {
             let place = conversation.unwrap_or_default();

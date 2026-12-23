@@ -264,3 +264,27 @@ fn renamed_tags_take_a_name_once_it_is_free() {
     check(&["A", "B", "C", "D"], &["B", "C", "A", "E"], 5);
     check(&["Ton"], &["TON"], 1);
 }
+
+/// A post the account does not follow has no unread row: what its forum's
+/// row says of the content warning (GEL-264) holds for it.
+#[test]
+fn a_posts_previews_are_hidden_with_its_forum() {
+    let mut state = State::default();
+    let post = PostPlace {
+        server: SERVER,
+        forum: FORUM,
+        title: "Regelfrage".into(),
+    };
+    state.mentioned_posts.insert(id(40), post);
+    let row = |channel: Uuid, hidden: bool| -> ReadState {
+        let mut row = followed(1, 0, 1);
+        (row.channel_id, row.forum_id, row.title) = (channel, None, None);
+        row.content_hidden = hidden;
+        row
+    };
+    state.apply_read_states(vec![row(FORUM, true), row(TEXT, false)]);
+    assert!(state.content_hidden(SERVER, id(40)));
+    assert!(!state.content_hidden(SERVER, TEXT));
+    state.apply_read_states(vec![row(FORUM, false), row(TEXT, false)]);
+    assert!(!state.content_hidden(SERVER, id(40)));
+}

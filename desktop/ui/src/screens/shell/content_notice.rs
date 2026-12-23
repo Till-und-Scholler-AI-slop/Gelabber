@@ -16,7 +16,7 @@ use crate::widgets::Button;
 /// The notice before the page of `route`, and its server.
 pub fn of(app: &AppCtx, route: &Route) -> Option<(Uuid, ContentNotice)> {
     let (server, channel) = match *route {
-        Route::Server(server) => (server, None),
+        Route::Server(server) | Route::Whiteboard(server) => (server, None),
         Route::Channel(server, channel) => (server, Some(channel)),
         _ => return None,
     };
@@ -48,15 +48,15 @@ pub fn label(warning: ContentWarning) -> &'static str {
     }
 }
 
-/// What the notice stands before: "#name", a voice channel's name, or the
-/// server's.
+/// What the notice stands before: "#name", the name of a voice channel or a
+/// forum, or the server's.
 fn place(s: &State, server: Uuid, notice: ContentNotice) -> Option<String> {
     let ContentNotice::Channel(id, _) = notice else {
         return s.server(server).map(|v| v.name.clone());
     };
     let channel = s.channel(id)?;
     Some(match channel.kind {
-        ChannelKind::Voice => channel.name().to_owned(),
+        ChannelKind::Voice | ChannelKind::Forum => channel.name().to_owned(),
         _ => format!("#{}", channel.name()),
     })
 }

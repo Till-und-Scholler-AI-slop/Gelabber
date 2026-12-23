@@ -95,9 +95,9 @@ impl Shown {
         };
         let files = message.attachments.iter().filter(|f| f.voice.is_none());
         Self {
-            hidden: saved
-                .server_id
-                .is_some_and(|server| s.content_hidden(server, message.channel_id)),
+            hidden: saved.server_id.is_some_and(|server| {
+                s.content_hidden(server, saved.forum_id.unwrap_or(message.channel_id))
+            }),
             place: place(s, saved),
             path: rules::message_path(
                 saved.server_id,

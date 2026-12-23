@@ -76,6 +76,7 @@ impl Held {
         if self.old {
             return;
         }
+        server["whiteboard"] = json!(true);
         server["adult"] = json!(self.adult);
         server["adult_notice"] = json!(self.adult_notice);
         let Some(channels) = server.get_mut("channels").and_then(Value::as_array_mut) else {
@@ -133,6 +134,12 @@ impl Held {
             return Some(Reply::json(
                 json!({"messages": [secret()], "has_more": false}),
             ));
+        }
+        if path.starts_with(&format!("{home}/whiteboard")) {
+            return Some(Reply::json(json!({
+                "revision": 0, "floor": 0, "more": false, "limit": 5000,
+                "elements": [], "removed": [],
+            })));
         }
         match path {
             "/messages/unread" => {
@@ -284,6 +291,22 @@ fn an_18_channel_and_server_ask_for_the_age() {
     click_role(&mut h, Role::Button, "Zurück");
     wait_for_path(&mut h, "/d");
     assert!(held.lock().sent.is_empty());
+}
+
+/// The whiteboard of an 18+ server (GEL-284) is not read before the notice
+/// either.
+#[test]
+fn an_18_servers_whiteboard_waits_for_the_notice() {
+    let _config = TempConfig::new("notice-whiteboard");
+    let board = format!("/s/{HOME}/whiteboard");
+    let (mut h, api, _held) = open(Held::adult(), &board);
+    wait_for_label(&mut h, ADULT);
+    wait_until_idle(&mut h);
+    let read = format!("GET /servers/{HOME}/whiteboard");
+    assert!(!api.saw(&read));
+    click_role(&mut h, Role::Button, OF_AGE);
+    wait_for_label(&mut h, "Whiteboard, 0 Elemente");
+    assert!(api.saw(&read));
 }
 
 /// The channel turned from Spoiler to 18+ while its notice was open: what

@@ -440,6 +440,7 @@ export type Mention = {
   channel_starter_key?: string | null;
   /** The forum of a post (GEL-272), whose title is `channel_name`. */
   forum_name?: string | null;
+  forum_id?: string | null;
   channel_kind: "text" | "voice" | "post" | "dm" | "group";
 };
 

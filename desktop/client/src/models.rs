@@ -3896,6 +3896,8 @@ pub struct SavedMessage {
     /// As [`ForwardOrigin::forum_name`].
     #[serde(default)]
     pub forum_name: Option<String>,
+    #[serde(default)]
+    pub forum_id: Option<Uuid>,
     pub peer: Option<Author>,
 }
 
@@ -4004,6 +4006,8 @@ pub struct InboxMention {
     /// As [`ForwardOrigin::forum_name`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forum_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_id: Option<Uuid>,
 }
 
 impl InboxMention {

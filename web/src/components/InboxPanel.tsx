@@ -232,7 +232,9 @@ function MentionRow({
   const self = useSession((state) => state.user);
   const nameOf = useConversationName();
   const { message } = mention;
-  const hidden = useContentHidden(mention.server_id && message.channel_id);
+  const hidden = useContentHidden(
+    mention.server_id && (mention.forum_id ?? message.channel_id),
+  );
   const dm =
     mention.server_id === null
       ? dms.find((row) => row.id === message.channel_id)
