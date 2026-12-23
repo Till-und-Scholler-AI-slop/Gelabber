@@ -1,0 +1,137 @@
+/// What goes over the wire: a payload sealed for one browser (RFC 8291 with `aes128gcm` of RFC 8188)
+/// and the signature that tells the push service who sends (VAPID, RFC 8292).
+namespace srv.push
+
+const B64: std.enc.Base64 = .UrlNoPad
+
+/// One record holds all of it: the payload, its end mark and the tag.
+priv const RECORD: u64 = 4096
+/// Bytes of payload that fit.
+pub const PAYLOAD_MOST: u64 = RECORD - 1 - 16 - 86
+
+/// The keys that a browser gave for its subscription.
+@derive(Eq)
+pub struct Receiver { priv public: Vec<u8>, priv auth: Vec<u8> }
+
+pub fn Receiver.read(p256dh: str, auth: str) -> Option<Receiver> {
+    let .Some(public) = raw(p256dh) else { return .None }
+    let .Some(secret) = raw(auth) else { return .None }
+    if secret.len() != 16 || !tls.ec_point_valid(.P256, public) { return .None }
+    .Some(Receiver { public, auth: secret })
+}
+
+/// Browsers and people write the padding or leave it out.
+priv fn raw(s: str) -> Option<Vec<u8>> {
+    let end = s.trim()
+    let n = end.len()
+    while n > 0 && end.byte(n - 1) == '=' { n -= 1 }
+    try std.enc.base64_decode_vec(end[0..n], B64)
+}
+
+priv fn public_of(d: [u8; 32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    tls.p256_public(d, mut out)
+    out.into_vec()
+}
+
+/// None for the very few numbers that are no private key.
+priv fn as_key(bytes: [u8]) -> Option<[u8; 32]> {
+    if bytes.len != 32 { return .None }
+    let d: [u8; 32] = [0; 32]
+    for i in 0..32 { d[i] = bytes[i] }
+    if tls.p256_scalar_valid(d) { .Some(d) } else { .None }
+}
+
+/// A fresh private key.
+priv fn new_key() -> [u8; 32] needs { std.sys.Random } {
+    loop { if as_key(srv.live.random(32)) is .Some(d) { break d } }
+}
+
+/// None for a payload that is too long.
+pub fn Receiver.seal(to: Receiver, payload: [u8]) -> Option<Vec<u8>> needs { std.sys.Random } { to.seal_with(payload, new_key(), srv.live.random(16)) }
+
+priv fn joined(a: [u8], b: [u8], c: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(a)
+    out.push_bytes(b)
+    out.push_bytes(c)
+    out.into_vec()
+}
+
+/// The secret that the holder of `own` and the one of `peer` have in common.
+priv fn agree(own: [u8; 32], peer: [u8]) -> [u8; 32] fails { tls.BadKeyShare } {
+    let shared = tls.p256_shared(own, peer)?
+    let out = shared.expose()
+    shared.wipe()
+    out
+}
+
+/// The key and the nonce of the record, from what both sides know.
+priv fn record_keys(shared: [u8], auth: [u8], receiver: [u8], sender: [u8], salt: [u8]) -> (Vec<u8>, Vec<u8>) fails { std.crypto.HkdfError } {
+    let mix = std.crypto.hkdf_sha256_expand(std.crypto.hkdf_sha256_extract(auth, shared), joined("WebPush: info\0", receiver, sender), 32)?
+    let root = std.crypto.hkdf_sha256_extract(salt, mix)
+    (std.crypto.hkdf_sha256_expand(root, "Content-Encoding: aes128gcm\0", 16)?, std.crypto.hkdf_sha256_expand(root, "Content-Encoding: nonce\0", 12)?)
+}
+
+fn Receiver.seal_with(to: Receiver, payload: [u8], own: [u8; 32], salt: [u8]) -> Option<Vec<u8>> {
+    if payload.len > PAYLOAD_MOST { return .None }
+    let sender = public_of(own)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(salt)
+    out.push_u32_be(RECORD.to_u32())
+    out.push_byte(sender.len().to_u8())
+    out.push_bytes(sender)
+    let good = try {
+        let (key, nonce) = record_keys(agree(own, to.public)?, to.auth, to.public, sender, salt)?
+        // 2 ends the last record.
+        std.crypto.aes_gcm_seal(key, nonce, "", joined(payload, [2], ""), mut out)?
+        true
+    } catch { _ => false }
+    if good { .Some(out.into_vec()) } else { .None }
+}
+
+/// The key pair of this server. Browsers subscribe with the public half.
+@derive(Eq)
+pub struct Vapid { priv key: [u8; 32], public: str, subject: str }
+
+/// `private` as `new_vapid` gives it, `subject` a `mailto:` or `https:` address for push services.
+pub fn Vapid.read(private: str, subject: str) -> Option<Vapid> {
+    let .Some(bytes) = raw(private) else { return .None }
+    let .Some(key) = as_key(bytes) else { return .None }
+    if !(subject.starts_with("mailto:") || subject.starts_with("https://")) { return .None }
+    .Some(Vapid { key, public: std.enc.base64_str(public_of(key), B64), subject: subject.clone() })
+}
+
+/// A new key pair, the private half first.
+pub fn new_vapid() -> (str, str) needs { std.sys.Random } {
+    let key = new_key()
+    (std.enc.base64_str(key, B64), std.enc.base64_str(public_of(key), B64))
+}
+
+@derive(std.Json)
+priv struct Claims { aud: str, exp: i64, sub: str }
+
+/// The header `Authorization` for the push service at `origin`, good until `until_s`.
+pub fn Vapid.sign(v: Vapid, origin: str, until_s: i64) -> str {
+    let head = std.enc.base64_str(r#"{"typ":"JWT","alg":"ES256"}"#, B64)
+    let claims = std.enc.base64_str(std.json.encode(Claims { aud: origin.clone(), exp: until_s, sub: v.subject.clone() }), B64)
+    let signed = "$head.$claims"
+    let sign = plain_signature(tls.ecdsa_p256_sign(v.key, std.crypto.sha256(signed)))
+    "vapid t=$signed.${std.enc.base64_str(sign, B64)}, k=${v.public}"
+}
+
+/// A token holds the two numbers of a signature side by side, 32 bytes each. The library gives them
+/// in DER: `30 len 02 len r 02 len s`, each without zeros in front, or with one more for the sign.
+priv fn plain_signature(der: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 2
+    for _ in 0..2 {
+        let len = der[at + 1].to_u64()
+        let from = at + 2
+        at = from + len
+        if len > 32 { from = at - 32 }
+        for _ in at - from..32 { out.push(0) }
+        for i in from..at { out.push(der[i]) }
+    }
+    out
+}
