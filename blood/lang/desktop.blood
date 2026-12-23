@@ -82,3 +82,6 @@ pub const VERBOSE_HINT: lang.Text = lang.Text { de: "Schreibt mehr Einzelheiten 
 pub const LOG_FIXED: lang.Text = lang.Text { de: "Die Umgebungsvariable GELABBER_LOG bestimmt, was im Log steht.", en: "The environment variable GELABBER_LOG decides what the log holds." }
 pub const FLASH: lang.Text = lang.Text { de: "Bei Direktnachrichten in der Taskleiste blinken", en: "Flash in the taskbar for direct messages" }
 pub const FLASH_HINT: lang.Text = lang.Text { de: "Nur solange das Fenster nicht vorn ist.", en: "Only while the window is not in front." }
+
+/// Before there is a window: a second start found a first one that does not answer.
+pub const RUNS_ALREADY: lang.Text = lang.Text { de: "Gelabber läuft schon, reagiert aber nicht. Beende es und starte es dann noch einmal.", en: "Gelabber is already running but does not respond. End it and then start it again." }
