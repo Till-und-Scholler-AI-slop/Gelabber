@@ -459,7 +459,7 @@ async fn an_avif_is_a_plain_file_without_its_metadata(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     // 64x48 pixels written by libavif, with Exif (camera and position) and
     // XMP.
-    let avif = include_bytes!("fixtures/photo.avif");
+    let avif = include_bytes!("common/photo.avif");
     assert!(contains(avif, b"GelabberCam") && contains(avif, b"GPSLatitude"));
     let id = upload(&mut owner, &channel, "strand.avif", "image/avif", avif).await;
     let message = post(&mut owner, &channel, &[&id]).await;

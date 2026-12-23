@@ -1121,7 +1121,7 @@ mod tests {
 
     /// 64x48 pixels written by libavif, with Exif (camera and position) and
     /// XMP.
-    const AVIF: &[u8] = include_bytes!("../../tests/fixtures/photo.avif");
+    const AVIF: &[u8] = include_bytes!("../../tests/common/photo.avif");
 
     #[test]
     fn avif_loses_exif_and_xmp_and_still_opens() {
