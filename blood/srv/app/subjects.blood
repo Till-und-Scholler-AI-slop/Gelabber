@@ -27,6 +27,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
+        .File(c) => srv.files.handle(mut w, who, move c)?
     }
 }
 

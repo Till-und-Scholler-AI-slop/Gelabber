@@ -29,6 +29,8 @@ try {
       synthetic: { voice, hears, codec, camera: { width: 1280, height: 720, fps: 30 } },
       onEvent: (name, f) => { if (name !== "State") log.push([Math.round(performance.now() - began), name, f]); },
     });
+    // A steady tone is what every filter takes away.
+    call.tune({ filter: "System", gate: "Always", even_out: false });
     call.pretend("Camera", { width: 1280, height: 720, fps: 30 });
   }, [VOICES.slice(0, names.length), VOICES[i], ws, codec])));
 
