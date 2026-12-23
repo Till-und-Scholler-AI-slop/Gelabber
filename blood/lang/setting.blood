@@ -53,6 +53,10 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Link zur Statusseite", en: "Link to the status page" }
             about: Text { de: "Steht dort, wo der Server nicht antwortet.", en: "Shown where the server does not answer." }
         }
+        .MessagesPerMinute => SettingText {
+            name: Text { de: "Nachrichten pro Minute", en: "Messages per minute" }
+            about: Text { de: "So viele Nachrichten kann ein Konto in einer Minute senden, in allen Kanälen zusammen.", en: "How many messages one account can send in a minute, in all channels together." }
+        }
         .ChangesPerMinute => SettingText {
             name: Text { de: "Änderungen pro Minute", en: "Changes per minute" }
             about: Text { de: "So viel kann ein Konto in einer Minute ändern, auf allen Geräten zusammen. Lesen zählt nicht.", en: "How much one account can change in a minute, on all its devices together. Reading does not count." }
@@ -64,6 +68,10 @@ pub fn setting(s: model.Setting) -> SettingText {
         .FramesBurst => SettingText {
             name: Text { de: "Anfragen auf einmal", en: "Requests at once" }
             about: Text { de: "So viele Anfragen darf eine Verbindung stellen, bevor die Grenze pro Minute gilt.", en: "How many requests a connection may send before the limit per minute applies." }
+        }
+        .TypingSeconds => SettingText {
+            name: Text { de: "Tipphinweis in Sekunden", en: "Typing notice in seconds" }
+            about: Text { de: "So lange steht da, dass jemand schreibt, nachdem die letzte Taste gedrückt wurde.", en: "How long it says that somebody is typing after their last key." }
         }
     }
 }

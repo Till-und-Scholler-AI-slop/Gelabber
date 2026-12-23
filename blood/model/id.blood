@@ -7,6 +7,15 @@ namespace model
 @std.Json(transparent)
 pub struct Id<K> { n: i64 }
 
+/// The start of 2026 in UTC, from which ids count.
+pub const EPOCH_MS: i64 = 1_767_225_600_000
+
+/// When the server handed it out. An account is as old as its id.
+pub fn Id.made_ms<K>(id: Id<K>) -> i64 { EPOCH_MS + id.n / 1000 }
+
+/// The smallest id that can be made at a time.
+pub fn first_id<K>(at_ms: i64) -> Id<K> { Id<K> { n: std.num.max(0, (at_ms - EPOCH_MS) * 1000) } }
+
 impl<K> sql.ToVal for Id<K> {
     fn to_val(v: Id<K>) -> sql.Val fails { sql.Error } { sql.Val.Int(v.n) }
 }

@@ -32,6 +32,8 @@ pub enum FromServer {
     /// `reference` is there when the server failed. The operator finds the same digits in the log.
     No { id: u64, refusal: Refusal, reference: str = "" }
     Event { seq: u64, event: Event }
+    /// True only now and never repeated, so it has no number.
+    Passing { event: Event }
 }
 
 @derive(Eq, Show, std.Json)
@@ -107,6 +109,7 @@ pub enum Field {
     Files
     Room
     Key
+    Emoji
     Alt
     Hours
     Uses
