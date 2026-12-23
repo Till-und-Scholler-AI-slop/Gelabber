@@ -202,7 +202,7 @@ test "a client that asks too fast gets every answer, only later" {
             e.app.world.set(.FramesPerMinute, "120")?
             e.app.world.set(.FramesBurst, "2")?
             let from = std.sys.Clock.now()
-            for n in 0u64..8 { let _ = till.ask(.Account(.Rename { name: "Till $n" })) }
+            for n in 0u64..8 { let _ = till.ask(.Profile(.Save { name: "Till $n", wear: model.Wear {}, profile: model.Profile {} })) }
             settle_down(mut e, mut till)?
             assert till.answers.len() == 8 && till.faults.is_empty() && till.welcomes == 1
             // Two at once at most, then one every half second.

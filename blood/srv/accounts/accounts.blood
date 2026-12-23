@@ -23,14 +23,6 @@ priv const SEEN_EVERY_MS: i64 = 3_600_000
 
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Account.Command) -> srv.live.Answer needs { sql.Db, std.sys.Random } fails { sql.Error, model.Refusal } {
     match cmd {
-        .Rename { name } => {
-            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
-            let .Some(old) = w.people.get_cloned(who.user) else { fail .Missing }
-            let me = model.User { name: name.trim().clone(), ..old }
-            w.put_person(me)?
-            w.tell(.Near(who.user), .Account(.Changed(me)))
-            .Yes(.Done)
-        }
         .ChangePassword { old, new } => {
             model.Account.check_password(new)?
             let stored = sql"SELECT password FROM accounts WHERE user = ${who.user}".scalar<str>()?

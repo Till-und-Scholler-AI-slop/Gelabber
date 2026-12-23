@@ -21,6 +21,15 @@ pub struct Fake {
     /// How `me` stands to the others.
     social: model.People.Start = model.People.Start {}
     code: str = "ABCD-2345"
+    cards: Map<model.Id<model.User>, model.Profile> = Map.new()
+    here: Map<(model.Id<model.Server>, model.Id<model.User>), model.Profile.Here> = Map.new()
+    /// The pictures `me` used.
+    faces: Vec<model.Id<model.File>> = []
+    /// Who shows `me` only the small card, who is an operator, and which friends somebody has in common with `me`.
+    shy: Vec<model.Id<model.User>> = []
+    badges: Vec<model.Id<model.User>> = []
+    common: Map<model.Id<model.User>, Vec<model.Id<model.User>>> = Map.new()
+    priv renamed: i64 = 0
     /// The conversations of `me`.
     talks: Vec<model.Talk> = []
     later: model.Later.Start = model.Later.Start {}
@@ -399,12 +408,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
 fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let .Some(me) = f.me else { fail .SignedOut }
     match c {
-        .Account(.Rename { name }) => {
-            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
-            for p in mut f.people { if p.user.id == me { p.user.name = name.clone() } }
-            f.tell(.Account(.Changed(f.user(me))))
-            .Done
-        }
+        .Profile(c) => f.profile_act(me, c)?
         .Account(.ChangePassword { .. }) => fail .Broken
         .Server(.Create { name, .. }) => {
             model.check_line(.Name, name, model.SERVER_NAME_MOST)?

@@ -1,0 +1,231 @@
+/// What people say and show of themselves, and the card that others open.
+namespace srv.profile
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "profile"
+        steps: [
+            """
+            CREATE TABLE profiles(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, card TEXT NOT NULL);
+            CREATE TABLE profiles_here(
+                server INTEGER NOT NULL, user INTEGER NOT NULL, pronouns TEXT NOT NULL, about TEXT NOT NULL, banner INTEGER,
+                PRIMARY KEY(server, user), FOREIGN KEY(server, user) REFERENCES members(server, user) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+            CREATE TABLE faces(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, used INTEGER NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(user, used)
+            ) WITHOUT ROWID;
+            CREATE TABLE username_changes(id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, at_ms INTEGER NOT NULL);
+            CREATE INDEX username_changes_user ON username_changes(user, at_ms);
+            """
+        ]
+    }
+}
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Profile.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let me = who.user
+    match cmd {
+        .Save { name, wear, profile } => {
+            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
+            wear.check()?
+            let clean = profile.clean()?
+            put_profile(me, model.Profile { banner: profile_of(me)?.banner, ..clean })?
+            let plain = model.Wear {}
+            let old = person(w, me)?
+            show(mut w, model.User { name: name.trim(), wear: if wear == plain { .None } else { .Some(wear) }, ..old.clone() })?
+        }
+        .Username(name) => username(mut w, me, name)?
+        .Picture { part, server, file, cut } => return picture(mut w, me, part, server, file, cut)?
+        .NoPicture { part, server } => put_picture(mut w, me, part, server, .None)?
+        .Again(file) => {
+            if !faces(me)?.contains(file) { fail .Missing }
+            put_picture(mut w, me, .Face, .None, .Some(file))?
+        }
+        .Forget(file) => {
+            if !faces(me)?.contains(file) { fail .Missing }
+            if person(w, me)?.picture == .Some(file) { put_picture(mut w, me, .Face, .None, .None)? }
+            let _ = sql"DELETE FROM faces WHERE user = $me AND file = $file".exec()?
+            store.drop_file(file)?
+        }
+        .Here { server, name, pronouns, about } => here(mut w, me, server, name, pronouns, about)?
+        .Card { user, server } => return .Yes(.Profile(.Card(card(w, me, user, server)?)))
+        .Mine { server } => {
+            let kept: Vec<model.File> = []
+            for id in faces(me)? { if store.find_file(id)? is .Some(held) { kept.push(held.file.clone()) } }
+            return .Yes(.Profile(.Mine(model.Profile.Mine { profile: profile_of(me)?, faces: kept, here: if server is .Some(s) { here_of(s, me)? } else { .None } })))
+        }
+    }
+    .Yes(.Done)
+}
+
+priv fn person(w: srv.live.World, id: model.Id<model.User>) -> model.User fails { model.Refusal } { w.people.get_cloned(id) ?? fail model.Refusal.Missing }
+
+/// Everybody near hears of it, also when only the card is another one: whoever has it open asks for it again.
+priv fn show(mut w: srv.live.World, move me: model.User) needs { sql.Db } fails { sql.Error } {
+    if w.people.get_view(me.id) != .Some(me) { w.put_person(me)? }
+    w.tell(.Near(me.id), .Account(.Changed(move me)))
+}
+
+priv fn profile_of(user: model.Id<model.User>) -> model.Profile needs { sql.Db } fails { sql.Error } {
+    let stored = sql"SELECT card FROM profiles WHERE user = $user".scalar_opt<str>()?
+    let .Some(text) = stored else { return model.Profile {} }
+    std.json.decode<model.Profile>(text) catch { std.json.Bad { .. } => model.Profile {} }
+}
+
+priv fn put_profile(user: model.Id<model.User>, p: model.Profile) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO profiles(user, card) VALUES($user, ${std.json.encode(p)}) ON CONFLICT(user) DO UPDATE SET card = excluded.card".exec()?
+}
+
+priv fn here_of(server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<model.Profile.Here> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT pronouns, about, banner FROM profiles_here WHERE server = $server AND user = $user".query_opt<model.Profile.Here>()?
+}
+
+priv fn username(mut w: srv.live.World, me: model.Id<model.User>, typed: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let name = std.text.ascii_lower_str(typed.trim())
+    model.Account.check_username(name)?
+    let old = person(w, me)?
+    if old.username == name { return }
+    if !srv.live.is_username_free(name, me)? { fail .Bad { field: .Username, why: .Taken } }
+    let now = srv.live.now_ms()
+    let since = now - model.USERNAME_CHANGES_PER_MS
+    let _ = sql"DELETE FROM username_changes WHERE user = $me AND at_ms <= $since".exec()?
+    let count = sql"SELECT COUNT(*) FROM username_changes WHERE user = $me".scalar<i64>()?
+    if count >= model.USERNAME_CHANGES_MOST {
+        let first = sql"SELECT MIN(at_ms) FROM username_changes WHERE user = $me".scalar<i64>()?
+        fail .TooOften { wait_ms: (first - since).to_u64() }
+    }
+    let _ = sql"INSERT INTO username_changes(user, at_ms) VALUES($me, $now)".exec()?
+    let _ = sql"DELETE FROM usernames_left WHERE username = $name".exec()?
+    let _ = sql"INSERT INTO usernames_left(username, user, until_ms) VALUES(${old.username}, $me, ${now + model.USERNAME_KEPT_MS})".exec()?
+    show(mut w, model.User { username: name, ..old.clone() })?
+}
+
+/// Cuts the picture first. The upload it comes from goes with the next clean-up.
+priv fn picture(mut w: srv.live.World, me: model.Id<model.User>, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: model.Id<model.File>, wanted: Option<model.Cut>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if server is .Some(s) { may_change(w, me, s)? }
+    let found = store.find_file(file)?
+    let .Some(raw) = found else { fail .Missing }
+    if raw.owner != me || raw.public || raw.banner || raw.room is .Some(_) { fail .Missing }
+    if raw.file.size > model.RAW_PICTURE_MOST { fail .File(.TooLarge { most: model.RAW_PICTURE_MOST }) }
+    if wanted is .None && part is .Banner { fail .File(.Moves) }
+    match w.job_done() {
+        .Some(.Refused(no)) => fail no
+        .Some(.Cut { id: n, kept }) => {
+            let id = model.Id<model.File> { n }
+            let look = kept.look.clone()
+            let made = model.File { id, name: raw.file.name.clone(), mime: look.mime.clone(), size: kept.size, width: look.width, height: look.height, moves: look.moves, small: kept.small, colour: look.colour }
+            store.add_file(made, me, srv.live.now_ms(), kept.small_mime)?
+            store.drop_file(file)?
+            if part is .Face { let _ = store.publish(id, me)? } else { store.publish_banner(id, me)? }
+            put_picture(mut w, me, part, server, .Some(id))?
+            .Yes(.Done)
+        }
+        _ => {
+            let id: model.Id<model.File> = w.new_id()
+            .Later(.Cut { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id), part, cut: wanted })
+        }
+    }
+}
+
+priv fn put_picture(mut w: srv.live.World, me: model.Id<model.User>, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: Option<model.Id<model.File>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(s) = server else {
+        match part {
+            .Face => {
+                let old = person(w, me)?
+                if old.picture == file { return }
+                if file is .Some(new) { wear_face(me, new)? }
+                if old.picture is .Some(before) { store.put_away(before, true)? }
+                show(mut w, model.User { picture: file, ..old.clone() })?
+            }
+            .Banner => {
+                let p = profile_of(me)?
+                if p.banner is .Some(before) { store.drop_file(before)? }
+                put_profile(me, model.Profile { banner: file, ..p.clone() })?
+                show(mut w, person(w, me)?)?
+            }
+        }
+        return
+    }
+    may_change(w, me, s)?
+    let .Some(m) = w.member(s, me) else { fail .Missing }
+    match part {
+        .Face => {
+            if m.picture is .Some(before) { store.drop_file(before)? }
+            w.change_member(s, model.Member { picture: file, ..m.clone() })?
+        }
+        .Banner => {
+            let old = here_of(s, me)? ?? model.Profile.Here {}
+            if old.banner is .Some(before) { store.drop_file(before)? }
+            put_here(mut w, s, me, model.Profile.Here { banner: file, ..old.clone() })?
+        }
+    }
+}
+
+/// Puts a picture in front of the ones they used. The oldest goes when there are too many.
+priv fn wear_face(me: model.Id<model.User>, file: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM faces WHERE user = $me AND file = $file".exec()?
+    let last = sql"SELECT used FROM faces WHERE user = $me ORDER BY used DESC LIMIT 1".scalar_opt<i64>()?
+    let _ = sql"INSERT INTO faces(user, used, file) VALUES($me, ${(last ?? 0) + 1}, $file)".exec()?
+    store.put_away(file, false)?
+    let all = faces(me)?
+    for i in model.FACES_KEPT..all.len() {
+        let _ = sql"DELETE FROM faces WHERE user = $me AND file = ${all[i]}".exec()?
+        store.drop_file(all[i])?
+    }
+}
+
+/// The newest first.
+priv fn faces(me: model.Id<model.User>) -> Vec<model.Id<model.File>> needs { sql.Db } fails { sql.Error } {
+    store.ids<model.File>(sql"SELECT file AS id FROM faces WHERE user = $me ORDER BY used DESC")?
+}
+
+/// Members show themselves as they like, but not during a timeout.
+priv fn may_change(w: srv.live.World, me: model.Id<model.User>, server: model.Id<model.Server>) needs { std.sys.Clock } fails { model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    if !c.members.contains(me) { fail .Missing }
+    if c.timeouts.lookup(me) is .Some(until) && until > srv.live.now_ms() { fail .Denied(.TimedOut { until_ms: until }) }
+}
+
+priv fn here(mut w: srv.live.World, me: model.Id<model.User>, server: model.Id<model.Server>, name: str, pronouns: str, about: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    may_change(w, me, server)?
+    let .Some(m) = w.member(server, me) else { fail .Missing }
+    let own: Option<str> = if name.trim().is_empty() { .None } else { .Some(name.trim()) }
+    if own is .Some(n) { model.check_line(.Name, n, model.PERSON_NAME_MOST)? }
+    let old = here_of(server, me)? ?? model.Profile.Here {}
+    let new = model.Profile.Here { pronouns: model.clean_pronouns(pronouns)?, about: model.clean_text(about, model.ABOUT_MOST)?, banner: old.banner }
+    if own != m.name { w.change_member(server, model.Member { name: own.clone(), ..m.clone() })? }
+    put_here(mut w, server, me, new)?
+}
+
+priv fn put_here(mut w: srv.live.World, server: model.Id<model.Server>, me: model.Id<model.User>, p: model.Profile.Here) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let _ = sql"INSERT INTO profiles_here(server, user, pronouns, about, banner) VALUES($server, $me, ${p.pronouns}, ${p.about}, ${p.banner}) ON CONFLICT(server, user) DO UPDATE SET pronouns = excluded.pronouns, about = excluded.about, banner = excluded.banner".exec()?
+    w.tell(.Server(server), .Account(.Changed(person(w, me)?)))
+}
+
+/// Somebody nobody near knows looks the same as somebody who does not exist.
+priv fn card(w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> model.Card needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let them = person(w, user)?
+    if !w.are_near(me, user) { fail .Missing }
+    if !srv.live.sees_card(w, me, user) { return model.Card { user: them, profile: .None } }
+    let out = model.Card { user: them.clone(), profile: .Some(profile_of(user)?), operator: srv.accounts.operators(w)?.contains(user) && srv.operator.wears_badge(user)? }
+    if server is .Some(s) && w.member(s, me) is .Some(_) && w.member(s, user) is .Some(_) { out.here = here_of(s, user)? }
+    if me == user { return out }
+    let servers: Vec<(str, model.Id<model.Server>)> = []
+    for s in w.servers_of(user) { if w.member(s.id, me) is .Some(_) { servers.push((std.text.lower(s.name), s.id)) } }
+    servers.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) }
+    let friends: Vec<(str, model.User)> = []
+    for (a, b) in w.bonds.friends.keys_view() {
+        if a != user || !w.are_friends(me, b) || w.blocks(me, b) || w.blocks(b, me) { continue }
+        if w.people.get_view(b) is .Some(f) { friends.push((std.text.lower(f.name), f.to_owned())) }
+    }
+    friends.sort_by { a, b => a.0.cmp(b.0).then(a.1.id.cmp(b.1.id)) }
+    for i in 0..std.num.min(servers.len(), model.COMMON_MOST) { out.servers.push(servers[i].1) }
+    for i in 0..std.num.min(friends.len(), model.COMMON_MOST) { out.friends.push(friends[i].1.clone()) }
+    out.servers_more = (servers.len() - out.servers.len()).to_i64()
+    out.friends_more = (friends.len() - out.friends.len()).to_i64()
+    out
+}
+
+/// Usernames that were given up long enough ago are free again.
+pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"DELETE FROM usernames_left WHERE until_ms <= ${srv.live.now_ms()}".exec()?
+}

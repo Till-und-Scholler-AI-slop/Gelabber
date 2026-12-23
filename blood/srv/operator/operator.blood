@@ -69,6 +69,9 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.St
     .Some(model.Operator.Start { waiting: model.Operator.Waiting {}, choices: choices(who.user)?, mail: w.sends_mail() })
 }
 
+/// Whether this operator lets others see on their card that they are one.
+pub fn wears_badge(user: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error } { choices(user)?.badge }
+
 @derive(sql.Row)
 priv struct Chosen { report_mail: bool, badge: bool }
 

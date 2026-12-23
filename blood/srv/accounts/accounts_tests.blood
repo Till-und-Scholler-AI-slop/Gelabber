@@ -143,15 +143,3 @@ test "a new password ends every other sign-in, and the wrong old one changes not
     }
 }
 
-test "a new name is seen by everybody who shares a server" {
-    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([tables()])?
-        let till = s.till.clone()
-        let rafi = s.rafi.clone()
-        let eva = s.eva.clone()
-        let _ = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .Rename { name: " Rafael " })? }?
-        let event = model.Event.Account(.Changed(model.User { id: rafi.user, name: "Rafael", username: "rafi" }))
-        assert s.heard(till)? == [event.clone()] && s.heard(rafi)? == [event] && s.heard(eva)?.is_empty()
-        assert start(s.world, till).people.len() == 2 && start(s.world, eva).people.len() == 1
-    }
-}

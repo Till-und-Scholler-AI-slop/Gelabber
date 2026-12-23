@@ -199,7 +199,7 @@ test "OPS-220 too many changes in a minute are refused for the whole account, an
             a.hear(conn, hello(.None))
         }
         a.world.set(.ChangesPerMinute, "3")?
-        for n in 0u64..4 { a.hear(7 + n % 2, asked(n, .Account(.Rename { name: "Anna $n" }))) }
+        for n in 0u64..4 { a.hear(7 + n % 2, asked(n, .Profile(.Save { name: "Anna $n", wear: model.Wear {}, profile: model.Profile {} }))) }
         assert heard(mut a, 8).any({ t => t.contains("TooOften") })
         a.hear(7, asked(9, .Message(.Read { room: model.Id<model.Room> { n: 1 }, part: .Newest })))
         assert heard(mut a, 7) == [std.json.encode(model.FromServer.No { id: 9, refusal: .Missing })]
@@ -214,11 +214,11 @@ test "OPS-238 OPS-239 a connection that asks too fast has to come again later, a
         a.world.set(.FramesPerMinute, "60")?
         a.world.set(.FramesBurst, "2")?
         a.connect(7, who)
-        assert a.hear(7, hello(.None)) == 0 && a.hear(7, asked(1, .Account(.Rename { name: "A" }))) == 0
+        assert a.hear(7, hello(.None)) == 0 && a.hear(7, asked(1, .Profile(.Save { name: "A", wear: model.Wear {}, profile: model.Profile {} }))) == 0
         let _ = a.take_out()
-        let wait = a.hear(7, asked(2, .Account(.Rename { name: "B" })))
+        let wait = a.hear(7, asked(2, .Profile(.Save { name: "B", wear: model.Wear {}, profile: model.Profile {} })))
         assert wait == 1000 && heard(mut a, 7).is_empty()
         std.sys.Clock.Test.advance(std.time.nanos(wait * 1_000_000))
-        assert a.hear(7, asked(2, .Account(.Rename { name: "B" }))) == 0 && heard(mut a, 7).len() == 2
+        assert a.hear(7, asked(2, .Profile(.Save { name: "B", wear: model.Wear {}, profile: model.Profile {} }))) == 0 && heard(mut a, 7).len() == 2
     }
 }

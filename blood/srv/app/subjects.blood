@@ -13,6 +13,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.people.tables())
+    all.push(srv.profile.tables())
     all.push(srv.later.tables())
     all.push(srv.servers.invite_tables())
     all.push(srv.contact.tables())
@@ -28,6 +29,7 @@ priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs
 priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     match move cmd {
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
+        .Profile(c) => srv.profile.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
@@ -42,7 +44,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 }
 
 /// Reading is not limited by the number of changes.
-priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Contact(.Official) | .Operator(_) }
+priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Profile(.Card { .. } | .Mine { .. }) | .Contact(.Official) | .Operator(_) }
 
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -84,6 +86,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.accounts.tick(mut w)?
     srv.files.tick(mut w)?
     srv.people.tick(mut w)?
+    srv.profile.tick()?
     srv.later.tick(mut w)?
 }
 

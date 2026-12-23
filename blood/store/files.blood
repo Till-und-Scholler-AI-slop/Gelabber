@@ -12,6 +12,11 @@ priv const HELD: i64 = 4
 /// A picture that stands for a person or a server. Everybody who is signed in may see it.
 priv const PUBLIC: i64 = 3
 
+/// A picture that stood for a person before. Only they see it.
+priv const KEPT: i64 = 5
+/// The banner of a card. Whoever sees the card sees it.
+priv const BANNER: i64 = 6
+
 /// Which list of a conversation shows a file.
 priv const PICTURE: i64 = 1
 priv const OTHER: i64 = 2
@@ -27,10 +32,11 @@ pub struct Held {
     room: Option<model.Id<model.Room>>
     message: Option<model.Id<model.Message>>
     public: bool
+    banner: bool = false
 }
 
 priv fn held_of(r: FileRow) -> Held {
-    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC }
+    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC, banner: r.state == BANNER }
 }
 
 @derive(sql.Row)
@@ -117,6 +123,17 @@ pub fn publish(id: model.Id<model.File>, owner: model.Id<model.User>) -> bool ne
     let .Some(held) = find_file(id)? else { return false }
     if held.owner != owner || held.room.is_some() || held.public || held.file.width == 0 || !held.file.mime.starts_with("image/") { return false }
     sql"UPDATE files SET state = $PUBLIC WHERE id = $id AND state = $FREE".exec()? == 1
+}
+
+/// Makes a fresh upload the banner of its owner.
+pub fn publish_banner(id: model.Id<model.File>, owner: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE files SET state = $BANNER WHERE id = $id AND owner = $owner AND state = $FREE".exec()?
+}
+
+/// Takes a picture back from everybody but its owner, or gives it to everybody again.
+pub fn put_away(id: model.Id<model.File>, away: bool) needs { sql.Db } fails { sql.Error } {
+    let (from, to) = if away { (PUBLIC, KEPT) } else { (KEPT, PUBLIC) }
+    let _ = sql"UPDATE files SET state = $to WHERE id = $id AND state = $from".exec()?
 }
 
 /// Nobody uses this file any more. Its bytes go with the next clean-up.

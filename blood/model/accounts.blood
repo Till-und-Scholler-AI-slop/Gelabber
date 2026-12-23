@@ -16,6 +16,8 @@ pub struct User {
     username: str
     picture: Option<Id<File>> = .None
     bot: bool = false
+    /// None for somebody who changed nothing about it.
+    wear: Option<Wear> = .None
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -36,7 +38,6 @@ pub struct Account.SignIn { email: str, password: str }
 
 @derive(Eq, Show, std.Json)
 pub enum Account.Command {
-    Rename { name: str }
     /// Ends every other sign-in of the account.
     ChangePassword { old: str, new: str }
 }
@@ -73,12 +74,13 @@ pub fn Account.check_password(s: str) fails { Refusal } {
     if n > PASSWORD_MOST { fail .Bad { field: .Password, why: .Long } }
 }
 
-/// Small letters, digits, `.` and `_`.
+/// Small letters, digits, `_`, and `.` but not two in a row.
 pub fn Account.check_username(s: str) fails { Refusal } {
     if s.len() < USERNAME_LEAST { fail .Bad { field: .Username, why: .Short } }
     if s.len() > USERNAME_MOST { fail .Bad { field: .Username, why: .Long } }
     for i in 0..s.len() {
         let c = s.byte(i)
+        if c == '.' && i > 0 && s.byte(i - 1) == '.' { fail .Bad { field: .Username, why: .Letters } }
         if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_') { fail .Bad { field: .Username, why: .Letters } }
     }
 }

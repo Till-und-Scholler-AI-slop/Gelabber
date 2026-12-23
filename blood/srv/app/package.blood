@@ -15,6 +15,7 @@ Package {
         Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.later", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.polls", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.profile", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.people", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.talks", caps: [.Clock, .Fs, .Stdio] }
