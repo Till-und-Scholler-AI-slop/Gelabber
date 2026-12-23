@@ -1,0 +1,99 @@
+namespace app.play
+
+/// The texts that the client wants on the clipboard.
+priv fn copied(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in p.fake.done { if x is .Copy { text } { out.push(text.clone()) } }
+    out
+}
+
+test "a link is there when the dialog opens, and one that nobody copied is taken back" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    p.press("Leute einladen")
+    assert p.fake.invites.len() == 1 && p.fake.invites[0].terms == model.Invite.Terms {}
+    let code = p.fake.invites[0].code.clone()
+    assert p.says("chat.example/invite/$code")
+    assert p.says("Gilt bis 30. Dezember 2026, 14:20 Uhr")
+    p.press("Schließen")
+    assert p.fake.invites.is_empty()
+
+    p.press("Servermenü")
+    p.press("Leute einladen")
+    p.press("Link kopieren")
+    let kept = p.fake.invites[0].code.clone()
+    assert copied(p) == ["https://chat.example/invite/$kept"]
+    p.press("Schließen")
+    // The same link again, and it stays when the dialog closes.
+    p.press("Servermenü")
+    p.press("Leute einladen")
+    assert p.says(kept)
+    p.press("Schließen")
+    assert p.fake.invites.len() == 1 && p.fake.invites[0].code == kept
+}
+
+test "other limits give another link, and the unseen one before goes away" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    p.press("Leute einladen")
+    p.press("24 Stunden")
+    p.press("5")
+    assert p.fake.invites.len() == 1 && p.fake.invites[0].terms == model.Invite.Terms { hours: .Some(24), uses: .Some(5) }
+    assert p.says("Gilt bis 24. Dezember 2026, 14:20 Uhr · noch nicht genutzt")
+    p.press("Ohne Ende")
+    p.press("Unbegrenzt")
+    assert p.says("Gilt, bis ihn jemand widerruft")
+    p.press("Link kopieren")
+    p.press("Neuer Link")
+    assert p.fake.invites.len() == 2
+}
+
+test "SRV-135 a pasted link, a bare code in capitals and a link to another place are all understood" {
+    let s = sample()
+    let sofa = s.sofa
+    let mira = s.mira
+    let jule = s.fake.add_person("Jule", "jule")
+    let code = s.fake.add_invite(sofa, mira, model.Invite.Terms {}).code
+    s.fake.me = .Some(jule)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Server hinzufügen")
+    p.press("Beitreten")
+    p.type_into("Einladungslink oder Code", "12")
+    p.submit("Einladungslink oder Code")
+    assert p.hint("Einladungslink oder Code") == "Das ist kein Einladungslink. Ein Code hat 12 Zeichen."
+    p.type_into("Einladungslink oder Code", "https://Anderswo.example/invite/$code")
+    p.submit("Einladungslink oder Code")
+    assert p.says("Diese Einladung gehört zu anderswo.example.")
+    let there = p.app.screen.root.at(p.control("Im Browser öffnen"))
+    assert there is .Some(n) && n.href == "https://anderswo.example/invite/$code"
+    p.type_into("Einladungslink oder Code", "aaaaaaaaaaaa")
+    p.submit("Einladungslink oder Code")
+    assert p.hint("Einladungslink oder Code") == "Diese Einladung gilt nicht mehr. Bitte um eine neue."
+    p.type_into("Einladungslink oder Code", " chat.example/invite/${std.text.upper(code)}?x=1 ")
+    p.submit("Einladungslink oder Code")
+    assert p.says("Mira Lang lädt dich ein.")
+    assert p.says("5 Mitglieder")
+    p.press("Beitreten")
+    assert p.says("Wer kommt am Samstag")
+    assert p.says("6 Mitglieder")
+}
+
+test "a member leaves after a question, and the server is gone from the rail" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Sofa")
+    p.press("Servermenü")
+    p.press("Server verlassen")
+    assert p.says("„Sofa“ verlassen?")
+    p.press("Abbrechen")
+    assert p.has("Sofa")
+    p.press("Servermenü")
+    p.press("Server verlassen")
+    p.press("Server verlassen")
+    assert !p.has("Sofa") && p.has("Klettergruppe Nord")
+    p.press("Servermenü")
+    assert !p.has("Server verlassen")
+}
