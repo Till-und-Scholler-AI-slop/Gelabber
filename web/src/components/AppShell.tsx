@@ -26,6 +26,7 @@ import { ModerationHost } from "./MemberActions.tsx";
 import { useRequestNoticeBridge } from "../friends/notices.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { NoticeBanner } from "../notice/NoticeBanner.tsx";
+import { ThemePreviewBar } from "../theme/ThemePreviewBar.tsx";
 import { useNoticeBridge } from "../notice/queries.ts";
 import { useOperatorBridge } from "../operator/queries.ts";
 import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
@@ -178,6 +179,7 @@ export function AppShell() {
         {user ? <ConnectionNotice /> : null}
         <VersionNotice />
         {user ? <NoticeBanner key={user.id} /> : null}
+        {user ? <ThemePreviewBar /> : null}
         {offerAtBottom ? null : offer}
       </div>
       <div id="app-content" tabIndex={workspace ? undefined : -1}>

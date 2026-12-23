@@ -8,6 +8,7 @@ import {
   themeVariables,
   type ThemeDefinition,
 } from "./model.ts";
+import "./themes.css";
 // Names in the sample, the same in every language.
 const SAMPLE = {
   brand: "Gelabber",

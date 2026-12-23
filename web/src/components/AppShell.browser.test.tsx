@@ -21,6 +21,9 @@ vi.mock("../ws/useGateway.ts", async (importOriginal) => ({
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { previewTheme, useThemePreview } from "../theme/preview.ts";
+import { ThemeController } from "../theme/ThemeController.tsx";
 import { FloatingLivePart } from "../voice/floatingLivePart.ts";
 import { popOut } from "../voice/popout.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
@@ -58,8 +61,7 @@ async function mount(path: string) {
   return router;
 }
 
-/** Lena in the call in sofa, watching Jonas's Live. */
-function watchingJonas() {
+function signIn() {
   useSession.setState({
     status: "authenticated",
     user: {
@@ -73,6 +75,11 @@ function watchingJonas() {
       locale: "de",
     },
   });
+}
+
+/** Lena in the call in sofa, watching Jonas's Live. */
+function watchingJonas() {
+  signIn();
   useVoice.setState({
     ...IDLE_VOICE,
     status: "joined",
@@ -124,5 +131,30 @@ describe("the app shell", () => {
     useSession.setState({ status: "anonymous", user: null });
     await expect.poll(() => frame.isConnected).toBe(false);
     vi.unstubAllGlobals();
+  });
+
+  it("shows a theme tried on across the pages until signing out (GEL-224)", async () => {
+    signIn();
+    const router = await mount("/s/s1/c/plaudern");
+    await render(<ThemeController />);
+    const background = () =>
+      getComputedStyle(document.documentElement).getPropertyValue("--lr-bg");
+    await expect.poll(background).not.toBe("");
+    const before = background();
+    const { background: tried } = builtinTheme("nord").colors;
+    expect(tried).not.toBe(before);
+
+    previewTheme({ kind: "file", theme: builtinTheme("nord") });
+    const bar = page.getByRole("region", { name: "Angezeigtes Theme" });
+    await expect.element(bar).toBeVisible();
+    await expect.poll(background).toBe(tried);
+    await router.navigate({ href: "/s/s1/c/sofa" });
+    await expect.element(bar).toBeVisible();
+    expect(background()).toBe(tried);
+
+    useSession.setState({ status: "anonymous", user: null });
+    await expect.element(bar).not.toBeInTheDocument();
+    await expect.poll(background).toBe(before);
+    expect(useThemePreview.getState().preview).toBeNull();
   });
 });

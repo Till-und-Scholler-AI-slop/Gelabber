@@ -840,6 +840,54 @@ pub fn fixed(definition: Definition) -> Definition {
     fix_contrast(definition)
 }
 
+/// `randomColors` of theme/model.ts: `definition` with eight new colours
+/// that pass the contrast check, drawn by `dice` (each from 0 up to 1).
+/// Mode, style and name stay; sidebar text of its own starts from the new
+/// text again.
+pub fn random_colors(definition: Definition, dice: [f64; 5]) -> Definition {
+    let [hue, saturation, turn, accent_s, accent_l] = dice;
+    let between = |from: f64, to: f64, at: f64| from + (to - from) * at;
+    let (hue, saturation) = (360.0 * hue, between(0.08, 0.35, saturation));
+    let tone = |lightness| hsl(hue, saturation, lightness);
+    // background, panel, surface, rail, text, muted, border; then the
+    // accent's saturation and lightness.
+    let ([bg, panel, surface, rail, text, muted, border], accent_s, accent_l) =
+        match definition.mode {
+            Mode::Dark => (
+                [0.12, 0.09, 0.19, 0.06, 0.91, 0.71, 0.27],
+                between(0.55, 0.9, accent_s),
+                between(0.6, 0.72, accent_l),
+            ),
+            Mode::Light => (
+                [0.96, 0.92, 0.88, 0.85, 0.15, 0.36, 0.79],
+                between(0.6, 0.9, accent_s),
+                between(0.36, 0.5, accent_l),
+            ),
+        };
+    let (text, muted) = (tone(text), tone(muted));
+    fix_contrast(Definition {
+        colors: BaseColors {
+            background: tone(bg),
+            panel: tone(panel),
+            surface: tone(surface),
+            rail: tone(rail),
+            text,
+            muted,
+            accent: hsl(
+                (hue + between(60.0, 300.0, turn)) % 360.0,
+                accent_s,
+                accent_l,
+            ),
+            border: tone(border),
+            sidebars: definition
+                .colors
+                .sidebars
+                .map(|_| SidebarInk { text, muted }),
+        },
+        ..definition
+    })
+}
+
 /// `contrastIssues` of theme/model.ts: what the theme editor warns about,
 /// computed from the colours as entered.
 pub fn contrast_issues(definition: &Definition) -> Vec<&'static str> {
@@ -1192,6 +1240,32 @@ mod tests {
         let fixed = fixed(broken);
         assert_eq!(contrast_issues(&fixed), Vec::<&str>::new());
         assert_eq!(fixed.colors.text, theme.colors.text);
+    }
+
+    // "Zufällige Farben" (web model.test.ts "random colours").
+    #[test]
+    fn random_colours_can_be_read() {
+        let mut seed = 1_u32;
+        let mut dice = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed) / f64::from(u32::MAX)
+        };
+        for base in [
+            Definition::dark(),
+            Definition::light(),
+            Definition::light_dark_sidebars(),
+        ] {
+            for _ in 0..500 {
+                let drawn = random_colors(base.clone(), std::array::from_fn(|_| dice()));
+                assert_eq!(contrast_issues(&drawn), Vec::<&str>::new(), "{drawn:?}");
+                assert_ne!(drawn.colors, base.colors);
+                let kept = Definition {
+                    colors: base.colors,
+                    ..drawn
+                };
+                assert_eq!(kept, base);
+            }
+        }
     }
 
     // What a sidebar opens over the app is drawn like the page, and the

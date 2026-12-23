@@ -2538,6 +2538,20 @@ video.lr-preview-media {
   }
 }
 
+/* A theme file's card (AttachmentTheme.tsx). */
+.lr-attachment-theme {
+  width: min(100%, 320px);
+  overflow: hidden;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+}
+/* As high as the file was until its text came (.lr-attachment-text). */
+.lr-attachment-theme .theme-preview-small {
+  height: 102px;
+  min-height: 102px;
+}
+
 /* A text file's full view (TextFileDialog.tsx): only its text scrolls. */
 .lr-text-file {
   display: flex;

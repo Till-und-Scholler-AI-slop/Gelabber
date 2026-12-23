@@ -1,7 +1,8 @@
 /* The notices under the top bar: the connection pill, the version pill, the
-   operators' notice and the offer to turn notifications on (AppShell.tsx). One stack over the
-   page: each takes the place of those above it that are not up, so none
-   hangs under an empty slot, and nothing below moves when one comes. */
+   operators' notice, the theme tried on and the offer to turn notifications
+   on (AppShell.tsx). One stack over the page: each takes the place of those
+   above it that are not up, so none hangs under an empty slot, and nothing
+   below moves when one comes. */
 .gel-top-notices {
   position: fixed;
   /* Under the floating Live's strip, where a phone docks it under the
@@ -26,7 +27,8 @@
     .gel-offer,
     .gel-version__pill,
     .gel-connection__pill,
-    .gel-notice
+    .gel-notice,
+    .gel-theme-bar
   ) {
     anchor-name: --lr-top-notices;
   }

@@ -550,7 +550,7 @@ fn leave(ctx: &egui::Context, app: &mut AppCtx, s: &mut PageState, href: &str) {
                 texts::card_discard(),
             ),
         );
-    } else if s.area == "themes" && s.themes.draft_dirty() {
+    } else if s.area == "themes" && s.themes.draft_dirty() && !themes::shows_draft(ctx) {
         s.leave_to = Some(href.to_owned());
         controls::ask(
             ctx,
@@ -605,7 +605,14 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     let shared = page_state(&ctx);
     let mut s = shared.lock();
     if s.area != info.id || s.user != Some(user.id) {
+        // A draft tried on across the app is still there afterwards.
+        let kept = s.user == Some(user.id) && s.themes.draft_dirty();
         let fresh = PageState {
+            themes: if kept {
+                std::mem::take(&mut s.themes)
+            } else {
+                Default::default()
+            },
             area: info.id,
             user: Some(user.id),
             focus_heading: true,
@@ -618,8 +625,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         if let Some(yes) = controls::answer(&ctx, key)
             && let Some(href) = s.leave_to.take().filter(|_| yes)
         {
-            s.card.dirty = false;
-            s.themes.drop_draft();
+            // Only what the question was about: a theme's draft outlives the
+            // profile's page.
+            if key == "theme-leave" {
+                s.themes.drop_draft();
+            } else {
+                s.card.dirty = false;
+            }
             app.nav.navigate(&href);
             return;
         }

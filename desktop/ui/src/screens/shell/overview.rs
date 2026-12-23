@@ -33,7 +33,7 @@ use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::chat::{self, attachments, content, pictures, poll, text_file, time};
-use crate::screens::settings::prefs;
+use crate::screens::settings::{prefs, themes};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -2225,7 +2225,7 @@ fn message_row(
 
 /// What a card's picture or file asked for: a picture large, a download,
 /// a link in the browser.
-fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
+fn media_action(ui: &Ui, app: &mut AppCtx, action: attachments::MediaAction) {
     use attachments::MediaAction;
     let lightbox = match action {
         MediaAction::Open(view) => Some(view),
@@ -2256,6 +2256,14 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
         MediaAction::OpenText(att) => {
             let view = text_file::TextView::new(*att);
             state::with(ui.ctx(), |s| s.text_view = Some(view));
+            None
+        }
+        MediaAction::TryTheme(theme) => {
+            themes::try_on_file(ui.ctx(), *theme);
+            None
+        }
+        MediaAction::KeepTheme(theme) => {
+            themes::keep_file(ui.ctx(), app, *theme);
             None
         }
         MediaAction::Audio(id, action) => {

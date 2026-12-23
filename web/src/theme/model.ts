@@ -493,6 +493,70 @@ export function fixContrast(theme: ThemeDefinition): ThemeDefinition {
   }
   return { ...theme, colors };
 }
+/** Lightness of each colour by mode, saturation of all but the accent, and
+ * the accent's own range of both. The desktop app draws from the same
+ * (desktop/ui/src/theme.rs). */
+const RANDOM = {
+  dark: {
+    lightness: {
+      background: 0.12,
+      panel: 0.09,
+      surface: 0.19,
+      rail: 0.06,
+      text: 0.91,
+      muted: 0.71,
+      border: 0.27,
+    },
+    accent: { saturation: [0.55, 0.9], lightness: [0.6, 0.72] },
+  },
+  light: {
+    lightness: {
+      background: 0.96,
+      panel: 0.92,
+      surface: 0.88,
+      rail: 0.85,
+      text: 0.15,
+      muted: 0.36,
+      border: 0.79,
+    },
+    accent: { saturation: [0.6, 0.9], lightness: [0.36, 0.5] },
+  },
+} as const;
+/**
+ * `theme` with eight new colours that pass the contrast check: surfaces and
+ * text in tones of one hue, the accent in another. Mode, style and name stay;
+ * sidebar text of its own starts from the new text again.
+ */
+export function randomColors(
+  theme: ThemeDefinition,
+  random: () => number = Math.random,
+): ThemeDefinition {
+  const between = ([from, to]: readonly [number, number]) =>
+    from + (to - from) * random();
+  const { lightness, accent } = RANDOM[theme.mode];
+  const hue = between([0, 360]);
+  const saturation = between([0.08, 0.35]);
+  const tone = (key: keyof typeof lightness) =>
+    hsl(hue, saturation, lightness[key]);
+  const colors: BaseColors = {
+    background: tone("background"),
+    panel: tone("panel"),
+    surface: tone("surface"),
+    rail: tone("rail"),
+    text: tone("text"),
+    muted: tone("muted"),
+    accent: hsl(
+      (hue + between([60, 300])) % 360,
+      between(accent.saturation),
+      between(accent.lightness),
+    ),
+    border: tone("border"),
+  };
+  const next: ThemeDefinition = { ...theme, version: 1, colors };
+  return fixContrast(
+    theme.colors.sidebarText ? withSidebarColors(next, true) : next,
+  );
+}
 /** `theme` with its own sidebar text, starting from its text, or without. */
 export function withSidebarColors(
   theme: ThemeDefinition,

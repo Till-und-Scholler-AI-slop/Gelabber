@@ -47,6 +47,12 @@ export const useAccountThemes = create<State>(() => ({
   status: "loading",
   error: "",
 }));
+/** Whether a change has to wait: `changeTheme` would refuse it. */
+export const themesBusy = ({ status, pending }: State): boolean =>
+  pending !== null ||
+  status === "saving" ||
+  status === "loading" ||
+  status === "error";
 let generation = 0;
 let readId = 0;
 let busy = false;

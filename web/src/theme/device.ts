@@ -3,8 +3,8 @@
 // server never hears of it.
 
 import { create } from "zustand";
-import { changeTheme } from "./account.ts";
-import { type ThemeDocument } from "./model.ts";
+import { changeTheme, useAccountThemes } from "./account.ts";
+import type { ThemeDefinition, ThemeDocument } from "./model.ts";
 import { BUILTIN_THEMES } from "./presets.ts";
 
 export const DEVICE_THEME_KEY = "gelabber.themes.device";
@@ -59,4 +59,17 @@ export async function chooseTheme(
     return changeTheme({ kind: "apply", id });
   setDeviceTheme(id);
   return true;
+}
+
+/** Saves a custom theme for the account and applies it, by the same rule. */
+export async function saveTheme(theme: ThemeDefinition): Promise<boolean> {
+  const { doc } = useAccountThemes.getState();
+  const here = ownThemeId(doc, useDeviceTheme.getState().id) !== null;
+  const saved = await changeTheme({
+    kind: "save",
+    theme: { ...theme, name: theme.name.trim() },
+    keepActive: here,
+  });
+  if (saved && here) setDeviceTheme(theme.id);
+  return saved;
 }

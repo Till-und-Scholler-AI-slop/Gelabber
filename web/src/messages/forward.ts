@@ -30,6 +30,9 @@ export type Conversation = SwitchEntry & {
   target: Extract<SwitchTarget, { channelId: string }>;
 };
 
+export const conversationTitle = ({ kind, label }: Conversation): string =>
+  kind === "text" ? `#${label}` : label;
+
 const NO_BADGES = new Map<string, never>();
 
 /**

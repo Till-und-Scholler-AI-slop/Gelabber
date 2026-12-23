@@ -26,7 +26,7 @@ mod files;
 pub(crate) mod format_bar;
 mod formatting;
 pub(crate) mod forum;
-mod forward;
+pub(crate) mod forward;
 mod gif;
 mod header;
 mod hold;
@@ -61,6 +61,7 @@ pub(crate) mod suggest;
 mod system;
 mod text_commands;
 pub mod text_file;
+mod theme_card;
 mod thumbs;
 pub mod time;
 pub(crate) mod time_dialog;
@@ -1706,6 +1707,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
     overlays(ui, app, &conv, chat, me, &names, &channels);
+    // A theme tried on ends before Esc does anything here (GEL-224).
+    if !overlay_open {
+        crate::screens::settings::themes::escape_preview(ui.ctx());
+    }
     // Esc in a voice channel's empty composer goes back to the stage
     // (design review F8): covering it, the chat closes; beside it, the
     // focus goes to the stage's Chat button. A draft, a file or a reply
@@ -1971,6 +1976,8 @@ mod tests_schedule;
 mod tests_search;
 #[cfg(test)]
 mod tests_text_files;
+#[cfg(test)]
+mod tests_theme_file;
 #[cfg(test)]
 mod tests_topic;
 #[cfg(test)]
