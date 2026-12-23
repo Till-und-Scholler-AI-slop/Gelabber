@@ -301,7 +301,6 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, search: Option<&DiscoverSearch>) {
         .filter_map(|key| Some((key, texts::topic(key)?)))
         .collect();
     let fill = Rect::from_min_max(column.min, pos2(column.right() - 1.0, column.bottom()));
-    ui.painter().rect_filled(fill, 0.0, c.panel);
     // The <nav aria-label>; hover-only, so its rows keep their clicks.
     let region = ui.interact(
         fill,

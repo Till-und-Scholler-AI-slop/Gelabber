@@ -650,7 +650,7 @@ pub fn show(
             Err(_) => state.more_failed = true,
         }
     }
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let mut action = None;
     // Summary line: padding 10 20 0.
     let left = rect.left() + 20.0;

@@ -345,7 +345,7 @@ fn said(ui: &mut Ui, id: &'static str, words: &str, style: TextStyle) {
 pub(super) fn closed_bar(ui: &mut Ui, app: &AppCtx, rect: Rect, post: Uuid, may_open: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     let field = Rect::from_min_max(
         rect.min + vec2(16.0, 0.0),
         rect.max - vec2(16.0, composer::BOTTOM),

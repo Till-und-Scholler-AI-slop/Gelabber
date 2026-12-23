@@ -741,7 +741,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         .and_then(|id| s.anchors.get(id).copied())
         .map(|y| jump_offset(y, s.content_height, body.height()));
     // Under the scrollbar, which floats over the row as over the page.
-    ui.painter().rect_filled(nav, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), nav);
     crate::widgets::rule_h(ui.painter(), c.border, nav.x_range(), nav.bottom() - 1.0);
     let st = &mut *s;
     let mut links = Vec::with_capacity(ids.len());

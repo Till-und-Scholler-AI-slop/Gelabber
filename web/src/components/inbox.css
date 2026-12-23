@@ -266,7 +266,7 @@
   height: 20px;
   padding: 0 7px;
   border-radius: var(--lr-radius-full);
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   font: 700 11px / 20px var(--lr-font);
 }

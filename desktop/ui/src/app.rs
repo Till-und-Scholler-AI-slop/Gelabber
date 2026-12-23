@@ -386,7 +386,7 @@ impl GelabberApp {
         let theme = Theme::of(&ctx);
         self.background.set(theme.c.bg);
         let screen = ctx.content_rect();
-        ui.painter().rect_filled(screen, 0.0, theme.c.bg);
+        crate::gradient::paint_page(ui.painter(), screen);
         // The first Tab stop of every page.
         let skip = skip_link(ui);
 
@@ -623,7 +623,12 @@ impl SkipLink {
             egui::Order::Foreground,
             egui::Id::unique("gelabber-skip-layer"),
         ));
-        painter.rect_filled(self.rect, theme::corner(theme.radius.md), theme.c.accent);
+        theme.accent_fill().paint(
+            &painter,
+            self.rect,
+            theme::corner(theme.radius.md),
+            egui::Stroke::NONE,
+        );
         crate::widgets::focus_ring(&painter, self.rect, theme.radius.md, &theme);
         let block = crate::text::Block::single(
             ui,

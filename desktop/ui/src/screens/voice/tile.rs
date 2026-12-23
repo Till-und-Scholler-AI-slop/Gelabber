@@ -1428,7 +1428,9 @@ pub fn picture(
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, texts::watch_watch())
             });
-            painter.rect_filled(button, corner(theme.radius.sm), c.accent);
+            theme
+                .accent_fill()
+                .paint(&painter, button, corner(theme.radius.sm), Stroke::NONE);
             label.paint(&painter, pos2(button.left() + 14.0, button.top() + 9.0));
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

@@ -536,7 +536,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   height: 100%;
   padding: max(16px, var(--lr-safe-top)) max(24px, var(--lr-safe-right))
     max(16px, var(--lr-safe-bottom)) max(24px, var(--lr-safe-left));
-  background: var(--lr-bg);
+  background: var(--lr-bg-image, var(--lr-bg));
   outline: none;
 }
 .voice-room[data-full]:not([data-awake]):not(
@@ -929,12 +929,14 @@ html[data-density="compact"] .voice-room-seat {
   background: var(--lr-surface);
 }
 .voice-room-primary {
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
-  border-color: var(--lr-accent);
+  border-color: transparent;
 }
 .voice-room-primary:hover {
-  background: color-mix(in srgb, var(--lr-accent), white 14%);
+  background:
+    linear-gradient(rgb(255 255 255 / 0.14) 0 0) border-box,
+    var(--lr-accent-image, var(--lr-accent));
 }
 .voice-room-muted {
   color: var(--lr-muted);
@@ -2165,8 +2167,8 @@ a.voice-session-link:hover > span {
   -webkit-touch-callout: none;
 }
 .voice-hold-to-talk.is-held {
-  border-color: var(--lr-accent);
-  background: var(--lr-accent);
+  border-color: transparent;
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
 }
 .voice-session-playback {

@@ -460,7 +460,7 @@ html[data-reduced-motion="true"] .voice-video-spinner {
 .voice-source-watch-overlay button {
   padding: 9px 14px;
   border-radius: var(--lr-radius-sm);
-  background: var(--lr-accent);
+  background: var(--lr-accent-image, var(--lr-accent));
   color: var(--lr-accent-ink);
   font: var(--lr-type-ui);
   font-weight: 600;

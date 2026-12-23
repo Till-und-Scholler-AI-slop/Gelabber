@@ -169,6 +169,7 @@ impl ThemeDocumentV1 {
                         sidebar_muted: None,
                         ..theme.colors.clone()
                     },
+                    gradients: None,
                     ..theme.clone()
                 })
                 .collect(),
@@ -3090,6 +3091,13 @@ mod tests {
                     sidebar_text: Some(color()),
                     sidebar_muted: Some(color()),
                 },
+                gradients: Some(ThemeGradients {
+                    accent: Some(ThemeGradient {
+                        to: color(),
+                        angle: 90,
+                    }),
+                    ..ThemeGradients::default()
+                }),
             });
             http.put_themes(&doc).await.unwrap();
             (read, doc)

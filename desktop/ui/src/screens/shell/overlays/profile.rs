@@ -35,7 +35,8 @@ use crate::screens::voice::{hint, session, volume};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, hairline_h, hairline_v,
+    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, eased_fill, hairline_h,
+    hairline_v,
 };
 
 pub struct MemberDialog {
@@ -297,15 +298,17 @@ fn lr_primary(ui: &mut Ui, icon: Option<Icon>, label: &str, disabled: bool) -> e
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(painter, rect, 9.0, &theme);
     }
-    let fill = eased(
+    let rest = theme.accent_fill();
+    let fill = eased_fill(
         ui.ctx(),
         response.id.with("hover"),
         response.hovered() && !disabled,
-        c.accent,
-        crate::theme::brightness(c.accent, 1.08),
+        rest,
+        rest.map(|c| crate::theme::brightness(c, 1.08)),
     );
     let alpha = if disabled { 0.55 } else { 1.0 };
-    painter.rect_filled(rect, corner(9.0), fill.gamma_multiply(alpha));
+    fill.map(|c| c.gamma_multiply(alpha))
+        .paint(painter, rect, corner(9.0), egui::Stroke::NONE);
     let content = icon_w + block.width();
     let mut x = rect.center().x - content / 2.0;
     let ink = c.accent_ink.gamma_multiply(alpha);
@@ -1374,7 +1377,7 @@ pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, c.panel);
+    crate::gradient::paint_sidebar(&painter, rect);
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     // The heading row of the member list (`member-panel-heading`).
     let heading = gelabber_i18n::dms::profile_heading();

@@ -60,7 +60,7 @@ pub fn show(
     let height = 2.0 * PAD.y + high + steps;
     let rect = Rect::from_min_size(page.min, vec2(page.width(), height));
     let c = Theme::of(ui.ctx()).c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), rect.bottom() - 1.0);
     let named = ui.interact(rect, id, Sense::hover());
     announce(&named, egui::Role::Region, texts::post_media());
