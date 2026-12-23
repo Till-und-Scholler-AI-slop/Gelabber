@@ -1,0 +1,13 @@
+/// Mails, as plain text. None of them quotes what somebody typed into a form: a mail can reach a person
+/// who never asked for it.
+namespace lang
+
+pub struct Letter { title: Text, body: Text }
+
+/// A mail begins and ends the same everywhere.
+pub fn Letter.new(title: Text, de: str, en: str) -> Letter {
+    Letter { title: Text { de: title.de.clone(), en: title.en.clone() }, body: Text { de: "Hallo,\n\n$de\n", en: "Hi,\n\n$en\n" } }
+}
+
+/// A letter whose title names something.
+pub fn Letter.named(title_de: str, title_en: str, de: str, en: str) -> Letter { Letter.new(Text { de: title_de.clone(), en: title_en.clone() }, de, en) }

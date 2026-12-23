@@ -10,6 +10,8 @@ pub enum Job {
     Rehash { old: str, stored: str, new: str, salt: Vec<u8> }
     /// Looks into an upload and moves it from `part` to `path`.
     Keep { part: str, path: str, claimed: str }
+    Mail { by: Office, letter: Letter }
+    Ask(Fetch)
 }
 
 /// `Checked` and `Rehashed` name the hash they compared with, because it can change meanwhile.
@@ -20,10 +22,14 @@ pub enum Done {
     Rehashed { stored: str, hash: Option<str> }
     Kept(Look)
     Refused(model.Refusal)
+    /// None when the mail is with the mail server.
+    Mailed(Option<Undelivered>)
+    /// None when no answer came.
+    Told(Option<Fetched>)
 }
 
 /// `memory_kib` is what a new password hash costs.
-pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs } {
+pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
     match job {
         .Hash { password, salt } => .Hashed(hash_password(password, salt, memory_kib))
         .Check { password, stored } => .Checked { stored: stored.clone(), right: check_password(password, stored) }
@@ -31,6 +37,8 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs } {
             let hash: Option<str> = if check_password(old, stored) { .Some(hash_password(new, salt, memory_kib)) } else { .None }
             .Rehashed { stored: stored.clone(), hash }
         }
+        .Mail { by, letter } => .Mailed((try deliver(by, letter)).err())
+        .Ask(f) => .Told(Outside.fetch(f))
         .Keep { part, path, claimed } => {
             let got = try keep(part, path, claimed)
             match got {
@@ -55,9 +63,12 @@ pub layer Jobs.Inline(): Jobs needs { std.sys.Fs } {
     fn finished() -> Option<(u64, Done)> {
         let next: Option<(u64, Job)> = queue.with { mut q => q.try_remove(0) }
         let .Some((ticket, job)) = next else { return .None }
-        .Some((ticket, run(job, 64)))
+        .Some((ticket, alone(job)))
     }
 }
+
+/// Runs a job without a network and with cheap password hashes, for a test.
+pub fn alone(job: Job) -> Done needs { std.sys.Fs } { provide { Alone } { run(job, 64) } }
 
 /// Hands jobs to the threads that run `work`.
 pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
@@ -66,7 +77,7 @@ pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channe
 }
 
 /// One worker thread. `waker` ends the wait of the loop's `turn`.
-pub fn work(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>, waker: std.sys.Waker) needs { std.sys.Fs } {
+pub fn work(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>, waker: std.sys.Waker) needs { std.sys.Fs, Outside } {
     loop {
         let next: Option<(u64, Job)> = try todo.recv()
         let .Some((ticket, job)) = next else { break }

@@ -23,6 +23,13 @@ pub fn tables() -> store.Tables {
             ) WITHOUT ROWID;
             CREATE INDEX members_user ON members(user);
             """
+            """
+            CREATE TABLE mails(
+                id INTEGER PRIMARY KEY, user INTEGER, address TEXT NOT NULL, language TEXT NOT NULL, title_de TEXT NOT NULL, title_en TEXT NOT NULL,
+                body_de TEXT NOT NULL, body_en TEXT NOT NULL, reply_to TEXT NOT NULL, link INTEGER NOT NULL, tries INTEGER NOT NULL, next_ms INTEGER NOT NULL
+            );
+            CREATE INDEX mails_next ON mails(next_ms);
+            """
         ]
     }
 }

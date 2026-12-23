@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "outside", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "edge", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }

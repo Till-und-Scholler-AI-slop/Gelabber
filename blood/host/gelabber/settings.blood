@@ -7,22 +7,48 @@ pub struct Settings {
     public: str
     /// Empty: no web client, only the desktop client can connect.
     web: str
+    mail: Option<jobs.Office>
+    mail_from: str
 }
+
+/// Every variable the program reads. `main` fetches them, so that this file needs no environment.
+pub const NAMES: [str; 6] = ["GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_MAIL", "GELABBER_MAIL_FROM"]
 
 /// A setting that cannot work, with what to do about it.
 @derive(Eq, Show)
 pub struct Wrong { name: str, advice: str }
 
-/// `var` looks a name up in the environment.
-pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: Option<str>) -> Settings fails { Wrong } {
-    let text = address ?? "127.0.0.1:8080"
+/// `vars` holds the variables that are set. An empty one counts as not set.
+pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
+    let text = set(vars, "GELABBER_ADDRESS") ?? "127.0.0.1:8080"
     let at = std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" } }
-    let url = (public ?? "http://localhost:${at.port()}").clone()
+    let url = set(vars, "GELABBER_PUBLIC") ?? "http://localhost:${at.port()}"
     if url.ends_with("/") { url = url[..url.len() - 1].clone() }
     // Browsers send the cookie of a session only over HTTPS, except to one's own computer.
     let s = srv.live.Settings { public: url.clone() }
     if !s.is_local() && !(url.starts_with("https://") && !url[8..].contains("/") && url.len() > 8) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
-    Settings { address: at, data: data.clone() ?? "data", public: url, web: web.clone() ?? "" }
+    let host = url.replace("https://", "").replace("http://", "").split(":")[0].clone()
+    let mail: Option<jobs.Office> = match set(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
+    let from = set(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
+    if !jobs.bare(from).contains("@") { fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
+    Settings { address: at, data: set(vars, "GELABBER_DATA") ?? "data", public: url, web: set(vars, "GELABBER_WEB") ?? "", mail, mail_from: from }
+}
+
+priv fn set(vars: Map<str, str>, name: str) -> Option<str> { if vars.lookup(name) is .Some(v) && !v.trim().is_empty() { .Some(v.trim()) } else { .None } }
+
+/// `smtps://name:password@host` encrypts from the start, `smtp://` before the password is sent,
+/// `smtp+plain://` never, and `folder:/path` writes files instead of sending.
+priv fn office(text: str, hello: str) -> jobs.Office fails { Wrong } {
+    let wrong = Wrong { name: "GELABBER_MAIL", advice: "write smtps://name:password@host:465, smtp://name:password@host:587, or folder:/path to try things out" }
+    if text.starts_with("folder:") && text.len() > 7 { return .Folder { path: text[7..].clone() } }
+    let u = std.url.parse(text) catch { std.Malformed { .. } => fail wrong }
+    let (safety, usual): (jobs.Safety, u16) = match u.scheme { "smtps" => (.Tls, 465), "smtp" => (.StartTls, 587), "smtp+plain" => (.Plain, 25), _ => fail wrong }
+    if u.host.is_empty() { fail wrong }
+    let user = ""
+    std.enc.push_percent_decode_lossy(mut user, u.username())
+    let password = ""
+    std.enc.push_percent_decode_lossy(mut password, u.password())
+    .Smtp(jobs.Smtp { host: u.host.clone(), port: u.port ?? usual, safety, user, password, hello: hello.clone() })
 }

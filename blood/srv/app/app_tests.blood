@@ -1,6 +1,6 @@
 namespace srv.app
 
-priv fn open() -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs } fails { sql.Error, store.Mismatch, std.sys.IoError } { App.open(srv.live.Settings {})? }
+priv fn open() -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { sql.Error, store.Mismatch, std.sys.IoError } { App.open(srv.live.Settings {})? }
 
 /// Sends a request and does its jobs.
 priv fn post(mut a: App, path: str, token: str, body: str) -> (u16, str, str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
@@ -122,4 +122,49 @@ test "a path that belongs to nobody is missing" {
 test "every subject counts its own tables, and no two share a name" {
     let seen: Set<str> = Set.new()
     for t in tables() { assert seen.insert(t.subject.clone()) }
+}
+
+/// The mails that went out, the title and text of each.
+priv fn sent(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    for e in std.sys.Fs.list(folder)? { out.push(std.sys.Fs.read_text("$folder/${e.name}")?) }
+    out
+}
+
+test "a mail goes out once its command is kept, in the language of its person" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = App.open(srv.live.Settings { mail: .Some(.Folder { path: "/mail" }) })?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        let letter = lang.Letter.named("Titel", "Title", "Text", "Words")
+        a.world.act<()>(.None) { mut w => w.mail(.Person(who.user), letter)? }?
+        let taken: Option<()> = try a.world.act<()>(.None) { mut w =>
+            w.mail(.Person(who.user), letter)?
+            fail model.Refusal.Missing
+        }
+        assert taken is .None
+        a.world.act<()>(.None) { mut w => w.mail(.Address { address: "bert@example.org", language: .English }, letter)? }?
+        for _ in 0..3 { a.work_off() }
+        let mails = sent("/mail")?
+        assert mails.len() == 2
+        assert mails.any({ m => m.contains("To: <anna@example.org>") && m.contains("Subject: Titel\r\n") })
+        assert mails.any({ m => m.contains("To: <bert@example.org>") && m.contains("Subject: Title\r\n") })
+        assert sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
+    }
+}
+
+test "a mail that nobody takes is tried again later, and in the end given up" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let smtp = jobs.Smtp { host: "mail.example.org", port: 465, safety: .Tls, hello: "x" }
+        let a = App.open(srv.live.Settings { mail: .Some(.Smtp(smtp)) })?
+        a.world.act<()>(.None) { mut w => w.mail(.Address { address: "bert@example.org", language: .English }, lang.Letter.named("a", "a", "a", "a"))? }?
+        for _ in 0..3 { a.work_off() }
+        assert a.world.mails_failed == 1
+        for _ in 0..100 {
+            std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+            for _ in 0..3 { a.work_off() }
+        }
+        assert a.world.mails_failed == 7 && sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
+    }
 }
