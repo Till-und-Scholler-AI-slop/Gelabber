@@ -6,9 +6,10 @@ namespace host.window
 @derive(Eq, Show, std.Json)
 pub struct Login { address: str, token: str }
 
-/// What stays between two starts.
+/// What stays between two starts. `starts`: the desktop said that it starts the program by itself, and
+/// it cannot be asked for that later.
 @derive(Eq, Show, std.Json)
-pub struct Kept { address: str = "", saved: Vec<app.base.Saved> = [], logins: Vec<Login> = [], place: Option<host.system.Place> = .None }
+pub struct Kept { address: str = "", saved: Vec<app.base.Saved> = [], logins: Vec<Login> = [], place: Option<host.system.Place> = .None, starts: bool = false }
 
 /// What only the system around the window can do.
 @derive(Eq, Show)
@@ -22,6 +23,10 @@ pub enum Task {
     Session
     /// Asks where the loaded file should stay.
     Save { path: str }
+    /// Puts the loaded file at the place that the person chose, or into the folder for downloads when `to` is empty.
+    Put { path: str, to: str }
+    /// The person chose these files for the node `id`.
+    Attach { id: u32, paths: Vec<str> }
     Show { path: str }
     /// Asks where this text should stay as a file.
     Write { name: str, text: str }

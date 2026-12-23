@@ -23,6 +23,7 @@
 #ifndef COBJMACROS
 #define COBJMACROS
 #endif
+#include <winsock2.h>
 #include <windows.h>
 #include <objbase.h>
 #include <dwmapi.h>
@@ -1228,7 +1229,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             s->mouse_tracked = false;
             return 0;
 
-        // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
+        // The right button, marked in `mods` as on the Mac.
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP: {
+            float es = effective_scale(s);
+            (void)push_event_shell(s, (HostEvent){
+                .kind = msg == WM_RBUTTONDOWN ? EV_DOWN : EV_UP,
+                .mods = win_current_mods() | 1u << 16,
+                .a = clamp_fp16((double)win_lparam_x(lp) / (double)es),
+                .b = clamp_fp16((double)win_lparam_y(lp) / (double)es),
+                .t_ns = mono_ns(),
+            });
+            return 0;
+        }
+
         case WM_LBUTTONDOWN: {
             SetCapture(hwnd);
             float es = effective_scale(s);
@@ -3537,6 +3551,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     return 1uLL;
 }
 
+#include "fd_watch_win.h"
+
 // 42. blood_ui_ime_preedit
 uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     BORROW_SHELL(s, host);
@@ -3565,23 +3581,14 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     return n;
 }
 
-// 44. blood_ui_watch_fd (unsupported on Windows; returns 0 cleanly)
-uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
-    (void)host; (void)fd; (void)event_kind;
-    return 0uLL;
-}
+// 44. blood_ui_watch_fd
+uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) { return fd_watch_add(host, fd, event_kind); }
 
-// 45. blood_ui_rearm_fd (unsupported on Windows; returns 0 cleanly)
-uint64_t blood_ui_rearm_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
-}
+// 45. blood_ui_rearm_fd
+uint64_t blood_ui_rearm_fd(uint64_t watch) { return fd_watch_rearm(watch); }
 
-// 46. blood_ui_unwatch_fd (unsupported on Windows; returns 0 cleanly)
-uint64_t blood_ui_unwatch_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
-}
+// 46. blood_ui_unwatch_fd
+uint64_t blood_ui_unwatch_fd(uint64_t watch) { return fd_watch_remove(watch); }
 
 // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
 uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {

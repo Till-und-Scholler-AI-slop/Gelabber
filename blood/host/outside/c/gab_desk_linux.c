@@ -1,0 +1,335 @@
+// Linux: what `pkg/ui` leaves to the program, as far as it is not on the bus. See gab_desk.h.
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#if __has_include(<xcb/xcb.h>) && __has_include(<xcb/randr.h>)
+#define HAS_X11 1
+#include <xcb/randr.h>
+#include <xcb/xcb.h>
+#endif
+#include "gab_desk.h"
+
+extern char **environ;
+extern uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale);
+
+static uint64_t g_host;
+
+static char *text_of(const uint8_t *p, size_t n) {
+    char *s = malloc(n + 1);
+    if (!s) abort();
+    if (n) memcpy(s, p, n);
+    s[n] = 0;
+    return s;
+}
+
+uint32_t gab_desk_log(const uint8_t *path, size_t len) {
+    char *p = text_of(path, len);
+    int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    free(p);
+    if (fd < 0) return 0;
+    uint32_t ok = dup2(fd, STDERR_FILENO) >= 0;
+    close(fd);
+    return ok;
+}
+
+uint32_t gab_desk_user(void) { return getuid(); }
+
+// A file does this here, see `start.blood`.
+uint32_t gab_desk_starts(void) { return 0; }
+uint32_t gab_desk_start_with(const uint8_t *line, size_t len) {
+    (void)line; (void)len;
+    return 0;
+}
+void gab_desk_give_way(void) {}
+
+// Runs a program without a shell and says how it ended, or -1 when it did not start.
+static int spawn(char *const argv[]) {
+    posix_spawnattr_t a;
+    posix_spawnattr_init(&a);
+    sigset_t def;
+    sigemptyset(&def);
+    sigaddset(&def, SIGPIPE);
+    posix_spawnattr_setsigdefault(&a, &def);
+    posix_spawnattr_setpgroup(&a, 0);
+    posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
+    posix_spawn_file_actions_t f;
+    posix_spawn_file_actions_init(&f);
+    posix_spawn_file_actions_addopen(&f, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&f, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    pid_t pid = 0;
+    int bad = posix_spawnp(&pid, argv[0], &f, &a, argv, environ);
+    posix_spawn_file_actions_destroy(&f);
+    posix_spawnattr_destroy(&a);
+    if (bad) return -1;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+// xdg-open hands over and ends. Some desktops start the program from it and wait, so it runs apart.
+uint32_t gab_desk_open(const uint8_t *path, size_t len) {
+    const char *dirs = getenv("PATH");
+    char *list = strdup(dirs ? dirs : "/usr/bin:/bin"), *at = NULL;
+    char tool[4096] = "";
+    for (char *d = strtok_r(list, ":", &at); d; d = strtok_r(NULL, ":", &at)) {
+        snprintf(tool, sizeof tool, "%s/xdg-open", d);
+        if (access(tool, X_OK) == 0) break;
+        tool[0] = 0;
+    }
+    free(list);
+    if (!tool[0]) return 0;
+    char *p = text_of(path, len);
+    pid_t first = fork();
+    if (first == 0) {
+        // The grandchild belongs to nobody, so nobody has to wait for it.
+        if (fork() == 0) {
+            setsid();
+            signal(SIGPIPE, SIG_DFL);
+            int null = open("/dev/null", O_RDWR);
+            if (null >= 0) { dup2(null, STDIN_FILENO); dup2(null, STDOUT_FILENO); }
+            execl(tool, tool, p, (char *)NULL);
+        }
+        _exit(0);
+    }
+    free(p);
+    if (first < 0) return 0;
+    while (waitpid(first, NULL, 0) < 0 && errno == EINTR) {}
+    return 1;
+}
+
+// New versions come through the package manager or an archive.
+uint32_t gab_desk_run(const uint8_t *path, size_t path_len, const uint8_t *line, size_t line_len) {
+    (void)path; (void)path_len; (void)line; (void)line_len;
+    return 0;
+}
+
+void gab_desk_alert(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len) {
+    char *h = text_of(title, title_len), *t = text_of(text, text_len);
+    fprintf(stderr, "%s: %s\n", h, t);
+    char *zenity[] = {"zenity", "--error", "--no-markup", "--title", h, "--text", t, NULL};
+    char *kdialog[] = {"kdialog", "--title", h, "--error", t, NULL};
+    char *xmessage[] = {"xmessage", "-center", t, NULL};
+    // 0 and 1 are the person's own ways to close it.
+    int how = spawn(zenity);
+    if (how != 0 && how != 1) how = spawn(kdialog);
+    if (how != 0 && how != 1) spawn(xmessage);
+    free(h);
+    free(t);
+}
+
+// `pkg/ui` takes Wayland when it is there, and no Wayland program can bring its window back by itself.
+uint32_t gab_desk_can_hide(void) {
+    const char *w = getenv("WAYLAND_DISPLAY"), *x = getenv("DISPLAY");
+    return !(w && *w) && x && *x;
+}
+
+// The Vulkan driver of Mesa that draws with the processor.
+static bool lavapipe(char *out, size_t cap) {
+    static const char *const places[] = {"/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d", "/usr/local/share/vulkan/icd.d", "/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d", "/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d"};
+    for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
+        DIR *d = opendir(places[i]);
+        if (!d) continue;
+        for (struct dirent *e; (e = readdir(d));) {
+            if (strncmp(e->d_name, "lvp_icd", 7) != 0 || strstr(e->d_name, "i686")) continue;
+            snprintf(out, cap, "%s/%s", places[i], e->d_name);
+            closedir(d);
+            return true;
+        }
+        closedir(d);
+    }
+    return false;
+}
+
+uint32_t gab_desk_can_draw_alone(void) {
+    char p[1024];
+    return lavapipe(p, sizeof p);
+}
+void gab_desk_draw_alone(void) {
+    char p[1024];
+    if (!lavapipe(p, sizeof p)) return;
+    // The second name is the one that older loaders know.
+    setenv("VK_DRIVER_FILES", p, 1);
+    setenv("VK_ICD_FILENAMES", p, 1);
+}
+
+// Everything that happens comes over the bus.
+void gab_desk_begin(int32_t bell) { (void)bell; }
+void gab_desk_attach(uint64_t host) { g_host = host; }
+uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len) {
+    (void)out; (void)cap;
+    *len = 0;
+    return GAB_NEWS_NONE;
+}
+uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, const uint8_t *tip, size_t tip_len, const uint8_t *items, size_t items_len) {
+    (void)rgba; (void)rgba_len; (void)size; (void)tip; (void)tip_len; (void)items; (void)items_len;
+    return 0;
+}
+void gab_desk_badge(const uint8_t *text, size_t len) { (void)text; (void)len; }
+int32_t gab_desk_secret_get(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap, uint64_t *len) {
+    (void)name; (void)name_len; (void)out; (void)cap;
+    *len = 0;
+    return -1;
+}
+int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t *secret, size_t secret_len) {
+    (void)name; (void)name_len; (void)secret; (void)secret_len;
+    return -1;
+}
+uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap) {
+    (void)lines; (void)len; (void)out; (void)cap;
+    return 0;
+}
+
+// ---- the window manager of X11 --------------------------------------------------------------------
+#ifdef HAS_X11
+typedef struct {
+    xcb_connection_t *c;
+    xcb_window_t w, root;
+    float scale;
+} X;
+
+static bool window(X *x) {
+    void *c = NULL;
+    x->w = blood_linux_x11_window(g_host, &c, &x->scale);
+    if (!x->w) return false;
+    x->c = c;
+    x->root = xcb_setup_roots_iterator(xcb_get_setup(x->c)).data->root;
+    return true;
+}
+
+static xcb_atom_t atom(xcb_connection_t *c, const char *name) {
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, (uint16_t)strlen(name), name), NULL);
+    xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+    free(r);
+    return a;
+}
+
+static void ask(X *x, const char *type, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    xcb_client_message_event_t m = {.response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = x->w, .type = atom(x->c, type)};
+    m.data.data32[0] = a;
+    m.data.data32[1] = b;
+    m.data.data32[2] = c;
+    m.data.data32[3] = d;
+    xcb_send_event(x->c, 0, x->root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&m);
+    xcb_flush(x->c);
+}
+
+// Up to `n` numbers of a property; answers how many there are.
+static uint32_t numbers(X *x, xcb_window_t of, const char *name, uint32_t *out, uint32_t n) {
+    xcb_get_property_reply_t *r = xcb_get_property_reply(x->c, xcb_get_property(x->c, 0, of, atom(x->c, name), XCB_GET_PROPERTY_TYPE_ANY, 0, n), NULL);
+    uint32_t got = r && r->format == 32 ? (uint32_t)xcb_get_property_value_length(r) / 4u : 0;
+    if (got > n) got = n;
+    if (got) memcpy(out, xcb_get_property_value(r), got * 4u);
+    free(r);
+    return got;
+}
+
+void gab_desk_flash(void) {
+    X x;
+    if (window(&x)) ask(&x, "_NET_WM_STATE", 1, atom(x.c, "_NET_WM_STATE_DEMANDS_ATTENTION"), 0, 1);
+}
+
+void gab_desk_raise(void) {
+    X x;
+    if (!window(&x)) return;
+    xcb_map_window(x.c, x.w);
+    xcb_configure_window(x.c, x.w, XCB_CONFIG_WINDOW_STACK_MODE, (uint32_t[]){XCB_STACK_MODE_ABOVE});
+    // 2: as a pager, because the click was in the tray and not in this window.
+    ask(&x, "_NET_ACTIVE_WINDOW", 2, XCB_CURRENT_TIME, 0, 0);
+}
+
+uint32_t gab_desk_place(float *out, size_t n) {
+    X x;
+    if (n < 5 || !window(&x)) return 0;
+    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(x.c, xcb_get_geometry(x.c, x.w), NULL);
+    xcb_translate_coordinates_reply_t *t = xcb_translate_coordinates_reply(x.c, xcb_translate_coordinates(x.c, x.w, x.root, 0, 0), NULL);
+    uint32_t ok = g && t;
+    if (ok) {
+        // A program places its frame and sizes what is in it.
+        uint32_t frame[4] = {0}, state[32];
+        numbers(&x, x.w, "_NET_FRAME_EXTENTS", frame, 4);
+        uint32_t count = numbers(&x, x.w, "_NET_WM_STATE", state, 32), wide = atom(x.c, "_NET_WM_STATE_MAXIMIZED_HORZ"), high = atom(x.c, "_NET_WM_STATE_MAXIMIZED_VERT"), full = 0;
+        for (uint32_t i = 0; i < count; i++) full |= (state[i] == wide ? 1u : 0u) | (state[i] == high ? 2u : 0u);
+        out[0] = ((float)t->dst_x - (float)frame[0]) / x.scale;
+        out[1] = ((float)t->dst_y - (float)frame[2]) / x.scale;
+        out[2] = (float)g->width / x.scale;
+        out[3] = (float)g->height / x.scale;
+        out[4] = full == 3u ? 1.0f : 0.0f;
+    }
+    free(g);
+    free(t);
+    return ok ? 5 : 0;
+}
+
+void gab_desk_move(float left, float top, float w, float h, uint32_t maximised) {
+    X x;
+    if (!window(&x)) return;
+    uint32_t v[4] = {(uint32_t)(int32_t)lroundf(left * x.scale), (uint32_t)(int32_t)lroundf(top * x.scale), (uint32_t)lroundf(w * x.scale), (uint32_t)lroundf(h * x.scale)};
+    xcb_configure_window(x.c, x.w, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, v);
+    if (maximised) ask(&x, "_NET_WM_STATE", 1, atom(x.c, "_NET_WM_STATE_MAXIMIZED_HORZ"), atom(x.c, "_NET_WM_STATE_MAXIMIZED_VERT"), 1);
+    xcb_flush(x.c);
+}
+
+// Asked before there is a window too, so it has a connection of its own.
+uint32_t gab_desk_screens(float *out, size_t n) {
+    X x = {.scale = 1.0f};
+    bool own = !window(&x);
+    if (own) {
+        if (!gab_desk_can_hide()) return 0;
+        x.scale = 1.0f;
+        x.c = xcb_connect(NULL, NULL);
+        if (xcb_connection_has_error(x.c)) {
+            xcb_disconnect(x.c);
+            return 0;
+        }
+        x.root = xcb_setup_roots_iterator(xcb_get_setup(x.c)).data->root;
+    }
+    uint32_t area[4] = {0}, at = 0;
+    bool bounded = numbers(&x, x.root, "_NET_WORKAREA", area, 4) == 4;
+    xcb_randr_get_screen_resources_current_reply_t *r = xcb_randr_get_screen_resources_current_reply(x.c, xcb_randr_get_screen_resources_current(x.c, x.root), NULL);
+    int count = r ? xcb_randr_get_screen_resources_current_crtcs_length(r) : 0;
+    for (int i = 0; i < count && at + 4 <= n; i++) {
+        xcb_randr_get_crtc_info_reply_t *c = xcb_randr_get_crtc_info_reply(x.c, xcb_randr_get_crtc_info(x.c, xcb_randr_get_screen_resources_current_crtcs(r)[i], r->config_timestamp), NULL);
+        if (c && c->width && c->height) {
+            // The work area is one for all screens, so it only cuts off what lies at their outer edges.
+            float l = c->x, t = c->y, e = l + c->width, b = t + c->height;
+            if (bounded) {
+                l = fmaxf(l, (float)area[0]);
+                t = fmaxf(t, (float)area[1]);
+                e = fminf(e, (float)area[0] + (float)area[2]);
+                b = fminf(b, (float)area[1] + (float)area[3]);
+            }
+            if (e > l && b > t) {
+                out[at++] = l / x.scale;
+                out[at++] = t / x.scale;
+                out[at++] = (e - l) / x.scale;
+                out[at++] = (b - t) / x.scale;
+            }
+        }
+        free(c);
+    }
+    free(r);
+    if (own) xcb_disconnect(x.c);
+    return at;
+}
+#else
+void gab_desk_flash(void) {}
+void gab_desk_raise(void) {}
+uint32_t gab_desk_place(float *out, size_t n) {
+    (void)out; (void)n;
+    return 0;
+}
+void gab_desk_move(float x, float y, float w, float h, uint32_t maximised) { (void)x; (void)y; (void)w; (void)h; (void)maximised; }
+uint32_t gab_desk_screens(float *out, size_t n) {
+    (void)out; (void)n;
+    return 0;
+}
+#endif

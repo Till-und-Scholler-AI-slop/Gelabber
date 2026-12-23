@@ -14,6 +14,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
         let to = "$folder/${host.system.last_part(path)}"
         if (try std.sys.Fs.copy_file(path, to)) is .Ok(_) { .At { path: to } } else { .Failed }
     }
+    fn put_at(path: str, to: str) -> host.window.Put { .No }
     fn browse(href: str) -> bool { (try std.sys.write_text("$folder/browser", href)).is_ok() }
     fn show(path: str) -> bool { (try std.sys.write_text("$folder/shown", path)).is_ok() }
     fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
