@@ -19,7 +19,6 @@ pub struct State {
     key: str = ""
     busy: bool = false
     wrong: Option<model.Refusal> = .None
-    menu: bool = false
     giving: Giving = Giving {}
     into: Coming = Coming {}
     /// Just made or joined, and shown as soon as it arrives.
@@ -36,7 +35,6 @@ pub enum Msg {
     Name { text: str }
     Create
     Shut
-    Menu
     PickRoles
     Settings(model.Id<model.Server>)
     /// What members showed to the moderators.
@@ -44,6 +42,8 @@ pub enum Msg {
     Report(model.Id<model.Server>)
     Leave
     Invite(InviteMsg)
+    /// What tells the person of new things in a place.
+    Notify(model.Notify.Place, app.notify.Act)
 }
 
 impl view.Typed for Msg {
@@ -56,7 +56,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Room(id) => c.open_room(id)
         .People => c.flip_side(.Members)
         .New(form) => {
-            s.menu = false
             s.into = Coming {}
             s.form = form
             s.name = ""
@@ -70,23 +69,17 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Shut => {
             take_back(mut s, mut c)
             s.form = .None
-            s.menu = false
         }
-        .Menu => s.menu = !s.menu
         .PickRoles => {
-            s.menu = false
             c.news.push(.Chosen { tag: "roles.pick" })
         }
         .Settings(server) => {
-            s.menu = false
             c.go(.Settings { of: .Server { server }, section: "" })
         }
         .Flags(server) => {
-            s.menu = false
             c.go(.Settings { of: .Server { server }, section: "flags" })
         }
         .Report(server) => {
-            s.menu = false
             c.report(.Server(server), false)
         }
         .Leave => { if c.server is .Some(server) && !s.busy {
@@ -94,6 +87,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.ask(.Server(.Leave { server }))
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
+        .Notify(place, a) => {
+            app.notify.act(a, place, mut c)
+        }
     }
 }
 

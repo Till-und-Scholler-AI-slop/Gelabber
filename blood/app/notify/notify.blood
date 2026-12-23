@@ -15,23 +15,101 @@ pub struct State {
     left: bool = false
     /// Where the person stood before the last "Als gelesen markieren".
     marks: Vec<model.Notify.Mark> = []
+    /// The place whose settings are open in a dialog.
+    open: Option<model.Notify.Place> = .None
+    inbox: Inbox = Inbox {}
+    /// The setting that is on its way to the server.
+    saving: str = ""
 }
+
+/// Under these names a stored setting says so.
+const LEVEL: str = "notify.level"
+const EVERYONE: str = "notify.everyone"
+const CALLS: str = "notify.calls"
+const LIVES: str = "notify.lives"
+const HIDE: str = "notify.hide"
+const REACTIONS: str = "notify.reactions"
+const DOTS: str = "notify.dots"
+
+@derive(Eq, Show)
+pub struct Ask { place: model.Notify.Place, a: Act }
+@derive(Eq, Show)
+pub struct Pick { place: model.Notify.Place, i: u64 }
 
 @derive(Eq, Show)
 pub enum Msg {
     /// Marks as read, and offers to undo it.
     Read(model.Notify.Area)
+    /// To the first new message of the open room.
+    ToFirst
+    In(Ask)
+    /// One of `LEVELS`.
+    Level(Pick)
+    NoEveryone(model.Id<model.Server>)
+    Calls(model.Id<model.Server>)
+    LivesOf(model.Id<model.Server>)
+    /// The place follows the one around it again.
+    Reset(model.Notify.Place)
+    Shut
+    /// The page with all of them.
+    Settings
+    Inbox(InboxMsg)
+    Hide
+    Reactions(u64)
+    Lives
+    Dots
 }
 
 impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
-    match move m {
-        .Read(area) => c.mark_read(move area)
+    match m {
+        .Read(area) => c.mark_read(area.clone())
+        .ToFirst => c.open_new()
+        .In(x) => act(x.a, x.place, mut c)
+        .Level(p) => {
+            let level = LEVELS[p.i]
+            change(p.place, mut c) { mut x => x.level = level }
+            s.saving = LEVEL.clone()
+        }
+        .NoEveryone(id) => {
+            change(.Server(id), mut c) { mut x => x.no_everyone = !x.no_everyone }
+            s.saving = EVERYONE.clone()
+        }
+        .Calls(id) => {
+            change(.Server(id), mut c) { mut x => x.calls = !x.calls }
+            s.saving = CALLS.clone()
+        }
+        .LivesOf(id) => {
+            let usual = c.notice.prefs.lives
+            change(.Server(id), mut c) { mut x =>
+                let on = !(x.lives ?? usual)
+                x.lives = if on == usual { .None } else { .Some(on) }
+            }
+            s.saving = LIVES.clone()
+        }
+        .Reset(place) => {
+            c.offer(lang.notify.follows_again(c.language, c.place_name(place)), c.t(lang.notify.UNDO), before(c, place))
+            c.ask(.Notify(.Choose(model.Notify.Choice { place: place.clone() })))
+        }
+        .Shut => s.open = .None
+        .Settings => {
+            s.open = .None
+            c.go(.Settings { of: .You, section: SECTION.clone() })
+        }
+        .Inbox(x) => on_inbox(mut s.inbox, x, mut c)
+        .Hide => prefer(mut s, HIDE, mut c) { mut p => p.hide = !p.hide }
+        .Reactions(i) => prefer(mut s, REACTIONS, mut c) { mut p => p.reactions = REACT[i] }
+        .Lives => prefer(mut s, LIVES, mut c) { mut p => p.lives = !p.lives }
+        .Dots => {
+            c.choose(NO_DOT, !c.chose(NO_DOT, false))
+            c.done(DOTS)
+        }
     }
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    hear_inbox(mut s.inbox, news, mut c)
     match news {
         .Started | .Opened(_) => {
             s.told = .None
@@ -39,13 +117,21 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             read_on(mut s, mut c)
         }
         .Chosen { tag } => {
+            if tag.starts_with(BEFORE) {
+                let old = try std.json.decode<model.Notify.Choice>(tag[BEFORE.len()..tag.len()])
+                if old is .Ok(was) { c.ask(.Notify(.Choose(was.clone()))) }
+            }
             if tag != UNDO { return }
             // The open room would be read again at once.
             c.held = true
             s.left = false
             c.ask(.Notify(.Restore { marks: std.mem.replace(mut s.marks, []) }))
         }
-        .Went => read_on(mut s, mut c)
+        .Went => {
+            s.open = .None
+            read_on(mut s, mut c)
+        }
+        .Notices(place) => s.open = .Some(place.clone())
         .Front | .Newest => {
             if c.held { settle(mut s, mut c) }
             read_on(mut s, mut c)
@@ -71,10 +157,33 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.marks = marks.clone()
             c.offer(lang.notify.marked(c.language, marks.len()), c.t(lang.notify.UNDO), UNDO.clone())
         }
-        .No { command: .Notify(_), refusal } => c.say(lang.refusal(c.language, refusal))
+        .Yes { command: .Notify(.Choose(_) | .Prefs(_)), .. } => { if !s.saving.is_empty() { c.done(std.mem.replace(mut s.saving, "")) } }
+        .No { command: .Notify(_), refusal } => c.fault(lang.refusal(c.language, refusal))
         .SignedOut => s = State {}
         _ => {}
     }
+}
+
+const REACT: [model.Notify.Reactions; 3] = [.Off, .Direct, .Everywhere]
+
+/// Changes what holds for the whole account.
+fn prefer(mut s: State, key: str, mut c: app.base.Core, how: (mut model.Notify.Prefs) -> ()) {
+    let p = c.notice.prefs
+    how(mut p)
+    c.ask(.Notify(.Prefs(p)))
+    s.saving = key.clone()
+}
+
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    if c.place.is_settings() || !(c.session is .In) { return out }
+    out.push(app.base.Short<Msg> { key: c.combo("i", false), what: c.t(lang.notify.OPEN_INBOX), msg: .Inbox(.Flip) })
+    if c.room is .Some(room) && c.unread.contains(room) {
+        if c.line.is_some() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "PageUp", shift: true }, what: c.t(lang.notify.TO_FIRST), msg: .ToFirst }) }
+        if !c.is_reading() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "Escape" }, what: c.t(lang.notify.MARK_READ), msg: .Read(.Room(room)) }) }
+    }
+    if c.server is .Some(id) { out.push(app.base.Short<Msg> { key: app.base.Key { key: "Escape", shift: true }, what: c.t(lang.notify.READ_SERVER), msg: .Read(.Server(id)) }) }
+    out
 }
 
 /// A room that is kept unread: leaving its end and staying there again ends that.

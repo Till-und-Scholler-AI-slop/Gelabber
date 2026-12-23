@@ -34,6 +34,12 @@ pub fn Fake.stand(mut f: Fake, me: model.Id<model.User>, room: model.Id<model.Ro
     f.tell(.Notify(.Unread(f.unread(me, room))))
 }
 
+/// The person sets what notifies them somewhere, on this or another device.
+pub fn Fake.set_choice(mut f: Fake, choice: model.Notify.Choice) {
+    f.notice.put(choice)
+    f.tell(.Notify(.Chosen(choice.clone())))
+}
+
 fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -> model.Reply fails { model.Refusal } {
     match c {
         .Seen { room, upto } => {
@@ -61,8 +67,7 @@ fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -
         }
         .Count { room } => .Notify(.Counted(f.unread(me, room)))
         .Choose(choice) => {
-            f.notice.put(choice)
-            f.tell(.Notify(.Chosen(choice.clone())))
+            f.set_choice(choice)
             .Done
         }
         .Prefs(p) => {

@@ -12,6 +12,7 @@ pub struct Sample {
     /// Voice channels.
     lounge: model.Id<model.Room>
     kitchen: model.Id<model.Room>
+    photos: model.Id<model.Room>
     /// In the other server.
     trips: model.Id<model.Room>
 }
@@ -32,13 +33,13 @@ pub fn sample() -> Sample {
     let trips = f.add_room(north, .Text, "touren")
     let general = f.add_room(sofa, .Text, "allgemein")
     let plans = f.add_room(sofa, .Text, "pläne")
-    let _ = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
+    let photos = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
     let lounge = f.add_room(sofa, .Voice, "Wohnzimmer")
     let kitchen = f.add_room(sofa, .Voice, "Küche")
     f.me = .Some(rafi)
     talk(mut f, general, rafi, mira, till, ada)
     f.now_ms = NOW
-    Sample { fake: move f, rafi, mira, till, sofa, general, plans, lounge, kitchen, trips }
+    Sample { fake: move f, rafi, mira, till, sofa, general, plans, photos, lounge, kitchen, trips }
 }
 
 fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.User>, mira: model.Id<model.User>, till: model.Id<model.User>, ada: model.Id<model.User>) {

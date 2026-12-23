@@ -259,6 +259,19 @@ fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64) {
 
 /// Scrolls everything around the node `id` until it is in sight; with `middle` a row of a list goes to
 /// the middle of it, and anything else to the top of its pane.
+/// Moves the list so that the row is among the drawn ones. False if there is no such list or row.
+fn Desk.mount(mut d: Desk, mut a: app.shell.App, list: u64, row: u64) -> bool needs { TextHost } {
+    if list == 0 { return false }
+    let at: Option<u64> = .None
+    if a.feed(list) is .Some(f) { for i in 0..f.rows.len() { if f.rows[i].key == row { at = .Some(i) } } }
+    let .Some(ix) = at else { return false }
+    let r = d.rolls.remove(list) ?? Roll {}
+    r.spot = .Row { key: row, ix, y: 0.0 }
+    d.rolls.insert(list, move r)
+    d.settle(mut a)
+    true
+}
+
 fn Desk.reach(mut d: Desk, a: app.shell.App, id: u32, middle: bool) {
     let way: Vec<u32> = []
     let _ = trail(a.screen.root, id, mut way)

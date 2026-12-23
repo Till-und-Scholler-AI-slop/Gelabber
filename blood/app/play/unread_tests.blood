@@ -36,7 +36,10 @@ test "MSG-149 a channel shows a dot for messages and a number for mentions, and 
     // The room in front of the person shows nothing.
     says(mut p, general, mira, "Hier bin ich", .None)
     assert p.has("allgemein")
+    // It opens at the first new one, so the rest is still unread until the person is at the end.
     p.press("pläne, mehr als 99 ungelesene Benachrichtigungen")
+    assert p.has("pläne, mehr als 99 ungelesene Benachrichtigungen")
+    sight(mut p, true, true)
     assert p.has("pläne") && p.has("Sofa")
 }
 
@@ -118,5 +121,6 @@ test "MSG-155 a room kept unread stays so until the person comes back to its end
     p.press("pläne")
     assert p.has("allgemein, ungelesen")
     p.press("allgemein, ungelesen")
+    sight(mut p, true, true)
     assert p.has("allgemein")
 }
