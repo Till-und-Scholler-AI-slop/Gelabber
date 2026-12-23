@@ -1,0 +1,225 @@
+/// Keeps every client's picture of its servers right. A command only changes the world; from here
+/// each client gets what is new for it. So a channel appears when a role lets somebody see it and
+/// vanishes when the last one is taken away, whichever command did that.
+namespace srv.live
+
+/// What of a server changed since the last commit.
+priv struct Stale {
+    server: model.Id<model.Server>
+    record: bool = false
+    board: bool = false
+    holds: bool = false
+    rooms: Vec<model.Id<model.Room>> = []
+    /// With whether they were a member at the last commit.
+    members: Vec<(model.Id<model.User>, bool)> = []
+}
+
+priv enum Mark { Record, Board, Holds, Room(model.Id<model.Room>), Member { user: model.Id<model.User>, was: bool } }
+
+priv fn mark(mut w: World, server: model.Id<model.Server>, mark: Mark) {
+    let i = w.stale.find_index({ s => s.server == server }) ?? w.stale.len()
+    if i == w.stale.len() { w.stale.push(Stale { server }) }
+    match mark {
+        .Record => w.stale[i].record = true
+        .Board => w.stale[i].board = true
+        .Holds => w.stale[i].holds = true
+        .Room(id) => if !w.stale[i].rooms.contains(id) { w.stale[i].rooms.push(id) }
+        .Member { user, was } => if !w.stale[i].members.any({ m => m.0 == user }) { w.stale[i].members.push((user, was)) }
+    }
+}
+
+/// The channels and categories of a server that this person sees, in the order of their place.
+pub fn World.rooms_seen(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> Vec<model.Room> { w.seen_among(user, server, w.rooms_of(server)) }
+
+priv fn World.seen_among(w: World, user: model.Id<model.User>, server: model.Id<model.Server>, rooms: Vec<model.Room>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    let .Some(c) = w.servers.get_view(server) else { return out }
+    let .Some(s) = c.members.get_view(user) else { return out }
+    // A category shows when one of its channels does, an empty one by its own list.
+    let shown: Set<model.Id<model.Room>> = Set.new()
+    let filled: Set<model.Id<model.Room>> = Set.new()
+    for r in rooms {
+        let .Some(parent) = r.parent else { continue }
+        let _ = filled.insert(parent)
+        if w.rule_admits(s.is, r.id) { let _ = shown.insert(parent) }
+    }
+    for r in rooms {
+        let sees = if r.kind == .Category && filled.contains(r.id) { shown.contains(r.id) } else { w.rule_admits(s.is, r.id) }
+        if sees { out.push(r.clone()) }
+    }
+    out
+}
+
+priv fn World.rule_admits(w: World, m: rights.Member, room: model.Id<model.Room>) -> bool {
+    let .Some(rule) = w.rules.get_view(room) else { return false }
+    m.sees(rule)
+}
+
+/// The holds this person may know of: their own, and all of them for who moderates members.
+pub fn World.holds_seen(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> Vec<model.Hold> {
+    let out: Vec<model.Hold> = []
+    let .Some(c) = w.servers.get_view(server) else { return out }
+    let .Some(me) = c.members.get_view(user) else { return out }
+    if !me.is.held.has(.ModerateMembers) {
+        if hold_of(me) is .Some(h) { out.push(h.clone()) }
+        return out
+    }
+    for s in c.members.values_view() { if hold_of(s) is .Some(h) { out.push(h.clone()) } }
+    out
+}
+
+priv fn hold_of(s: Seat) -> Option<model.Hold> {
+    let h = s.is.hold
+    if h.timeout_until_ms == 0 && !h.rules_open { return .None }
+    .Some(model.Hold { user: s.member.user, timeout_until_ms: h.timeout_until_ms, rules_open: h.rules_open })
+}
+
+/// Everybody on a server, as this person sees them.
+pub fn World.members_seen(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> model.Server.Members {
+    let members: Vec<model.Member> = []
+    if w.servers.get_view(server) is .Some(c) { for s in c.members.values_view() { members.push(s.member.clone()) } }
+    model.Server.Members { server, members, holds: w.holds_seen(user, server) }
+}
+
+priv fn sync(mut w: World) {
+    for st in move std.mem.replace(mut w.stale, []) {
+        w.laws += 1
+        w.sync_server(st)
+    }
+}
+
+/// Events that are the same for everybody who gets them, each made when the first one needs it.
+priv struct Shared {
+    record: Option<u64> = .None
+    board: Option<u64> = .None
+    rooms: Map<model.Id<model.Room>, u64> = Map.new()
+    gone: Map<model.Id<model.Room>, u64> = Map.new()
+    members: Map<model.Id<model.User>, u64> = Map.new()
+}
+
+priv fn World.sync_server(mut w: World, st: Stale) {
+    let id = st.server
+    let rooms = w.rooms_of(id)
+    let shared = Shared {}
+    for i in 0..w.sessions.len() {
+        let user = w.sessions[i].who.user
+        let knew = w.sessions[i].servers.contains(id)
+        let inside = w.member(id, user).is_some()
+        if !knew && !inside { continue }
+        if !inside {
+            w.forget_server(i, id)
+            continue
+        }
+        if !knew {
+            w.show_server(i, id, rooms)
+            continue
+        }
+        if st.record { w.hand_record(i, id, mut shared) }
+        if st.board { w.hand_board(i, id, mut shared) }
+        for (m, was) in st.members { w.hand_member(i, id, m, was, mut shared) }
+        if st.board || !st.rooms.is_empty() || st.members.any({ m => m.0 == user }) { w.hand_rooms(i, st, rooms, mut shared) }
+        if st.board || st.holds || !st.members.is_empty() { w.hand_holds(i, id) }
+    }
+}
+
+priv fn World.hand_own(mut w: World, i: u64, event: model.Server.Event) {
+    let at = keep_event(mut w, .Server(event.clone()))
+    hand(mut w, i, at)
+}
+
+priv fn World.forget_server(mut w: World, i: u64, id: model.Id<model.Server>) {
+    let _ = w.sessions[i].servers.remove(id)
+    let _ = w.sessions[i].holds.remove(id)
+    let rest = std.mem.replace(mut w.sessions[i].rooms, Map.new())
+    rest.retain({ _, s => s != id })
+    w.sessions[i].rooms = move rest
+    w.hand_own(i, .Left(id))
+}
+
+/// The whole server, for a client that did not have it.
+priv fn World.show_server(mut w: World, i: u64, id: model.Id<model.Server>, all: Vec<model.Room>) {
+    let user = w.sessions[i].who.user
+    let .Some(c) = w.servers.get_view(id) else { return }
+    let rooms = w.seen_among(user, id, all)
+    let members = w.members_seen(user, id)
+    let event = model.Server.Event.Joined { server: c.server.clone(), board: c.board.clone(), members: members.clone(), rooms: rooms.clone(), people: w.people_of(c.members.keys_view().to_vec()) }
+    let _ = w.sessions[i].servers.insert(id)
+    w.sessions[i].holds.insert(id, members.holds.clone())
+    for r in rooms { w.sessions[i].rooms.insert(r.id, id) }
+    w.hand_own(i, event)
+    for r in rooms { w.hand_call(i, r.id) }
+}
+
+/// The call that runs in a room which somebody sees for the first time.
+priv fn World.hand_call(mut w: World, i: u64, room: model.Id<model.Room>) {
+    let .Some(c) = w.call_in(room) else { return }
+    let at = keep_event(mut w, .Call(.Now(c)))
+    hand(mut w, i, at)
+}
+
+priv fn World.hand_record(mut w: World, i: u64, id: model.Id<model.Server>, mut shared: Shared) {
+    if shared.record is .None {
+        let .Some(c) = w.servers.get_view(id) else { return }
+        let event = model.Event.Server(.Changed(c.server.clone()))
+        shared.record = .Some(keep_event(mut w, event))
+    }
+    hand(mut w, i, shared.record ?? 0)
+}
+
+priv fn World.hand_board(mut w: World, i: u64, id: model.Id<model.Server>, mut shared: Shared) {
+    if shared.board is .None {
+        let .Some(c) = w.servers.get_view(id) else { return }
+        let event = model.Event.Server(.Board(c.board.clone()))
+        shared.board = .Some(keep_event(mut w, event))
+    }
+    hand(mut w, i, shared.board ?? 0)
+}
+
+priv fn World.hand_member(mut w: World, i: u64, id: model.Id<model.Server>, user: model.Id<model.User>, was: bool, mut shared: Shared) {
+    if shared.members.lookup(user) is .Some(at) {
+        hand(mut w, i, at)
+        return
+    }
+    let event = match w.member(id, user) {
+        .Some(member) if was => model.Server.Event.Member { server: id, member }
+        .Some(member) => {
+            let .Some(u) = w.people.get_cloned(user) else { return }
+            model.Server.Event.Arrived { server: id, member, user: u }
+        }
+        .None if was => model.Server.Event.Gone { server: id, user }
+        .None => return
+    }
+    let at = keep_event(mut w, .Server(event))
+    shared.members.insert(user, at)
+    hand(mut w, i, at)
+}
+
+/// Shows what this person sees now and did not before, or what changed, and takes away the rest.
+priv fn World.hand_rooms(mut w: World, i: u64, st: Stale, all: Vec<model.Room>, mut shared: Shared) {
+    let user = w.sessions[i].who.user
+    let sees: Set<model.Id<model.Room>> = Set.new()
+    for r in w.seen_among(user, st.server, all) {
+        let _ = sees.insert(r.id)
+        let new = !w.sessions[i].rooms.contains(r.id)
+        if !new && !st.rooms.contains(r.id) { continue }
+        w.sessions[i].rooms.insert(r.id, st.server)
+        let at = shared.rooms.lookup(r.id) ?? keep_event(mut w, .Server(.Room(r.clone())))
+        shared.rooms.insert(r.id, at)
+        hand(mut w, i, at)
+        if new { w.hand_call(i, r.id) }
+    }
+    for (room, server) in w.sessions[i].rooms.entries() {
+        if server != st.server || sees.contains(room) { continue }
+        let _ = w.sessions[i].rooms.remove(room)
+        let at = shared.gone.lookup(room) ?? keep_event(mut w, .Server(.RoomGone(room)))
+        shared.gone.insert(room, at)
+        hand(mut w, i, at)
+    }
+}
+
+priv fn World.hand_holds(mut w: World, i: u64, id: model.Id<model.Server>) {
+    let holds = w.holds_seen(w.sessions[i].who.user, id)
+    if w.sessions[i].holds.lookup(id) == .Some(holds.clone()) { return }
+    w.sessions[i].holds.insert(id, holds.clone())
+    w.hand_own(i, .Holds { server: id, holds })
+}

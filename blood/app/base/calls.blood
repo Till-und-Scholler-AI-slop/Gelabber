@@ -65,6 +65,8 @@ fn Calls.apply(mut c: Calls, e: model.Call.Event) {
             call.sitters = [x.clone() for x in call.sitters if x.seat.id != seat.id]
             c.put(call)
         }
+        // `pkg app.calls` follows with this device.
+        .Go { .. } => {}
     }
 }
 

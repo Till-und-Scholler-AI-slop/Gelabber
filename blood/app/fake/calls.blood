@@ -117,3 +117,130 @@ fn Fake.quit(mut f: Fake) {
     for call in f.calls { for s in call.sitters { if s.seat.id == mine.id { there = true } } }
     if there { f.rise(mine, .Left) }
 }
+
+/// The member and the server of a room, as `pkg rights` sees them.
+fn Fake.law_at(f: Fake, room: model.Id<model.Room>, user: model.Id<model.User>) -> rights.Access fails { model.Refusal } {
+    for r in f.rooms {
+        if r.id != room { continue }
+        for i in 0..f.servers.len() {
+            if r.server != .Some(f.servers[i].id) { continue }
+            let law = rights.Server.of(f.servers[i], f.boards[i])
+            return f.judged(i, user)?.access(law.room_of(r))
+        }
+    }
+    fail .Missing
+}
+
+/// What somebody is on the server at this place of the list.
+fn Fake.judged(f: Fake, i: u64, user: model.Id<model.User>) -> rights.Member fails { model.Refusal } {
+    for m in f.members[i].members {
+        if m.user != user { continue }
+        let hold = model.Hold { user }
+        for h in f.members[i].holds { if h.user == user { hold = h.clone() } }
+        return rights.Server.of(f.servers[i], f.boards[i]).member_of(m, hold, false)
+    }
+    fail .Missing
+}
+
+fn Fake.place_of(f: Fake, server: model.Id<model.Server>) -> u64 fails { model.Refusal } { f.servers.find_index({ s => s.id == server }) ?? fail .Missing }
+
+/// The rights in our call again, after something changed that they hang on.
+fn Fake.review(mut f: Fake) {
+    let .Some(mine) = f.seat.clone() else { return }
+    match (try f.seat_rights(mine.room, mine.user)) {
+        .Ok(rights) => f.out.push(.Call(.Rights { rights }))
+        .Err(_) => f.rise(mine, .Removed)
+    }
+}
+
+fn Fake.seat_rights(f: Fake, room: model.Id<model.Room>, user: model.Id<model.User>) -> model.Call.Rights fails { model.Refusal } {
+    let may = f.law_at(room, user)?.seat(f.now_ms)?
+    model.Call.Rights { hear: may.hears, speak: may.speaks, open_mic: may.open_mic, camera: may.camera, live: may.live }
+}
+
+/// A moderator takes somebody's voice or hearing, or gives it back.
+pub fn Fake.silence(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>, muted: bool, deafened: bool) {
+    let i = f.servers.find_index({ s => s.id == server }) ?? return
+    for m in mut f.members[i].members {
+        if m.user != user { continue }
+        m.muted = muted
+        m.deafened = deafened
+    }
+    for m in f.members[i].members { if m.user == user { f.tell(.Server(.Member { server, member: m.clone() })) } }
+    f.review()
+}
+
+/// Changes a server's roles, safety or channel for people who are away.
+pub fn Fake.put_board(mut f: Fake, b: model.Board) {
+    let i = f.boards.find_index({ x => x.server == b.server }) ?? return
+    f.boards[i] = b.clone()
+    f.tell(.Server(.Board(b.clone())))
+    f.review()
+}
+
+pub fn Fake.put_room(mut f: Fake, r: model.Room) {
+    for x in mut f.rooms { if x.id == r.id { x = r.clone() } }
+    f.tell(.Server(.Room(r.clone())))
+    f.review()
+}
+
+/// The server sends our device to another channel.
+pub fn Fake.send(mut f: Fake, room: model.Id<model.Room>, why: model.Call.Sent) { if f.seat is .Some(s) { f.tell(.Call(.Go { seat: s.id, room, why })) } }
+
+fn Fake.seats_of(f: Fake, user: model.Id<model.User>) -> Vec<model.Seat> {
+    let out: Vec<model.Seat> = []
+    for call in f.calls { for s in call.sitters { if s.seat.user == user { out.push(s.seat.clone()) } } }
+    out
+}
+
+fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Join { room, leaving, alone } => {
+            let inside: Set<model.Id<model.User>> = Set.new()
+            for call in f.calls { if call.room == room { for s in call.sitters { let _ = inside.insert(s.seat.user) } } }
+            f.law_at(room, me)?.check(.Join { inside: inside.len(), moved: false, back: inside.contains(me) }, f.now_ms)?
+            let rights = f.seat_rights(room, me)?
+            for s in f.seats_of(me) { if alone || leaving == .Some(s.id) { f.rise(s, if alone { .Elsewhere } else { .Moved }) } }
+            let seat = model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: me }
+            // The ticket names the seat, so that `engine` finds it.
+            return .Call(.Seat { seat: seat.clone(), rights, join: model.Call.Join { ticket: std.json.encode(seat), udp: 1, hashes: [], certificates: "" } })
+        }
+        .Leave { seat } => { for s in f.seats_of(me) { if s.id == seat { f.rise(s, .Left) } } }
+        .SetStatus { room, text } => {
+            let seated = f.seats_of(me).any({ s => s.room == room })
+            f.law_at(room, me)?.check(.SetStatus { seated }, f.now_ms)?
+            f.write_status(room, text.trim())
+        }
+        .Silence { server, user, muted, deafened } => {
+            let i = f.place_of(server)?
+            f.judged(i, me)?.check_person(f.judged(i, user)?, .Mute, f.now_ms)?
+            f.silence(server, user, muted, deafened)
+        }
+        .Remove { server, user } => {
+            let i = f.place_of(server)?
+            f.judged(i, me)?.check_person(f.judged(i, user)?, .Disconnect, f.now_ms)?
+            for s in f.seats_of(user) { f.rise(s, .Moderator) }
+        }
+        .Fetch { user, room } => {
+            f.law_at(room, user)?.check(.Join { inside: 0, moved: true, back: false }, f.now_ms)?
+            for s in f.seats_of(user) {
+                f.rise(s, .Moved)
+                f.sit(user, room, model.Call.State {})
+            }
+        }
+        .Arrange { room, most, quality } => { for r in f.rooms.clone() { if r.id == room { f.put_room(model.Room { most, quality, ..r.clone() }) } } }
+        .SetAway { server, away } => {
+            let i = f.place_of(server)?
+            f.judged(i, me)?.check(.Manage, f.now_ms)?
+            f.put_board(model.Board { away: away.clone(), ..f.boards[i].clone() })
+        }
+        .Awake => {}
+    }
+    .Done
+}
+
+/// What people write about the call of a room.
+pub fn Fake.write_status(mut f: Fake, room: model.Id<model.Room>, text: str) {
+    for call in mut f.calls { if call.room == room { call.status = text.clone() } }
+    for call in f.calls { if call.room == room { f.tell(.Call(.Now(call.clone()))) } }
+}

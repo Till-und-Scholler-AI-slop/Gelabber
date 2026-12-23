@@ -95,8 +95,9 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
 rows, the memory and the events of a refused command are taken back, and events go out only after the
 commit. After a job the same command runs again from its first line, so it decides on the world as it is
 then. `World` holds the open sessions and a copy of the people, servers, rooms and members, so that a
-right costs no query. Events go into an outbox with an audience (`.User`, `.Near`, `.Room`, `.Server`);
-`srv.live` finds the sessions and asks `may` for each. No subject writes to a socket.
+right costs no query. Events go into an outbox with an audience (`.User`, `.Near`, `.Room`, `.Server`, `.Holders`);
+`srv.live` finds the sessions and asks `pkg rights` for each. Servers, rooms, roles and members send no events of their own: after
+each command `srv.live` compares what a client was told with what its person may see now, and sends the difference. No subject writes to a socket.
 
 `srv.app` is the server without a socket: one line per subject in `srv/app/subjects.blood`. `edge` gives
 it texts and requests and carries out what comes back. Section 8 of the handbook says how to add a
