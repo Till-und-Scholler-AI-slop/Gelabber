@@ -185,6 +185,8 @@ Linux tests start in a fresh container.
 - `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (until 0.0.21, read).
 - A closure that ends a `for` or `if` header needs parentheses. Closures cannot sit in locals or fields.
 - Live layers are called `std.sys.Clock.Live`. `sql.sqlite.Memory` needs `std.sys.Clock` (new in 0.0.20, read).
+- `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
+  `mark` reaches SIMD through `std.url`. Use `verify.property(seed: 9, trials: 50) { mut t => ... }` instead; it runs natively.
 - `Map` and `Set` can be attacked with chosen keys; use `std.SecureMap` for input from the network (read).
 - `std.crypto` and `pkg/tls` are unaudited. TLS ends in a proxy or an audited C library (read).
 

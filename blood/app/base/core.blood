@@ -74,6 +74,8 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    /// The address of the installation. Links to its servers and channels start with it.
+    public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
     calls: Calls = Calls {}
 
@@ -279,6 +281,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
+    c.public = s.public.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
@@ -313,7 +316,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Board(board)) => c.rejudge(board.server) { mut r => r.board = board.clone() }
         .Server(.Holds { server, holds }) => c.rejudge(server) { mut r => r.holds = holds.clone() }
         .Server(.Member { server, member }) => c.put_seat(server, member)
-        .Server(.Departed { server, user }) => {
+        .Server(.Gone { server, user }) => {
             let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
             c.rev += 1
         }
@@ -337,33 +340,62 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.meet(user)
             c.put_seat(server, member)
         }
-        .Message(.New { message, .. } | .Edited(message)) => {
-            let isnew = e is .Message(.New { .. })
-            if c.histories.remove(message.room) is .Some(h) {
-                // With newer messages still on the server this one would stand beside a hole.
-                if h.find(message.id).is_some() || isnew && !h.newer { h.put(message.clone()) }
-                c.histories.insert(message.room, move h)
-            }
-        }
+        .Message(m) => c.apply_message(m)
         .File(.Changed { room, message, file }) => {
             if c.histories.remove(room) is .Some(h) {
-                if h.find(message) is .Some(at) {
-                    let m = h.rows[at].message.clone()
+                if h.at(message) is .Some(m) {
                     for f in mut m.files { if f.id == file.id { f = file.clone() } }
                     h.put(move m)
                 }
                 c.histories.insert(room, move h)
             }
         }
-        .Message(.Deleted { room, id }) => {
-            if c.histories.remove(room) is .Some(h) {
-                h.drop(id)
-                c.histories.insert(room, move h)
-            }
-        }
         .Call(x) => c.calls.apply(x)
         .Contact(_) | .Operator(_) => {}
     }
+}
+
+fn Core.apply_message(mut c: Core, e: model.Message.Event) {
+    let room = match e {
+        .New { message, .. } | .Edited(message) => message.room
+        .Deleted { room, .. } | .Reacted { room, .. } | .ReactionCleared { room, .. } | .Pinned { room, .. } | .Unpinned { room, .. } | .Typing { room, .. } => room
+        .PinsSeen(room) => room
+    }
+    let .Some(h) = c.histories.remove(room) else { return }
+    match e {
+        // With newer messages still on the server this one would stand beside a hole.
+        .New { message, .. } => { if h.find(message.id).is_some() || !h.newer { h.put(message.clone()) } }
+        .Edited(message) => h.edit(message)
+        .Deleted { id, .. } => h.drop(id)
+        .Reacted { id, emoji, user, on, .. } => {
+            if h.at(id) is .Some(m) {
+                m.react(emoji, user, c.me, on)
+                h.put(move m)
+            }
+        }
+        .ReactionCleared { id, emoji, .. } => {
+            if h.at(id) is .Some(m) {
+                m.reactions.retain { r => r.emoji != emoji }
+                h.put(move m)
+            }
+        }
+        .Pinned { id, at_ms, by, .. } => {
+            if h.at(id) is .Some(m) {
+                m.pinned_ms = .Some(at_ms)
+                h.put(move m)
+            }
+            if by != c.me { h.new_pin = true }
+        }
+        .Unpinned { id, .. } => {
+            if h.at(id) is .Some(m) {
+                m.pinned_ms = .None
+                h.put(move m)
+            }
+        }
+        .PinsSeen(_) => h.new_pin = false
+        .Typing { .. } => {}
+    }
+    c.histories.insert(room, move h)
 }
 
 fn Core.leave_place(mut c: Core) {

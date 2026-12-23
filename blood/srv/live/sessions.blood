@@ -102,6 +102,8 @@ pub fn World.connected(w: World) -> Vec<model.Id<model.Account.SignIn>> {
     out
 }
 
+/// Whether a client of this person is connected.
+pub fn World.is_here(w: World, user: model.Id<model.User>) -> bool { w.sessions.any({ s => s.who.user == user && s.conn is .Some(_) }) }
 /// Open live connections.
 pub fn World.connections(w: World) -> u64 { w.sessions.filter({ s => s.conn is .Some(_) }).len() }
 
@@ -109,6 +111,13 @@ pub fn World.connections(w: World) -> u64 { w.sessions.filter({ s => s.conn is .
 /// number is put around it for each session.
 priv fn deliver(mut w: World) {
     for t in move std.mem.replace(mut w.told, []) {
+        if t.passing {
+            let event = std.json.encode(t.event)
+            for i in 0..w.sessions.len() {
+                if w.sessions[i].conn is .Some(conn) && hears(w, w.sessions[i].who.user, t.audience) { w.out.push(.Text { conn, text: "{\"Passing\":{\"event\":$event}}" }) }
+            }
+            continue
+        }
         let at: Option<u64> = .None
         for i in 0..w.sessions.len() {
             if !hears(w, w.sessions[i].who.user, t.audience) { continue }

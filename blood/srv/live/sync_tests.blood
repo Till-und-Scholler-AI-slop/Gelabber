@@ -10,7 +10,7 @@ priv fn names(got: Vec<model.Event>) -> Vec<str> {
             .Server(.Joined { rooms, .. }) => "joined with ${rooms.len()} rooms"
             .Server(.Left(_)) => "left"
             .Server(.Arrived { .. }) => "arrived"
-            .Server(.Departed { .. }) => "departed"
+            .Server(.Gone { .. }) => "departed"
             .Server(.Member { .. }) => "member"
             .Server(.Changed(_)) => "changed"
             .Server(.Holds { holds, .. }) => "${holds.len()} holds"

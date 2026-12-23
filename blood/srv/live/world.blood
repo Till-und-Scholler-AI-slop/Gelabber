@@ -42,6 +42,8 @@ pub enum Answer {
 pub enum Audience {
     User(model.Id<model.User>)
     Room(model.Id<model.Room>)
+    /// Those in the room who may read all of `of`, and of them those who may not read `not`.
+    Readers { room: model.Id<model.Room>, of: Vec<Written>, not: Option<Written> }
     Server(model.Id<model.Server>)
     /// Members who hold one of these rights.
     Holders { server: model.Id<model.Server>, any: model.Flags }
@@ -50,7 +52,11 @@ pub enum Audience {
     Everyone
 }
 
-priv struct Told { audience: Audience, event: model.Event }
+/// A message as far as the right to read it goes.
+@derive(Eq, Show)
+pub struct Written { room: model.Id<model.Room>, made_ms: i64 }
+
+priv struct Told { audience: Audience, event: model.Event, passing: bool = false }
 
 /// Memory that all subjects share. It repeats what the tables of `community.blood` hold, so that
 /// a right costs no query. What only one subject needs is a type of its own in its own package.
@@ -96,12 +102,8 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
-        laws: 0, rules: Map.new(), stale: [], seats: Seats {}
-        meters: Meters.new(), setup: Map.new(), proxy_silent: false, notes: []
-        sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None
-        last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), laws: 0, rules: Map.new(), stale: [], seats: Seats {}, meters: Meters.new(), setup: Map.new(), proxy_silent: false, notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w
@@ -117,6 +119,9 @@ pub fn World.new_id<K>(mut w: World) -> model.Id<K> needs { std.sys.Clock } {
 
 /// Tells an event once the command has succeeded.
 pub fn World.tell(mut w: World, move audience: Audience, move event: model.Event) { w.told.push(Told { audience, event }) }
+
+/// Tells something that is only true now, such as who is writing. Clients that are away miss it.
+pub fn World.tell_now(mut w: World, move audience: Audience, move event: model.Event) { w.told.push(Told { audience, event, passing: true }) }
 
 /// The result of the job this command or request waited for, once.
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }

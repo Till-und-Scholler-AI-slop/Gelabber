@@ -37,7 +37,7 @@ test "a picture is uploaded over a bad network, sent, and loaded whole and in pa
             let f = std.json.decode<model.File>(up.text())?
             assert f.name == "Käse.gif" && f.mime == "image/gif" && f.size == 90_000 && f.width == 2 && f.height == 1
             let sent = done(mut e, mut till, .Message(.Send { key: "k", room, text: "", files: [f.id] }))?
-            assert sent is .Message(.Sent(m)) && m.files == [f.clone()]
+            assert sent is .Message(.Sent { message: m, .. }) && m.files == [f.clone()]
 
             let path = "/api/files/${f.id.n}"
             let whole = ask(mut e, mut w, "GET", path, token, "", [])?
@@ -266,7 +266,7 @@ test "a client that stops reading is cut off, the others hear everything, and it
             let till = edge.client.Person.new(PORT, register(mut e, "till")?)
             defer till.close()
             let (server, room) = found(mut e, mut till)?
-            let _ = slow.ask(.Server(.Join { server }))
+            let _ = slow.ask(.Invite(.Take { code: invite(mut e, mut till, server)? }))
             slow.step()
             let long = "x".repeat(1900)
             for n in 0..60 { let _ = done(mut e, mut till, send("k$n", room, "$n $long"))? }
