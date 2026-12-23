@@ -21,6 +21,13 @@ pub struct Fake {
     seat: Option<model.Seat> = .None
     /// The call engine stays on its way until `let_in`.
     hold_calls: bool = false
+    /// What our camera and Live show, and why they do not.
+    camera: Option<app.base.CallShot> = .None
+    live: Option<app.base.CallShot> = .None
+    no_camera: Option<app.base.CallNo> = .None
+    no_live: Option<app.base.CallNo> = .None
+    live_sound: app.base.CallSound = .On
+    echoes: bool = false
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.

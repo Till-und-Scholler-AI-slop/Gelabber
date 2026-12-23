@@ -105,6 +105,7 @@ pub struct Core {
     /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
+    screens: bool = true
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
     /// `App` carries them out after the next frame.
@@ -114,7 +115,7 @@ pub struct Core {
 }
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, screens: b.screens }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()

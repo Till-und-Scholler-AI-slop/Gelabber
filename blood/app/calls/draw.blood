@@ -22,7 +22,11 @@ pub fn draw_bar(c: app.base.Core, mut b: view.Build<Msg>) {
     }
     b.el(.Row, "call-controls") { mut b =>
         mic(c, mut b)
-        if !phone { ears(c, mut b) }
+        if !phone {
+            ears(c, mut b)
+            eye(c, mut b)
+            screen(c, mut b)
+        }
         if phone { kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up", words: false }, Msg.Leave) }
     }
     if !phone { b.el(.Row, "call-side-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up" }, Msg.Leave) } }
@@ -68,7 +72,10 @@ pub fn draw_page(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
             }
         } else {
             if !inside { b.words(.Para, "call-hint", "${lang.calls.summary(c.language, [c.person(p.user) for p in people])} · ${time(c, room.id)}") }
-            if c.shape is .Phone { rows(c, people, mut b) } else { tiles(c, people, mut b) }
+            if inside {
+                echo_notice(c, mut b)
+                stage(s, c, people, mut b)
+            } else if c.shape is .Phone { rows(c, people, mut b) } else { tiles(c, people, mut b) }
             if !inside { enter(s, c, room, mut b) }
         }
     }
@@ -130,6 +137,8 @@ fn sheet(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Section, look: "call-sheet", label: c.t(lang.calls.CALL) })
     round(mut b, if c.calls.silent() { "mic-off" } else { "mic" }, c.t(lang.calls.MIC), c.t(if c.calls.silent() { lang.calls.UNMUTE } else { lang.calls.MUTE }), if c.calls.silent() { "call-round-off" } else { "call-round" }, Msg.Mute)
     round(mut b, if c.calls.deafened { "ears-off" } else { "ears" }, c.t(lang.calls.SOUND), c.t(if c.calls.deafened { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), if c.calls.deafened { "call-round-off" } else { "call-round" }, Msg.Deafen)
+    let on = c.calls.pictures.camera.is_on()
+    round(mut b, "camera", c.t(lang.pictures.CAMERA), c.t(if on { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), if on { "call-round-on" } else { "call-round" }, Msg.Scene(.Camera))
     round(mut b, "hang-up", c.t(lang.calls.LEAVE), c.t(lang.calls.LEAVE), "call-round-end", Msg.Leave)
     b.leave()
 }
@@ -164,6 +173,7 @@ pub fn draw_sitters<M: std.Storable>(c: app.base.Core, room: model.Id<model.Room
 }
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    confirm(s, c, mut b)
     let .Some(_) = s.asks else { return }
     let there = ""
     for x in c.calls.sitting(c.me) { if c.room_at(x.seat.room) is .Some(r) { there = r.name.clone() } }

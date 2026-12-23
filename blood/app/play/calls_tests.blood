@@ -1,9 +1,9 @@
 namespace app.play
 
-/// The orders for the call engine since the start.
+/// The orders for the call engine since the start, without the settings it always gets.
 fn orders(p: Play) -> Vec<app.base.CallOrder> {
     let out: Vec<app.base.CallOrder> = []
-    for x in p.fake.done { if x is .Call(o) { out.push(o.clone()) } }
+    for x in p.fake.done { if x is .Call(o) && !(o is .Look { .. }) { out.push(o.clone()) } }
     out
 }
 

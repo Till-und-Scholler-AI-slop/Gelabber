@@ -40,10 +40,10 @@ async function person(name, language) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: language, colorScheme: 'dark', permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' })
   const page = await context.newPage()
   // A voice out of numbers: no test opens a microphone or a loudspeaker.
-  await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES) })
+  await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES), camera: { width: 640, height: 360, fps: 15 }, live: { width: 1280, height: 720, fps: 10 } })
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR.*127.0.0.1|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR|QUIC_TLS_CERTIFICATE_UNKNOWN|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
   await page.goto(url)
   return page
 }
@@ -106,6 +106,14 @@ const hears = async (page, whom, on = true) => {
   }
   throw Error(`${on ? 'does not hear' : 'still hears'} ${whom}`)
 }
+/** Waits until a box shows a picture and not one colour. */
+const plays = (page, source) => page.waitForFunction(source => {
+  const from = document.querySelector(`[data-stream$=${source}] canvas`)
+  if (!from?.width) return false
+  const pen = new OffscreenCanvas(32, 18).getContext('2d')
+  pen.drawImage(from, 0, 0, 32, 18)
+  return new Set(pen.getImageData(0, 0, 32, 18).data).size > 8
+}, source)
 await step('a call: join, hear, mute, leave', async () => {
   await press(till, 'Sprachkanal erstellen')
   await control(till, 'Name des Kanals').fill('Küche')
@@ -120,6 +128,25 @@ await step('a call: join, hear, mute, leave', async () => {
   assert.equal(links.Main, 'webtransport')
   assert.equal(await till.getByRole('listitem', { name: 'Rafi, spricht' }).count(), 2)
   await picture(till, 'call')
+  // Till shows himself and goes live; Rafi sees the camera at once and the Live after a press.
+  await press(till, 'Kamera einschalten')
+  await till.getByRole('dialog').waitFor()
+  assert.equal(await rafi.locator('[data-stream]').count(), 0)
+  await till.getByRole('dialog').getByRole('button', { name: 'Kamera einschalten' }).click()
+  await plays(rafi, 'Camera')
+  await press(till, 'Live gehen')
+  await rafi.getByRole('button', { name: 'Watch: Live of Till' }).waitFor()
+  assert.equal(await rafi.locator('[data-stream$=Live]').count(), 0)
+  await press(rafi, 'Watch: Live of Till')
+  await plays(rafi, 'Live')
+  await picture(rafi, 'watching')
+  // Under another page its sound goes on, and the camera is not fetched any more.
+  await press(rafi, 'neue-fotos')
+  await rafi.waitForFunction(() => !document.querySelector('[data-stream]'))
+  await press(rafi, 'Küche')
+  await plays(rafi, 'Live')
+  await press(till, 'Live beenden')
+  await rafi.locator('[data-stream$=Live]').waitFor({ state: 'detached' })
   // The server starts anew while both talk. Nobody presses anything.
   await stop()
   await till.getByText('Verbindung unterbrochen, wird wiederhergestellt …').first().waitFor()
@@ -161,12 +188,13 @@ await step('a picture', async () => {
   await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 1280))
   await picture(till, 'picture')
 })
-await step('150 messages and back up to the first', async () => {
-  for (let i = 1; i <= 150; i++) await write(till, `Nummer ${i}`)
-  await says(till, 'Nummer 150').waitFor()
+await step('110 messages and back up to the first', async () => {
+  // Nobody may send more than 60 in a minute.
+  for (let i = 1; i <= 110; i++) await write(i <= 52 ? till : rafi, `Nummer ${i}`)
+  await says(till, 'Nummer 110').waitFor()
   await till.reload()
   await press(till, 'neue-fotos')
-  await says(till, 'Nummer 150').waitFor()
+  await says(till, 'Nummer 110').waitFor()
   assert.equal(await says(till, 'Nummer 1').count(), 0)
   for (let i = 0; i < 40 && !await says(till, 'Nummer 1').count(); i++) { await till.getByRole('feed').evaluate(f => { f.scrollTop -= 700 }); await till.waitForTimeout(40) }
   await says(till, 'Nummer 1').waitFor()

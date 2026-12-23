@@ -127,9 +127,9 @@ export class Source {
 
 // Where the pictures of somebody are shown.
 export class Tile {
-  constructor(onBroken, onNever, onTrouble, onShown) { Object.assign(this, { onBroken, onNever, onTrouble, onShown, screen: null, decoder: null, base: 0, due: new Map(), waiting: [] }); }
+  constructor(onBroken, onNever, onTrouble, onFirst, onShown) { Object.assign(this, { onFirst, seen: false, onBroken, onNever, onTrouble, onShown, screen: null, decoder: null, base: 0, due: new Map(), waiting: [] }); }
 
-  set canvas(c) { this.screen = c.getContext("2d", { alpha: false }); }
+  set canvas(c) { this.screen = c.getContext("2d", { alpha: false }); this.seen = false; }
 
   decode({ fresh, codec, key, taken_us, show_us }, data) {
     if (failures[codec] >= FAILS_MOST) return;
@@ -171,6 +171,8 @@ export class Tile {
     if (c) {
       if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) { c.width = frame.displayWidth; c.height = frame.displayHeight; }
       this.screen.drawImage(frame, 0, 0);
+      if (!this.seen) this.onFirst();
+      this.seen = true;
     }
     this.onShown?.(frame, taken, at);
     frame.close();
@@ -179,6 +181,7 @@ export class Tile {
   shut() {
     const d = this.decoder;
     this.decoder = null;
+    this.seen = false;
     if (d && d.state !== "closed") d.close();
     for (const w of this.waiting) w.frame.close();
     this.waiting = [];

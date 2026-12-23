@@ -15,13 +15,17 @@ let module;
 const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url)).then((r) => r.arrayBuffer()).then(WebAssembly.compile));
 const RETRY_SOUND = 2000;
 
+// Its own small instance, only to ask what to ask devices for: "microphone", "camera" or "screen".
+let asker;
+const asks = () => (asker ??= compiled().then((module) => Engine.load(module)));
+export const constraints = async (kind, wish) => (await asks()).constraints(kind, wish);
+
 export class Call {
   // `detour` skips WebTransport, `synthetic` brings its own voice and pictures and opens no device.
   static async join({ join, host = location.hostname, ws = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/media`, onEvent = () => {}, detour, synthetic }) {
     const c = new Call();
     const wasm = await compiled();
-    // Its own small instance, only to ask what to ask devices for.
-    c.asks = await Engine.load(wasm);
+    c.asks = await asks();
     c.onEvent = onEvent;
     c.sound = null;
     c.shared = {};
@@ -124,18 +128,31 @@ export class Call {
     this.share("Camera", fresh, this.fps, background);
   }
 
-  // The thread that puts something else behind the person, and where pictures go from then on.
+  // A thread that puts something else behind the person. Its pictures leave through `port`, and into
+  // every canvas sent to it as "Canvas".
+  static hider(effect, over, port) {
+    const veil = new Worker(new URL("./veil-worker.js", import.meta.url), { type: "module" });
+    veil.onmessage = ({ data: [, { why }] }) => over(why);
+    veil.onerror = () => over("Broken");
+    compiled().then((module) => veil.postMessage(["Start", { module, effect, port }], port ? [port] : []));
+    return veil;
+  }
+
+  // The same for a camera that is in no call yet.
+  static veiled(stream, effect, over) {
+    const veil = Call.hider(effect, over);
+    Call.feed(stream.getVideoTracks()[0], (name, fields, move) => veil.postMessage([name, fields], move), () => true);
+    return veil;
+  }
+
+  // Where the pictures of a camera with an effect go.
   hide(effect) {
     const { port1, port2 } = new MessageChannel();
-    const veil = (this.veil = new Worker(new URL("./veil-worker.js", import.meta.url), { type: "module" }));
-    const over = (why) => {
+    const veil = (this.veil = Call.hider(effect, (why) => {
       if (this.veil !== veil) return;
       this.stopSharing("Camera");
       this.onEvent("Trouble", { what: "background", why });
-    };
-    veil.onmessage = ({ data: [, { why }] }) => over(why);
-    veil.onerror = () => over("Broken");
-    compiled().then((module) => veil.postMessage(["Start", { module, effect, port: port1 }], [port1]));
+    }, port1));
     this.send("Pictures", { source: "Camera", port: port2 }, [port2]);
     return (name, fields, move) => veil.postMessage([name, fields], move);
   }
@@ -156,30 +173,41 @@ export class Call {
     if (hidden) fps = Math.min(fps, 30);
     const to = hidden ? this.hide(background) : (...what) => this.send(...what);
     const track = stream.getVideoTracks()[0];
-    const { width, height } = track.getSettings();
     // The person can also stop it in the browser's own bar.
     track.onended = () => this.stopSharing(source);
+    if (!Call.feed(track, to, () => this.worker, source) && !hidden) this.send("Pictures", { source });
+    this.offer(source, stream, fps);
+  }
+
+  // Says how large and fast the pictures of `stream` are, also when they have changed.
+  offer(source, stream, fps) {
+    const { width, height } = stream.getVideoTracks()[0].getSettings();
+    this.wish({ Share: { source, width, height, fps, sound: source === "Live" && stream.getAudioTracks().some((t) => t.enabled) } });
+  }
+
+  // Gives the pictures of `track` to a thread. False: they come one by one, as `read` says.
+  static feed(track, to, goes, source) {
     if ("MediaStreamTrackProcessor" in window) {
       const { readable } = new MediaStreamTrackProcessor({ track });
       to("Pictures", { source, stream: readable }, [readable]);
-    } else {
-      try {
-        const copy = track.clone();
-        to("Pictures", { source, track: copy }, [copy]);
-      } catch {
-        if (!hidden) this.send("Pictures", { source });
-        this.read(source, track, to);
-      }
+      return true;
     }
-    this.wish({ Share: { source, width, height, fps, sound: source === "Live" && stream.getAudioTracks().length > 0 } });
+    try {
+      const copy = track.clone();
+      to("Pictures", { source, track: copy }, [copy]);
+      return true;
+    } catch {
+      Call.read(source, track, to, goes);
+      return false;
+    }
   }
 
   // Firefox has no MediaStreamTrackProcessor: a video element shows the track, and each picture is copied.
-  async read(source, track, to) {
+  static async read(source, track, to, goes) {
     const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: new MediaStream([track]) });
     await video.play();
     const next = () => {
-      if (track.readyState !== "live" || !this.worker) return void (video.srcObject = null);
+      if (track.readyState !== "live" || !goes()) return void (video.srcObject = null);
       const frame = new VideoFrame(video);
       to("Frame", { source, frame }, [frame]);
       video.requestVideoFrameCallback(next);

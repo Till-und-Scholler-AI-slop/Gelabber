@@ -12,6 +12,8 @@ pub struct State {
     /// Another device of ours sat in a call, too, when ours last worked.
     beside: bool = false
     ticking: bool = false
+    stage: Stage = Stage {}
+    last: Option<Last> = .None
 }
 
 @derive(Eq, Show)
@@ -28,6 +30,7 @@ pub enum Msg {
     Deafen
     /// The page of our call.
     Show
+    Scene(Scene)
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -39,6 +42,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Shut => s.asks = .None
         .Leave => leave(mut s, mut c)
+        .Scene(m) => play(mut s, m, mut c)
         .Mute => {
             // Who wants to be heard wants to hear, too.
             if c.calls.silent() {
@@ -93,6 +97,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
     s.renewing = false
     c.calls.going = .None
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    put_away(mut s, h.seat.room, mut c)
     c.fx.push(.Call(.Leave))
     // The engine says goodbye itself. This is for the case that it cannot reach the server.
     c.ask(.Call(.Leave { seat: h.seat.id }))
@@ -101,6 +106,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
 /// Our call is over and we did not end it.
 fn end(mut s: State, why: model.Call.Why, mut c: app.base.Core) {
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    put_away(mut s, h.seat.room, mut c)
     c.fx.push(.Call(.Leave))
     s.renewing = false
     if c.calls.going.is_some() { return }
@@ -127,6 +133,11 @@ fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.bas
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    hear_calls(mut s, news, mut c)
+    hear_pictures(mut s, news, mut c)
+}
+
+fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => {
             c.calls.muted = c.kept("muted") == .Some("yes")
@@ -147,6 +158,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 return
             }
             c.calls.going = .None
+            // A call before this one ends with the join.
+            if c.calls.here is .Some(old) { put_away(mut s, old.seat.room, mut c) }
             c.calls.here = .Some(app.base.Here { seat: seat.clone(), rights })
             c.fx.push(.Call(.Join { join: join.clone(), muted: c.calls.silent(), deafened: c.calls.deafened }))
         }
@@ -155,6 +168,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 s.renewing = false
                 // While the server gets its calls going again, the engine goes on trying.
                 if refusal is .Broken { return }
+                put_away(mut s, room, mut c)
                 c.calls.here = .None
                 c.fx.push(.Call(.Leave))
                 stop(mut s, room, refused(c, refusal), mut c)

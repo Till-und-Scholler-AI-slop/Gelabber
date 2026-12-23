@@ -103,11 +103,57 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
             f.enter(seat, model.Call.State {})
         }
         .Leave => f.quit()
+        .Camera { want, air } => f.take_camera(want, air)
+        .Live { want, pick } => f.take_live(want, pick)
+        .Watch { .. } | .Reload { .. } | .Look { .. } => {}
         .Set { muted, deafened } => {
             let .Some(mine) = f.seat.clone() else { return }
             for call in f.calls.clone() { for s in call.sitters { if s.seat.id == mine.id { f.place(mine, model.Call.State { muted, deafened, ..s.state }) } } }
         }
     }
+}
+
+/// Opens a camera of 720 lines, unless the test says why not.
+fn Fake.take_camera(mut f: Fake, want: Option<app.base.CallCamera>, air: bool) {
+    let shows: Option<app.base.CallShot> = .None
+    if want is .Some(w) {
+        if f.no_camera is .None | .Some(.Quality) {
+            f.camera = .Some(app.base.CallShot { width: 1280, height: 720, rate: 30 })
+        }
+        shows = f.camera
+        f.out.push(.Call(.Camera { shows, why: f.no_camera }))
+    } else { f.camera = .None }
+    if f.seat is .Some(mine) { f.shows(mine, .Camera, air && shows.is_some()) }
+}
+
+fn Fake.take_live(mut f: Fake, want: Option<app.base.CallLive>, pick: bool) {
+    if want is .Some(w) {
+        if f.no_live is .None { f.live = .Some(app.base.CallShot { width: 1920, height: 1080, rate: 30, sound: if w.sound { f.live_sound } else { .Off }, echoes: w.sound && f.echoes }) }
+        f.out.push(.Call(.Live { shows: f.live, why: f.no_live }))
+    } else { f.live = .None }
+    if f.seat is .Some(mine) { f.shows(mine, .Live, f.live.is_some()) }
+}
+
+/// Somebody at this seat begins or stops to send a picture.
+fn Fake.shows(mut f: Fake, seat: model.Seat, source: media.wire.Source, on: bool) {
+    for call in f.calls.clone() {
+        for s in call.sitters {
+            if s.seat.id != seat.id { continue }
+            f.place(seat, if source is .Camera { model.Call.State { camera: on, ..s.state } } else { model.Call.State { live: on, ..s.state } })
+        }
+    }
+}
+
+/// The number of somebody's seat in our call, or 0.
+pub fn Fake.person_seat(f: Fake, who: model.Id<model.User>) -> u16 {
+    for call in f.calls { for s in call.sitters { if s.seat.user == who { return number(s.seat) } } }
+    0
+}
+
+/// The first picture of somebody arrives, or none any more.
+pub fn Fake.sees(mut f: Fake, who: model.Id<model.User>, source: media.wire.Source, on: bool) {
+    let .Some(mine) = f.seat.clone() else { return }
+    for call in f.calls.clone() { if call.room == mine.room { for s in call.sitters { if s.seat.user == who { f.out.push(.Call(.Seen { seat: number(s.seat), source, on })) } } } }
 }
 
 /// The engine leaves by itself and tells its client nothing more.

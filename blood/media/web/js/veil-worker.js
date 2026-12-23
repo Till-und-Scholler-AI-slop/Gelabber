@@ -5,6 +5,7 @@ import { now } from "./engine.js";
 
 const FORMATS = { I420: 0, NV12: 1, RGBA: 2, RGBX: 2, BGRA: 3, BGRX: 3 };
 const WHY = ["", "Slow", "Late", "Broken"];
+const pens = [];
 let wasm, handle = 0n, out, base = 0, room = 0, wanted, over = false, busy = false;
 
 const json = (x) => new TextEncoder().encode(JSON.stringify(x));
@@ -58,7 +59,12 @@ async function take(frame) {
     wasm.veil_draw(handle, FORMATS[format], width, height, base, size);
     if (wasm.veil_done(handle, now()) && !over) {
       const done = new VideoFrame(new Uint8Array(wasm.memory.buffer, base, size), { format, codedWidth: width, codedHeight: height, timestamp: frame.timestamp, colorSpace });
-      out.postMessage(done, [done]);
+      for (const pen of pens) {
+        const c = pen.canvas;
+        if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+        pen.drawImage(done, 0, 0);
+      }
+      if (out) out.postMessage(done, [done]); else done.close();
     }
   } catch { wasm.veil_fails(handle); } finally { busy = false; frame.close(); }
   look();
@@ -98,6 +104,7 @@ const HEAR = {
     }
   },
   Frame({ frame }) { return take(frame); },
+  Canvas({ canvas }) { pens.push(canvas.getContext("2d", { alpha: false })); },
 };
 
 // The first picture has 20 seconds, whatever the reason that it does not come.

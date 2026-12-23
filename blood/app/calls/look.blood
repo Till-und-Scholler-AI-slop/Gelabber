@@ -34,12 +34,38 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-people", is: kit.Style { w: .Fill, h: .Fill, gap: 4, scroll: true } }
     kit.Look { name: "call-person", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md } }
     kit.Look { name: "call-person-loud", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md, bg: .Field } }
-    kit.Look { name: "call-sheet", is: kit.Style { row: true, w: .Fill, pad: kit.all(16), gap: 24, align: .Start, justify: .Center, bg: .Raised, radius: .Xl } }
+    kit.Look { name: "call-sheet", is: kit.Style { row: true, w: .Fill, pad: kit.sides(8, 16), gap: 8, align: .Start, justify: .Center, bg: .Raised, radius: .Xl } }
     kit.Look { name: "call-key", is: kit.Style { w: .Px(76), gap: 4, align: .Center, text: .Small, center: true } }
     kit.Look { name: "call-round", is: ROUND }
     kit.Look { name: "call-round-off", is: kit.Style { bg: .TintDanger, line: .TintDanger, ink: .DangerText, ..ROUND } }
+    kit.Look { name: "call-round-on", is: kit.Style { bg: .Accent, line: .Accent, ink: .OnAccent, ..ROUND } }
     kit.Look { name: "call-round-end", is: kit.Style { bg: .Danger, line: .Danger, ink: .OnDanger, ..ROUND } }
 
+    kit.Look { name: "stage-tiles", is: kit.Style { tiles: true, w: .Fill, h: .Fill, gap: 8, justify: .Center } }
+    kit.Look { name: "stage-phone-tiles", is: kit.Style { tiles: true, w: .Fill, gap: 8, justify: .Center } }
+    kit.Look { name: "stage-phone-lives", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "stage-front-tiles", is: kit.Style { tiles: true, w: .Fill, h: .Fill, justify: .Center } }
+    kit.Look { name: "stage-strip", is: kit.Style { row: true, w: .Fill, h: .Px(96), gap: 8, align: .Center, scroll: true } }
+    kit.Look { name: "stage-row", is: kit.Style { row: true, w: .Fill, h: .Px(72), gap: 8, align: .Center, scroll: true } }
+    kit.Look { name: "stage-card", is: CARD }
+    kit.Look { name: "stage-card-loud", is: kit.Style { line: .Online, ..CARD } }
+    kit.Look { name: "stage-card-name", is: kit.Style { max_w: 120, text: .Label, cut: true } }
+    kit.Look { name: "stage-hint", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center, ink: .Muted } }
+    kit.Look { name: "shot-box", is: SHOT }
+    kit.Look { name: "shot-box-loud", is: kit.Style { line: .Online, ..SHOT } }
+    kit.Look { name: "shot-phone", is: kit.Style { w: .Fill, h: .Px(201), ..SHOT } }
+    kit.Look { name: "shot-phone-loud", is: kit.Style { w: .Fill, h: .Px(201), line: .Online, ..SHOT } }
+    kit.Look { name: "shot-small", is: kit.Style { w: .Px(171), h: .Px(96), ..SHOT } }
+    kit.Look { name: "shot-small-loud", is: kit.Style { w: .Px(171), h: .Px(96), line: .Online, ..SHOT } }
+    kit.Look { name: "shot", is: kit.Style { w: .Fill, h: .Fill, radius: .Md } }
+    kit.Look { name: "shot-preview", is: kit.Style { w: .Fill, h: .Px(236), bg: .Media, ink: .OnMedia, radius: .Lg } }
+    kit.Look { name: "shot-closed", is: kit.Style { w: .Fill, h: .Fill, gap: 8, align: .Center, justify: .Center, ink: .OnMedia } }
+    kit.Look { name: "shot-over", is: kit.Style { gap: 8, align: .Center, pad: kit.sides(12, 8), radius: .Lg, bg: .Scrim, ink: .OnMedia, pin: .Middle } }
+    kit.Look { name: "shot-says", is: kit.Style { text: .Label, center: true } }
+    kit.Look { name: "shot-chip", is: kit.Style { row: true, pin: .TopStart } }
+    kit.Look { name: "shot-tools", is: kit.Style { row: true, gap: 4, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "shot-foot", is: kit.Style { row: true, gap: 8, align: .Center, pin: .BottomEnd } }
+    kit.Look { name: "shot-fact", is: kit.Style { pad: kit.sides(8, 4), radius: .Lg, bg: .Scrim, ink: .OnMedia, text: .Small } }
     kit.Look { name: "call-enter", is: kit.Style { w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "call-hint", is: kit.Style { text: .Body, ink: .Muted, center: true } }
 
@@ -49,4 +75,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "sitter-name", is: kit.Style { w: .Fill, text: .Label, cut: true } }
 ] }
 
+const SHOT: kit.Style = kit.Style { bg: .Media, line: .Media, thick: true, radius: .Lg, ink: .OnMedia, align: .Stretch, justify: .Center }
+const CARD: kit.Style = kit.Style { row: true, h: .Px(56), pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Lg, bg: .Field, line: .Field, thick: true }
 const ROUND: kit.Style = kit.Style { row: true, w: .Px(56), h: .Px(56), align: .Center, justify: .Center, radius: .Full, bg: .Field, line: .Outline, ink: .Text, pressed: kit.DOWN }

@@ -48,6 +48,8 @@ pub struct Begin {
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false
+    /// The browser can show others a screen. Phones cannot.
+    screens: bool = true
 }
 
 /// A key that somebody pressed, with what was held beside it. `typing` is true inside a field.

@@ -1,0 +1,231 @@
+/// The stage of our call (LOOK.md 2.14 and 3.3): pictures as equal tiles or one of them large, and the
+/// people without one.
+namespace app.calls
+
+fn stage(s: State, c: app.base.Core, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
+    let all = shots(s.stage, c)
+    if all.is_empty() {
+        if c.shape is .Phone { rows(c, people, mut b) } else { tiles(c, people, mut b) }
+        hints(c, 0, mut b)
+        return
+    }
+    let phone = c.shape is .Phone
+    let rest = without_picture(c, people)
+    if view_of(s.stage, c, all) is .Focus {
+        let front = front_of(s.stage, c, all)
+        b.enter(view.Node { kind: .List, look: "stage-front-tiles", key: 23, label: c.t(lang.pictures.PICTURES) })
+        shot(s, c, front, false, mut b)
+        b.leave()
+        if all.len() > 1 || !rest.is_empty() {
+            b.enter(view.Node { kind: .List, look: "stage-strip", key: 24, label: c.t(lang.calls.PEOPLE) })
+            for x in all { if x != front { shot(s, c, x, true, mut b) } }
+            for p in rest { card(c, p, mut b) }
+            b.leave()
+        }
+    } else {
+        // A phone gives the whole width to every Live that plays, and half of it to the rest.
+        let large = [x for x in all if phone && x.source is .Live && x.seat != 0 && plays(c, x)]
+        if !large.is_empty() {
+            b.enter(view.Node { kind: .List, look: "stage-phone-lives", key: 26, label: c.t(lang.pictures.WATCHED) })
+            for x in large { shot(s, c, x, false, mut b) }
+            b.leave()
+        }
+        if all.len() > large.len() {
+            b.enter(view.Node { kind: .List, look: if phone { "stage-phone-tiles" } else { "stage-tiles" }, key: 23, label: c.t(lang.pictures.PICTURES) })
+            for x in all { if !large.contains(x) { shot(s, c, x, false, mut b) } }
+            b.leave()
+        }
+        if phone { rows(c, rest, mut b) } else if !rest.is_empty() {
+            b.enter(view.Node { kind: .List, look: "stage-row", key: 24, label: c.t(lang.calls.PEOPLE) })
+            for p in rest { card(c, p, mut b) }
+            b.leave()
+        }
+    }
+    hints(c, if c.calls.pictures.look.only_pictures { people.len() - pictured(c, people) } else { 0 }, mut b)
+}
+
+/// Who stands on the stage with a camera picture.
+fn has_camera(c: app.base.Core, p: app.base.Present) -> bool {
+    let .Some(h) = c.calls.here else { return false }
+    let pictures: view app.base.Pictures = c.calls.pictures
+    if p.user == c.me && pictures.camera.air && pictures.camera.shot.is_some() && !pictures.look.hide_own { return true }
+    h.people.any { x => x.user == p.user && x.camera.is_some() } && !c.hides(p.user)
+}
+
+fn pictured(c: app.base.Core, people: Vec<app.base.Present>) -> u64 {
+    let n: u64 = 0
+    for p in people { if has_camera(c, p) { n += 1 } }
+    n
+}
+
+fn without_picture(c: app.base.Core, people: Vec<app.base.Present>) -> Vec<app.base.Present> {
+    if c.calls.pictures.look.only_pictures { return [] }
+    [p.clone() for p in people if !has_camera(c, p)]
+}
+
+/// What is not on the stage although it is there.
+fn hints(c: app.base.Core, left_out: u64, mut b: view.Build<Msg>) {
+    let p: view app.base.Pictures = c.calls.pictures
+    if p.look.hide_own && p.camera.air && p.camera.shot.is_some() {
+        b.el(.Row, "stage-hint") { mut b =>
+            kit.icon(mut b, "camera", 16)
+            b.words(.Status, "call-hint", c.t(lang.pictures.STILL_SENDS))
+        }
+    }
+    if left_out > 0 { b.words(.Para, "call-hint", lang.pictures.left_out(c.language, left_out)) }
+}
+
+/// Whose picture it is.
+fn owner(c: app.base.Core, shot: app.base.Shot) -> model.Id<model.User> {
+    if shot.seat == 0 { return c.me }
+    if c.calls.here is .Some(h) { for p in h.people { if p.seat == shot.seat { return p.user } } }
+    c.me
+}
+
+fn loud(c: app.base.Core, shot: app.base.Shot) -> bool {
+    let .Some(h) = c.calls.here else { return false }
+    shot.source is .Camera && (if shot.seat == 0 { h.loud } else { h.people.any { p => p.seat == shot.seat && p.speaks } })
+}
+
+fn shot_key(x: app.base.Shot) -> u64 { view.mix(x.seat.to_u64() * 2 + (if x.source is .Live { 1 } else { 0 }), 5) | 1 }
+
+/// One picture with what can be done with it. In the strip a press brings it to the front.
+fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.Build<Msg>) {
+    let user = owner(c, x)
+    let name = c.person(user)
+    let title = if x.source is .Live { lang.pictures.live_of(c.language, name) } else { lang.pictures.camera_of(c.language, name) }
+    let look = if small { "shot-small" } else if c.shape is .Phone && x.source is .Live && x.seat != 0 && plays(c, x) { "shot-phone" } else { "shot-box" }
+    b.enter(view.Node { kind: .Item, look: if loud(c, x) { "$look-loud" } else { look.clone() }, key: shot_key(x), label: title.clone() })
+    if plays(c, x) {
+        b.leaf(view.Node { kind: .Stream, look: "shot", key: 1, href: x.name(), label: title.clone(), flags: view.QUIET })
+        if !small { late_words(s, c, x, mut b) }
+    } else {
+        b.el(.Col, "shot-closed") { mut b =>
+            if !small { kit.avatar(mut b, name, user.n, 40) }
+            kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.WATCH)}: $title", word: c.t(lang.pictures.WATCH), tone: .Main, small }, Msg.Scene(.Watch(x.seat)))
+        }
+    }
+    b.el(.Row, "call-label") { mut b =>
+        if s.stage.pinned == .Some(x) { kit.icon(mut b, "pin", 16) }
+        if x.source is .Camera { for p in c.present(c.calls.place() ?? model.Id<model.Room> { n: 0 }) { if p.user == user && !mark(p).is_empty() { kit.icon(mut b, mark(p), 16) } } }
+        b.words(.Para, "call-label-name", name)
+    }
+    if x.source is .Live { b.el(.Row, "shot-chip") { mut b => kit.live(mut b) } }
+    if x == (app.base.Shot { seat: 0, source: .Live }) && !small { own_live(c, mut b) }
+    shot_tools(s, c, x, user, title, small, mut b)
+    b.leave()
+}
+
+fn shot_tools(s: State, c: app.base.Core, x: app.base.Shot, user: model.Id<model.User>, title: str, small: bool, mut b: view.Build<Msg>) {
+    b.el(.Row, "shot-tools") { mut b =>
+        if small { kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.FRONT)}: $title", icon: "expand", words: false, small: true }, Msg.Scene(.Front(x))) }
+        let pinned = s.stage.pinned == .Some(x)
+        if !small && !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: "${c.t(if pinned { lang.pictures.UNPIN } else { lang.pictures.PIN })}: $title", icon: "pin", words: false, small: true }, Msg.Scene(if pinned { .Unpin } else { .Pin(x) })) }
+        let mine = x.seat == 0
+        if !mine && (x.source is .Camera || plays(c, x)) {
+            kit.menu_button(mut b, kit.Button { label: lang.pictures.more_of(c.language, title), icon: "more", words: false, small: true }, view.mix(shot_key(x), 3) | 1) { mut b =>
+                if x.source is .Live { kit.menu_item(mut b, "eye-off", c.t(lang.pictures.UNWATCH), false, Msg.Scene(.Unwatch(x.seat))) } else { kit.menu_item(mut b, "camera-off", c.t(lang.pictures.HIDE_CAMERA), false, Msg.Scene(.Hide { user, hide: true })) }
+            }
+        }
+    }
+}
+
+/// What the sender has to know about the own Live, on its tile.
+fn own_live(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(now) = c.calls.pictures.live.shot else { return }
+    b.el(.Row, "shot-foot") { mut b =>
+        b.words(.Para, "shot-fact", c.t(match now.sound { .On => lang.pictures.WITH_SOUND, .Off => lang.pictures.NO_SOUND, .NotGiven => lang.pictures.NOT_GIVEN, .Ended => lang.pictures.SOUND_ENDED }))
+        kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_END), tone: .Danger, small: true }, Msg.Scene(.LiveEnd))
+    }
+}
+
+fn late_words(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    match sight(s.stage, c, x) {
+        .There | .Fresh => {}
+        .Loading => b.el(.Col, "shot-over") { mut b => b.words(.Status, "shot-says", c.t(lang.pictures.LOADING)) }
+        .Missing => b.el(.Col, "shot-over") { mut b =>
+            b.words(.Alert, "shot-says", c.t(lang.pictures.MISSING))
+            kit.button(mut b, kit.Button { label: c.t(lang.pictures.RELOAD), small: true }, Msg.Scene(.Reload(x)))
+        }
+    }
+}
+
+/// Somebody without a picture, beside the pictures.
+fn card(c: app.base.Core, p: app.base.Present, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: if p.speaks { "stage-card-loud" } else { "stage-card" }, key: view.mix(p.user.n.to_u64(), 1) | 1, label: described(c, p) })
+    let name = c.person(p.user)
+    kit.avatar(mut b, name, p.user.n, 40)
+    b.words(.Para, "stage-card-name", name)
+    if !mark(p).is_empty() { kit.icon(mut b, mark(p), 16) }
+    if c.hides(p.user) && p.state.camera { kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.SHOW_CAMERA)}: $name", icon: "eye", words: false, small: true, tone: .Bare }, Msg.Scene(.Hide { user: p.user, hide: false })) }
+    b.leave()
+}
+
+/// The camera in the bar of the call.
+fn eye(c: app.base.Core, mut b: view.Build<Msg>) {
+    let on = c.calls.pictures.camera.is_on()
+    kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), tone: if on { .Main } else { .Quiet }, icon: "camera", words: c.shape is .Wide, word: c.t(lang.pictures.CAMERA), flags: if c.calls.pictures.camera.opening && on { view.BUSY } else { 0 } }, Msg.Scene(.Camera))
+}
+
+fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
+    let p: view app.base.Pictures = c.calls.pictures
+    if !p.live.is_on() {
+        kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE), icon: "screen", words: c.shape is .Wide }, Msg.Scene(.Live))
+        return
+    }
+    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_MENU), tone: .Main, icon: "screen", words: c.shape is .Wide }, 0x11FE) { mut b =>
+        kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE_SWITCH), false, Msg.Scene(.LiveSwitch))
+        kit.menu_row(mut b, kit.Item { icon: "ears", label: c.t(lang.pictures.LIVE_SOUND), on: .Some(wants_sound(c)) }, Msg.Scene(.LiveSound))
+        kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.pictures.LIVE_SHARP), on: .Some(p.look.sharp) }, Msg.Scene(.LiveSharp))
+        kit.menu_line(mut b)
+        kit.menu_row(mut b, kit.Item { icon: "close", label: c.t(lang.pictures.END), danger: true, keys: c.key_name(c.combo("l", true)) }, Msg.Scene(.LiveEnd))
+    }
+}
+
+/// How the stage looks, in the header of the channel. A phone keeps going live here, too.
+pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    if c.calls.place() != .Some(room) { return }
+    let look = c.calls.pictures.look
+    let all = shots(s.stage, c)
+    let phone = c.shape is .Phone
+    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.VIEW), tone: .Bare, icon: "tiles", words: false }, 0x7135) { mut b =>
+        if !phone && !all.is_empty() {
+            let now = view_of(s.stage, c, all)
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.GRID), icon: "tiles", on: .Some(now is .Grid), one_of: true }, Msg.Scene(.View(.Grid)))
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.FOCUS), icon: "expand", on: .Some(now is .Focus), one_of: true }, Msg.Scene(.View(.Focus)))
+            kit.menu_line(mut b)
+        }
+        kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.HIDE_OWN), icon: "eye-off", on: .Some(look.hide_own) }, Msg.Scene(.HideOwn))
+        kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.ONLY_PICTURES), icon: "people", on: .Some(look.only_pictures) }, Msg.Scene(.OnlyPictures))
+        if phone {
+            kit.menu_line(mut b)
+            kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE), false, Msg.Scene(.Live))
+        }
+    }
+}
+
+/// Says in the page that the own Live sends the call back to the others.
+fn echo_notice(c: app.base.Core, mut b: view.Build<Msg>) {
+    if !(c.calls.pictures.live.shot is .Some(x) && x.echoes && x.sound is .On) { return }
+    kit.notice(mut b, kit.Notice { text: c.t(lang.pictures.ECHOES), inside: true, alert: true, key: 25 }) { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.pictures.SOUND_OFF), small: true }, Msg.Scene(.LiveSound))
+    }
+}
+
+/// The own picture before it goes on air.
+fn confirm(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !s.stage.confirms { return }
+    let own: view app.base.Own = c.calls.pictures.camera
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, c.t(lang.pictures.PREVIEW), Msg.Scene(.Shut)) { mut b =>
+        b.el(.Col, "shot-preview") { mut b =>
+            if own.shot.is_some() { b.leaf(view.Node { kind: .Stream, look: "shot", key: 1, href: "0 Camera", label: c.t(lang.pictures.PREVIEW) }) } else {
+                b.el(.Col, "shot-closed") { mut b => b.words(if own.why.is_some() { .Alert } else { .Status }, "shot-says", c.t(if own.why is .Some(w) { camera_words(w) } else { lang.pictures.OPENING })) }
+            }
+        }
+        b.words(.Para, "dialog-text", c.t(lang.pictures.PREVIEW_TEXT))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.PREVIEW_ALWAYS), on: c.calls.pictures.look.ask_first }, Msg.Scene(.AskFirst))
+        let yes = if own.why.is_some() { kit.Button { label: c.t(lang.pictures.AGAIN), tone: .Main } } else { kit.Button { label: c.t(lang.pictures.CAMERA_ON), tone: .Main, flags: if own.shot.is_none() { view.DISABLED } else { 0 } } }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Scene(.Shut), yes, Msg.Scene(if own.why.is_some() { .Look } else { .OnAir }))
+    }
+}

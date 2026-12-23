@@ -12,7 +12,29 @@ pub enum CallOrder {
     Renew { join: model.Call.Join }
     Leave
     Set { muted: bool, deafened: bool }
+    /// Opens the camera, or changes the one that is open; `.None` closes it. Without `air` only we see it.
+    /// The host answers with `CallTold.Camera`. This works without a call, too.
+    Camera { want: Option<CallCamera>, air: bool }
+    /// Goes live, or changes the Live that runs; `.None` ends it. With `pick` the person chooses first what
+    /// to show. The host answers with `CallTold.Live`.
+    Live { want: Option<CallLive>, pick: bool }
+    /// The Lives that play here. The others neither come over the network nor are heard.
+    Watch { seats: Vec<u16> }
+    /// Asks for a picture anew that does not come.
+    Reload { seat: u16, source: media.wire.Source }
+    /// How pictures are sent and shown, for this call and the next ones.
+    Look { settings: model.Picture.Settings }
 }
+
+/// What the camera should be like. What is `.None` is up to the host.
+@derive(Eq, Show, std.Json)
+pub struct CallCamera { device: str, lines: Option<u32> = .None, rate: Option<u32> = .None }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallLive { lines: Option<u32> = .None, rate: Option<u32> = .None, sound: bool = false }
+
+@derive(Eq, Show, std.Json)
+pub struct CallDevice { id: str, name: str }
 
 /// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
 /// old one.
@@ -38,6 +60,57 @@ pub enum CallTold {
     Returned
     Ended { why: model.Call.Why }
     Trouble { what: CallPart, why: str }
+    /// The own camera shows this now, `.None` when it is closed. `why` says what did not work: with a picture
+    /// the old one goes on.
+    Camera { shows: Option<CallShot>, why: Option<CallNo> }
+    Live { shows: Option<CallShot>, why: Option<CallNo> }
+    /// The cameras of this device, once it may name them.
+    Cameras { cameras: Vec<CallDevice> }
+    /// Pictures of somebody arrive, or none do any more.
+    Seen { seat: u16, source: media.wire.Source, on: bool }
+}
+
+/// What a camera or a shared screen of ours gives.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallShot {
+    width: u32
+    height: u32
+    /// Pictures per second, 0 while unknown.
+    rate: u32 = 0
+    sound: CallSound = .Off
+    /// The sound carries what the others say back to them.
+    echoes: bool = false
+}
+
+/// Whether a Live has sound, and if not, why.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallSound {
+    /// Nobody asked for it.
+    Off
+    On
+    /// The person or the system gave only the picture.
+    NotGiven
+    Ended
+}
+
+/// Why a camera or a Live is not as it was asked for.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallNo {
+    /// The person closed the choice. Nothing has changed.
+    Cancelled
+    NotFound
+    Blocked
+    /// Another program has it.
+    Busy
+    /// It cannot do this size or rate.
+    Quality
+    /// It does so now only with the next Live.
+    NextTime
+    /// It was unplugged, or ended from outside.
+    Gone
+    /// The effect behind the person was too slow, came too late, or broke.
+    EffectSlow, EffectLate, EffectBroken
+    Broken
 }
 
 /// How our camera and Live are coded.

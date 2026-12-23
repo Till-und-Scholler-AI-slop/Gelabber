@@ -107,7 +107,7 @@ async function load(model) {
 
 function tile(seat, source) {
   const key = `${seat} ${source}`;
-  if (!tiles.has(key)) tiles.set(key, new Tile(() => soon(() => engine.broke(seat, source)), (codec) => soon(() => engine.wish({ CannotShow: { codec } })), (why) => tell("Trouble", { what: "decoder", why }), synthetic && ((frame, taken, at) => synthetic.saw(seat, source, frame, taken, at))));
+  if (!tiles.has(key)) tiles.set(key, new Tile(() => soon(() => engine.broke(seat, source)), (codec) => soon(() => engine.wish({ CannotShow: { codec } })), (why) => tell("Trouble", { what: "decoder", why }), () => tell("Seen", { seat, source }), synthetic && ((frame, taken, at) => synthetic.saw(seat, source, frame, taken, at))));
   return tiles.get(key);
 }
 

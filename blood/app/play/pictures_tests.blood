@@ -1,0 +1,255 @@
+/// Cameras, Lives and the stage of a call.
+namespace app.play
+
+fn joined(move s: Sample, b: app.base.Begin) -> Play {
+    let p = Play.start(move s.fake, b)
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p
+}
+
+/// The last thing the host was asked about the camera, and whether it goes on air.
+fn camera_order(p: Play) -> Option<(bool, bool)> {
+    let last: Option<(bool, bool)> = .None
+    for o in orders(p) { if o is .Camera { want, air } { last = .Some((want.is_some(), air)) } }
+    last
+}
+
+fn live_orders(p: Play) -> Vec<(bool, bool)> {
+    let out: Vec<(bool, bool)> = []
+    for o in orders(p) { if o is .Live { want, pick } { out.push((want.is_some(), pick)) } }
+    out
+}
+
+fn watched(p: Play) -> Vec<u16> {
+    let last: Vec<u16> = []
+    for o in orders(p) { if o is .Watch { seats } { last = seats.clone() } }
+    last
+}
+
+/// The names of the pictures on the screen.
+fn pictures(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    gather_pictures(p.app.screen.root, mut out)
+    out
+}
+
+fn gather_pictures(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Stream { out.push(n.href.clone()) }
+    for k in n.kids { gather_pictures(k, mut out) }
+}
+
+fn phone() -> app.base.Begin { app.base.Begin { width: 390, coarse: true, ..begin_wide() } }
+
+test "a camera shows its own picture before it goes on air, and nobody gets it until then" {
+    for b in [begin_wide(), phone()] {
+        let p = joined(sample(), b)
+        p.press("Kamera einschalten")
+        assert camera_order(p) == .Some((true, false)) && p.says("So sehen dich die anderen") && pictures(p) == ["0 Camera"]
+        assert !p.fake.calls[0].sitters[0].state.camera
+        p.act(p.control("Abbrechen"), .Press, "")
+        assert camera_order(p) == .Some((false, false)) && pictures(p).is_empty()
+    }
+}
+
+test "the camera goes on after the question, off by the same button, and without a question if the person wants that" {
+    let p = joined(sample(), begin_wide())
+    p.press("Kamera einschalten")
+    p.press("Vor dem Einschalten zeigen")
+    p.press("Kamera einschalten")
+    assert camera_order(p) == .Some((true, true)) && p.fake.calls[0].sitters[0].state.camera && pictures(p) == ["0 Camera"]
+    p.press("Kamera ausschalten")
+    assert !p.fake.calls[0].sitters[0].state.camera && pictures(p).is_empty()
+    p.press("Kamera einschalten")
+    assert !p.says("So sehen dich die anderen") && camera_order(p) == .Some((true, true))
+}
+
+test "a camera that does not open says why where its picture would be, and is tried again" {
+    let s = sample()
+    s.fake.no_camera = .Some(.Blocked)
+    let p = joined(move s, begin_wide())
+    p.press("Kamera einschalten")
+    assert p.says("Die Kamera ist blockiert.") && pictures(p).is_empty()
+    p.fake.no_camera = .None
+    p.press("Erneut versuchen")
+    assert !p.says("blockiert") && pictures(p) == ["0 Camera"]
+}
+
+test "a role that loses the right to show a camera has it turned off" {
+    let p = joined(sample(), begin_wide())
+    p.press("Kamera einschalten")
+    p.press("Kamera einschalten")
+    p.tell(.Call(.Rights { rights: model.Call.Rights { hear: true, speak: true, open_mic: true, camera: false, live: true } }))
+    assert camera_order(p) == .Some((false, false)) && p.says("In diesem Kanal darfst du keine Kamera zeigen.")
+}
+
+test "VOX-088 who may not go live reads why before anything is asked" {
+    let p = joined(sample(), begin_wide())
+    p.tell(.Call(.Rights { rights: model.Call.Rights { hear: true, speak: true, open_mic: true, camera: true, live: false } }))
+    p.press("Live gehen")
+    assert live_orders(p).is_empty() && p.says("In diesem Server darfst du nicht live gehen.")
+}
+
+test "VOX-090 a phone says that going live works only on a computer" {
+    let p = joined(sample(), app.base.Begin { screens: false, browser: true, ..phone() })
+    p.press("Ansicht")
+    p.press("Live gehen")
+    assert live_orders(p).is_empty() && p.says("Live gehen geht nur am Computer.")
+}
+
+test "a Live ends by its button and by the shortcut, without a question" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    assert live_orders(p) == [(true, true)] && p.fake.calls[0].sitters[0].state.live && p.says("Mit Ton")
+    p.press("Live beenden")
+    assert !p.fake.calls[0].sitters[0].state.live && pictures(p).is_empty()
+    p.press("Live gehen")
+    assert p.key(app.base.Key { key: "l", ctrl: true, shift: true })
+    assert live_orders(p) == [(true, true), (false, false), (true, true), (false, false)]
+}
+
+test "closing the choice of a screen changes nothing" {
+    let s = sample()
+    s.fake.no_live = .Some(.Cancelled)
+    let p = joined(move s, begin_wide())
+    p.press("Live gehen")
+    assert p.has("Live gehen") && pictures(p).is_empty() && !p.says("Das Live lässt sich nicht starten.")
+}
+
+test "a Live that sends the others their own voices warns and offers to turn the sound off" {
+    let s = sample()
+    s.fake.echoes = true
+    let p = joined(move s, app.base.Begin { browser: true, ..begin_wide() })
+    p.press("Live gehen")
+    assert !p.says("Andere hören ihre Stimmen in deinem Live.")
+    p.press("Dein Live")
+    p.press("Ton mitsenden")
+    assert p.says("Andere hören ihre Stimmen in deinem Live.")
+    p.press("Ton ausschalten")
+    assert !p.says("Andere hören ihre Stimmen in deinem Live.")
+}
+
+test "nobody receives a Live before choosing to watch it, and it stops again" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(mira, s.lounge, model.Call.State { live: true, camera: true })
+    let p = joined(move s, begin_wide())
+    let seat = p.fake.person_seat(mira)
+    assert pictures(p) == ["$seat Camera"] && watched(p).is_empty()
+    p.press("Zuschauen: Live von Mira Lang")
+    assert watched(p) == [seat] && pictures(p) == ["$seat Live", "$seat Camera"]
+    p.press("Mehr: Live von Mira Lang")
+    p.press("Nicht mehr zuschauen")
+    assert watched(p).is_empty() && pictures(p) == ["$seat Camera"] && p.has("Verlassen")
+}
+
+test "new Lives play by themselves if the person wants that, but none that ran before or was stopped" {
+    let s = sample()
+    let (mira, till, lounge) = (s.mira, s.till, s.lounge)
+    s.fake.sit(mira, lounge, model.Call.State { live: true })
+    let look = std.json.encode(model.Picture.Settings { watch_new: true })
+    let p = joined(move s, app.base.Begin { saved: [app.base.Saved { key: "pictures", value: look }], ..begin_wide() })
+    assert watched(p).is_empty()
+    p.fake.sit(till, lounge, model.Call.State { live: true })
+    p.settle()
+    let seat = p.fake.person_seat(till)
+    assert watched(p) == [seat]
+    p.press("Mehr: Live von Till")
+    p.press("Nicht mehr zuschauen")
+    p.fake.sit(till, lounge, model.Call.State {})
+    p.settle()
+    p.wait(5_000)
+    p.fake.sit(till, lounge, model.Call.State { live: true })
+    p.settle()
+    assert watched(p).is_empty()
+    p.fake.sit(till, lounge, model.Call.State {})
+    p.settle()
+    p.wait(11_000)
+    p.fake.sit(till, lounge, model.Call.State { live: true })
+    p.settle()
+    assert watched(p) == [seat]
+}
+
+test "who comes back to the last channel watches the same Lives again" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(mira, s.lounge, model.Call.State { live: true })
+    let p = joined(move s, begin_wide())
+    p.press("Zuschauen: Live von Mira Lang")
+    p.press("Verlassen")
+    p.press("Beitreten")
+    assert watched(p) == [p.fake.person_seat(mira)]
+}
+
+test "somebody's camera is hidden for us alone, also in the next run" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(mira, s.lounge, model.Call.State { camera: true })
+    let p = joined(move s, begin_wide())
+    p.press("Mehr: Kamera von Mira Lang")
+    p.press("Kamera ausblenden")
+    assert pictures(p).is_empty() && p.app.s.core.hides(mira)
+    let saved = p.app.s.core.saved.clone()
+    let again = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { saved, ..begin_wide() })
+    assert again.app.s.core.hides(mira)
+}
+
+test "a pinned picture stands in front, and unpinning keeps the view" {
+    let s = sample()
+    let (mira, till) = (s.mira, s.till)
+    s.fake.sit(mira, s.lounge, model.Call.State { camera: true })
+    s.fake.sit(till, s.lounge, model.Call.State { camera: true })
+    let p = joined(move s, begin_wide())
+    assert !p.has("Groß zeigen: Kamera von Mira Lang")
+    p.press("Anheften: Kamera von Till")
+    let seat = p.fake.person_seat(till)
+    assert pictures(p)[0] == "$seat Camera" && p.has("Groß zeigen: Kamera von Mira Lang")
+    p.press("Lösen: Kamera von Till")
+    assert p.has("Groß zeigen: Kamera von Mira Lang")
+}
+
+test "a call in which somebody is live starts in the focus view, and a phone keeps the tiles" {
+    for (b, focus) in [(begin_wide(), true), (phone(), false)] {
+        let s = sample()
+        s.fake.sit(s.mira, s.lounge, model.Call.State { live: true, camera: true })
+        let p = joined(move s, b)
+        assert p.has("Groß zeigen: Kamera von Mira Lang") == focus
+    }
+}
+
+test "the own picture can leave the own stage while the others still get it" {
+    let p = joined(sample(), begin_wide())
+    p.press("Kamera einschalten")
+    p.press("Kamera einschalten")
+    p.press("Ansicht")
+    p.press("Eigenes Bild ausblenden")
+    assert pictures(p).is_empty() && p.says("Deine Kamera ist an") && p.fake.calls[0].sitters[0].state.camera
+}
+
+test "the stage can leave out who has no picture and says how many those are" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { camera: true })
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    let p = joined(move s, begin_wide())
+    p.press("Ansicht")
+    p.press("Nur Personen mit Bild")
+    assert p.says("2 Personen ohne Bild sind ausgeblendet") && pictures(p).len() == 1
+}
+
+test "a picture that does not come says so and is asked for again" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(mira, s.lounge, model.Call.State { camera: true })
+    let p = joined(move s, begin_wide())
+    assert !p.says("Video wird geladen …")
+    p.wait(400)
+    assert p.says("Video wird geladen …")
+    p.wait(8_000)
+    assert p.says("Kein Bild empfangen")
+    p.press("Neu laden")
+    assert !p.says("Kein Bild empfangen")
+    p.fake.sees(mira, .Camera, true)
+    p.settle()
+    p.wait(9_000)
+    assert !p.says("Kein Bild empfangen") && !p.says("Video wird geladen …")
+}

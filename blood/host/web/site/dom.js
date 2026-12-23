@@ -12,11 +12,11 @@ const TAGS = [
   'strong', 'em', 's', 'code', 'a', 'button', 'button', 'img', 'time',
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
-  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog',
+  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
@@ -217,7 +217,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else if (el._kind === STREAM) el.dataset.stream = s; else el.src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -257,9 +257,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function fit(el) {
     const s = getComputedStyle(el), gap = parseFloat(s.columnGap) || 0, n = el.childElementCount
     const w = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h = el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)
+    // Without a height of its own: as many in a row as stay readable.
+    const free = s.getPropertyValue('--by-width')
     let best = 0
     for (let cols = 1; cols <= Math.min(5, n); cols++) {
       const rows = Math.ceil(n / cols)
+      const across = (w - (cols - 1) * gap) / cols
+      if (free) { if (cols === 1 || across >= 160) best = across; continue }
       best = Math.max(best, Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows * 16 / 9))
     }
     el.style.setProperty('--tile', `${Math.floor(best * 100) / 100}px`)
@@ -399,6 +403,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
     tiles()
+    theCall.look(root.querySelectorAll('[data-stream]'))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
@@ -428,6 +433,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--lr-bg'))
   }
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
+  const theCall = calls(tell)
   const effects = {
     Open() {
       hang()
@@ -497,7 +503,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
-    Call: calls(tell),
+    Call: theCall.order,
     ...carry,
   }
 
@@ -688,7 +694,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
     now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width, coarse: coarse.matches,
-    dark: night.matches, language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, ...begin,
+    dark: night.matches, language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, screens: !!navigator.mediaDevices?.getDisplayMedia, ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)

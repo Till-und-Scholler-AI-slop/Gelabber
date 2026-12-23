@@ -10,6 +10,7 @@ pub struct Calls {
     /// What the person chose for their microphone. While they are deafened it is off anyway.
     muted: bool = false
     deafened: bool = false
+    pictures: Pictures = Pictures {}
 }
 
 @derive(Copy, Eq, Show)
@@ -77,6 +78,7 @@ fn Calls.put(mut c: Calls, call: model.Call) {
 
 /// Takes the news of the call engine about the people.
 fn Calls.hear(mut c: Calls, t: CallTold) {
+    c.pictures.hear(t)
     let .Some(h) = std.mem.replace(mut c.here, .None) else { return }
     match t {
         .Joined { seat } => {
@@ -100,7 +102,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
             for p in mut h.people { p.speaks = false }
         }
         .Coded { coded } => h.coded = coded
-        .Ended { .. } | .Trouble { .. } | .NeedsTicket | .Returned => {}
+        .Ended { .. } | .Trouble { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Seen { .. } => {}
     }
     c.here = .Some(move h)
 }

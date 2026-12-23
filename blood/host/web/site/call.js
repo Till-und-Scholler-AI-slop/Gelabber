@@ -5,10 +5,13 @@
 // and no device of the machine is opened.
 const synthetic = globalThis.gelabberSynthetic
 
+import { pictures } from './pictures.js'
+
 /** `tell` takes what the client should hear. */
 export function calls(tell) {
   // `turn` counts the calls, so that nothing is heard of an old one.
   let call = null, turn = 0, wants = {}
+  const seen = pictures(what => tell({ Call: { 0: what } }), synthetic)
   const PARTS = { microphone: 'Microphone', sound: 'Sound', encoder: 'Pictures', decoder: 'Pictures' }
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
@@ -20,6 +23,7 @@ export function calls(tell) {
     const old = call
     turn++
     call = null
+    seen.join(null)
     await old?.leave()
   }
 
@@ -28,7 +32,7 @@ export function calls(tell) {
       leave()
       const mine = turn
       wants = { muted, deafened }
-      const hear = (name, fields) => { if (mine === turn && told[name]) { const f = told[name](fields ?? {}); tell({ Call: { 0: f ? { [name]: f } : name } }) } }
+      const hear = (name, fields) => { if (mine === turn && !seen.heard(name, fields ?? {}) && told[name]) { const f = told[name](fields ?? {}); tell({ Call: { 0: f ? { [name]: f } : name } }) } }
       try {
         const { Call } = await import('/calls/calls.js')
         // `localhost` is ::1 first for WebTransport, which tries no second address, and the server listens on 127.0.0.1.
@@ -37,6 +41,7 @@ export function calls(tell) {
         // The person may have left while the engine was loading.
         if (mine !== turn) return void fresh.leave()
         call = fresh
+        seen.join(fresh)
         if (synthetic) {
           globalThis.gelabberCall = fresh
           // A steady tone is what every filter takes away.
@@ -52,10 +57,12 @@ export function calls(tell) {
     Renew({ join }) { call?.renew(join) },
     Leave: leave,
     Set(now) { wants = now; call?.set(now) },
+    ...seen.orders,
   }
   // Blood names a field without a name by its place.
-  return ({ 0: order }) => {
+  const order = ({ 0: order }) => {
     const [name] = typeof order === 'string' ? [order] : Object.keys(order)
     return orders[name](order[name] ?? {})
   }
+  return { order, look: seen.look }
 }

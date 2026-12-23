@@ -27,6 +27,8 @@ pub struct Picture.Settings {
     background: Picture.Background = Picture.Background.Off
     /// A weak line costs a Live pictures before it costs it rows.
     sharp: bool = false
+    /// The sound of the screen goes out with a Live. `.None`: as is usual for the host.
+    live_sound: Option<bool> = .None
     /// Members outside the call see a still picture of the Live.
     still: bool = false
     /// The processor codes, also where the hardware could.
