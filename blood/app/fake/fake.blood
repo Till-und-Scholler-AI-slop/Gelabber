@@ -20,6 +20,8 @@ pub struct Fake {
     code: str = "ABCD-2345"
     /// The conversations of `me`.
     talks: Vec<model.Talk> = []
+    later: model.Later.Start = model.Later.Start {}
+    votes: Vec<(model.Id<model.Message>, model.Id<model.User>, u64)> = []
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
@@ -372,7 +374,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members },
-        social: f.social.clone(), talks: f.talks_start()
+        social: f.social.clone(), talks: f.talks_start(), later: f.later.clone()
     } })
 }
 
@@ -445,6 +447,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Message(.Read { room, part }) => .Message(f.page(room, part))
         .People(p) => f.people_act(me, p)?
         .Talk(t) => f.talks_act(me, t)?
+        .Poll(p) => f.poll_act(me, p)?
+        .Later(l) => f.later_act(me, l)?
         .Message(.Forward { key, id, room }) => {
             let .Some(m) = f.message(id) else { fail .Missing }
             if m.line.is_some() { fail .Denied(.Fixed) }

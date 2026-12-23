@@ -31,6 +31,7 @@ fn plain(d: model.Denial) -> Text {
         .NotYours => Text { de: "Das kann nur, von wem es stammt.", en: "Only the person who made it can do this." }
         .Yours => Text { de: "Das geht nur bei anderen.", en: "This only works for other people's." }
         .Fixed => Text { de: "Das lässt sich nicht mehr ändern.", en: "This can no longer be changed." }
+        .PollEnded => Text { de: "Diese Umfrage ist zu Ende.", en: "This poll has ended." }
         .OwnerOnly => Text { de: "Das darf nur, wem der Server gehört.", en: "Only the owner of the server may do this." }
         .TheOwner => Text { de: "Das geht nicht bei der Person, der der Server gehört.", en: "This cannot be done to the owner of the server." }
         .Oneself => Text { de: "Das geht nicht bei dir selbst.", en: "You cannot do this to yourself." }

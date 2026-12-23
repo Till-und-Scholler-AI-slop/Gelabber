@@ -7,6 +7,8 @@ priv const FREE: i64 = 0
 priv const ATTACHED: i64 = 1
 /// Its message is gone. The bytes go with the next clean-up.
 priv const DROPPED: i64 = 2
+/// It waits in a message that goes out later.
+priv const HELD: i64 = 4
 
 /// `room` is where the file can be seen; without one only its owner sees it.
 @derive(Eq, Show)
@@ -88,4 +90,17 @@ pub fn unused_files(before_ms: i64) -> Vec<model.Id<model.File>> needs { sql.Db 
 
 pub fn forget_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM files WHERE id = $id".exec()?
+}
+
+/// Uploads that wait in a message for later. The clean-up leaves them alone.
+pub fn hold_files(owner: model.Id<model.User>, which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    for id in which {
+        let taken = sql"UPDATE files SET state = $HELD WHERE id = $id AND owner = $owner AND state = $FREE".exec()?
+        if taken != 1 { fail .Bad { field: .Files, why: .Wrong } }
+    }
+}
+
+/// Lets them be attached to a message, or go.
+pub fn release_files(which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error } {
+    for id in which { let _ = sql"UPDATE files SET state = $FREE WHERE id = $id AND state = $HELD".exec()? }
 }

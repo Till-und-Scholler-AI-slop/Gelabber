@@ -88,7 +88,7 @@ priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<
 /// Copies a message into another room, in the name of who forwards it. A copy of a copy names the
 /// first original.
 pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, room: model.Id<model.Room>, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if m.line.is_some() { fail .Denied(.Fixed) }
+    if m.line.is_some() || m.poll.is_some() { fail .Denied(.Fixed) }
     let .Some(r) = row_at(m.id)? else { fail .Missing }
     let from = if r.origin is .Some(message) && r.origin_room is .Some(place) { From { message, room: place, made_ms: r.origin_ms ?? 0 } } else { From { message: m.id, room: m.room, made_ms: m.made_ms } }
     let now = srv.live.now_ms()
@@ -155,6 +155,7 @@ priv fn readers(m: model.Message) -> srv.live.Audience needs { sql.Db } fails { 
 pub fn remove(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
     let hearers = readers(m)?
     let _ = sql"DELETE FROM messages WHERE id = ${m.id}".exec()?
+    let _ = sql"DELETE FROM polls WHERE message = ${m.id}".exec()?
     drop_marks(m)?
     store.drop_files(m.room, m.id)?
     w.tell(hearers, .Message(.Deleted { room: m.room, id: m.id }))

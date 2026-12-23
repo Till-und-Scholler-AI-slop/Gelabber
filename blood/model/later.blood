@@ -1,0 +1,70 @@
+/// What somebody keeps for later: saved messages, reminders, and messages that go out at a time.
+/// Only they see it, on all their devices.
+namespace model
+
+pub const SAVED_MOST: u64 = 500
+pub const SCHEDULED_MOST: u64 = 25
+/// The earliest and the latest time to be reminded, and to send.
+pub const LATER_LEAST_MS: i64 = 60_000
+pub const REMIND_MOST_MS: i64 = 31_622_400_000
+pub const SCHEDULE_MOST_MS: i64 = 2_592_000_000
+
+/// A saved message. `remind_ms` stays after its time until this person is done with it.
+@derive(Eq, Show, std.Json)
+pub struct Saved { message: Id<Message>, room: Id<Room>, saved_ms: i64, remind_ms: Option<i64> = .None, due: bool = false }
+
+/// A message that waits for its time.
+@derive(Eq, Show, std.Json)
+pub struct Scheduled {
+    id: Id<Scheduled>
+    room: Id<Room>
+    text: str
+    files: Vec<File> = []
+    answers: Option<Message.Answer> = .None
+    at_ms: i64
+    /// Why it did not go out. It stays in the list until somebody moves or deletes it.
+    failed: Option<Refusal> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Later.Command {
+    Save { message: Id<Message> }
+    /// Also ends its reminder.
+    Unsave { message: Id<Message> }
+    /// Saves the message if it was not. Without a time the reminder ends and the message stays saved.
+    Remind { message: Id<Message>, at_ms: Option<i64> }
+    /// The saved messages themselves.
+    Read
+    Schedule { key: str, room: Id<Room>, text: str, files: Vec<Id<File>> = [], answers: Option<Message.Answer> = .None, at_ms: i64 }
+    Change { id: Id<Scheduled>, text: str, at_ms: i64 }
+    SendNow { id: Id<Scheduled> }
+    Drop { id: Id<Scheduled> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Later.Reply {
+    /// The newest first, without those that are gone or that the reader may not read any more.
+    Saved { messages: Vec<Message>, people: Vec<User> }
+    Scheduled(Scheduled)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Later.Event {
+    Saved(Saved)
+    Unsaved { message: Id<Message> }
+    /// The time of a reminder has come. The message is absent when it cannot be read any more.
+    Due { saved: Saved, message: Option<Message>, person: Option<User> }
+    Scheduled(Scheduled)
+    /// It went out, or was deleted.
+    Unscheduled { id: Id<Scheduled> }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Later.Start { saved: Vec<Saved> = [], scheduled: Vec<Scheduled> = [] }
+
+/// A time that somebody picked for later.
+pub fn check_later(at_ms: i64, now_ms: i64, most_ms: i64) fails { Refusal } {
+    // The clocks of the two sides may differ by some seconds.
+    if at_ms < now_ms + LATER_LEAST_MS - 30_000 { fail .Bad { field: .Time, why: .Short } }
+    if at_ms > now_ms + most_ms { fail .Bad { field: .Time, why: .Long } }
+}

@@ -50,7 +50,15 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Files, .Long) => Text { de: "Höchstens 10 Dateien pro Nachricht.", en: "At most 10 files per message." }
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
+        (.Time, .Short) => Text { de: "Diese Zeit ist schon vorbei oder zu nah.", en: "This time is over or too close." }
+        (.Time, .Long) => Text { de: "Diese Zeit ist zu weit weg.", en: "This time is too far away." }
         (.Time, _) => Text { de: "Diese Zeit geht nicht.", en: "This time does not work." }
+        (.Question, .Empty) => Text { de: "Stell eine Frage.", en: "Ask a question." }
+        (.Question, _) => Text { de: "Die Frage hat höchstens 300 Zeichen.", en: "The question has at most 300 characters." }
+        (.Option, .Taken) => Text { de: "Diese Antwort gibt es schon.", en: "This answer is there already." }
+        (.Option, .Short) => Text { de: "Eine Umfrage braucht mindestens zwei Antworten.", en: "A poll needs at least two answers." }
+        (.Option, .Empty) => Text { de: "Schreib eine Antwort.", en: "Write an answer." }
+        (.Option, _) => Text { de: "Diese Antwort geht nicht.", en: "This answer does not work." }
         (.People, .Short) => Text { de: "Wähle mindestens zwei Leute.", en: "Pick at least two people." }
         (.People, _) => Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
         (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }

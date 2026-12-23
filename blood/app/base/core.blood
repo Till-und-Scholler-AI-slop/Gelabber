@@ -78,6 +78,7 @@ pub struct Core {
     talks: Vec<model.Talk> = []
     /// The newest message of each conversation, where it is known.
     last: Map<model.Id<model.Room>, model.Message> = Map.new()
+    later: Later = Later {}
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -266,6 +267,7 @@ pub fn Core.forget(mut c: Core) {
     c.social = Social {}
     c.talks = []
     c.last = Map.new()
+    c.later = Later {}
     c.servers = []
     c.rooms = []
     c.realms = Map.new()
@@ -289,6 +291,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.talks.people { c.people.insert(u.id, u.clone()) }
     c.talks = s.talks.talks.clone()
     c.last = Map.new()
+    c.later = Later { saved: s.later.saved.clone(), scheduled: s.later.scheduled.clone() }
     for m in s.talks.last { c.last.insert(m.room, m.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
@@ -346,6 +349,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.put_seat(server, member)
         }
         .Talk(t) => c.take_talk(t)
+        .Poll(p) => c.take_poll(p)
+        .Later(l) => c.take_later(l)
         .People(p) => {
             match p { .Asked { person, .. } | .Befriended { person, .. } | .Blocked { person, .. } => c.meet(person), _ => {} }
             c.social.apply(p)

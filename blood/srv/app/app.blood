@@ -234,6 +234,7 @@ pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
         let now = srv.live.now_ms()
         every_second(mut w, now)?
     }
+    let _: Option<()> = try srv.later.send_out(mut a.world, srv.live.now_ms())
 }
 
 /// Clears up. The edge calls it once a minute.
