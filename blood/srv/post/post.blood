@@ -20,7 +20,7 @@ pub fn weigh(l: Letter) -> rights.Letter {
 /// Counts one more message of this account, or says how long to wait. Everything that somebody
 /// writes counts, wherever it comes from.
 pub fn count(mut w: srv.live.World, who: model.Id<model.User>) needs { std.sys.Clock } fails { model.Refusal } {
-    w.limit("messages", "${who.n}", srv.live.Rate { most: w.settings.messages_per_minute, per_ms: srv.live.MINUTE_MS })?
+    w.limit("messages", "${who.n}", w.per_minute(.MessagesPerMinute))?
 }
 
 /// Puts a letter into a room for its author. The caller has asked whether they may write there.

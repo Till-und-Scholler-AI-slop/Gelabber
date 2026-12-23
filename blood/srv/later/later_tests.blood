@@ -94,7 +94,7 @@ test "a scheduled message goes out at its time with its files, as an answer, and
         let now = srv.live.now_ms()
         let file: model.Id<model.File> = s.world.new_id()
         s.world.act<()>(.None) { mut w =>
-            let _ = w.settings.typing_ms
+            let _ = w.number(.TypingSeconds)
             store.add_file(model.File { id: file, name: "a.txt", mime: "text/plain", size: 3 }, rafi.user, now)?
         }?
         let cmd = model.Later.Command.Schedule { key: "s", room, text: " later ", files: [file], answers: .Some(model.Message.Answer { id: old }), at_ms: now + 3_600_000 }
@@ -142,10 +142,11 @@ test "what cannot go out stays with its reason, a full minute is tried again, an
         let now = srv.live.now_ms()
         let _ = ask(mut s, rafi, .Schedule { key: "a", room, text: "a", at_ms: now + 60_000 })?
         let _ = ask(mut s, till, .Schedule { key: "b", room, text: "b", at_ms: now + 60_000 })?
-        s.world.settings.messages_per_minute = 0
+        s.world.set(.MessagesPerMinute, "1")?
+        for id in [rafi.user, till.user] { srv.post.count(mut s.world, id)? }
         srv.later.send_out(mut s.world, now + 60_000)?
         assert start(rafi)?.scheduled[0].failed is .None && texts(s)?.is_empty()
-        s.world.settings.messages_per_minute = 60
+        s.world.set(.MessagesPerMinute, "60")?
         let role = s.role("quiet", [], [till.clone()])?
         s.limit(room, [role], [])?
         srv.later.send_out(mut s.world, now + 89_000)?

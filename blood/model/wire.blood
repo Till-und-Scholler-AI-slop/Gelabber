@@ -40,6 +40,7 @@ pub enum FromServer {
 pub enum Command {
     Account(Account.Command)
     Server(Server.Command)
+    Invite(Invite.Command)
     Message(Message.Command)
     People(People.Command)
     Talk(Talk.Command)
@@ -54,6 +55,7 @@ pub enum Command {
 pub enum Reply {
     Done
     Server(Server.Reply)
+    Invite(Invite.Reply)
     Message(Message.Reply)
     People(People.Reply)
     Talk(Talk.Reply)
@@ -130,6 +132,9 @@ pub enum Field {
     Question
     Option
     Alt
+    Hours
+    Uses
+    Roles
     Reason
     End
     Setting(Setting)

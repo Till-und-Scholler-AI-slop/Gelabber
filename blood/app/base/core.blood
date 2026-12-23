@@ -364,7 +364,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Board(board)) => c.rejudge(board.server) { mut r => r.board = board.clone() }
         .Server(.Holds { server, holds }) => c.rejudge(server) { mut r => r.holds = holds.clone() }
         .Server(.Member { server, member }) => c.put_seat(server, member)
-        .Server(.Departed { server, user }) => {
+        .Server(.Gone { server, user }) => {
             let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
             c.rev += 1
         }
@@ -397,7 +397,6 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if !(p is .Shown(_)) { c.rev += 1 }
         }
         .Message(m) => c.apply_message(m)
-        .Contact(_) | .Operator(_) => {}
         .File(.Changed { room, message, file }) => {
             if c.histories.remove(room) is .Some(h) {
                 if h.at(message) is .Some(m) {
@@ -407,6 +406,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Contact(_) | .Operator(_) => {}
     }
 }
 

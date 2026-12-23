@@ -7,10 +7,6 @@ pub struct Settings {
     /// The folder of the uploads.
     files: str = "files"
     upload_most: u64 = 26_214_400
-    /// What one account may write in a minute, over all rooms.
-    messages_per_minute: u64 = 60
-    /// How long others see that somebody is typing, after their last key.
-    typing_ms: i64 = 6_000
     /// What one person may upload in a day and how often in an hour. Zero is no limit.
     upload_day_most: u64 = 1_073_741_824
     uploads_an_hour: u64 = 60

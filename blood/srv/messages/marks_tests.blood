@@ -117,10 +117,10 @@ test "a role calls who holds it and reads the room, if it may be mentioned" {
     }
 }
 
-test "an account sends so many messages in a minute, then hears how long to wait" {
+test "OPS-221 an account sends so many messages in a minute, then hears how long to wait" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
-        s.world.settings.messages_per_minute = 2
+        s.world.set(.MessagesPerMinute, "2")?
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let room = s.text
