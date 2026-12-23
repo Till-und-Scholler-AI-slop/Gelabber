@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useSession } from "../auth/session.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { useContrastHintReset } from "./contrast.ts";
 import { applyDefinition } from "./theme.ts";
 import { getGateway } from "../ws/client.ts";
 import { systemThemes, themeShown } from "./presets.ts";
@@ -36,6 +38,8 @@ export function ThemeController() {
   const definition = previewDefinition(preview, draft);
   const shown = preview?.kind === "listed" ? preview.id : active;
   const reduced = useReducedMotion();
+  const saturation = useInterfacePreferences((s) => s.saturation);
+  useContrastHintReset();
   // The theme last put on the page: another one crossfades in.
   const appliedId = useRef<string | null>(null);
   useEffect(() => {
@@ -75,7 +79,7 @@ export function ThemeController() {
         applyDefinition(
           theme,
           !definition && shown === "system" && systemThemes(doc),
-          { remember: !previewing },
+          { remember: !previewing, saturation },
         );
       // A different theme (picked, tried on, the system's turn) crossfades
       // the page where the browser can; the first paint and edits to the
@@ -94,6 +98,16 @@ export function ThemeController() {
     const onSystem = () => apply(true);
     media.addEventListener("change", onSystem);
     return () => media.removeEventListener("change", onSystem);
-  }, [doc, shown, definition, previewing, owner, user, sessionStatus, reduced]);
+  }, [
+    doc,
+    shown,
+    definition,
+    previewing,
+    owner,
+    user,
+    sessionStatus,
+    reduced,
+    saturation,
+  ]);
   return null;
 }

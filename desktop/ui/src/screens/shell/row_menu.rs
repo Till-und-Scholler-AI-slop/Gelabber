@@ -43,7 +43,7 @@ use crate::icons::{self, Icon};
 use crate::screens::chat::forum::menu::{self as post_menu, PostAct};
 use crate::screens::server_settings::roles::{self, color_name};
 use crate::text::{self, Block};
-use crate::theme::{Theme, role_color};
+use crate::theme::Theme;
 use crate::widgets::{Popover, hairline_h, popover};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
@@ -1724,7 +1724,7 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
     let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
     if let Some(swatch) = look.swatch {
         let center = pos2(x + SWATCH / 2.0, rect.center().y);
-        roles::dot(painter, center, role_color(swatch), &theme);
+        roles::dot(painter, center, theme.role_color(swatch), &theme);
         x += SWATCH + 10.0;
     }
     match hint {

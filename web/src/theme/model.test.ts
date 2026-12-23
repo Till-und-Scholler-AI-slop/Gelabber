@@ -5,23 +5,28 @@ import {
   contrast,
   contrastIssues,
   derivedColors,
+  fadeTheme,
   fixContrast,
   importTheme,
+  isHighContrast,
   isTheme,
   parseThemeDocument,
   randomColors,
   sidebarPalette,
   chatPalette,
+  SATURATIONS,
   themeVariables,
   toHsl,
   withSidebarColors,
+  type Saturation,
+  type ThemeDefinition,
 } from "./model.ts";
 const parse = (v: unknown) => parseThemeDocument(v, BUILTIN_THEMES);
 const sidebars = builtinTheme("light-dark-sidebars");
 
 describe("theme catalogue and files", () => {
-  it("ships twelve adapted Omarchy palettes plus three of its own", () => {
-    expect(BUILTIN_THEMES).toHaveLength(15);
+  it("ships twelve adapted Omarchy palettes plus five of its own", () => {
+    expect(BUILTIN_THEMES).toHaveLength(17);
     for (const theme of BUILTIN_THEMES) {
       expect(contrastIssues(theme), theme.name).toEqual([]);
       const variables = themeVariables(theme);
@@ -263,45 +268,135 @@ describe("random colours", () => {
 });
 
 describe("derived interface colours", () => {
-  const surfaces = (theme: (typeof BUILTIN_THEMES)[number]) => {
-    const d = derivedColors(theme);
-    return { c: chatPalette(theme).colors, d };
-  };
-
-  it.each(
-    [...BUILTIN_THEMES, { ...sidebarPalette(sidebars)!, name: "Sidebars" }].map(
-      (theme) => [theme.name, theme] as const,
-    ),
-  )("%s meets the contrast targets of every role", (_, theme) => {
-    const { c, d } = surfaces(theme);
+  /** Holds `theme`, as drawn at `saturation`, to what every role needs:
+   * 4.5:1 for text and 3:1 for borders and fills, unless told otherwise. */
+  const meets = (
+    theme: ThemeDefinition,
+    saturation: Saturation = "100",
+    { text, edge } = { text: 4.5, edge: 3 },
+  ) => {
+    const c = chatPalette(theme).colors,
+      d = derivedColors(theme, saturation);
     const atLeast = (fg: string, bgs: string[], ratio: number) => {
       for (const bg of bgs)
         expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(
           ratio,
         );
     };
-    atLeast(d.accentInk, [c.accent], 4.5);
-    atLeast(d.accentText, [c.background, c.panel, c.surface, d.selected], 4.5);
-    atLeast(d.borderStrong, [c.background, c.panel, c.surface, d.elevated], 3);
-    atLeast(d.onlineText, [c.panel, c.surface], 4.5);
-    atLeast(d.muted, [c.panel, c.surface, d.hover], 4.5);
-    atLeast(
-      d.subtle,
-      [c.background, c.panel, c.surface, d.elevated, d.hover],
-      4.5,
+    const page = [c.background, c.panel, c.surface];
+    atLeast(c.text, page, text);
+    atLeast(d.accentInk, [c.accent], text);
+    atLeast(d.accentText, [...page, d.selected], text);
+    atLeast(d.borderStrong, [...page, d.elevated], edge);
+    atLeast(d.onlineText, [c.panel, c.surface], text);
+    atLeast(d.muted, [c.panel, c.surface, d.hover], text);
+    atLeast(d.subtle, [...page, d.elevated, d.hover], text);
+    atLeast(d.danger, page, text);
+    atLeast("#ffffff", [d.dangerBg], text);
+    atLeast(d.onLive, [d.live], text);
+    atLeast(d.live, page, edge);
+    atLeast(d.liveText, page, text);
+    atLeast(d.online, page, edge);
+    atLeast(d.warning, page, edge);
+    for (const tile of d.tiles) atLeast(c.text, [tile], text);
+    for (const [, hex] of d.code) atLeast(hex, [c.panel], text);
+    for (const hex of Object.values(d.roleNames))
+      if (hex) atLeast(hex, [...page, d.hover], text);
+  };
+
+  it.each(BUILTIN_THEMES.map((theme) => [theme.name, theme] as const))(
+    "%s meets the contrast targets of every role at every saturation",
+    (_, theme) => {
+      for (const { key } of SATURATIONS) {
+        const faded = fadeTheme(theme, key);
+        meets(faded, key);
+        const beside = sidebarPalette(faded);
+        if (beside) meets(beside, key);
+      }
+    },
+  );
+
+  it.each(["high-contrast-light", "high-contrast-dark"])(
+    "%s has text at 7:1 and borders at 4.5:1 on every surface",
+    (id) => {
+      for (const { key } of SATURATIONS) {
+        const theme = fadeTheme(builtinTheme(id), key);
+        meets(theme, key, { text: 7, edge: 4.5 });
+        const c = theme.colors,
+          d = derivedColors(theme, key);
+        for (const area of [
+          c.background,
+          c.panel,
+          c.surface,
+          c.rail,
+          d.elevated,
+          d.hover,
+          d.selected,
+        ]) {
+          expect(contrast(c.text, area)).toBeGreaterThanOrEqual(7);
+          expect(contrast(d.muted, area)).toBeGreaterThanOrEqual(7);
+          expect(contrast(c.border, area)).toBeGreaterThanOrEqual(4.5);
+        }
+        // Short warnings are text.
+        for (const area of [c.background, c.panel, c.surface])
+          expect(contrast(d.warning, area)).toBeGreaterThanOrEqual(7);
+      }
+    },
+  );
+
+  it("tells a high-contrast theme by its colours, a copy included", () => {
+    expect(BUILTIN_THEMES.filter(isHighContrast).map((t) => t.id)).toEqual([
+      "high-contrast-light",
+      "high-contrast-dark",
+    ]);
+    const copy = importTheme(
+      JSON.stringify(builtinTheme("high-contrast-dark")),
     );
-    atLeast(d.danger, [c.background, c.panel, c.surface], 4.5);
-    atLeast("#ffffff", [d.dangerBg], 4.5);
-    atLeast(d.onLive, [d.live], 4.5);
-    atLeast(d.live, [c.background, c.panel, c.surface], 3);
-    atLeast(d.liveText, [c.background, c.panel, c.surface], 4.5);
-    for (const tile of d.tiles) atLeast(c.text, [tile], 4.5);
-    for (const [, hex] of d.code) atLeast(hex, [c.panel], 4.5);
+    expect(isHighContrast(copy)).toBe(true);
+    // A saturated border would lose its contrast with the colour.
+    const blue = { ...copy, colors: { ...copy.colors, border: "#7f7fff" } };
+    expect(isHighContrast(blue)).toBe(true);
+    for (const { key } of SATURATIONS)
+      expect(isHighContrast(fadeTheme(blue, key)), key).toBe(true);
+  });
+
+  it("fades every colour, down to greys", () => {
+    const colors = (id: string, saturation: Saturation) =>
+      Object.entries(
+        themeVariables(fadeTheme(builtinTheme(id), saturation), saturation),
+      ).flatMap(([name, value]) => {
+        const hex = value.match(/^#[\da-f]{6}$/i)?.[0];
+        const rgb = value
+          .match(/rgb\((\d+) (\d+) (\d+)/)
+          ?.slice(1)
+          .map(Number);
+        const channels =
+          rgb ??
+          (hex && [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+        return channels
+          ? [[name, Math.max(...channels) - Math.min(...channels)] as const]
+          : [];
+      });
+    for (const id of ["dark", "light", "catppuccin", "rose-pine"]) {
+      const full = new Map(colors(id, "100"));
+      expect(full.get("--lr-role-violet")).toBeGreaterThan(0);
+      expect(full.get("--lr-live")).toBeGreaterThan(0);
+      for (const [name, chroma] of colors(id, "0"))
+        expect(chroma, `${id} ${name}`).toBe(0);
+      const half = new Map(colors(id, "50"));
+      for (const name of ["--lr-accent", "--lr-live", "--lr-role-violet"])
+        expect(half.get(name), `${id} ${name}`).toBeLessThan(full.get(name)!);
+    }
+    // A saturation of 100 % changes nothing.
+    expect(fadeTheme(sidebars, "100")).toEqual(sidebars);
   });
 
   it("keeps the colours of code the same in every built-in theme of a mode", () => {
     for (const mode of ["dark", "light"] as const) {
-      const all = BUILTIN_THEMES.filter((theme) => theme.mode === mode);
+      // The high-contrast themes keep it at 7:1 instead.
+      const all = BUILTIN_THEMES.filter(
+        (theme) => theme.mode === mode && !isHighContrast(theme),
+      );
       expect(
         new Set(all.map((theme) => JSON.stringify(derivedColors(theme).code)))
           .size,
@@ -329,7 +424,10 @@ describe("derived interface colours", () => {
       const d = derivedColors(theme);
       expect(d.live, theme.id).not.toBe(d.dangerBg);
       // Dark ink on the coral, white on the danger red: never the same pair.
-      expect(d.onLive, theme.id).toBe("#111111");
+      // Dark ink on the dark coral of the light high-contrast theme would
+      // not reach 7:1.
+      if (theme.id !== "high-contrast-light")
+        expect(d.onLive, theme.id).toBe("#111111");
       if (toHsl(theme.colors.accent).s >= 0.3)
         expect(apart(d.live, theme.colors.accent), theme.id).toBeGreaterThan(
           15,

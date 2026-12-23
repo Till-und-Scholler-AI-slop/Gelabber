@@ -64,6 +64,14 @@ describe("interface preferences", () => {
     expect(parsePreferences({ motion: "slow" }).motion).toBe("system");
   });
 
+  it("shows full colours until another saturation is chosen (GEL-248)", () => {
+    expect(parsePreferences(null).saturation).toBe("100");
+    expect(parsePreferences({ saturation: "50" }).saturation).toBe("50");
+    expect(parsePreferences({ saturation: "0" }).saturation).toBe("0");
+    for (const saturation of ["60", 50, null])
+      expect(parsePreferences({ saturation }).saturation).toBe("100");
+  });
+
   it("takes over the older switch for reduced motion (GEL-252)", () => {
     expect(parsePreferences({ reducedMotion: true }).motion).toBe("reduce");
     expect(parsePreferences({ reducedMotion: false }).motion).toBe("system");

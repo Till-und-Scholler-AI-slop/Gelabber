@@ -12,6 +12,7 @@ import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import {
   contrast,
+  contrastFloors,
   derivedColors,
   sidebarPalette,
   ROLE_HEX,
@@ -279,7 +280,7 @@ describe("member list roles", () => {
         c.panel,
         c.surface,
         derivedColors(palette).hover,
-      ].every((bg) => contrast(hex, bg) >= 4.5);
+      ].every((bg) => contrast(hex, bg) >= contrastFloors(palette).text);
       const rgb = (value: string) =>
         `rgb(${[1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)).join(", ")})`;
       expect(getComputedStyle(text).color).toBe(rgb(reads ? hex : c.text));

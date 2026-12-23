@@ -36,7 +36,9 @@ const SYSTEM: &str = "system";
 const BUILTINS: &[(&str, Mode)] = &[
     ("dark", Mode::Dark),
     ("light", Mode::Light),
-    (LIGHT_DARK_SIDEBARS, Mode::Light),
+    ("light-dark-sidebars", Mode::Light),
+    ("high-contrast-light", Mode::Light),
+    ("high-contrast-dark", Mode::Dark),
     ("catppuccin", Mode::Dark),
     ("catppuccin-latte", Mode::Light),
     ("nord", Mode::Dark),
@@ -50,9 +52,6 @@ const BUILTINS: &[(&str, Mode)] = &[
     ("matte-black", Mode::Dark),
     ("ristretto", Mode::Dark),
 ];
-
-/// New with version 2 of the document: version 1 clients do not know it.
-const LIGHT_DARK_SIDEBARS: &str = "light-dark-sidebars";
 
 fn builtin_mode(id: &str) -> Option<Mode> {
     BUILTINS.iter().find(|(b, _)| *b == id).map(|(_, m)| *m)
@@ -210,12 +209,24 @@ impl ThemeDocument {
 mod v1 {
     use super::*;
 
+    /// The built-ins that came with version 2.
+    const UNKNOWN: &[&str] = &[
+        "light-dark-sidebars",
+        "high-contrast-light",
+        "high-contrast-dark",
+    ];
+
+    /// The mode of a built-in that version 1 clients do not know.
+    pub(super) fn unknown_builtin(id: &str) -> Option<Mode> {
+        builtin_mode(id).filter(|_| UNKNOWN.contains(&id))
+    }
+
     /// `doc` without what version 1 has no place for.
     pub(super) fn view(mut doc: ThemeDocument) -> ThemeDocument {
         doc.version = 1;
         doc.system = None;
-        if doc.active == LIGHT_DARK_SIDEBARS {
-            doc.active = Mode::Light.default_theme().into();
+        if let Some(mode) = unknown_builtin(&doc.active) {
+            doc.active = mode.default_theme().into();
         }
         for theme in &mut doc.custom_themes {
             theme.version = 1;
@@ -288,9 +299,9 @@ async fn write_v1(
     CurrentUser(user): CurrentUser,
     Body(doc): Body<ThemeDocument>,
 ) -> Result<Json<ThemeDocument>, ApiError> {
-    // Version 1 has no pair, no sidebar colours and not the new built-in.
+    // Version 1 has no pair, no sidebar colours and not the newer built-ins.
     if doc.system.is_some()
-        || doc.active == LIGHT_DARK_SIDEBARS
+        || v1::unknown_builtin(&doc.active).is_some()
         || doc.custom_themes.iter().any(|t| t.version != 1)
     {
         return Err(invalid());

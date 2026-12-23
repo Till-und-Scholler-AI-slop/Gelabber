@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::app_icon::AppIcon;
+use crate::theme::Saturation;
 use crate::theme::layout::{self, ListSizes};
 
 /// `UI_SCALES` of interface/preferences.ts: the text sizes, smallest
@@ -386,6 +387,8 @@ pub struct Prefs {
     /// A full voice channel's people show with their names in the channel
     /// list, not as one row of avatars (GEL-165).
     pub participant_names: bool,
+    /// "Farbsättigung" (GEL-248).
+    pub saturation: Saturation,
     pub motion: Motion,
     /// "App-Symbol" (GEL-214).
     pub app_icon: AppIcon,
@@ -501,7 +504,11 @@ pub struct Prefs {
     /// This device's own theme (GEL-220), which wins over the account's
     /// until it is switched off; `None` follows the account.
     pub device_theme: Option<String>,
-    /// The last theme shown, painted at start before /me/themes answers.
+    /// "Not now" on the hint about high contrast, until the system asks for
+    /// it anew (GEL-248).
+    pub contrast_hint_dismissed: bool,
+    /// The last theme shown, painted at start before /me/themes answers, in
+    /// its full colours.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
     /// signed out (the web's `localStorage["gelabber.locale"]`).
@@ -544,6 +551,7 @@ impl Default for Prefs {
             message_scale: MessageScale::Percent100,
             density: Density::Comfortable,
             participant_names: false,
+            saturation: Saturation::Full,
             motion: Motion::System,
             app_icon: AppIcon::Amber,
             dm_preview: true,
@@ -607,6 +615,7 @@ impl Default for Prefs {
             only_with_picture: false,
             picture_stats: false,
             device_theme: None,
+            contrast_hint_dismissed: false,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -712,6 +721,7 @@ impl Prefs {
             message_scale: MessageScale::parse(&s("messageScale", "")),
             density: Density::stored(v),
             participant_names: b("participantNames", d.participant_names),
+            saturation: Saturation::from_key(&s("saturation", "")).unwrap_or_default(),
             motion: Motion::stored(v),
             app_icon: AppIcon::parse(&s("appIcon", "")),
             dm_preview: b("dmPreview", d.dm_preview),
@@ -819,6 +829,7 @@ impl Prefs {
                 .get("deviceTheme")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            contrast_hint_dismissed: b("contrastHintDismissed", d.contrast_hint_dismissed),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -872,6 +883,7 @@ impl Prefs {
         // For an app up to v0.30 on this device (remove in v0.33).
         put("compactRooms", json!(self.density == Density::Compact));
         put("participantNames", json!(self.participant_names));
+        put("saturation", json!(self.saturation.key()));
         put("motion", json!(self.motion.key()));
         // For an app up to v0.30 on this device (remove in v0.33).
         put("reducedMotion", json!(self.motion == Motion::Reduce));
@@ -966,6 +978,7 @@ impl Prefs {
         if let Some(id) = &self.device_theme {
             put("deviceTheme", json!(id));
         }
+        put("contrastHintDismissed", json!(self.contrast_hint_dismissed));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -1031,6 +1044,11 @@ pub fn get(ctx: &Context) -> Prefs {
 /// in every frame.
 pub fn motion(ctx: &Context) -> Motion {
     shared(ctx).lock().motion
+}
+
+/// [`Prefs::saturation`] alone: the theme asks in every frame.
+pub fn saturation(ctx: &Context) -> Saturation {
+    shared(ctx).lock().saturation
 }
 
 /// [`Prefs::app_icon`] alone: the platform asks in every pass.
@@ -1416,6 +1434,8 @@ mod tests {
             hide_own_picture: true,
             only_with_picture: true,
             picture_stats: true,
+            saturation: Saturation::Half,
+            contrast_hint_dismissed: true,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -1441,6 +1461,15 @@ mod tests {
             None
         );
         assert_eq!(p.to_json()["participantNames"], true);
+        // The web's values; an unknown one shows full colours.
+        assert_eq!(p.to_json()["saturation"], "50");
+        for unknown in [
+            json!({}),
+            json!({"saturation": "60"}),
+            json!({"saturation": 50}),
+        ] {
+            assert_eq!(Prefs::from_json(&unknown).saturation, Saturation::Full);
+        }
         assert_eq!(p.to_json()["appIcon"], "light");
         for unknown in [json!({}), json!({"appIcon": "winter"})] {
             assert_eq!(Prefs::from_json(&unknown).app_icon, AppIcon::Amber);

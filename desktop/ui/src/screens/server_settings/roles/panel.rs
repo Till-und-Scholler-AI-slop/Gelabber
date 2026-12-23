@@ -19,7 +19,7 @@ use crate::rules::{
 };
 use crate::screens::settings::controls::{self, Confirm};
 use crate::text::{self, Block};
-use crate::theme::{Theme, role_color};
+use crate::theme::Theme;
 use crate::widgets::{Button, ButtonVariant, TextField};
 
 /// `.roles-editor__header`: the title, and `actions` wide at the right
@@ -615,7 +615,7 @@ pub(crate) fn swatches(
                 color
             }
         };
-        match role_color(color) {
+        match theme.role_color(color) {
             Some(fill) => {
                 painter.circle_filled(center, 13.0, fade(fill));
             }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ThemeDocument } from "./model.ts";
+import { fadeTheme, toHsl, type ThemeDocument } from "./model.ts";
 import {
   chooseTheme,
   ownThemeId,
@@ -104,6 +104,30 @@ describe("applied theme", () => {
       querySelector: () => null,
     });
     expect(() => applyDefinition(custom)).not.toThrow();
+  });
+
+  it("shows and remembers a theme at the device's saturation", () => {
+    const { properties, meta } = page();
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      setItem: (key: string, value: string) => stored.set(key, value),
+    });
+    const [light, dark] = [builtinTheme("rose-pine"), builtinTheme("nord")];
+    applyDefinition(dark, { light, dark }, { saturation: "0" });
+    for (const name of ["--lr-accent", "--lr-online", "--lr-role-blue"])
+      expect(toHsl(properties.get(name)!).s, name).toBe(0);
+    // The next first paint takes the cached colours as they are.
+    const cache = JSON.parse(stored.get("gelabber.theme.paint")!);
+    expect(cache).toEqual({
+      theme: fadeTheme(dark, "0"),
+      system: { light: fadeTheme(light, "0"), dark: fadeTheme(dark, "0") },
+      saturation: "0",
+    });
+    expect(cache.theme.colors.background).toBe(meta.get("content"));
+
+    applyDefinition(dark);
+    expect(properties.get("--lr-accent")).toBe(dark.colors.accent);
+    expect(properties.get("--lr-role-blue")).toBe("#6fb3d9");
   });
 
   it("keeps the sidebar colours of a theme to the sidebars", () => {

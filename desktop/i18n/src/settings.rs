@@ -135,6 +135,13 @@ crate::strings! {
     appearance_participant_names = "Teilnehmernamen immer anzeigen" | "Always show participant names";
     appearance_participant_names_hint = "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare."
         | "Otherwise the channel list shows only avatars once a voice channel has 9 people.";
+    appearance_saturation = "Farbsättigung" | "Colour saturation";
+    appearance_saturation_hint = "Macht die Farben jedes Themes blasser, auch die für Online, Warnungen, Fehler, Live und Rollen."
+        | "Makes the colours of every theme paler, including those for online, warnings, errors, Live and roles.";
+    appearance_saturation_s100 = "100 %" | "100%";
+    appearance_saturation_s75 = "75 %" | "75%";
+    appearance_saturation_s50 = "50 %" | "50%";
+    appearance_saturation_s0 = "0 % (Graustufen)" | "0% (greyscale)";
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
     appearance_motion_system = "Dem System folgen" | "Follow system";
     appearance_motion_reduce = "Reduzieren" | "Reduce";

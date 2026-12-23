@@ -62,7 +62,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   resetDisplaySettingsForTests();
-  useInterfacePreferences.getState().patch({ density: "comfortable" });
+  useInterfacePreferences
+    .getState()
+    .patch({ density: "comfortable", saturation: "100" });
 });
 
 const toggle = (name: RegExp) => page.getByRole("switch", { name });
@@ -121,4 +123,19 @@ it("changes the density at once and keeps it on the device (GEL-236)", async () 
     const saved = JSON.parse(localStorage.getItem("gelabber.interface")!);
     expect(parsePreferences(saved).density).toBe(density);
   }
+});
+
+it("fades the colours at once and keeps the step on the device (GEL-248)", async () => {
+  await render(<AppearanceSettings />);
+  const select = page.getByRole("combobox", { name: /^Farbsättigung/ });
+  await expect.element(select).toHaveValue("100");
+  const accent = () =>
+    getComputedStyle(document.querySelector(".settings-mode-swatch em")!)
+      .backgroundColor;
+  expect(accent()).toBe("rgb(232, 166, 56)");
+  await select.selectOptions("0");
+  await expect.element(select).toHaveValue("0");
+  expect(accent()).toMatch(/^rgb\((\d+), \1, \1\)$/);
+  const saved = JSON.parse(localStorage.getItem("gelabber.interface")!);
+  expect(parsePreferences(saved).saturation).toBe("0");
 });

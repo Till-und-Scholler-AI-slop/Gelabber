@@ -56,6 +56,16 @@ fn def(id: &str, name: &str, mode: Mode, style: Style, c: [u32; 8]) -> Definitio
     }
 }
 
+/// The high-contrast preset to offer in place of `shown` (GEL-248): the
+/// system asks for more contrast, the theme has not got it, and nobody said
+/// "not now" since.
+fn contrast_offer(ctx: &egui::Context, shown: &Definition) -> Option<Definition> {
+    (crate::platform::contrast::system(ctx) == Some(true)
+        && !shown.is_high_contrast()
+        && !super::prefs::get(ctx).contrast_hint_dismissed)
+        .then(|| Definition::high_contrast(shown.mode))
+}
+
 /// `BUILTIN_THEMES`, contrast already fixed (computed once); the
 /// Gelabber presets named in the current interface language.
 pub fn presets() -> Vec<Definition> {
@@ -66,6 +76,8 @@ pub fn presets() -> Vec<Definition> {
             "dark" => d.name = texts::preset_dark().into(),
             "light" => d.name = texts::preset_light().into(),
             "light-dark-sidebars" => d.name = texts::preset_light_dark_sidebars().into(),
+            "high-contrast-light" => d.name = texts::preset_high_contrast_light().into(),
+            "high-contrast-dark" => d.name = texts::preset_high_contrast_dark().into(),
             _ => {}
         }
     }
@@ -79,6 +91,8 @@ fn build_presets() -> Vec<Definition> {
         Definition::dark(),
         Definition::light(),
         Definition::light_dark_sidebars(),
+        Definition::high_contrast(Light),
+        Definition::high_contrast(Dark),
         def(
             "catppuccin",
             "Catppuccin",
@@ -318,7 +332,14 @@ pub fn desktop_theme(ctx: &egui::Context) -> Option<(Definition, DesktopSource)>
     match theme::desktop_palette(ctx) {
         Some(theme::DesktopPalette::Omarchy { slug, colors }) => {
             // Gelabber's own presets are no Omarchy themes.
-            let own = ["dark", "light", "light-dark-sidebars"].contains(&slug.as_str());
+            let own = [
+                "dark",
+                "light",
+                "light-dark-sidebars",
+                "high-contrast-light",
+                "high-contrast-dark",
+            ]
+            .contains(&slug.as_str());
             let known = presets().into_iter().find(|t| t.id == slug && !own);
             let d = known.unwrap_or_else(|| theme::fixed(colors));
             let name = d.name.clone();
@@ -494,7 +515,7 @@ struct Sync {
     /// Reapply `pending` on the reloaded document ("Erneut anwenden").
     reapply: bool,
     /// The definition last put on the window.
-    shown: Option<Definition>,
+    shown: Option<(Definition, theme::Saturation)>,
     /// The theme tried on, in place of the one in use.
     preview: Option<Preview>,
     /// Themes sent to a conversation, until they are there.
@@ -718,13 +739,15 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client) {
             .and_then(definition_of),
     };
     let Some(wanted) = wanted else { return };
-    if s.shown.as_ref() == Some(&wanted) {
+    let shown = (wanted.clone(), super::prefs::saturation(ctx));
+    if s.shown.as_ref() == Some(&shown) {
         return;
     }
-    s.shown = Some(wanted.clone());
+    let saturation = shown.1;
+    s.shown = Some(shown);
     let preview = s.preview.is_some();
     drop(s);
-    theme::set(ctx, Theme::from_definition(wanted.clone()));
+    theme::set(ctx, Theme::shown(wanted.clone(), saturation));
     // The first paint of the next start uses it (never a preview).
     if !preview {
         let stored = stored_of(&wanted);
@@ -736,9 +759,10 @@ pub fn apply_theme(ctx: &egui::Context, client: &Client) {
 
 // ------------------------------------------------------------- previews
 
-/// `ThemePreview`: the sidebar, chat and call bar of `def`'s own tokens.
+/// `ThemePreview`: the sidebar, chat and call bar of `def`'s own tokens, as
+/// this device shows them.
 fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect) {
-    let t = Theme::from_definition(def.clone());
+    let t = Theme::shown(def.clone(), super::prefs::saturation(ui.ctx()));
     // The sidebar first, in its own colours if the theme has some.
     let c = &t.sidebars.as_deref().unwrap_or(&t).c;
     let painter = ui.painter().with_clip_rect(rect.intersect(clip));
@@ -987,6 +1011,8 @@ pub struct PanelState {
 enum Pending2 {
     Open(Box<gelabber_client::Theme>, bool),
     Choose(String),
+    /// The high-contrast theme of the hint.
+    Use(String),
     Close,
 }
 
@@ -1177,6 +1203,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
                 s.drop_draft();
                 preview::end_draft(&ctx);
             }
+            Pending2::Use(id) => use_theme(ui, app, s, &doc, &id),
         }
     }
     if let Some(true) = controls::answer(&ctx, "theme-delete")
@@ -1233,80 +1260,65 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
         }
     });
     // Sync box.
-    if sync_view.saving || sync_view.error.is_some() {
-        ui.add_space(16.0);
-        let msg = if sync_view.saving {
-            texts::sync_saving().to_owned()
-        } else {
-            sync_view.error.clone().unwrap_or_default()
-        };
-        let block = Block::wrapped(
+    if sync_view.saving {
+        status_box(ui, "sync", texts::sync_saving(), None);
+    } else if let Some(error) = &sync_view.error {
+        status_box(
             ui,
-            &msg,
-            TextStyle::new(13.0, 400.0, 1.5),
-            c.text,
-            width - 30.0,
+            "sync",
+            error,
+            Some(&mut |ui| {
+                let label = if sync_view.pending {
+                    texts::action_retry_apply()
+                } else {
+                    common::try_again()
+                };
+                if ui.add(Button::new(label).small()).clicked() {
+                    retry(&ctx, app);
+                }
+                if sync_view.pending
+                    && ui
+                        .add(Button::new(texts::action_load_saved()).small())
+                        .clicked()
+                {
+                    controls::ask(
+                        &ctx,
+                        Confirm::danger(
+                            "theme-account",
+                            texts::discard_pending_title(),
+                            Some(texts::discard_pending_message()),
+                            texts::action_load_saved(),
+                        ),
+                    );
+                }
+            }),
         );
-        let buttons_h = if sync_view.saving { 0.0 } else { 10.0 + 32.0 };
-        let h = 24.0 + 2.0 + block.height() + buttons_h;
-        let top = ui.cursor().min;
-        let rect = Rect::from_min_size(top, vec2(width, h));
-        ui.painter().rect(
-            rect,
-            corner(theme.radius.sm),
-            c.panel,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
+    }
+    if let Some(offer) = contrast_offer(&ctx, &resolve(&ctx, &doc, &active)) {
+        let mut wanted = false;
+        status_box(
+            ui,
+            "contrast",
+            texts::contrast_hint_text(),
+            Some(&mut |ui| {
+                let label = texts::contrast_hint_use(&offer.name);
+                wanted = ui
+                    .add(Button::new(&label).small().disabled(blocked))
+                    .clicked();
+                if ui
+                    .add(Button::new(texts::contrast_hint_dismiss()).small().ghost())
+                    .clicked()
+                {
+                    super::prefs::update(&ctx, |p| p.contrast_hint_dismissed = true);
+                }
+            }),
         );
-        block.paint(ui.painter(), pos2(rect.left() + 15.0, rect.top() + 13.0));
-        let status = ui.interact(
-            Rect::from_min_size(pos2(rect.left() + 15.0, rect.top() + 13.0), block.size()),
-            Id::unique("gelabber-theme-sync-status"),
-            Sense::hover(),
-        );
-        crate::widgets::announce(&status, egui::Role::Status, &msg);
-        if !sync_view.saving {
-            let brect = Rect::from_min_size(
-                pos2(
-                    rect.left() + 15.0,
-                    rect.top() + 13.0 + block.height() + 10.0,
-                ),
-                vec2(width - 30.0, 32.0),
-            );
-            controls::place(
-                ui,
-                UiBuilder::new()
-                    .max_rect(brect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let label = if sync_view.pending {
-                        texts::action_retry_apply()
-                    } else {
-                        common::try_again()
-                    };
-                    if ui.add(Button::new(label).small()).clicked() {
-                        retry(&ctx, app);
-                    }
-                    if sync_view.pending
-                        && ui
-                            .add(Button::new(texts::action_load_saved()).small())
-                            .clicked()
-                    {
-                        controls::ask(
-                            &ctx,
-                            Confirm::danger(
-                                "theme-account",
-                                texts::discard_pending_title(),
-                                Some(texts::discard_pending_message()),
-                                texts::action_load_saved(),
-                            ),
-                        );
-                    }
-                },
-            );
+        if wanted && s.draft_dirty() {
+            s.after_discard = Some(Box::new(Pending2::Use(offer.id)));
+            ask_discard(&ctx);
+        } else if wanted {
+            use_theme(ui, app, s, &doc, &offer.id);
         }
-        ui.allocate_exact_size(vec2(width, h), Sense::hover());
     }
     ui.add_space(8.0);
     let mut here = own.is_some();
@@ -1604,16 +1616,66 @@ pub(crate) fn paint_face(ui: &Ui, rect: Rect, d: &Definition, picture: f32) {
     Block::single(ui, &format!("{mode} · {style}"), controls::HINT, c.muted)
         .paint(ui.painter(), pos2(x, top + 13.0 + 19.5 + 4.0));
     let y = top + 13.0 + 19.5 + 4.0 + 18.0 + 10.0;
-    let swatches = [
-        d.colors.background,
-        d.colors.surface,
-        d.colors.text,
-        d.colors.accent,
-    ];
+    let shown = d.clone().faded(super::prefs::saturation(ui.ctx())).colors;
+    let swatches = [shown.background, shown.surface, shown.text, shown.accent];
     for (k, color) in swatches.into_iter().enumerate() {
         let center = pos2(x + 7.0 + k as f32 * 19.0, y + 7.0);
         ui.painter().circle_filled(center, 7.0, c.border_strong);
         ui.painter().circle_filled(center, 6.0, color);
+    }
+}
+
+/// Keeps the theme `id`, and says so.
+fn use_theme(ui: &Ui, app: &AppCtx, s: &mut PanelState, doc: &ThemeDocument, id: &str) {
+    if choose_theme(ui.ctx(), app, doc, id) {
+        s.drop_draft();
+        preview::end(ui.ctx());
+        let message = texts::notice_applied(&theme_name(doc, id));
+        s.notice.success(ui, message);
+    } else {
+        s.notice.error(ui, common::not_saved());
+    }
+}
+
+/// `.themes-sync`: a line that is read out, in a box over the gallery, with
+/// `buttons` under it.
+fn status_box(ui: &mut Ui, id: &str, message: &str, buttons: Option<&mut dyn FnMut(&mut Ui)>) {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let width = ui.available_width();
+    ui.add_space(16.0);
+    let style = TextStyle::new(13.0, 400.0, 1.5);
+    let block = Block::wrapped(ui, message, style, c.text, width - 30.0);
+    let buttons_h = if buttons.is_some() { 10.0 + 32.0 } else { 0.0 };
+    let h = 24.0 + 2.0 + block.height() + buttons_h;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+    ui.painter().rect(
+        rect,
+        corner(theme.radius.sm),
+        c.panel,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    let text = Rect::from_min_size(pos2(rect.left() + 15.0, rect.top() + 13.0), block.size());
+    block.paint(ui.painter(), text.min);
+    let status = ui.interact(
+        text,
+        Id::unique(("gelabber-theme-status", id)),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&status, egui::Role::Status, message);
+    if let Some(buttons) = buttons {
+        let at = pos2(text.left(), text.bottom() + 10.0);
+        controls::place(
+            ui,
+            UiBuilder::new()
+                .max_rect(Rect::from_min_size(at, vec2(width - 30.0, 32.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                buttons(ui);
+            },
+        );
     }
 }
 
@@ -2178,7 +2240,7 @@ mod tests {
     #[test]
     fn presets_round_trip_and_ops() {
         let all = presets();
-        assert_eq!(all.len(), 15);
+        assert_eq!(all.len(), 17);
         for d in &all {
             assert_eq!(definition_of(&stored_of(d)).as_ref(), Some(d));
         }
@@ -2386,7 +2448,7 @@ mod tests {
             local: Some(ThemeDocument::default()),
             saving: true,
             error: Some("x".into()),
-            shown: Some(preset("light")),
+            shown: Some((preset("light"), theme::Saturation::Full)),
             ..Sync::default()
         };
         s.follow_account(1);
@@ -2395,7 +2457,7 @@ mod tests {
         assert!(s.saving);
         s.follow_account(2);
         assert!(!s.saving && s.local.is_none() && s.error.is_none());
-        assert_eq!(s.shown, Some(preset("light")));
+        assert_eq!(s.shown.unwrap().0, preset("light"));
         assert_eq!(s.epoch, Some(2));
     }
 
@@ -2487,6 +2549,75 @@ mod tests {
         let doc = apply_op(&doc, &Op::Delete(custom.id)).unwrap();
         assert_eq!(doc.system.light, "light");
         assert_eq!(doc.system.dark, "nord");
+    }
+
+    /// GEL-248: the device's saturation fades the theme on the window, not
+    /// the one kept for the next start.
+    #[test]
+    fn the_theme_shows_at_the_devices_saturation() {
+        use crate::theme::Saturation;
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-saturation");
+        let ctx = egui::Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        sync(&ctx).lock().local = Some(ThemeDocument::default());
+        let accent = || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                apply_theme(ui.ctx(), &client);
+            });
+            out.textures_delta.clear();
+            Theme::of(&ctx).c.accent
+        };
+        let full = preset("dark").colors.accent;
+        assert_eq!(accent(), full);
+        super::super::prefs::update(&ctx, |p| p.saturation = Saturation::None);
+        let grey = accent();
+        assert!(grey.r() == grey.g() && grey.g() == grey.b(), "{grey:?}");
+        let kept = super::super::prefs::get(&ctx).theme.clone();
+        assert_eq!(kept, Some(stored_of(&preset("dark"))));
+        super::super::prefs::update(&ctx, |p| p.saturation = Saturation::Full);
+        assert_eq!(accent(), full);
+    }
+
+    /// GEL-248: the hint shows while the system asks for more contrast than
+    /// the theme has, "Not now" keeps it away until the system asks anew,
+    /// and only its button switches.
+    #[test]
+    fn the_high_contrast_hint_offers_and_never_switches_by_itself() {
+        use crate::app::testkit::{FakeApi, launcher, wait_for};
+        use crate::platform::contrast;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-contrast");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/settings/themes");
+        harness.set_size(vec2(1280.0, 1600.0));
+        type Window<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+        let hinted = |h: &Window<'_>| h.query_by_label(texts::contrast_hint_text()).is_some();
+        let dismissed = |h: &Window<'_>| super::super::prefs::get(&h.ctx).contrast_hint_dismissed;
+        wait_for(&mut harness, "the area", |h| {
+            h.query_all_by_label(texts::action_copy()).next().is_some()
+        });
+        assert!(!hinted(&harness));
+        contrast::set_system(&harness.ctx, Some(true));
+        wait_for(&mut harness, "the hint", hinted);
+        click_role(&mut harness, Role::Button, texts::contrast_hint_dismiss());
+        wait_for(&mut harness, "no hint", |h| !hinted(h) && dismissed(h));
+        // Off and on again.
+        contrast::set_system(&harness.ctx, Some(false));
+        assert!(!dismissed(&harness));
+        contrast::set_system(&harness.ctx, Some(true));
+        wait_for(&mut harness, "the hint again", hinted);
+
+        super::super::prefs::update(&harness.ctx, |p| p.device_theme = Some("nord".into()));
+        wait_for(&mut harness, "Nord", |h| {
+            Theme::of(&h.ctx).definition.id == "nord"
+        });
+        let label = texts::contrast_hint_use(texts::preset_high_contrast_dark());
+        click_role(&mut harness, Role::Button, &label);
+        wait_for(&mut harness, "the high-contrast theme", |h| {
+            Theme::of(&h.ctx).definition.id == "high-contrast-dark" && !hinted(h)
+        });
     }
 
     /// The desktop's colours are a theme of their own: its palette first

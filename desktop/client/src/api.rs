@@ -152,7 +152,8 @@ struct ThemeDocumentV1 {
 impl ThemeDocumentV1 {
     fn of(doc: &ThemeDocument) -> Self {
         let active = match doc.active.as_str() {
-            "light-dark-sidebars" => "light",
+            "light-dark-sidebars" | "high-contrast-light" => "light",
+            "high-contrast-dark" => "dark",
             id => id,
         };
         Self {
@@ -640,7 +641,8 @@ impl Http {
     /// Send the document with the revision last read; `409 theme_conflict`
     /// when another device saved meanwhile. A server without version 2
     /// stores it without what version 1 has no place for: the System pair,
-    /// sidebar colours and the preset with dark sidebars (remove in v0.33).
+    /// sidebar colours and the presets since then, which become the
+    /// Gelabber theme of their mode (remove in v0.33).
     pub async fn put_themes(&self, doc: &ThemeDocument) -> Result<ThemeDocument> {
         match self.send(Method::PUT, "/me/themes/v2", doc).await {
             Err(e) if e.status() == Some(404) => {
@@ -3010,7 +3012,7 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let color = || "#101418".to_owned();
-        let read = runtime.block_on(async {
+        let (read, doc) = runtime.block_on(async {
             let read = http.themes().await.unwrap();
             let mut doc = read.clone();
             doc.active = "light-dark-sidebars".into();
@@ -3035,7 +3037,7 @@ mod tests {
                 },
             });
             http.put_themes(&doc).await.unwrap();
-            read
+            (read, doc)
         });
         assert_eq!(read.version, 2);
         assert_eq!(read.system, SystemPair::default());
@@ -3050,6 +3052,22 @@ mod tests {
             sent["customThemes"][0]["colors"].as_object().unwrap().len(),
             8
         );
+
+        // It knows no high-contrast preset either, and refuses unknown ids.
+        for (active, stored) in [
+            ("high-contrast-light", "light"),
+            ("high-contrast-dark", "dark"),
+            ("nord", "nord"),
+        ] {
+            let doc = ThemeDocument {
+                active: active.into(),
+                ..doc.clone()
+            };
+            runtime.block_on(http.put_themes(&doc)).unwrap();
+            let (_, body) = seen.lock().last().cloned().unwrap();
+            let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(sent["active"], stored, "{active}");
+        }
     }
 
     /// The server tag's own routes (GEL-98); 404 is a server without them.

@@ -519,7 +519,7 @@ Keys are **camelCase** here (only place in the API). `deny_unknown_fields` on ev
 |---|---|---|
 | `version` | number | must be `2` |
 | `revision` | integer | ≥ 0, < 2^53−1; the server's revision you are based on |
-| `active` | string | one of the built-ins `dark`, `light`, `light-dark-sidebars`, `system`, `catppuccin`, `catppuccin-latte`, `nord`, `gruvbox`, `tokyo-night`, `everforest`, `kanagawa`, `rose-pine`, `flexoki-light`, `osaka-jade`, `matte-black`, `ristretto` (`BUILTINS`) or the id of an entry in `customThemes` |
+| `active` | string | one of the built-ins `dark`, `light`, `light-dark-sidebars`, `high-contrast-light`, `high-contrast-dark` (both v0.32, GEL-248), `system`, `catppuccin`, `catppuccin-latte`, `nord`, `gruvbox`, `tokyo-night`, `everforest`, `kanagawa`, `rose-pine`, `flexoki-light`, `osaka-jade`, `matte-black`, `ristretto` (`BUILTINS`) or the id of an entry in `customThemes` |
 | `system` | `{light, dark}` | the themes `system` shows while the device is light and while it is dark: a built-in or an entry in `customThemes`, each of that mode |
 | `customThemes` | array of Theme, ≤ 50 | unique ids |
 
@@ -531,7 +531,7 @@ A theme for one device stays on that device (web `localStorage` `gelabber.themes
 |---|---|---|---|
 | `GET /api/me/themes/v2` | — | `200 ThemeDocument`, also for a document stored before version 2; account without row → `{"version":2,"revision":0,"active":"dark","system":{"light":"light","dark":"dark"},"customThemes":[]}` | 401 |
 | `PUT /api/me/themes/v2` | full `ThemeDocument` with the `revision` last read; body ≤ 64 KiB | `200 ThemeDocument` with `revision` = old + 1; the account's other sockets get `th` (protocol-gateway §3) | `400 bad_request` invalid document, unknown key, or body > 64 KiB (the JSON extractor maps the length-limit rejection to the envelope, not a plain 413); `409 theme_conflict` when the stored revision ≠ sent revision (or a row exists and sent revision is 0) |
-| `GET`, `PUT /api/me/themes` (remove in v0.33) | the document of version 1: no `system`, themes without sidebar colours | as above with `version: 1`; `light-dark-sidebars` reads as `light` | as above. A `PUT` keeps what version 1 cannot name: the stored `system` pair and the sidebar colours of the themes it still holds |
+| `GET`, `PUT /api/me/themes` (remove in v0.33) | the document of version 1: no `system`, themes without sidebar colours | as above with `version: 1`; `light-dark-sidebars` and `high-contrast-light` read as `light`, `high-contrast-dark` as `dark` | as above. A `PUT` keeps what version 1 cannot name: the stored `system` pair and the sidebar colours of the themes it still holds |
 
 Web flow: on sign-in `GET`; if `revision === 0` the device's current local choice is imported via a `PUT` (`account.ts:133-140`). Each change is applied locally first, then `PUT`. While a locally cached change is still pending at load, the status line is `Noch nicht synchronisiert.` (`account.ts:93`). On `409` the UI state is `conflict` with `Auf einem anderen Gerät geändert. Deine Änderung bleibt erhalten. Erneut anwenden übernimmt sie auf den aktuellen Stand.`; "retry" does `GET` then re-applies the pending operation and `PUT`s (`account.ts:180-233`). Other failures: `Noch nicht synchronisiert. Deine Änderung ist hier gespeichert.`; load failure: `Themes konnten nicht geladen werden. Bitte erneut versuchen.`; malformed server document: `Unbekanntes Theme-Format vom Server.` / `Unbekanntes Theme-Format.`; deleting the active custom theme falls back to `active: "dark"`.
 

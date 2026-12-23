@@ -8,7 +8,9 @@ import type { NamePaint } from "../people/nameStyle.ts";
 import {
   contrast,
   derivedColors,
+  isHighContrast,
   mix,
+  type Saturation,
   type ThemeDefinition,
 } from "../theme/model.ts";
 
@@ -42,17 +44,18 @@ const READABLE = 4.5;
 /**
  * The card's background and border with `accent` mixed in: as much of it as
  * leaves every text colour on the card, the name's included, at 4.5:1.
- * `null` where the theme's own colours stay: no accent colour, or none of it
- * fits.
+ * `null` where the theme's own colours stay: no accent colour, none of it
+ * fits, or a high-contrast theme. `theme` is the one drawn at `saturation`.
  */
 export function tintedCard(
   theme: ThemeDefinition | null,
   accent: string | null | undefined,
   name: NamePaint,
+  saturation: Saturation = "100",
 ): { background: string; border: string } | null {
   const color = safeColor(accent);
-  if (!theme || !color) return null;
-  const derived = derivedColors(theme);
+  if (!theme || !color || isHighContrast(theme)) return null;
+  const derived = derivedColors(theme, saturation);
   const { panel, text, border } = theme.colors;
   const paints =
     name.kind === "plain"

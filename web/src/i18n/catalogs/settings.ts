@@ -97,6 +97,13 @@ export const settings = defineCatalog(
     "appearance.dmPreview": "Nachrichtenvorschau in der DM-Liste",
     "appearance.dmPreviewHint":
       "Zeigt unter jedem Namen den Anfang der letzten Nachricht, sonst den Status.",
+    "appearance.saturation": "Farbsättigung",
+    "appearance.saturationHint":
+      "Macht die Farben jedes Themes blasser, auch die für Online, Warnungen, Fehler, Live und Rollen.",
+    "appearance.saturation.s100": "100 %",
+    "appearance.saturation.s75": "75 %",
+    "appearance.saturation.s50": "50 %",
+    "appearance.saturation.s0": "0 % (Graustufen)",
     "appearance.reducedMotion": "Bewegung reduzieren",
     "appearance.motion.system": "Dem System folgen",
     "appearance.motion.reduce": "Reduzieren",
@@ -535,6 +542,13 @@ export const settings = defineCatalog(
     "appearance.dmPreview": "Message preview in the DM list",
     "appearance.dmPreviewHint":
       "Shows the start of the last message below each name, otherwise the status.",
+    "appearance.saturation": "Colour saturation",
+    "appearance.saturationHint":
+      "Makes the colours of every theme paler, including those for online, warnings, errors, Live and roles.",
+    "appearance.saturation.s100": "100%",
+    "appearance.saturation.s75": "75%",
+    "appearance.saturation.s50": "50%",
+    "appearance.saturation.s0": "0% (greyscale)",
     "appearance.reducedMotion": "Reduce motion",
     "appearance.motion.system": "Follow system",
     "appearance.motion.reduce": "Reduce",

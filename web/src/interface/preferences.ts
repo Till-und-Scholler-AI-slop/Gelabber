@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import { isSaturation, type Saturation } from "../theme/model.ts";
+
 const STORAGE_KEY = "gelabber.interface";
 
 /**
@@ -111,6 +113,8 @@ type Preferences = {
   motion: MotionChoice;
   /** The channel list names everyone in a busy voice channel too (GEL-165). */
   participantNames: boolean;
+  /** How much of its colour the theme shows (GEL-248). */
+  saturation: Saturation;
   spoilers: SpoilerChoice;
   uiScale: UiScale;
   /** Pictures from the photo picker and the camera are made smaller before
@@ -127,6 +131,7 @@ const defaults: Preferences = {
   messageScale: "100",
   motion: "system",
   participantNames: false,
+  saturation: "100",
   spoilers: "click",
   uiScale: "compact",
   uploadSaver: false,
@@ -199,6 +204,10 @@ export function parsePreferences(saved: unknown): Preferences {
     motion: savedMotion(saved),
     participantNames:
       "participantNames" in saved && saved.participantNames === true,
+    saturation:
+      "saturation" in saved && isSaturation(saved.saturation)
+        ? saved.saturation
+        : defaults.saturation,
     spoilers:
       ("spoilers" in saved &&
         SPOILER_CHOICES.find((choice) => choice === saved.spoilers)) ||
@@ -237,6 +246,7 @@ export const useInterfacePreferences = create<
         messageScale: next.messageScale ?? current.messageScale,
         motion: next.motion ?? current.motion,
         participantNames: next.participantNames ?? current.participantNames,
+        saturation: next.saturation ?? current.saturation,
         spoilers: next.spoilers ?? current.spoilers,
         uiScale: next.uiScale ?? current.uiScale,
         uploadSaver: next.uploadSaver ?? current.uploadSaver,

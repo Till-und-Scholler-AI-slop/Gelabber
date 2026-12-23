@@ -44,6 +44,7 @@ import {
   useAccountThemes,
 } from "./account.ts";
 import {
+  chooseTheme,
   ownThemeId,
   saveTheme,
   setDeviceTheme,
@@ -61,6 +62,7 @@ import {
 import { SendThemeDialog } from "./SendThemeDialog.tsx";
 import { ThemeFace } from "./ThemeFace.tsx";
 import { themeFile } from "./themeFile.ts";
+import { dismissContrastHint, useContrastOffer } from "./contrast.ts";
 import { ThemePreview } from "./ThemePreview.tsx";
 import "./themes.css";
 
@@ -182,6 +184,7 @@ export function ThemesPanel() {
   const selected = preview?.kind === "listed" ? preview.id : active;
   const chosen = themeShown(selected, state.doc, systemDark());
   const shown = draft ?? chosen;
+  const offer = useContrastOffer(themeShown(active, state.doc, systemDark()));
   const dirty = draftChanged(opened);
   const blocked = themesBusy(state);
   const issues = contrastIssues(shown);
@@ -223,6 +226,17 @@ export function ThemesPanel() {
     if (id === active) endThemePreview();
     else previewTheme({ kind: "listed", id });
     setNotice(null);
+  };
+  const use = async (theme: ThemeDefinition) => {
+    if (!(await abandon())) return;
+    if (await chooseTheme(theme.id, state.doc)) {
+      closeDraft();
+      endThemePreview();
+      setNotice({
+        tone: "success",
+        message: t("notice.applied", { name: themeName(theme) }),
+      });
+    } else setNotice({ tone: "error", message: tc("notSaved") });
   };
   const chooseSystem = async (mode: ThemeMode, id: string) => {
     // Not disabled while a choice saves: the select would lose the focus.
@@ -329,6 +343,23 @@ export function ThemesPanel() {
               )}
             </div>
           )}
+        </div>
+      )}
+      {offer && (
+        <div className="themes-sync" role="status">
+          <span>{t("contrastHint.text")}</span>
+          <div className="themes-actions">
+            <Button size="sm" disabled={blocked} onClick={() => use(offer)}>
+              {t("contrastHint.use", { name: themeName(offer) })}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => dismissContrastHint()}
+            >
+              {t("contrastHint.dismiss")}
+            </Button>
+          </div>
         </div>
       )}
       <Switch

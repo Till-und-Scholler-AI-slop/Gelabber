@@ -23,23 +23,11 @@ pub fn system(ctx: &Context) -> Option<bool> {
     ctx.data(|d| d.get_temp::<Option<bool>>(id())).flatten()
 }
 
-/// Follows "Animation effects" of the Windows settings on a thread of its
-/// own. Windows announces a change to windows only, which winit does not
-/// pass on: one cheap call a second reads it instead.
+/// Whether "Animation effects" of the Windows settings are off
+/// (platform/windows_settings.rs asks).
 #[cfg(windows)]
-pub fn watch(ctx: Context) {
-    const POLL: std::time::Duration = std::time::Duration::from_secs(1);
-    let spawned = std::thread::Builder::new()
-        .name("gelabber-motion".into())
-        .spawn(move || {
-            loop {
-                set_system(&ctx, client_area_animation().map(|plays| !plays));
-                std::thread::sleep(POLL);
-            }
-        });
-    if let Err(e) = spawned {
-        tracing::info!("system motion: {e}");
-    }
+pub fn read() -> Option<bool> {
+    client_area_animation().map(|plays| !plays)
 }
 
 #[cfg(windows)]

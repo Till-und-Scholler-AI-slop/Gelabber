@@ -1,6 +1,7 @@
 import { useT } from "../i18n/catalog.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
-import type { ThemeDefinition } from "./model.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
+import { fadeTheme, type ThemeDefinition } from "./model.ts";
 import { themeName } from "./presets.ts";
 import { ThemePreview } from "./ThemePreview.tsx";
 
@@ -8,7 +9,11 @@ import { ThemePreview } from "./ThemePreview.tsx";
  * the app, name, mode, style and colours. */
 export function ThemeFace({ theme }: { theme: ThemeDefinition }) {
   const t = useT(themes);
-  const { background, surface, text, accent } = theme.colors;
+  const saturation = useInterfacePreferences((s) => s.saturation);
+  const { background, surface, text, accent } = fadeTheme(
+    theme,
+    saturation,
+  ).colors;
   return (
     <>
       <ThemePreview theme={theme} small />

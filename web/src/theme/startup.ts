@@ -1,11 +1,12 @@
 // Runs before React so a valid cached palette is present on the first paint.
 import {
   DEFAULT_SYSTEM,
+  isSaturation,
   isTheme,
   type ThemeDefinition,
   type ThemeMode,
 } from "./model.ts";
-import { applyDefinition, loadThemePreference } from "./theme.ts";
+import { applyDefinition, loadThemePreference, paintTheme } from "./theme.ts";
 import { builtinTheme, systemThemes } from "./presets.ts";
 /** Both themes of "System", or null while another theme is chosen. `true` is
  * the cache from before the pair could be chosen. */
@@ -28,7 +29,7 @@ try {
     isTheme(cached.theme)
   ) {
     const pair = "system" in cached ? systemPair(cached.system) : null;
-    applyDefinition(
+    paintTheme(
       pair
         ? pair[
             matchMedia("(prefers-color-scheme: dark)").matches
@@ -36,7 +37,9 @@ try {
               : "light"
           ]
         : cached.theme,
-      pair ?? false,
+      "saturation" in cached && isSaturation(cached.saturation)
+        ? cached.saturation
+        : "100",
     );
   } else if (isTheme(cached)) applyDefinition(cached);
   else {
