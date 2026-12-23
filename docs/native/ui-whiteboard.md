@@ -114,10 +114,12 @@ the elements by id. `n` is a frame's revision.
    `floor`; a page asked with `since=0` is then used as it is, after any other
    it reads again from `since=0`. If `have` is not below it, the client only
    takes over the `floor`.
-4. A frame with `set` or `del` is applied unless the element is already there
-   with the same or a higher `revision` (a removed one counts with the revision
-   of its removal). `have` advances over all revisions that came without a
-   hole. A hole that stays for 300 ms is read as in 2.
-5. A frame with `reset` drops everything, sets `have` to 0 and `floor` to `n`,
-   and reads as in 2.
+4. A frame whose `n` is not above both `have` and `floor` is ignored: its
+   change is in, or went with a reset. Another one with `set` or `del` is
+   applied unless the element is already there with the same or a higher
+   `revision` (a removed one counts with the revision of its removal). `have`
+   advances over all revisions that came without a hole. A hole that stays for
+   300 ms is read as in 2.
+5. A frame with `reset` drops everything up to `n`, sets `have` to 0 and
+   `floor` to `n`, and reads as in 2.
 6. Answers to own requests are applied as in 4 but do not move `have`.

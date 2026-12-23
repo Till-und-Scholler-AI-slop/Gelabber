@@ -133,6 +133,42 @@ fn a_late_change_does_not_bring_an_element_back() {
 }
 
 #[test]
+fn a_change_from_before_a_reset_stays_off_the_board() {
+    let mut board = read();
+    assert!(board.apply(6, None, None, true));
+    set(&mut board, 4, 5);
+    set(&mut board, 5, 6);
+    assert_eq!(shown(&board), []);
+    assert_eq!(board.begin_read(), Some(0));
+    assert_eq!(board.page(0, page(6, 6, false, &[])), None);
+    set(&mut board, 4, 4);
+    assert_eq!(shown(&board), []);
+    // What was drawn since is on it.
+    set(&mut board, 7, 7);
+    assert_eq!(shown(&board), [(7, 7)]);
+    assert_eq!(board.new_hole(), None);
+}
+
+#[test]
+fn an_own_change_answered_after_a_reset_stays_off_the_board() {
+    let mut board = read();
+    let put = |n| BoardChange::Put {
+        shape: element(n, 1).shape.unwrap(),
+        z: None,
+    };
+    board.change(ME, id(4), put(4));
+    board.change(ME, id(5), put(5));
+    let before = board.next_write().unwrap();
+    // The board was cleared after the server took the first one.
+    assert!(board.apply(5, None, None, true));
+    board.written(&before, Ok(Some(element(4, 4))));
+    assert!(board.get(id(4)).is_none());
+    let after = board.next_write().unwrap();
+    board.written(&after, Ok(Some(element(5, 6))));
+    assert_eq!(shown(&board), [(5, 6)]);
+}
+
+#[test]
 fn an_own_change_shows_at_once_and_goes_when_it_is_refused() {
     let mut board = read();
     let shape = element(1, 99).shape.unwrap();

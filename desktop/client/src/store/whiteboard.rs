@@ -212,8 +212,9 @@ impl Whiteboard {
         del: Option<Uuid>,
         reset: bool,
     ) -> bool {
-        // A read since then has it already.
-        let reset = reset && n > self.floor;
+        if self.is_in(n) {
+            return false;
+        }
         if reset {
             self.cleared += 1;
             self.start_over(n);
@@ -224,7 +225,7 @@ impl Whiteboard {
         if let Some(id) = del {
             self.remove(id, n);
         }
-        if n > self.have && !reset {
+        if !reset {
             self.ahead.insert(n);
             self.advance(self.have);
         }
@@ -247,6 +248,12 @@ impl Whiteboard {
         while self.ahead.remove(&(self.have + 1)) {
             self.have += 1;
         }
+    }
+
+    /// Whether the change with this revision is in, or went with a reset. A
+    /// page may still bring elements up to `floor`.
+    fn is_in(&self, revision: u64) -> bool {
+        revision <= self.have.max(self.floor)
     }
 
     fn knows(&self, id: Uuid, revision: u64) -> bool {
@@ -354,6 +361,7 @@ impl Whiteboard {
     ) {
         self.version += 1;
         match answer {
+            Ok(Some(element)) if self.is_in(element.revision) => {}
             Ok(Some(element)) => self.set(element),
             Ok(None) => {
                 if let Some(gone) = self.elements.remove(&write.id) {
