@@ -1,2 +1,0 @@
-namespace edge
-pub const STUB: u64 = 1

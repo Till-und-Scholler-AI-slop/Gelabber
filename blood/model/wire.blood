@@ -28,6 +28,7 @@ pub enum FromServer {
     /// The client is too old and has to load anew.
     Outdated { version: u32 }
     Yes { id: u64, reply: Reply }
+    /// With the id 0 and before anything else: there is no session behind the connection, and it ends.
     No { id: u64, refusal: Refusal }
     Event { seq: u64, event: Event }
 }

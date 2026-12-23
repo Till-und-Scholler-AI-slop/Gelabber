@@ -157,6 +157,18 @@ test "nobody comes back to a session that is not theirs, that is gone, or that m
     }
 }
 
+test "a client that missed too many bytes starts afresh" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let session = s.world.enter(77, s.rafi.clone())
+        s.world.leave(77)
+        let long = "x".repeat(100_000)
+        for _ in 0..11 { say(mut s, long)? }
+        assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 0 })
+        assert s.world.come_back(78, s.rafi, model.Seen { session, seq: 1 })
+    }
+}
+
 test "the end of a sign-in closes its connections and only those" {
     provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?

@@ -1,0 +1,285 @@
+/// From received bytes to requests and texts for the application.
+namespace edge
+
+priv const TEXT: u8 = 1
+priv const CLOSE: u8 = 8
+priv const PING: u8 = 9
+priv const PONG: u8 = 10
+/// The close codes 1000 and 1001.
+priv const NORMAL: [u8; 2] = [3, 232]
+priv const GOING_AWAY: [u8; 2] = [3, 233]
+/// The largest text a client may send.
+priv const TEXT_MOST: u64 = 65_536
+
+priv fn on_ready(mut e: Edge, i: u64, readable: bool) needs { sql.Db, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if e.fds[i] is .None { return }
+    if readable && !pull(mut e, i) {
+        drop_peer(mut e, i)
+        return
+    }
+    settle(mut e, i)
+}
+
+/// Whether more bytes from this peer can be used now.
+priv fn hungry(p: Peer) -> bool {
+    match p.mode {
+        .Head => p.tx.len() == p.sent
+        .Body(_) | .Upload { .. } | .Socket { .. } | .Lingering => true
+        _ => false
+    }
+}
+
+/// Reads what the peer sent and works on it; false when the connection is over.
+priv fn pull(mut e: Edge, i: u64) -> bool needs { sql.Db, jobs.Jobs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if e.peers[i].rx.len() > e.peers[i].at && !advance(mut e, i) { return false }
+    for _ in 0..8 {
+        if !hungry(e.peers[i]) { return true }
+        let got = match e.fds[i] { .Some(fd) => try std.sys.Net.recv_upto(fd, mut e.peers[i].rx, READ_PIECE), .None => return false }
+        match got {
+            .Ok(0) => return false
+            .Ok(_) => { if !advance(mut e, i) { return false } }
+            .Err(no) => return no.kind is .WouldBlock
+        }
+    }
+    // Others are waiting too.
+    e.ready.push(i)
+    true
+}
+
+/// Uses up the received bytes; false on a peer that breaks the protocol.
+priv fn advance(mut e: Edge, i: u64) -> bool needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let went: Step = .On
+    while went is .On { went = step(mut e, i) }
+    let used = e.peers[i].at
+    if used == e.peers[i].rx.len() {
+        e.peers[i].rx = std.bytes.Bytes.new()
+        e.peers[i].at = 0
+    } else if used > READ_PIECE {
+        e.peers[i].rx.consume(used)
+        e.peers[i].at = 0
+    }
+    went is .Starved
+}
+
+@derive(Copy)
+priv enum Step { On, Starved, Broken }
+
+priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let at = e.peers[i].at
+    let have = e.peers[i].rx.len() - at
+    if have == 0 { return .Starved }
+    // Taken out while it is worked on; every arm sets the next one.
+    match std.mem.replace(mut e.peers[i].mode, .Waiting) {
+        .Head => {
+            e.peers[i].mode = .Head
+            // One answer after the other.
+            if e.peers[i].tx.len() > e.peers[i].sent { return .Starved }
+            match http.next_head(e.peers[i].rx.view_range(at, at + have), mut e.peers[i].scan) {
+                .More => .Starved
+                .Refused { .. } => {
+                    refuse(mut e, i, .Bad { field: .Text, why: .Wrong })
+                    .On
+                }
+                .Whole { head, end } => {
+                    let r = request_of(e.peers[i].rx.view_range(at, at + have), head)
+                    e.peers[i].at += end
+                    e.peers[i].scan = 0
+                    e.peers[i].keep = head.keep_alive && e.stop_at is .None
+                    e.peers[i].head_only = head.method is .Head
+                    e.peers[i].range = r.range.clone()
+                    e.peers[i].if_none_match = r.if_none_match.clone()
+                    e.stats.requests += 1
+                    begin(mut e, i, head, move r)
+                    .On
+                }
+            }
+        }
+        .Body(r) => {
+            if have < r.length {
+                e.peers[i].mode = .Body(move r)
+                return .Starved
+            }
+            e.peers[i].at += r.length
+            let body = try std.text.from_utf8_slice(e.peers[i].rx.view_range(at, at + r.length))
+            match move body {
+                .Ok(text) => hand_over(mut e, i, srv.live.Request { body: move text, ..move r })
+                .Err(_) => refuse(mut e, i, .Bad { field: .Text, why: .Letters })
+            }
+            .On
+        }
+        .Upload { request, left } => {
+            let n = std.num.min(have, left)
+            let written: Option<()> = match e.files[i] { .Some(f) => try std.sys.Fs.write_all(f, e.peers[i].rx.view_range(at, at + n)), .None => .None }
+            e.peers[i].at += n
+            e.peers[i].until = e.now.ms + BODY_MS
+            if written is .None {
+                refuse(mut e, i, .Broken)
+                return .On
+            }
+            if left > n {
+                e.peers[i].mode = .Upload { request: move request, left: left - n }
+                return .Starved
+            }
+            close_file(mut e, i)
+            hand_over(mut e, i, move request)
+            .On
+        }
+        .Socket { pinged } => {
+            e.peers[i].mode = .Socket { pinged }
+            match http.ws_decode_frame(e.peers[i].rx.view_range(at, at + have), TEXT_MOST) {
+                .Incomplete => .Starved
+                .TooLarge { .. } | .Malformed => .Broken
+                .Frame { frame, consumed } => {
+                    e.peers[i].at += consumed
+                    e.peers[i].until = e.now.ms + PING_MS
+                    e.peers[i].mode = .Socket { pinged: false }
+                    frame_in(mut e, i, frame)
+                }
+            }
+        }
+        .Lingering => {
+            e.peers[i].mode = .Lingering
+            e.peers[i].at += have
+            .Starved
+        }
+        other => {
+            e.peers[i].mode = move other
+            .Starved
+        }
+    }
+}
+
+/// One frame of a client. Texts come whole: they are small, so no client has to split them.
+priv fn frame_in(mut e: Edge, i: u64, frame: http.WsFrame) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    if !frame.masked || !frame.fin { return .Broken }
+    match frame.opcode {
+        TEXT => {
+            let got: Option<str> = try std.text.from_utf8_slice(frame.payload)
+            let .Some(text) = got else { return .Broken }
+            e.app.hear(number(i, e.peers[i].gen), text)
+            .On
+        }
+        PING => {
+            http.ws_encode_frame_into(mut e.peers[i].tx, true, PONG, frame.payload, .None)
+            .On
+        }
+        PONG => .On
+        CLOSE => {
+            http.ws_encode_frame_into(mut e.peers[i].tx, true, CLOSE, frame.payload, .None)
+            e.app.leave(number(i, e.peers[i].gen))
+            e.peers[i].mode = .Closing { linger: false }
+            .Starved
+        }
+        _ => .Broken
+    }
+}
+
+/// A request with what only the edge has to know.
+priv struct Incoming { request: srv.live.Request, origin: str, range: str, if_none_match: str, socket_key: str }
+
+priv fn text_of(rx: [u8], head: http.RequestHead, name: str) -> str {
+    let got: Option<str> = try {
+        let s = http.header(rx, head, name)?
+        std.text.from_utf8_slice(rx[s.off..s.off + s.len])?
+    }
+    got ?? ""
+}
+
+priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
+    let token = ""
+    for part in text_of(rx, head, "cookie").split(";") {
+        let c = part.trim()
+        if c.starts_with("sid=") { token = c[4..].clone() }
+    }
+    let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Delete => .Delete, _ => .Other }
+    Incoming {
+        request: srv.live.Request { method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length }
+        origin: text_of(rx, head, "origin"), range: text_of(rx, head, "range"), if_none_match: text_of(rx, head, "if-none-match"), socket_key: text_of(rx, head, "sec-websocket-key")
+    }
+}
+
+/// The head is complete: decides what happens with the body.
+priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    e.peers[i].until = e.now.ms + BODY_MS
+    let is_socket = r.request.path == "/api/socket"
+    // Another site could use the cookie of a person who visits it.
+    if (is_socket || !(r.request.method is .Get)) && !e.app.world.settings.trusts(r.origin) {
+        refuse(mut e, i, .Forbidden)
+        return
+    }
+    if is_socket {
+        open_socket(mut e, i, r)
+        return
+    }
+    if !r.request.path.starts_with("/api/") {
+        page(mut e, i, r.request)
+        return
+    }
+    // Browsers and curl send a length with every body; one of unknown size could be endless.
+    if head.chunked {
+        refuse(mut e, i, .Bad { field: .Text, why: .Long })
+        return
+    }
+    let plan = try e.app.expect(r.request)
+    match move plan {
+        .Err(no) => refuse(mut e, i, no)
+        .Ok(.Read { most }) => {
+            if r.request.length > most {
+                refuse(mut e, i, .Bad { field: .Text, why: .Long })
+                return
+            }
+            go_on(mut e, i, head)
+            if r.request.length == 0 { hand_over(mut e, i, move r.request) } else { e.peers[i].mode = .Body(move r.request) }
+        }
+        .Ok(.Store { id, .. }) => {
+            let path = e.app.world.settings.part_path(id)
+            let got = try std.sys.Fs.open(path, .CreateNew)
+            match move got {
+                .Ok(fd) => close_some(std.mem.replace(mut e.files[i], .Some(move fd)))
+                .Err(_) => {
+                    refuse(mut e, i, .Broken)
+                    return
+                }
+            }
+            e.peers[i].part = path
+            go_on(mut e, i, head)
+            let left = r.request.length
+            e.peers[i].mode = .Upload { request: srv.live.Request { stored: .Some(id), ..move r.request }, left }
+        }
+    }
+}
+
+/// curl waits for this before it sends a large body.
+priv fn go_on(mut e: Edge, i: u64, head: http.RequestHead) {
+    if head.expect_continue && head.content_length > 0 { e.peers[i].tx.push_str("HTTP/1.1 100 Continue\r\n\r\n") }
+}
+
+/// Gives a whole request to the application. Its answer comes with `carry_out`.
+priv fn hand_over(mut e: Edge, i: u64, move r: srv.live.Request) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    e.peers[i].mode = .Waiting
+    e.app.receive(number(i, e.peers[i].gen), move r)
+}
+
+/// Opens the live connection. A browser does not let a page see why a WebSocket was refused, so
+/// somebody who is not signed in gets a connection that says so and ends.
+priv fn open_socket(mut e: Edge, i: u64, r: Incoming) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    if !http.write_websocket_upgrade(mut e.peers[i].tx, r.socket_key, "", e.now.date) {
+        refuse(mut e, i, .Bad { field: .Text, why: .Wrong })
+        return
+    }
+    let who = try e.app.who(r.request.token)
+    let no: model.Refusal = match who {
+        .Ok(.Some(actor)) => {
+            e.peers[i].mode = .Socket { pinged: false }
+            e.peers[i].until = e.now.ms + PING_MS
+            e.app.connect(number(i, e.peers[i].gen), actor)
+            return
+        }
+        .Ok(.None) => .SignedOut
+        .Err(why) => why.clone()
+    }
+    http.ws_encode_frame_into(mut e.peers[i].tx, true, TEXT, std.json.encode(model.FromServer.No { id: 0, refusal: no }), .None)
+    http.ws_encode_frame_into(mut e.peers[i].tx, true, CLOSE, NORMAL, .None)
+    e.peers[i].mode = .Closing { linger: true }
+    e.peers[i].until = e.now.ms + CLOSE_MS
+}

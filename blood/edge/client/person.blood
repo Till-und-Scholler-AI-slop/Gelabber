@@ -1,0 +1,137 @@
+/// A signed-in person whose client never gives up: it comes back after every interruption, asks
+/// for what it missed and sends again what was not answered.
+namespace edge.client
+
+priv enum Line { Off, Opening, Greeting, On }
+
+pub linear struct Person {
+    port: u16
+    token: str
+    /// The page the client was loaded from.
+    origin: str
+    priv fd: Option<std.os.Fd>
+    priv talk: Talk
+    priv line: Line
+    priv seen: Option<model.Seen>
+    priv ids: u64
+    /// Sent and not answered, in order.
+    priv open: Vec<(u64, model.Command)>
+    /// What was answered, by the number of the command.
+    answers: Map<u64, Result<model.Reply, model.Refusal>>
+    /// Every event since the last fresh start.
+    events: Vec<model.Event>
+    start: Option<model.Start>
+    /// How often the server started this client afresh, and how often it caught up.
+    welcomes: u64
+    returns: u64
+    /// What the server must never do.
+    faults: Vec<str>
+}
+
+pub fn Person.new(port: u16, token: str) -> Person {
+    Person {
+        port, token: token.clone(), origin: "", fd: .None, talk: Talk.new(), line: .Off, seen: .None, ids: 0, open: [], answers: Map.new(), events: [], start: .None, welcomes: 0, returns: 0, faults: []
+    }
+}
+
+pub fn Person.close(move p: Person) needs { std.sys.Net } {
+    let Person { fd, .. } = move p
+    hang_up(move fd)
+}
+
+priv fn hang_up(move fd: Option<std.os.Fd>) needs { std.sys.Net } { match move fd { .Some(f) => std.sys.Net.close_quiet(move f), .None => {} } }
+
+/// Sends a command, now or as soon as there is a connection. Its answer appears under this number.
+pub fn Person.ask(mut p: Person, command: model.Command) -> u64 {
+    p.ids += 1
+    p.open.push((p.ids, command.clone()))
+    if p.line is .On { say_ask(mut p, p.ids, command) }
+    p.ids
+}
+
+/// Loses the connection, as in a tunnel.
+pub fn Person.cut(mut p: Person) needs { std.sys.Net } {
+    hang_up(std.mem.replace(mut p.fd, .None))
+    p.talk = Talk.new()
+    p.line = .Off
+}
+
+pub fn Person.is_idle(p: Person) -> bool { p.line is .On && p.open.is_empty() }
+pub fn Person.is_on(p: Person) -> bool { p.line is .On }
+
+priv fn say(mut p: Person, text: model.FromClient) { p.talk.say(std.json.encode(text)) }
+
+priv fn say_ask(mut p: Person, id: u64, command: model.Command) { say(mut p, .Ask { id, command: command.clone() }) }
+
+/// Does everything that is possible without waiting.
+pub fn Person.step(mut p: Person) needs { std.sys.Net } {
+    if p.fd is .Some(fd) { p.talk.pump(fd) }
+    take_in(mut p)
+    if p.fd is .Some(_) && !p.talk.over { return }
+    p.cut()
+    hang_up(std.mem.replace(mut p.fd, (try dial(p.port)).ok()))
+    if p.fd is .None { return }
+    p.talk.upgrade(p.token, p.origin)
+    p.line = .Opening
+}
+
+priv fn take_in(mut p: Person) {
+    if p.line is .Opening {
+        let .Some(a) = p.talk.answer() else { return }
+        if a.status != 101 {
+            p.faults.push("the upgrade was answered with ${a.status}")
+            return
+        }
+        p.line = .Greeting
+        let after = p.seen.clone()
+        say(mut p, .Hello { version: model.VERSION, after })
+    }
+    while p.talk.hear() is .Some(text) {
+        let got = try std.json.decode<model.FromServer>(text)
+        match got {
+            .Ok(message) => hear(mut p, message)
+            .Err(_) => p.faults.push("not of the protocol: $text")
+        }
+    }
+}
+
+priv fn hear(mut p: Person, message: model.FromServer) {
+    match message {
+        .Welcome { session, seq, start } => {
+            p.seen = .Some(model.Seen { session: session.clone(), seq })
+            p.start = .Some(start.clone())
+            p.events.clear()
+            p.welcomes += 1
+            go_on(mut p)
+        }
+        .Back { seq } => {
+            if !(p.seen is .Some(s) && s.seq == seq) { p.faults.push("came back at $seq") }
+            p.returns += 1
+            go_on(mut p)
+        }
+        .Outdated { .. } => p.faults.push("outdated")
+        .Event { seq, event } => {
+            let .Some(s) = p.seen else {
+                p.faults.push("an event before the greeting")
+                return
+            }
+            if seq != s.seq + 1 { p.faults.push("event $seq after ${s.seq}") }
+            p.seen = .Some(model.Seen { session: s.session.clone(), seq })
+            p.events.push(event.clone())
+        }
+        .Yes { id, reply } => answered(mut p, id, .Ok(reply.clone()))
+        .No { id, refusal } => answered(mut p, id, .Err(refusal.clone()))
+    }
+}
+
+priv fn go_on(mut p: Person) {
+    p.line = .On
+    for (id, command) in p.open.clone() { say_ask(mut p, id, command) }
+}
+
+priv fn answered(mut p: Person, id: u64, answer: Result<model.Reply, model.Refusal>) {
+    let before = p.open.len()
+    p.open.retain({ o => o.0 != id })
+    if p.open.len() == before && id != 0 { p.faults.push("a second answer to $id") }
+    p.answers.insert(id, answer.clone())
+}

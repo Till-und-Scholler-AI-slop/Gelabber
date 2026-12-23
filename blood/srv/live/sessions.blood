@@ -3,6 +3,9 @@ namespace srv.live
 
 /// How many events a client can miss and still catch up. The list of one session holds at least as many.
 pub const EVENTS_KEPT: u64 = 512
+/// A client that missed more bytes than this starts afresh. That is less to load, and it keeps a
+/// slow line from being cut off again and again while it catches up.
+pub const CATCH_UP_MOST: u64 = 1_048_576
 /// How long a session waits for its client to come back.
 pub const SESSION_WAITS_MS: i64 = 300_000
 
@@ -43,11 +46,14 @@ pub fn World.enter(mut w: World, conn: u64, move who: Actor) -> str needs { std.
 pub fn World.come_back(mut w: World, conn: u64, who: Actor, seen: model.Seen) -> bool {
     let .Some(i) = w.sessions.find_index({ s => s.name == seen.session && s.who == who }) else { return false }
     let missed: Vec<str> = []
+    let size: u64 = 0
     let end = w.sessions[i].events.end()
     if seen.seq > end { return false }
     for n in seen.seq..end {
         let .Some(at) = w.sessions[i].events.get(n) else { return false }
         let .Some(event) = w.texts.get(at) else { return false }
+        size += event.len()
+        if size > CATCH_UP_MOST { return false }
         missed.push(event_text(n + 1, event))
     }
     // The old connection may be dead without the server knowing yet.

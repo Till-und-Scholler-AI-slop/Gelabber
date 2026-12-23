@@ -75,8 +75,8 @@ test "a client that breaks the protocol loses its connection, an old one is told
 test "the server answers while passwords are hashed, and refuses when too many wait" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
-        let body = std.json.encode(model.Account.SignIn { email: "x@example.org", password: "y" })
-        for n in 0..JOBS_MOST + 1 { a.receive(100 + n, srv.live.Request { method: .Post, path: "/api/sign-in", body: body.clone() }) }
+        let body = std.json.encode(model.Account.Register { email: "x@example.org", password: "right horse", name: "x", username: "xx" })
+        for n in 0..JOBS_MOST + 1 { a.receive(100 + n, srv.live.Request { method: .Post, path: "/api/register", body: body.clone() }) }
         let now = a.take_answers()
         assert now.len() == 1 && now[0].0 == 100 + JOBS_MOST && now[0].1 is .Json { status: 429, .. }
         a.receive(1, srv.live.Request { method: .Get, path: "/api/files/1" })

@@ -1,0 +1,318 @@
+/// One thread, one loop: connections, requests, uploads, downloads, WebSockets and the database.
+/// `turn` does what is ready and waits at most as long as it is told, so a test can step it.
+namespace edge
+
+priv const READ_PIECE: u64 = 65_536
+priv const FILE_PIECE: u64 = 262_144
+priv const PEERS_MOST: u64 = 20_000
+priv const HEAD_MS: u64 = 20_000
+priv const IDLE_MS: u64 = 75_000
+priv const BODY_MS: u64 = 30_000
+priv const PING_MS: u64 = 25_000
+priv const DEAD_MS: u64 = 60_000
+/// How long a closing connection may take to fetch the rest.
+priv const CLOSE_MS: u64 = 2_000
+priv const SWEEP_MS: u64 = 1_000
+priv const CLEAR_UP_MS: u64 = 60_000
+priv const LISTENER: u64 = 0
+
+pub struct Options {
+    address: std.sys.SocketAddr
+    /// A client this many bytes behind loses its connection. It comes back and catches up.
+    behind_most: u64 = 4_194_304
+}
+
+/// What a connection does right now.
+priv enum Mode {
+    Head
+    Body(srv.live.Request)
+    Upload { request: srv.live.Request, left: u64 }
+    /// The application works on the answer.
+    Waiting
+    Sending
+    Download { at: u64, end: u64 }
+    Socket { pinged: bool }
+    /// Closes once the buffer is out. `linger` first reads what the peer still sends, or the
+    /// answer could be lost in a reset.
+    Closing { linger: bool }
+    Lingering
+}
+
+priv struct Peer {
+    /// Counts the connections that had this place, so that a late answer reaches none of the later ones.
+    gen: u32
+    mode: Mode
+    rx: std.bytes.Bytes
+    /// How much of `rx` is used up.
+    at: u64
+    scan: u64
+    tx: std.bytes.Bytes
+    sent: u64
+    /// Another request may follow on this connection.
+    keep: bool
+    head_only: bool
+    range: str
+    if_none_match: str
+    /// The half of an upload, for as long as nobody has taken it over.
+    part: str
+    until: u64
+    armed: std.sys.Interest
+}
+
+@derive(Copy, Show)
+pub struct Stats { accepted: u64 = 0, requests: u64 = 0, sent: u64 = 0, cut_off: u64 = 0 }
+
+pub linear struct Edge {
+    app: srv.app.App
+    priv web: Assets
+    priv behind_most: u64
+    priv poller: std.sys.Poller
+    priv listener: Option<std.os.Fd>
+    /// Place `i` of `peers` has its socket in `fds` and its open file in `files`.
+    priv peers: Vec<Peer>
+    priv fds: Vec<Option<std.os.Fd>>
+    priv files: Vec<Option<std.os.Fd>>
+    priv free: Vec<u64>
+    /// Has received bytes that no event of the poller will announce again.
+    priv ready: Vec<u64>
+    priv dates: http.DateCache
+    priv now: http.Now
+    priv sweep_at: u64
+    priv clear_up_at: u64
+    priv stop_at: Option<u64>
+    stats: Stats
+}
+
+pub fn Edge.open(move app: srv.app.App, move web: Assets, options: Options) -> Edge needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(options.address, std.sys.ListenOptions { backlog: 1024 })?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    let dates = http.DateCache.new()
+    let now = dates.now()
+    Edge {
+        app, web, behind_most: options.behind_most, poller, listener: .Some(move listener), peers: [], fds: Vec.new_linear<Option<std.os.Fd>>(), files: Vec.new_linear<Option<std.os.Fd>>(),
+        free: [], ready: [], dates, now, sweep_at: now.ms + SWEEP_MS, clear_up_at: now.ms + CLEAR_UP_MS, stop_at: .None, stats: Stats {}
+    }
+}
+
+/// Wakes a waiting `turn` from another thread.
+pub fn Edge.waker(mut e: Edge) -> std.sys.Waker fails { std.sys.IoError } { e.poller.waker(std.sys.WAKE_TOKEN)? }
+
+pub fn Edge.port(e: Edge) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    match e.listener { .Some(l) => std.sys.Net.local_port(l)?, .None => 0 }
+}
+
+/// Clients with a live connection.
+pub fn Edge.sockets(e: Edge) -> u64 {
+    let n: u64 = 0
+    for p in e.peers { if p.mode is .Socket { .. } { n += 1 } }
+    n
+}
+
+/// Accepts nobody else, says goodbye to every client and lets running answers finish.
+pub fn Edge.stop(mut e: Edge, drain_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    match std.mem.replace(mut e.listener, .None) {
+        .Some(l) => {
+            let gone = try std.sys.Poll.deregister_fd(mut e.poller, l.borrow())
+            std.sys.Net.close_quiet(move l)
+            gone?
+        }
+        .None => {}
+    }
+    e.stop_at = .Some(e.now.ms + drain_ms)
+    for i in 0..e.peers.len() {
+        if e.fds[i] is .None { continue }
+        match e.peers[i].mode {
+            .Socket { .. } => say_goodbye(mut e, i, GOING_AWAY)
+            .Head if e.peers[i].rx.len() == e.peers[i].at => close_after(mut e, i)
+            _ => e.peers[i].keep = false
+        }
+    }
+}
+
+/// True once `stop` was called and nothing is left to do.
+pub fn Edge.stopped(e: Edge) -> bool {
+    let .Some(at) = e.stop_at else { return false }
+    e.now.ms >= at || e.free.len() == e.peers.len()
+}
+
+pub fn Edge.close(move e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    for i in 0..e.peers.len() { drop_peer(mut e, i) }
+    let Edge { poller, listener, fds, files, .. } = move e
+    let _ = try std.sys.Poll.close(mut poller)
+    close_socket(move listener)
+    fds.drain_with { move f => close_socket(move f) }
+    files.drain_with { move f => close_some(move f) }
+}
+
+/// Waits up to `max_wait_ms`, then serves every connection that is ready.
+pub fn Edge.turn(mut e: Edge, max_wait_ms: u64) needs { sql.Db, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
+    let wait = if e.ready.len() > 0 { 0 } else { std.num.min(max_wait_ms, e.sweep_at - std.num.min(e.sweep_at, e.now.ms)) }
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut e.poller, mut events, .Some(wait * 1_000_000))?
+    e.now = e.dates.now()
+    let again = std.mem.take(mut e.ready)
+    for i in again { on_ready(mut e, i, true) }
+    for ev in events {
+        if ev.token.raw == LISTENER {
+            accept(mut e)
+            continue
+        }
+        if place_of(e, ev.token.raw) is .Some(i) { on_ready(mut e, i, ev.readable || ev.hangup || ev.error) }
+    }
+    e.app.work_off()
+    if e.now.ms >= e.sweep_at { sweep(mut e) }
+    carry_out(mut e)
+}
+
+/// The number of a connection, for the poller and for the application. No later connection gets it.
+priv fn number(i: u64, gen: u32) -> u64 { gen.to_u64() << 32 | i + 1 }
+
+/// Where the connection with this number is, if it still is.
+priv fn place_of(e: Edge, n: u64) -> Option<u64> {
+    let low = n & 0xFFFF_FFFF
+    if low == 0 || low > e.peers.len() || e.peers[low - 1].gen.to_u64() != n >> 32 || e.fds[low - 1] is .None { return .None }
+    .Some(low - 1)
+}
+
+/// Does what the application left: answers to requests and texts for clients. All texts for a
+/// client go out in one piece.
+priv fn carry_out(mut e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    for (conn, answer) in e.app.take_answers() {
+        let .Some(i) = place_of(e, conn) else { continue }
+        reply(mut e, i, answer)
+        settle(mut e, i)
+    }
+    let touched: Set<u64> = Set.new()
+    for o in e.app.take_out() {
+        match o {
+            .Text { conn, text } => {
+                let .Some(i) = place_of(e, conn) else { continue }
+                if !(e.peers[i].mode is .Socket { .. }) { continue }
+                if behind(e.peers[i]) > e.behind_most {
+                    settle(mut e, i)
+                    if e.fds[i] is .None { continue }
+                }
+                if behind(e.peers[i]) > e.behind_most {
+                    e.stats.cut_off += 1
+                    drop_peer(mut e, i)
+                    continue
+                }
+                http.ws_encode_frame_into(mut e.peers[i].tx, true, TEXT, text, .None)
+                e.stats.sent += 1
+                let _ = touched.insert(i)
+            }
+            .Close { conn } => { if place_of(e, conn) is .Some(i) { say_goodbye(mut e, i, NORMAL) } }
+        }
+    }
+    for i in touched.items_view().to_vec() { settle(mut e, i) }
+}
+
+/// Bytes the peer has not taken yet.
+priv fn behind(p: Peer) -> u64 { p.tx.len() - p.sent }
+
+/// Ends what takes too long, asks silent clients whether they are there, and lets the application clear up.
+priv fn sweep(mut e: Edge) needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    e.sweep_at = e.now.ms + SWEEP_MS
+    for i in 0..e.peers.len() {
+        if e.fds[i] is .None || e.now.ms < e.peers[i].until { continue }
+        if e.peers[i].mode is .Socket { pinged: false } {
+            http.ws_encode_frame_into(mut e.peers[i].tx, true, PING, "", .None)
+            e.peers[i].mode = .Socket { pinged: true }
+            e.peers[i].until = e.now.ms + DEAD_MS - PING_MS
+            settle(mut e, i)
+        } else { drop_peer(mut e, i) }
+    }
+    if e.now.ms >= e.clear_up_at {
+        e.clear_up_at = e.now.ms + CLEAR_UP_MS
+        e.app.clear_up()
+    }
+}
+
+priv fn accept(mut e: Edge) needs { std.sys.Net, std.sys.Poll } {
+    for _ in 0..256 {
+        let got: Option<std.os.Fd> = match e.listener {
+            .Some(l) => (try std.sys.Net.accept_nonblocking(l)).ok()
+            .None => .None
+        }
+        let .Some(fd) = move got else { return }
+        if e.peers.len() - e.free.len() >= PEERS_MOST {
+            std.sys.Net.close_quiet(move fd)
+            continue
+        }
+        e.stats.accepted += 1
+        if e.free.is_empty() {
+            e.fds.push_linear(.None)
+            e.files.push_linear(.None)
+            e.free.push(e.peers.len())
+            e.peers.push(new_peer(0))
+        }
+        let i = e.free.pop() ?? 0
+        let gen = e.peers[i].gen + 1
+        let on = std.sys.Interest.of(.Readable)
+        if (try std.sys.Poll.register_fd(mut e.poller, fd.borrow(), std.sys.Token { raw: number(i, gen) }, on)) is .Err(_) {
+            std.sys.Net.close_quiet(move fd)
+            e.free.push(i)
+            continue
+        }
+        e.peers[i] = new_peer(gen)
+        e.peers[i].until = e.now.ms + HEAD_MS
+        e.peers[i].armed = on
+        close_socket(std.mem.replace(mut e.fds[i], .Some(move fd)))
+    }
+}
+
+priv fn new_peer(gen: u32) -> Peer {
+    Peer {
+        gen, mode: .Head, rx: std.bytes.Bytes.new(), at: 0, scan: 0, tx: std.bytes.Bytes.new(), sent: 0, keep: true, head_only: false,
+        range: "", if_none_match: "", part: "", until: 0, armed: std.sys.Interest.empty()
+    }
+}
+
+/// Ends a connection at once. A client's session stays with the application.
+priv fn drop_peer(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    match std.mem.replace(mut e.fds[i], .None) {
+        .None => return
+        .Some(fd) => {
+            if !e.peers[i].armed.is_empty() { let _ = try std.sys.Poll.deregister_fd(mut e.poller, fd.borrow()) }
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+    close_file(mut e, i)
+    drop_part(mut e, i)
+    e.app.leave(number(i, e.peers[i].gen))
+    e.peers[i] = new_peer(e.peers[i].gen + 1)
+    e.free.push(i)
+}
+
+/// The application's job has taken the file over, or nobody wants it.
+priv fn drop_part(mut e: Edge, i: u64) needs { std.sys.Fs } {
+    let path = std.mem.replace(mut e.peers[i].part, "")
+    if !path.is_empty() { let _: Option<()> = try std.sys.Fs.remove(path) }
+}
+
+priv fn close_socket(move f: Option<std.os.Fd>) needs { std.sys.Net } {
+    match move f { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => {} }
+}
+
+priv fn close_some(move f: Option<std.os.Fd>) needs { std.sys.Fs } {
+    match move f { .Some(fd) => std.sys.Fs.close_quiet(move fd), .None => {} }
+}
+
+priv fn close_file(mut e: Edge, i: u64) needs { std.sys.Fs } { close_some(std.mem.replace(mut e.files[i], .None)) }
+
+priv fn close_after(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    e.peers[i].mode = .Closing { linger: false }
+    e.peers[i].until = e.now.ms + CLOSE_MS
+    settle(mut e, i)
+}
+
+/// Closes a WebSocket after everything it still has to get.
+priv fn say_goodbye(mut e: Edge, i: u64, code: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    if !(e.peers[i].mode is .Socket { .. }) { return }
+    http.ws_encode_frame_into(mut e.peers[i].tx, true, CLOSE, code, .None)
+    e.app.leave(number(i, e.peers[i].gen))
+    close_after(mut e, i)
+}
