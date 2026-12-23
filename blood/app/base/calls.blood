@@ -108,6 +108,7 @@ pub struct Here {
     /// The browser waits for somebody to press something before it lets a sound out.
     blocked: bool = false
     cleaning: CallCleaning = CallCleaning {}
+    coded: CallCoded = CallCoded {}
 }
 
 pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
@@ -212,7 +213,8 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         }
         .Unheard { on } => h.unheard = on
         .Blocked { on } => h.blocked = on
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } => {}
+        .Coded { coded } => h.coded = coded
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned => {}
     }
     c.here = .Some(move h)
 }

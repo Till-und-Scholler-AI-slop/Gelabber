@@ -1,9 +1,6 @@
 namespace app.calls
 
-const AGAIN: str = "call-again"
 const CLOCK: str = "call-clock"
-/// So often a call that broke off is tried again before the person is asked.
-const TRIES_MOST: u32 = 6
 /// The server is told no more often than this that somebody sits here.
 const AWAKE_EVERY_MS: i64 = 60_000
 const WORKS_MS: i64 = 4_000
@@ -17,10 +14,10 @@ pub struct State {
     asks: Option<model.Id<model.Room>> = .None
     /// Why the last call or the last try ended, and in which room.
     over: Option<Over> = .None
-    /// Attempts to come back into a call that broke off.
-    tries: u32 = 0
-    /// Where the call that broke off was.
-    lost: Option<model.Id<model.Room>> = .None
+    /// The server was asked for another seat, because ours is gone and the engine wants to go on.
+    renewing: bool = false
+    /// Another device of ours sat in a call, too, when ours last worked.
+    beside: bool = false
     ticking: bool = false
     heard: Option<Heard> = .None
     viewed_ms: i64 = 0
@@ -171,20 +168,22 @@ pub fn locked(c: app.base.Core, why: model.Refusal) -> str {
 /// Goes into the call of a room, or asks first what the other devices should do.
 pub fn join(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
     if c.calls.place() == .Some(room) { return }
-    let mine: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
-    let away = false
-    for x in c.calls.sitting(c.me) { if mine != .Some(x.seat.id) { away = true } }
-    if away {
+    if elsewhere(c) {
         s.asks = .Some(room)
         return
     }
     go(mut s, room, false, mut c)
 }
 
+/// Whether another device of ours sits in a call.
+fn elsewhere(c: app.base.Core) -> bool {
+    let mine: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
+    c.calls.sitting(c.me).any { x => mine != .Some(x.seat.id) }
+}
+
 fn go(mut s: State, room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
     s.over = .None
-    s.lost = .None
-    s.tries = 0
+    s.renewing = false
     ask(room, alone, mut c)
 }
 
@@ -195,7 +194,7 @@ fn ask(room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
 }
 
 fn leave(mut s: State, mut c: app.base.Core) {
-    s.lost = .None
+    s.renewing = false
     c.calls.going = .None
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
     c.ring(.Left)
@@ -208,22 +207,25 @@ fn leave(mut s: State, mut c: app.base.Core) {
 fn end(mut s: State, why: model.Call.Why, mut c: app.base.Core) {
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
     c.fx.push(.Call(.Leave))
+    s.renewing = false
     if c.calls.going.is_some() { return }
-    if why is .Lost | .Ticket | .Closing {
-        // The seat of a server that starts anew is gone, or the network was away for too long.
-        if s.tries < TRIES_MOST {
-            s.lost = .Some(h.seat.room)
-            c.calls.going = .Some(h.seat.room)
-            c.fx.push(.After { tag: AGAIN.clone(), ms: 500 << s.tries.to_i64() })
-            s.tries += 1
-            return
-        }
-    }
     stop(mut s, h.seat.room, lang.calls.ended(c.language, why), mut c)
 }
 
+/// Asks for another seat in the room of our call.
+fn renew(mut s: State, mut c: app.base.Core) {
+    let .Some(h) = c.calls.here else { return }
+    // Without the server nobody knows where our other devices are. The engine asks again.
+    if s.renewing || c.calls.going.is_some() || !(c.link.phase is .Live) { return }
+    if elsewhere(c) && !s.beside {
+        end(mut s, .Elsewhere, mut c)
+        return
+    }
+    s.renewing = true
+    c.ask(.Call(.Join { room: h.seat.room, leaving: .Some(h.seat.id), alone: false }))
+}
+
 fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.base.Core) {
-    s.lost = .None
     c.calls.going = .None
     c.calls.talks = false
     c.ring(.Left)
@@ -237,6 +239,16 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if c.calls.here.is_none() { remember(mut c) }
         }
         .Yes { command: .Call(.Join { room, .. }), reply: .Call(.Seat { seat, rights, join }) } => {
+            if s.renewing && c.calls.going.is_none() && std.mem.replace(mut c.calls.here, .None) is .Some(h) {
+                s.renewing = false
+                h.seat = seat.clone()
+                h.rights = rights
+                c.calls.here = .Some(move h)
+                c.fx.push(.Call(.Renew { join: join.clone() }))
+                // A right may be another one since then.
+                set(mut c)
+                return
+            }
             if c.calls.going != .Some(room) {
                 // The person has left again, or gone on to another channel.
                 c.ask(.Call(.Leave { seat: seat.id }))
@@ -250,11 +262,19 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             c.fx.push(.Call(.Join { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
         }
         .No { command: .Call(.SetStatus { .. } | .Silence { .. } | .Remove { .. } | .Fetch { .. }), refusal } => c.fault(refused(c, refusal))
-        .No { command: .Call(.Join { room, .. }), refusal } => { if c.calls.going == .Some(room) { stop(mut s, room, refused(c, refusal), mut c) } }
-        .Call(.Joined { .. }) => {
-            s.tries = 0
-            s.lost = .None
+        .No { command: .Call(.Join { room, .. }), refusal } => {
+            if c.calls.going == .Some(room) { stop(mut s, room, refused(c, refusal), mut c) } else if s.renewing {
+                s.renewing = false
+                // While the server gets its calls going again, the engine goes on trying.
+                if refusal is .Broken { return }
+                c.calls.here = .None
+                c.fx.push(.Call(.Leave))
+                stop(mut s, room, refused(c, refusal), mut c)
+            }
         }
+        .Call(.Joined { .. }) => s.beside = elsewhere(c)
+        .Call(.NeedsTicket) => renew(mut s, mut c)
+        .Call(.Returned) => c.say(c.t(lang.calls.RETURNED))
         .Call(.Ended { why }) => end(mut s, why, mut c)
         // The others see on our seat whether anybody can hear us.
         .Call(.Rights { .. }) => set(mut c)
@@ -272,12 +292,12 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Event(.Call(.Rose { seat, why })) => {
             if c.calls.here is .Some(h) && h.seat.id == seat.id && why is .Elsewhere | .Moderator | .Removed { end(mut s, why, mut c) }
         }
+        .Event(.Call(_)) => { if c.calls.here is .Some(h) && h.reach is .In { s.beside = elsewhere(c) } }
         .Event(.Server(.RoomGone(room))) => { if c.calls.going == .Some(room) { c.calls.going = .None } }
         .Timer { tag } => {
             if tag == CLOCK { s.ticking = false }
             if tag == DEVICES { s.reading = false }
             if tag == LEVEL && !s.testing { watch(false, mut s, mut c) }
-            if tag == AGAIN && s.lost is .Some(room) && c.calls.going == .Some(room) { ask(room, false, mut c) }
         }
         .SignedOut => {
             if c.calls.trial.is_some() { watch(false, mut s, mut c) }

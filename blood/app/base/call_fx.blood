@@ -34,6 +34,8 @@ pub fn CallSetup.sent(s: CallSetup) -> CallSetup {
 pub enum CallOrder {
     /// Opens the devices and joins, after ending the call before.
     Join { join: model.Call.Join, muted: bool, deafened: bool, setup: CallSetup }
+    /// Goes on in another seat, after `CallTold.NeedsTicket`. Devices, camera and Live stay as they are.
+    Renew { join: model.Call.Join }
     /// A sound of the program that began just before is still played to its end.
     Leave
     Set { muted: bool, deafened: bool }
@@ -71,8 +73,15 @@ pub enum CallTold {
     Rights { rights: model.Call.Rights }
     /// Another noise filter runs than before, or the one that was chosen cannot.
     Cleaning { cleaning: CallCleaning }
+    /// The own pictures are coded in another way than before.
+    Coded { coded: CallCoded }
     /// The connection broke. The engine tries to get it back.
     Broken
+    /// Our seat is gone while the engine tries, so `CallOrder.Renew` has to bring another one. It is
+    /// said again until then.
+    NeedsTicket
+    /// We are in again after the program itself stood still, as on a phone that was put away.
+    Returned
     Ended { why: model.Call.Why }
     Trouble { what: CallPart, how: CallFault, why: str }
     /// What was in trouble is fine again.
@@ -119,6 +128,26 @@ pub struct CallGauge {
 /// Why a part of the call does not work.
 @derive(Copy, Eq, Show, std.Json)
 pub enum CallFault { Denied, Missing, Broken }
+
+/// How our camera and Live are coded.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCoded {
+    /// `.None`: this device cannot code pictures at all.
+    codec: Option<media.wire.Codec> = .None
+    hardware: bool = false
+    /// Set while that is not the codec that was chosen.
+    declined: Option<CallDeclined> = .None
+    /// The hardware failed in this call, so the processor does its work.
+    hardware_failed: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallDeclined {
+    /// This device cannot code it.
+    NotHere
+    /// Somebody in the call cannot show it.
+    NotForAll
+}
 
 /// What cleans the microphone right now.
 @derive(Copy, Eq, Show, std.Json)

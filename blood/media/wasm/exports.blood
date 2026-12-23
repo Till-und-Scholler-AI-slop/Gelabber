@@ -60,9 +60,9 @@ pub fn records(h: u64, mut out: [u8]) -> u32 {
 }
 
 @export("call_up")
-pub fn up(h: u64, lane: u32) -> u32 {
+pub fn up(h: u64, lane: u32, now: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
-    b.up(LANES[lane.to_u64()])
+    b.up(LANES[lane.to_u64()], now.to_i64())
     waiting(h, move b)
 }
 

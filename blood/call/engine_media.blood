@@ -120,8 +120,8 @@ fn Engine.keep_together(mut e: Engine, now_us: i64) {
 // ---- pictures ----
 
 /// Whether the host should code a picture for `slot` now. While the line is behind it only waits.
-pub fn Engine.wants_picture(e: Engine, slot: media.wire.Slot, now_us: i64) -> bool {
-    e.layers[place(slot)].coding.is_some() && e.main.link is .Up && !e.uplink.is_behind(now_us)
+pub fn Engine.wants_picture(mut e: Engine, slot: media.wire.Slot, now_us: i64) -> bool {
+    e.main.link is .Up && !e.uplink.is_behind(now_us) && e.layers[place(slot)].takes(now_us)
 }
 
 /// A picture that the host coded for `slot`. `taken_us` is when the camera or the screen showed it.
@@ -153,10 +153,32 @@ fn Engine.wants_key(mut e: Engine, slot: media.wire.Slot) {
     e.todo.push(.Key { slot })
 }
 
+/// The host could not code pictures like this. Another way is taken, for the rest of the call.
+pub fn Engine.cannot_code(mut e: Engine, c: Coder) {
+    if e.failed.contains(c) { return }
+    e.failed.push(c)
+    e.arrange()
+}
+
+/// This device turns out to be unable to show pictures of this codec.
+pub fn Engine.cannot_show(mut e: Engine, c: media.wire.Codec) {
+    if !e.gear.shows.contains(c) { return }
+    e.gear.shows.retain() { x => x != c }
+    e.say(.Shows { codecs: e.gear.shows.clone() })
+}
+
+fn Engine.thrift(e: Engine) -> Thrift { Thrift { economy: e.settings.economy, upload: e.settings.upload, sharp: e.look.sharp } }
+
 /// Gives the encoders their work: what somebody looks at, within the rate.
 fn Engine.arrange(mut e: Engine) {
-    let running = [l.slot for l in e.layers if l.coding.is_some()]
-    let plan = if e.ended { [] } else { divide(e.uplink.rate(), e.camera, e.live, running) }
+    let running: Vec<(media.wire.Slot, Coding)> = []
+    for l in e.layers { if l.coding is .Some(c) { running.push((l.slot, c)) } }
+    let coded = choose(e.gear, e.failed, [p.shows.clone() for p in e.people], e.look.codec, e.look.software)
+    if coded != e.coded {
+        e.coded = coded
+        e.todo.push(.Tell(.Coded(coded)))
+    }
+    let plan = if !e.ended && coded.runs is .Some(c) { divide(e.uplink.rate(), e.camera, e.live, e.thrift(), c, running) } else { [] }
     for i in 0..e.layers.len() {
         let slot = e.layers[i].slot
         let new: Option<Coding> = .None

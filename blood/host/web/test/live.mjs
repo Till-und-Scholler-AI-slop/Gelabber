@@ -43,7 +43,7 @@ async function person(name, language) {
   await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES) })
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR.*127.0.0.1|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
   await page.goto(url)
   return page
 }
@@ -120,6 +120,13 @@ await step('a call: join, hear, mute, leave', async () => {
   assert.equal(links.Main, 'webtransport')
   assert.equal(await till.getByRole('listitem', { name: 'Rafi, spricht' }).count(), 2)
   await picture(till, 'call')
+  // The server starts anew while both talk. Nobody presses anything.
+  await stop()
+  await till.getByText('Verbindung unterbrochen, wird wiederhergestellt …').first().waitFor()
+  await start()
+  await till.getByText('Verbindung unterbrochen, wird wiederhergestellt …').first().waitFor({ state: 'detached' })
+  await hears(rafi, 'till')
+  await hears(till, 'rafi')
   await press(rafi, 'Turn microphone off')
   await till.getByRole('listitem', { name: 'Rafi, stumm' }).first().waitFor()
   await hears(till, 'rafi', false)

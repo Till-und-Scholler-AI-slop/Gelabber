@@ -37,7 +37,7 @@ fn Stage.joins(mut s: Stage, n: i64, rights: model.Call.Rights) -> u16 {
 fn Stage.hears(s: Stage, line: Line) -> Vec<media.wire.ToClient> {
     let all: Vec<media.wire.ToClient> = []
     for o in s.out {
-        if o is .Send { to, object } && to == line && media.wire.read_control<media.wire.ToClient>(object.view_of()) is .Some(m) { all.push(m.clone()) }
+        if o is .Send { to, object } && to == line && media.wire.read_control<media.wire.ToClient>(object.view_of()) is .Some(m) && m != .Here { all.push(m.clone()) }
     }
     all
 }
@@ -57,6 +57,8 @@ fn Stage.passes(mut s: Stage, ns: u64) {
     let end = s.now + ns
     while s.now < end {
         s.now += 100 * MS
+        // Clients say every four seconds that they are there, on both connections.
+        if s.now % (4 * SECOND) < 100 * MS { for line in s.seq.keys() { s.says(line, .Here) } }
         s.r.on_time(s.now, mut s.out)
     }
 }
@@ -207,4 +209,17 @@ test "a voice that gets lost on the way is sent twice until the line has been go
     s.says(main_of(2), .Missing { seat: a, permille: 30 })
     s.passes(3 * SECOND)
     assert s.hears(main_of(1)) == [.Repeat { on: true }]
+}
+
+test "a client that says nothing for fifteen seconds is gone, although nobody closed its connections" {
+    let s = stage()
+    let _ = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    let _ = s.seq.remove(main_of(2))
+    let _ = s.seq.remove(sound_of(2))
+    s.passes(14 * SECOND)
+    assert s.r.seats() == 2
+    s.passes(7 * SECOND)
+    assert s.r.seats() == 1
+    assert s.hears(main_of(1)).any { m => m is .Gone { .. } }
 }

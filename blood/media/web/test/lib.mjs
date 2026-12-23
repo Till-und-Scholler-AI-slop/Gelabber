@@ -12,7 +12,7 @@ export async function startServer(http) {
   process.once("exit", () => child.kill());
   for (const s of ["SIGTERM", "SIGINT"]) process.once(s, () => process.exit(1));
   const get = (path) => fetch(`http://127.0.0.1:${http}${path}`).then((r) => r.json());
-  return { http, get, stop: async () => { const gone = new Promise((r) => child.once("exit", r)); await get("/stop").catch(() => child.kill()); await gone; } };
+  return { http, get, kill: () => child.kill("SIGKILL"), stop: async () => { const gone = new Promise((r) => child.once("exit", r)); await get("/stop").catch(() => child.kill()); await gone; } };
 }
 
 // Any use of a sound device or a real camera ends the test. The pages here bring their own samples.

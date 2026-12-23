@@ -37,10 +37,12 @@ export function calls(tell) {
   // The engine without a call, for a test or a sound of the program.
   let lone = null, test = false
   const PARTS = { microphone: 'Microphone', sound: 'Sound', encoder: 'Pictures', decoder: 'Pictures' }
-  const say = (name, fields = {}) => tell({ Call: { 0: { [name]: fields } } })
+  // A word without fields travels as its name alone.
+  const say = (name, fields) => tell({ Call: { 0: fields ? { [name]: fields } : name } })
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
-    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => ({}), Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
+    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => null, NeedsTicket: () => null, Returned: () => null, Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
+    Coded: ({ runs, declined, hardware_failed }) => ({ coded: { codec: runs?.codec ?? null, hardware: runs?.hardware ?? false, declined, hardware_failed } }),
     Trouble: ({ what, how, why }) => ({ what: PARTS[what] ?? 'Engine', how: how ?? 'Broken', why: String(why) }),
     Works: ({ what }) => ({ what: PARTS[what] }), Blocked: ({ blocked }) => ({ on: blocked }),
     Gauge: ({ gauge, records, taped_ms, plays }) => ({ gauge: { ...gauge, records, taped_ms, plays } }),
@@ -114,6 +116,7 @@ export function calls(tell) {
         hear('Ended', { why: 'Lost' })
       }
     },
+    Renew({ join }) { call?.renew(join) },
     Leave: leave,
     Set(now) { wants = now; call?.set(now) },
     async Tune({ setup: how, reopen }) {

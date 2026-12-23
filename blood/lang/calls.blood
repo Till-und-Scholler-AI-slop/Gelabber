@@ -18,6 +18,7 @@ pub const DEAFENED: lang.Text = lang.Text { de: "hört nichts", en: "hears nothi
 pub const SPEAKS: lang.Text = lang.Text { de: "spricht", en: "speaking" }
 pub const JOINING: lang.Text = lang.Text { de: "Verbindet …", en: "Connecting …" }
 pub const BROKEN: lang.Text = lang.Text { de: "Verbindung unterbrochen, wird wiederhergestellt …", en: "Connection lost, reconnecting …" }
+pub const RETURNED: lang.Text = lang.Text { de: "Der Anruf war unterbrochen. Du bist wieder dabei.", en: "The call was interrupted. You are back in it." }
 
 pub const ELSEWHERE_TITLE: lang.Text = lang.Text { de: "Du bist schon in einem Anruf", en: "You are already in a call" }
 pub const ELSEWHERE_HERE: lang.Text = lang.Text { de: "Hierher holen", en: "Move here" }

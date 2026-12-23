@@ -70,7 +70,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
                     .Ok(c) => {
                         c.client.engine.set(muted, deafened)
                         tune(mut c.client.engine, setup)
-                        let run = try serve(mut c, setup, mut poller, orders, wants, news, bells)
+                        let run = try serve(at, mut c, setup, mut poller, orders, wants, news, bells)
                         match move run {
                             .Ok(o) => next = move o
                             .Err(why) => give_up(news, bells, c.turn, "$why")
@@ -136,8 +136,17 @@ fn end(move c: Running) needs { Machine } {
     sound.close()
 }
 
+/// Goes on in the seat that `join` names, over the same sockets.
+fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine } fails { NoCall } {
+    let found = host.net.find(host.net.Place { port: join.udp, ..at.clone() }) catch { _ => fail NoCall { why: "the name of the server has no address" } }
+    if found.is_empty() { fail NoCall { why: "the server has no address of version 4" } }
+    c.server = found[0]
+    let address = media.client.Address { local_main: c.main.local_addr(), local_sound: c.sound.local_addr(), server: c.server }
+    c.client.renew(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not go on with the ticket of the server" } }
+}
+
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(mut c: Running, setup: app.base.CallSetup, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
     c.write()
@@ -156,6 +165,8 @@ fn serve(mut c: Running, setup: app.base.CallSetup, mut poller: std.sys.Poller, 
             match move got {
                 .Ok(.Loaded { model, bytes }) => c.client.engine.loaded(model, bytes.clone(), now_us())
                 .Ok(.Do { what: .Set { muted, deafened }, .. }) => c.client.engine.set(muted, deafened)
+                // What does not work now is asked for again.
+                .Ok(.Do { what: .Renew { join }, .. }) => { let _ = try c.renew(at, join) }
                 .Ok(.Do { what: .Leave, .. }) => {
                     c.leave()?
                     left = true
@@ -357,13 +368,20 @@ fn told(e: call.Event) -> app.base.CallTold {
         .Rights(rights) => .Rights { rights }
         .Cleaning(c) => .Cleaning { cleaning: app.base.CallCleaning { runs: filter(c.runs), why: without(c.why) } }
         .Unheard { on } => .Unheard { on }
+        .Coded(c) => .Coded { coded: app.base.CallCoded { codec: if c.runs is .Some(r) { .Some(r.codec) } else { .None }, hardware: c.runs is .Some(r) && r.hardware, declined: declined(c.declined), hardware_failed: c.hardware_failed } }
         .Broken => .Broken
+        .NeedsTicket => .NeedsTicket
+        .Returned => .Returned
         .Ended { why } => .Ended { why }
     }
 }
 
 fn filter(m: Option<call.Model>) -> Option<app.base.CallFilter> {
     match m { .Some(.Standard) => .Some(.Standard), .Some(.Strong) => .Some(.Strong), .None => .None }
+}
+
+fn declined(d: Option<call.Declined>) -> Option<app.base.CallDeclined> {
+    match d { .Some(.NotHere) => .Some(.NotHere), .Some(.NotForAll) => .Some(.NotForAll), .None => .None }
 }
 
 fn without(w: Option<call.Without>) -> Option<app.base.CallWithout> {

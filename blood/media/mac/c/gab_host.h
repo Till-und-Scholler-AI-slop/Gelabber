@@ -17,10 +17,10 @@ typedef struct { uint32_t id, kind, preferred, reserved; char name[112], key[128
 int32_t  gab_device_list(gab_device *out, size_t n);
 
 /* ---- sound ---- */
-enum { GAB_SOUND_VOICE = 0,     /* microphone and speaker through the system's echo cancellation */
+enum { GAB_SOUND_VOICE = 0,     /* microphone and speaker through the system's echo cancellation, or past it with `raw` */
        GAB_SOUND_OUTPUT = 1,    /* speaker only */
        GAB_SOUND_LOOPBACK = 2 };/* speaker clock; what is played comes back as captured, speaker silent */
-typedef struct { uint32_t mode, microphone, speaker, out_channels, callback_frames, ring_frames; } gab_sound_config;
+typedef struct { uint32_t mode, microphone, speaker, out_channels, callback_frames, ring_frames, raw; } gab_sound_config;
 typedef struct { uint64_t callbacks, played, captured, underrun, overrun, busiest_ns;
                  uint32_t device_rate, device_frames, latency_frames, realtime; } gab_sound_stats;
 uint32_t gab_sound_open(gab_sound_config *c, int32_t *error, int32_t *system_error);
@@ -41,10 +41,12 @@ int32_t  gab_frame_drop(uint32_t id);
 uint32_t gab_frames_alive(void);
 
 /* ---- video ---- */
-enum { GAB_H264 = 0, GAB_HEVC = 1, GAB_AV1 = 2 };
-typedef struct { uint32_t codec, width, height, fps, bitrate, low_latency; } gab_video_config;
+enum { GAB_H264 = 0, GAB_HEVC = 1, GAB_AV1 = 2, GAB_VP9 = 3 };
+typedef struct { uint32_t codec, width, height, fps, bitrate, low_latency, software; } gab_video_config;
 typedef struct { int64_t pts_us; uint32_t len, key, encode_us, reserved; } gab_packet;   /* len 0: the encoder left this frame out to keep the bitrate */
 typedef struct { int64_t pts_us, age_us; uint32_t frame, decode_us; } gab_picture;   /* age: since a camera or screen saw it */
+enum { GAB_SHOWS = 1, GAB_CODES = 2, GAB_CODES_IN_HARDWARE = 4 };
+uint32_t gab_video_can(uint32_t codec);   /* bits of the above */
 uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_error);
 int32_t  gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t key);
 int32_t  gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, uint32_t timeout_ms);

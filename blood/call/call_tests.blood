@@ -24,7 +24,7 @@ fn drive(mut u: Uplink, bits: u64, seconds: i64, jitter: u64, mut rng: std.rand.
             if tick > seconds * 100 { worst = std.num.max(worst, free - now) }
             seq += 1
         }
-        u.look(4_000_000, now)
+        u.look(20_000_000, now)
     }
     (u.rate(), worst)
 }
@@ -42,7 +42,7 @@ test "a fast line gets the most within ten seconds" {
     let u = Uplink.new()
     let rng = std.rand.seeded(1)
     let (rate, _) = drive(mut u, 50_000_000, 10, 0, mut rng)
-    assert rate == 4_000_000
+    assert rate == 20_000_000
 }
 
 priv const CAM: media.wire.Offer = media.wire.Offer { width: 1280, height: 720 }
@@ -50,24 +50,24 @@ priv const SCREEN: media.wire.Offer = media.wire.Offer { width: 1920, height: 10
 
 test "a small rate leaves the large size out for the small one, and it comes back only with a margin" {
     let camera = Option.Some(Sharing { offer: CAM, fps: 30, large: true })
-    let plenty = divide(3_000_000, camera, .None, [])
+    let plenty = divide(3_000_000, camera, .None, Thrift {}, WAY, [])
     assert plenty.len() == 1 && plenty[0].0 == .Camera && plenty[0].1.width == 1280 && plenty[0].1.bits > 2_500_000
-    let poor = divide(200_000, camera, .None, [.Camera])
+    let poor = divide(200_000, camera, .None, Thrift {}, WAY, runs(.Camera))
     assert poor.len() == 1 && poor[0].0 == .CameraSmall && poor[0].1.height == 270 && poor[0].1.bits == 200_000
-    assert divide(280_000, camera, .None, [.Camera])[0].0 == .Camera
-    assert divide(280_000, camera, .None, [.CameraSmall])[0].0 == .CameraSmall
-    assert divide(400_000, camera, .None, [.CameraSmall])[0].0 == .Camera
+    assert divide(280_000, camera, .None, Thrift {}, WAY, runs(.Camera))[0].0 == .Camera
+    assert divide(280_000, camera, .None, Thrift {}, WAY, runs(.CameraSmall))[0].0 == .CameraSmall
+    assert divide(400_000, camera, .None, Thrift {}, WAY, runs(.CameraSmall))[0].0 == .Camera
 }
 
 test "pictures that nobody looks at get nothing, and the parts never exceed the rate" (seed: u64) {
     let rng = std.rand.seeded(seed)
-    assert divide(1_000_000, .Some(Sharing { offer: CAM, fps: 30 }), .None, []).is_empty()
+    assert divide(1_000_000, .Some(Sharing { offer: CAM, fps: 30 }), .None, Thrift {}, WAY, []).is_empty()
     for _ in 0u64..50 {
         let rate = 150_000 + rng.below(20_000_000)
         let camera = Option.Some(Sharing { offer: CAM, fps: 30, small: rng.below(2) == 0, large: rng.below(2) == 0 })
         let live = Option.Some(Sharing { offer: SCREEN, fps: 60, small: rng.below(2) == 0, large: true })
         let sum: u64 = 0
-        for p in divide(rate, camera, live, []) { sum += p.1.bits.to_u64() }
+        for p in divide(rate, camera, live, Thrift {}, WAY, []) { sum += p.1.bits.to_u64() }
         assert sum <= rate + 60_000
         assert sum * 10 >= std.num.min(rate, 8_000_000) * 9
     }
@@ -181,7 +181,7 @@ fn sounds(todo: Vec<Do>) -> Vec<media.wire.Header> {
 
 fn told(todo: Vec<Do>) -> Vec<Event> {
     let all: Vec<Event> = []
-    for d in todo { if d is .Tell(e) { all.push(e) } }
+    for d in todo { if d is .Tell(e) { all.push(e.clone()) } }
     all
 }
 
@@ -191,11 +191,17 @@ fn person(seat: u16) -> media.wire.Person { media.wire.Person { seat, user: mode
 fn joined(rights: model.Call.Rights) -> Engine needs { opus.Native } fails { opus.Error } {
     let e = Engine.open("ticket", 0)?
     errdefer e.close()
-    e.up(.Main)
-    e.up(.Sound)
+    e.gear(Gear { shows: [.H264], codes: [WAY] })
+    e.up(.Main, 0)
+    e.up(.Sound, 0)
     e.receive(.Main, say(.Welcome { seat: 1, rights, people: [person(2)] }, 0), 0)?
     e
 }
+
+/// That `slot` is coded in its full size now.
+fn runs(slot: media.wire.Slot) -> Vec<(media.wire.Slot, Coding)> { [(slot, Coding { width: 1280, height: 720, fps: 30, bits: 500_000, coder: WAY })] }
+
+const WAY: Coder = Coder { codec: .H264, hardware: true }
 
 /// 10 ms of a tone.
 fn tone(n: u64, level: f32) -> Vec<f32> { [level * std.f64.sin(2.0 * std.f64.PI * 300.0 * (n * 480 + i).to_f64() / 48_000.0).to_f32() for i in 0u64..480] }
@@ -207,13 +213,13 @@ test "a client says who it is on both connections, and everything it wants after
         e.share(.Camera, .Some(CAM), 30)
         e.set(true, false)
         assert uttered(e.take()) == []
-        e.up(.Main)
-        e.up(.Sound)
+        e.up(.Main, 0)
+        e.up(.Sound, 0)
         let hello = media.wire.ToServer.Hello { version: media.wire.VERSION, ticket: "ticket", lane: .Main }
         assert uttered(e.take()) == [hello, .Hello { version: media.wire.VERSION, ticket: "ticket", lane: .Sound }]
         e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [person(2)] }, 0), 0)?
         let todo = e.take()
-        assert uttered(todo) == [.Set { muted: true, deafened: false }, .Share { source: .Camera, offer: .Some(CAM) }]
+        assert uttered(todo) == [.Shows { codecs: [] }, .Set { muted: true, deafened: false }, .Share { source: .Camera, offer: .Some(CAM) }]
         assert told(todo) == [.Joined { seat: 1 }, .Changed { person: person(2) }]
         assert e.people().len() == 1
     }
@@ -297,31 +303,6 @@ test "a standstill here does not make the voices of the others late afterwards" 
     }
 }
 
-test "a broken connection is opened again, later each time, and the seat's wishes are said again" {
-    provide { opus.Native } {
-        let e = joined(model.Call.Rights {})?
-        defer e.close()
-        e.show(2, .Camera, .Small)
-        let _ = e.take()
-        e.down(.Main, 0)
-        assert told(e.take()) == [.Broken]
-        let opened: Vec<i64> = []
-        for t in 1i64..200 {
-            e.on_time(t * 50 * SMS)
-            for d in e.take() {
-                if d is .Connect { lane } && lane == .Main {
-                    opened.push(t * 50)
-                    e.down(.Main, t * 50 * SMS)
-                }
-            }
-        }
-        assert opened == [200, 600, 1_400, 3_000, 6_200]
-        e.up(.Main)
-        e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [media.wire.Person { seat: 2, user: person(2).user, camera: .Some(CAM) }] }, 0), 9_000 * SMS)?
-        assert uttered(e.take()).contains(.Want { seat: 2, source: .Camera, size: .Small })
-    }
-}
-
 test "an encoder runs only while somebody looks, starts with a key frame, and stops with the right" {
     provide { opus.Native } {
         let e = joined(model.Call.Rights {})?
@@ -331,7 +312,7 @@ test "an encoder runs only while somebody looks, starts with a key frame, and st
         let _ = e.take()
         e.receive(.Main, say(.Send { source: .Live, small: false, large: true }, 1), 0)?
         let started = e.take()
-        assert started.len() == 1 && started[0] is .Code { slot, coding } && slot == .Live && coding.bits == 800_000 && coding.fps == 60
+        assert started.len() == 1 && started[0] is .Code { slot, coding } && slot == .Live && coding.bits == 5_000_000 && coding.fps == 60
         e.picture(.Live, .H264, false, 0, [1], 0)
         assert e.take()[0] is .Key { .. }
         e.picture(.Live, .H264, true, 0, [1], 0)

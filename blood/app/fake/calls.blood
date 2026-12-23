@@ -58,6 +58,14 @@ pub fn Fake.rise(mut f: Fake, seat: model.Seat, why: model.Call.Why) {
     } else if f.seat is .Some(mine) && mine.room == seat.room { f.out.push(.Call(.Gone { seat: number(seat) })) }
 }
 
+/// The connection of our call breaks for so long that the server gives the seat away.
+pub fn Fake.lose_seat(mut f: Fake) {
+    let .Some(mine) = std.mem.replace(mut f.seat, .None) else { return }
+    f.rise(mine, .Lost)
+    f.out.push(.Call(.Broken))
+    f.out.push(.Call(.NeedsTicket))
+}
+
 /// Everybody of this person leaves the call.
 pub fn Fake.stand_up(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>) {
     for call in f.calls.clone() { if call.room == room { for s in call.sitters { if s.seat.user == who { f.rise(s.seat, .Left) } } } }
@@ -88,6 +96,11 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
             let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
             f.seat = .Some(seat.clone())
             if !f.hold_calls { f.enter(seat, model.Call.State { muted, deafened }) }
+        }
+        .Renew { join } => {
+            let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
+            f.seat = .Some(seat.clone())
+            f.enter(seat, model.Call.State {})
         }
         .Leave => f.quit()
         .Devices { .. } => f.out.push(.Call(.Devices { devices: f.plugged.clone() }))

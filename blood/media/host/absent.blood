@@ -33,4 +33,5 @@ pub layer Absent: Devices {
     fn capture_stats(_screen: u32) -> CaptureStats fails { Trouble } { fail .Unsupported }
     fn capture_close(_screen: u32) {}
     fn clock_us() -> u64 { 0 }
+    fn video_can(_codec: VideoCodec) -> VideoCan { VideoCan {} }
 }

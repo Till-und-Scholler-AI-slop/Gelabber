@@ -197,23 +197,84 @@ test "whoever speaks in our call is marked" {
     assert p.app.screen.root.find(.Item, "Mira Lang, spricht") == 0
 }
 
-test "a call that breaks off comes back by itself, and gives up after some tries" {
-    let s = sample()
-    let p = Play.start(move s.fake, begin_wide())
+/// In the call in "Wohnzimmer".
+fn in_call(move f: app.fake.Fake) -> Play {
+    let p = Play.start(move f, begin_wide())
     p.press("Wohnzimmer")
     p.press("Beitreten")
-    let seat = p.fake.calls[0].sitters[0].seat.clone()
-    p.fake.rise(seat, .Lost)
-    p.settle()
-    assert p.has("Verlassen") && p.says("Verbindet …")
-    p.wait(1000)
-    assert joins(p) == 2 && p.fake.calls.len() == 1 && !p.says("Verbindet …")
+    p
+}
+
+fn renewals(p: Play) -> u64 {
+    let n: u64 = 0
+    for o in orders(p) { if o is .Renew { .. } { n += 1 } }
+    n
+}
+
+test "VOX-161 a call whose seat is gone goes on in another one, without a new start of the engine" {
+    let s = sample()
+    let p = in_call(move s.fake)
     p.fake.hold_calls = true
-    for _ in 0..7 {
-        p.tell(.Call(.Ended { why: .Lost }))
-        p.wait(40_000)
-    }
+    p.tell(.Call(.Broken))
+    assert p.says("Verbindung unterbrochen, wird wiederhergestellt …") && p.has("Verlassen")
+    p.fake.lose_seat()
+    p.settle()
+    assert joins(p) == 1 && renewals(p) == 1 && p.fake.calls.len() == 1
+    assert !p.says("unterbrochen") && p.says("Sofa · Wohnzimmer")
+    // The next one counts for the seat that we have now.
+    p.press("Verlassen")
+    assert p.fake.calls.is_empty()
+}
+
+test "VOX-161 a server that takes no calls yet is asked again, and one that says no ends the call" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.fake.refuse = .Some(.Broken)
+    p.fake.lose_seat()
+    p.settle()
+    assert renewals(p) == 0 && p.has("Verlassen")
+    p.fake.refuse = .None
+    p.tell(.Call(.NeedsTicket))
+    assert renewals(p) == 1
+    p.fake.refuse = .Some(.Denied(.Lacks(.JoinVoice)))
+    p.fake.lose_seat()
+    p.settle()
+    assert p.says("Keine Berechtigung für Sprachkanäle.") && !p.has("Verlassen") && p.has("Erneut beitreten")
+}
+
+test "a call that the engine gives up says so and offers to join again" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.tell(.Call(.Ended { why: .Lost }))
     assert p.says("Die Verbindung zum Anruf ist abgebrochen.") && p.has("Erneut beitreten")
+}
+
+test "VOX-165 a phone that was put away is back in the call, unless the call has moved to another device" {
+    for (moved, both) in [(false, false), (true, false), (true, true)] {
+        let s = sample()
+        if both { s.fake.sit(s.rafi, s.kitchen, model.Call.State {}) }
+        let p = Play.start(move s.fake, begin_wide())
+        p.press("Wohnzimmer")
+        p.press("Beitreten")
+        if both { p.press("Zusätzlich beitreten") }
+        p.fake.cut(false)
+        p.settle()
+        if moved && !both { p.fake.sit(s.rafi, s.kitchen, model.Call.State {}) }
+        p.fake.lose_seat()
+        p.settle()
+        // The page knows of other devices only when it hears from the server again.
+        assert renewals(p) == 0
+        p.fake.cut(true)
+        p.wait(1_000)
+        p.tell(.Call(.NeedsTicket))
+        if moved && !both {
+            assert renewals(p) == 0 && p.says("Der Anruf läuft jetzt auf einem anderen Gerät.")
+            continue
+        }
+        assert renewals(p) == 1
+        p.tell(.Call(.Returned))
+        assert p.says("Der Anruf war unterbrochen. Du bist wieder dabei.")
+    }
 }
 
 test "the time of the call goes on by the second" {
