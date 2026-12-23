@@ -89,8 +89,20 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Hours, Uses, Roles }
-pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key, Alt }
+pub enum Field {
+    Email
+    Password
+    Name
+    Username
+    Text
+    Files
+    Room
+    Key
+    Alt
+    Hours
+    Uses
+    Roles
+}
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }
