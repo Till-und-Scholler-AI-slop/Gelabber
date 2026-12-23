@@ -83,7 +83,7 @@ use crate::{
     i18n::{self, ChannelName, Locale, Starter, TimeFormat},
     json::Body,
     messages::{
-        Message,
+        Author, Message,
         tokens::{self, Token},
     },
     operator::{self, messages::Arrived},
@@ -873,14 +873,7 @@ async fn deliver(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
-    let shown = shown_person(
-        state,
-        server,
-        author,
-        &message.author.notified_name(),
-        message.author.avatar_url.as_deref(),
-    )
-    .await?;
+    let shown = shown_author(state, server, &message.author).await?;
     let author_name = shown.name;
     let icon = shown.icon.as_deref();
     let link = navigate(state, &path);
@@ -1340,9 +1333,7 @@ pub struct Recalled {
     pub id: Uuid,
     pub channel_id: Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
-    pub author_id: Uuid,
-    /// The account name; [`send_recall`] names the author as the push did.
-    pub author_name: String,
+    pub author: Author,
     pub mention_everyone: bool,
     /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
     pub mentioned: Vec<Uuid>,
@@ -1359,8 +1350,7 @@ impl From<&Message> for Recalled {
             id: message.id,
             channel_id: message.channel_id,
             created_at: message.created_at,
-            author_id: message.author.id,
-            author_name: message.author.notified_name(),
+            author: message.author.clone(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
             content: message.content.clone(),
@@ -1439,10 +1429,7 @@ async fn send_recall(
         return Ok(());
     }
     let (place, path) = heading(state, message.channel_id, server).await?;
-    // A recall shows no picture.
-    let author_name = shown_person(state, server, message.author_id, &message.author_name, None)
-        .await?
-        .name;
+    let author_name = shown_author(state, server, &message.author).await?.name;
     let link = navigate(state, &path);
     let link = link.as_str();
     let crowd = match server {
@@ -1949,6 +1936,21 @@ pub(crate) async fn shown_person(
     })
 }
 
+/// [`shown_person`] for who wrote or did something, who may be no person:
+/// [`Author::labelled`].
+async fn shown_author(
+    state: &AppState,
+    server: Option<Uuid>,
+    author: &Author,
+) -> Result<ShownPerson, ApiError> {
+    let avatar_url = author.avatar_url.as_deref();
+    let shown = shown_person(state, server, author.id, &author.name, avatar_url).await?;
+    Ok(ShownPerson {
+        name: author.labelled(shown.name),
+        icon: shown.icon,
+    })
+}
+
 /// Where the message was written, and where a tap leads
 /// (`conversationPath` in web/src/messages/notify.ts): for a voice
 /// channel's chat its page with the chat open (`#chat`, GEL-511).
@@ -2013,7 +2015,8 @@ struct Texts {
 
 impl Texts {
     /// With the content hidden only who wrote, no place and no text (#268);
-    /// in front of an unconfirmed content notice only where (GEL-264).
+    /// in front of an unconfirmed content notice only where (GEL-264), a
+    /// post's forum without the title someone gave the post.
     ///  - A DM: "Ada", its text.
     ///  - A channel's message: "Ada · #allgemein · Runde", its text; two
     ///    servers may each have an #allgemein (GEL-201).
@@ -2022,7 +2025,7 @@ impl Texts {
     ///  - Several of a channel (F13): titled by place, "Ada: hallo".
     fn of(locale: Locale, author: &str, place: &Place, mentioned: bool, preview: Preview) -> Self {
         let author = title_part(author);
-        let place = label(locale, place);
+        let place = label(locale, place, !matches!(preview, Preview::Unconfirmed));
         let without_text = |title, many| Self {
             title,
             body: String::new(),
@@ -2122,7 +2125,8 @@ async fn crowd_only(
 /// Lounge · Runde" (GEL-511), a post "hilfe › Wie geht das? · Runde", as the pages and the desktop app name it
 /// (`channelLabel` in web/src/messages/useMessageToasts.ts). Each part is
 /// cut on its own ([`title_part`]). None for a DM: its author names it.
-fn label(locale: Locale, place: &Place) -> Option<String> {
+/// Without `titled` a post is named by its forum alone.
+fn label(locale: Locale, place: &Place, titled: bool) -> Option<String> {
     let Place::Channel {
         channel,
         voice,
@@ -2138,7 +2142,7 @@ fn label(locale: Locale, place: &Place) -> Option<String> {
     };
     let channel = if let Some(forum) = forum {
         // A media channel's post may have no title (GEL-276).
-        if channel.is_empty() {
+        if channel.is_empty() || !titled {
             title_part(forum)
         } else {
             format!("{} › {}", title_part(forum), title_part(channel))
@@ -2241,7 +2245,9 @@ pub(crate) async fn with_names(
         && text.contains("<#")
     {
         let rows: Vec<(Uuid, String, Option<Starter>)> = sqlx::query_as(
-            "SELECT c.id, c.name, c.starter_key FROM channels c JOIN servers s ON s.id=c.server_id \
+            "SELECT c.id, CASE WHEN f.content_warning IS NOT NULL OR c.name='' \
+                 THEN f.name ELSE c.name END AS name, c.starter_key \
+             FROM channels c JOIN servers s ON s.id=c.server_id \
              LEFT JOIN channels f ON f.id=c.parent_id \
              WHERE s.id=$1 AND NOT COALESCE(f.limited, c.limited) AND s.member_permissions & $2 <> 0 \
                AND strpos(lower($3), '<#' || c.id::text || '>') > 0",
@@ -2468,9 +2474,9 @@ mod tests {
         }
     }
 
-    /// GEL-337: it can write under any name, also a member's.
+    /// GEL-292, GEL-337: they can write under any name, also a member's.
     #[test]
-    fn a_title_says_that_a_webhook_wrote() {
+    fn a_title_says_that_a_bot_or_a_webhook_wrote() {
         let mut author = crate::messages::Author {
             id: Uuid::new_v4(),
             name: "Ada Lovelace aus Runde".into(),
@@ -2479,10 +2485,13 @@ mod tests {
             bot: true,
             webhook: true,
         };
-        let shown =
-            |author: &crate::messages::Author| title(Locale::De, &author.notified_name(), &runde());
+        let shown = |author: &crate::messages::Author| {
+            title(Locale::De, &author.labelled(author.name.clone()), &runde())
+        };
         assert_eq!(shown(&author), "Webhook Ada Lovelace… · #allgemein · Runde");
         author.webhook = false;
+        assert_eq!(shown(&author), "Bot Ada Lovelace aus… · #allgemein · Runde");
+        author.bot = false;
         assert_eq!(shown(&author), "Ada Lovelace aus Run… · #allgemein · Runde");
     }
 

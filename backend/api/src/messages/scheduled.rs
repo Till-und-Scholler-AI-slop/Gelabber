@@ -166,6 +166,9 @@ pub enum Target {
         /// the author sees it.
         #[serde(skip_serializing_if = "Option::is_none")]
         forum_name: Option<String>,
+        /// Whose content notice (GEL-264) stands before the title.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forum_id: Option<Uuid>,
     },
     /// `peer` is `None` once the direct message is gone.
     Dm { peer: Option<Author> },
@@ -198,6 +201,7 @@ struct Row {
     channel_name: Option<String>,
     channel_starter_key: Option<Starter>,
     forum_name: Option<String>,
+    forum_id: Option<Uuid>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
     peer_avatar_url: Option<String>,
@@ -223,6 +227,7 @@ impl Row {
                 channel_name,
                 channel_starter_key: self.channel_starter_key,
                 forum_name: self.forum_name,
+                forum_id: self.forum_id,
             },
             _ => Target::Dm {
                 peer: self.peer_id.map(|id| Author {
@@ -263,6 +268,7 @@ pub(crate) async fn load(
                 COALESCE(seen.server_name, s.server_name) AS server_name, \
                 COALESCE(seen.channel_name, s.channel_name) AS channel_name, \
                 seen.starter_key AS channel_starter_key, seen.forum_name, \
+                seen.forum_id, \
                 peer.id AS peer_id, peer.name AS peer_name, peer.avatar_url AS peer_avatar_url, \
                 peer.deleted_at IS NOT NULL AS peer_deleted, \
                 g.id IS NOT NULL AS in_group, \
@@ -273,7 +279,7 @@ pub(crate) async fn load(
          FROM scheduled_messages s \
          LEFT JOIN LATERAL ( \
              SELECT v.id AS server_id, v.name AS server_name, c.name AS channel_name, \
-                    c.starter_key, f.name AS forum_name \
+                    c.starter_key, f.name AS forum_name, f.id AS forum_id \
              FROM channels c LEFT JOIN channels f ON f.id = c.parent_id \
              JOIN servers v ON v.id = c.server_id \
              JOIN server_members me ON me.server_id = v.id AND me.user_id = s.author_id \

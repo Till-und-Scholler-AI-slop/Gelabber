@@ -21,6 +21,8 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, connect, until};
 
+use crate::account_export::{built, download, json_entry};
+
 const PASSWORD: &str = "test-pass-123";
 
 async fn signed_up(state: &AppState, email: &str, name: &str) -> Client {
@@ -1722,6 +1724,123 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
     ] {
         assert_eq!(count(&pool, sql, group_id).await, 0, "{sql}");
     }
+}
+
+/// One account with something in every feature v0.32 brings: its archive
+/// holds all of it, and the deletion leaves nothing behind.
+#[sqlx::test]
+async fn an_account_with_everything_new_is_exported_and_purged(pool: PgPool) {
+    let mut state = state(pool.clone());
+    state.workers.account_export = None;
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+    let made = create_server(&mut bob, "Team").await;
+    let server = id_of(&made);
+    let text = text_channel_id(&made);
+    let code = invite(&mut bob, &server).await;
+    join(&mut ada, &code).await;
+    let call = async |client: &mut Client, method: Method, path: String, body: Value| {
+        let knows = |request: &mut axum::http::request::Builder| {
+            let known = std::mem::take(request);
+            *request = known.header("x-gelabber-knows", "forums,events");
+        };
+        let res = client.send_with(method, &path, Some(body), knows).await;
+        assert!(res.status.is_success(), "{path}: {}", res.body);
+        res.body
+    };
+    let (post, put) = (Method::POST, Method::PUT);
+    let of_server = |what: &str| format!("/api/servers/{server}/{what}");
+    let roles = json!({ "name": "Technik", "color": "blue", "permissions": ["administrator"] });
+    let role = id_of(&call(&mut bob, post.clone(), of_server("roles"), roles).await);
+    let given = of_server(&format!("members/{ada_id}/roles"));
+    call(&mut bob, put.clone(), given, json!({ "role_ids": [role] })).await;
+    let mut channels = Vec::new();
+    for body in [
+        json!({ "name": "hilfe", "kind": "forum", "content_warning": "spoiler" }),
+        json!({ "name": "fotos", "kind": "media" }),
+        json!({ "name": "Werkbank", "kind": "voice" }),
+    ] {
+        channels.push(id_of(
+            &call(&mut bob, post.clone(), of_server("channels"), body).await,
+        ));
+    }
+    let [forum, media, voice] = <[String; 3]>::try_from(channels).unwrap();
+
+    let bot = json!({ "name": "Wetter" });
+    call(&mut ada, post.clone(), of_server("bots"), bot).await;
+    let webhooks = format!("/api/channels/{text}/webhooks");
+    call(&mut ada, post.clone(), webhooks, json!({ "name": "CI" })).await;
+    let event = json!({
+        "title": "Basteln",
+        "channel_id": voice,
+        "starts_at": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+    });
+    let event = id_of(&call(&mut ada, post.clone(), of_server("events"), event).await);
+    let going = format!("/api/events/{event}/going");
+    call(&mut ada, put.clone(), going, json!({})).await;
+    let note = json!({ "color": "red", "x": 1, "y": 2, "text": "Hallo" });
+    let element = of_server(&format!("whiteboard/elements/{}", Uuid::new_v4()));
+    let note = json!({ "kind": "note", "data": note });
+    call(&mut ada, put.clone(), element, note).await;
+    let warning = json!({ "content_warning": "spoiler" });
+    let confirm = format!("/api/channels/{forum}/acknowledge");
+    call(&mut ada, post.clone(), confirm, warning).await;
+    let question = json!({ "title": "Drucker klemmt", "content": "Papierstau" });
+    let posts = format!("/api/channels/{forum}/posts");
+    let question = id_of(&call(&mut ada, post.clone(), posts, question).await);
+    let files = format!("/api/channels/{media}/attachments");
+    let file = json!({ "filename": "eins.txt", "content_type": "text/plain", "size": 5 });
+    let file = id_of(&call(&mut ada, post.clone(), files, file).await);
+    let object = format!("att/{file}");
+    let hallo = b"hallo".to_vec();
+    ada.store.put(&object, "text/plain", hallo).await.unwrap();
+    let posts = format!("/api/channels/{media}/posts");
+    let picture = json!({ "title": "Strand", "attachment_ids": [file] });
+    let picture = id_of(&call(&mut ada, post.clone(), posts, picture).await);
+    let clock = json!({ "time_format": "h23" });
+    call(&mut ada, put.clone(), "/api/me/locale".into(), clock).await;
+    let shown = json!({ "reactions": false });
+    call(&mut ada, put, "/api/me/display-settings".into(), shown).await;
+
+    let parts = json!({ "account": true, "messages": true });
+    call(&mut ada, post, "/api/me/export".into(), parts).await;
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let account = json_entry(&entries, "account.json");
+    assert_eq!(account["bots"][0]["name"], "Wetter");
+    assert_eq!(account["webhooks"][0]["name"], "CI");
+    assert_eq!(account["active_weeks"][0]["server_id"], server.as_str());
+    let confirmed = &account["content_acknowledgements"][0];
+    assert_eq!(confirmed["channel_id"], forum.as_str());
+    assert_eq!(account["time_format"], "h23");
+    assert_eq!(account["display_settings"]["reactions"], false);
+    let events = json_entry(&entries, "events.json");
+    assert_eq!(events["created"][0]["title"], "Basteln");
+    assert_eq!(events["going"][0]["title"], "Basteln");
+    let drawn = json_entry(&entries, "whiteboard.json");
+    assert_eq!(drawn[0]["data"]["text"], "Hallo");
+    let followed = json_entry(&entries, "followed_posts.json");
+    assert_eq!(followed.as_array().unwrap().len(), 2, "{followed}");
+    for (post, title, forum) in [
+        (question, "Drucker klemmt", "hilfe"),
+        (picture, "Strand", "fotos"),
+    ] {
+        let file = json_entry(&entries, &format!("messages/servers/{server}/{post}.json"));
+        assert_eq!(file["channel"]["name"], title);
+        assert_eq!(file["channel"]["forum"]["name"], forum);
+    }
+
+    let body = json!({ "password": PASSWORD, "keep_messages": false });
+    let res = delete_me(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    purged(&state, ada_id).await;
+    nothing_refers_to(&pool, ada_id).await;
+    let posts: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE kind = 'post'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(posts, 0, "their posts without a reply");
 }
 
 /// GEL-272: with the messages a post nobody else wrote in goes too. One with

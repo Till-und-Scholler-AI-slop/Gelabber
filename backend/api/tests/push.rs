@@ -4908,6 +4908,144 @@ async fn a_marked_channel_pushes_no_text_until_confirmed(pool: PgPool) {
     assert_eq!(payload["body"], "");
 }
 
+/// GEL-264, GEL-272: a post's title is behind the notice of its forum. Until
+/// the person confirms it, a push and its recall name the forum alone, and a
+/// link to the post elsewhere does for everyone.
+#[sqlx::test]
+async fn a_push_hides_a_posts_title_behind_its_forums_notice(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bob = b.user_id().to_owned();
+    let known = |request: &mut axum::http::request::Builder| {
+        let builder = std::mem::take(request);
+        *request = builder.header("x-gelabber-knows", "forums");
+    };
+    let mut create = async |path: String, body: Value| {
+        let made = a.send_with(Method::POST, &path, Some(body), known).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        made.body["id"].as_str().expect("an id").to_owned()
+    };
+    let forum = json!({"name": "serien", "kind": "forum", "content_warning": "spoiler"});
+    let forum = create(format!("/api/servers/{server}/channels"), forum).await;
+    let opened = json!({"title": "Wer stirbt am Ende", "content": "Alle"});
+    let opened = create(format!("/api/channels/{forum}/posts"), opened).await;
+    settled(&state).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+
+    let replies = format!("/api/channels/{opened}/messages");
+    let mention = json!({"content": format!("<@{bob}> geheim")});
+    let reply = create(replies.clone(), mention.clone()).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Neue Nachricht in serien · Chat");
+    assert!(!push.to_string().contains("stirbt"), "{push}");
+    let link = json!({"content": format!("<@{bob}> siehe <#{opened}>")});
+    create(format!("/api/channels/{channel}/messages"), link).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["body"], "#allgemein · Chat\n@Bob siehe #serien");
+
+    receipts_are(&pool, &reply, 1).await;
+    let gone = a
+        .send(Method::DELETE, &format!("/api/messages/{reply}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Neue Nachricht in serien · Chat");
+
+    let warning = json!({"content_warning": "spoiler"});
+    let path = format!("/api/channels/{forum}/acknowledge");
+    let confirmed = b.send_with(Method::POST, &path, Some(warning), known).await;
+    assert!(confirmed.status.is_success(), "{}", confirmed.body);
+    let sent = a
+        .send_with(Method::POST, &replies, Some(mention), known)
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        push["body"],
+        "serien › Wer stirbt am Ende · Chat\n@Bob geheim"
+    );
+}
+
+/// GEL-292: a push has no room for the label of a bot, so its name says that
+/// a programme wrote or reacted, also under a nickname and in the recall.
+#[sqlx::test]
+async fn a_push_says_that_a_bot_did_it(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let bots = format!("/api/servers/{server}/bots");
+    let bot = a
+        .send(Method::POST, &bots, Some(json!({"name": "Ada"})))
+        .await;
+    assert_eq!(bot.status, StatusCode::CREATED, "{}", bot.body);
+    let id = bot.body["user_id"].as_str().unwrap().to_owned();
+    let token = format!("Bot {}", bot.body["token"].as_str().unwrap());
+    sqlx::query("UPDATE server_members SET nickname='Wetter' WHERE user_id=$1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let all = json!({"reactions": "all"});
+    let r = b
+        .send(Method::PUT, "/api/notification-privacy", Some(all))
+        .await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let own = post(&mut b, &channel, "Regnet es?").await;
+
+    let mut programme = Client::from_state(state.clone());
+    let mut act = async |method: Method, path: String, body: Option<Value>| {
+        let res = programme
+            .send_with(method, &path, body, |request| {
+                let headers = request.headers_mut().unwrap();
+                headers.insert("authorization", token.parse().unwrap());
+            })
+            .await;
+        assert!(res.status.is_success(), "{path}: {}", res.body);
+        res.body
+    };
+    let react = format!(
+        "/api/messages/{}/reactions/%F0%9F%91%8D",
+        own["id"].as_str().unwrap()
+    );
+    act(Method::PUT, react, None).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        push["title"],
+        "Bot Wetter hat mit 👍 auf deine Nachricht reagiert"
+    );
+
+    let messages = format!("/api/channels/{channel}/messages");
+    let mention = json!({"content": format!("<@{}> Regen", b.user_id())});
+    let sent = act(Method::POST, messages, Some(mention)).await;
+    let push = browser.open(&next(&mut hits).await);
+    assert_eq!(push["title"], "Bot Wetter hat dich erwähnt");
+    let sent = sent["id"].as_str().unwrap();
+    receipts_are(&pool, sent, 1).await;
+    act(Method::DELETE, format!("/api/messages/{sent}"), None).await;
+    let recalled = browser.open(&next(&mut hits).await);
+    assert_eq!(recalled["recall"], true);
+    assert_eq!(recalled["title"], "Bot Wetter hat dich erwähnt");
+}
+
 /// GEL-272: a reply in a forum post reaches those who follow the post, as an
 /// answer to their own message does, and nobody else.
 #[sqlx::test]

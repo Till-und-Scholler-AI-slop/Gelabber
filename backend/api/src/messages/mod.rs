@@ -155,13 +155,15 @@ pub struct Author {
 }
 
 impl Author {
-    /// The name in a notification, which has no room for the label. In front,
-    /// so that cutting a long name keeps it.
-    pub fn notified_name(&self) -> String {
+    /// `shown`, the name a notification shows them under, with the label it
+    /// has no other room for. In front, so that cutting a long name keeps it.
+    pub fn labelled(&self, shown: String) -> String {
         if self.webhook {
-            format!("Webhook {}", self.name)
+            format!("Webhook {shown}")
+        } else if self.bot {
+            format!("Bot {shown}")
         } else {
-            self.name.clone()
+            shown
         }
     }
 }
@@ -976,11 +978,12 @@ pub(crate) async fn send_message(
     if let Some(due) = due {
         due.remove(&mut tx).await?;
     }
-    if let MessagingChannel::Server { member, .. } = &access {
+    if let MessagingChannel::Server { member, channel } = &access {
         crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
         // The statistics count people (GEL-292).
         if !user.bot {
-            crate::servers::stats::message(&mut tx, member.server.id, channel_id, user.id).await?;
+            let counted = channel.parent_id.unwrap_or(channel.id);
+            crate::servers::stats::message(&mut tx, member.server.id, counted, user.id).await?;
         }
     }
     let mut message = row.into_message(&user);
@@ -1854,8 +1857,15 @@ pub(crate) async fn delete_recent_in_server(
                 id: message.id,
                 channel_id: channel,
                 created_at: message.created_at,
-                author_id: author,
-                author_name: message.author_name,
+                // A recall shows no picture, and no bot can be banned.
+                author: Author {
+                    id: author,
+                    name: message.author_name,
+                    avatar_url: None,
+                    deleted: false,
+                    bot: false,
+                    webhook: false,
+                },
                 mention_everyone: message.mentions_everyone,
                 mentioned: message.mentioned,
                 content: message.content,

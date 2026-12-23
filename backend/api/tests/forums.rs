@@ -956,6 +956,38 @@ async fn a_reply_that_wakes_a_post_reaches_its_followers(pool: PgPool) {
     assert!(unread_of(&mut w.bob, &post).await.is_some());
 }
 
+/// A copy and a scheduled message name the post's forum with its id, whose
+/// content notice (GEL-264) stands before the post's title.
+#[sqlx::test]
+async fn forwarded_and_scheduled_replies_say_which_forum_it_is(pool: PgPool) {
+    let w = &mut world(&common::state(pool)).await;
+    let post = opened(&mut w.bob, &w.forum, "eins").await;
+    let original = id(&fine(reply(&mut w.cem, &post, "Antwort").await));
+    let body = json!({"name": "treff", "kind": "text"});
+    let path = format!("/api/servers/{}/channels", w.server);
+    let target = id(&fine(
+        call(&mut w.ada, Method::POST, &path, Some(body)).await,
+    ));
+    let path = format!("/api/channels/{target}/messages");
+    let body = json!({"forward_of": original});
+    let copy = fine(call(&mut w.cem, Method::POST, &path, Some(body)).await);
+    let page = get(&mut w.bob, &path).await;
+    for copy in [&copy, page["messages"].as_array().unwrap().last().unwrap()] {
+        let origin = &copy["forward"]["origin"];
+        assert_eq!(origin["channel_id"], post.as_str(), "{copy}");
+        assert_eq!(origin["forum_name"], "hilfe", "{copy}");
+        assert_eq!(origin["forum_id"], w.forum.as_str(), "{copy}");
+    }
+
+    let later = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+    let body = json!({"channel_id": post, "content": "später", "send_at": later});
+    fine(call(&mut w.cem, Method::POST, "/api/me/scheduled", Some(body)).await);
+    let waiting = get(&mut w.cem, "/api/me/scheduled").await;
+    let target = &waiting["messages"][0]["target"];
+    assert_eq!(target["channel_name"], "eins", "{waiting}");
+    assert_eq!(target["forum_id"], w.forum.as_str(), "{waiting}");
+}
+
 /// The owner's statistics (GEL-288) know a forum, not its posts.
 #[sqlx::test]
 async fn the_statistics_count_the_posts_messages_for_the_forum(pool: PgPool) {
@@ -969,4 +1001,16 @@ async fn the_statistics_count_the_posts_messages_for_the_forum(pool: PgPool) {
     assert_eq!(stats["text_channels"], forum);
     let old = fine(call_as(OLD, &mut w.ada, Method::GET, &path, None).await);
     assert_eq!(old["text_channels"], json!([]));
+
+    // What was written stays counted once its post is gone.
+    fine(
+        call(
+            &mut w.ada,
+            Method::DELETE,
+            &format!("/api/posts/{post}"),
+            None,
+        )
+        .await,
+    );
+    assert_eq!(get(&mut w.ada, &path).await["text_channels"], forum);
 }
