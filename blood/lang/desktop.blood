@@ -1,0 +1,84 @@
+/// The app as a program on the desktop.
+namespace lang.desktop
+
+pub const OPEN: lang.Text = lang.Text { de: "Gelabber öffnen", en: "Open Gelabber" }
+pub const QUIT: lang.Text = lang.Text { de: "Beenden", en: "Quit" }
+pub const UNREAD: lang.Text = lang.Text { de: "Gelabber: ungelesene Nachrichten", en: "Gelabber: unread messages" }
+pub const IN_CALL: lang.Text = lang.Text { de: "Im Anruf", en: "In a call" }
+pub const MUTED: lang.Text = lang.Text { de: "Stumm", en: "Muted" }
+pub const MUTE: lang.Text = lang.Text { de: "Stummschalten", en: "Mute" }
+pub const DEAFEN: lang.Text = lang.Text { de: "Ton aus", en: "Deafen" }
+pub const LEAVE: lang.Text = lang.Text { de: "Anruf verlassen", en: "Leave call" }
+pub const DEAF: lang.Text = lang.Text { de: "Taub", en: "Deafened" }
+
+pub fn new_messages(l: model.Language, n: i64) -> str {
+    match l {
+        .German => "Gelabber: $n ${if n == 1 { "neue Nachricht" } else { "neue Nachrichten" }}"
+        .English => "Gelabber: $n ${if n == 1 { "new message" } else { "new messages" }}"
+    }
+}
+
+pub const LATER: lang.Text = lang.Text { de: "Später", en: "Later" }
+pub const APP_OLD: lang.Text = lang.Text { de: "Diese App ist zu alt für diesen Server. Lade die neue Version herunter.", en: "This app is too old for this server. Download the new version." }
+pub const SERVER_OLD: lang.Text = lang.Text { de: "Dieser Server ist zu alt für diese App. Manches geht vielleicht nicht, bis er aktualisiert ist.", en: "This server is too old for this app. Some things may not work until it is updated." }
+
+pub const INSTALL: lang.Text = lang.Text { de: "Update installieren", en: "Install update" }
+pub const DOWNLOAD: lang.Text = lang.Text { de: "Update herunterladen", en: "Download update" }
+pub const RESTARTING: lang.Text = lang.Text { de: "Update wird installiert, Gelabber startet neu …", en: "Installing the update, Gelabber is restarting…" }
+pub fn here(l: model.Language, version: str) -> str { match l { .German => "Gelabber $version ist da.", .English => "Gelabber $version is here." } }
+pub const RESTARTS: lang.Text = lang.Text { de: "Zum Installieren startet die App neu.", en: "The app restarts to install it." }
+pub const PACMAN: lang.Text = lang.Text { de: "Updates kommen über pacman (Paket gelabber-desktop).", en: "Updates come through pacman (package gelabber-desktop)." }
+pub const FLATPAK: lang.Text = lang.Text { de: "Updates kommen über die Softwareverwaltung.", en: "Updates come through your software centre." }
+pub fn loading(l: model.Language, percent: i64) -> str { match l { .German => "Update wird geladen … $percent %", .English => "Downloading the update… $percent%" } }
+
+pub const NO_ANSWER: lang.Text = lang.Text { de: "Die Suche nach Updates hat keine Antwort bekommen.", en: "The search for updates got no answer." }
+pub const REJECTED: lang.Text = lang.Text { de: "Der Update-Server hat mit einem Fehler geantwortet.", en: "The update server answered with an error." }
+pub const UNREADABLE: lang.Text = lang.Text { de: "Die Antwort des Update-Servers ist nicht lesbar.", en: "The update server’s answer can’t be read." }
+pub const TOO_LARGE: lang.Text = lang.Text { de: "Das Update ist zu groß.", en: "The update is too large." }
+pub const FORGED: lang.Text = lang.Text { de: "Die Signatur des Updates stimmt nicht. Es wird nicht installiert.", en: "The update’s signature doesn’t match. It won’t be installed." }
+pub const NOT_STORED: lang.Text = lang.Text { de: "Das Update konnte nicht gespeichert werden.", en: "The update couldn’t be saved." }
+
+pub const LINK_REFUSED: lang.Text = lang.Text { de: "Diesen Link kann Gelabber nicht öffnen.", en: "Gelabber can’t open this link." }
+pub fn switch_to(l: model.Language, host: str) -> str { match l { .German => "Zu $host wechseln?", .English => "Switch to $host?" } }
+pub const LINK_ELSEWHERE: lang.Text = lang.Text { de: "Der Link gehört zu einer anderen Instanz. Du wechselst dafür dorthin.", en: "The link belongs to another instance. Opening it switches you there." }
+pub const SWITCH: lang.Text = lang.Text { de: "Wechseln", en: "Switch" }
+
+pub const BROWSER_FAILED: lang.Text = lang.Text { de: "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage.", en: "The browser couldn’t be opened. The address is on the clipboard." }
+pub const MAIL_FAILED: lang.Text = lang.Text { de: "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage.", en: "The mail program couldn’t be opened. The address is on the clipboard." }
+pub fn saved(l: model.Language, name: str) -> str { match l { .German => "„$name“ ist gespeichert.", .English => "“$name” is saved." } }
+pub const SHOW_FOLDER: lang.Text = lang.Text { de: "Ordner öffnen", en: "Open folder" }
+pub const NOT_SAVED: lang.Text = lang.Text { de: "Die Datei konnte nicht gespeichert werden.", en: "The file couldn’t be saved." }
+
+/// Settings, App.
+pub const APP: lang.Text = lang.Text { de: "App", en: "App" }
+pub const UPDATES: lang.Text = lang.Text { de: "Updates", en: "Updates" }
+pub const AUTO_CHECK: lang.Text = lang.Text { de: "Beim Start und alle 6 Stunden nach Updates suchen", en: "Check for updates at start and every 6 hours" }
+pub const CHECK: lang.Text = lang.Text { de: "Nach Updates suchen", en: "Check for updates" }
+pub const CHECKING: lang.Text = lang.Text { de: "Suche läuft …", en: "Checking…" }
+pub fn installed(l: model.Language, version: str) -> str { match l { .German => "Installiert: $version.", .English => "Installed: $version." } }
+pub fn available(l: model.Language, version: str) -> str { match l { .German => "Verfügbar: $version.", .English => "Available: $version." } }
+pub const NEWEST: lang.Text = lang.Text { de: "Das ist die neueste Version.", en: "This is the latest version." }
+pub const WINDOW: lang.Text = lang.Text { de: "Fenster", en: "Window" }
+pub const TO_TRAY: lang.Text = lang.Text { de: "Fenster schließen lässt Gelabber im Infobereich weiterlaufen", en: "Closing the window keeps Gelabber in the notification area" }
+pub const TO_TRAY_HINT: lang.Text = lang.Text { de: "Ein Anruf geht weiter. Beenden kannst du über das Symbol dort.", en: "A call goes on. Quit from the icon there." }
+pub const WAYLAND: lang.Text = lang.Text { de: "Unter Wayland kann Gelabber sein Fenster nicht verstecken und wieder öffnen. Schließen beendet die App.", en: "On Wayland Gelabber cannot hide its window and open it again. Closing quits the app." }
+pub const NO_TRAY: lang.Text = lang.Text { de: "Dieser Desktop zeigt keine Symbole im Infobereich. Schließen beendet die App.", en: "This desktop shows no icons in a notification area. Closing quits the app." }
+pub const START: lang.Text = lang.Text { de: "Start", en: "Start" }
+pub const WITH_SYSTEM: lang.Text = lang.Text { de: "Mit dem System starten", en: "Start with the system" }
+pub const BLOCKED: lang.Text = lang.Text { de: "In den Einstellungen des Systems ausgeschaltet. Dort lässt es sich wieder einschalten.", en: "Switched off in the system’s settings. Switch it on again there." }
+pub const START_REFUSED: lang.Text = lang.Text { de: "Das System lässt die App nicht mit dem System starten.", en: "The system does not let the app start with it." }
+pub const HIDDEN: lang.Text = lang.Text { de: "Im Hintergrund starten", en: "Start in the background" }
+pub const HIDDEN_HINT: lang.Text = lang.Text { de: "Nur das Symbol im Infobereich erscheint. „Gelabber öffnen“ dort öffnet das Fenster.", en: "Only the icon in the notification area appears. “Open Gelabber” there opens the window." }
+pub const SOFTWARE: lang.Text = lang.Text { de: "Ohne Grafikkarte zeichnen", en: "Draw without the graphics card" }
+pub const SOFTWARE_HINT: lang.Text = lang.Text { de: "Gilt ab dem nächsten Start. Hilft, wenn das Fenster schwarz bleibt oder flackert; große Fenster werden langsamer.", en: "Applies from the next start. Helps when the window stays black or flickers; large windows get slower." }
+pub const SOFTWARE_MISSING: lang.Text = lang.Text { de: "Dafür fehlt auf diesem Computer ein Grafiktreiber, der ohne Grafikkarte auskommt.", en: "This needs a graphics driver that works without a graphics card, and this computer has none." }
+pub const SOFTWARE_CHOSEN: lang.Text = lang.Text { de: "Die App zeichnet gerade ohne Grafikkarte.", en: "The app is drawing without the graphics card." }
+pub const SOFTWARE_ASKED: lang.Text = lang.Text { de: "Die App zeichnet gerade ohne Grafikkarte, weil sie mit --software-render gestartet wurde.", en: "The app is drawing without the graphics card because it was started with --software-render." }
+pub const SOFTWARE_FAILED: lang.Text = lang.Text { de: "Die App zeichnet gerade ohne Grafikkarte, weil die Grafikkarte beim Start nicht ging. Das Log nennt den Fehler.", en: "The app is drawing without the graphics card because the graphics card failed at start. The log names the error." }
+pub const LOG: lang.Text = lang.Text { de: "Log", en: "Log" }
+pub const OPEN_LOGS: lang.Text = lang.Text { de: "Log-Ordner öffnen", en: "Open log folder" }
+pub const VERBOSE: lang.Text = lang.Text { de: "Ausführliches Log", en: "Verbose log" }
+pub const VERBOSE_HINT: lang.Text = lang.Text { de: "Schreibt mehr Einzelheiten ins Log, bis Gelabber endet.", en: "Writes more details to the log until Gelabber ends." }
+pub const LOG_FIXED: lang.Text = lang.Text { de: "Die Umgebungsvariable GELABBER_LOG bestimmt, was im Log steht.", en: "The environment variable GELABBER_LOG decides what the log holds." }
+pub const FLASH: lang.Text = lang.Text { de: "Bei Direktnachrichten in der Taskleiste blinken", en: "Flash in the taskbar for direct messages" }
+pub const FLASH_HINT: lang.Text = lang.Text { de: "Nur solange das Fenster nicht vorn ist.", en: "Only while the window is not in front." }
