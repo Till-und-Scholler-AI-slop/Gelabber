@@ -26,6 +26,11 @@ pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
 pub const LANGUAGE: lang.Text = lang.Text { de: "Sprache und Zeit", en: "Language and time" }
 pub const TONGUE: lang.Text = lang.Text { de: "Sprache", en: "Language" }
 
+pub const ADVANCED: lang.Text = lang.Text { de: "Erweitert", en: "Advanced" }
+pub const ID: lang.Text = lang.Text { de: "Kontonummer", en: "Account ID" }
+pub const ID_TEXT: lang.Text = lang.Text { de: "Nenne sie, wenn dich jemand bei der Hilfe danach fragt.", en: "Name it when somebody who helps you asks for it." }
+pub const COPY_ID: lang.Text = lang.Text { de: "Kontonummer kopieren", en: "Copy the account ID" }
+
 pub const SIZE: lang.Text = lang.Text { de: "Textgröße", en: "Text size" }
 pub const SIZE_TEXT: lang.Text = lang.Text { de: "Text, Symbole und Abstände werden zusammen größer.", en: "Text, icons and spacing grow together." }
 pub const LARGER: lang.Text = lang.Text { de: "Text größer", en: "Larger text" }

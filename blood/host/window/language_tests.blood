@@ -1,0 +1,15 @@
+namespace host.window
+
+test "a Linux system speaks what its first set variable names, and the client German or English" {
+    assert spoken("", "", "de_AT.UTF-8") == "de_AT"
+    assert spoken("", "en_GB.UTF-8", "de_DE.UTF-8") == "en_GB"
+    assert spoken("de_CH", "en_GB", "en_US") == "de_CH"
+    assert spoken("C.UTF-8", "", "de_DE.UTF-8") == "" && spoken("POSIX", "", "") == "" && spoken("", "", "") == ""
+    for (given, german) in [("de-AT", true), ("de", true), ("en-GB", false), ("fr-FR", false), ("", false)] {
+        let c = app.base.Core.new(app.base.Begin { seed: 1, now_ms: 0, zone_min: 0, width: 800, coarse: false, dark: true, language: given.clone() })
+        assert (c.language is .German) == german
+    }
+    // What the device showed last counts more.
+    let kept = app.base.Core.new(app.base.Begin { seed: 1, now_ms: 0, zone_min: 0, width: 800, coarse: false, dark: true, language: "de-DE", saved: [app.base.Saved { key: "language", value: "en" }] })
+    assert kept.language is .English
+}

@@ -1,0 +1,61 @@
+/// What a person sees of the connection and of the versions of client and server.
+namespace app.shell
+
+/// Over every page: what is wrong with the connection, over the content that stays readable.
+fn notices(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_notices(s.desktop, c, mut b) }
+    b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_notices(s.settings, c, mut b) }
+    if c.link.unreached() is .Some(at) {
+        kit.notice(mut b, kit.Notice { mood: .Danger, icon: "offline", text: c.t(no_answer(c)), key: 81 }) { mut b =>
+            b.words(.Para, "", lang.next_try(c.language, seconds(c, at)))
+            now_button(c, mut b)
+        }
+        return
+    }
+    match c.link.trouble(c.now_ms) {
+        .Offline => kit.notice(mut b, kit.Notice { mood: .Danger, icon: "offline", text: c.t(lang.NO_NETWORK), key: 81 }) { mut _ => {} }
+        .Broken => kit.notice(mut b, kit.Notice { mood: .Danger, icon: "offline", text: c.t(lang.RECONNECTING), key: 81 }) { mut b => now_button(c, mut b) }
+        .Restored => kit.notice(mut b, kit.Notice { icon: "check", text: c.t(lang.RESTORED), key: 81 }) { mut _ => {} }
+        .None => {}
+    }
+    if c.browser && is_new(c) {
+        kit.notice(mut b, kit.Notice { icon: "download", text: c.t(lang.NEW_VERSION), key: 82 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload) }
+    }
+}
+
+/// Whether the server runs another version than the one this page came with.
+fn is_new(c: app.base.Core) -> bool { !c.link.release.is_empty() && c.link.release != model.RELEASE }
+
+fn no_answer(c: app.base.Core) -> lang.Text { if c.link.up { lang.NO_ANSWER } else { lang.NO_NETWORK } }
+
+fn seconds(c: app.base.Core, at: i64) -> i64 { std.num.max<i64>((at - c.now_ms + 999) / 1000, 1) }
+
+fn now_button(c: app.base.Core, mut b: view.Build<Msg>) { kit.button(mut b, kit.Button { label: c.t(lang.CONNECT_NOW), small: true }, Msg.Hurry) }
+
+/// Before the server ever answered. Nobody is signed out by that.
+fn starting(c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Main, look: "app-out" })
+    b.el(.Col, "state") { mut b =>
+        if c.link.unreached() is .Some(at) {
+            kit.message(mut b, "offline", c.t(no_answer(c)), c.t(lang.NO_ANSWER_TEXT))
+            // Not a status: a screen reader would read every second.
+            b.words(.Para, "state-text", lang.next_try(c.language, seconds(c, at)))
+            now_button(c, mut b)
+        } else {
+            b.words(.Heading, "enter-title", lang.APP)
+            b.words(.Status, "state-text", c.t(lang.CONNECTING))
+        }
+    }
+    b.leave()
+}
+
+/// The server refuses a client that could misread it.
+fn too_old(c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Main, look: "app-out" })
+    b.el(.Col, "state") { mut b =>
+        kit.message(mut b, "warning", c.t(lang.OUTDATED), c.t(if c.browser { lang.OUTDATED_WEB } else { lang.OUTDATED_DESK }))
+        kit.button(mut b, kit.Button { label: c.t(if c.browser { lang.RELOAD } else { lang.OPEN_DOWNLOADS }), tone: .Main, icon: if c.browser { "retry" } else { "download" } }, Msg.Reload)
+    }
+    b.leave()
+}

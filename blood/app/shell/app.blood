@@ -47,10 +47,16 @@ fn App.show(mut a: App) {
 fn App.want(mut a: App) {
     let wants = std.mem.replace(mut a.s.core.wants, [])
     for w in wants {
+        if w is .Near { mark } {
+            let id = a.screen.root.marked(mark)
+            if id != 0 { a.s.core.fx.push(.Near { node: id }) }
+            continue
+        }
         let (id, focus) = match w {
             .Focus { mark } => (a.screen.root.marked(mark), true)
             .Sight { mark } => (a.screen.root.marked(mark), false)
             .Row { list, row } => (row_of(a.screen.root, list, row), false)
+            .Near { .. } => (0u32, false)
         }
         if id == 0 { continue }
         a.s.core.fx.push(if focus { .Focus { node: id } } else { .Sight { node: id } })

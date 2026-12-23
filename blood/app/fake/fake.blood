@@ -43,10 +43,14 @@ pub struct Fake {
     asked: Vec<model.Command> = []
     /// What the client asked of its host and nobody carries out here.
     done: Vec<app.base.Fx> = []
+    /// How often the client tried to connect.
+    attempts: u64 = 0
     priv next: i64 = 100
     priv seq: u64 = 0
     priv log: Vec<(u64, model.Event)> = []
     priv keys: Map<str, model.Reply> = Map.new()
+    /// The connection stands, but nothing comes back.
+    mute: bool = false
     priv connected: bool = false
     priv greeted: bool = false
     priv timers: Vec<Timer> = []
@@ -250,6 +254,7 @@ pub fn Fake.finish_uploads(mut f: Fake) -> Vec<app.base.Input> {
 fn Fake.perform(mut f: Fake, x: app.base.Fx) {
     match x {
         .Open => {
+            f.attempts += 1
             f.greeted = false
             f.connected = f.up
             f.out.push(if f.connected { .Opened } else { .Closed })
@@ -339,6 +344,7 @@ fn Fake.hear(mut f: Fake, text: str) {
             }
             f.greet(after)
         }
+        .Beat => if !f.mute { f.push(.Beat) }
         .Ask { id, command } => {
             f.asked.push(command.clone())
             let r = try f.obey(command)

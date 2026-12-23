@@ -13,6 +13,8 @@ pub enum FromClient {
     /// connection broke.
     Hello { version: u32, after: Option<Seen> }
     Ask { id: u64, command: Command }
+    /// Is anybody there? The server says the same back.
+    Beat
 }
 
 /// Where a client stopped listening.
@@ -34,6 +36,8 @@ pub enum FromServer {
     Event { seq: u64, event: Event }
     /// True only now and never repeated, so it has no number.
     Passing { event: Event }
+    /// The answer to `Beat`.
+    Beat
 }
 
 @derive(Eq, Show, std.Json)

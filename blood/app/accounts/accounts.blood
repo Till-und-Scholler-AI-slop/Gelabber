@@ -26,6 +26,8 @@ pub enum Msg {
     Shut
     SignOut
     Settings
+    Find
+    Keys
     Dark
     Language
 }
@@ -74,7 +76,15 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Settings => {
             s.menu = false
-            c.go(.Settings { of: .You, section: "" })
+            c.open_settings()
+        }
+        .Find => {
+            s.menu = false
+            c.news.push(.Find)
+        }
+        .Keys => {
+            s.menu = false
+            c.go(.Settings { of: .You, section: "keys" })
         }
     }
 }

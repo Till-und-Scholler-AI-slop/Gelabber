@@ -289,6 +289,11 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.seen = node
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
         }
+        .Near { node } => d.reach(a, node, false)
+        .Visit { href } => {
+            d.asks.push(.Browse { href: href.clone() })
+            return true
+        }
         .Go { path, replace } => {
             if replace && !d.past.is_empty() { let _ = d.past.try_pop() }
             d.past.push(path.clone())

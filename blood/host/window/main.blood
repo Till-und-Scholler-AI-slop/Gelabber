@@ -97,7 +97,7 @@ fn setting(name: str) -> str needs { std.sys.Process } {
 
 fn begin(width: f32) -> app.base.Begin needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let mac = std.os.target() is .MacOs
-    let language = if mac { setting("AppleLocale") } else { std.sys.Env.var("LANG") ?? "" }
+    let language = system_language()
     let seed: i64 = 0
     for b in std.sys.Random.bytes(7)? { seed = seed * 256 + b.to_i64() }
     let now = std.sys.Clock.wall()
@@ -274,7 +274,12 @@ fn hand_over(folder: str, start: host.system.Start) -> u8 needs { host.outside.N
     1
 }
 
-fn speaks_german() -> bool needs { std.sys.Env, std.sys.Process } { (if std.os.target() is .MacOs { setting("AppleLocale") } else { std.sys.Env.var("LANG") ?? "" }).starts_with("de") }
+fn speaks_german() -> bool needs { std.sys.Env, std.sys.Process } { system_language().starts_with("de") }
+
+fn system_language() -> str needs { std.sys.Env, std.sys.Process } {
+    if std.os.target() is .MacOs { return setting("AppleLocale") }
+    spoken(std.sys.Env.var("LC_ALL") ?? "", std.sys.Env.var("LC_MESSAGES") ?? "", std.sys.Env.var("LANG") ?? "")
+}
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, ui.desktop.DesktopSys, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks } {

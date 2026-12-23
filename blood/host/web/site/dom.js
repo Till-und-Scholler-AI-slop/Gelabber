@@ -247,7 +247,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
     // A picture keeps its own size, everything else follows the size that the person chose.
-    if (el._kind !== IMAGE && el._kind !== VIDEO) { el.style.width = `${w / 16}rem`; el.style.height = `${h / 16}rem` }
+    if (el._kind !== IMAGE && el._kind !== VIDEO) { el.style.width = `${w / 16}rem`; if (h) el.style.height = `${h / 16}rem`; else el.style.minWidth = el.style.width }
   }
 
   function forget(el) {
@@ -473,6 +473,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Look({ dress, language }) { wear(dress, language) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
+    Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
+    Visit({ href }) { window.open(href, '_blank', 'noopener') },
     Sight({ node }) {
       const el = nodes[node]
       if (!el?.isConnected) return
@@ -592,7 +594,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
     const el = e.target, layer = el.closest?.(LAYERS), top = [...root.querySelectorAll('dialog:popover-open')].at(-1)
     const suggests = writes(el) && el._on >> WALK & 1
-    if (suggests && !e.shiftKey && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+    if (suggests && !(e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
       if (e.key === 'Escape') act(top ?? el, top ? DISMISS : CANCEL)
       else if (e.key.startsWith('Arrow')) act(el, WALK, e.key === 'ArrowUp' ? '-1' : '1')
       else act(el, TAKE)
@@ -676,7 +678,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tell({ Network: { up: true } }) })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tell({ Network: { up: navigator.onLine } }) })
 
   // ---- start -------------------------------------------------------------------------------
   const saved = []
@@ -690,6 +692,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const handle = x.app_begin(p, n)
   if (!handle) throw Error('the client did not start')
   turn(() => 2)
+  if (!navigator.onLine) tell({ Network: { up: false } })
   return {
     tell, act, nodes, memory: x.memory,
     /** For modules with more exports than the client: read a text, or write one and paint. */

@@ -4,6 +4,8 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     match key {
         "language" => language(c, mut b)
         "themes" => if s.edit is .Some(e) { editor(s, e, c, mut b) } else { themes(s, c, mut b) }
+        "keys" => keys(c, mut b)
+        "advanced" => advanced(c, mut b)
         _ => appearance(s, c, mut b)
     }
 }

@@ -42,6 +42,8 @@ pub enum News {
     Dress
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
     Chosen { tag: str }
+    /// Somebody asked for the quick switcher.
+    Find
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
     /// draft does it for its own.
     Store
@@ -56,6 +58,8 @@ pub enum Want {
     Focus { mark: str }
     Sight { mark: str }
     Row { list: u64, row: u64 }
+    /// Into sight as little as it takes, and the focus stays where it is.
+    Near { mark: str }
 }
 
 pub struct Core {
@@ -214,7 +218,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
-            if tag == TIMER { c.link.timer(now, mut c.fx) } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
+            if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == SHOWN { c.link.shown(mut c.fx) } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
         }
         .Sized { width, coarse, dark, strong, still } => {
             let was = c.shape
@@ -229,7 +233,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.coarse = coarse
             c.reshape(was)
         }
-        .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
+        .Network { up } => c.link.network(now, up, mut c.fx)
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Went { path } => {
             let to = Address.of(path)

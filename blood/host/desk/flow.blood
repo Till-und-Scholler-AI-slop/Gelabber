@@ -57,10 +57,10 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
     }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col && n.w > 0 || n.kind is .Image && s.w is .Auto
+    let sized = n.kind is .Icon | .Col | .Row | .Aside && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
         s.w = .Px(n.w.to_u16())
-        s.h = .Px(n.h.to_u16())
+        if n.h > 0 { s.h = .Px(n.h.to_u16()) }
     }
     s
 }

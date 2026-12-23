@@ -69,7 +69,9 @@ pub fn draw_me(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if !s.menu { return }
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
+        kit.menu_item(mut b, "search", c.t(lang.shell.FINDER), false, Msg.Find)
         kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
+        if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Keys) }
         kit.menu_item(mut b, "sign-out", c.t(lang.accounts.SIGN_OUT), true, Msg.SignOut)
     }
 }

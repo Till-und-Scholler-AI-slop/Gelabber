@@ -95,7 +95,7 @@ test "going back closes the topmost layer and nothing else" {
     assert p.address() == here
 }
 
-test "the settings keep the rail, show one section and lead back to where they were opened" {
+test "APP-134 the settings keep the rail, show one section and lead back to where they were opened" {
     let p = start("/", 1280)
     p.press("pläne")
     let before = p.address()

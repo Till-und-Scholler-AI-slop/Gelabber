@@ -107,6 +107,10 @@ pub enum Fx {
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload
+    /// Opens an address outside of the app.
+    Visit { href: str }
+    /// Scrolls the node into sight as little as it takes, without giving it the focus.
+    Near { node: u32 }
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }

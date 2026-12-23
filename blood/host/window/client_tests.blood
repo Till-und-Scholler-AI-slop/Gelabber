@@ -24,24 +24,30 @@ fn opened(c: Client) -> Vec<str> {
     out
 }
 
+/// When the one alarm of the connection rings.
+fn redial(c: Client) -> i64 {
+    let found: Vec<i64> = []
+    for a in c.alarms { if a.tag == app.base.TIMER { found.push(a.at) } }
+    assert found.len() == 1
+    found[0]
+}
+
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
     let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]
     c.news(.Line { turn: 1, what: .Closed })
-    assert c.alarms.len() == 1
     c.wind(5000)
-    let due = c.alarms[0].at
+    let due = redial(c)
     assert due > 5000
     c.wind(9000)
-    assert c.alarms[0].at == due
-    let tag = c.alarms[0].tag.clone()
-    c.step(.Timer { tag }, 60_000)
+    assert redial(c) == due
+    c.step(.Timer { tag: app.base.TIMER.clone() }, 60_000)
     assert opened(c) == ["abc", "abc"]
     c.wind(70_000)
-    let watch = c.alarms[0].at
+    let watch = redial(c)
     c.news(.Line { turn: 1, what: .Closed })
-    // A new pause would have started another alarm.
-    assert c.alarms.len() == 1 && c.alarms[0].at == watch
+    // A new pause would have moved the alarm.
+    assert redial(c) == watch
 }
 
 test "a new session is kept on the disk and used from then on" {
@@ -49,8 +55,7 @@ test "a new session is kept on the disk and used from then on" {
     c.news(.Answer { tag: "x", status: 200, body: "", token: .Some("new") })
     assert c.token == "new" && c.tasks.contains(.Session)
     c.news(.Line { turn: 1, what: .Closed })
-    let tag = c.alarms[0].tag.clone()
-    c.step(.Timer { tag }, 60_000)
+    c.step(.Timer { tag: app.base.TIMER.clone() }, 60_000)
     assert opened(c) == ["", "new"]
 }
 

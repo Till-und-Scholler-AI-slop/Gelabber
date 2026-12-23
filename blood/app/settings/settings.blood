@@ -78,6 +78,7 @@ pub enum Msg {
     Again
     Load
     HideHint
+    CopyId
 }
 
 impl view.Typed for Msg {
@@ -154,6 +155,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.trying = .None
             s.keep(ALONE, id, mut c)
         }
+        .CopyId => {
+            c.fx.push(.Copy { text: "${c.me.n}" })
+            c.say(c.t(lang.COPIED))
+        }
         .HideHint => {
             c.choose(NO_HINT, true)
         }
@@ -222,11 +227,15 @@ pub fn draft(s: State) -> app.base.Draft { match s.edit { .Some(e) => if e.was =
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [
+    let out: Vec<app.base.Section> = [
         app.base.Section { key: "appearance", title: lang.settings.APPEARANCE, icon: "light", group: lang.settings.GROUP_APP, rank: 200, holds: [lang.settings.SCHEME, lang.settings.SIZE, lang.settings.DENSE, lang.settings.BRIGHT, lang.settings.MOTION] }
         app.base.Section { key: "themes", title: lang.themes.TITLE, icon: "palette", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.themes.GALLERY, lang.themes.PAIR, lang.themes.OWN, lang.themes.ALONE] }
         app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.settings.TONGUE] }
+        app.base.Section { key: "advanced", title: lang.settings.ADVANCED, icon: "settings", group: lang.settings.GROUP_APP, rank: 290, holds: [lang.settings.ID] }
     ]
+    // Nobody has these keys on glass.
+    if !c.coarse { out.push(app.base.Section { key: "keys", title: lang.shell.KEYS, icon: "keyboard", group: lang.settings.GROUP_APP, rank: 250, holds: [lang.shell.GENERAL, lang.shell.WRITING, lang.shell.LISTS] }) }
+    out
 }
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
