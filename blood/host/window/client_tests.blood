@@ -49,9 +49,21 @@ test "a new session is kept on the disk and used from then on" {
     c.news(.Answer { tag: "x", status: 200, body: "", token: .Some("new") })
     assert c.token == "new" && c.tasks.contains(.Session)
     c.news(.Line { turn: 1, what: .Closed })
+    c.wind(1)
     let tag = c.alarms[0].tag.clone()
     c.step(.Timer { tag }, 60_000)
     assert opened(c) == ["", "new"]
+}
+
+test "an alarm that went off just before it was set again does not end the new connection" {
+    let c = start(Kept {}, "abc")
+    c.news(.Line { turn: 1, what: .Closed })
+    c.wind(1)
+    let tag = c.alarms[0].tag.clone()
+    c.step(.Timer { tag: tag.clone() }, 60_000)
+    c.line.clear()
+    c.step(.Timer { tag }, 60_001)
+    assert c.line.is_empty()
 }
 
 test "APP-295 what the state file holds comes back the same, and a damaged or missing file counts as nothing" {
