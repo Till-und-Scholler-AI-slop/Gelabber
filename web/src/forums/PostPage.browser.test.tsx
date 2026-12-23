@@ -48,6 +48,84 @@ it("shows its title, tags and messages, and leads back to the forum", async () =
   await expect.poll(at).toBe("hilfe");
 });
 
+describe("before the content warning of its forum is confirmed (GEL-264)", () => {
+  beforeEach(() => {
+    world.forum.content_warning = "spoiler";
+    world.server.channel_notices = ["hilfe"];
+    world.change("frage", { title: "Snape stirbt" });
+    const { forum_id: channel_id, ...row } = followed(world.posts[0]!, 0);
+    world.rows = [
+      {
+        ...row,
+        channel_id: channel_id!,
+        title: undefined,
+        following: undefined,
+        content_hidden: true,
+      },
+    ];
+  });
+
+  it("names the window by the forum alone", async () => {
+    await world.open("frage");
+    await expect
+      .element(
+        page.getByRole("heading", { name: "Dieser Kanal enthält Spoiler" }),
+      )
+      .toBeVisible();
+    await expect.poll(() => document.title).toContain("hilfe · Runde");
+    expect(document.title).not.toContain("Snape stirbt");
+  });
+
+  it.each([
+    ["hilfe", "hilfe"],
+    ["galerie", "hilfe › Snape stirbt"],
+  ])(
+    "names a message forwarded from the forum %s: %s",
+    async (forum_id, named) => {
+      const [post] = world.posts;
+      world.instead = ({ path }) =>
+        path === "/api/channels/allgemein/messages"
+          ? {
+              status: 200,
+              body: {
+                messages: [
+                  {
+                    id: "m1",
+                    channel_id: "allgemein",
+                    author: post!.author,
+                    content: "Schau mal",
+                    created_at: post!.created_at,
+                    edited_at: null,
+                    attachments: [],
+                    reactions: [],
+                    mentions: [],
+                    mention_everyone: false,
+                    revision: 1,
+                    forward: {
+                      created_at: post!.created_at,
+                      origin: {
+                        server_id: "s1",
+                        channel_id: "frage",
+                        channel_name: "Snape stirbt",
+                        forum_name: "hilfe",
+                        forum_id,
+                        message_id: "frage-1",
+                      },
+                    },
+                  },
+                ],
+                has_more: false,
+              },
+            }
+          : undefined;
+      await world.open("allgemein");
+      await expect
+        .element(page.getByText(new RegExp(`^Weitergeleitet · ${named} · \\d`)))
+        .toBeVisible();
+    },
+  );
+});
+
 it("reads again only what shows when posts change", async () => {
   world.posts = [...world.posts, card("andere", 2, { following: true })];
   await world.open("frage");
@@ -255,6 +333,37 @@ describe("the menu", () => {
     expect(world.writes).toEqual([
       { call: "PATCH /posts/frage", body: { tag_ids: ["regeln"] } },
     ]);
+  });
+
+  it("drops a tag from the dialog once the server refused it as deleted", async () => {
+    world.allow("manage_messages");
+    world.change("frage", { tag_ids: ["technik"] });
+    await world.open("frage");
+    await openMenu();
+    await item("Tags ändern").click();
+    const dialog = page.getByRole("dialog", { name: "Tags ändern" });
+    await dialog.getByRole("button", { name: "Regeln" }).click();
+    world.forum.tags = world.forum.tags?.filter(({ id }) => id !== "technik");
+    world.instead = ({ method }) =>
+      method === "PATCH"
+        ? {
+            status: 422,
+            body: {
+              error: "validation_failed",
+              message: "",
+              fields: { tag_ids: "invalid" },
+            },
+          }
+        : undefined;
+    const save = dialog.getByRole("button", { name: "Speichern" });
+    await save.click();
+    await expect
+      .element(dialog.getByText("Ein gewählter Tag wurde inzwischen gelöscht."))
+      .toBeVisible();
+    world.instead = () => undefined;
+    await save.click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(world.writes.at(-1)?.body).toEqual({ tag_ids: ["regeln"] });
   });
 
   it("gives each right its own actions", async () => {

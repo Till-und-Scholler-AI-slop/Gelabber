@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const sent = vi.hoisted(() => ({ api: vi.fn(), copy: vi.fn() }));
@@ -137,6 +137,27 @@ describe("the bots of a server (GEL-292)", () => {
       .element(page.getByText(/Erstellt von Ada .*Token noch nicht benutzt/))
       .toBeVisible();
     expect(document.body.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("shows the token also when the dialog is closed before the answer", async () => {
+    const answer = sent.api.getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    sent.api.mockImplementation(async (path, options) => {
+      if (options?.method === "POST") await held;
+      return answer(path, options);
+    });
+    await show();
+    await button("Bot erstellen").click();
+    const dialog = page.getByRole("dialog", { name: "Bot erstellen" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Wetter");
+    await dialog.getByRole("button", { name: "Bot erstellen" }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    release();
+    await expect
+      .element(page.getByRole("textbox", { name: "Token" }))
+      .toHaveValue(TOKEN);
   });
 
   it("renames a bot, gives it a new token and deletes it", async () => {

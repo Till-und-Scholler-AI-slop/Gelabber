@@ -135,6 +135,7 @@ mod tests {
     #[test]
     fn spoilers_show_on_a_click_until_chosen_otherwise() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("spoilers");
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(700.0, 300.0))
             .build_ui(|ui| {

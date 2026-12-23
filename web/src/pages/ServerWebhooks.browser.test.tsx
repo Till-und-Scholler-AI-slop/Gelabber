@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const sent = vi.hoisted(() => ({ api: vi.fn(), copy: vi.fn() }));
@@ -116,6 +116,27 @@ describe("the webhooks of a server (GEL-337)", () => {
       .element(page.getByText(/^#news · Adresse endet auf pQ6r · .*Ada/))
       .toBeVisible();
     expect(document.body.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("shows the address also when the dialog is closed before the answer", async () => {
+    const answer = sent.api.getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    sent.api.mockImplementation(async (path, options) => {
+      if (options?.method === "POST") await held;
+      return answer(path, options);
+    });
+    await show();
+    await button("Webhook erstellen").click();
+    const dialog = page.getByRole("dialog", { name: "Webhook erstellen" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Build");
+    await dialog.getByRole("button", { name: "Webhook erstellen" }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    release();
+    await expect
+      .element(page.getByRole("textbox", { name: "Adresse" }))
+      .toHaveValue(ADDRESS);
   });
 
   it("renames one, allows its mentions, gives it a new address and deletes it", async () => {

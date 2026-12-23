@@ -226,9 +226,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   their account together with their messages. It goes when the copy itself
   is deleted, for example with the messages of the person who forwarded it.
   Your privacy text should say so.
-- **Forum posts:** a person can open a post with a title in a forum channel;
-  everyone who sees the forum sees it with their name. The title and the
-  post stay when the person deletes the post's first message, for the
+- **Forum posts:** a person can open a post with a title in a forum or a
+  media channel; everyone who sees the channel sees it with their name. The
+  title and the post stay when the person deletes the post's first message, for the
   replies of the others; a moderator can delete the whole post. When the
   person deletes their account together with their messages, posts nobody
   else wrote in are deleted; the others stay with their titles, without the

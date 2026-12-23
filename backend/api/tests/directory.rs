@@ -1211,7 +1211,7 @@ async fn a_declined_request_waits_seven_days(pool: PgPool) {
     // The row names the moment the cooldown ends.
     let retry_at: chrono::DateTime<chrono::Utc> =
         listing["retry_at"].as_str().unwrap().parse().unwrap();
-    let left = (retry_at - chrono::Utc::now()).num_seconds();
+    let left = (retry_at - common::db_now(&pool).await).num_seconds();
     assert!((7 * 86_400 - 60..=7 * 86_400).contains(&left), "{left}");
     let res = ask(&mut lena, keller, "Zweites Mal").await;
     assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
@@ -1321,7 +1321,7 @@ async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
     );
     let retry_at: chrono::DateTime<chrono::Utc> =
         mine[1]["retry_at"].as_str().unwrap().parse().unwrap();
-    let left = (retry_at - chrono::Utc::now()).num_seconds();
+    let left = (retry_at - common::db_now(&pool).await).num_seconds();
     assert!((7 * 86_400 - 60..=7 * 86_400).contains(&left), "{left}");
     // Only one's own.
     assert!(own_requests(&mut ada).await.is_empty());

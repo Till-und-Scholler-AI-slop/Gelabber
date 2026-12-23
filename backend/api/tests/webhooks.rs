@@ -187,6 +187,18 @@ async fn a_webhook_is_managed_by_who_manages_the_server(pool: PgPool) {
     expect(&mut bob, forbidden, Method::GET, &of_server, None).await;
     let voice = webhooks_of(&place.voice);
     expect(&mut ada, forbidden, Method::POST, &voice, name()).await;
+    let knows = |request: &mut axum::http::request::Builder| {
+        let known = std::mem::take(request);
+        *request = known.header("x-gelabber-knows", "forums");
+    };
+    for kind in ["forum", "media"] {
+        let channels = format!("/api/servers/{}/channels", place.server);
+        let body = Some(json!({ "name": kind, "kind": kind }));
+        let made = ada.send_with(Method::POST, &channels, body, knows).await;
+        let theirs = webhooks_of(&text(&made.body["id"]));
+        let refused = ada.send_with(Method::POST, &theirs, name(), knows).await;
+        assert_eq!(refused.status, forbidden, "{kind}: {}", refused.body);
+    }
 
     let made = webhook(&mut ada, &place.text, "CI").await;
     let token = text(&made["token"]);

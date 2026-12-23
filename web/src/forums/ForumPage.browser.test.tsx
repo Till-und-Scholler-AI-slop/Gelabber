@@ -302,6 +302,60 @@ it("searches the forum: posts by their title, and messages with their post", asy
   await expect.poll(at).toBe("karten");
 });
 
+// GEL-264: someone wrote the titles, so they are content too.
+it("finds no post by its title in a forum whose content warning is not confirmed", async () => {
+  world.forum.content_warning = "spoiler";
+  world.server.channel_notices = ["hilfe"];
+  const found = [
+    card("Karten sterben", 1),
+    card("Karten kaufen", 2, { forum_id: "galerie" }),
+  ];
+  world.instead = ({ path }) =>
+    path === "/api/servers/s1/messages/search"
+      ? {
+          status: 200,
+          body: {
+            messages: [
+              {
+                id: "m1",
+                channel_id: "frage",
+                author: { id: "tom", name: "Tom", avatar_url: null },
+                content: "Fünf Karten",
+                created_at: "2026-12-01T12:00:00Z",
+                edited_at: null,
+                attachments: [],
+                reactions: [],
+                mentions: [],
+                mention_everyone: false,
+                revision: 1,
+              },
+            ],
+            has_more: false,
+            total: 1,
+            matched: ["karten"],
+            posts: found,
+            places: { frage: { forum_id: "hilfe", title: "Wer stirbt?" } },
+          },
+        }
+      : undefined;
+  await world.open("galerie");
+  await page
+    .getByRole("searchbox", { name: "Auf diesem Server suchen" })
+    .fill("karten");
+  await expect
+    .element(page.getByRole("button", { name: /Karten kaufen/ }))
+    .toBeVisible();
+  await expect.element(page.getByText("2 Treffer")).toBeVisible();
+  await expect
+    .element(
+      page.getByRole("button", {
+        name: /hilfe.*Wird erst angezeigt, wenn du den Kanal öffnest\./,
+      }),
+    )
+    .toBeVisible();
+  expect(document.body.textContent).not.toMatch(/sterben|Wer stirbt/);
+});
+
 it("searches again when a message or a post of the forum changes", async () => {
   world.posts = [card("frage", 1)];
   let content = "Fünf Karten";

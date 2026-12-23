@@ -67,10 +67,13 @@ export function ChannelPage() {
   const forum = server?.channels.find((c) => c.id === post.data?.forum_id);
   // Going back to the server opens a post's forum.
   const place = channel ?? forum;
+  // A post has its forum's content notice.
+  const contentWarning =
+    server && place ? contentNotice(server, place.id) : null;
   usePlaceTitle(
     server && place
       ? holdsPosts(place.kind)
-        ? `${post.data && forum ? postName(forum.name, post.data.title) : place.name} · ${server.name}`
+        ? `${post.data && forum ? postName(forum.name, contentWarning ? "" : post.data.title) : place.name} · ${server.name}`
         : channelPlace(place.name, server.name)
       : null,
   );
@@ -91,8 +94,6 @@ export function ChannelPage() {
       </div>
     );
   if (!server) return <MainSkeleton kind="chat" />;
-  // A post has its forum's content notice.
-  const contentWarning = place && contentNotice(server, place.id);
   if (contentWarning)
     return <ContentNotice server={server} notice={contentWarning} />;
   const inServer = (page: ReactNode, of: Channel) => (

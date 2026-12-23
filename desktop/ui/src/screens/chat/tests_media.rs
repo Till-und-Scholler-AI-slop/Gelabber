@@ -222,14 +222,16 @@ fn a_posts_title_can_be_taken_away() {
     wait_for_label(&mut harness, "Beitrag von Lena");
 }
 
-/// Its forum's content notice (GEL-264) comes before a post's title, too.
+/// That a title has the words says what it is, so before its forum's content
+/// notice (GEL-264) is confirmed the search leaves it out, and a message's
+/// hit names the forum alone. Confirmed, both show at once.
 #[test]
-fn a_search_hides_titles_behind_an_unconfirmed_notice() {
+fn a_search_leaves_out_titles_behind_an_unconfirmed_notice() {
     let _config = TempConfig::new("media-search");
     let mut board = mixed();
     board.forum["content_warning"] = json!("adult");
     board.unconfirmed = true;
-    let (_board, _api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, "Suchen");
     wait_until_idle(&mut harness);
     harness
@@ -237,9 +239,15 @@ fn a_search_hides_titles_behind_an_unconfirmed_notice() {
         .focus();
     harness.step();
     harness.event(egui::Event::Text("urlaub".into()));
-    wait_for_label(
+    wait_for_painted(
         &mut harness,
-        "hilfe: Wird erst angezeigt, wenn du den Kanal öffnest.",
+        "Wird erst angezeigt, wenn du den Kanal öffnest.",
     );
-    assert!(!painted(&harness, "Urlaub"));
+    for left_out in ["Beiträge", "Urlaub", "Wie viele Karten?"] {
+        assert!(!painted(&harness, left_out), "{left_out}");
+    }
+
+    api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
+    wait_for_painted(&mut harness, "hilfe › Wie viele Karten?");
+    assert!(painted(&harness, "Beiträge") && painted(&harness, "Urlaub"));
 }

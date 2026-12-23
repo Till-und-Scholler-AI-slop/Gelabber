@@ -64,6 +64,21 @@ it("says who wrote the message and what, or only that a reminder is due", () => 
   );
 });
 
+it("says that a bot or a webhook wrote the message", () => {
+  const title = (kind: object) =>
+    reminderNotificationText(
+      reminderNotice({
+        op: "bm",
+        n: { ...fields, from: { ...fields.from, ...kind } },
+      })!,
+      false,
+    ).title;
+  expect(title({ bot: true })).toBe("Erinnerung: Nachricht von Bot Bea");
+  expect(title({ bot: true, webhook: true })).toBe(
+    "Erinnerung: Nachricht von Webhook Bea",
+  );
+});
+
 describe("where a reminder shows", () => {
   const inFront: NoticeDevice = {
     toasts: true,

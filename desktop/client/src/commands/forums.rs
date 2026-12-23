@@ -23,8 +23,8 @@ const CHANGED_DEBOUNCE: Duration = Duration::from_millis(300);
 const CHANGED_ALONE: usize = 5;
 
 impl Client {
-    /// Reads the first page of `forum` again; what is shown stays until the
-    /// answer.
+    /// Reads the loaded pages of `forum` again, at least the first; what is
+    /// shown stays until the answer.
     pub fn reload_posts(&self, forum: Uuid) {
         let this = self.clone();
         let epoch = self.epoch();
@@ -63,12 +63,25 @@ impl Client {
             list.loading_more = false;
             list.error = None;
             list.read += 1;
-            (list.query.clone(), list.read, s.posts_page(forum))
+            let loaded = list.posts.len();
+            (list.query.clone(), list.read, loaded, s.posts_page(forum))
         });
-        let Some((query, read, limit)) = started else {
+        let Some((query, read, loaded, limit)) = started else {
             return;
         };
-        let result = self.http().posts(forum, &query, limit, None).await;
+        let mut result = self.http().posts(forum, &query, limit, None).await;
+        while let Ok(all) = &mut result
+            && all.posts.len() < loaded
+            && let Some(before) = all.next.take()
+        {
+            match self.http().posts(forum, &query, limit, Some(before)).await {
+                Ok(page) => {
+                    all.posts.extend(page.posts);
+                    all.next = page.next;
+                }
+                Err(error) => result = Err(error),
+            }
+        }
         self.write_in(epoch, |s| match result {
             Ok(page) => s.take_posts(forum, read, true, page),
             Err(error) => {
@@ -200,10 +213,13 @@ impl Client {
         futures_util::future::join_all(read).await;
     }
 
-    /// The page still on the post goes to its forum; this says why.
+    /// The page still on the post goes to its forum; this says why, but not
+    /// while the forum's content notice, before the title, stands there.
     fn post_deleted(&self, forum: Uuid, post: Uuid) {
         let open = self.write(|s| {
-            let open = s.post_place(post).filter(|_| s.view.channel == Some(post));
+            let open = s.post_place(post).filter(|place| {
+                s.view.channel == Some(post) && !s.content_hidden(place.server, place.forum)
+            });
             let open = open.map(|place| match s.posts.get(&post) {
                 Some(card) => s.post_title(card),
                 None => place.title,

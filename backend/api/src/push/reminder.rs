@@ -13,7 +13,7 @@ use tracing::debug;
 use uuid::Uuid;
 
 use super::{
-    Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle, shown_person,
+    Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle, shown_author,
 };
 use crate::{error::ApiError, gateway::protocol::ReminderNotice, i18n, state::AppState};
 
@@ -47,14 +47,7 @@ async fn deliver(
         return Ok(());
     }
     let (_, conversation) = heading(state, notice.channel, notice.server).await?;
-    let shown = shown_person(
-        state,
-        notice.server,
-        notice.from.id,
-        &notice.from.name,
-        notice.from.avatar_url.as_deref(),
-    )
-    .await?;
+    let shown = shown_author(state, notice.server, &notice.from).await?;
     let icon = shown.icon.as_deref();
     let from = shown.name;
     let path = at_message(&conversation, notice.message);

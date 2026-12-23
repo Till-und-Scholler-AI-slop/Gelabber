@@ -970,7 +970,8 @@ mod tests {
 
     /// GEL-200: everyone from the shared servers and the friends, each once
     /// and found by any of their names. A listed DM stands for its person,
-    /// and whom the user blocks is left out.
+    /// and whom the user blocks and the bots, which take no direct message,
+    /// are left out.
     #[test]
     fn people_are_found_once_by_each_of_their_names() {
         use crate::app::testkit::{HOME, workspace};
@@ -989,11 +990,14 @@ mod tests {
             one["nickname"] = json!(nickname);
             one
         };
+        let mut bot = member(9, "Wetterfee", "wetterfee", "Regen");
+        bot["bot"] = json!(true);
         detail["members"] = json!([
             member(1, "Anna", "wanderin", "Ann"),
             member(2, "Ben", "bergziege", "Benni"),
             member(3, "Cem", "cem_k", "Cemo"),
             member(4, "Dora", "dorade", "Do"),
+            bot,
         ]);
         let mut s = gelabber_client::State::default();
         let server: gelabber_client::ServerDetail =
@@ -1061,6 +1065,7 @@ mod tests {
             assert_eq!(found(name), [row("Ben", shell::switcher_dm_detail())]);
         }
         assert!(found("dorade").is_empty());
+        assert!(found("wetterfee").is_empty());
         // Nobody before something is typed.
         assert!(found("").iter().all(|(label, _)| label != "Anna"));
         let presence = |label: &str| {

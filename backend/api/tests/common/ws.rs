@@ -58,9 +58,9 @@ pub async fn connect_to(
     connect_with(addr, path, &headers).await
 }
 
-/// A bot's socket on `/ws`, opened with its token (GEL-292).
-pub async fn connect_bot(addr: SocketAddr, token: &str) -> Ws {
-    connect_with(addr, "/ws", &[(AUTHORIZATION, format!("Bot {token}"))]).await
+/// A bot's socket on `path`, opened with its token (GEL-292).
+pub async fn connect_bot(addr: SocketAddr, path: &str, token: &str) -> Ws {
+    connect_with(addr, path, &[(AUTHORIZATION, format!("Bot {token}"))]).await
 }
 
 fn session_cookie(raw: &str) -> String {

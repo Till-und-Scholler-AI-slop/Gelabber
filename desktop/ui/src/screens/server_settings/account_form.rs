@@ -155,7 +155,9 @@ impl Form {
         controls::row(ui, 12.0, 36.0, |ui| {
             let submit = Button::new(submit).primary().pending(waiting);
             let submitted = ui.add(submit).clicked();
-            let cancel = Button::new(common::cancel()).ghost();
+            let cancel = Button::new(common::cancel())
+                .ghost()
+                .disabled(waiting.is_some());
             (submitted, ui.add(cancel).clicked())
         })
     }

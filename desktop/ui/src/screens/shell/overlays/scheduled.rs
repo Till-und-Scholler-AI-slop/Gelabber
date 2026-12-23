@@ -149,6 +149,7 @@ fn place(s: &State, m: &Scheduled) -> Place {
             channel_name,
             channel_starter_key,
             forum_name,
+            forum_id,
         } => {
             let detail = server_id.and_then(|id| s.detail(id));
             let listed = m.channel_id.map(|id| s.listed_channel(id));
@@ -162,7 +163,12 @@ fn place(s: &State, m: &Scheduled) -> Place {
                 }
             });
             let name = match forum_name {
-                Some(forum) => forums::place(forum, channel_name),
+                Some(forum) => {
+                    let hidden = server_id
+                        .zip(*forum_id)
+                        .is_some_and(|(server, forum)| s.content_hidden(server, forum));
+                    forums::place(forum, if hidden { "" } else { channel_name })
+                }
                 None => {
                     let name = starter_name(channel_name, channel_starter_key.as_deref());
                     format!("#{name}")

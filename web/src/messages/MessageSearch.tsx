@@ -61,8 +61,8 @@ export type Elsewhere = {
   /** A hit in a channel or `post` whose content warning the user has not
    * confirmed (GEL-264) shows only where it is. */
   hidden?: (message: Message, post?: PostPlace) => boolean;
-  /** The forum of a post whose title is hidden for the same reason. */
-  postHiddenIn?: (post: PostCard) => string | undefined;
+  /** Whether a post found by its title is left out for the same reason. */
+  postHidden?: (post: PostCard) => boolean;
   /** Opens another conversation at this message. */
   open: (message: Message) => void;
   /** Opens a post whose title matches. */
@@ -179,7 +179,9 @@ export function MessageSearch({
     [pages],
   );
   const newest = pages?.[0];
-  const posts = newest?.posts ?? [];
+  const posts = (newest?.posts ?? []).filter(
+    (post) => !elsewhere?.postHidden?.(post),
+  );
   const total =
     newest?.total === undefined ? undefined : newest.total + posts.length;
   const places = useMemo(
@@ -276,7 +278,6 @@ export function MessageSearch({
         ) : null}
         <PostHits
           posts={posts}
-          hiddenIn={elsewhere?.postHiddenIn}
           onOpen={
             elsewhere?.openPost &&
             ((post) =>

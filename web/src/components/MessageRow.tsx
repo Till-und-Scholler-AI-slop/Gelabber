@@ -22,6 +22,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { MessageContent } from "../messages/MessageContent.tsx";
+import { useContentHidden } from "../messages/hiddenContent.ts";
 import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
@@ -1490,12 +1491,16 @@ function RowFiles({
   );
 }
 
-/** "#allgemein" or "hilfe › Titel"; null for a direct message. */
-function originName(origin: NonNullable<Forward["origin"]>): string | null {
+/** "#allgemein" or "hilfe › Titel", the post's title unless it is `hidden`;
+ * null for a direct message. */
+function originName(
+  origin: NonNullable<Forward["origin"]>,
+  hidden: boolean,
+): string | null {
   if (!origin.server_id) return null;
   const name = origin.channel_name ?? "";
   return origin.forum_name
-    ? postName(origin.forum_name, name)
+    ? postName(origin.forum_name, hidden ? "" : name)
     : `#${starterName(name, origin.channel_starter_key)}`;
 }
 
@@ -1505,12 +1510,13 @@ function ForwardHeader({ forward }: { forward: Forward }) {
   const t = useT(chat);
   const openInApp = useOpenInApp();
   const { created_at, origin } = forward;
+  const hidden = useContentHidden(origin?.forum_id ?? null);
   return (
     <p className="lr-reply-header lr-forward-header">
       <ForwardIcon size={13} />
       <span className="lr-reply-excerpt">
         {t("forward.label")}
-        {origin ? ` · ${originName(origin) ?? t("forward.dm")}` : null}
+        {origin ? ` · ${originName(origin, hidden) ?? t("forward.dm")}` : null}
         {" · "}
         <MessageTime at={created_at}>{formatWhen(created_at)}</MessageTime>
       </span>

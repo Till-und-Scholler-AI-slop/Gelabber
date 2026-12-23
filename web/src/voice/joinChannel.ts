@@ -3,7 +3,7 @@
 // row's button, its menu), the call bar, the community overview and
 // "Zuschauen"; and the call of a conversation (GEL-322): "Anrufen",
 // "Beitreten" and "Annehmen". Each of them goes through `joinCall`.
-import { scopeGeneration } from "../auth/scope.ts";
+import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { blocksAuthor } from "../blocks/queries.ts";
 import { chooseAction, confirmAction } from "../components/confirm.ts";
@@ -22,7 +22,11 @@ import { queryClient } from "../queryClient.ts";
 import { contentNotice } from "../servers/contentWarning.ts";
 import { can } from "../servers/permissions.ts";
 import { previewing } from "../servers/preview.ts";
-import { acknowledgeContent, readServer } from "../servers/queries.ts";
+import {
+  acknowledgeContent,
+  ensureServer,
+  readServer,
+} from "../servers/queries.ts";
 import { activeHold, holdSentence } from "../servers/timeout.ts";
 import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "./roster.ts";
@@ -134,6 +138,22 @@ function offerJoin(input: CallInput, offer: Offer): void {
   const server = self
     ? readServer(queryClient, self, input.serverId)
     : undefined;
+  const conversation = isDmTopic(input.serverId, input.channelId);
+  // A ring can come from a server not opened yet: what may stand before the
+  // call is read first.
+  if (self && !server && !conversation) {
+    const stamp = { userId: self, generation: scopeGeneration() };
+    void ensureServer(queryClient, stamp, input.serverId).then(
+      () => {
+        if (stampHolds(stamp)) offerJoin(input, offer);
+      },
+      (error: unknown) => {
+        if (stampHolds(stamp))
+          notifyError(error, translate(serverTexts, "load.server"));
+      },
+    );
+    return;
+  }
   // A timeout (GEL-113), rules not accepted yet (GEL-160) or a waiting
   // period (GEL-157) in the server keeps the user out of its calls: it says
   // so instead of joining.
@@ -177,7 +197,6 @@ function offerJoin(input: CallInput, offer: Offer): void {
     notify(translate(authTexts, "error.channelFull"));
     return;
   }
-  const conversation = isDmTopic(input.serverId, input.channelId);
   const asked = `${self}/${input.channelId}`;
   if (self && !joinedAnyway.has(asked) && blockedInside(self, input)) {
     void confirmAction({
