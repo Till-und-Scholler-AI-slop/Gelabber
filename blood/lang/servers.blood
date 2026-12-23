@@ -4,6 +4,7 @@ pub const SERVERS: lang.Text = lang.Text { de: "Server", en: "Servers" }
 pub const NEW_SERVER: lang.Text = lang.Text { de: "Server erstellen", en: "Create server" }
 pub const ADD_SERVER: lang.Text = lang.Text { de: "Server hinzufügen", en: "Add a server" }
 pub const JOIN: lang.Text = lang.Text { de: "Beitreten", en: "Join" }
+pub const SETTINGS: lang.Text = lang.Text { de: "Servereinstellungen", en: "Server settings" }
 pub const SERVER_MENU: lang.Text = lang.Text { de: "Servermenü", en: "Server menu" }
 pub const NEW_TEXT_ROOM: lang.Text = lang.Text { de: "Textkanal erstellen", en: "Create text channel" }
 pub const NEW_VOICE_ROOM: lang.Text = lang.Text { de: "Sprachkanal erstellen", en: "Create voice channel" }

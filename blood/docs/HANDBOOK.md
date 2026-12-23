@@ -285,6 +285,12 @@ w.tell(.Room(room), .Message(.New { ... }))                                    /
 - **`World`** holds what everybody needs without a query (people, servers with roles and members, rooms). Change it through `put_…`, `change_member` and `drop_…`
   only, which write the table too. **Tell nobody of it:** after the command `srv/live/sync.blood` compares what each client knows with what it may see now, and sends
   `Joined`, `Left`, `Room`, `RoomGone`, `Board`, `Arrived`, `Member`, `Departed`, `Holds`. `w.laws` goes up when rights may have changed. What only you need, read from your table.
+- **The log of a server:** `w.audit(who, server, .RoomAdded, srv.live.Entry { name, changes, .. })?` in the same command as the change. All actions
+  and their texts exist (`model/audit.blood`, `lang/audit.blood`). A long text goes in as `.Long`, never in full.
+- **Every way into a server** (link, directory, request, bot) asks `srv.live.check_entry` first: bans, the pause, blocked names and the approval. Then
+  `srv.live.put_came` notes how the person came. New conversations ask `w.pauses_talks(server)`. `w.note_active(server, user)` counts as doing something there;
+  messages do it already, a seat in a call has to.
+- **Reports to the operator** are closed with `srv.reports.close`, which tells whoever reported.
 - **Slow work** (`jobs.Job`): answer `.Later(job)`. Then the same command runs again from its first line with `w.job_done()`
   filled, because the world may have changed. `.ChangePassword` in `srv/accounts/accounts.blood` shows it.
 - **How often:** `w.limit("report", "${who.user.n}", Rate { most: 5, per_ms: HOUR_MS })?` counts and refuses with the wait. Before somebody
@@ -356,6 +362,11 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   `c.combo("k")` is Ctrl or ⌘ with K. They rest while a layer is open.
 - **What the window cannot do yet:** a screen reader hears nothing from `c.announce` and takes a slider for a button, and
   there are no swipes. A row needs a menu entry for whatever a swipe does.
+
+- **People and their roles:** write a name as `kit.tinted(mut b, c.person(id), c.tint(id))`, with the colour and icon of their role. Ask `c.may(room, action)`
+  before drawing what needs a right. While somebody looks at the server as a role, `c.ask` refuses every change by itself.
+- **Reporting:** `c.report(.Person { user, on }, false)` opens the dialog for the operator, `c.report(.Message(id), true)` the one for the moderators.
+  `c.seek(room, message)` goes to an old message, `c.when(ms)` writes a time the way a sentence needs it.
 
 **Where things stand, and how to get there.** Every page, side pane and section of the settings has an address
 (`app/base/place.blood`), the same in both clients:

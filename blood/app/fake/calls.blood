@@ -7,12 +7,12 @@ pub fn Fake.sit(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Roo
         if call.room != room { continue }
         for s in call.sitters {
             if s.seat.user == who && !f.is_our_seat(s.seat) {
-                f.place(s.seat, state)
+                f.seat_down(s.seat, state)
                 return
             }
         }
     }
-    f.place(model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: who }, state)
+    f.seat_down(model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: who }, state)
 }
 
 fn Fake.is_our_seat(f: Fake, seat: model.Seat) -> bool { f.seat is .Some(s) && s.id == seat.id }
@@ -28,7 +28,7 @@ fn person(s: model.Call.Sitter) -> media.wire.Person {
     }
 }
 
-fn Fake.place(mut f: Fake, seat: model.Seat, state: model.Call.State) {
+fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
     let sitter = model.Call.Sitter { seat: seat.clone(), state }
     let fresh = true
     for call in mut f.calls {
@@ -84,7 +84,7 @@ pub fn Fake.let_in(mut f: Fake) {
 }
 
 fn Fake.enter(mut f: Fake, seat: model.Seat, state: model.Call.State) {
-    f.place(seat, state)
+    f.seat_down(seat, state)
     f.out.push(.Call(.Joined { seat: number(seat) }))
     for call in f.calls.clone() { if call.room == seat.room { for s in call.sitters { if s.seat.id != seat.id { f.out.push(.Call(.Changed { person: person(s) })) } } } }
 }
@@ -108,7 +108,7 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
         .Watch { .. } | .Reload { .. } | .Look { .. } => {}
         .Set { muted, deafened } => {
             let .Some(mine) = f.seat.clone() else { return }
-            for call in f.calls.clone() { for s in call.sitters { if s.seat.id == mine.id { f.place(mine, model.Call.State { muted, deafened, ..s.state }) } } }
+            for call in f.calls.clone() { for s in call.sitters { if s.seat.id == mine.id { f.seat_down(mine, model.Call.State { muted, deafened, ..s.state }) } } }
         }
     }
 }
@@ -139,7 +139,7 @@ fn Fake.shows(mut f: Fake, seat: model.Seat, source: media.wire.Source, on: bool
     for call in f.calls.clone() {
         for s in call.sitters {
             if s.seat.id != seat.id { continue }
-            f.place(seat, if source is .Camera { model.Call.State { camera: on, ..s.state } } else { model.Call.State { live: on, ..s.state } })
+            f.seat_down(seat, if source is .Camera { model.Call.State { camera: on, ..s.state } } else { model.Call.State { live: on, ..s.state } })
         }
     }
 }
@@ -188,7 +188,6 @@ fn Fake.judged(f: Fake, i: u64, user: model.Id<model.User>) -> rights.Member fai
     fail .Missing
 }
 
-fn Fake.place_of(f: Fake, server: model.Id<model.Server>) -> u64 fails { model.Refusal } { f.servers.find_index({ s => s.id == server }) ?? fail .Missing }
 
 /// The rights in our call again, after something changed that they hang on.
 fn Fake.review(mut f: Fake) {
@@ -258,12 +257,12 @@ fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -
             f.write_status(room, text.trim())
         }
         .Silence { server, user, muted, deafened } => {
-            let i = f.place_of(server)?
+            let i = f.place(server)?
             f.judged(i, me)?.check_person(f.judged(i, user)?, .Mute, f.now_ms)?
             f.silence(server, user, muted, deafened)
         }
         .Remove { server, user } => {
-            let i = f.place_of(server)?
+            let i = f.place(server)?
             f.judged(i, me)?.check_person(f.judged(i, user)?, .Disconnect, f.now_ms)?
             for s in f.seats_of(user) { f.rise(s, .Moderator) }
         }
@@ -276,7 +275,7 @@ fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -
         }
         .Arrange { room, most, quality } => { for r in f.rooms.clone() { if r.id == room { f.put_room(model.Room { most, quality, ..r.clone() }) } } }
         .SetAway { server, away } => {
-            let i = f.place_of(server)?
+            let i = f.place(server)?
             f.judged(i, me)?.check(.Manage, f.now_ms)?
             f.put_board(model.Board { away: away.clone(), ..f.boards[i].clone() })
         }

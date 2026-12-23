@@ -1,0 +1,161 @@
+namespace app.reports
+
+/// The dialog. `flag` shows a message to the moderators, everything else goes to the operator.
+@derive(Eq, Show)
+pub struct Form {
+    about: model.Report.About
+    flag: bool
+    reason: Option<model.Report.Reason> = .None
+    details: str = ""
+    /// Pressed without a reason.
+    lacks: bool = false
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+pub struct Flags { server: model.Id<model.Server>, all: Option<Vec<model.Report.Flag>> = .None, total: i64 = 0, failed: Option<model.Refusal> = .None }
+
+pub struct State {
+    form: Option<Form> = .None
+    /// The page of a server, while it is open.
+    flags: Option<Flags> = .None
+    /// The newest first.
+    notices: Vec<model.Report.Notice> = []
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Reason(u64)
+    Details { text: str }
+    Send
+    Shut
+    Load
+    Go { room: model.Id<model.Room>, message: model.Id<model.Message> }
+    Done(model.Id<model.Report>)
+    Drop(model.Id<model.Report>)
+    Dismiss(model.Id<model.Report>)
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Details { .. } => .Details { text: text.clone() }, other => other } }
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Reason(i) => {
+            if s.form is .Some(f) { s.form = .Some(Form { reason: .Some(model.REPORT_REASONS[i]), lacks: false, ..f.clone() }) }
+        }
+        .Details { text } => {
+            if s.form is .Some(f) { s.form = .Some(Form { details: move text, wrong: .None, ..f.clone() }) }
+        }
+        .Send => send(mut s, mut c)
+        .Shut => s.form = .None
+        .Load => {
+            let server: Option<model.Id<model.Server>> = match s.flags { .Some(f) => .Some(f.server), .None => .None }
+            if server is .Some(x) { load(mut s, x, mut c) }
+        }
+        .Go { room, message } => c.seek(room, message)
+        .Done(flag) => c.ask(.Report(.Handled { flag, remove: false }))
+        .Drop(flag) => c.ask(.Report(.Handled { flag, remove: true }))
+        .Dismiss(notice) => c.ask(.Report(.Dismiss { notice }))
+    }
+}
+
+fn send(mut s: State, mut c: app.base.Core) {
+    let .Some(f) = s.form.clone() else { return }
+    if f.busy { return }
+    let .Some(reason) = f.reason else {
+        s.form = .Some(Form { lacks: true, ..move f })
+        return
+    }
+    let clean = try model.Report.clean(reason, f.details)
+    match move clean {
+        .Err(no) => s.form = .Some(Form { wrong: .Some(move no), ..move f })
+        .Ok(details) => {
+            if f.flag && f.about is .Message(message) { c.ask(.Report(.Flag { message, reason, details })) } else { c.ask(.Report(.Send { about: f.about.clone(), reason, details })) }
+            s.form = .Some(Form { busy: true, ..move f })
+        }
+    }
+}
+
+fn load(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    s.flags = .Some(Flags { server })
+    c.ask(.Report(.Flags { server }))
+}
+
+/// Whether the person looks at what members flagged on this server.
+pub fn moderates(c: app.base.Core, server: model.Id<model.Server>) -> bool {
+    let .Some(m) = c.mine(server) else { return false }
+    c.viewed_as.is_none() && (m.held.has(.ModerateMembers) || m.held.has(.ManageMessages))
+}
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if of is .Server { server } && moderates(c, server) { return [app.base.Section { key: "flags", title: lang.reports.FLAGS, icon: "flag", group: lang.settings.GROUP_SAFETY, rank: 220 }] }
+    []
+}
+
+/// Loads the page of flags when somebody comes to it, and forgets it when they leave.
+fn come(mut s: State, mut c: app.base.Core) {
+    let .Settings { of: .Server { server }, section } = c.place.clone() else {
+        s.flags = .None
+        return
+    }
+    if section != "flags" { s.flags = .None } else if s.flags is .Some(f) && f.server == server { return } else { load(mut s, server, mut c) }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Report { about, flag } => s.form = .Some(Form { about: about.clone(), flag })
+        .Started => {
+            c.ask(.Report(.Mine))
+            s.flags = .None
+            come(mut s, mut c)
+        }
+        .Went => come(mut s, mut c)
+        .Yes { command: .Report(cmd), reply } => done(mut s, cmd, reply, mut c)
+        .No { command: .Report(cmd), refusal } => {
+            if cmd is .Send { .. } | .Flag { .. } {
+                if s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(refusal.clone()), ..f.clone() }) }
+            } else if cmd is .Flags { .. } { if s.flags is .Some(f) { s.flags = .Some(Flags { server: f.server, failed: .Some(refusal.clone()) }) } }
+            else if !(cmd is .Mine) { c.fault(lang.refusal(c.language, refusal)) }
+        }
+        .Event(.Report(e)) => match e {
+            .Open(o) => {
+                c.put_flags(o.server, o.flags)
+                if s.flags is .Some(f) && f.server == o.server && f.total != o.flags { c.ask(.Report(.Flags { server: o.server })) }
+            }
+            .Notice(n) => {
+                s.notices.retain { x => x.id != n.id }
+                let _ = try s.notices.insert(0, n.clone())
+            }
+            .Dismissed(id) => s.notices.retain { x => x.id != id }
+        }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn done(mut s: State, cmd: model.Report.Command, reply: model.Reply, mut c: app.base.Core) {
+    match (cmd, reply) {
+        (.Send { .. }, _) => {
+            s.form = .None
+            c.say(c.t(lang.reports.SENT))
+        }
+        (.Flag { .. }, _) => {
+            s.form = .None
+            c.say(c.t(lang.reports.FLAGGED))
+        }
+        (.Mine, .Report(.Mine { open, notices })) => {
+            c.flags = Map.new()
+            for o in open { c.put_flags(o.server, o.flags) }
+            s.notices = notices.clone()
+        }
+        (.Flags { server }, .Report(.Flags { flags, people, total })) => {
+            for u in people { c.meet(u) }
+            if s.flags is .Some(f) && f.server == server { s.flags = .Some(Flags { server, all: .Some(flags.clone()), total }) }
+        }
+        (.Handled { flag, .. }, _) => { if s.flags is .Some(f) && f.all is .Some(all) { s.flags = .Some(Flags { server: f.server, all: .Some(all.filter({ x => x.id != flag })), total: f.total }) } }
+        (.Dismiss { notice }, _) => s.notices.retain { x => x.id != notice }
+        _ => {}
+    }
+}

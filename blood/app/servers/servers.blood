@@ -37,6 +37,11 @@ pub enum Msg {
     Create
     Shut
     Menu
+    PickRoles
+    Settings(model.Id<model.Server>)
+    /// What members showed to the moderators.
+    Flags(model.Id<model.Server>)
+    Report(model.Id<model.Server>)
     Leave
     Invite(InviteMsg)
 }
@@ -68,6 +73,22 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.menu = false
         }
         .Menu => s.menu = !s.menu
+        .PickRoles => {
+            s.menu = false
+            c.news.push(.Chosen { tag: "roles.pick" })
+        }
+        .Settings(server) => {
+            s.menu = false
+            c.go(.Settings { of: .Server { server }, section: "" })
+        }
+        .Flags(server) => {
+            s.menu = false
+            c.go(.Settings { of: .Server { server }, section: "flags" })
+        }
+        .Report(server) => {
+            s.menu = false
+            c.report(.Server(server), false)
+        }
         .Leave => { if c.server is .Some(server) && !s.busy {
             s.busy = true
             c.ask(.Server(.Leave { server }))
