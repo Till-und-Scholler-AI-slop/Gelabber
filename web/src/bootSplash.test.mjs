@@ -9,6 +9,7 @@ import { translateIn } from "./i18n/catalog.ts";
 import { language } from "./i18n/catalogs/language.ts";
 import { detectLocale } from "./i18n/locale.ts";
 import { APP_ICONS } from "./interface/preferences.ts";
+import { builtinTheme } from "./theme/presets.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const offline = readFileSync(
@@ -202,6 +203,31 @@ describe("boot splash", () => {
   });
 });
 
+/** The page colour the offline page takes from the app's paint cache. */
+function offlineColours(cache, systemDark) {
+  const colours = {};
+  runInNewContext(offline.match(/<script>([\s\S]*?)<\/script>/)[1], {
+    localStorage: {
+      getItem: (key) =>
+        key === "gelabber.theme.paint" ? JSON.stringify(cache) : null,
+    },
+    navigator: { languages: ["de"] },
+    matchMedia: () => ({ matches: systemDark }),
+    document: {
+      documentElement: {
+        style: {
+          setProperty: (name, value) => (colours[name] = value),
+          set colorScheme(mode) {
+            colours.mode = mode;
+          },
+        },
+      },
+      querySelector: () => ({ setAttribute() {} }),
+    },
+  });
+  return [colours.mode, colours["--bg"]];
+}
+
 describe("offline page", () => {
   const blocks = Object.fromEntries(
     [...offline.matchAll(/<main lang="(\w+)">([\s\S]*?)<\/main>/g)].map(
@@ -232,5 +258,28 @@ describe("offline page", () => {
         source.indexOf("document.documentElement.lang = locale;"),
       );
     expect(pick(offline)).toBe(pick(html));
+  });
+
+  // GEL-220: the app cached both while it was on, and the device may have
+  // changed its mode since.
+  it("follows the device with the pair of themes chosen for System", () => {
+    const light = builtinTheme("rose-pine");
+    const dark = builtinTheme("nord");
+    const cache = { theme: light, system: { light, dark } };
+    expect(offlineColours(cache, true)).toEqual([
+      "dark",
+      dark.colors.background,
+    ]);
+    expect(offlineColours(cache, false)).toEqual([
+      "light",
+      light.colors.background,
+    ]);
+    const older = { theme: light, system: true };
+    expect(offlineColours(older, true)).toEqual(["dark", "#17191a"]);
+    const one = { theme: light, system: false };
+    expect(offlineColours(one, true)).toEqual([
+      "light",
+      light.colors.background,
+    ]);
   });
 });

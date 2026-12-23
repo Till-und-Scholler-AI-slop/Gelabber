@@ -123,11 +123,15 @@
         const cache = JSON.parse(
           localStorage.getItem("gelabber.theme.paint") ?? "null",
         );
-        const paint = cache?.theme ?? cache;
+        const systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
+        const paint =
+          cache?.system?.[systemDark ? "dark" : "light"] ??
+          cache?.theme ??
+          cache;
         if (cache?.system === true) {
-          setInitialTheme(matchMedia("(prefers-color-scheme: dark)").matches);
+          setInitialTheme(systemDark);
         } else if (
-          paint?.version === 1 &&
+          [1, 2].includes(paint?.version) &&
           ["light", "dark"].includes(paint.mode) &&
           /^#[0-9a-f]{6}$/i.test(paint.colors?.background) &&
           /^#[0-9a-f]{6}$/i.test(paint.colors?.text)

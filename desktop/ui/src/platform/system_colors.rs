@@ -223,6 +223,7 @@ fn omarchy_definition(slug: &str, text: &str, light_marker: bool) -> Option<Defi
         accent: get(&["accent", "color4", "blue"]).unwrap_or(foreground),
         border: get(&["selection", "selection_background", "color8", "color0"])
             .unwrap_or(background),
+        sidebars: None,
     };
     let mode = match pairs
         .get("mode")
@@ -305,6 +306,7 @@ fn kde(text: &str) -> Option<Definition> {
             .or_else(|| get("Selection", "BackgroundNormal"))
             .unwrap_or(text_color),
         border: theme::mix(background, text_color, 0.15),
+        sidebars: None,
     };
     Some(Definition {
         id: "system".into(),

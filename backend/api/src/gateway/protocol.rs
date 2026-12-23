@@ -991,6 +991,11 @@ pub enum ServerFrame {
     /// account's own sockets.
     #[serde(rename = "pv")]
     Privacy,
+    /// The account's themes changed on some device (GEL-220) and are at
+    /// revision `n` now: a client that shows an older one fetches
+    /// `/api/me/themes/v2` again. Only to the account's own sockets.
+    #[serde(rename = "th")]
+    Themes { n: i64 },
     /// The account arranged its servers anew on some device, their order
     /// (GEL-189) or folders (GEL-192): fetch `/api/servers` again. Only to
     /// its own sockets.
@@ -1863,6 +1868,8 @@ pub enum UserFrame {
     Nicknames,
     #[serde(rename = "pv")]
     Privacy,
+    #[serde(rename = "th")]
+    Themes { n: i64 },
     #[serde(rename = "so")]
     Rail,
     #[serde(rename = "sc")]
@@ -1960,6 +1967,7 @@ impl UserFrame {
             UserFrame::Blocks => ServerFrame::Blocks,
             UserFrame::Nicknames => ServerFrame::Nicknames,
             UserFrame::Privacy => ServerFrame::Privacy,
+            UserFrame::Themes { n } => ServerFrame::Themes { n },
             UserFrame::Rail => ServerFrame::Rail,
             UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
@@ -2823,6 +2831,7 @@ mod tests {
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::Nicknames, r#"{"op":"nn"}"#),
             (super::UserFrame::Privacy, r#"{"op":"pv"}"#),
+            (super::UserFrame::Themes { n: 7 }, r#"{"op":"th","n":7}"#),
             (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
             (super::UserFrame::Bookmarks { n: None }, r#"{"op":"bm"}"#),
             (

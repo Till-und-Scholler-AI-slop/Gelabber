@@ -13,20 +13,31 @@ export const COLOR_KEYS = [
   "accent",
   "border",
 ] as const;
-export type ThemeColors = Record<(typeof COLOR_KEYS)[number], string>;
+/** Text on the sidebars in place of `text` and `muted`: both or neither. */
+export const SIDEBAR_COLOR_KEYS = ["sidebarText", "sidebarMuted"] as const;
+type BaseColors = Record<(typeof COLOR_KEYS)[number], string>;
+type SidebarColors = Record<(typeof SIDEBAR_COLOR_KEYS)[number], string>;
+export type ThemeColors = BaseColors &
+  (SidebarColors | { [key in keyof SidebarColors]?: undefined });
 export type ThemeStyle = "clear" | "soft" | "terminal";
+export type ThemeMode = "light" | "dark";
 export type ThemeDefinition = {
-  version: 1;
+  /** 2 with sidebar colours, which version 1 does not know. */
+  version: 1 | 2;
   id: string;
   name: string;
-  mode: "light" | "dark";
+  mode: ThemeMode;
   style: ThemeStyle;
   colors: ThemeColors;
 };
+/** The theme "System" shows while the device is light and while it is dark. */
+export type SystemPair = Record<ThemeMode, string>;
+export const DEFAULT_SYSTEM: SystemPair = { light: "light", dark: "dark" };
 export type ThemeDocument = {
-  version: 1;
+  version: 2;
   revision: number;
   active: string;
+  system: SystemPair;
   customThemes: ThemeDefinition[];
 };
 export const MAX_THEMES = 50;
@@ -42,8 +53,13 @@ export function isTheme(v: unknown): v is ThemeDefinition {
     !keysAre(v, ["version", "id", "name", "mode", "style", "colors"])
   )
     return false;
+  // Version 1 has no sidebar colours; version 2 has both or neither.
+  const colorKeys: readonly string[] =
+    v.version === 2 && object(v.colors) && "sidebarText" in v.colors
+      ? [...COLOR_KEYS, ...SIDEBAR_COLOR_KEYS]
+      : COLOR_KEYS;
   return (
-    v.version === 1 &&
+    (v.version === 1 || v.version === 2) &&
     typeof v.id === "string" &&
     v.id.length <= 80 &&
     typeof v.name === "string" &&
@@ -58,8 +74,8 @@ export function isTheme(v: unknown): v is ThemeDefinition {
     typeof v.style === "string" &&
     ["clear", "soft", "terminal"].includes(v.style) &&
     object(v.colors) &&
-    keysAre(v.colors, COLOR_KEYS) &&
-    COLOR_KEYS.every((k) => {
+    keysAre(v.colors, colorKeys) &&
+    colorKeys.every((k) => {
       const value = (v.colors as Record<string, unknown>)[k];
       return typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
     })
@@ -70,28 +86,54 @@ export function isCustomId(id: string): boolean {
     id,
   );
 }
-export function isThemeDocument(
+/** The mode of `id`, null for "system" and for a theme that is not there. */
+export function modeOf(
+  id: string,
+  themes: readonly ThemeDefinition[],
+): ThemeMode | null {
+  return themes.find((theme) => theme.id === id)?.mode ?? null;
+}
+/** `v` as a document, or null. One of version 1 (an older cache) has no
+ * System pair and gets the default. */
+export function parseThemeDocument(
   v: unknown,
-  builtinIds: readonly string[],
-): v is ThemeDocument {
+  builtins: readonly ThemeDefinition[],
+): ThemeDocument | null {
+  if (!object(v)) return null;
+  const keys = ["version", "revision", "active", "customThemes"];
+  if (v.version === 2) keys.push("system");
+  else if (v.version !== 1) return null;
   if (
-    !object(v) ||
-    !keysAre(v, ["version", "revision", "active", "customThemes"]) ||
-    v.version !== 1 ||
+    !keysAre(v, keys) ||
     !Number.isSafeInteger(v.revision) ||
     Number(v.revision) < 0 ||
     typeof v.active !== "string" ||
     !Array.isArray(v.customThemes) ||
-    v.customThemes.length > MAX_THEMES
+    v.customThemes.length > MAX_THEMES ||
+    !v.customThemes.every((t) => isTheme(t) && isCustomId(t.id))
   )
-    return false;
-  if (!v.customThemes.every((t) => isTheme(t) && isCustomId(t.id)))
-    return false;
-  const ids = v.customThemes.map((t) => (t as ThemeDefinition).id);
-  return (
-    new Set(ids).size === ids.length &&
-    (builtinIds.includes(v.active) || ids.includes(v.active))
-  );
+    return null;
+  const customThemes = v.customThemes as ThemeDefinition[];
+  const all = [...builtins, ...customThemes];
+  if (new Set(all.map((t) => t.id)).size !== all.length) return null;
+  if (v.active !== "system" && !modeOf(v.active, all)) return null;
+  const system = v.version === 1 ? DEFAULT_SYSTEM : v.system;
+  if (
+    !object(system) ||
+    !keysAre(system, ["light", "dark"]) ||
+    typeof system.light !== "string" ||
+    typeof system.dark !== "string" ||
+    modeOf(system.light, all) !== "light" ||
+    modeOf(system.dark, all) !== "dark"
+  )
+    return null;
+  return {
+    version: 2,
+    revision: v.revision as number,
+    active: v.active,
+    system: { light: system.light, dark: system.dark },
+    customThemes,
+  };
 }
 export function importTheme(text: string): ThemeDefinition {
   if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES)
@@ -251,7 +293,57 @@ const CODE_HEX = {
     punctuation: "#50575d",
   },
 };
-export function derivedColors(theme: ThemeDefinition) {
+/** `colors` without those of the sidebars. */
+function baseColors(colors: ThemeColors): BaseColors {
+  return Object.fromEntries(
+    COLOR_KEYS.map((key) => [key, colors[key]]),
+  ) as BaseColors;
+}
+/**
+ * What a theme with its own sidebar text draws outside the sidebars: `panel`
+ * and `rail` belong to the sidebars then, so cards, fields and menus take a
+ * tone between the page and its surfaces. Any other theme is its own.
+ */
+export function chatPalette(theme: ThemeDefinition): ThemeDefinition {
+  if (!theme.colors.sidebarText) return theme;
+  const colors = baseColors(theme.colors);
+  return {
+    ...theme,
+    version: 1,
+    colors: {
+      ...colors,
+      panel: mix(colors.background, colors.surface, 1 / 3),
+      rail: mix(colors.background, colors.surface, 2 / 3),
+    },
+  };
+}
+/**
+ * The sidebars (server rail, channel and member list) of a theme with its own
+ * sidebar text, as a whole theme on `panel` and `rail`. Null when the
+ * sidebars are drawn like the rest.
+ */
+export function sidebarPalette(theme: ThemeDefinition): ThemeDefinition | null {
+  const { sidebarText: text, sidebarMuted: muted, ...colors } = theme.colors;
+  if (!text || !muted) return null;
+  const { panel, rail, accent } = colors;
+  return {
+    ...theme,
+    version: 1,
+    mode: readableInk(panel) === "#ffffff" ? "dark" : "light",
+    colors: {
+      background: rail,
+      panel,
+      surface: mix(panel, text, 0.05),
+      rail,
+      text,
+      muted,
+      accent,
+      border: mix(panel, text, 0.08),
+    },
+  };
+}
+export function derivedColors(given: ThemeDefinition) {
+  const theme = chatPalette(given);
   const c = theme.colors,
     dark = theme.mode === "dark";
   const elevated = dark
@@ -336,26 +428,41 @@ export function derivedColors(theme: ThemeDefinition) {
     }),
   };
 }
+/** Where a theme's text sits: `text` on the chat's areas, and on the
+ * sidebars too unless they have their own. */
+function textAreas({ colors: c }: ThemeDefinition) {
+  const chat = [c.background, c.surface],
+    sidebars = [c.panel, c.rail];
+  return c.sidebarText ? { chat, sidebars } : { chat: [...chat, ...sidebars] };
+}
 export function contrastIssues(theme: ThemeDefinition): string[] {
   const c = theme.colors,
-    d = derivedColors(theme),
-    backgrounds = [c.background, c.panel, c.surface, c.rail];
+    areas = textAreas(theme);
+  const fails = (color: string, backgrounds: string[], ratio = 4.5) =>
+    backgrounds.some((bg) => contrast(color, bg) < ratio);
+  const palettes = [chatPalette(theme), sidebarPalette(theme)]
+    .filter((palette) => palette !== null)
+    .map((palette) => ({ c: palette.colors, d: derivedColors(palette) }));
   const issues = [];
-  if (backgrounds.some((bg) => contrast(c.text, bg) < 4.5))
-    issues.push(translate(themes, "issue.text"));
-  if (backgrounds.some((bg) => contrast(c.muted, bg) < 4.5))
-    issues.push(translate(themes, "issue.muted"));
-  if (contrast(d.accentInk, c.accent) < 4.5)
+  if (fails(c.text, areas.chat)) issues.push(translate(themes, "issue.text"));
+  if (fails(c.muted, areas.chat)) issues.push(translate(themes, "issue.muted"));
+  if (areas.sidebars && c.sidebarText && c.sidebarMuted) {
+    if (fails(c.sidebarText, areas.sidebars))
+      issues.push(translate(themes, "issue.sidebarText"));
+    if (fails(c.sidebarMuted, areas.sidebars))
+      issues.push(translate(themes, "issue.sidebarMuted"));
+  }
+  if (fails(readableInk(c.accent), [c.accent]))
     issues.push(translate(themes, "issue.accentInk"));
   if (
-    [c.background, c.panel, c.surface, d.selected].some(
-      (bg) => contrast(d.accentText, bg) < 4.5,
+    palettes.some(({ c, d }) =>
+      fails(d.accentText, [c.background, c.panel, c.surface, d.selected]),
     )
   )
     issues.push(translate(themes, "issue.accentText"));
   if (
-    [c.background, c.panel, c.surface, d.elevated].some(
-      (bg) => contrast(d.borderStrong, bg) < 3,
+    palettes.some(({ c, d }) =>
+      fails(d.borderStrong, [c.background, c.panel, c.surface, d.elevated], 3),
     )
   )
     issues.push(translate(themes, "issue.border"));
@@ -368,14 +475,13 @@ export function contrastIssues(theme: ThemeDefinition): string[] {
  */
 export function fixContrast(theme: ThemeDefinition): ThemeDefinition {
   const colors = { ...theme.colors };
-  const backgrounds = [
-    colors.background,
-    colors.panel,
-    colors.surface,
-    colors.rail,
-  ];
-  colors.text = ensureContrast(colors.text, backgrounds);
-  colors.muted = ensureContrast(colors.muted, backgrounds);
+  const areas = textAreas(theme);
+  colors.text = ensureContrast(colors.text, areas.chat);
+  colors.muted = ensureContrast(colors.muted, areas.chat);
+  if (areas.sidebars && colors.sidebarText && colors.sidebarMuted) {
+    colors.sidebarText = ensureContrast(colors.sidebarText, areas.sidebars);
+    colors.sidebarMuted = ensureContrast(colors.sidebarMuted, areas.sidebars);
+  }
   const ink = readableInk(colors.accent);
   if (contrast(ink, colors.accent) < 4.5) {
     const away = ink === "#ffffff" ? "#000000" : "#ffffff";
@@ -387,12 +493,33 @@ export function fixContrast(theme: ThemeDefinition): ThemeDefinition {
   }
   return { ...theme, colors };
 }
+/** `theme` with its own sidebar text, starting from its text, or without. */
+export function withSidebarColors(
+  theme: ThemeDefinition,
+  own: boolean,
+): ThemeDefinition {
+  const colors = baseColors(theme.colors);
+  return own
+    ? {
+        ...theme,
+        version: 2,
+        colors: {
+          ...colors,
+          sidebarText: colors.text,
+          sidebarMuted: colors.muted,
+        },
+      }
+    : { ...theme, version: 1, colors };
+}
 const RADII: Record<ThemeStyle, number[]> = {
   clear: [3, 5, 7, 10, 14],
   soft: [6, 8, 12, 16, 20],
   terminal: [1, 2, 2, 2, 3],
 };
-export function themeVariables(theme: ThemeDefinition): Record<string, string> {
+/** The page's variables; the sidebars of a theme with their own text take
+ * those of `sidebarPalette`. */
+export function themeVariables(given: ThemeDefinition): Record<string, string> {
+  const theme = chatPalette(given);
   const c = theme.colors,
     d = derivedColors(theme),
     dark = theme.mode === "dark";

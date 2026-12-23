@@ -31,7 +31,7 @@ Conventions for implementers:
 | `--lr-accent-text` / `--lr-focus` | `#f3b752` | `#836026` | focus ring colour too |
 | `--lr-hover` | `#2e3131` | `#e3e0da` | |
 | `--lr-selected` | `#443b2a` | `#f2e3c9` | |
-| `--lr-online` = `--lr-speaking` | `#85d69b` | `#287a45` | speaking ring |
+| `--lr-online` | `#85d69b` | `#287a45` | speaking ring |
 | `--lr-online-text` | `#85d69b` | `#277643` | |
 | `--lr-warning` | `#d8a657` | `#a27e44` | |
 | `--lr-danger` | `#f39b98` | `#a12b29` | |
@@ -723,7 +723,7 @@ Participant rows (directly under the channel, sorted by name `localeCompare(…,
 | Row (button) | flex, align center, gap 8, width 100%, height 28 (virtual row 28), padding 0 8 0 36, 13px muted, radius 7; hover bg hover; focus 2px focus outline inset; tooltip `Dein Profil` / `Profil und Lautstärke`; click/right-click → profile dialog. Someone else who is live, for whoever may join (GEL-234): an eye button (26×26) at the row's end on hover and focus, `Zuschauen` / `Zum Kanal` (§8, as the pill's action); a right click, Shift+F10 or a long press opens a menu with it and `Profil und Lautstärke`. On touch only the menu |
 | Avatar | 20px, initials 9px 600; speaking ring+glow (§1.5) |
 | Name | flex 1, ellipsis; speaking → text colour |
-| Speaking | `.speaking-bars` only while speaking, between name and Live: 3 bars 3 wide, gap 2, 12 high, radius 1.5, `--lr-speaking`; each scales 35 % → 100 % over 0.9 s ease-in-out, alternate, offsets 0 / -0.3 / -0.6 s; reduced motion rests at 50 / 100 / 70 %. Hidden text `spricht` (title too) |
+| Speaking | `.speaking-bars` only while speaking, between name and Live: 3 bars 3 wide, gap 2, 12 high, radius 1.5, `--lr-online`; each scales 35 % → 100 % over 0.9 s ease-in-out, alternate, offsets 0 / -0.3 / -0.6 s; reduced motion rests at 50 / 100 / 70 %. Hidden text `spricht` (title too) |
 | Live | `LiveIcon 13`, `--lr-live-text` |
 | Camera | `CameraIcon 13` muted while the camera is on (v0.25, GEL-165); title `Kamera an` |
 | Locally muted | `SpeakerOffIcon 16` muted (others only) |

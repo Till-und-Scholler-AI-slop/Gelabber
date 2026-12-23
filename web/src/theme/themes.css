@@ -32,6 +32,34 @@
 .themes-filter {
   margin: 20px 0 16px;
 }
+.themes-device {
+  margin-top: 16px;
+}
+/* "System": which theme shows while the device is light, which while dark. */
+.theme-system-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+.theme-system-pair label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.theme-system-pair p {
+  grid-column: 1 / -1;
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.theme-editor .ui-choice-row {
+  flex-direction: row;
+  margin-top: 12px;
+}
+.theme-sidebar-colors {
+  margin-top: 10px;
+}
 /* Gallery on the left, the large preview and the editor beside it. */
 .themes-layout {
   display: grid;
@@ -187,6 +215,7 @@
 }
 .theme-preview-sidebar {
   background: var(--lr-panel);
+  color: var(--lr-text);
   padding: 16px 10px;
   display: flex;
   flex-direction: column;

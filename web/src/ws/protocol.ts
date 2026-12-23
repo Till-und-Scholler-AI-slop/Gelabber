@@ -296,6 +296,12 @@ export type AccountFrame =
       op: "pv";
     }
   | {
+      /** The account's themes changed on some device (GEL-220) and are at
+       * revision `n` now. */
+      op: "th";
+      n: number;
+    }
+  | {
       /** The account arranged its servers anew on some device (GEL-189,
        * GEL-192): fetch the list again. */
       op: "so";
@@ -495,6 +501,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "bl" ||
     op === "nn" ||
     op === "pv" ||
+    op === "th" ||
     op === "so" ||
     op === "sc" ||
     op === "bm" ||

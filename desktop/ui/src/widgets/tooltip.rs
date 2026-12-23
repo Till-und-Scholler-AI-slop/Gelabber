@@ -132,6 +132,10 @@ impl<'a> Tooltip<'a> {
 
     /// Paints the tooltip next to `anchor` on the tooltip layer.
     pub fn show(self, ctx: &egui::Context, anchor: Rect, side: Side) {
+        crate::theme::on_page(ctx, || self.draw(ctx, anchor, side));
+    }
+
+    fn draw(self, ctx: &egui::Context, anchor: Rect, side: Side) {
         let theme = Theme::of(ctx);
         let c = &theme.c;
         let (pos, align) = match side {

@@ -1099,7 +1099,7 @@ html[data-density="compact"] .voice-room-seat {
    speaker in green. */
 .voice-stage[data-view="people"] .gel-avatar.is-speaking {
   box-shadow: none;
-  outline: 3px solid var(--lr-speaking);
+  outline: 3px solid var(--lr-online);
   outline-offset: 2px;
 }
 .voice-stage[data-view="people"] .gel-avatar.is-speaking::after {
@@ -1570,7 +1570,7 @@ a.voice-session-link:hover > span {
 }
 .voice-control-compact.is-talking,
 .voice-control-compact.is-talking:hover {
-  color: var(--lr-speaking);
+  color: var(--lr-online);
 }
 .voice-control-badge {
   font: var(--lr-type-caps);
@@ -2396,10 +2396,10 @@ html[data-reduced-motion="true"]
 }
 .voice-video-tile::before {
   box-shadow: inset 0 0 22px 6px
-    color-mix(in srgb, var(--lr-speaking) 50%, transparent);
+    color-mix(in srgb, var(--lr-online) 50%, transparent);
 }
 .voice-video-tile::after {
-  box-shadow: inset 0 0 0 3px var(--lr-speaking);
+  box-shadow: inset 0 0 0 3px var(--lr-online);
 }
 .voice-video-tile.is-speaking::after {
   opacity: 1;

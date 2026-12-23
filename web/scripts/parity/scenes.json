@@ -1663,6 +1663,12 @@
       "before": "theme lena light"
     },
     {
+      "name": "light-dark-sidebars",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena light-dark-sidebars"
+    },
+    {
       "name": "light-dm",
       "path": "/d/{dm}",
       "user": "lena",

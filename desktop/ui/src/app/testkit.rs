@@ -642,9 +642,10 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
         ("GET", "/notification-privacy") => {
             Reply::json(json!({"hide_content": false, "reactions": "dms", "live_notices": true}))
         }
-        ("GET", "/me/themes") => {
-            Reply::json(json!({"version": 1, "revision": 0, "active": "dark", "customThemes": []}))
-        }
+        ("GET", "/me/themes/v2") => Reply::json(json!({
+            "version": 2, "revision": 0, "active": "dark",
+            "system": {"light": "light", "dark": "dark"}, "customThemes": [],
+        })),
         _ => Reply::error(404, "not_found"),
     }
 }

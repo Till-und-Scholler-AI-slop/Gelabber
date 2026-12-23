@@ -6,7 +6,7 @@ use crate::models::{
     ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
     PresenceMode, ProfilePatch, ThemeDocument, TypingStyle, base_slug,
 };
-use crate::store::{AccountClosed, Notice, OpState, Session};
+use crate::store::{AccountClosed, Notice, OpState, Session, State};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -114,12 +114,59 @@ impl Client {
 
     /// Op key `themes`; `theme_conflict` when another device saved first.
     pub fn save_themes(&self, doc: ThemeDocument) {
-        let http = self.http().clone();
-        self.run(
-            "themes",
-            async move { http.put_themes(&doc).await },
-            |s, doc| s.themes = Some(doc),
-        );
+        let op = self.begin("themes");
+        let this = self.clone();
+        self.spawn(async move {
+            match this.http().put_themes(&doc).await {
+                Ok(doc) => {
+                    this.write_in(op.epoch, |s| {
+                        s.ops.insert(op.key, OpState::Done);
+                        s.themes = Some(doc);
+                    });
+                }
+                Err(error) if this.epoch() == op.epoch => this.fail_op(&op.key, error),
+                Err(_) => {}
+            }
+            this.catch_up_themes().await;
+        });
+    }
+
+    /// The gateway said the account's themes are at `revision` now.
+    pub(crate) fn themes_announced(&self, revision: i64) {
+        self.write(|s| s.themes_announced = s.themes_announced.max(revision));
+        let this = self.clone();
+        self.spawn(async move { this.catch_up_themes().await });
+    }
+
+    /// The socket is back: a `th` sent while it was down reached nobody
+    /// here, so the next revision counts as announced. A save on its way
+    /// brings that revision itself, or fails and reads the themes.
+    pub(super) fn themes_may_have_changed(&self) {
+        let next = self.with_state(|s| s.themes.as_ref().map_or(0, |t| t.revision + 1));
+        self.themes_announced(next);
+    }
+
+    /// Reads the themes again when another device changed them. The own
+    /// change is announced too, often before its answer: [`Self::save_themes`]
+    /// ends here, so a save on its way is waited for.
+    async fn catch_up_themes(&self) {
+        let behind = |s: &State| {
+            !matches!(s.ops.get("themes"), Some(OpState::Pending))
+                && s.themes
+                    .as_ref()
+                    .is_none_or(|t| t.revision < s.themes_announced)
+        };
+        let epoch = self.epoch();
+        if !self.with_state(behind) {
+            return;
+        }
+        if let Ok(doc) = self.http().themes().await {
+            self.write_in(epoch, |s| {
+                if behind(s) {
+                    s.themes = Some(doc);
+                }
+            });
+        }
     }
 
     /// Op key `notifications`; settings and unread levels are refetched.

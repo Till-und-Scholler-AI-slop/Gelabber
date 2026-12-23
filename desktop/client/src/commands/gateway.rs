@@ -338,6 +338,7 @@ impl Client {
             ServerFrame::Blocks => self.blocks_changed(),
             ServerFrame::Nicknames => self.load_nicknames(),
             ServerFrame::Privacy => self.load_privacy(),
+            ServerFrame::Themes { n } => self.themes_announced(n),
             ServerFrame::Rail => self.refresh_servers(),
             ServerFrame::Scheduled => self.load_scheduled(),
             ServerFrame::Bookmarks { n } => {
@@ -571,6 +572,8 @@ impl Client {
         if let Some(server) = self.with_state(State::overview_shown) {
             self.load_events(server);
         }
+        // And `th`: another device changed the themes (GEL-220).
+        self.themes_may_have_changed();
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();

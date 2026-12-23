@@ -72,7 +72,6 @@ presets the port must re-implement `derivedColors` + `themeVariables` 1:1.
 | `--lr-on-live` | readableInk(live) | `#111111` | `#111111` |
 | `--lr-live-text` | ensureContrast(live,[bg,panel,surface]) | `#ff7b5c` | `#ad4a20` |
 | `--lr-backdrop` | fixed | `rgba(9,12,13,0.72)` | `rgba(37,40,41,0.45)` |
-| `--lr-speaking` | `var(--lr-online)` (`index.css:95`) | `#85d69b` | `#287a45` |
 
 Tile tints (`--lr-tile-1..8`, `model.ts:178-180, 229-236, 335-337`): hues
 `[18,42,88,145,188,214,258,322]`; dark `hsl(h,.30,.30)`, light `hsl(h,.45,.85)`, then
@@ -709,7 +708,7 @@ radius 7) › `a.channel-row-link` (flex 1, padding 0 10px, gap 10px, full heigh
 | Row | 28 tall, full row width (207), flex, centred, gap 8, padding 0 8px 0 36px, radius 7, 13px weight 400, `--lr-muted`; hover bg `--lr-hover`; title "Dein Profil" (self) / "Profil und Lautstärke" |
 | Avatar | 20×20 circle, initials 600 9px (5.x), on `personTint` tile; image cover |
 | Name | flex 1, ellipsis; speaking → `--lr-text` |
-| Speaking avatar | ring `0 0 0 2px --lr-speaking` + glow (`0 0 0 4px speaking@30%`, `0 0 8px 4px speaking@45%`) pulsing opacity .45↔1 over 1.2s ease-in-out (`index.css:1258-1288`). Only when not muted/deafened |
+| Speaking avatar | ring `0 0 0 2px --lr-online` + glow (`0 0 0 4px speaking@30%`, `0 0 8px 4px speaking@45%`) pulsing opacity .45↔1 over 1.2s ease-in-out (`index.css:1258-1288`). Only when not muted/deafened |
 | Live | `LiveIcon` 13px, `--lr-live-text`, title "Live" |
 | Live preview card (GEL-222, ui-voice.md §9) | where that Live has a preview picture: a pointer resting on the `LiveIcon`, or keyboard focus on the row, shows it in a tooltip's place (above, below where there is no room) and instead of it: 320×180, the whole picture on black, radius sm, padding 4, bg elevated, border 1. Touch: it stands above the entries of the row's menu (long press). Without a picture the title shows as before |
 | Locally muted (not self) | `SpeakerOffIcon` 16px, `--lr-muted`, title "Lokal stummgeschaltet" (`UserVolumeControl.tsx:98-105`, `index.css:2213-2217`) |

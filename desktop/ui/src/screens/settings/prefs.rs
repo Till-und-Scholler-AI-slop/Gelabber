@@ -498,7 +498,10 @@ pub struct Prefs {
     pub only_with_picture: bool,
     /// "Technische Angaben" on every large picture.
     pub picture_stats: bool,
-    /// The account's last theme, painted at start before /me/themes answers.
+    /// This device's own theme (GEL-220), which wins over the account's
+    /// until it is switched off; `None` follows the account.
+    pub device_theme: Option<String>,
+    /// The last theme shown, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
     /// signed out (the web's `localStorage["gelabber.locale"]`).
@@ -599,6 +602,7 @@ impl Default for Prefs {
             hide_own_picture: false,
             only_with_picture: false,
             picture_stats: false,
+            device_theme: None,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -806,6 +810,10 @@ impl Prefs {
             hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
             only_with_picture: b("onlyWithPicture", d.only_with_picture),
             picture_stats: b("pictureStats", d.picture_stats),
+            device_theme: v
+                .get("deviceTheme")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -948,6 +956,9 @@ impl Prefs {
         put("videoVolume", json!(self.video_volume));
         put("videoMuted", json!(self.video_muted));
         put("videoSpeed", json!(self.video_speed));
+        if let Some(id) = &self.device_theme {
+            put("deviceTheme", json!(id));
+        }
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }

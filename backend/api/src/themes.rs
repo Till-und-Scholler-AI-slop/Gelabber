@@ -1,5 +1,7 @@
 //! Private, revision-checked account themes. Theme data never contains executable CSS.
-use crate::{AppState, auth::session::CurrentUser, error::ApiError, json::Body};
+use crate::{
+    AppState, auth::session::CurrentUser, error::ApiError, gateway::protocol::UserFrame, json::Body,
+};
 use axum::{
     Router,
     extract::{DefaultBodyLimit, State},
@@ -9,38 +11,68 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use uuid::Uuid;
 
-pub const BUILTINS: &[&str] = &[
-    "dark",
-    "light",
-    "system",
-    "catppuccin",
-    "catppuccin-latte",
-    "nord",
-    "gruvbox",
-    "tokyo-night",
-    "everforest",
-    "kanagawa",
-    "rose-pine",
-    "flexoki-light",
-    "osaka-jade",
-    "matte-black",
-    "ristretto",
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Light,
+    Dark,
+}
+
+impl Mode {
+    /// The Gelabber theme of this mode.
+    fn default_theme(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// "System" takes one theme for each mode ([`SystemPair`]).
+const SYSTEM: &str = "system";
+
+const BUILTINS: &[(&str, Mode)] = &[
+    ("dark", Mode::Dark),
+    ("light", Mode::Light),
+    (LIGHT_DARK_SIDEBARS, Mode::Light),
+    ("catppuccin", Mode::Dark),
+    ("catppuccin-latte", Mode::Light),
+    ("nord", Mode::Dark),
+    ("gruvbox", Mode::Dark),
+    ("tokyo-night", Mode::Dark),
+    ("everforest", Mode::Dark),
+    ("kanagawa", Mode::Dark),
+    ("rose-pine", Mode::Light),
+    ("flexoki-light", Mode::Light),
+    ("osaka-jade", Mode::Dark),
+    ("matte-black", Mode::Dark),
+    ("ristretto", Mode::Dark),
 ];
 
+/// New with version 2 of the document: version 1 clients do not know it.
+const LIGHT_DARK_SIDEBARS: &str = "light-dark-sidebars";
+
+fn builtin_mode(id: &str) -> Option<Mode> {
+    BUILTINS.iter().find(|(b, _)| *b == id).map(|(_, m)| *m)
+}
+
+/// Version 2 may carry sidebar colours, version 1 has none.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Theme {
+struct Theme {
     version: u8,
     id: String,
     name: String,
-    mode: String,
+    mode: Mode,
     style: String,
     colors: Colors,
 }
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Colors {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Colors {
     background: String,
     panel: String,
     surface: String,
@@ -49,56 +81,86 @@ pub struct Colors {
     muted: String,
     accent: String,
     border: String,
+    /// Text on the sidebars (`panel`, `rail`) in place of `text` and
+    /// `muted`: both or neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidebar_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidebar_muted: Option<String>,
 }
+
+/// The theme "System" shows while the device is light and while it is dark.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SystemPair {
+    light: String,
+    dark: String,
+}
+
+impl Default for SystemPair {
+    fn default() -> Self {
+        Self {
+            light: Mode::Light.default_theme().into(),
+            dark: Mode::Dark.default_theme().into(),
+        }
+    }
+}
+
+/// An account's themes. Stored as version 2; a row from before it is
+/// version 1, without `system`, and becomes version 2 with the next save.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ThemeDocument {
+struct ThemeDocument {
     version: u8,
     revision: i64,
     active: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    system: Option<SystemPair>,
     custom_themes: Vec<Theme>,
 }
+
 impl Default for ThemeDocument {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             revision: 0,
             active: "dark".into(),
+            system: Some(SystemPair::default()),
             custom_themes: vec![],
         }
     }
 }
+
 fn invalid() -> ApiError {
     ApiError::BadRequest("Invalid theme document".into())
 }
-impl ThemeDocument {
-    fn validate(&self) -> Result<(), ApiError> {
-        if self.version != 1
-            || self.revision < 0
-            || self.revision >= 9_007_199_254_740_991
-            || self.custom_themes.len() > 50
-        {
-            return Err(invalid());
-        }
-        let mut ids = HashSet::new();
-        for t in &self.custom_themes {
-            let id =
-                t.id.strip_prefix("custom-")
-                    .and_then(|s| uuid::Uuid::parse_str(s).ok());
-            if t.version != 1
-                || id.is_none()
-                || t.id.len() != 43
-                || !ids.insert(t.id.as_str())
-                || t.name.trim().is_empty()
-                || t.name.chars().count() > 60
-                || t.name.chars().any(char::is_control)
-                || !["light", "dark"].contains(&t.mode.as_str())
-                || !["clear", "soft", "terminal"].contains(&t.style.as_str())
-            {
-                return Err(invalid());
-            }
-            let c = &t.colors;
-            for value in [
+
+fn is_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+impl Theme {
+    fn is_valid(&self) -> bool {
+        let id = self
+            .id
+            .strip_prefix("custom-")
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let c = &self.colors;
+        let sidebars = match (&c.sidebar_text, &c.sidebar_muted) {
+            (None, None) => self.version == 1 || self.version == 2,
+            (Some(text), Some(muted)) => self.version == 2 && is_color(text) && is_color(muted),
+            _ => false,
+        };
+        sidebars
+            && id.is_some()
+            && self.id.len() == 43
+            && !self.name.trim().is_empty()
+            && self.name.chars().count() <= 60
+            && !self.name.chars().any(char::is_control)
+            && ["clear", "soft", "terminal"].contains(&self.style.as_str())
+            && [
                 &c.background,
                 &c.panel,
                 &c.surface,
@@ -107,65 +169,185 @@ impl ThemeDocument {
                 &c.muted,
                 &c.accent,
                 &c.border,
-            ] {
-                if value.len() != 7
-                    || !value.starts_with('#')
-                    || !value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
-                {
-                    return Err(invalid());
-                }
-            }
-        }
-        if !BUILTINS.contains(&self.active.as_str()) && !ids.contains(self.active.as_str()) {
-            return Err(invalid());
-        }
-        Ok(())
+            ]
+            .into_iter()
+            .all(|value| is_color(value))
     }
 }
+
+impl ThemeDocument {
+    fn mode_of(&self, id: &str) -> Option<Mode> {
+        builtin_mode(id).or_else(|| {
+            self.custom_themes
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.mode)
+        })
+    }
+
+    fn validate(&self, version: u8) -> Result<(), ApiError> {
+        let mut ids = HashSet::new();
+        let pair_fits = self.system.as_ref().is_none_or(|pair| {
+            self.mode_of(&pair.light) == Some(Mode::Light)
+                && self.mode_of(&pair.dark) == Some(Mode::Dark)
+        });
+        let valid = self.version == version
+            && (0..9_007_199_254_740_991).contains(&self.revision)
+            && self.custom_themes.len() <= 50
+            && self
+                .custom_themes
+                .iter()
+                .all(|t| t.is_valid() && ids.insert(t.id.as_str()))
+            && (self.active == SYSTEM || self.mode_of(&self.active).is_some())
+            && pair_fits;
+        if valid { Ok(()) } else { Err(invalid()) }
+    }
+}
+
+/// What clients from before version 2 read and write at `/api/me/themes`:
+/// version 1 of the document. They refuse every field and id they do not
+/// know (remove in v0.33).
+mod v1 {
+    use super::*;
+
+    /// `doc` without what version 1 has no place for.
+    pub(super) fn view(mut doc: ThemeDocument) -> ThemeDocument {
+        doc.version = 1;
+        doc.system = None;
+        if doc.active == LIGHT_DARK_SIDEBARS {
+            doc.active = Mode::Light.default_theme().into();
+        }
+        for theme in &mut doc.custom_themes {
+            theme.version = 1;
+            theme.colors.sidebar_text = None;
+            theme.colors.sidebar_muted = None;
+        }
+        doc
+    }
+
+    /// `sent`, a version 1 document, as the successor of `stored`: what its
+    /// client was not shown stays, as far as it still fits.
+    pub(super) fn merge(mut sent: ThemeDocument, stored: ThemeDocument) -> ThemeDocument {
+        sent.version = 2;
+        for theme in &mut sent.custom_themes {
+            if let Some(old) = stored.custom_themes.iter().find(|t| t.id == theme.id) {
+                theme.version = old.version;
+                theme.colors.sidebar_text = old.colors.sidebar_text.clone();
+                theme.colors.sidebar_muted = old.colors.sidebar_muted.clone();
+            }
+        }
+        // The client deleted a theme of the pair, or changed its mode.
+        let mut pair = stored.system.clone().unwrap_or_default();
+        for (id, mode) in [(&mut pair.light, Mode::Light), (&mut pair.dark, Mode::Dark)] {
+            if sent.mode_of(id) != Some(mode) {
+                *id = mode.default_theme().into();
+            }
+        }
+        sent.system = Some(pair);
+        let active = stored.active.clone();
+        if sent.active == view(stored).active {
+            sent.active = active;
+        }
+        sent
+    }
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/me/themes", get(read).put(write))
+        .route("/api/me/themes", get(read_v1).put(write_v1))
+        .route("/api/me/themes/v2", get(read).put(write))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
+
 async fn read(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<ThemeDocument>, ApiError> {
-    let row: Option<(i64, Value)> =
-        sqlx::query_as("SELECT revision, document FROM account_themes WHERE user_id = $1")
-            .bind(user.id)
-            .fetch_optional(&state.db)
-            .await?;
-    let mut doc = match row {
-        Some((revision, value)) => {
-            let mut d: ThemeDocument =
-                serde_json::from_value(value).map_err(|e| ApiError::Internal(e.to_string()))?;
-            d.revision = revision;
-            d
-        }
-        None => ThemeDocument::default(),
-    };
-    // Keep the database revision authoritative.
-    doc.version = 1;
-    Ok(Json(doc))
+    Ok(Json(load(&state, user.id).await?))
 }
+
 async fn write(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Body(mut doc): Body<ThemeDocument>,
 ) -> Result<Json<ThemeDocument>, ApiError> {
-    doc.validate()?;
+    doc.system.get_or_insert_default();
+    doc.validate(2)?;
+    Ok(Json(save(&state, user.id, doc).await?))
+}
+
+async fn read_v1(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Json<ThemeDocument>, ApiError> {
+    Ok(Json(v1::view(load(&state, user.id).await?)))
+}
+
+async fn write_v1(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Body(doc): Body<ThemeDocument>,
+) -> Result<Json<ThemeDocument>, ApiError> {
+    // Version 1 has no pair, no sidebar colours and not the new built-in.
+    if doc.system.is_some()
+        || doc.active == LIGHT_DARK_SIDEBARS
+        || doc.custom_themes.iter().any(|t| t.version != 1)
+    {
+        return Err(invalid());
+    }
+    doc.validate(1)?;
+    let stored = load(&state, user.id).await?;
+    if stored.revision != doc.revision {
+        return Err(ApiError::ThemeConflict);
+    }
+    // `save` compares the revision again, so what was merged is what it replaces.
+    let saved = save(&state, user.id, v1::merge(doc, stored)).await?;
+    Ok(Json(v1::view(saved)))
+}
+
+async fn load(state: &AppState, user_id: Uuid) -> Result<ThemeDocument, ApiError> {
+    let row: Option<(i64, Value)> =
+        sqlx::query_as("SELECT revision, document FROM account_themes WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((revision, value)) = row else {
+        return Ok(ThemeDocument::default());
+    };
+    let mut doc: ThemeDocument =
+        serde_json::from_value(value).map_err(|e| ApiError::Internal(e.to_string()))?;
+    // Keep the database revision authoritative.
+    doc.revision = revision;
+    doc.version = 2;
+    doc.system.get_or_insert_default();
+    Ok(doc)
+}
+
+/// Stores `doc` in place of the revision it names, and tells the account's
+/// other devices.
+async fn save(
+    state: &AppState,
+    user_id: Uuid,
+    mut doc: ThemeDocument,
+) -> Result<ThemeDocument, ApiError> {
     let previous = doc.revision;
     doc.revision += 1;
     let value = serde_json::to_value(&doc).map_err(|e| ApiError::Internal(e.to_string()))?;
     // Creation and updates each atomically compare the caller's revision.
     let revision: Option<i64> = if previous == 0 {
         sqlx::query_scalar("INSERT INTO account_themes (user_id, revision, document) VALUES ($1, 1, $2) ON CONFLICT (user_id) DO NOTHING RETURNING revision")
-            .bind(user.id).bind(value).fetch_optional(&state.db).await?
+            .bind(user_id).bind(value).fetch_optional(&state.db).await?
     } else {
         sqlx::query_scalar("UPDATE account_themes SET revision = revision + 1, document = $2, updated_at = now() WHERE user_id = $1 AND revision = $3 RETURNING revision")
-            .bind(user.id).bind(value).bind(previous).fetch_optional(&state.db).await?
+            .bind(user_id).bind(value).bind(previous).fetch_optional(&state.db).await?
     };
     doc.revision = revision.ok_or(ApiError::ThemeConflict)?;
-    Ok(Json(doc))
+    if let Err(error) = state
+        .gateway
+        .publish_user(user_id, &UserFrame::Themes { n: doc.revision })
+        .await
+    {
+        tracing::debug!(error = error.code(), "themes not announced");
+    }
+    Ok(doc)
 }

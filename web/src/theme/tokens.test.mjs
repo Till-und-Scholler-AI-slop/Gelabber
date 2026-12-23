@@ -1,5 +1,5 @@
 // The desktop app (desktop/ui/src/theme.rs) derives the same tokens from a
-// theme's eight colours by hand. Both sides check themselves against
+// theme's colours by hand. Both sides check themselves against
 // tokens.fixture.json, so neither can drift from the other unnoticed (#561).
 //
 // After a deliberate change to model.ts or the presets:
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { themesCss } from "../public/themes.ts";
-import { themeVariables } from "./model.ts";
+import { sidebarPalette, themeVariables } from "./model.ts";
 import { BUILTIN_THEMES } from "./presets.ts";
 
 const FIXTURE = fileURLToPath(
@@ -20,27 +20,34 @@ const FIXTURE = fileURLToPath(
 );
 
 /** The tokens both clients compute: hex colours and px radii. */
+function picked(theme) {
+  return Object.fromEntries(
+    Object.entries(themeVariables(theme))
+      .filter(
+        ([name, value]) =>
+          name.startsWith("--lr-") &&
+          (/^#[0-9a-f]{6}$/i.test(value) || /^\d+(\.\d+)?px$/.test(value)),
+      )
+      .map(([name, value]) => [name, value.toLowerCase()])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 function tokens() {
   return Object.fromEntries(
     BUILTIN_THEMES.map((theme) => {
-      const variables = themeVariables(theme);
-      const picked = Object.fromEntries(
-        Object.entries(variables)
-          .filter(
-            ([name, value]) =>
-              name.startsWith("--lr-") &&
-              (/^#[0-9a-f]{6}$/i.test(value) || /^\d+(\.\d+)?px$/.test(value)),
-          )
-          .map(([name, value]) => [name, value.toLowerCase()])
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
+      const sidebars = sidebarPalette(theme);
       return [
         theme.id,
         {
           mode: theme.mode,
           style: theme.style,
           colors: theme.colors,
-          tokens: picked,
+          tokens: picked(theme),
+          // Drawn in the sidebars, by a theme with its own colours there.
+          ...(sidebars && {
+            sidebars: { mode: sidebars.mode, tokens: picked(sidebars) },
+          }),
         },
       ];
     }),

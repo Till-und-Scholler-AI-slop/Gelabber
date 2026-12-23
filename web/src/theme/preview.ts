@@ -15,7 +15,8 @@ export function endThemePreview(): void {
   useThemePreview.setState({ id: null });
 }
 
-/** The theme the app shows: a preview, else the account's active theme. */
+/** The theme the app shows: a preview, else the one chosen for this device or
+ * the account. */
 export function displayedThemeId(active: string, preview: string | null) {
   return preview ?? active;
 }

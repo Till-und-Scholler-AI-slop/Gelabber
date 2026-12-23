@@ -33,13 +33,15 @@ import {
   type MessageScale,
   type UiScale,
 } from "../interface/preferences.ts";
+import { retryThemes, syncThemes, useAccountThemes } from "../theme/account.ts";
+import { chooseTheme, ownThemeId, useDeviceTheme } from "../theme/device.ts";
+import type { ThemeDefinition } from "../theme/model.ts";
 import {
-  changeTheme,
-  retryThemes,
-  syncThemes,
-  useAccountThemes,
-} from "../theme/account.ts";
-import { BUILTIN_THEMES, builtinTheme, themeName } from "../theme/presets.ts";
+  BUILTIN_THEMES,
+  builtinTheme,
+  systemThemes,
+  themeName,
+} from "../theme/presets.ts";
 
 /** Each text size's name in the catalog; the stored keys start with digits. */
 const SCALE_LABELS = {
@@ -70,15 +72,8 @@ const MESSAGE_SCALE_LABELS = {
 const MODES = ["light", "dark", "system"] as const;
 
 /** A small picture of the theme on its card: page, panel, text and accent. */
-function ModeSwatch({ id }: { id: "light" | "dark" | "system" }) {
-  if (id === "system")
-    return (
-      <span className="settings-mode-swatch settings-mode-swatch--split">
-        <ModeSwatch id="light" />
-        <ModeSwatch id="dark" />
-      </span>
-    );
-  const { colors } = builtinTheme(id);
+function ModeSwatch({ theme }: { theme: ThemeDefinition }) {
+  const { colors } = theme;
   return (
     <span
       className="settings-mode-swatch"
@@ -145,7 +140,13 @@ export function AppearanceSettings() {
   const drawnScale = useDrawnScale();
   const themes = useAccountThemes();
   const status = useInlineStatus();
-  const active = themes.doc.active;
+  // This device's own theme, chosen in Themes, else the account's.
+  const own = ownThemeId(
+    themes.doc,
+    useDeviceTheme((s) => s.id),
+  );
+  const active = own ?? themes.doc.active;
+  const system = systemThemes(themes.doc);
   // Not disabled while a choice saves: a disabled radio would drop the
   // keyboard focus that just picked it.
   const unavailable =
@@ -169,7 +170,7 @@ export function AppearanceSettings() {
       <SettingsGroup
         section="color-scheme"
         title={t("appearance.colorScheme")}
-        scope="account"
+        scope={own === null ? "account" : "device"}
       >
         <div className="settings-mode-options">
           {MODES.map((mode) => (
@@ -183,7 +184,7 @@ export function AppearanceSettings() {
                 onChange={async () => {
                   if (saving) return;
                   status.show(
-                    (await changeTheme({ kind: "apply", id: mode }))
+                    (await chooseTheme(mode, themes.doc))
                       ? { tone: "success", message: translate(common, "saved") }
                       : {
                           tone: "error",
@@ -192,7 +193,14 @@ export function AppearanceSettings() {
                   );
                 }}
               />
-              <ModeSwatch id={mode} />
+              {mode === "system" ? (
+                <span className="settings-mode-swatch settings-mode-swatch--split">
+                  <ModeSwatch theme={system.light} />
+                  <ModeSwatch theme={system.dark} />
+                </span>
+              ) : (
+                <ModeSwatch theme={builtinTheme(mode)} />
+              )}
               <span className="ui-choice-text">
                 {t(`appearance.mode.${mode}`)}
                 <small>

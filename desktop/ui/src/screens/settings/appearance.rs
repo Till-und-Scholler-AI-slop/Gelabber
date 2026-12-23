@@ -156,7 +156,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             Some(_) => s.status.error(ui, common::not_saved()),
         }
     }
-    let active = sync.doc.active.clone();
+    // This device's own theme, chosen in Themes, else the account's.
+    let own = themes::own_theme(ui.ctx(), &sync.doc);
+    let scope = if own.is_some() {
+        Scope::Device
+    } else {
+        Scope::Account
+    };
+    let active = own.unwrap_or_else(|| sync.doc.active.clone());
     // Not loaded yet, or stuck on a change the server did not take: the
     // cards cannot be chosen and say so (GEL-447), as the web's disabled
     // radios. Not while a choice saves: that would drop the keyboard focus
@@ -168,26 +175,15 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui,
         Section::ColorScheme,
         texts::appearance_color_scheme(),
-        Scope::Account,
+        scope,
     );
     ui.add_space(4.0);
     let top = ui.cursor().min;
     let card_h = 126.3;
     let mut arrowed = None;
-    // "System" with the desktop theme's own palette shows that palette and
-    // where it comes from.
-    let (system, source) = themes::system_theme(ui.ctx());
-    let desktop = matches!(
-        source,
-        themes::SystemSource::Omarchy(_) | themes::SystemSource::Kde
-    );
+    let [light, dark] = themes::system_themes(&sync.doc);
     for (i, (id, label, hint)) in MODES.iter().enumerate() {
-        let label = label();
-        let hint = match source {
-            themes::SystemSource::Scheme => hint().to_owned(),
-            _ if *id == "system" => source.hint(),
-            _ => hint().to_owned(),
-        };
+        let (label, hint) = (label(), hint());
         let rect = cards.rect(top, i, card_h);
         let wid = Id::unique(("gelabber-mode", *id));
         let checked = active == *id;
@@ -258,10 +254,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             vec2(rect.width() - 26.0, 56.0),
         );
         let r = theme.radius.sm.round() as u8;
-        if *id == "system" && desktop {
-            swatch(ui, sw, &system.colors, corner(theme.radius.sm), [true; 4]);
-        } else if *id == "system" {
-            let (l, d) = (preset("light").colors, preset("dark").colors);
+        if *id == "system" {
             let half = sw.width() / 2.0;
             let left = Rect::from_min_size(sw.min, vec2(half, sw.height()));
             let right =
@@ -269,7 +262,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 left,
-                &l,
+                &light.colors,
                 egui::CornerRadius {
                     nw: r,
                     sw: r,
@@ -281,7 +274,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 right,
-                &d,
+                &dark.colors,
                 egui::CornerRadius {
                     nw: 0,
                     sw: 0,
@@ -307,7 +300,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         );
         let x = rect.left() + 43.0;
         Block::single(ui, label, text::UI, c.text).paint(ui.painter(), pos2(x, rect.top() + 77.0));
-        Block::single(ui, &hint, text::META, c.muted).paint(
+        Block::single(ui, hint, text::META, c.muted).paint(
             ui.painter(),
             pos2(x, rect.top() + 77.0 + text::UI.line_px() + 2.0),
         );
@@ -319,7 +312,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             });
         }
         if response.clicked() && !checked && !sync.saving && sync.ready {
-            themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
+            themes::choose_theme(ui.ctx(), app, &sync.doc, id);
             s.waiting = true;
         }
     }
@@ -327,7 +320,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         let id = MODES[next].0;
         ui.memory_mut(|m| m.request_focus(Id::unique(("gelabber-mode", id))));
         if active != id && !sync.saving && sync.ready {
-            themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
+            themes::choose_theme(ui.ctx(), app, &sync.doc, id);
             s.waiting = true;
         }
     }
@@ -868,16 +861,16 @@ mod tab_tests {
         let (held, loads) = (release.clone(), Arc::new(AtomicUsize::new(0)));
         let counted = loads.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
-            ("GET", "/me/themes") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
+            ("GET", "/me/themes/v2") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
                 Some(Reply::error(500, "internal"))
             }
-            ("GET", "/me/themes") => {
+            ("GET", "/me/themes/v2") => {
                 while !held.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 workspace(method, path)
             }
-            ("PUT", "/me/themes") => Some(Reply::json(serde_json::from_str(body).unwrap())),
+            ("PUT", "/me/themes/v2") => Some(Reply::json(serde_json::from_str(body).unwrap())),
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, "/settings/appearance");
@@ -927,7 +920,7 @@ mod tab_tests {
         wait_for(&mut harness, "the document", |h| !light(h));
         click(&mut harness, "Hell");
         wait_for_label(&mut harness, "Gespeichert.");
-        assert!(api.saw("PUT /me/themes"));
+        assert!(api.saw("PUT /me/themes/v2"));
     }
 
     /// GEL-252: the hint under "Bewegung reduzieren" follows the choice, and

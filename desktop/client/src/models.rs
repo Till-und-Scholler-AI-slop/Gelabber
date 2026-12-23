@@ -725,23 +725,44 @@ impl std::fmt::Debug for RegisterBody {
 
 // ------------------------------------------------------------------- themes
 
-/// `GET/PUT /api/me/themes`, the only camelCase shape of the API. The server
-/// refuses unknown keys, so nothing may be added here.
+/// `GET/PUT /api/me/themes/v2`, the only camelCase shape of the API. The
+/// server refuses unknown keys, so nothing may be added here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeDocument {
     pub version: u8,
     pub revision: i64,
     pub active: String,
+    /// Absent in version 1, which [`Http::themes`](crate::Http::themes)
+    /// reads from an older server.
+    #[serde(default)]
+    pub system: SystemPair,
     pub custom_themes: Vec<Theme>,
+}
+
+/// The theme "System" shows while the device is light and while it is dark.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemPair {
+    pub light: String,
+    pub dark: String,
+}
+
+impl Default for SystemPair {
+    fn default() -> Self {
+        Self {
+            light: "light".into(),
+            dark: "dark".into(),
+        }
+    }
 }
 
 impl Default for ThemeDocument {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             revision: 0,
             active: "dark".into(),
+            system: SystemPair::default(),
             custom_themes: Vec::new(),
         }
     }
@@ -750,6 +771,7 @@ impl Default for ThemeDocument {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
+    /// 2 with sidebar colours, which version 1 does not know.
     pub version: u8,
     /// `custom-<uuid>`.
     pub id: String,
@@ -762,6 +784,7 @@ pub struct Theme {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThemeColors {
     pub background: String,
     pub panel: String,
@@ -771,6 +794,11 @@ pub struct ThemeColors {
     pub muted: String,
     pub accent: String,
     pub border: String,
+    /// Text on the sidebars in place of `text` and `muted`: both or neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_muted: Option<String>,
 }
 
 // ------------------------------------------------------------------ servers
@@ -5964,6 +5992,10 @@ pub enum ServerFrame {
     /// `/privacy`.
     #[serde(rename = "pv")]
     Privacy,
+    /// The account's themes are at revision `n` now (GEL-220): fetch them
+    /// unless they are already.
+    #[serde(rename = "th")]
+    Themes { n: i64 },
     /// The account arranged its servers anew on some device (GEL-189,
     /// GEL-192): fetch the list again.
     #[serde(rename = "so")]

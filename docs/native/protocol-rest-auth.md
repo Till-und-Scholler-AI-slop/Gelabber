@@ -507,17 +507,21 @@ Keys are **camelCase** here (only place in the API). `deny_unknown_fields` on ev
 
 | Key | Type | Rule |
 |---|---|---|
-| `version` | number | must be `1` |
+| `version` | number | must be `2` |
 | `revision` | integer | ≥ 0, < 2^53−1; the server's revision you are based on |
-| `active` | string | one of the built-ins `dark`, `light`, `system`, `catppuccin`, `catppuccin-latte`, `nord`, `gruvbox`, `tokyo-night`, `everforest`, `kanagawa`, `rose-pine`, `flexoki-light`, `osaka-jade`, `matte-black`, `ristretto` (`themes.rs:13-29`) or the id of an entry in `customThemes` |
+| `active` | string | one of the built-ins `dark`, `light`, `light-dark-sidebars`, `system`, `catppuccin`, `catppuccin-latte`, `nord`, `gruvbox`, `tokyo-night`, `everforest`, `kanagawa`, `rose-pine`, `flexoki-light`, `osaka-jade`, `matte-black`, `ristretto` (`BUILTINS`) or the id of an entry in `customThemes` |
+| `system` | `{light, dark}` | the themes `system` shows while the device is light and while it is dark: a built-in or an entry in `customThemes`, each of that mode |
 | `customThemes` | array of Theme, ≤ 50 | unique ids |
 
-`Theme`: `{version: 1, id: "custom-<uuid>" (exactly 43 chars), name (trimmed non-empty, ≤ 60 chars, no control chars), mode: "light"|"dark", style: "clear"|"soft"|"terminal", colors: {background, panel, surface, rail, text, muted, accent, border}}`; every colour `#` + 6 hex digits.
+`Theme`: `{version: 1 | 2, id: "custom-<uuid>" (exactly 43 chars), name (trimmed non-empty, ≤ 60 chars, no control chars), mode: "light"|"dark", style: "clear"|"soft"|"terminal", colors: {background, panel, surface, rail, text, muted, accent, border, sidebarText?, sidebarMuted?}}`; every colour `#` + 6 hex digits. The two sidebar colours come together and only with `version: 2`: text and secondary text on the rail and the sidebars (`panel`, `rail`); the chat then derives its own raised areas from `background` and `surface`.
+
+A theme for one device stays on that device (web `localStorage` `gelabber.themes.device`, native `deviceTheme` in `settings.json`) and never reaches the server.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/me/themes` | — | `200 ThemeDocument`; account without row → `{"version":1,"revision":0,"active":"dark","customThemes":[]}` | 401 |
-| `PUT /api/me/themes` | full `ThemeDocument` with the `revision` last read; body ≤ 64 KiB (`themes.rs:128`) | `200 ThemeDocument` with `revision` = old + 1 | `400 bad_request` invalid document, unknown key, or body > 64 KiB (the JSON extractor maps the length-limit rejection to the envelope, not a plain 413); `409 theme_conflict` when the stored revision ≠ sent revision (or a row exists and sent revision is 0) |
+| `GET /api/me/themes/v2` | — | `200 ThemeDocument`, also for a document stored before version 2; account without row → `{"version":2,"revision":0,"active":"dark","system":{"light":"light","dark":"dark"},"customThemes":[]}` | 401 |
+| `PUT /api/me/themes/v2` | full `ThemeDocument` with the `revision` last read; body ≤ 64 KiB | `200 ThemeDocument` with `revision` = old + 1; the account's other sockets get `th` (protocol-gateway §3) | `400 bad_request` invalid document, unknown key, or body > 64 KiB (the JSON extractor maps the length-limit rejection to the envelope, not a plain 413); `409 theme_conflict` when the stored revision ≠ sent revision (or a row exists and sent revision is 0) |
+| `GET`, `PUT /api/me/themes` (remove in v0.33) | the document of version 1: no `system`, themes without sidebar colours | as above with `version: 1`; `light-dark-sidebars` reads as `light` | as above. A `PUT` keeps what version 1 cannot name: the stored `system` pair and the sidebar colours of the themes it still holds |
 
 Web flow: on sign-in `GET`; if `revision === 0` the device's current local choice is imported via a `PUT` (`account.ts:133-140`). Each change is applied locally first, then `PUT`. While a locally cached change is still pending at load, the status line is `Noch nicht synchronisiert.` (`account.ts:93`). On `409` the UI state is `conflict` with `Auf einem anderen Gerät geändert. Deine Änderung bleibt erhalten. Erneut anwenden übernimmt sie auf den aktuellen Stand.`; "retry" does `GET` then re-applies the pending operation and `PUT`s (`account.ts:180-233`). Other failures: `Noch nicht synchronisiert. Deine Änderung ist hier gespeichert.`; load failure: `Themes konnten nicht geladen werden. Bitte erneut versuchen.`; malformed server document: `Unbekanntes Theme-Format vom Server.` / `Unbekanntes Theme-Format.`; deleting the active custom theme falls back to `active: "dark"`.
 
@@ -1610,7 +1614,7 @@ A native desktop client has no browser push endpoint; it relies on `/ws` while r
 
 ## 14. Startup request set of the web client (for parity)
 
-After `authenticated` the shell (`components/AppShell.tsx:28-57`, `pages/WorkspaceLayout.tsx:61-264`) issues, in parallel: `GET /api/servers`, `GET /api/dms`, `GET /api/messages/unread`, `GET /api/notification-settings`, `GET /api/notification-privacy` (via the toast/live-notice bridges, `messages/useMessageToasts.ts`, `voice/useLiveNotices.ts`), `GET /api/me/themes`, the `/ws` upgrade. `GET /api/push/key` + `POST /api/push/subscriptions` only run when the browser's `Notification.permission === "granted"` and a service worker is active (`pwa/push.ts:34-44`); a native client skips both. Opening a server: `GET /api/servers/{id}`. Opening a channel/DM: `GET …/messages?limit=50` then `PUT …/read`. GIF picker open: `GET /api/gifs`, then trending. Login page: `GET /api/auth/mail`.
+After `authenticated` the shell (`components/AppShell.tsx:28-57`, `pages/WorkspaceLayout.tsx:61-264`) issues, in parallel: `GET /api/servers`, `GET /api/dms`, `GET /api/messages/unread`, `GET /api/notification-settings`, `GET /api/notification-privacy` (via the toast/live-notice bridges, `messages/useMessageToasts.ts`, `voice/useLiveNotices.ts`), `GET /api/me/themes/v2`, the `/ws` upgrade. `GET /api/push/key` + `POST /api/push/subscriptions` only run when the browser's `Notification.permission === "granted"` and a service worker is active (`pwa/push.ts:34-44`); a native client skips both. Opening a server: `GET /api/servers/{id}`. Opening a channel/DM: `GET …/messages?limit=50` then `PUT …/read`. GIF picker open: `GET /api/gifs`, then trending. Login page: `GET /api/auth/mail`.
 
 ---
 
@@ -1696,7 +1700,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | DELETE | /api/me/avatars/{file} | yes (v0.29) | 3 |
 | GET | /api/avatars/{user}/{file}, /api/banners/{user}/{file} | img | 3 |
 | GET | /api/server-avatars/{server}/{user}/{file}, /api/server-banners/{server}/{user}/{file} | img (v0.29) | 3 |
-| GET, PUT | /api/me/themes | yes | 3.3 |
+| GET, PUT | /api/me/themes/v2, /api/me/themes (remove in v0.33) | yes | 3.3 |
 | GET, POST | /api/servers | yes | 4 |
 | GET, PATCH, DELETE | /api/servers/{id} | yes | 4 |
 | POST | /api/servers/{id}/leave | yes | 4 |
@@ -1839,7 +1843,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 ## 17. Gaps and uncertainties
 
 - `transport_allowed` passes when the request has no `Host` header (`auth/mod.rs:547-550`). Over HTTP/2, hyper may expose the authority without a `Host` header, which would let plain-HTTP sign-in through. Not verified; do not rely on it.
-- Plain-text (non-envelope) error bodies: 413 from `DefaultBodyLimit` on raw-byte routes and axum's default 404/405 for unknown routes and methods. The client must map them by status code. Routes that take a JSON `Body<T>` turn an over-limit body into the envelope `400 bad_request` instead (`json.rs:28-40`, `BytesRejection`), e.g. `PUT /api/me/themes` > 64 KiB.
+- Plain-text (non-envelope) error bodies: 413 from `DefaultBodyLimit` on raw-byte routes and axum's default 404/405 for unknown routes and methods. The client must map them by status code. Routes that take a JSON `Body<T>` turn an over-limit body into the envelope `400 bad_request` instead (`json.rs:28-40`, `BytesRejection`), e.g. `PUT /api/me/themes/v2` > 64 KiB.
 - `ApiError::BadRequest(detail)` and `Forbidden(msg)` differ: a 400's `message` is always the generic `Request body could not be read.` (detail logged only), a 403 `forbidden` carries its per-call English text. The UI never shows `message`; it maps `error` to German.
 - Bearer auth and `/ws` versioning do not exist yet (`docs/v0.9-plan.md:97-100, 324-329`). Cookie mode is the only option today. Per-device session lists exist from v0.10 (§2.4).
 - Live gateway frames (`/ws`, `read`, `ns`, message `C/E/D` events whose delta is the same `Message` JSON) are covered by the gateway protocol spec, not here.

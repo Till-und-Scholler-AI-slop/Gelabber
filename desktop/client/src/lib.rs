@@ -1239,4 +1239,40 @@ mod tests {
         assert_eq!(seen.lock().len(), 2, "{:?}", seen.lock());
         assert_eq!(client.with_state(|s| s.operator_arrived.len()), 1);
     }
+
+    /// `th` (GEL-220): themes another device changed are read again; a
+    /// revision that is here already, as after the own save, is not.
+    #[test]
+    fn a_themes_frame_reads_themes_that_are_not_here_yet() {
+        let (url, seen) = recording_server(
+            r#"{"version":2,"revision":3,"active":"nord","system":{"light":"light","dark":"dark"},"customThemes":[]}"#,
+        );
+        let client = Client::new(&url).unwrap();
+        let frame = |json: &str| {
+            let frame: ServerFrame = serde_json::from_str(json).unwrap();
+            client.on_gateway(GatewayEvent::Frame(frame));
+            settle(&client);
+        };
+        frame(r#"{"op":"th","n":3}"#);
+        assert_eq!(*seen.lock(), ["GET /api/me/themes/v2 HTTP/1.1"]);
+        let active = client.with_state(|s| s.themes.as_ref().map(|t| t.active.clone()));
+        assert_eq!(active.as_deref(), Some("nord"));
+        frame(r#"{"op":"th","n":3}"#);
+        assert_eq!(seen.lock().len(), 1, "{:?}", seen.lock());
+
+        // While a save is on its way, its own end looks again.
+        client.write(|s| s.ops.insert("themes".into(), OpState::Pending));
+        frame(r#"{"op":"th","n":4}"#);
+        assert_eq!(seen.lock().len(), 1, "{:?}", seen.lock());
+        client.save_themes(ThemeDocument::default());
+        settle(&client);
+        assert_eq!(
+            seen.lock()[1..],
+            [
+                "GET /api/auth/session HTTP/1.1",
+                "PUT /api/me/themes/v2 HTTP/1.1",
+                "GET /api/me/themes/v2 HTTP/1.1",
+            ]
+        );
+    }
 }
