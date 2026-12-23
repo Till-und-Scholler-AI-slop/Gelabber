@@ -26,7 +26,6 @@ use super::{Message, MessageRow, replies, validate};
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::Starter;
-use crate::knows::Knows;
 use crate::previews;
 use crate::servers::channel::ChannelKind;
 use crate::servers::membership;
@@ -123,7 +122,7 @@ const MENTIONS: &str = concat!(
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     JOIN servers s ON s.id=c.server_id AND s.blocked_at IS NULL
     LEFT JOIN notification_settings ns ON ns.user_id=$1 AND ns.scope_kind='server' AND ns.scope_id=c.server_id
-    WHERE c.parent_id IS NULL AND (c.kind IN ('text','voice') OR (c.kind IN ('forum','media') AND $4))
+    WHERE c.parent_id IS NULL AND c.kind IN ('text','voice','forum','media')
       AND channel_visible_to(c.id, $1)
 ), visible AS (
     SELECT v.*, NULL::text AS forum_name, NULL::uuid AS forum_id FROM visible_channels v WHERE v.channel_kind NOT IN ('forum','media')
@@ -172,7 +171,6 @@ const MENTIONS: &str = concat!(
 async fn mentions(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Query(params): Query<Params>,
 ) -> Result<Json<MentionPage>, ApiError> {
     let mut errors = FieldErrors::new();
@@ -202,7 +200,6 @@ async fn mentions(
         .bind(user.id)
         .bind(before)
         .bind(limit + 1)
-        .bind(knows.forums)
         .fetch_all(&state.db)
         .await?;
     let has_more = rows.len() as i64 > limit;
@@ -217,7 +214,6 @@ async fn mentions(
     // A quote reads as the channel's history shows it, whose start differs
     // by server (GEL-607) and by group; a DM shows its whole history.
     replies::for_messages(&state.db, &mut messages, None).await?;
-    super::forwards::tell(&mut messages, knows);
     let mut servers: Vec<Uuid> = places.iter().filter_map(|p| p.server_id).collect();
     servers.sort_unstable();
     servers.dedup();

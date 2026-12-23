@@ -17,7 +17,7 @@ use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    Bound, Message, MessagePage, MessageRow, MessagingChannel, forwards, messaging_channel,
+    Bound, Message, MessagePage, MessageRow, MessagingChannel, messaging_channel,
     replies::{self, Reader},
     resolve_bound,
     search_words::Words,
@@ -28,7 +28,6 @@ use crate::{
     auth::session::CurrentUser,
     error::{ApiError, FieldErrors},
     forums::posts,
-    knows::Knows,
     path::Id,
     previews,
     servers::membership,
@@ -225,7 +224,6 @@ async fn in_channel(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
-    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
@@ -234,12 +232,9 @@ async fn in_channel(
     if let MessagingChannel::Server { channel, .. } = &access
         && channel.kind.holds_posts()
     {
-        knows.require_forums()?;
-        let page = in_forums(&state.db, Vec::new(), &[channel_id], &search, reader).await?;
-        return Ok(told(page, knows));
+        return in_forums(&state.db, Vec::new(), &[channel_id], &search, reader).await;
     }
-    let page = across(&state.db, &[channel_id], &[], &search, reader).await?;
-    Ok(told(page, knows))
+    across(&state.db, &[channel_id], &[], &search, reader).await
 }
 
 /// The hits in `channels` and in the posts of `forums`, all of which
@@ -330,7 +325,6 @@ async fn in_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
@@ -350,14 +344,8 @@ async fn in_server(
         let of_kind = visible.iter().filter(move |(_, is)| *is == forum);
         of_kind.map(|(id, _)| *id).collect::<Vec<Uuid>>()
     };
-    let forums = if knows.forums {
-        of_kind(true)
-    } else {
-        Vec::new()
-    };
     let search = params.checked()?;
-    let page = in_forums(&state.db, of_kind(false), &forums, &search, reader).await?;
-    Ok(told(page, knows))
+    in_forums(&state.db, of_kind(false), &of_kind(true), &search, reader).await
 }
 
 /// The caller's DMs as their list shows them: a request someone sent them is
@@ -366,7 +354,6 @@ async fn in_server(
 async fn in_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let rows: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
@@ -388,14 +375,7 @@ async fn in_dms(
         id: user.id,
         from: None,
     };
-    let page = across(&state.db, &channels, &joined, &params.checked()?, reader).await?;
-    Ok(told(page, knows))
-}
-
-/// The hits as the caller's client is told them ([`forwards::tell`]).
-fn told(mut page: Json<SearchPage>, knows: Knows) -> Json<SearchPage> {
-    forwards::tell(&mut page.page.messages, knows);
-    page
+    across(&state.db, &channels, &joined, &params.checked()?, reader).await
 }
 
 /// The newest messages of `channel` before `before` with a link in the text

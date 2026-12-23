@@ -11,8 +11,7 @@
 //! time, and the channel only while they see it ([`Origin`]), so a private
 //! channel's name never leaves it. A forward of a forward names the first
 //! original. Events in the gateway's log carry no origin at all; each socket
-//! is given its own reader's ([`origins`]). A client that does not know
-//! forums is never told an original in a post ([`tell`]).
+//! is given its own reader's ([`origins`]).
 
 use std::collections::HashMap;
 
@@ -21,12 +20,11 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgExecutor, PgPool};
 use uuid::Uuid;
 
-use super::{CreateBody, Message, MessagingChannel, message_for};
+use super::{CreateBody, MessagingChannel, message_for};
 use crate::blocks::{self, Block};
 use crate::error::{ApiError, FieldErrors};
 use crate::gifs::Gif;
 use crate::i18n::Starter;
-use crate::knows::Knows;
 
 /// What a forwarded message says about its original.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -58,24 +56,6 @@ pub struct Origin {
     /// Whose content notice (GEL-264) stands before the post's title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forum_id: Option<Uuid>,
-}
-
-impl Origin {
-    /// Whether a client that knows `knows` is told where the original is. A
-    /// v0.31 client would open a post as a channel it does not have, so it
-    /// reads only when the original was written. remove in v0.33
-    /// (`crate::knows`).
-    pub(crate) fn told_to(&self, knows: Knows) -> bool {
-        knows.forums || self.forum_name.is_none()
-    }
-}
-
-/// Leaves out the origins of `messages` that their client is not told
-/// ([`Origin::told_to`]). remove in v0.33
-pub(crate) fn tell<'a>(messages: impl IntoIterator<Item = &'a mut Message>, knows: Knows) {
-    for forward in messages.into_iter().filter_map(|m| m.forward.as_mut()) {
-        forward.origin = forward.origin.take().filter(|origin| origin.told_to(knows));
-    }
 }
 
 /// SQL condition: the reader bound at `$n` sees channel `c` of server `s`

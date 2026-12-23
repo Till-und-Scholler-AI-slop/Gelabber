@@ -181,9 +181,6 @@ pub(super) struct Socket {
     /// Live Pub/Sub frames held until catch-up finishes. Dropping them
     /// here would punch a hole the replay log can miss.
     catching_up: HashMap<Topic, Vec<Event>>,
-    /// What the client said it knows (`/ws?knows=…`, [`crate::knows`]).
-    /// remove in v0.33.
-    pub(super) knows: crate::knows::Knows,
     pub(super) tx: mpsc::Sender<ServerFrame>,
 }
 
@@ -319,18 +316,10 @@ impl ConnTable {
                 recheck: Arc::new(tokio::sync::Notify::new()),
                 rooms: HashMap::new(),
                 catching_up: HashMap::new(),
-                knows: crate::knows::Knows::default(),
                 tx,
             },
         );
         id
-    }
-
-    /// Records what the socket's client knows, before its first frame.
-    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
-        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
-            socket.knows = knows;
-        }
     }
 
     pub async fn watch_server(&self, id: ConnId, server_id: Uuid) {
@@ -912,28 +901,11 @@ impl Gateway {
         crate::servers::membership::revision_history_from(revision)
     }
 
-    pub async fn set_knows(&self, id: ConnId, knows: crate::knows::Knows) {
-        self.connections.set_knows(id, knows).await
-    }
-
-    /// What the socket's client said it knows ([`Self::set_knows`]).
-    pub async fn knows(&self, id: ConnId) -> crate::knows::Knows {
-        let sockets = self.connections.inner.sockets.read().await;
-        sockets
-            .get(&id)
-            .map(|socket| socket.knows)
-            .unwrap_or_default()
-    }
-
     pub async fn wants_frame(&self, id: ConnId, frame: &ServerFrame) -> bool {
         let sockets = self.connections.inner.sockets.read().await;
         let Some(socket) = sockets.get(&id) else {
             return false;
         };
-        // remove in v0.33 (`crate::knows`).
-        if frame.is_server_events() && !socket.knows.events {
-            return false;
-        }
         match frame {
             ServerFrame::Resync | ServerFrame::Dm { .. } | ServerFrame::Group { .. } => true,
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
@@ -1738,25 +1710,6 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
-        self.publish_user_raw(user, raw).await
-    }
-
-    /// [`Self::publish_user`] for a frame about a post (GEL-272): only the
-    /// sockets that know forums get it. remove in v0.33 (`crate::knows`).
-    pub async fn publish_post_user(
-        &self,
-        user: Uuid,
-        frame: &super::protocol::UserFrame,
-    ) -> Result<(), ApiError> {
-        let mut value = serde_json::to_value(frame)
-            .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
-        if let Some(fields) = value.as_object_mut() {
-            fields.insert("post".to_owned(), serde_json::Value::Bool(true));
-        }
-        self.publish_user_raw(user, value.to_string()).await
-    }
-
-    async fn publish_user_raw(&self, user: Uuid, raw: String) -> Result<(), ApiError> {
         self.connections.ensure_subscriber();
         let channel = format!("{USER_PREFIX}{user}");
         self.connections

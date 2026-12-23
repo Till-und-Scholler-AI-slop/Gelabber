@@ -1,5 +1,5 @@
-//! Calls in conversations (GEL-322): the ring's push, and the words of the
-//! line a call leaves for clients that do not know it.
+//! Calls in conversations (GEL-322): the ring's push, and the `content` of
+//! the line a call leaves.
 
 use super::Locale;
 

@@ -187,7 +187,7 @@ async fn the_account_picks_its_time_format(pool: PgPool) {
         let me = ada.send(Method::GET, "/api/me", None).await;
         assert_eq!(me.body["time_format"], format);
     }
-    // A v0.31 client knows only the language.
+    // The language alone leaves the clock as it is.
     let res = put_locale(&mut ada, json!({ "locale": "de" })).await;
     assert_eq!(res.body, json!({ "locale": "de", "time_format": "h12" }));
     let res = put_locale(&mut ada, json!({ "locale": "en", "time_format": "h23" })).await;

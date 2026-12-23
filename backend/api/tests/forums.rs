@@ -1,6 +1,5 @@
 //! Forum channels (GEL-272): posts with a title and tags, their replies as
-//! messages of a channel of their own, who follows them, and what a client
-//! that does not know forums gets to see.
+//! messages of a channel of their own, and who follows them.
 
 use crate::common;
 
@@ -12,29 +11,8 @@ use sqlx::PgPool;
 use common::ws::{self, Ws, until, until_skipping};
 use common::{Client, Response};
 
-const NEW: &str = "forums";
-/// A v0.31 client names nothing it knows.
-const OLD: &str = "";
-
-async fn call_as(
-    knows: &str,
-    client: &mut Client,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> Response {
-    client
-        .send_with(method, path, body, |request| {
-            if !knows.is_empty() {
-                let known = std::mem::take(request);
-                *request = known.header("x-gelabber-knows", knows);
-            }
-        })
-        .await
-}
-
 async fn call(client: &mut Client, method: Method, path: &str, body: Option<Value>) -> Response {
-    call_as(NEW, client, method, path, body).await
+    client.send(method, path, body).await
 }
 
 #[track_caller]
@@ -732,69 +710,46 @@ async fn a_media_channels_content_warning_holds_for_its_posts(pool: PgPool) {
     }
 }
 
-/// A v0.31 desktop app fails to read a channel kind it does not know, and
-/// with it the whole server. remove in v0.33
+/// Clients up to v0.33 say in a header that they know forums; others get the
+/// same.
 #[sqlx::test]
-async fn a_client_that_does_not_know_forums_gets_none(pool: PgPool) {
+async fn every_client_gets_the_forums_and_what_is_in_their_posts(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let gallery = make_gallery(w).await;
     let body = json!({"title": "eins", "content": format!("<@{}> rot", w.ada.user_id())});
     let post = id(&fine(open(&mut w.bob, &w.forum, body).await));
-    let follow = format!("/api/posts/{post}/follow");
-    fine(call(&mut w.ada, Method::PUT, &follow, None).await);
-    fine(reply(&mut w.bob, &post, "rot").await);
-
-    let server = format!("/api/servers/{}", w.server);
-    let old = async |client: &mut Client, path: &str| {
-        fine(call_as(OLD, client, Method::GET, path, None).await)
-    };
-    let detail = old(&mut w.ada, &server).await;
-    assert!(detail.get("forums").is_none());
-    let kinds = each(&detail["channels"], "kind");
-    assert!(kinds.iter().all(|kind| !["forum", "media"].contains(kind)));
-    let rows = old(&mut w.ada, "/api/messages/unread").await;
-    for row in rows.as_array().unwrap() {
-        assert!(row["channel_id"] != post.as_str() && row["channel_id"] != w.forum.as_str());
-        assert!(row.get("forum_id").is_none());
-    }
-    let found = old(&mut w.ada, &format!("{server}/messages/search?q=rot")).await;
-    assert_eq!(found["messages"], json!([]));
-    let mentions = old(&mut w.ada, "/api/me/mentions").await;
-    assert_eq!(mentions["mentions"], json!([]));
-    let template = old(&mut w.ada, &format!("{server}/template")).await;
-    let channels = template["layout"]["channels"].as_array().unwrap();
-    assert!(
-        channels
-            .iter()
-            .all(|c| c["kind"] != "forum" && c["kind"] != "media")
-    );
-    let messages = get(&mut w.ada, &format!("/api/channels/{post}/messages")).await;
-    let flagged = messages["messages"][1]["id"].as_str().unwrap();
-    let flag = format!("/api/messages/{flagged}/flags");
+    let messages = format!("/api/channels/{post}/messages");
+    let first = id(&get(&mut w.ada, &messages).await["messages"][0]);
+    let flag = format!("/api/messages/{first}/flags");
     let body = json!({"reason": "spam"});
     fine(call(&mut w.cem, Method::POST, &flag, Some(body)).await);
-    let flags = old(&mut w.ada, &format!("{server}/flags")).await;
-    assert_eq!(flags, json!({"total": 0, "flags": []}));
-    // Not by their ids either, say from a link someone sent.
-    for path in [
-        format!("/api/channels/{}/posts", w.forum),
-        format!("/api/channels/{gallery}/posts"),
-        format!("/api/channels/{}/notification-settings", w.forum),
-        format!("/api/channels/{post}/messages"),
-        format!("/api/channels/{post}/pins"),
-    ] {
-        let res = call_as(OLD, &mut w.ada, Method::GET, &path, None).await;
-        assert_eq!(res.status, StatusCode::NOT_FOUND, "{path}");
-    }
 
-    // The same account's new client reads all of it.
-    let mentions = get(&mut w.ada, "/api/me/mentions").await;
-    let flags = get(&mut w.ada, &format!("{server}/flags")).await;
-    assert_eq!(flags["total"], 1);
-    let mention = &mentions["mentions"][0];
-    assert_eq!(mention["forum_name"], "hilfe");
-    assert_eq!(mention["forum_id"], w.forum.as_str());
-    assert_eq!(mention["channel_name"], "eins");
+    let server = format!("/api/servers/{}", w.server);
+    for header in [None, Some("forums")] {
+        let mut read = async |path: &str| {
+            let res = w.ada.send_with(Method::GET, path, None, |request| {
+                if let Some(known) = header {
+                    let headers = request.headers_mut().unwrap();
+                    headers.insert("x-gelabber-knows", known.parse().unwrap());
+                }
+            });
+            fine(res.await)
+        };
+        let detail = read(&server).await;
+        assert_eq!(detail["forums"], true);
+        let channels = each(&detail["channels"], "id");
+        assert!(channels.contains(&w.forum.as_str()) && channels.contains(&gallery.as_str()));
+        let mentions = read("/api/me/mentions").await;
+        let mention = &mentions["mentions"][0];
+        assert_eq!(mention["forum_name"], "hilfe");
+        assert_eq!(mention["forum_id"], w.forum.as_str());
+        assert_eq!(mention["channel_name"], "eins");
+        let flags = read(&format!("{server}/flags")).await;
+        assert_eq!(flags["total"], 1);
+        assert_eq!(flags["flags"][0]["message_id"], first.as_str());
+        let found = read(&format!("{server}/messages/search?q=rot")).await;
+        assert_eq!(found["messages"][0]["id"], first.as_str());
+    }
 }
 
 #[sqlx::test]
@@ -822,11 +777,9 @@ async fn opened_with(client: &mut Client, forum: &str, tag: &str) {
     fine(open(client, forum, body).await);
 }
 
-/// `client`'s socket as a client that `knows` forums or does not, with its
-/// first heartbeat behind it.
-async fn socket(addr: std::net::SocketAddr, client: &Client, knows: &str) -> Ws {
-    let session = client.jar.get("gelabber_session").map(String::as_str);
-    let mut ws = ws::connect_to(addr, &format!("/ws?knows={knows}"), session, None).await;
+/// `client`'s socket with its first heartbeat behind it.
+async fn socket(addr: std::net::SocketAddr, client: &Client) -> Ws {
+    let mut ws = ws::connect(addr, client).await;
     ws::registered(&mut ws).await;
     ws
 }
@@ -840,7 +793,7 @@ async fn subscribe(ws: &mut Ws, server: &str, channel: &str) {
 async fn whoever_has_the_forum_open_hears_of_its_posts(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let w = &mut world(&state).await;
-    let mut ada = socket(addr, &w.ada, NEW).await;
+    let mut ada = socket(addr, &w.ada).await;
     subscribe(&mut ada, &w.server, &w.forum).await;
     let is_post = |post: String| {
         move |f: &Value| f["op"] == "po" && f["p"] == post.as_str() && f["x"] != true
@@ -854,7 +807,7 @@ async fn whoever_has_the_forum_open_hears_of_its_posts(pool: PgPool) {
 
     // Whoever has only the post open hears that it is gone, also when the
     // check of their topics came first.
-    let mut cem = socket(addr, &w.cem, NEW).await;
+    let mut cem = socket(addr, &w.cem).await;
     ws::send(&mut cem, json!({"op": "s", "s": w.server})).await;
     subscribe(&mut cem, &w.server, &post).await;
     let path = format!("/api/posts/{post}");
@@ -880,7 +833,7 @@ async fn a_media_channel_hears_of_a_finished_thumbnail(pool: PgPool) {
     let made = fine(open(&mut w.bob, &gallery, json!({"attachment_ids": [file]})).await);
     assert!(made["media"][0].get("thumbnail").is_none(), "{made}");
 
-    let mut cem = socket(addr, &w.cem, NEW).await;
+    let mut cem = socket(addr, &w.cem).await;
     subscribe(&mut cem, &w.server, &gallery).await;
     while gelabber_api::attachments::media::run_once(&state)
         .await
@@ -893,23 +846,17 @@ async fn a_media_channel_hears_of_a_finished_thumbnail(pool: PgPool) {
 }
 
 /// A mention reaches someone who does not follow the post, whose clients do
-/// not have its topic. A client that does not know forums hears of nothing.
+/// not have its topic.
 #[sqlx::test]
 async fn a_mention_in_a_post_reaches_whoever_does_not_follow_it(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let w = &mut world(&state).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
-    let mut new = socket(addr, &w.cem, NEW).await;
-    let mut old = socket(addr, &w.cem, OLD).await;
-    for channel in [&w.forum, &post] {
-        ws::send(&mut old, json!({"op": "s", "s": w.server, "c": channel})).await;
-        let refused = until(&mut old, |f| f["c"] == channel.as_str()).await;
-        assert_eq!(refused["e"], "not_found", "{refused}");
-    }
+    let mut cem = socket(addr, &w.cem).await;
 
     let text = format!("schau mal <@{}>", w.cem.user_id());
     fine(reply(&mut w.bob, &post, &text).await);
-    let frame = until(&mut new, |f| f["op"] == "mp").await;
+    let frame = until(&mut cem, |f| f["op"] == "mp").await;
     assert_eq!(frame["c"], w.forum.as_str());
     assert_eq!(frame["t"], "eins");
     assert_eq!(frame["d"]["content"], text);
@@ -920,19 +867,14 @@ async fn a_mention_in_a_post_reaches_whoever_does_not_follow_it(pool: PgPool) {
         "a mention makes nobody follow"
     );
 
-    // Following and reading reach the new client's other sockets alone.
+    // Following and reading reach the account's other sockets.
     let follow = format!("/api/posts/{post}/follow");
     fine(call(&mut w.cem, Method::PUT, &follow, None).await);
-    until(&mut new, |f| f["op"] == "fp").await;
+    until(&mut cem, |f| f["op"] == "fp").await;
     fine(reply(&mut w.bob, &post, "noch was").await);
     let read = format!("/api/channels/{post}/read");
     fine(call(&mut w.cem, Method::PUT, &read, Some(json!({}))).await);
-    until(&mut new, |f| f["op"] == "rd").await;
-    // The account's next frame that every client knows comes after all that.
-    let locale = json!({"locale": "en"});
-    fine(call(&mut w.cem, Method::PUT, "/api/me/locale", Some(locale)).await);
-    let (_, before) = until_skipping(&mut old, |f| f["op"] == "lc").await;
-    assert_eq!(before, Vec::<Value>::new());
+    until(&mut cem, |f| f["op"] == "rd").await;
 }
 
 /// After 30 quiet days a post is in nobody's list, so no client has its
@@ -947,7 +889,7 @@ async fn a_reply_that_wakes_a_post_reaches_its_followers(pool: PgPool) {
         .await
         .unwrap();
     assert!(unread_of(&mut w.bob, &post).await.is_none());
-    let mut bob = socket(addr, &w.bob, NEW).await;
+    let mut bob = socket(addr, &w.bob).await;
     fine(reply(&mut w.cem, &post, "noch aktuell?").await);
     let (frame, before) = until_skipping(&mut bob, |f| f["op"] == "mp").await;
     assert_eq!(frame["d"]["content"], "noch aktuell?");
@@ -976,7 +918,7 @@ async fn a_woken_post_says_whether_the_reply_names_its_follower(pool: PgPool) {
     let path = format!("/api/servers/{}/members/{bob}/roles", w.server);
     let held = json!({"role_ids": [role]});
     fine(call(&mut w.ada, Method::PUT, &path, Some(held)).await);
-    let mut socket = socket(addr, &w.bob, NEW).await;
+    let mut socket = socket(addr, &w.bob).await;
 
     for (body, personal) in [
         (json!({"content": "@here noch aktuell?"}), false),
@@ -1043,8 +985,6 @@ async fn the_statistics_count_the_posts_messages_for_the_forum(pool: PgPool) {
     let stats = get(&mut w.ada, &path).await;
     let forum = json!([{"channel_id": w.forum, "count": 3}]);
     assert_eq!(stats["text_channels"], forum);
-    let old = fine(call_as(OLD, &mut w.ada, Method::GET, &path, None).await);
-    assert_eq!(old["text_channels"], json!([]));
 
     // What was written stays counted once its post is gone.
     fine(

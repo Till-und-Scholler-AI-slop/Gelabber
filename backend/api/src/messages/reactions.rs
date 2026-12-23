@@ -20,7 +20,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    Message, MessageRow, MessagingChannel, forwards, lock_access, message_for, persist_event,
+    Message, MessageRow, MessagingChannel, lock_access, message_for, persist_event,
     tokens::{Token, token_at},
 };
 use crate::{
@@ -32,7 +32,6 @@ use crate::{
         protocol::{ReactionNotice, UserFrame},
     },
     i18n::{Locale, TimeFormat},
-    knows::Knows,
     servers::{
         audit::{self, Action, Entry},
         emoji,
@@ -163,50 +162,39 @@ pub(super) fn router() -> Router<AppState> {
 async fn add(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
     let message = mutate(&state, id, user.id, &emoji, true).await?;
-    Ok(told(message, knows))
+    Ok(Json(message))
 }
 async fn remove(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
     let message = mutate(&state, id, user.id, &emoji, false).await?;
-    Ok(told(message, knows))
+    Ok(Json(message))
 }
 
 async fn remove_one(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     path: Result<Path<(Uuid, String, Uuid)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji, of)) = path.map_err(|_| ApiError::NotFound)?;
     let message = moderate(&state, id, user.id, &emoji, Some(of)).await?;
-    Ok(told(message, knows))
+    Ok(Json(message))
 }
 async fn remove_all(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    knows: Knows,
     path: Result<Path<(Uuid, String)>, PathRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
     let message = moderate(&state, id, user.id, &emoji, None).await?;
-    Ok(told(message, knows))
-}
-
-/// The answer with the message as the caller's client is told it
-/// ([`forwards::tell`]).
-fn told(mut message: Message, knows: Knows) -> Json<Message> {
-    forwards::tell([&mut message], knows);
-    Json(message)
+    Ok(Json(message))
 }
 
 async fn mutate(
@@ -337,9 +325,6 @@ struct Heard {
     locale: Locale,
     time_format: TimeFormat,
     server: Option<Uuid>,
-    /// The message is in a post (GEL-272): only sockets that know forums
-    /// hear of it. remove in v0.33.
-    in_post: bool,
     name: String,
     avatar_url: Option<String>,
     others: i64,
@@ -360,7 +345,7 @@ async fn notify(
 ) -> Result<(), ApiError> {
     let author = message.author.id;
     let heard: Option<Heard> = sqlx::query_as(concat!(
-        "SELECT a.locale, a.time_format, c.server_id AS server, c.kind='post' AS in_post,
+        "SELECT a.locale, a.time_format, c.server_id AS server,
                 r.name, r.avatar_url, r.kind='bot' AS bot,
                 (SELECT count(DISTINCT o.user_id) FROM message_reactions o
                  WHERE o.message_id=$1 AND NOT o.sender_only
@@ -443,12 +428,7 @@ async fn notify(
         at: chrono::Utc::now(),
     };
     let frame = UserFrame::Reaction(notice.clone());
-    let published = if heard.in_post {
-        state.gateway.publish_post_user(author, &frame).await
-    } else {
-        state.gateway.publish_user(author, &frame).await
-    };
-    if let Err(error) = published {
+    if let Err(error) = state.gateway.publish_user(author, &frame).await {
         tracing::debug!(error = error.code(), "reaction notice not announced");
     }
     crate::push::reaction::announce(state, author, notice);

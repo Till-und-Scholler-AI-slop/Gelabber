@@ -283,8 +283,6 @@ pub struct Channel {
     pub topic: Option<String>,
     /// The notice in front of the channel (GEL-264,
     /// [`super::content_warning`]), for a post its forum's; `None` for none.
-    /// A server of v0.31 lacks the field and takes no change of it (remove in
-    /// v0.33).
     pub content_warning: Option<ContentWarning>,
     /// The forum a post is in.
     #[serde(skip_serializing_if = "Option::is_none")]
